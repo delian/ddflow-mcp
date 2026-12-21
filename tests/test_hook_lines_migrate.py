@@ -24,25 +24,23 @@ def _old_line(repo: Path, spec: CH.HookSpec) -> None:
     for g in doc["hooks"][spec.event]:
         for h in g["hooks"]:
             if CH._ours(h, spec.marker):
-                h["command"] = f"ddflow hooks {spec.name}" + (
-                    " --gemini" if spec.agent == "gemini" else ""
-                )
+                h["command"] = f"ddflow hooks {spec.name}"
     path.write_text(json.dumps(doc))
 
 
 def test_the_installed_lines_use_the_shared_entry_point(repo):
-    assert run_cli(repo, "hooks", "install", "--claude", "--gemini")[0] == 0
+    assert run_cli(repo, "hooks", "install", "--claude")[0] == 0
     for h in CH.HOOKS:
         assert any(h.subcommand in c for c in _commands(repo, h.file)), h.name
         assert not CH.stale(repo, h)
 
 
 def test_an_old_line_is_stale_and_install_rewrites_it_in_place(repo):
-    run_cli(repo, "hooks", "install", "--claude", "--gemini")
+    run_cli(repo, "hooks", "install", "--claude")
     for h in CH.HOOKS:
         _old_line(repo, h)
         assert CH.stale(repo, h), h.name
-    assert run_cli(repo, "hooks", "install", "--claude", "--gemini")[0] == 0
+    assert run_cli(repo, "hooks", "install", "--claude")[0] == 0
     for h in CH.HOOKS:
         assert not CH.stale(repo, h), h.name
     assert len(_commands(repo, ".claude/settings.json")) == len(

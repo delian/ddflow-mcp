@@ -141,11 +141,7 @@ def test_the_descriptor_outranks_the_table():
 
 
 def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
-    """Bug Bac45a9a5d9: Gemini reads hook timeouts in ms (default 60000), not seconds (30)."""
-    assert run_cli(repo, "hooks", "install", "--gemini")[0] == 0
-    gem = _doc(repo, ".gemini/settings.json")["hooks"]
-    assert gem["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
-
+    """Bug Bac45a9a5d9: the gemini hook dialect (Tabnine now) reads timeouts in ms, not seconds."""
     assert run_cli(repo, "hooks", "install", "--harness", "tabnine")[0] == 0
     tab = _doc(repo, ".tabnine/agent/settings.json")["hooks"]
     assert tab["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
@@ -157,24 +153,26 @@ def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
     assert _doc(repo, ".codex/hooks.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] == 30
 
     # Refreshing an older 30-second entry updates it to 30000 ms in place.
-    gem_path = repo / ".gemini/settings.json"
-    gem_data = json.loads(gem_path.read_text())
-    gem_data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] = 30
-    gem_path.write_text(json.dumps(gem_data))
-    assert run_cli(repo, "hooks", "install", "--harness", "gemini")[0] == 0
+    tab_path = repo / ".tabnine/agent/settings.json"
+    tab_data = json.loads(tab_path.read_text())
+    tab_data["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"] = 30
+    tab_path.write_text(json.dumps(tab_data))
+    assert run_cli(repo, "hooks", "install", "--harness", "tabnine")[0] == 0
     assert (
-        _doc(repo, ".gemini/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"]
+        _doc(repo, ".tabnine/agent/settings.json")["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"]
         == 30_000
     )
 
 
-def test_an_upgrade_apply_of_the_gemini_session_end_hook_writes_milliseconds(repo):
-    """Bug Bac45a9a5d9: the upgrade repair installs a row without going through the writers."""
+def test_an_upgrade_apply_of_the_retired_gemini_hook_fails_cleanly(repo):
+    """D-retire-gemini-cli: a stale upgrade plan naming the gemini hook is a FAILED row, not a
+    crash, and writes nothing."""
+    from ddflow.services.upgrade_apply import FAILED
     from ddflow.services.upgrade_apply._appliers import _apply_hook
 
-    _apply_hook(repo, {"id": "hooks:missing:gemini:session-end"})
-    gem = _doc(repo, ".gemini/settings.json")["hooks"]
-    assert gem["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+    outcome, _msg = _apply_hook(repo, {"id": "hooks:missing:gemini:session-end"})
+    assert outcome == FAILED
+    assert not (repo / ".gemini").exists()
 
 
 def test_a_null_hooks_key_is_filled_not_a_crash(repo):

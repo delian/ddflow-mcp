@@ -1064,6 +1064,17 @@
           "type": "string",
           "description": "Item, bug or other record id."
          },
+         "ids": {
+          "type": "array",
+          "description": "More ids (one queue load).",
+          "items": {
+           "type": "string"
+          }
+         },
+         "compact": {
+          "type": "boolean",
+          "description": "One row per id."
+         },
          "report": {
           "type": "boolean",
           "description": "Its completion report."
@@ -1610,6 +1621,14 @@
          "lines": {
           "type": "integer",
           "description": ""
+         },
+         "items": {
+          "type": "string",
+          "description": "Comma-separated item ids to watch."
+         },
+         "merges": {
+          "type": "integer",
+          "description": "Last N merges, not the window's."
          },
          "depth": {
           "type": "integer",

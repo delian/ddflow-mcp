@@ -27,10 +27,9 @@
   
   options:
     -h, --help            show this help message and exit
-    --agents AGENTS       comma-separated: claude,gemini,codex,copilot,vscode,kilo,cursor,kimi,openc
-                          ode,qwen,antigravity,devin,qodo,tabnine,aider,cline,windsurf,replit,openha
-                          nds,goose,cody,dsh,grok,vibe,hermes (suspended, skipped: glm) (default:
-                          all)
+    --agents AGENTS       comma-separated: claude,codex,copilot,vscode,kilo,cursor,kimi,opencode,qwe
+                          n,antigravity,devin,qodo,tabnine,aider,cline,windsurf,replit,openhands,goo
+                          se,cody,dsh,grok,vibe,hermes (suspended, skipped: glm) (default: all)
     --docs DOCS           where to write the drivers
     --launch {auto,uvx,docker,python}
                           how agents spawn the MCP server: 'auto' prefers uvx for an install from a
@@ -1012,13 +1011,16 @@
 # ---
 # name: test_help[ddflow coordinator-report]
   '''
-  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES]
+  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES] [--items ITEMS] [--merges MERGES]
   
   options:
-    -h, --help     show this help message and exit
-    --since SINCE  a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
-    --rows ROWS    most rows per part, and running items inspected (default [delta].rows)
-    --lines LINES  most lines of text (default [delta].coordinator_lines)
+    -h, --help       show this help message and exit
+    --since SINCE    a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
+    --rows ROWS      most rows per part, and running items inspected (default [delta].rows)
+    --lines LINES    most lines of text (default [delta].coordinator_lines)
+    --items ITEMS    ID,ID: add each item's state, gate step, holder, heartbeat and merge line
+                     (bounded by --rows)
+    --merges MERGES  list the last N merges, whatever --since says (default: the window's)
   
   '''
 # ---
@@ -4255,13 +4257,15 @@
 # ---
 # name: test_help[ddflow show]
   '''
-  usage: ddflow show [-h] [--history] id
+  usage: ddflow show [-h] [--compact] [--history] id [ID ...]
   
   positional arguments:
     id
+    ID          more ids, read from the same single load of the queue
   
   options:
     -h, --help  show this help message and exit
+    --compact   one line per id: state, phase, needs, holder, gate step
     --history   list every correction of the record, in order (default: the latest per field)
   
   '''

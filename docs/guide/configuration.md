@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1223 knobs across 107 sections, every one documented in place and listed, with its default
+1224 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -48,7 +48,7 @@ answer names the file written, and a write in a worktree says that it takes effe
 branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
-refused. `ddflow hooks install|uninstall --claude` (and `--gemini`, `--harness`) write an
+refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
 agent's committed settings file in the same checkout.
 
 **Config across versions (D-compat).** An older ddflow changes the keys it knows and keeps the
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=94f90cad5a48 -->
-<details><summary>All 1223 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=0c8ae453f1f5 -->
+<details><summary>All 1224 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -309,6 +309,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.full_suite_interval_s` | `14400` |  |
 | `ci.full_suite_max_wait_s` | `86400` |  |
+| `ci.full_suite_backoff_s` | `0` |  |
 | `ci.full_suite_probe_max` | `40` |  |
 | `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |

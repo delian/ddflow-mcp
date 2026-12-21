@@ -199,6 +199,7 @@ from .reporting import (
     render,
     replay,
     show,
+    show_many,
     status,
 )
 from .review import review as run_review
@@ -442,6 +443,7 @@ __all__ = [
     "session_prompt",
     "session_start",
     "show",
+    "show_many",
     "show_report",
     "similar",
     "split",

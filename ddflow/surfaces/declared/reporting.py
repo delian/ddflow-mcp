@@ -393,6 +393,23 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="",
             ),
             Param(
+                "ids",
+                type="array",
+                help="More ids (one queue load).",
+                positional=True,
+                nargs="*",
+                default=[],
+                metavar="ID",
+                cli_help="more ids, read from the same single load of the queue",
+            ),
+            Param(
+                "compact",
+                type="boolean",
+                help="One row per id.",
+                default=False,
+                cli_help="one line per id: state, phase, needs, holder, gate step",
+            ),
+            Param(
                 "history",
                 type="boolean",
                 help="List every correction of the record, in order.",
@@ -418,6 +435,14 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: (
             _api().show_report(repo, a["id"], agent=agent, brief=bool(a.get("brief")))
             if a.get("report")
+            else _api().show_many(
+                repo,
+                [a["id"], *(a.get("ids") or [])],
+                agent=agent,
+                history=bool(a.get("history")),
+                compact=bool(a.get("compact")),
+            )
+            if a.get("ids") or a.get("compact")
             else _api().show(repo, a["id"], agent=agent, history=bool(a.get("history")))
         ),
         payload="item",

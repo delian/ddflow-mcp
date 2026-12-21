@@ -521,6 +521,7 @@ def _run_alias(a) -> tuple[str, str] | None:
     if a.hooks_cmd == "pre-compact":
         return "pre_compact", "claude"
     if a.hooks_cmd == "prompt":
+        # retired --gemini: still exits 0, with the note
         return "prompt", "gemini" if getattr(a, "gemini", False) else "claude"
     return None
 
@@ -529,7 +530,7 @@ def cmd_hooks(a, c: Ctx) -> int:
     alias = _run_alias(a)
     if alias is not None:
         # One entry point for every agent. The reply goes to stdout shaped for the agent
-        # (Claude Code adds ANY stdout to the model's context; Gemini CLI insists on JSON),
+        # (Claude Code adds ANY stdout to the model's context; other agents insist on JSON),
         # a diagnostic goes to stderr, which no agent treats as a decision, and the exit is
         # 0: a hook that fails can block the very turn it observes. The one exception is a
         # refusal under an exit-code dialect (`[hooks] deny = "exit2"`), which exits 2.
@@ -563,15 +564,16 @@ def cmd_hooks(a, c: Ctx) -> int:
             print(out.data["note"], file=sys.stderr)
         return A.refusal_exit(harness, out.data)
     harness = getattr(a, "harness", "") or ""
+    if getattr(a, "gemini", False):  # retired: refused
+        harness = "gemini"
     out = A.hooks(
         c.repo,
         action=a.hooks_cmd or "status",
         force=bool(getattr(a, "force", False)),
-        harness=harness if harness not in ("claude", "gemini") else "",
+        harness=harness if harness != "claude" else "",
         claude=bool(getattr(a, "claude", False)) or harness == "claude",
         msg_file=getattr(a, "msg_file", "") or "",
         agent=c.requested_agent,
-        gemini=bool(getattr(a, "gemini", False)) or harness == "gemini",
         where=c._start,
     )
     if a.hooks_cmd in ("check-commit", "check-msg"):

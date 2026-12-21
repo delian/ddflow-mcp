@@ -34,10 +34,6 @@ window_knob = { s = "none", src = "window-note", d = "2026-10-23", note = "fixed
 [harness.cursor]
 note = "compaction threshold not found (looked 2026-10-23); only a maxMode switch"
 
-[harness.gemini]
-compact_cmd = { v = "/compress", s = "documented", src = "window-note", d = "2026-10-23" }
-window_knob = { v = "settings model.compressionThreshold (fraction, default 0.5)", s = "documented", src = "window-note", d = "2026-10-23" }
-
 [harness.kimi]
 compact_cmd = { v = "/compact", s = "documented", src = "window-note", d = "2026-10-23" }
 window_knob = { v = "config loop_control.compaction_trigger_ratio (0.5-0.99, default 0.85)", s = "documented", src = "window-note", d = "2026-10-23", note = "reserved_context_size too; whichever fires first" }

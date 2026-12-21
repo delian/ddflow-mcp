@@ -17,7 +17,6 @@ ASKED = {
     "acp-claude": ("inject_mcp", "cwd"),
     "acp-codex": ("inject_mcp", "cwd"),
     "acp-opencode": ("inject_mcp", "cwd"),
-    "acp-gemini": ("inject_mcp", "cwd"),
     "acp-kilo": ("inject_mcp", "cwd"),
 }
 GOOD = 's = "documented", src = "a", d = "2026-11-05"'

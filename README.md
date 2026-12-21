@@ -12,7 +12,7 @@ the log is destroyed, the project's decision history rebuilds from the log alone
 
 **Three dependencies beyond `python3` and `git`** (Jinja2, for the prompt templates, see
 [Extending it by writing text, not code](docs/guide/customisation.md#extending-it-by-writing-text-not-code); and
-tomlkit, which edits `.ddflow/config.toml` without losing its comments; and PyYAML, used only by the skills commands for `SKILL.md` front matter, imported lazily, so ddflow's own configuration stays TOML). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code, Gemini CLI,
+tomlkit, which edits `.ddflow/config.toml` without losing its comments; and PyYAML, used only by the skills commands for `SKILL.md` front matter, imported lazily, so ddflow's own configuration stays TOML). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code,
 Codex, Copilot, Cursor, Kimi, opencode, Aider, a CI job, a Makefile, or a human at a
 terminal — over a CLI
 and an MCP server that are the same implementation.
@@ -697,11 +697,10 @@ adoption installs no separate Kilo orchestrator agent or command. On upgrade fro
 earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 `.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
 
-<!-- ddflow:begin README/agents sha=a545dab8a040 -->
+<!-- ddflow:begin README/agents sha=e2e618d71adc -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
-| Gemini CLI | `gemini` | `.gemini/settings.json` | gemini | native hook |
 | Codex CLI | `codex` | `.codex/config.toml` | claude | native hook |
 | GitHub Copilot | `copilot` | `.github/mcp.json` | copilot | native hook |
 | VS Code | `vscode` | `.vscode/mcp.json` | claude | native hook |
@@ -732,11 +731,10 @@ One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what e
 
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
-<!-- ddflow:begin README/delegate sha=10ff79df66ac -->
+<!-- ddflow:begin README/delegate sha=12094d93501e -->
 | Agent | Id | Started as a worker by | Its own subagent call (as master) | Avoid |
 |---|---|---|---|---|
 | Claude Code | `claude` | supervised lane (`spawn --run`) | `Agent` | - |
-| Gemini CLI | `gemini` | supervised lane (`spawn --run`) | none on record | - |
 | Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` (blocking not on record) | long work in its own `spawn_agent` call (blocking not on record): as master, prefer `ddflow spawn` |
 | GitHub Copilot | `copilot` | supervised lane (`spawn --run`) | none on record | - |
 | VS Code | `vscode` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |
@@ -1028,5 +1026,5 @@ one of them with its doc.
 | [docs/HANDOFF.md](docs/HANDOFF.md) | History: the 2026-09-27 hand-off between sessions (the integration branch, what stopped where). Not current: the live state is `ddflow brief` |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | History: the findings accepted but not fixed in the first build; migrated into the queue on 2026-09-28, where `ddflow list` is the live view |
 | [templates/drivers/implement-phase.md](ddflow/templates/drivers/implement-phase.md) | The canonical agent-agnostic driver |
-| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Gemini, Codex, Copilot, Kilo, Cursor |
+| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Codex, Copilot, Kilo, Cursor |
 | [probes/](probes/) | Runnable probes behind the research verdicts |

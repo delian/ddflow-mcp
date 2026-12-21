@@ -22,7 +22,7 @@ def test_list_names_every_descriptor(repo):
 
 
 def test_show_gives_a_level_per_canonical_event_and_per_feature(repo):
-    out = harness_view(repo, what="show", id="gemini")
+    out = harness_view(repo, what="show", id="codex")
     assert list(out.data["levels"]) == list(HR.CANONICAL_EVENTS)
     assert set(out.data["features"]) == {"commands", "skills", "subagents"}
     # The prompt hook is declared in `inject` but its handler emits nothing (B1878cc0da3):
