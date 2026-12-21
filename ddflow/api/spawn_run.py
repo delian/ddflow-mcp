@@ -27,7 +27,6 @@ from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
-from ..services.lanes import ended as EN
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
@@ -38,6 +37,7 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from . import spawn_look as SL
 from . import spawn_settle as SET
 from ._base import _load
 from .briefing import agent_brief
@@ -415,16 +415,12 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
     log, cfg, st = _load(repo, agent)
-    ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
-    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
-    if refs and refs[0].code == "live":  # re-read: one look may be stale
-        again = REG.read(repo, lane)
-        if again is None:
-            return O.failed("spawn.resume", f"lane {lane!r} entry is gone")
-        if again.to_dict() != e.to_dict() or not REG.truth(again, CLOCK.wall()).live:
-            e = again
-            ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
-            refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    got = SL.judged(
+        repo, lane, e, log, lambda x, end: _resume_refusals(repo, cfg, st, x, end, log.agent_id)
+    )
+    if got is None:
+        return O.failed("spawn.resume", f"lane {lane!r} entry is gone")
+    e, ended, refs, t = got
     if refs or t is None:
         return _refused(refs)
     session = RSM.session_of(ended)
