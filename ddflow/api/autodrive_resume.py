@@ -28,6 +28,7 @@ from ..services.lanes import registry as REG
 from . import dispatch_launch as DLAUNCH
 from . import resume_lanes as RL
 from . import spawn_run as SPAWN
+from ._base import folded
 
 KIND = "lane.resume"
 
@@ -54,7 +55,7 @@ class _Registry:
         now, events = CLOCK.wall(), self.log.read_all()
         got = RL.plan_of(
             self.repo, self.log, self.cfg, self.st, events, now, self.plan,
-            recovery=self.recovery, show_all=True, directives=False,
+            recovery=self.recovery, show_all=False, directives=False,
         )  # fmt: skip
         owned = OW.latest(events)
         cands = [
@@ -65,10 +66,14 @@ class _Registry:
         paused = DLAUNCH._verified_pause_state(self.log)
         approvals = frozenset(self._approval_items(now))
         held = {w.item: ", ".join(w.globs) for w in WT.waiters(self.st, self.cfg, now)}
-        live = sum(1 for e in REG.entries(self.repo) if REG.live(e, now))
+        live = self._live_count(now)
         attempts: dict[str, list[float]] = {}
         for e in events:
-            if e.kind == KIND and e.data.get("actor") == ACT.ACTOR and e.data.get("attempt"):
+            if (
+                e.kind == KIND
+                and e.data.get("actor") == ACT.ACTOR
+                and e.data.get("outcome") in ("started", "failed")
+            ):
                 attempts.setdefault(str(e.data.get("lane")), []).append(CK.epoch(e.ts))
         return cands, RS.World(
             now, live, paused is not False, frozenset(), approvals, held,
@@ -88,15 +93,33 @@ class _Registry:
 
     @contextlib.contextmanager
     def exclusive(self) -> Iterator[bool]:
-        try:
-            with fsio.file_lock(self.repo / DLAUNCH.LOCK, self.cfg.dispatch.launch_lock_wait_s):
-                yield True
+        held = contextlib.ExitStack()
+        try:  # only the ACQUISITION may time out here; an error in the body is the caller's
+            held.enter_context(
+                fsio.file_lock(self.repo / DLAUNCH.LOCK, self.cfg.dispatch.launch_lock_wait_s)
+            )
         except fsio.LockTimeout:
             yield False
+            return
+        with held:
+            yield True
+
+    def _live_count(self, now: float) -> int:
+        """Lanes running now: spawned lanes with a live supervisor, and every other holder of a live
+        lease (a harness-native lane has no spawn entry but holds a lease), each counted once."""
+        names = {e.lane for e in REG.entries(self.repo) if REG.live(e, now)}
+        grace = self.cfg.lease.grace_s
+        names |= {
+            it.lease.holder
+            for it in self.st.items.values()
+            if it.lease and it.lease.live(now, grace)
+        }
+        return len(names)
 
     def live(self) -> int:
-        now = CLOCK.wall()
-        return sum(1 for e in REG.entries(self.repo) if REG.live(e, now))
+        """Read fresh: another controller may have started a lane since `facts`."""
+        self.st = folded(self.log)
+        return self._live_count(CLOCK.wall())
 
     def adopt(self, lane: str, epoch: int) -> tuple[bool, str]:
         got = OW.adopt(

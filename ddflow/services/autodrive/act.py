@@ -46,7 +46,8 @@ class Ledger(Protocol):
 def _row(v: RS.Verdict, outcome: str, reason: str, mode: str) -> dict[str, Any]:
     return {
         "lane": v.lane, "item": v.item, "epoch": v.epoch, "outcome": outcome,
-        "reason": reason[:200], "mode": mode, "actor": ACTOR, "attempt": v.attempt,
+        "reason": reason[:200], "mode": mode, "actor": ACTOR,
+        "attempt": v.attempt if outcome != "skipped" else 0,  # only a started or failed launch is an attempt
     }  # fmt: skip
 
 

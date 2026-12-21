@@ -253,54 +253,58 @@ def test_the_actor_never_kills_anything():
 
 
 def test_two_controllers_never_overrun_the_cap_together():
-    """Both read a free slot; the exclusive section makes the check and the spend one step."""
-    mutex = threading.Lock()
+    """Two controllers start together over one owner log: the exclusive section makes the cap check
+    and the spend one step, and the per-lane adopt stays a compare-and-swap on the shared epochs."""
+    mutex, start = threading.Lock(), threading.Barrier(2)
+    epochs = {"a": 1, "b": 1}
+    live = [0]
 
-    class Shared:
-        live_n = 0
-        epochs = {"a": 1, "b": 1}  # noqa: RUF012
-
-        class _Ctx:
-            def __enter__(self):
-                mutex.acquire()
-                return True
-
-            def __exit__(self, *a):
-                mutex.release()
-
+    class Controller:
         def exclusive(self):
-            return self._Ctx()
+            return _Held()
 
         def facts(self):
-            cs = [cand("a", "T-a"), cand("b", "T-b")]
-            return cs, world(live=self.live_n)
+            return [cand(l, f"T-{l}", epoch=epochs[l]) for l in ("a", "b")], world(live=live[0])  # noqa: E741
 
         def live(self):
-            return self.live_n
+            return live[0]
 
         def adopt(self, lane, epoch):
+            if epochs[lane] != epoch:
+                return False, "moved"
+            epochs[lane] += 1
             return True, ""
 
-    reg = Shared()
+    class _Held:
+        def __enter__(self):
+            mutex.acquire()
+            return True
+
+        def __exit__(self, *a):
+            mutex.release()
+
+    calls: list[str] = []
 
     class L:
-        calls: list = []  # noqa: RUF012
-
         def launch(self, lane, item):
-            reg.live_n += 1
-            self.calls.append(lane)
+            live[0] += 1
+            calls.append(lane)
             return True, ""
 
-    la = L()
-    ts = [
-        threading.Thread(
-            target=run, args=(reg, la, FakeLedger()), kwargs={"lane_cap": 1, "per_tick": 1}
-        )
-        for _ in range(2)
-    ]
+    def controller():
+        start.wait()
+        run(Controller(), L(), FakeLedger(), lane_cap=1, per_tick=1)
+
+    ts = [threading.Thread(target=controller) for _ in range(2)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert len(la.calls) == 1
+    assert len(calls) == 1
+
+
+def test_only_a_started_or_failed_launch_is_an_attempt():
+    reg, la, led = FakeRegistry([cand()], world(paused=True)), FakeLauncher(), FakeLedger()
+    run(reg, la, led)
+    assert led.rows[0]["outcome"] == "skipped" and led.rows[0]["attempt"] == 0
 
 
 def test_a_lock_not_obtained_does_nothing():
@@ -323,3 +327,30 @@ def test_the_cap_is_rechecked_just_before_each_adopt():
     run(reg, la, led, lane_cap=5)
     assert reg.adopted == [] and la.calls == []
     assert "since the plan was read" in led.rows[0]["reason"]
+
+
+def test_the_default_adapter_ticks_without_acting_in_advise_and_off(tmp_path):
+    from ddflow.api import autodrive_resume as AR
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(tmp_path, "ctl")
+    st = fold(log.read_all(), strict=False)
+    for mode in ("off", "advise"):
+        cfg = Config()
+        cfg.autodrive.resume = mode
+        assert AR.tick(tmp_path, log, cfg, st, None) == []
+    assert not [e for e in log.read_all() if e.kind == "lane.resume"]
+
+
+def test_the_exclusive_lock_is_refused_while_held(tmp_path):
+    from ddflow.api import autodrive_resume as AR
+    from ddflow.infra.log import EventLog
+
+    cfg = Config()
+    cfg.dispatch.launch_lock_wait_s = 0
+    reg = AR._Registry(tmp_path, EventLog(tmp_path, "ctl"), cfg, None, None)
+    with reg.exclusive() as outer:
+        assert outer is True
+        with reg.exclusive() as inner:
+            assert inner is False
