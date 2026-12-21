@@ -124,7 +124,7 @@ def _hook_specs() -> list:
 
 
 def check_settings(repo: Path) -> list[Dangling]:
-    """ddflow's own hook commands in `.claude/settings.json` and `.gemini/settings.json`."""
+    """ddflow's own hook commands in each hook-writing harness's settings file (`.claude/settings.json`, ...)."""
 
     # Every hook ddflow installs, the pre-compact one included (B4af8a88294): the table
     # is the list, so a hook added to it is checked here without anyone remembering to.

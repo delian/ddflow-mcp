@@ -11,20 +11,19 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 
 | File | Sites | Class | Replacing descriptor field |
 |---|---|---|---|
-| `ddflow/mcpshim/clients.py` | 31 | data | `[client] names` (clientInfo.name strings per harness) |
-| `ddflow/services/harnessreg_schema.py` | 6 | data | `[session] env` and `[hooks] style` vocabulary |
+| `ddflow/mcpshim/clients.py` | 30 | data | `[client] names` (clientInfo.name strings per harness) |
+| `ddflow/services/harnessreg_schema.py` | 5 | data | `[session] env` and `[hooks] style` vocabulary |
 | `ddflow/services/adopt/_adopt.py` | 1 | data | `[instructions] file` |
 | `ddflow/services/adopt/_docs.py` | 1 | data | `[instructions] file` |
 | `ddflow/config_sections/harness.py` | 1 | data | `[harness].suspended` (the shipped default would move into the descriptor) |
 | `ddflow/services/swarm/lanehooks.py` | 3 | data | `[swarm] lanes` doors key |
-| `ddflow/surfaces/commands/setup.py` | 11 | compat | `--harness <id>` replaces the --claude/--gemini aliases |
-| `ddflow/services/claudehooks.py` | 6 | compat | `[hooks] file` plus the legacy identity kept byte for byte |
-| `ddflow/api/setup/hooks.py` | 2 | compat | `--harness <id>` |
+| `ddflow/surfaces/commands/setup.py` | 6 | compat | `--harness <id>` replaces the --claude alias |
+| `ddflow/services/claudehooks.py` | 3 | compat | `[hooks] file` plus the legacy identity kept byte for byte |
+| `ddflow/api/setup/hooks.py` | 1 | compat | `--harness <id>` |
 | `ddflow/surfaces/declared/hooks.py` | 2 | compat | `harness` argument of ddflow_hooks |
 | `ddflow/surfaces/parsers/workflow.py` | 1 | compat | `hooks run --harness` default from descriptors |
 | `ddflow/services/legacy.py` | 1 | compat | `[commands] dir` glob |
-| `ddflow/adapters/reviewer_clients.py` | 1 | model-axis | route `kind` (models/routes/<id>.toml) |
-| `ddflow/services/hookwriters/__init__.py` | 2 | driver | `[hooks] style` |
+| `ddflow/services/hookwriters/__init__.py` | 1 | driver | `[hooks] style` |
 | `ddflow/services/hookwriters/flatlist.py` | 2 | driver | `[hooks] style` |
 | `ddflow/services/mcpconfig.py` | 2 | driver | `[mcp] shape` |
 | `ddflow/services/lanes/opencode.py` | 2 | driver | `[lanes] binaries` preference order |

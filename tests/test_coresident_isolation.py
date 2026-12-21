@@ -120,7 +120,6 @@ def test_no_harness_home_variable_is_inherited(harness):
     [
         ("claude", "CLAUDE_CONFIG_DIR"),
         ("codex", "CODEX_HOME"),
-        ("gemini", "GEMINI_CLI_HOME"),
         ("kilo", "KILO_CONFIG_DIR"),
         ("kilo", "KILO_DB"),
         ("opencode", "OPENCODE_CONFIG_DIR"),

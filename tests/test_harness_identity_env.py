@@ -25,20 +25,20 @@ def test_every_descriptor_variable_is_consulted_in_resolution_order():
 
 
 def test_detect_names_the_harness_whose_variable_is_set():
-    assert HR.detect({"GEMINI_SESSION_ID": "abc"}) == "gemini"
+    assert HR.detect({"QWEN_CODE_SESSION_ID": "abc"}) == "qwen"
     assert HR.detect({}) == ""
-    assert HR.detect({"GEMINI_SESSION_ID": " "}) == ""
+    assert HR.detect({"QWEN_CODE_SESSION_ID": " "}) == ""
 
 
 def test_two_harnesses_at_once_are_not_guessed_between():
-    assert HR.detect({"GEMINI_SESSION_ID": "a", "QWEN_CODE_SESSION_ID": "b"}) == ""
+    assert HR.detect({"GROK_SESSION_ID": "a", "QWEN_CODE_SESSION_ID": "b"}) == ""
 
 
 def test_a_non_claude_harness_variable_selects_its_open_session(repo, log, monkeypatch):
     sid = S.harness_session_id("g-1")
     log.append("session.started", sid, {"model": "", "tool": ""})
     monkeypatch.delenv("DDFLOW_SESSION_ID", raising=False)
-    monkeypatch.setenv("GEMINI_SESSION_ID", "g-1")
+    monkeypatch.setenv("QWEN_CODE_SESSION_ID", "g-1")
     assert S.resolve(log) == (sid, "harness")
 
 

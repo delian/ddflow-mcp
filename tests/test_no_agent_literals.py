@@ -28,35 +28,31 @@ BASELINE: dict[str, tuple[int, str]] = {
         "about one agent, not a read of its descriptor, and a config layer may not import services",
     ),
     "ddflow/mcpshim/clients.py": (
-        31,
+        30,
         "the shim's own stdlib table: the clientInfo.name strings clients send (kilo, opencode, "
         "cline, goose... coincide with descriptor ids) and the `harness` join column, one site "
         "for each agent with a row, so grok.toml's row adds one; the shim must not import the "
         "descriptor loader (follow-up SU-client-table-descriptors)",
     ),
     "ddflow/surfaces/commands/setup.py": (
-        11,
-        "the --claude/--gemini aliases of `hooks install --harness` and the per-event "
+        6,
+        "the --claude alias of `hooks install --harness` and the per-event "
         "`hooks` subcommands, kept until 1.0 (D-compat-r2)",
     ),
     "ddflow/services/claudehooks.py": (
-        6,
+        3,
         "the legacy hook table: the identities of hook entries already written into "
         "operators' settings files, kept byte for byte",
     ),
     "ddflow/services/harnessreg_schema.py": (
-        6,
+        5,
         "the hook-style vocabulary, moved with its constants out of harnessreg.py",
-    ),
-    "ddflow/adapters/reviewer_clients.py": (
-        1,
-        "the reviewer wire kind `gemini` (a route `kind`) is not a harness",
     ),
     "ddflow/services/leanagents.py": (
         1,
         "HARNESS = 'claude': the lean agent definitions are a claude-only template set",
     ),
-    "ddflow/api/setup/hooks.py": (2, "the --claude/--gemini flag parameters of `hooks`"),
+    "ddflow/api/setup/hooks.py": (1, "the --claude/--gemini flag parameters of `hooks`"),
     "ddflow/services/adopt/_adopt.py": (
         1,
         "the CLAUDE.md pointer written when claude is adopted",
@@ -70,7 +66,7 @@ BASELINE: dict[str, tuple[int, str]] = {
         3,
         "the per-harness DOORS storage keys (claude, kilo, opencode)",
     ),
-    "ddflow/services/hookwriters/__init__.py": (2, "the descriptor styles claude and gemini"),
+    "ddflow/services/hookwriters/__init__.py": (1, "the descriptor styles claude and gemini"),
     "ddflow/services/hookwriters/flatlist.py": (2, "the descriptor styles cursor and copilot"),
     "ddflow/services/mcpconfig.py": (2, "the MCP file shapes named after their first user"),
     "ddflow/surfaces/declared/hooks.py": (2, "the MCP `claude` flag argument of ddflow_hooks"),

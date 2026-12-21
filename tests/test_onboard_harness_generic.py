@@ -59,8 +59,8 @@ def test_a_non_claude_agent_gets_hooks_from_its_descriptor(repo):
 
 
 def test_every_row_names_the_best_ladder_level(repo):
-    out = A.onboard(repo, stage="harness", accept=["gemini", "aider"])
-    assert {r["id"]: r["level"] for r in out.data["harnesses"]}["gemini"] == "native hook"
+    out = A.onboard(repo, stage="harness", accept=["codex", "aider"])
+    assert {r["id"]: r["level"] for r in out.data["harnesses"]}["codex"] == "native hook"
 
 
 def test_an_unknown_agent_is_refused_with_the_list(repo):

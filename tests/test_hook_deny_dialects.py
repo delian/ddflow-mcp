@@ -55,7 +55,6 @@ REPLIES = {
     "qwen": _hook_specific,
     "kimi": _hook_specific,
     "dsh": _hook_specific,
-    "gemini": _json_context,
     "tabnine": _json_context,
     "vscode": _json_context,
     "grok": _decision_deny,
@@ -106,7 +105,6 @@ def test_the_deny_reply_has_the_documented_shape(harness):
 
 #: harness -> a refused shell call in ITS payload shape (only those whose shell call is read).
 PUSH = {
-    "gemini": {"tool_name": "run_shell_command", "tool_input": {"command": "git push"}},
     "tabnine": {"tool_name": "run_shell_command", "tool_input": {"command": "git push"}},
     "copilot": {"toolName": "bash", "toolArgs": json.dumps({"command": "git push"})},
     "cursor": {"tool_name": "Shell", "tool_input": {"command": "git push"}},
@@ -133,7 +131,7 @@ def test_a_forbidden_command_gets_the_deny_reply_end_to_end(repo, harness):
 
 
 @pytest.mark.parametrize(
-    ("harness", "neutral"), [("gemini", "{}"), ("copilot", ""), ("cursor", "{}")]
+    ("harness", "neutral"), [("tabnine", "{}"), ("copilot", ""), ("cursor", "{}")]
 )
 def test_an_ordinary_command_gets_the_neutral_reply(repo, harness, neutral):
     payload = json.loads(json.dumps(PUSH[harness]).replace("git push", "git status"))
@@ -143,9 +141,6 @@ def test_an_ordinary_command_gets_the_neutral_reply(repo, harness, neutral):
 
 #: A read tool names a path too; where the hook has no matcher it arrives like a write.
 READS = [
-    ("gemini", "read_file", {"file_path": "src/b.py"}),
-    ("gemini", "list_directory", {"path": "src"}),
-    ("gemini", "grep_search", {"path": "src"}),
     ("cursor", "Read", {"file_path": "src/b.py"}),
     ("cursor", "Grep", {"path": "src"}),
     ("hermes", "search_files", {"path": "src"}),
@@ -161,7 +156,7 @@ def test_a_read_outside_the_lease_is_not_refused(repo, monkeypatch, harness, too
 
 @pytest.mark.parametrize(
     ("harness", "tool"),
-    [("gemini", "write_file"), ("gemini", "replace"), ("cursor", "Write"), ("cursor", "Delete")],
+    [("cursor", "Write"), ("cursor", "Delete")],
 )
 def test_a_write_outside_the_lease_is_refused(repo, monkeypatch, harness, tool):
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/a.py"], []))
@@ -173,7 +168,7 @@ def test_a_write_outside_the_lease_is_refused(repo, monkeypatch, harness, tool):
 
 def test_the_ladder_claims_no_blocking_that_was_not_shown():
     """A documented reply is not an observed refusal: the harness table does not upgrade."""
-    for hid in ("gemini", "copilot", "cursor", "vscode", "grok", "openhands", "goose", "devin"):
+    for hid in ("tabnine", "copilot", "cursor", "vscode", "grok", "openhands", "goose", "devin"):
         assert H.event_level(HR.get(hid), "pre_tool") != H.NATIVE, hid
 
 

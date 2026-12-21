@@ -113,7 +113,7 @@ def test_an_absent_or_empty_fields_table_is_the_claude_fallback():
             ("u1", "p", "", "", "/r"),
         ),
         (
-            "gemini",
+            "tabnine",
             {"session_id": "g1", "prompt": "q", "source": "resume"},
             ("g1", "q", "resume", "", ""),
         ),
@@ -178,9 +178,9 @@ def test_claude_and_codex_print_the_context_as_plain_text():
     assert _emit("claude", "prompt", "") == ""
 
 
-def test_gemini_always_answers_json_and_injects_at_session_start():
-    assert _emit("gemini", "prompt", "") == "{}"
-    out = json.loads(_emit("gemini", "session_start", "BRIEF"))
+def test_the_gemini_dialect_always_answers_json_and_injects_at_session_start():
+    assert _emit("tabnine", "prompt", "") == "{}"
+    out = json.loads(_emit("tabnine", "session_start", "BRIEF"))
     assert out["hookSpecificOutput"]["additionalContext"] == "BRIEF"
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
 
@@ -225,15 +225,15 @@ def test_run_prompt_records_the_prompt_for_each_dialect(repo):
     }
 
 
-@pytest.mark.parametrize("harness", ["claude", "gemini"])
+@pytest.mark.parametrize("harness", ["claude"])
 def test_the_prompt_alias_and_the_entry_point_behave_the_same(repo, harness):
     run_cli(repo, "init")
-    flag = ["--gemini"] if harness == "gemini" else []
+    flag: list[str] = []
     payload = json.dumps({"session_id": f"s-{harness}", "prompt": "same words"})
     a = _run(repo, "hooks", "prompt", *flag, stdin=payload)
     b = _run(repo, "hooks", "run", "prompt", "--harness", harness, stdin=payload)
     assert a == b
-    assert a[0] == 0 and a[1] == ("{}\n" if harness == "gemini" else "")
+    assert a[0] == 0 and a[1] == ""
     # The second call is the same words in the same session: the hook never double-records.
     assert [p["data"]["text"] for p in _prompts(repo)] == ["same words"]
 
@@ -272,7 +272,7 @@ def test_session_start_is_shaped_for_the_agent_and_skipped_where_it_cannot_show(
     run_cli(repo, "init")
     code, out, _e = _run(repo, "hooks", "run", "session_start", "--harness", "cursor", stdin="{}")
     assert code == 0 and "ddflow" in json.loads(out)["additional_context"]
-    code, out, _e = _run(repo, "hooks", "run", "session_start", "--harness", "gemini", stdin="{}")
+    code, out, _e = _run(repo, "hooks", "run", "session_start", "--harness", "tabnine", stdin="{}")
     assert "additionalContext" in json.loads(out)["hookSpecificOutput"]
     # Windsurf's hooks cannot reach the model: nothing is built and nothing is printed.
     assert _run(repo, "hooks", "run", "session_start", "--harness", "windsurf", stdin="{}")[:2] == (
@@ -313,9 +313,9 @@ def test_an_unknown_or_missing_event_exits_zero_and_says_so_on_stderr(repo):
 
 
 def test_the_reply_names_the_event_in_the_agents_own_vocabulary():
-    plan = hookio.plan_for("gemini")
+    plan = hookio.plan_for("tabnine")
     assert plan is not None
-    # Gemini's prompt event is BeforeAgent; were it injectable, the reply must say so.
+    # Tabnine's prompt event is BeforeAgent; were it injectable, the reply must say so.
     forced = hookio.Plan(
         plan.harness, plan.normalizer, plan.emitter, ("prompt",), dict(plan.events)
     )
@@ -349,12 +349,12 @@ def test_events_without_a_handler_yet_are_accepted_and_silent(repo):
         assert _run(repo, "hooks", "run", event, stdin="{}") == (0, "", "")
 
 
-def test_install_harness_is_the_claude_and_gemini_flags(repo):
+def test_install_harness_is_the_claude_flag_and_a_retired_gemini_is_refused(repo):
     run_cli(repo, "init")
     assert run_cli(repo, "hooks", "install", "--harness", "claude")[0] == 0
     assert (repo / ".claude" / "settings.json").is_file()
-    assert run_cli(repo, "hooks", "install", "--harness", "gemini")[0] == 0
-    assert (repo / ".gemini" / "settings.json").is_file()
+    assert run_cli(repo, "hooks", "install", "--harness", "gemini")[0] == 3
+    assert not (repo / ".gemini").exists()
     assert run_cli(repo, "hooks", "uninstall", "--harness", "claude")[0] == 0
 
 

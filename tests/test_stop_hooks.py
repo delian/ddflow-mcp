@@ -1,7 +1,7 @@
 """B-hy-stop-hooks: the session-END hook leaves the agent's items correct (`ddflow stop --auto`).
 
 Decision D-stop-auto-at-session-end-2026-11-26: the canonical `session_end` event (Claude Code and
-Gemini SessionEnd, kilo/opencode `session.deleted`) pauses what the hook's agent holds and lands
+kilo/opencode `session.deleted`) pauses what the hook's agent holds and lands
 nothing; the per-turn `stop` event (Claude Stop, kilo/opencode `session.idle`) pauses nothing (a turn
 end is not a session end; continuing or stopping there is P-agent-parity.continuation's call). Two
 sessions sharing one identity: the one ending does not pause the other's work. Knob
@@ -29,7 +29,6 @@ ITEM = "X-1"
 #: the entry point is pinned here with the payload that plugin will send.
 HARNESSES = {
     "claude": "session_id",
-    "gemini": "session_id",
     "kilo": "session_id",
     "opencode": "session_id",
 }

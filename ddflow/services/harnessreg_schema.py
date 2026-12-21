@@ -27,6 +27,18 @@ CANONICAL_EVENTS = (
 )
 
 
+#: Harness ids ddflow no longer supports, with the note a user gets instead of a crash
+#: (D-retire-gemini-cli: Google retired the Gemini coding agent in favour of Antigravity).
+RETIRED_HARNESSES: dict[str, str] = {
+    "gemini": (
+        "the Gemini CLI harness is retired (Google replaced the Gemini coding agent with "
+        "Antigravity): ddflow no longer writes or reads .gemini configuration. Use "
+        "`--harness antigravity`; an existing .gemini/ directory is left untouched and can "
+        "be deleted by hand."
+    ),
+}
+
+
 #: Hook styles: how an agent's hooks are configured and called.
 HOOK_STYLES = frozenset(
     {
