@@ -57,22 +57,20 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "since",
-                help="",
+                help="duration back (90m, 24h), date or time",
                 cli_help="a duration back (90m, 24h) or a date or time; default [delta].coordinator_since",
                 default="",
             ),
             Param(
                 "rows",
                 type="integer",
-                help="",
-                cli_help="most rows per part, and running items inspected (default [delta].rows)",
+                help="most rows per part, and running items inspected (default [delta].rows)",
                 default=0,
             ),
             Param(
                 "lines",
                 type="integer",
-                help="",
-                cli_help="most lines of text (default [delta].coordinator_lines)",
+                help="most lines of text (default [delta].coordinator_lines)",
                 default=0,
             ),
             Param(
