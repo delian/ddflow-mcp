@@ -24,3 +24,11 @@ there and diffs the pin files against the real ones; the real tree is not writte
 fake is `ddflow/adapters/fakes/pins_previewer.py`. A preview that cannot run (a recipe timed out,
 a pin file is unreadable) is shown as `diff unavailable: <why>` and never blocks the request.
 `[pins].evidence_preview = false` skips the preview altogether.
+
+## What runs before anyone has consented
+
+The preview runs recipe commands, so it runs them only when the recipes file in the agent's tree
+is the primary checkout's own and unmodified (the rule the standing `pins_regenerate` rule also
+applies). With an edited recipes file the request says `diff unavailable` and nothing is run. The
+scratch copy is not a sandbox: it adds no capability an agent does not already have in its own
+tree, and it never writes the real one.

@@ -100,6 +100,7 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
             agent=agent,
             approval=approval,
             on_progress=on_progress,
+            why=why,
         )
     if install:
         actions = PM.install(repo, cfg)
@@ -150,6 +151,7 @@ def _refresh_main(
     agent: str,
     approval: str,
     on_progress,
+    why: str = "",
 ) -> O.Outcome:
     """`pins refresh-main`: the one lane that re-records main's stale pins (PIN-refresh-main).
 
@@ -192,7 +194,7 @@ def _refresh_main(
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
     return _refresh_loop(
         primary, names, me, f"{base} ({sha[:12]})",
-        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress,
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress, why=why,
     )  # fmt: skip
 
 
@@ -217,6 +219,7 @@ def _refresh_loop(
     agent: str,
     approval: str,
     on_progress,
+    why: str = "",
 ) -> O.Outcome:
     """Re-record the stale ``names`` one recipe after another; the owner record is released when
     none is left, kept when a recipe was refused (the lane comes back with its approval)."""
@@ -231,6 +234,7 @@ def _refresh_loop(
             agent=agent,
             approval=approval if not fixed else "",
             on_progress=on_progress,
+            why=why,
         )
         if out.exit != O.OK:
             data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
@@ -495,6 +499,19 @@ def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
     return mine is not None and mine == trusted and dirty.ok and not dirty.out.strip()
 
 
+def _recipes_trusted(primary: Path, repo: Path, cfg) -> bool:
+    """Is the recipes file in ``repo`` the primary checkout's own, unmodified? The preview runs
+    the recipes' commands before anyone has consented, so it runs only commands the trusted
+    checkout already defines (the same rule `_recipe_untouched` applies to the standing rule)."""
+    try:
+        mine = PN.load_recipes(repo, cfg)
+        trusted = PN.load_recipes(primary, cfg)
+    except ValueError:
+        return False
+    dirty = G.run(repo, "status", "--porcelain", "--", cfg.pins.recipes_file)
+    return mine == trusted and dirty.ok and not dirty.out.strip()
+
+
 def _regenerate_approval(
     primary: Path,
     repo: Path,
@@ -545,14 +562,16 @@ def _regenerate_approval(
         approval_id=approval,
         reason=why,
         defer=True,
-        extra=_evidence_for(repo, cfg, _st, log.agent_id, only, previewer),
+        extra=_evidence_for(primary, repo, cfg, _st, log.agent_id, only, previewer),
     )
     if not decision.ok:
         return O.refused("pins", decision.message)
     return _PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
 
 
-def _evidence_for(repo: Path, cfg, st, agent: str, only: str, previewer) -> Callable[[], list[str]]:
+def _evidence_for(
+    primary: Path, repo: Path, cfg, st, agent: str, only: str, previewer
+) -> Callable[[], list[str]]:
     """The request's evidence lines, computed only when a NEW request is filed: the item(s) the
     agent holds and the diff the regeneration would write (PIN-request-evidence)."""
 
@@ -565,10 +584,15 @@ def _evidence_for(repo: Path, cfg, st, agent: str, only: str, previewer) -> Call
             and i.lease.holder == agent
             and i.lease.live(now, cfg.lease.grace_s)
         )
-        if cfg.pins.evidence_preview:
-            prev = (previewer or PE.ScratchPreviewer()).preview(repo, cfg, only=only)
-        else:
+        if not cfg.pins.evidence_preview:
             prev = PE.Preview(unavailable="[pins].evidence_preview is off")
+        elif not _recipes_trusted(primary, repo, cfg):
+            prev = PE.Preview(
+                unavailable="the recipes file differs from the primary checkout's: its commands "
+                "are not run before a person has decided"
+            )
+        else:
+            prev = (previewer or PE.ScratchPreviewer()).preview(repo, cfg, only=only)
         return PE.evidence_lines(
             prev, items=items, max_lines=cfg.pins.evidence_lines, chars=cfg.approvals.reason_chars
         )

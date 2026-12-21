@@ -245,3 +245,59 @@ def test_the_listed_files_are_bounded_too():
     many = tuple(PE.FileDiff(f"f{i}", 1, 0, (), "binary") for i in range(10_000))
     out = PE.evidence_lines(PE.Preview(many, ""), items=(), max_lines=0, chars=60)
     assert len(out) < 40 and any("more changed file(s) not listed" in ln for ln in out)
+
+
+def test_an_edited_recipes_file_is_not_run_before_a_person_decides(proj):
+    path = proj / ".ddflow" / "pins.toml"
+    path.write_text(path.read_text() + "\n# edited by the agent\n")
+    fake = FakePreviewer([PE.FileDiff("pin.txt", 1, 0, ("+x",), "")])
+    out = PF.pins_regenerate(
+        proj, only="demo", agent="bot", approval="request", why="w", previewer=fake
+    )
+    assert out.exit == 3 and fake.calls == []  # the previewer (which runs commands) was not asked
+    ask = next(
+        r
+        for r in asks_of(fold(EventLog(proj, "probe").read_all(), strict=False)).values()
+        if r["verb"] == "pins.regenerate"
+    )
+    assert "diff unavailable" in ask["text"] and "not run before a person" in ask["text"]
+
+
+def test_why_reaches_the_requests_of_refresh_main(proj):
+    out = PF.pins_regenerate(
+        proj,
+        only="demo",
+        verb="refresh-main",
+        agent="bot",
+        approval="request",
+        why="refresh words",
+        previewer=FakePreviewer(),
+    )
+    assert out.exit != 0
+    texts = [
+        r["text"]
+        for r in asks_of(fold(EventLog(proj, "probe").read_all(), strict=False)).values()
+        if r["verb"] == "pins.regenerate"
+    ]
+    assert texts and all("refresh words" in t for t in texts)
+
+
+def test_the_mcp_call_passes_all_with_no_document(proj):
+    from ddflow.surfaces.declared.cadence import COMMANDS
+
+    cmd = next(c for c in COMMANDS if c.tool == "ddflow_pins")
+    seen = {}
+
+    def spy(repo, **kw):
+        seen.update(kw)
+        return PF.O.ok("pins")
+
+    from ddflow.api import operations as OPS
+
+    real = OPS.pins_regenerate
+    OPS.pins_regenerate = spy
+    try:
+        cmd.call(proj, {"all": True, "approval": "request"}, "bot")
+    finally:
+        OPS.pins_regenerate = real
+    assert seen.get("all_pins") is True and seen.get("verb") == "regenerate"

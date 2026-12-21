@@ -56,6 +56,7 @@ COMMANDS: tuple[Command, ...] = (
                 agent=agent,
                 approval=a.get("approval") or "",
                 why=a.get("why") or "",
+                all_pins=bool(a.get("all")),
             )
             if _api().operations.pins_document(a)
             in ("regenerate", "merge-driver", "drivers", "refresh-main")
