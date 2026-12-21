@@ -17,6 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.adapters.fakes.pins_previewer import FakePreviewer
 from ddflow.api import pin_files as PF
 from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
@@ -127,20 +128,8 @@ def test_a_bare_pins_names_what_is_missing(proj):
     assert code != 0 and "regenerate" in out + err
 
 
-class FakePreview:
-    """A previewer that never touches the disk: the port, faked."""
-
-    def __init__(self, diffs=(), unavailable=""):
-        self.calls = []
-        self.result = PE.Preview(tuple(diffs), unavailable)
-
-    def preview(self, repo, cfg, *, only, recipes=None):
-        self.calls.append(only)
-        return self.result
-
-
 def test_the_request_uses_the_injected_preview_port(proj):
-    fake = FakePreview([PE.FileDiff("pin.txt", 7, 2, ("+x", "-y"), "")])
+    fake = FakePreviewer([PE.FileDiff("pin.txt", 7, 2, ("+x", "-y"), "")])
     out = PF.pins_regenerate(
         proj, only="demo", agent="bot", approval="request", why="because", previewer=fake
     )
@@ -155,7 +144,7 @@ def test_the_request_uses_the_injected_preview_port(proj):
 
 
 def test_a_preview_that_could_not_run_is_said_and_never_blocks_the_request(proj):
-    fake = FakePreview(unavailable="the recipe timed out")
+    fake = FakePreviewer(unavailable="the recipe timed out")
     out = PF.pins_regenerate(
         proj, only="demo", agent="bot", approval="request", why="w", previewer=fake
     )
@@ -188,3 +177,22 @@ def test_the_scratch_previewer_computes_the_diff_and_leaves_the_tree_alone(proj)
     assert (d.path, d.added, d.removed) == ("pin.txt", 3, 1)
     assert (proj / "pin.txt").read_text() == before  # nothing was written here
     assert not list(proj.glob("**/ddflow-preview-*"))
+
+
+@pytest.mark.parametrize("make", [lambda proj: PE.ScratchPreviewer(), lambda proj: FakePreviewer()])
+def test_every_previewer_answers_with_a_preview(proj, make):
+    got = make(proj).preview(proj, Config.load(proj), only="demo")
+    assert isinstance(got, PE.Preview) and isinstance(got.unavailable, str)
+
+
+def test_an_unreadable_pin_file_makes_the_preview_unavailable_not_empty(proj, monkeypatch):
+    real = Path.read_bytes
+
+    def broken(self):
+        if self.name == "pin.txt" and "ddflow-preview" not in str(self):
+            raise PermissionError("denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", broken)
+    got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
+    assert "pin.txt" in got.unavailable and not got.diffs

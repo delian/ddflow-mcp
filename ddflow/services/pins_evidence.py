@@ -118,10 +118,14 @@ def _expand(root: Path, files: Sequence[str]) -> list[str]:
 
 
 def _read(path: Path) -> bytes | None:
+    """The bytes, None for a file that is not there; any other failure is raised (a pin file
+    that cannot be read must make the preview unavailable, never read as absent)."""
     try:
         return path.read_bytes()
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise OSError(f"cannot read {path.name}: {exc}") from exc
 
 
 def diff_trees(repo: Path, scratch: Path, files: Sequence[str]) -> tuple[FileDiff, ...]:
@@ -180,4 +184,4 @@ class ScratchPreviewer:
                 return Preview(unavailable=why)
             return Preview(diff_trees(repo, scratch, [f for r in chosen for f in r.files]))
         except OSError as exc:
-            return Preview(unavailable=f"scratch copy failed: {exc}")
+            return Preview(unavailable=str(exc))
