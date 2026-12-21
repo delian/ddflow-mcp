@@ -395,7 +395,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "ids",
                 type="array",
-                help="More ids: all are read from one load of the queue; an unknown id is reported, not fatal.",
+                help="More ids (one queue load).",
                 positional=True,
                 nargs="*",
                 default=[],
@@ -405,7 +405,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "compact",
                 type="boolean",
-                help="One row per id (state, phase, needs, holder, gate step).",
+                help="One row per id.",
                 default=False,
                 cli_help="one line per id: state, phase, needs, holder, gate step",
             ),

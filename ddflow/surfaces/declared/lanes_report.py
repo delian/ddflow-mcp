@@ -77,14 +77,14 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "items",
-                help="Comma-separated item ids to watch: state, gate step, holder, heartbeat, last merge.",
+                help="Comma-separated item ids to watch.",
                 cli_help="ID,ID: add each item's state, gate step, holder, heartbeat and merge line (bounded by --rows)",
                 default="",
             ),
             Param(
                 "merges",
                 type="integer",
-                help="List the last N merges instead of the window's.",
+                help="Last N merges, not the window's.",
                 cli_help="list the last N merges, whatever --since says (default: the window's)",
                 default=0,
             ),
