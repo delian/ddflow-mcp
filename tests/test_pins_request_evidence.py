@@ -317,3 +317,29 @@ def test_no_temp_directory_makes_the_preview_unavailable_not_an_exception(proj, 
     monkeypatch.setattr(PE.fsio, "TemporaryDirectory", boom)
     got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
     assert "no space" in got.unavailable
+
+
+def test_the_preview_run_carries_the_callers_lease_heartbeat(proj, monkeypatch):
+    seen = {}
+    real = PE.PN.regenerate
+
+    def spy(repo, cfg, **kw):
+        seen.update(kw)
+        return real(repo, cfg, **kw)
+
+    monkeypatch.setattr(PE.PN, "regenerate", spy)
+    beat = (lambda: None, 1.0)
+    PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo", tick=beat)
+    assert seen["tick"] is beat
+
+
+def test_the_request_path_gives_the_previewer_a_tick(proj):
+    got = {}
+
+    class Spy(FakePreviewer):
+        def preview(self, repo, cfg, **kw):
+            got.update(kw)
+            return super().preview(repo, cfg, **kw)
+
+    PF.pins_regenerate(proj, only="demo", agent="bot", approval="request", previewer=Spy())
+    assert got.get("tick") is not None and callable(got["tick"][0])  # bot holds T1

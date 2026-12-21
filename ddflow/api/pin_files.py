@@ -592,7 +592,9 @@ def _evidence_for(
                 "are not run before a person has decided"
             )
         else:
-            prev = (previewer or PE.ScratchPreviewer()).preview(repo, cfg, only=only)
+            prev = (previewer or PE.ScratchPreviewer()).preview(
+                repo, cfg, only=only, tick=_lease_tick(primary, agent)
+            )
         return PE.evidence_lines(
             prev, items=items, max_lines=cfg.pins.evidence_lines, chars=cfg.approvals.reason_chars
         )

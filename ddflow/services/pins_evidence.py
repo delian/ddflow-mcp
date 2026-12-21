@@ -50,7 +50,13 @@ class Preview:
 
 class Previewer(Protocol):
     def preview(
-        self, repo: Path, cfg: Config, *, only: str, recipes: list[Any] | None = None
+        self,
+        repo: Path,
+        cfg: Config,
+        *,
+        only: str,
+        recipes: list[Any] | None = None,
+        tick: Any = None,
     ) -> Preview: ...
 
 
@@ -206,8 +212,16 @@ class ScratchPreviewer:
     real ones; the real tree is never written."""
 
     def preview(
-        self, repo: Path, cfg: Config, *, only: str, recipes: list[Any] | None = None
+        self,
+        repo: Path,
+        cfg: Config,
+        *,
+        only: str,
+        recipes: list[Any] | None = None,
+        tick: Any = None,
     ) -> Preview:
+        """``tick`` is the caller's lease heartbeat `(fn, seconds)`: a recipe suite runs for
+        minutes, and the agent that is waiting on it must keep its leases."""
         try:
             chosen = recipes if recipes is not None else PN.load_recipes(repo, cfg)
         except ValueError as exc:
@@ -215,16 +229,18 @@ class ScratchPreviewer:
         chosen = [r for r in chosen if not only or r.name == only]
         try:
             with fsio.TemporaryDirectory(prefix="ddflow-preview-") as tmp:
-                return self._run(repo, cfg, only, chosen, Path(tmp))
+                return self._run(repo, cfg, only, chosen, Path(tmp), tick)
         except OSError as exc:  # no temp dir, or it could not be removed: said, never raised
             return Preview(unavailable=f"scratch directory: {exc}")
 
     @staticmethod
-    def _run(repo: Path, cfg: Config, only: str, chosen: list[Any], scratch: Path) -> Preview:
+    def _run(
+        repo: Path, cfg: Config, only: str, chosen: list[Any], scratch: Path, tick: Any = None
+    ) -> Preview:
         try:
             if why := _copy_tree(repo, cfg, scratch):
                 return Preview(unavailable=why)
-            rep = PN.regenerate(scratch, cfg, only=only, recipes=chosen)
+            rep = PN.regenerate(scratch, cfg, only=only, recipes=chosen, tick=tick)
             if why := _trouble(rep):
                 return Preview(unavailable=why)
             return Preview(diff_trees(repo, scratch, [f for r in chosen for f in r.files]))

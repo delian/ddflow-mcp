@@ -17,7 +17,13 @@ class FakePreviewer:
         self.result = Preview(tuple(diffs), unavailable)
 
     def preview(
-        self, repo: Path, cfg: Config, *, only: str, recipes: list[Any] | None = None
+        self,
+        repo: Path,
+        cfg: Config,
+        *,
+        only: str,
+        recipes: list[Any] | None = None,
+        tick: Any = None,
     ) -> Preview:
         self.calls.append(only)
         return self.result
