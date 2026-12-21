@@ -2734,7 +2734,7 @@
 # ---
 # name: test_help[ddflow pins]
   '''
-  usage: ddflow pins [-h] [--check] [--only ONLY] [--all] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
+  usage: ddflow pins [-h] [--check] [--only ONLY] [--all] [--install] [--after-merge] [--approval APPROVAL] [--why WHY] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] [document] [target ...]
   
   positional arguments:
     document              the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin
@@ -2754,6 +2754,9 @@
     --approval APPROVAL   regenerate: an agent's route (`request` files an operator approval to
                           answer anywhere, an approval id re-records the pins and records the
                           approval); a person re-records directly
+    --why WHY             regenerate: why the pin must be re-recorded; quoted (untrusted) in the
+                          approval request. The top-level reason option is the version-skew reason
+                          and never reaches the request
     --tests TESTS         comma-separated test dirs (default: tests,test)
     --min-needle MIN_NEEDLE
                           shortest literal that counts as a pin (default 12)
