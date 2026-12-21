@@ -11,7 +11,6 @@ from ddflow.core.resources import Marks, compact, pressure
 from ddflow.services import hostline as HL
 
 
-
 @pytest.fixture(autouse=True)
 def _line_on(monkeypatch):
     monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "true")
@@ -177,6 +176,14 @@ def test_next_and_claim_carry_the_line(repo, monkeypatch, capsys):
     HL._cache.clear()
     _, out = _cli(repo, capsys, "--json", "claim", "T1")
     assert json.loads(out)["host"].startswith("host: ok cpu 10%")
+
+
+def test_the_plain_text_claim_carries_the_line(repo, monkeypatch, capsys):
+    _patch_probe(monkeypatch, Resources(cpu_pct=10.0))
+    _cli(repo, capsys, "task", "add", "T1", "--title", "one")
+    HL._cache.clear()
+    _, out = _cli(repo, capsys, "claim", "T1")
+    assert "host: ok cpu 10%" in out
 
 
 def test_lanes_text_ends_with_the_line(repo, monkeypatch, capsys):
