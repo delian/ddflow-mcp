@@ -35,6 +35,24 @@ _MEASURED_KEYS = {
     "ddflow_coordinator_report": frozenset({"now", "text"}),
     # built over "since the last report", which each surface reads at its own moment
     "ddflow_status_report": frozenset({"now", "since", "sections", "text"}),
+    # live host readings, sampled once per surface; the level is derived from them
+    # (bug B577ed97ae2). `cpu_cores` and the key set stay compared.
+    "ddflow_resources": frozenset(
+        {
+            "cpu_pct",
+            "psi_cpu",
+            "psi_io",
+            "psi_mem",
+            "mem_available_pct",
+            "disk_used_pct",
+            "inode_used_pct",
+            "pids_used_pct",
+            "fd_used_pct",
+            "level",
+            "signal",
+            "hint",
+        }
+    ),
 }
 _MEASURED = "\x00measured"
 

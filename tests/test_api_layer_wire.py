@@ -460,3 +460,17 @@ def test_a_migrated_tool_keeps_its_exit_contract(repo):
     )
     run_cli(repo, "task", "add", "B", "--title", "B fixture", "--needs", "A")
     assert run_cli(repo, "loops")[0] == FAIL
+
+
+def test_live_host_readings_cannot_make_the_resources_surfaces_disagree():
+    """Bug B577ed97ae2: `ddflow_resources` reads the live host once per surface, so
+    mem_available_pct moved in the last digit between the CLI and the MCP call. The readings
+    are masked (keys and types kept); a real shape difference still fails."""
+    one = {"schema": "resources@1", "mem_available_pct": 96.02, "level": "ok", "cpu_cores": 128.0}
+    two = {"schema": "resources@1", "mem_available_pct": 96.03, "level": "busy", "cpu_cores": 128.0}
+    assert _surfaces_agree("ddflow_resources", one, two)
+    assert not _surfaces_agree("ddflow_resources", one, {**two, "cpu_cores": 64.0})
+    assert not _surfaces_agree("ddflow_resources", one, {**two, "mem_available_pct": None})
+    assert not _surfaces_agree(
+        "ddflow_resources", one, {k: v for k, v in two.items() if k != "level"}
+    )
