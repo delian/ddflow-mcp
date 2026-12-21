@@ -88,7 +88,9 @@ def redact_def_fields(def_kind: str, fields: Mapping[str, object], redactor: Red
     out = {}
     for k, v in fields.items():
         keep = (def_kind, k) in LOG_EXEMPT_DEF_FIELDS
-        out[k] = _map_leaves(v, lambda s, keep=keep: redactor.text(s, keep_email=keep).text)
+        out[k] = _map_leaves(
+            v, lambda s, keep=keep: redactor.text(strip_private(s)[0], keep_email=keep).text
+        )
     return out
 
 

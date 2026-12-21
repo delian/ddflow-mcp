@@ -75,3 +75,29 @@ def test_log_layer_strips_what_an_api_forgot(repo):
 def test_no_tag_leaves_output_unchanged(repo):
     out = A.session_prompt(repo, "", "plain prompt", agent="a")
     assert "private_spans" not in out.data
+
+
+def test_def_fields_strip_private(repo):
+    EventLog(repo).append(
+        "def.recorded",
+        "d1",
+        {"kind": "story", "fields": {"body": f"k <private>{SECRET}</private>", "n": ["<private>x"]}},
+    )
+    stored = _stored(repo)
+    assert SECRET not in stored and "<private>" not in stored
+
+
+def test_private_only_words_record_nothing(repo):
+    p = A.session_prompt(repo, "", f"<private>{SECRET}</private>", agent="a")
+    n = A.session_note(repo, "", f"<private>{SECRET}</private>", agent="a")
+    assert p.exit != 0 and n.exit != 0
+    assert not [e for e in EventLog(repo).read_all() if e.kind.startswith("session.")]
+
+
+def test_private_only_capture_is_empty(repo):
+    from ddflow.config import Config
+    from ddflow.services import sessions as S
+
+    log = EventLog(repo)
+    assert S.capture_prompt(log, Config(), "h1", f"<private>{SECRET}</private>") == "empty"
+    assert not log.read_all()

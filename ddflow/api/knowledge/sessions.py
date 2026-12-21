@@ -69,7 +69,8 @@ def session_prompt(
     through (a subagent's answer arrives relayed, not from the operator directly).
     """
 
-    if not (text or "").strip():
+    text, spans = strip_private(text or "")
+    if not text.strip():
         return O.failed(
             "session.prompt", _EMPTY_SESSION_TEXT.format(what="prompt"), session=session
         )
@@ -77,7 +78,6 @@ def session_prompt(
     if not cfg.session.log_prompts:
         # Nothing is recorded, so no session is opened for it either.
         return O.ok("session.prompt", redactions=0, session=session, how="off")
-    text, spans = strip_private(text)
     sid, how = S.resolve(log, session)
     return O.ok(
         "session.prompt",
@@ -99,10 +99,10 @@ def session_note(
     repo: Path, session: str, text: str, *, item: str = "", agent: str = ""
 ) -> O.Outcome:
 
-    if not (text or "").strip():
+    text, spans = strip_private(text or "")
+    if not text.strip():
         return O.failed("session.note", _EMPTY_SESSION_TEXT.format(what="note"), session=session)
     log, cfg, _st = _load(repo, agent)
-    text, spans = strip_private(text)
     sid, how = S.resolve(log, session)
     S.note(log, cfg, sid, text, item=item)
     return O.ok(

@@ -357,8 +357,10 @@ def capture_prompt(
         return "off"
     if not (text or "").strip():
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
     clean, n = redact(text, cfg)
+    if not clean.strip():  # nothing but a <private> span: no record, no session
+        return "empty"
+    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
     events = log.read_all()
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
