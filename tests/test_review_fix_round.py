@@ -113,7 +113,6 @@ def test_automatic_delta_can_recheck_a_free_fix_past_the_cap(repo, tmp_path):
     assert _review(repo).data["outcome"] == "failed"
     _commit(repo, "x.py", "x = 2\ny = 2\n")
 
-    assert _review(repo, delta=True).exit == 3
     assert _review(repo, full=True).exit == 3
     out = _review(repo)
     assert out.exit == 0, out.reason
@@ -154,3 +153,17 @@ def test_review_says_a_foreground_run_can_be_cut_and_to_use_detach(repo, tmp_pat
     api.review(repo, gate="critic", item="T1", branch="feat", on_progress=lines.append)
     assert any("detach" in ln for ln in lines)
     assert any("background" in ln for ln in lines)
+
+
+def test_explicit_delta_recheck_of_a_free_fix_past_the_cap_is_free(repo, tmp_path):
+    """Bug B09a1deb368: `--delta` over a commit that fixed every finding is the same fix round
+    and costs no round, no `--force` and no operator approval."""
+    _setup(repo, tmp_path, "[review]\nmax_rounds = 1\n")
+    assert _review(repo).data["outcome"] == "failed"
+    _commit(repo, "x.py", "x = 2\ny = 2\n")
+    out = _review(repo, delta=True)
+    assert out.exit == 0, out.reason
+    assert _ev(repo)["fix_round"] is True
+    # a delta that fixed nothing is still a counted round: refused past the cap
+    _commit(repo, "z.py", "z = 1\n")
+    assert _review(repo, delta=True).exit == 3
