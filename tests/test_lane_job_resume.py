@@ -175,6 +175,9 @@ def test_a_job_that_only_mentions_the_supervisor_is_still_waited_for(proj):
 def test_an_unparseable_command_does_not_crash_and_a_mention_is_not_a_supervisor():
     S = SS.spawn_run.SUPERVISOR
     assert not JW._is_supervisor("sleep 100 # don't stop", S)
+    assert not JW._is_supervisor(f"sleep 100 # -m {S} '", S)
+    assert not JW._is_supervisor(f"ddflow ci run -- echo -m {S}", S)
+    assert JW._is_supervisor(f"{sys.executable} -m {S} /repo L1", S)
     assert not JW._is_supervisor(f"ddflow ci run -- echo {S}", S)
 
 

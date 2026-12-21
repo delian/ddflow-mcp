@@ -14,7 +14,6 @@ the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 
 from __future__ import annotations
 
-import itertools
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -52,30 +51,24 @@ def own_live_jobs(
 
 
 def _is_supervisor(command: Any, supervisor: str) -> bool:
-    """True when ``command`` RUNS the supervisor module (``-m <supervisor>`` or it as argv[0]),
-    not merely mentions it. A command shlex cannot parse is split on whitespace."""
+    """True when ``command`` is the supervisor launch itself: ``<python> -m <supervisor> ...``
+    (the exact argv ``spawn_run`` builds) or the module as argv[0]. A mention anywhere else, or
+    a command shlex cannot parse, is an ordinary job."""
     if not supervisor:
         return False
     if isinstance(command, str):
         try:
             argv = shlex.split(command)
         except ValueError:
-            argv = command.split()
+            return False
     else:
         argv = [str(a) for a in command]
-    return bool(argv) and (
-        argv[0] == supervisor
-        or any(p == "-m" and n == supervisor for p, n in itertools.pairwise(argv))
-    )
+    return argv[:1] == [supervisor] or argv[1:3] == ["-m", supervisor]
 
 
 def same_run(a: Any, b: Any) -> bool:
     """True when two registry reads are the same run of a lane (a resume or restart changes one)."""
-    return (a.resumes, a.started_at, a.supervisor_pid) == (
-        b.resumes,
-        b.started_at,
-        b.supervisor_pid,
-    )
+    return (a.resumes, a.started_at) == (b.resumes, b.started_at)
 
 
 def tail(log: str) -> str:

@@ -223,13 +223,11 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     holder = e.holder or lane
     if klass not in JW.RESUMABLE_ENDS or not _item_open(repo, e.item, holder):
         return False
+    base = REG.read(repo, lane)  # read BEFORE the job scan: it anchors this follow-up to its run
+    if base is None or not JW.same_run(e, base):
+        return False
     live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR)
     if not live:
-        return False
-    base = REG.read(
-        repo, lane
-    )  # a fresh read: ``e`` predates the supervisor's own pid/state writes
-    if base is None:
         return False
     waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
     ids = ", ".join(j.id for j in live)
