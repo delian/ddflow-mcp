@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "autodrive.resume"
+new = '"advise"'
+why = "Whether an autodrive tick only reports (advise, default), resumes (auto) or does nothing (off) for stopped lanes."
+impact = "additive"
