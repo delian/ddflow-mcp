@@ -33,10 +33,18 @@ def is_derived(name: str, derived: Sequence[str], behavioural: Sequence[str]) ->
     return matches(name, derived) and not matches(name, behavioural)
 
 
+_BEGIN_LOOSE = re.compile(r"<!--\s*ddflow:begin\s+(?P<name>\S+)")
+_END_LOOSE = re.compile(r"<!--\s*ddflow:end\s+(?P<name>\S+)")
+
+
 def hand_edited(text: str) -> list[str]:
-    """The names of the generated regions in ``text`` whose body no longer hashes to the sha
-    their begin marker recorded."""
-    bad = []
+    """The names of the generated regions in ``text`` that were edited by hand: the body no
+    longer hashes to the sha its begin marker recorded, or a begin/end marker was damaged (a
+    marker that no longer forms a region with its partner)."""
+    whole = {m["name"] for m in _REGION.finditer(text)}
+    begun = {m["name"] for m in _BEGIN_LOOSE.finditer(text)}
+    ended = {m["name"] for m in _END_LOOSE.finditer(text)}
+    bad = sorted((begun | ended) - whole)
     for m in _REGION.finditer(text):
         body = m["body"].replace("\r\n", "\n")
         if content_digest(body, length=12) != m["sha"]:

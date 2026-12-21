@@ -175,7 +175,7 @@ def test_output_the_recipes_own_check_rejects_is_undone(proj):
 def test_the_derived_list_is_the_operators_to_edit(proj):
     code, _o, err = run_cli(proj, "config", "pins.derived", "[]", "--local")
     assert code == 0, err
-    code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
+    code, _out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
     assert code == 3  # no longer derived: it asks
     assert len(_asks(proj)) == 1
 
@@ -204,7 +204,7 @@ def test_the_defaults_name_the_readme_tables_and_default_toml_derived(repo):
 def test_an_edited_recipes_file_gets_no_derived_route(proj):
     path = proj / ".ddflow" / "pins.toml"
     path.write_text(path.read_text() + "\n# edited by the agent\n")
-    code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
+    code, _out, _err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
     assert code == 3  # the commands are not the trusted checkout's: a person is asked
     assert _events(proj, "pins.regenerated") == []
 
@@ -221,3 +221,18 @@ def test_a_count_in_the_prose_around_a_region_may_follow_the_table():
     }
     assert PD.outside_changed(before, counted) == []
     assert PD.outside_changed(before, reworded) == ["d.md"]
+
+
+def test_a_damaged_marker_counts_as_a_hand_edit(proj):
+    good = (proj / "doc.md").read_text()
+    broken = good.replace("<!-- ddflow:end demo/knobs -->", "")
+    (proj / "doc.md").write_text(broken)
+    code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
+    assert code == 3 and "edited by hand" in out + err
+    assert (proj / "doc.md").read_text() == broken
+
+
+def test_a_begin_marker_with_changed_spacing_is_damaged():
+    text = "<!--  ddflow:begin x sha=000000000000 -->\nb\n<!-- ddflow:end x -->\n"
+    assert PD.hand_edited(text) == ["x"]
+    assert PD.hand_edited("plain text, no regions") == []
