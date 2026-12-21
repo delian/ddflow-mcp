@@ -12,7 +12,7 @@ the log is destroyed, the project's decision history rebuilds from the log alone
 
 **Three dependencies beyond `python3` and `git`** (Jinja2, for the prompt templates, see
 [Extending it by writing text, not code](docs/guide/customisation.md#extending-it-by-writing-text-not-code); and
-tomlkit, which edits `.ddflow/config.toml` without losing its comments; and PyYAML, used only by the skills commands for `SKILL.md` front matter, imported lazily, so ddflow's own configuration stays TOML). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code, Gemini CLI,
+tomlkit, which edits `.ddflow/config.toml` without losing its comments; and PyYAML, used only by the skills commands for `SKILL.md` front matter, imported lazily, so ddflow's own configuration stays TOML). Everything else is an optional extra, none needed for the core: `ddflow[search]` (rapidfuzz) and `ddflow[rag]` (model2vec) are in use, with BM25 and difflib as the fallback; sqlite-vec (also in `ddflow[rag]`), `ddflow[watch]` (watchfiles) and `ddflow[mcp-sdk]` (the MCP SDK, for a future network transport) are declared and not yet used. A check that needs an absent extra is recorded `unavailable`, never passed. Works with Claude Code,
 Codex, Copilot, Cursor, Kimi, opencode, Aider, a CI job, a Makefile, or a human at a
 terminal — over a CLI
 and an MCP server that are the same implementation.
@@ -1026,5 +1026,5 @@ one of them with its doc.
 | [docs/HANDOFF.md](docs/HANDOFF.md) | History: the 2026-09-27 hand-off between sessions (the integration branch, what stopped where). Not current: the live state is `ddflow brief` |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | History: the findings accepted but not fixed in the first build; migrated into the queue on 2026-09-28, where `ddflow list` is the live view |
 | [templates/drivers/implement-phase.md](ddflow/templates/drivers/implement-phase.md) | The canonical agent-agnostic driver |
-| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Gemini, Codex, Copilot, Kilo, Cursor |
+| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Codex, Copilot, Kilo, Cursor |
 | [probes/](probes/) | Runnable probes behind the research verdicts |
