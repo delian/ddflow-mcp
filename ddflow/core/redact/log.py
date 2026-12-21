@@ -147,6 +147,9 @@ def redact_event_data(
         if k == "fields" and kind.startswith("def.") and isinstance(v, Mapping):
             out[k] = redact_def_fields(str(data.get("kind", "")), v, redactor)
         elif k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
+            # A lookup keeps its bytes, except a `<private>` span: a value with no such tag
+            # is returned as it came (`strip_private` is then the identity).
+            v = _map_leaves(v, lambda s: strip_private(s)[0])
             if (kind, k) in LOG_NO_NETWORK_FIELDS:
                 out[k] = v
             else:

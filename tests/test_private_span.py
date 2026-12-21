@@ -116,3 +116,11 @@ def test_lesson_pattern_is_stripped_before_the_scan(repo):
     assert out.data["private_spans"] == 1
     assert out.data["sites"] == 1  # scanned as `foo`, the pattern that is stored
     assert SECRET not in _stored(repo)
+
+
+def test_lookup_fields_strip_private_too(repo):
+    A.memory_add(repo, "fact", tags=f"<private>{SECRET}</private>,keep", agent="a")
+    A.lesson_add(repo, A.LessonDraft(title="t", rule="r", globs=f"<private>{SECRET}</private>"), agent="a")
+    stored = _stored(repo)
+    assert SECRET not in stored
+    assert "keep" in stored
