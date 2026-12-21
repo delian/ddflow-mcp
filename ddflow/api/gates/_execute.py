@@ -24,6 +24,7 @@ from .. import tmp_scope
 from .._base import _load
 from ..gate_baseline import apply as baseline_apply
 from ..gate_baseline_notice import notify as notify_auto
+from ._vet import _anonymous_standards
 
 
 def _lease_keeper(log, cfg, it) -> Callable[[], None] | None:
@@ -373,6 +374,8 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
         if cancelled is not None:
             return cancelled
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.
+    # a standards pass no reviewer stands behind is partial here too (GR-standards-needs-reviewer-family)
+    result, reason, _anon = _anonymous_standards(gate, result, reason, ev, "", False, cfg, it)
     measured = (log, cfg, repo, it, gate, result)  # what `record_measured` is told first
     R.record_measured(*measured, evidence=ev, reason=reason, gates=gates, forced=forced)
     if result == "partial" and ((ev.get("baseline") or {}).get("auto") or {}).get("accepted"):

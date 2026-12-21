@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.standards_needs_reviewer"
+new = 'true'
+why = "A standards pass recorded with no reviewer identity is recorded partial, not passed. (GR-standards-needs-reviewer-family)"
+effect = "A bare `gate record standards --outcome passed` now records partial until a reviewer model is named; set false to record the pass as typed."
+impact = "additive"
