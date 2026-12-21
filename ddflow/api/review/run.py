@@ -469,6 +469,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 floor=_floor_for(cfg, kind, fix),
             ),
             lambda c: _with_guidance(c, cfg, st, item, gate, say),
+            lambda c: skipped.with_pins(c, cfg),
         ],
     )
 

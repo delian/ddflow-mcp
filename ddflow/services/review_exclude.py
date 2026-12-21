@@ -15,6 +15,7 @@ from typing import Any
 from ..config_sections.review import GENERATED_EXCLUDE_DEFAULTS
 from ..core import globs, unidiff
 from . import pins
+from . import pins_evidence as PE
 
 #: How many excluded paths the one-line summary names.
 NAMED = 5
@@ -47,6 +48,9 @@ class Excluded:
     """What was left out of a diff: (path, bytes) per file."""
 
     files: list[tuple[str, int]] = field(default_factory=list)
+    #: The pin files among them, with what changed in each (PIN-snapshot-policy): the diff a
+    #: re-record made is part of what a reviewer judges, though the generated text is not sent.
+    pins: list[PE.FileDiff] = field(default_factory=list)
 
     @property
     def bytes(self) -> int:
@@ -66,6 +70,27 @@ class Excluded:
         names = ", ".join(p for p, _n in self.files[:NAMED])
         more = f" and {len(self.files) - NAMED} more" if len(self.files) > NAMED else ""
         return f" after leaving out {len(self.files)} excluded file(s): {names}{more}"
+
+    def pin_block(self, cfg: Any) -> str:
+        """The bounded summary of the pin files' changes ("" when none, or switched off by
+        `[review].pin_evidence`): the diffstat per file and the first changed lines."""
+        if not self.pins or not cfg.review.pin_evidence:
+            return ""
+        lines = PE.diff_lines(
+            PE.Preview(tuple(self.pins)),
+            max_lines=cfg.pins.evidence_lines,
+            chars=cfg.approvals.reason_chars,
+            max_files=cfg.pins.evidence_files,
+        )
+        return (
+            "Pin files re-recorded by this change (generated text, not sent in full; this is "
+            "what changed in them, judge whether a regression was blessed):\n" + "\n".join(lines)
+        )
+
+    def with_pins(self, context: str, cfg: Any) -> str:
+        """``context`` plus the pin summary, for the reviewers' prompt."""
+        block = self.pin_block(cfg)
+        return f"{context}\n\n{block}" if block and context else block or context
 
     def evidence(self) -> dict[str, Any]:
         return {
@@ -161,11 +186,28 @@ def filter_diff(
         # whose every path is excluded goes.
         if all(_hit(p, pats, pinned) for p in fd.paths):
             gone.files.append((fd.path, len(section.encode("utf-8", "replace"))))
+            if all(_hit(p, [], pinned) for p in fd.paths):
+                gone.pins.append(_pin_change(fd.path, section))
         else:
             kept.append(section)
     if not gone.files:
         return diff, gone
     return "".join(kept), gone
+
+
+def _pin_change(path: str, section: str) -> PE.FileDiff:
+    """What one pin file's diff section changed: the +/- lines of its hunks (the file headers
+    are not content), counted, the lines kept for the bounded summary."""
+    _head, sep, body = section.partition("\n@@")
+    if not sep:
+        return PE.FileDiff(path, 0, 0, (), "binary or mode change")
+    lines = [ln for ln in body.split("\n") if ln and ln[0] in "+-"]
+    return PE.FileDiff(
+        path,
+        sum(1 for ln in lines if ln[0] == "+"),
+        sum(1 for ln in lines if ln[0] == "-"),
+        tuple(lines),
+    )
 
 
 def apply(diff, cfg, repo, say, evidence, tags=None, exclude="", include_pinned=False):
