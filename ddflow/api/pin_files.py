@@ -516,6 +516,7 @@ def _regenerate_approval(
             only,
             previewer,
             lambda: _lease_tick(primary, agent),
+            None if listed is None else tuple(listed),
         ),
     )
     if not decision.ok:

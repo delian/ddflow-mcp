@@ -35,7 +35,7 @@ def pins_no_document() -> O.Outcome:
 
 
 def evidence_for(
-    primary: Path, repo: Path, cfg, st, agent: str, only: str, previewer, tick_of
+    primary: Path, repo: Path, cfg, st, agent: str, only: str, previewer, tick_of, names=None
 ) -> Callable[[], list[str]]:
     """The request's evidence lines, computed only when a NEW request is filed: the item(s) the
     agent holds and the diff the regeneration would write (PIN-request-evidence)."""
@@ -58,7 +58,11 @@ def evidence_for(
             )
         else:
             prev = (previewer or PE.ScratchPreviewer()).preview(
-                repo, cfg, only=only, recipes=trusted, tick=tick_of()
+                repo,
+                cfg,
+                only=only,
+                recipes=[r for r in trusted if names is None or r.name in names],
+                tick=tick_of(),
             )
         return PE.evidence_lines(
             prev,

@@ -379,3 +379,21 @@ def test_bidirectional_controls_never_reach_the_request():
     d = PE.FileDiff("a\u202etxt", 1, 0, ("+x\u2066y\u2069z",), "")
     out = PE.evidence_lines(PE.Preview((d,), ""), items=("T\u202e1",), max_lines=5, chars=60)
     assert all(ch not in ln for ln in out for ch in "\u202e\u2066\u2069")
+
+
+def test_a_selected_set_previews_only_the_recipes_it_can_regenerate(proj):
+    got = {}
+
+    class Spy(FakePreviewer):
+        def preview(self, repo, cfg, **kw):
+            got.update(kw)
+            return super().preview(repo, cfg, **kw)
+
+    stale = 'check = ["{python}", "-c", "import sys; sys.exit(1)"]\nregen = ["{python}", "-c", "pass"]\n'
+    extra = "".join(
+        f'\n[[pin]]\nname = "{n}"\nfiles = ["{n}.txt"]\n{stale}' for n in ("other", "third")
+    )
+    (proj / ".ddflow" / "pins.toml").write_text(RECIPES + extra)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qam", "three pins"], check=True)
+    PF.pins_regenerate(proj, only="demo,other", agent="bot", approval="request", previewer=Spy())
+    assert got and {r.name for r in got["recipes"]} == {"demo", "other"}  # never "third"
