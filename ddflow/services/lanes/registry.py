@@ -380,6 +380,40 @@ def live(e: Entry, now: float = 0.0, grace_s: float = STARTING_GRACE_S) -> bool:
     return not now or now - e.started_at <= grace_s
 
 
+@dataclass(frozen=True)
+class Truth:
+    """What the registry says about a lane NOW, from one judgement: ``spawn status`` and
+    ``spawn resume`` both read it, so they cannot disagree about the same lane
+    (LN-resume-state-truth). ``state`` is the entry's, or ``gone`` for a live state whose
+    supervisor is no longer there; ``pid`` and ``age_s`` name the supervisor a refusal cites."""
+
+    state: str
+    live: bool
+    pid: int
+    age_s: float
+    alive: bool = False  #: the one probe of the supervisor process this judgement made
+
+
+def truth(e: Entry, now: float = 0.0) -> Truth:
+    """One probe of the supervisor, one judgement: state, liveness and the probe itself agree."""
+    alive = supervisor_alive(e) if e.supervisor_pid else False
+    counts = e.state in LIVE_STATES and (
+        alive if e.supervisor_pid else not now or now - e.started_at <= STARTING_GRACE_S
+    )
+    state = e.state
+    if state in LIVE_STATES and not counts:
+        state = "gone"  # the supervisor died without recording an end, or never started
+    age = max(0.0, now - e.started_at) if now and e.started_at else 0.0
+    return Truth(state, counts, e.supervisor_pid, age, alive)
+
+
+def live_note(t: Truth) -> str:
+    """The supervisor a `live` refusal cites: its pid and how long it has run."""
+    if not t.live:
+        return ""
+    return f"supervisor pid {t.pid or 'not yet recorded'}, running for {t.age_s:.0f}s"
+
+
 def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes: int) -> bool:
     """Append one canonical event row to the lane's events file; False once the file is
     ``max_bytes`` long (it is bounded: the log of the lane's end, not this file, is the record)."""
