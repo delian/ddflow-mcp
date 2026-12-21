@@ -305,7 +305,8 @@ def _pins_regenerate(a, c: Ctx) -> int:
         check=a.check,
         install=a.install,
         after_merge=a.after_merge,
-        verb=a.document,
+        verb=PF.pins_document(a),
+        why=a.why,
         target=a.target or "",
         agent=c.requested_agent,
         approval=getattr(a, "approval", "") or "",
@@ -347,7 +348,11 @@ def _pins_regenerate(a, c: Ctx) -> int:
 
 def cmd_pins(a, c: Ctx) -> int:
     """Which text of an instruction file is pinned by a test, and which is free."""
-    if a.document in ("regenerate", "merge-driver", "drivers", "refresh-main"):
+    doc = PF.pins_document(a)
+    if not doc:
+        print(PF.pins_no_document().reason, file=sys.stderr)
+        return FAIL
+    if doc in ("regenerate", "merge-driver", "drivers", "refresh-main"):
         return _pins_regenerate(a, c)
     tests = tuple(t.strip() for t in (a.tests or "").split(",") if t.strip())
     out = A.pins(c.repo, a.document, tests=tests, min_chars=a.min_needle, top=a.top)

@@ -32,8 +32,7 @@ def test_pins_keeps_the_defaults_its_handler_reads():
     assert (ns.document, ns.tests, ns.min_needle, ns.top) == ("AGENTS.md", "", None, 10)
     ns = _parse("pins", "AGENTS.md", "--tests", "a,b", "--min-needle", "5", "--top", "0")
     assert (ns.tests, ns.min_needle, ns.top) == ("a,b", 5, 0)
-    with pytest.raises(SystemExit):
-        _parse("pins")  # the document is required
+    assert _parse("pins").document == ""  # optional: `--only NAME` alone means `regenerate`
     with pytest.raises(SystemExit):
         _parse("pins", "AGENTS.md", "--top", "x")
-    assert TOOLS["ddflow_pins"]["properties"]["document"][2] is True
+    assert TOOLS["ddflow_pins"]["properties"]["document"][2] is False

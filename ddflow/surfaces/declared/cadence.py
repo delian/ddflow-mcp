@@ -51,12 +51,17 @@ COMMANDS: tuple[Command, ...] = (
                 check=bool(a.get("check")),
                 install=bool(a.get("install")),
                 after_merge=bool(a.get("after_merge")),
-                verb=a["document"],
+                verb=_api().operations.pins_document(a),
                 target=a.get("target") or "",
                 agent=agent,
                 approval=a.get("approval") or "",
+                why=a.get("why") or "",
+                all_pins=bool(a.get("all")),
             )
-            if a["document"] in ("regenerate", "merge-driver", "drivers", "refresh-main")
+            if _api().operations.pins_document(a)
+            in ("regenerate", "merge-driver", "drivers", "refresh-main")
+            else _api().operations.pins_no_document()
+            if not _api().operations.pins_document(a)
             else _api().pins(
                 repo,
                 a["document"],
@@ -72,6 +77,8 @@ COMMANDS: tuple[Command, ...] = (
                 help="Instruction file path; or `regenerate` or `refresh-main`.",
                 cli_help="the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin files; or `refresh-main` for the one lane that refreshes main's stale pins",
                 positional=True,
+                nargs="?",
+                default="",
             ),
             Param(
                 "target",
@@ -116,6 +123,12 @@ COMMANDS: tuple[Command, ...] = (
                 help="regenerate: an agent's route: 'request' files an operator approval, an approval id re-records the pins.",
                 default="",
                 cli_help="regenerate: an agent's route (`request` files an operator approval to answer anywhere, an approval id re-records the pins and records the approval); a person re-records directly",
+            ),
+            Param(
+                "why",
+                help="regenerate: your reason, shown to the person beside the diff the request carries.",
+                default="",
+                cli_help="regenerate: why the pin must be re-recorded; quoted (untrusted) in the approval request. The top-level reason option is the version-skew reason and never reaches the request",
             ),
             Param(
                 "tests",
