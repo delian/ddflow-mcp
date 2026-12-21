@@ -44,9 +44,15 @@ def hand_edited(text: str) -> list[str]:
     return bad
 
 
+#: Counts in the prose around a table ("1226 knobs across 107 sections") follow the table the
+#: generator renders: digits outside a region may change, the words may not.
+_NUMBER = re.compile(r"\d+")
+
+
 def outside(text: str) -> str:
-    """``text`` without its generated regions (markers included): what a generator must leave."""
-    return _REGION.sub("", text)
+    """``text`` without its generated regions (markers included) and with its numbers blanked:
+    what a generator must leave as it was."""
+    return _NUMBER.sub("#", _REGION.sub("", text))
 
 
 def read_all(repo: Path, files: Iterable[str]) -> dict[str, bytes | None]:

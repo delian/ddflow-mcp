@@ -207,3 +207,17 @@ def test_an_edited_recipes_file_gets_no_derived_route(proj):
     code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
     assert code == 3  # the commands are not the trusted checkout's: a person is asked
     assert _events(proj, "pins.regenerated") == []
+
+
+def test_a_count_in_the_prose_around_a_region_may_follow_the_table():
+    before = {
+        "d.md": b"3 knobs listed\n<!-- ddflow:begin x sha=000000000000 -->\nb\n<!-- ddflow:end x -->\n"
+    }
+    counted = {
+        "d.md": b"4 knobs listed\n<!-- ddflow:begin x sha=111111111111 -->\nc\n<!-- ddflow:end x -->\n"
+    }
+    reworded = {
+        "d.md": b"3 rules listed\n<!-- ddflow:begin x sha=000000000000 -->\nb\n<!-- ddflow:end x -->\n"
+    }
+    assert PD.outside_changed(before, counted) == []
+    assert PD.outside_changed(before, reworded) == ["d.md"]

@@ -40,7 +40,7 @@ tree, and it never writes the real one.
 output of code: the README tables, the knob table, default.toml. An agent's `pins regenerate` of a
 stale derived pin files no request at all. The recipe's own `check` must accept the result, a
 generated region (`<!-- ddflow:begin NAME sha=... -->`) edited by hand is refused, text outside the
-region may not change (the run is undone), and the recipes file must be the primary checkout's own.
+region may not change, except the numbers of a count in the prose (the run is undone), and the recipes file must be the primary checkout's own.
 A `pins.regenerated` event records it. `[pins].behavioural` lists the pins that record expected
 behaviour (golden snapshots, transcripts, result schemas): those, and any recipe in neither list,
 still ask a person. A name in both lists is behavioural. The lists are the operator's to edit.
