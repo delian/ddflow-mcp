@@ -1,0 +1,88 @@
+# The process ledger and reaper
+
+ddflow starts processes: lane children, gate and suite runs, companion daemons, pty
+supervisors. When the one that started them dies, they can outlive it. The **ledger** records
+what ddflow started and who owns it; the **reaper** stops the ones whose owner is gone. The
+boundary is **ownership, never a command pattern**: ddflow stops a process only if its own log
+says ddflow started it.
+
+## What is recorded
+
+Each `proc.started` event carries the process's identity as the kernel gives it: **boot id +
+pid + start time** (a recycled pid has another start time, and another boot is another machine
+life), its command line, working directory and process group, what started it (`kind`: lane,
+gate, ci, companion, pty), its owner (a lane, session or item, and the owner's own pid and
+start time), the scope unit if any, and a **lifetime class**:
+
+| lifetime | meaning | an orphan when |
+| --- | --- | --- |
+| `ephemeral` | ends with its owner: a gate, a suite, a lane's child | its owner process is gone |
+| `durable` | outlives its owner on purpose: a detached job | older than `[procs].max_age_s` (0: never) and its owner is gone |
+| `shared-daemon` | serves several owners: a companion daemon | older than `[procs].max_age_s` (0: never) and its owner is gone |
+
+`proc.ended` closes an entry whose process is known to be over (it ended, its pid was recycled,
+the machine restarted). `proc.reaped` records a reap. The ledger is a pure function of the log
+(`ddflow/services/procs/ledger.py`); `ddflow procs` shows the open entries.
+
+A writer takes the identity from `/proc` through the `ProcControl` port, not from the caller, and
+refuses a process that is not running. **Which spawn sites record themselves** is not part of this
+page yet: the writer exists (`ledger.record_started`, and `--record` for a caller) and the sites are
+wired by the containment port (PC-containment-port), so today the ledger holds what a caller records.
+
+## Using it
+
+```
+ddflow procs                  # the open entries and what is true of each now
+ddflow procs --orphans        # only those whose owner is gone
+ddflow procs --reap           # stop those (SIGTERM, grace, SIGKILL)
+ddflow procs --lookalikes     # also list unrecorded companion-daemon lookalikes
+ddflow procs --record PID --kind job [--lifetime durable] [--owner-pid N]   # record one you started
+```
+
+`--record` writes a `proc.started` for a process the caller started: it must be a **descendant of
+this process or of its parent** (the shell or agent that ran the command), so no one can enrol an
+unrelated process into what the reaper may stop. `--owner-pid` names the process whose death makes
+it an orphan; it vouches for nothing.
+
+MCP: `ddflow_view action=procs` with `orphans`, `reap`, `lookalikes`, `record`, `kind`, `lifetime`, `owner`, `owner_pid`. Exit `0` fine, `2` when
+`--reap` found nothing to do (never read as success), `3` when `[procs].reap` is `off`.
+
+## What the reaper never does
+
+- It signals only an entry of the ledger, and re-reads the identity **at the moment of the
+  signal**: another start time (a recycled pid), another boot, another command line, or a
+  process that is gone is **not signalled**. A recycled pid or a gone process is only closed in
+  the ledger.
+- It never stops a process whose owner is alive, however old.
+- It never signals this process, pid 1, or this process's own group. The process group is
+  signalled only when the entry says ddflow made the group for it and the process still leads
+  that very group.
+- It never matches by name. A process that merely looks like a companion (`--lookalikes`) is
+  **listed, not stopped**: ddflow prints its pid, command and working directory and leaves the
+  decision to a person.
+- It is bounded: `[procs].max_per_pass` stops per run, `[procs].grace_s` between TERM and KILL.
+- Nothing reaps by itself: there is no automatic pass; a person or an agent asks for it.
+
+## Configuration
+
+`[procs]` (file, `ddflow config`, `--local`, `DDFLOW_PROCS_*`, MCP `ddflow_configure`):
+
+| knob | default | |
+| --- | --- | --- |
+| `reap` | `request` | `request`: reaping on `ddflow procs --reap`; `off`: never |
+| `grace_s` | 5 | seconds from SIGTERM to SIGKILL |
+| `max_per_pass` | 20 | stops per run |
+| `max_age_s` | 0 | age after which a durable or shared-daemon process whose owner is gone, or a process with no owner process, is an orphan (0: never) |
+| `lookalike` | `["roborev daemon"]` | command-line fragments `--lookalikes` names |
+
+## Ports and adapters
+
+Reading a process and signalling it go through the `ProcControl` port
+([adapter page](../ddflow/adapters/proccontrol.md)); the unrecorded-lookalike list uses the
+`ProcTable` snapshot (`procscan`). Both have fakes, and the tests never signal a real process:
+`tests/test_procs_reaper.py` runs on `FakeProcControl` and a fake clock.
+
+## Platforms
+
+Linux reads `/proc`. A host without it reports every process as not confirmable, which the reaper
+reads as "gone/unknown", never as "safe to signal": it signals nothing it could not verify.

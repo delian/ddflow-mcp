@@ -186,6 +186,7 @@ from .phases import phase_lift
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
 from .plan_request import plan_request_pack
 from .probe import probe as conflict_probe
+from .procs import procs
 from .records import record_resource_listing, record_resource_read
 from .report import item_report, show_report
 from .reporting import (
@@ -307,6 +308,7 @@ __all__ = [
     "completion_verdict",
     "configure",
     "conflict_probe",
+    "procs",
     "decision_add",
     "decision_applicable",
     "decision_list",
