@@ -83,6 +83,21 @@ class PinsConfig:
         check=int_at_least(0),
     )
 
+    derived: list[str] = knob(
+        factory=lambda: ["readme-*", "default-toml"],
+        doc="Pin recipes (names, `*` globs allowed) whose files are DERIVED: the deterministic output of code (README tables, the knob table, tool tables, default.toml). An agent's `pins regenerate` re-records a stale derived pin WITHOUT an approval, because it can only reflect the code, and proves it with the recipe's own `check`; the run is refused when a generated region was edited by hand, and a recipe that changed text outside its generated region is undone. The recipes file must be the primary checkout's own. A name also in `behavioural`, or in neither list, still asks a person.",
+    )
+    behavioural: list[str] = knob(
+        factory=lambda: [
+            "golden-snapshots",
+            "setup-ops-transcript",
+            "result-schemas",
+            "knowledge-pin",
+            "loop-transcript",
+        ],
+        doc="Pin recipes (names, `*` globs allowed) whose files record expected BEHAVIOUR (golden snapshots, transcripts, result schemas): re-recording one can bless a regression, so an agent's `pins regenerate` asks a person (or a policy the operator switched on). A recipe in neither this list nor `derived` is treated the same way.",
+    )
+
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---
 
     baseline_globs: list[str] = knob(

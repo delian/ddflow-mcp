@@ -1,0 +1,80 @@
+"""Derived pins: generator output that needs no consent (PIN-derived-auto).
+
+A pin is DERIVED when `[pins].derived` names it (a README table, the knob table, default.toml):
+re-recording it can only reflect the code, so an agent's `pins regenerate` does it without an
+approval, provided the recipe's own `check` proves the result, no generated region carried a
+hand edit, and nothing outside a generated region changed. Pure functions here; the door
+(`api.pin_derived`) runs the recipes and records the event.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from ..core.digest import content_digest
+
+#: `<!-- ddflow:begin NAME sha=<12 hex> -->` ... `<!-- ddflow:end NAME -->` (D-doc-regions).
+_REGION = re.compile(
+    r"^<!-- ddflow:begin (?P<name>\S+) sha=(?P<sha>[0-9a-f]{12}) -->\r?\n"
+    r"(?P<body>.*?)\r?\n?^<!-- ddflow:end (?P=name) -->\r?$",
+    re.M | re.S,
+)
+
+
+def matches(name: str, patterns: Iterable[str]) -> bool:
+    return any(fnmatchcase(name, p) for p in patterns)
+
+
+def is_derived(name: str, derived: Sequence[str], behavioural: Sequence[str]) -> bool:
+    """Derived only when listed so and NOT also listed behavioural (the safer reading wins)."""
+    return matches(name, derived) and not matches(name, behavioural)
+
+
+def hand_edited(text: str) -> list[str]:
+    """The names of the generated regions in ``text`` whose body no longer hashes to the sha
+    their begin marker recorded."""
+    bad = []
+    for m in _REGION.finditer(text):
+        body = m["body"].replace("\r\n", "\n")
+        if content_digest(body, length=12) != m["sha"]:
+            bad.append(m["name"])
+    return bad
+
+
+def outside(text: str) -> str:
+    """``text`` without its generated regions (markers included): what a generator must leave."""
+    return _REGION.sub("", text)
+
+
+def read_all(repo: Path, files: Iterable[str]) -> dict[str, bytes | None]:
+    """``{file: bytes or None}`` for every file under ``files`` (a directory is walked)."""
+    out: dict[str, bytes | None] = {}
+    for f in files:
+        p = Path(repo) / f
+        names = sorted(q for q in p.rglob("*") if q.is_file()) if p.is_dir() else [p]
+        for q in names:
+            try:
+                out[str(q.relative_to(repo))] = q.read_bytes()
+            except FileNotFoundError:
+                out[str(q.relative_to(repo))] = None
+    return out
+
+
+def outside_changed(before: dict[str, bytes | None], after: dict[str, bytes | None]) -> list[str]:
+    """The files whose text OUTSIDE the generated regions differs between the two readings. A
+    file that holds no region is wholly generated (default.toml): never listed."""
+    changed = []
+    for f, new in after.items():
+        old = before.get(f)
+        if old is None or new is None:
+            continue
+        try:
+            a, b = old.decode("utf-8"), new.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if _REGION.search(a) and outside(a) != outside(b):
+            changed.append(f)
+    return sorted(changed)

@@ -91,3 +91,17 @@ def approved(pending, chosen):
     if pending is not None and pending.names is not None:
         return [r for r in chosen if r.name in pending.names] if chosen else None
     return chosen
+
+
+def unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:
+    """The refusal for an ``--only`` name that is no recipe (the message `PN.regenerate` gives),
+    else None; a broken recipes file is left for the regeneration itself to report."""
+    if not only:
+        return None
+    try:
+        names = {r.name for r in PN.load_recipes(repo, cfg)}
+    except ValueError:
+        return None
+    if only in names:
+        return None
+    return O.failed("pins", f"no pin named {only!r} in {cfg.pins.recipes_file}")

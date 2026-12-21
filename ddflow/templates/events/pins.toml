@@ -1,0 +1,8 @@
+# Event kinds owned by pins. One [[kind]] per kind.
+
+[[kind]]
+name = "pins.regenerated"
+doc = "Derived pin files (README tables, the knob table, default.toml) were re-recorded without an approval, the recipe's own check proving the output."
+fields = { "agent" = ["str"], "files" = ["list"], "proved" = ["str"], "recipes" = ["list"] }
+lookup = { "agent" = "who re-recorded them", "files" = "the pin files whose bytes changed", "proved" = "what proved the output (the recipe's check)", "recipes" = "the derived recipes re-recorded" }
+exempt = "a record of generated output re-recorded; it adds no authored text to compare"
