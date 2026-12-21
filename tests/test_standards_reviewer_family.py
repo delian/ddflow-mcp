@@ -107,3 +107,25 @@ def test_a_bare_pass_that_settles_a_reviewed_round_keeps_the_reviewer_and_stays_
     run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "fixed")
     show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
     assert show["gates"]["standards"]["outcome"] == "passed", show["gates"]["standards"]
+
+
+def test_an_unavailable_attempt_does_not_lend_its_reviewer_to_a_later_bare_pass(repo):
+    _item(repo)
+    run_cli(
+        repo, "gate", "record", "T1", "standards", "--outcome", "unavailable", "--reason", "down",
+        "--reviewer-model", "gemini-2.5-pro",
+    )  # fmt: skip
+    run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x")
+    show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
+    assert show["gates"]["standards"]["outcome"] == "partial", show["gates"]["standards"]
+
+
+def test_a_passing_standards_command_gate_is_partial_too(repo):
+    _item(repo)
+    (repo / ".ddflow" / "gates.toml").write_text(
+        '[gate.standards]\ncommand = "echo clean"\ncwd = "repo"\n'
+    )
+    run_cli(repo, "claim", "T1", "--no-worktree")
+    code, out, err = run_cli(repo, "gate", "run", "T1", "standards")
+    show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
+    assert show["gates"].get("standards", {}).get("outcome") == "partial", (out, err, show["gates"])

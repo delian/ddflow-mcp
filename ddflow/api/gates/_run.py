@@ -557,6 +557,15 @@ def _deferred_ci(
     return settled, why or reason
 
 
+def _reviewed_round(it, gate: str):
+    """The evidence of the round a bare record would settle: a prior record that really judged
+    (passed, failed or partial), never an `unavailable` or skipped one (nobody reviewed)."""
+    rec = it.gates.get(gate)
+    return (
+        rec.evidence if rec is not None and rec.outcome in ("passed", "failed", "partial") else None
+    )
+
+
 def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyword-only
     repo: Path,
     item: str,
@@ -695,7 +704,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
         by,
         skip=skip,
         cfg=cfg,
-        prior=(it.gates[gate].evidence if gate in it.gates else None),
+        prior=_reviewed_round(it, gate),
     )
     note = " ".join(filter(None, [note, anon]))
     if why := _unconfigured_route(repo, wt, item, gate, result, ev):
