@@ -81,7 +81,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
 
     log, cfg, st = _load(repo, agent)
     spans = 0
-    for name in ("title", "rule", "why", "how", "summary"):
+    for name in ("title", "rule", "why", "how", "summary", "pattern"):
         clean, n = strip_private(getattr(draft, name) or "")
         if n:
             draft = replace(draft, **{name: clean})

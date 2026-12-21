@@ -101,3 +101,15 @@ def test_private_only_capture_is_empty(repo):
     log = EventLog(repo)
     assert S.capture_prompt(log, Config(), "h1", f"<private>{SECRET}</private>") == "empty"
     assert not log.read_all()
+
+
+def test_lesson_pattern_is_stripped_before_the_scan(repo):
+    (repo / "a.txt").write_text("foo\n")
+    out = A.lesson_add(
+        repo,
+        A.LessonDraft(title="t", rule="r", pattern=f"<private>{SECRET}</private>foo", globs="*.txt"),
+        agent="a",
+    )
+    assert out.data["private_spans"] == 1
+    assert out.data["sites"] == 1  # scanned as `foo`, the pattern that is stored
+    assert SECRET not in _stored(repo)
