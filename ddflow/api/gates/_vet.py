@@ -339,10 +339,9 @@ def _anonymous_standards(
     reason: str,
     ev: dict[str, Any],
     by: str,
-    *,
     skip: bool,
     cfg=None,
-    prior=None,
+    it=None,
 ) -> tuple[str, str, str]:
     """(result, reason, note) for a `standards` PASS no reviewer stands behind. A pass that
     names no reviewer model and carries no verified roborev job or declared family shows no
@@ -357,7 +356,12 @@ def _anonymous_standards(
     roborev = ev.get("roborev") or {}
     # A bare record that settles a review keeps the reviewer of the round it settles (the fold's
     # `_carry_reviewer`): judge the evidence it will END with, not only what was typed.
-    carried = any((prior or {}).get(k) for k in ("model", "family", "reviewer"))
+    rec = it.gates.get(gate) if it is not None else None
+    # only a round that really judged lends its reviewer: not an unavailable or skipped one
+    prior = (
+        rec.evidence if rec is not None and rec.outcome in ("passed", "failed", "partial") else {}
+    )
+    carried = any(prior.get(k) for k in ("model", "family", "reviewer"))
     if carried or by or ev.get("model") or ev.get("family") or roborev.get("verified"):
         return result, reason, ""
     why = (

@@ -557,15 +557,6 @@ def _deferred_ci(
     return settled, why or reason
 
 
-def _reviewed_round(it, gate: str):
-    """The evidence of the round a bare record would settle: a prior record that really judged
-    (passed, failed or partial), never an `unavailable` or skipped one (nobody reviewed)."""
-    rec = it.gates.get(gate)
-    return (
-        rec.evidence if rec is not None and rec.outcome in ("passed", "failed", "partial") else None
-    )
-
-
 def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyword-only
     repo: Path,
     item: str,
@@ -623,10 +614,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     ordered = _order_gate(log, cfg, st, item, gate, recording=True, defs=gates, repo=repo)
     if isinstance(ordered, O.Outcome):
         return ordered
-    # The `warn` note. Carried rather than printed, so the surface decides where it goes
-    # -- and so it is not silently lost, which is exactly what happened when this moved
-    # out of `cmd_gate`: the api computed `ahead` and threw it away, and
-    # `test_recording_a_gate_out_of_order_says_so` caught it on the full suite.
+    # The `warn` note: carried, not printed, so the surface decides where it goes (it was once
+    # computed and dropped: test_recording_a_gate_out_of_order_says_so).
     warning = R.Order(ordered).note(gate, cfg.gates.enforce_order)
     warning = _not_gated_skip_note(
         warning,
@@ -696,16 +685,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
     by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
-    result, reason, anon = _anonymous_standards(
-        gate,
-        result,
-        reason,
-        ev,
-        by,
-        skip=skip,
-        cfg=cfg,
-        prior=_reviewed_round(it, gate),
-    )
+    result, reason, anon = _anonymous_standards(gate, result, reason, ev, by, skip, cfg, it)
     note = " ".join(filter(None, [note, anon]))
     if why := _unconfigured_route(repo, wt, item, gate, result, ev):
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)

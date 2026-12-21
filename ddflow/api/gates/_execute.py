@@ -375,7 +375,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             return cancelled
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.
     # a standards pass no reviewer stands behind is partial here too (GR-standards-needs-reviewer-family)
-    result, reason, _anon = _anonymous_standards(gate, result, reason, ev, "", skip=False, cfg=cfg)
+    result, reason, _anon = _anonymous_standards(gate, result, reason, ev, "", False, cfg, it)
     measured = (log, cfg, repo, it, gate, result)  # what `record_measured` is told first
     R.record_measured(*measured, evidence=ev, reason=reason, gates=gates, forced=forced)
     if result == "partial" and ((ev.get("baseline") or {}).get("auto") or {}).get("accepted"):
