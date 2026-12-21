@@ -59,6 +59,14 @@ accept_chat_for_t3 = false
 forbid_chat_for_t3 = false
 require_approval = []
 
+[autodrive]
+resume = "advise"
+lane_cap = 5
+per_tick = 2
+retries = 3
+backoff_s = 300
+window_s = 21600
+
 [baseline]
 keep = 14
 source = "recorded"
@@ -345,6 +353,7 @@ kind_pipelines = {}
 required = ["implement", "unit_tests", "merge"]
 merge_blocked_by_failed = ["ci"]
 unavailable_is_failure = false
+standards_needs_reviewer = true
 allow_skip_with_reason = true
 skip_followup = "auto"
 require_outcome = true

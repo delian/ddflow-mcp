@@ -333,6 +333,48 @@ def _roborev_reviewer(
     )
 
 
+def _anonymous_standards(
+    gate: str,
+    result: str,
+    reason: str,
+    ev: dict[str, Any],
+    by: str,
+    skip: bool,
+    cfg=None,
+    it=None,
+) -> tuple[str, str, str]:
+    """(result, reason, note) for a `standards` PASS no reviewer stands behind. A pass that
+    names no reviewer model and carries no verified roborev job or declared family shows no
+    reviewer family or tier, so it cannot meet the independence rule: it is recorded
+    ``partial`` (a coverage gap merge refuses until the pass is re-recorded naming the reviewer that
+    ran, or the operator skips the gate), never ``passed``
+    (GR-standards-needs-reviewer-family)."""
+    if skip or gate != "standards" or result != "passed":
+        return result, reason, ""
+    if cfg is not None and not cfg.gates.standards_needs_reviewer:
+        return result, reason, ""
+    roborev = ev.get("roborev") or {}
+    # A bare record that settles a review keeps the reviewer of the round it settles (the fold's
+    # `_carry_reviewer`): judge the evidence it will END with, not only what was typed.
+    rec = it.gates.get(gate) if it is not None else None
+    # only a round that really judged lends its reviewer: not an unavailable or skipped one
+    prior = (
+        rec.evidence if rec is not None and rec.outcome in ("passed", "failed", "partial") else {}
+    )
+    carried = any(prior.get(k) for k in ("model", "family", "reviewer"))
+    if carried or by or ev.get("model") or ev.get("family") or roborev.get("verified"):
+        return result, reason, ""
+    why = (
+        "no reviewer family or tier recorded (pass `--reviewer-model <model>` of the reviewer "
+        "that ran, e.g. from `roborev review --since <sha>`)"
+    )
+    return (
+        "partial",
+        " -- ".join(filter(None, [reason, why])),
+        f"NOTE: standards recorded partial, not passed: {why}.",
+    )
+
+
 def _route_advice(repo: Path, item: str, gate: str) -> str:
     """What to do instead of choosing a reviewer: the configured ones, or `unavailable`."""
     try:
