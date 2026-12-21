@@ -1066,14 +1066,14 @@
          },
          "ids": {
           "type": "array",
-          "description": "More ids: all are read from one load of the queue; an unknown id is reported, not fatal.",
+          "description": "More ids (one queue load).",
           "items": {
            "type": "string"
           }
          },
          "compact": {
           "type": "boolean",
-          "description": "One row per id (state, phase, needs, holder, gate step)."
+          "description": "One row per id."
          },
          "report": {
           "type": "boolean",
@@ -1621,6 +1621,14 @@
          "lines": {
           "type": "integer",
           "description": ""
+         },
+         "items": {
+          "type": "string",
+          "description": "Comma-separated item ids to watch."
+         },
+         "merges": {
+          "type": "integer",
+          "description": "Last N merges, not the window's."
          },
          "depth": {
           "type": "integer",

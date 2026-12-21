@@ -1011,13 +1011,16 @@
 # ---
 # name: test_help[ddflow coordinator-report]
   '''
-  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES]
+  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES] [--items ITEMS] [--merges MERGES]
   
   options:
-    -h, --help     show this help message and exit
-    --since SINCE  a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
-    --rows ROWS    most rows per part, and running items inspected (default [delta].rows)
-    --lines LINES  most lines of text (default [delta].coordinator_lines)
+    -h, --help       show this help message and exit
+    --since SINCE    a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
+    --rows ROWS      most rows per part, and running items inspected (default [delta].rows)
+    --lines LINES    most lines of text (default [delta].coordinator_lines)
+    --items ITEMS    ID,ID: add each item's state, gate step, holder, heartbeat and merge line
+                     (bounded by --rows)
+    --merges MERGES  list the last N merges, whatever --since says (default: the window's)
   
   '''
 # ---
