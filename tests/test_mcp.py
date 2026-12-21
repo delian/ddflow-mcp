@@ -72,6 +72,11 @@ def test_every_tool_has_a_valid_schema_and_a_real_description():
             assert body["description"], f"{name}.{prop} is undocumented"
 
 
+def test_coordinator_report_since_has_a_description():
+    schema = _schema(TOOLS["ddflow_coordinator_report"])
+    assert schema["properties"]["since"]["description"]
+
+
 def test_tools_list_matches_the_registry(proj):
     """The flat `all` tier lists the registry less the rarely used tools (`[mcp].rare_tools`,
     MTD-move-rare-tools-out-of-default); `tests/test_mcp_rare_tools.py` pins that `full` lists them."""
