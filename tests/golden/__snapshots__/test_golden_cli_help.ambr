@@ -4263,13 +4263,15 @@
 # ---
 # name: test_help[ddflow show]
   '''
-  usage: ddflow show [-h] [--history] id
+  usage: ddflow show [-h] [--compact] [--history] id [ID ...]
   
   positional arguments:
     id
+    ID          more ids, read from the same single load of the queue
   
   options:
     -h, --help  show this help message and exit
+    --compact   one line per id: state, phase, needs, holder, gate step
     --history   list every correction of the record, in order (default: the latest per field)
   
   '''
