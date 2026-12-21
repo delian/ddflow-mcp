@@ -46,6 +46,19 @@ def host_line(repo: Path, cfg: Any, probe: HostResources | None = None) -> str:
     return line
 
 
+def brief_block(repo: Path, cfg: Any) -> str:
+    """The line plus a blank line for the brief, and only when the host is not ok: a quiet host
+    adds nothing to the start cost and the brief stays deterministic."""
+    line = host_line(repo, cfg)
+    return "" if not line or line.startswith("host: ok") else line + "\n\n"
+
+
+def text_suffix(repo: Path, cfg: Any) -> str:
+    """``"\n<line>"`` to append to a text view, or ``""`` when there is no line."""
+    line = host_line(repo, cfg)
+    return f"\n{line}" if line else ""
+
+
 def doctor_notes(repo: Path, cfg: Any, probe: HostResources | None = None) -> list[str]:
     """What `ddflow doctor` says about the host (never a problem, only notes): the line when the
     level is not ok, and which figures this platform cannot supply and why."""

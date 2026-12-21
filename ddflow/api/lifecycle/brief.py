@@ -546,14 +546,8 @@ def brief(
     # What the agent may have wrong about the code: the base moved, or the task text is older.
     text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
-    # One line beside the parallel line, only when the host is not ok: a quiet host adds
-    # nothing to the start cost and the brief stays deterministic.
-    host_text = HL.host_line(repo, cfg)
-    if host_text.startswith("host: ok"):
-        host_text = ""
-    text = (
-        inbox_text + paused_text + status_text + (host_text + "\n\n" if host_text else "") + text
-    )  # delivery and queue warnings come first
+    host_text = HL.brief_block(repo, cfg)  # beside the parallel line; only when the host is not ok
+    text = inbox_text + paused_text + status_text + host_text + text  # warnings come first
     return O.ok(
         "brief",
         brief=text,
