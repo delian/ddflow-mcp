@@ -9,7 +9,13 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from conftest import run_cli
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "true")
 
 
 def _item(repo):
@@ -55,3 +61,11 @@ def test_other_gates_and_other_outcomes_are_untouched(repo):
     show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
     assert show["gates"]["dedupe"]["outcome"] == "passed"
     assert show["gates"]["standards"]["outcome"] == "unavailable"
+
+
+def test_the_knob_turns_it_off(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
+    _item(repo)
+    run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x")
+    show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
+    assert show["gates"]["standards"]["outcome"] == "passed"

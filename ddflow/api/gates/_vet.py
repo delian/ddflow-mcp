@@ -334,7 +334,7 @@ def _roborev_reviewer(
 
 
 def _anonymous_standards(
-    gate: str, result: str, reason: str, ev: dict[str, Any], by: str, *, skip: bool
+    gate: str, result: str, reason: str, ev: dict[str, Any], by: str, *, skip: bool, cfg=None
 ) -> tuple[str, str, str]:
     """(result, reason, note) for a `standards` PASS no reviewer stands behind. A pass that
     names no reviewer model and carries no verified roborev job or declared family shows no
@@ -342,6 +342,8 @@ def _anonymous_standards(
     ``partial`` (a coverage gap merge refuses until a person accepts it), never ``passed``
     (GR-standards-needs-reviewer-family)."""
     if skip or gate != "standards" or result != "passed":
+        return result, reason, ""
+    if cfg is not None and not cfg.gates.standards_needs_reviewer:
         return result, reason, ""
     roborev = ev.get("roborev") or {}
     if by or ev.get("model") or ev.get("family") or roborev.get("verified"):
