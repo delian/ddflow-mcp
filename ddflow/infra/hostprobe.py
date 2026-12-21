@@ -31,6 +31,8 @@ _UNLIMITED_BYTES = 2**60
 _CPU_MAX_FIELDS = 2  # cpu.max is "<quota|max> <period>"
 
 
+#: What a reader may raise for "cannot tell": each becomes an unknown figure with a reason.
+_READER_ERRORS = (OSError, ValueError, ArithmeticError, AttributeError, Unavailable)
 _STRUCTURAL = ("filesystems", "reasons")
 
 
@@ -214,7 +216,7 @@ class HostProbe:
         def run() -> None:
             try:
                 box["value"] = fn()
-            except BaseException as exc:  # handed back to the caller's guard
+            except _READER_ERRORS as exc:  # handed back to the caller's guard
                 box["error"] = exc
 
         worker = threading.Thread(target=run, daemon=True)
@@ -224,19 +226,15 @@ class HostProbe:
             raise Unavailable(f"timed out after {self.timeout_s:g}s (a stalled filesystem?)")
         if "error" in box:
             raise box["error"]  # type: ignore[misc]
-        return box.get("value")
+        if "value" not in box:
+            raise Unavailable("the reader failed unexpectedly")
+        return box["value"]
 
     # -- port ------------------------------------------------------------------------
     def _guard(self, out: _Fold, names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
         try:
             return self._bounded(fn)
-        except (
-            OSError,
-            ValueError,
-            ArithmeticError,
-            AttributeError,
-            Unavailable,
-        ) as exc:  # unknown
+        except _READER_ERRORS as exc:  # unknown
             why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
             for n in names:
                 out.reasons[n] = " ".join(why.split())[:160] or type(exc).__name__
