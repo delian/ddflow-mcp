@@ -14,6 +14,7 @@ the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 
 from __future__ import annotations
 
+import itertools
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -63,7 +64,8 @@ def _is_supervisor(command: Any, supervisor: str) -> bool:
     else:
         argv = [str(a) for a in command]
     return bool(argv) and (
-        argv[0] == supervisor or any(p == "-m" and n == supervisor for p, n in zip(argv, argv[1:]))
+        argv[0] == supervisor
+        or any(p == "-m" and n == supervisor for p, n in itertools.pairwise(argv))
     )
 
 

@@ -208,3 +208,22 @@ def test_the_wait_never_sleeps_past_its_bound(proj, monkeypatch):
     assert slept == [2.0]
     assert "needs-resume" in REG.read(proj, "L1").detail
     proc.wait()
+
+
+def test_the_supervisor_recording_its_pid_after_the_entry_was_read_is_the_same_run(
+    proj, monkeypatch
+):
+    e = _lane(proj)  # ``e`` predates the pid write, as in supervise()
+    now = REG.read(proj, "L1")
+    now.supervisor_pid = 4242
+    REG.write(now)
+    proc = _job(proj, 1.5, proj / "job.log")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        SS.spawn_run, "resume", lambda *a, **k: calls.append("r") or type("R", (), {"exit": 0})()
+    )
+    assert SS.job_follow_up(
+        proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1), "unfinished"
+    )
+    assert calls == ["r"]
+    proc.wait()

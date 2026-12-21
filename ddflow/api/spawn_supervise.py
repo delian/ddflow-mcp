@@ -226,6 +226,11 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR)
     if not live:
         return False
+    base = REG.read(
+        repo, lane
+    )  # a fresh read: ``e`` predates the supervisor's own pid/state writes
+    if base is None:
+        return False
     waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
     ids = ", ".join(j.id for j in live)
     if wait_s > 0:
@@ -238,7 +243,7 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
             _load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR
         )
     now = REG.read(repo, lane)
-    if now is None or not JW.same_run(e, now):
+    if now is None or not JW.same_run(base, now):
         return True  # another run took the lane while it waited: this follow-up is stale
     if live:
         REG.update(
