@@ -57,7 +57,8 @@ COMMANDS: tuple[Command, ...] = (
                 approval=a.get("approval") or "",
                 why=a.get("why") or "",
             )
-            if _api().operations.pins_document(a) in ("regenerate", "merge-driver", "drivers", "refresh-main")
+            if _api().operations.pins_document(a)
+            in ("regenerate", "merge-driver", "drivers", "refresh-main")
             else _api().pins(
                 repo,
                 a["document"],

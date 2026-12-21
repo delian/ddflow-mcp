@@ -551,7 +551,9 @@ def _evidence_for(repo: Path, cfg, st, agent: str, only: str, previewer) -> Call
         items = tuple(
             i.id
             for i in st.items.values()
-            if i.lease is not None and i.lease.holder == agent and i.lease.live(now, cfg.lease.grace_s)
+            if i.lease is not None
+            and i.lease.holder == agent
+            and i.lease.live(now, cfg.lease.grace_s)
         )
         if cfg.pins.evidence_preview:
             prev = (previewer or PE.ScratchPreviewer()).preview(repo, cfg, only=only)

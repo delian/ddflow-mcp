@@ -196,3 +196,23 @@ def test_an_unreadable_pin_file_makes_the_preview_unavailable_not_empty(proj, mo
     monkeypatch.setattr(Path, "read_bytes", broken)
     got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
     assert "pin.txt" in got.unavailable and not got.diffs
+
+
+def test_the_line_budget_is_shared_fairly_so_every_changed_file_shows_real_lines():
+    big = PE.FileDiff("golden/a.ambr", 100, 0, tuple(f"+a{i}" for i in range(100)), "")
+    mid = PE.FileDiff("golden/b.ambr", 0, 50, tuple(f"-b{i}" for i in range(50)), "")
+    one = PE.FileDiff("default.toml", 2, 0, ("+x = 1", "+y = 2"), "")
+    out = PE.evidence_lines(PE.Preview((big, mid, one), ""), items=(), max_lines=9, chars=60)
+    shown = [ln.strip() for ln in out if ln.strip()[:2] in ("+a", "-b", "+x", "+y")]
+    assert len(shown) <= 9  # still bounded overall by the knob
+    assert sum(ln.startswith("+a") for ln in shown) >= 3
+    assert sum(ln.startswith("-b") for ln in shown) >= 3
+    assert {"+x = 1", "+y = 2"} <= set(shown)  # a short file shows all of its lines
+    assert any("more changed lines" in ln for ln in out)
+
+
+def test_more_files_than_budget_says_which_files_got_no_lines():
+    diffs = tuple(PE.FileDiff(f"f{i}", 1, 0, (f"+l{i}",), "") for i in range(6))
+    out = PE.evidence_lines(PE.Preview(diffs, ""), items=(), max_lines=3, chars=60)
+    assert sum(ln.strip().startswith("+l") for ln in out) == 3
+    assert any("not quoted" in ln for ln in out)

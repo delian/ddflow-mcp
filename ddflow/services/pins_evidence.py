@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..config import Config
 from ..adapters import fsio
+from ..config import Config
 from ..infra import git as G
 from . import pins as PN
 
@@ -73,16 +73,38 @@ def evidence_lines(
     total_a = sum(d.added for d in preview.diffs)
     total_r = sum(d.removed for d in preview.diffs)
     out.append(f"  diff: {len(preview.diffs)} file(s), +{total_a} -{total_r}")
-    budget = max(max_lines, 0)
-    for d in preview.diffs:
+    share = _shares([len(d.lines) for d in preview.diffs], max_lines)
+    unquoted = 0
+    for d, n in zip(preview.diffs, share, strict=True):
         note = f" ({flat(d.note, chars)})" if d.note else ""
         out.append(f"    {flat(d.path, chars)}  +{d.added} -{d.removed}{note}")
-        shown = d.lines[:budget]
-        budget -= len(shown)
-        out.extend(f"      {flat(ln, chars)}" for ln in shown)
-        if len(d.lines) > len(shown):
-            out.append(f"      ({len(d.lines) - len(shown)} more changed lines)")
+        out.extend(f"      {flat(ln, chars)}" for ln in d.lines[:n])
+        if len(d.lines) > n:
+            out.append(f"      ({len(d.lines) - n} more changed lines)")
+        unquoted += 1 if d.lines and n == 0 else 0
+    if unquoted:
+        out.append(
+            f"  ({unquoted} changed file(s) not quoted: the [pins].evidence_lines budget is spent)"
+        )
     return out
+
+
+def _shares(sizes: Sequence[int], budget: int) -> list[int]:
+    """How many changed lines each file may quote: the budget dealt out one line at a time to
+    every file that still has some, so each changed file shows real lines (a short file shows
+    all of its own) and the total stays within ``budget``."""
+    got = [0] * len(sizes)
+    left = max(budget, 0)
+    while left > 0:
+        grew = False
+        for i, size in enumerate(sizes):
+            if left > 0 and got[i] < size:
+                got[i] += 1
+                left -= 1
+                grew = True
+        if not grew:
+            break
+    return got
 
 
 def diff_text(path: str, old: bytes | None, new: bytes | None) -> FileDiff | None:
@@ -113,7 +135,11 @@ def _expand(root: Path, files: Sequence[str]) -> list[str]:
     out: list[str] = []
     for f in files:
         p = root / f
-        out += sorted(str(q.relative_to(root)) for q in p.rglob("*") if q.is_file()) if p.is_dir() else [f]
+        out += (
+            sorted(str(q.relative_to(root)) for q in p.rglob("*") if q.is_file())
+            if p.is_dir()
+            else [f]
+        )
     return out
 
 
