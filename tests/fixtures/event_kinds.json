@@ -1040,6 +1040,15 @@
    },
    "v": 1
   },
+  "pins.regenerated": {
+   "fields": {
+    "agent": ["str"],
+    "files": ["list"],
+    "proved": ["str"],
+    "recipes": ["list"]
+   },
+   "v": 1
+  },
   "port.applied": {
    "fields": {},
    "v": 1

@@ -235,3 +235,20 @@ def test_lesson_cli_reports_no_scan_for_a_private_only_pattern(repo):
         f"<private>{SECRET}</private>",
     )
     assert code == 0 and "inventory" not in out
+
+
+def test_private_spans_in_mapping_keys_are_not_stored(repo):
+    """Bug Bcdac6b1513: `_map_leaves` kept every mapping key, so a span in a key of a nested
+    payload or of `def.fields` reached the shard. The key is stripped; one that empties or
+    collides with another stays distinct (no value is lost) and no span survives."""
+    tag = f"<private>{SECRET}</private>"
+    log = EventLog(repo)
+    log.append(
+        "def.recorded", "d2", {"kind": "story", "fields": {f"k{tag}": "v", tag: "w", "k": "x"}}
+    )
+    log.append("session.note", "s2", {"text": "t", "extra": {f"a{tag}": {f"b{tag}": 1}}})
+    raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
+    assert SECRET not in raw and "<private>" not in raw
+    fields = [e.data["fields"] for e in log.read_all() if e.kind == "def.recorded"][-1]
+    assert set(fields.values()) == {"v", "w", "x"}, fields  # nothing was overwritten
+    assert "k" in fields

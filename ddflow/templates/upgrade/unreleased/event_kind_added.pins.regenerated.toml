@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "pins.regenerated"
+why = "Derived pin files (README tables, the knob table, default.toml) were re-recorded without an approval, the recipe's own check proving the output."
+impact = "additive"
