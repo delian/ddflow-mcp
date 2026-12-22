@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..config_sections._docs import KNOB_DOCS
 from ..config_sections.gates import GatesConfig
@@ -93,7 +94,7 @@ def without_git_identity(env: Mapping[str, str] | None = None) -> dict[str, str]
 
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:
     """``base``, or the process environment: the one place this module reads it."""
-    return os.environ if base is None else base
+    return ENV.snapshot() if base is None else base
 
 
 def own_setting_names() -> frozenset[str]:
