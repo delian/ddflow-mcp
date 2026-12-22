@@ -347,19 +347,25 @@ def snapshot(*, status: bool = True) -> dict[str, object]:
     return snap
 
 
-def _changes(before: dict[str, object], after: dict[str, object]) -> list[str]:
-    out = []
-    if before.get("head") and (stray := stray_commits(str(before["head"]))):
-        out.append(f"fixture commits on the real branch: {stray}")
-    config_unreadable = any(
+def _config_unreadable(before: dict[str, object], after: dict[str, object]) -> bool:
+    if any(
         snap.get(key) == _CONFIG_UNREADABLE
         for snap in (before, after)
         for key in ("config", "bare")
-    ) or (
+    ):
+        return True
+    return (
         bool(before.get("config") or before.get("bare"))
         and after.get("config") == []
         and after.get("bare") == []
     )
+
+
+def _changes(before: dict[str, object], after: dict[str, object]) -> list[str]:
+    out = []
+    if before.get("head") and (stray := stray_commits(str(before["head"]))):
+        out.append(f"fixture commits on the real branch: {stray}")
+    config_unreadable = _config_unreadable(before, after)
     for key in sorted(after):
         if key in ("config", "bare") and config_unreadable:
             out.append(f"{key}: {_CONFIG_UNREADABLE}")
