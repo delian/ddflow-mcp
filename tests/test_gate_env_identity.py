@@ -17,7 +17,7 @@ import _isolation as ISO
 import pytest
 
 from ddflow.config import Config
-from ddflow.services import bisect, gateenv, onboard_tests, pins, repro_facts, reprocheck, smoke
+from ddflow.services import bisect, onboard_tests, pins, repro_facts, reprocheck, smoke
 from ddflow.services import gates as G
 from ddflow.services.ci.runner_stages import stage_env
 from ddflow.services.gateenv import child_env
@@ -39,7 +39,8 @@ def lane_identity(monkeypatch):
 
 def test_every_variable_the_lane_launcher_sets_is_withheld():
     launched = {name for _, names in IDENTITY_ENV for name in names}
-    assert launched <= set(IDENTITY) == set(gateenv.GIT_IDENTITY_VARS)
+    assert launched <= set(IDENTITY)
+    assert not launched & set(child_env())
 
 
 def test_a_gate_command_does_not_see_the_lanes_git_identity(tmp_path):
