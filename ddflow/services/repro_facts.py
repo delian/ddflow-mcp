@@ -21,6 +21,7 @@ from ..core.model import State
 from ..infra import git as G
 from ..infra import proc as P
 from ..infra import worktree as W
+from .gateenv import without_git_identity
 
 #: A variable whose NAME says it holds a secret is recorded as set, never with its value.
 _SECRET_NAME = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE")
@@ -205,7 +206,7 @@ def test_run(repo: Path, test_id: str, nbytes: int, timeout_s: int) -> dict[str,
     # belongs to the run being reproduced.
     env = {
         k: v
-        for k, v in os.environ.items()
+        for k, v in without_git_identity().items()
         if k.upper() != "PYTEST_ADDOPTS" and not k.upper().startswith("PYTEST_XDIST_")
     }
     got = P.capture(argv, timeout=timeout_s, cwd=where, env=env)
