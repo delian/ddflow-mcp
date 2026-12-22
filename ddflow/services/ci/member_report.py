@@ -117,7 +117,9 @@ def report(
         if first_bad
         else ""
     )
-    tail = " ".join(filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines), capped=capped))))
+    tail = " ".join(
+        filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines), capped=capped)))
+    )
     head = f"{why}."
     if len(tail) > chars // 2:  # a small bound: the short form, never a cut instruction
         short = f"Next: check {first_bad}; " if first_bad else "Next: "
