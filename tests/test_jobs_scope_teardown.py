@@ -23,17 +23,22 @@ UNIT = "ddflow-job-lane-1-abc123"
 def _run(tmp_path, plan: UnitPlan, command: str):
     log = tmp_path / "calls.txt"
     exe = tmp_path / "systemctl"
-    exe.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    seen = tmp_path / "log-when-stopped.txt"
+    out = tmp_path / "job.log"
+    exe.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncat {out} > {seen}\n')
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
-    done = subprocess.run(
-        ["/bin/sh", "-c", J._wrapped_planned(command, plan)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=30,
-        stdin=subprocess.DEVNULL,
-    )
+    with out.open("w") as sink:
+        done = subprocess.run(
+            ["/bin/sh", "-c", J._wrapped_planned(command, plan)],
+            stdout=sink,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+    done.stdout = out.read_text()
     return done, log
 
 
@@ -44,7 +49,9 @@ def test_the_scope_is_stopped_after_the_exit_line_and_the_code_survives(tmp_path
     out = tmp_path / "job.log"
     out.write_text(done.stdout)
     assert J.logged_exit(str(out)) == 7, "the exit line is written before the scope goes"
-    assert log.read_text().split() == ["--user", "stop", f"{UNIT}.scope"]
+    assert log.read_text().split() == ["--user", "stop", "--no-block", f"{UNIT}.scope"]
+    when = (tmp_path / "log-when-stopped.txt").read_text()
+    assert J.EXIT_MARK in when, "the exit line was already in the log when the stop was asked"
 
 
 @pytest.mark.parametrize("park", [True, False])

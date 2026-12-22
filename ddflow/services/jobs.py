@@ -67,13 +67,15 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 def _teardown(plan: UnitPlan) -> str:
     """The last lines of a planned launch's script: end the job's OWN scope (PC-shared-daemon-unit).
     The exit line is already written, so what stops with the cgroup (a companion daemon the command
-    started, a `setsid` helper) cannot cost the record. Nothing for the plain launch, and nothing
+    started, a `setsid` helper) cannot cost the record: the LOG's exit line is the job's exit
+    status, not the wrapper's own (the stop is queued without blocking, and the wrapper may be
+    ended by it before its own `exit`). Nothing for the plain launch, and nothing
     for a name that is not a ddflow job scope: the name is the plan's, never a pattern."""
     if not plan.unit or not _OWN_UNIT.fullmatch(plan.unit) or ".." in plan.unit:
         return ""
     return (
         "trap - TERM HUP\n"
-        f"systemctl --user stop {shlex.quote(plan.unit + '.scope')} >/dev/null 2>&1\n"
+        f"systemctl --user stop --no-block {shlex.quote(plan.unit + '.scope')} >/dev/null 2>&1\n"
     )
 
 
