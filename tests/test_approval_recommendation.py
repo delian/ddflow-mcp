@@ -438,3 +438,14 @@ def test_a_readable_store_is_queried_once_for_many_misses(
         got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
         assert "could not read" not in got
     assert len(asked) == 1
+
+
+def test_the_latest_relayer_stands_and_a_repeat_writes_nothing(repo, projects, log, cfg):
+    row = _file(log, cfg)
+    AH.approvals_ask(repo, row["id"], recommend="deny", agent="bot")
+    for agent, choice in (("coord", "approve"), ("coord", "approve"), ("other", "deny")):
+        assert AH.approvals_ask(repo, row["id"], recommend=choice, agent=agent).exit == 0
+    after = asks_of(_state(log))[row["id"]]
+    assert (after["advice"]["by"], after["advice"]["recommend"]) == ("bot", "deny")
+    assert (after["relay_advice"]["by"], after["relay_advice"]["recommend"]) == ("other", "deny")
+    assert len([e for e in log.read_all() if e.kind == "ask.advised"]) == 3
