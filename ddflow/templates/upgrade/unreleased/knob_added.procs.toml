@@ -1,0 +1,36 @@
+# The process ledger's reaper defaults, folded into a release.
+
+[[change]]
+kind = "knob_added"
+key = "procs.reap"
+new = '"request"'
+why = "Reaping a ledgered orphan only on request (`ddflow procs --reap`); nothing is stopped automatically and a process of unknown origin is only listed."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "procs.grace_s"
+new = '5'
+why = "Seconds from SIGTERM to SIGKILL for one reap."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "procs.max_per_pass"
+new = '20'
+why = "At most this many orphans are stopped per `ddflow procs --reap`."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "procs.max_age_s"
+new = '0'
+why = "Age after which a durable or shared-daemon process whose owner is gone is an orphan; 0 never."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "procs.lookalike"
+new = '["roborev daemon"]'
+why = "Command-line fragments `ddflow procs --lookalikes` names; listed only, never stopped."
+impact = "additive"

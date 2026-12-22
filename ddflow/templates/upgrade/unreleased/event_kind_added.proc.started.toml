@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "proc.started"
+why = "ddflow started a process and recorded its identity (boot id, pid, kernel start time) and who owns it."
+impact = "additive"

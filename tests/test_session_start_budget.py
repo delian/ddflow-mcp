@@ -31,7 +31,9 @@ ALWAYS = True
 #: "Raise the ceiling 33800 -> 34000", for the `coordinator_report` action on ddflow_view.
 #: 34000 -> 34100 on 2026-12-21 by the operator (D-start-cost-ceiling-34100-2026-12-21, Q045e9b5c3e):
 #: "Raise the ceiling to 34,100", for the `resources` action on ddflow_view (18 tokens over).
-START_COST_CEILING = 34_100
+#: 34100 -> 34350 on 2026-12-22 by the operator (D-start-cost-ceiling-34350-2026-12-22, Q567f22cb40):
+#: "Raise the ceiling to 34,350", for the `procs` action on ddflow_view (223 tokens over).
+START_COST_CEILING = 34_350
 
 
 def _adopted(repo):
