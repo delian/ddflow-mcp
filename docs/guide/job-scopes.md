@@ -16,3 +16,11 @@ stops: that is PC-companion-lifecycle, not done here.
 The stop is queued without blocking (`--no-block`) after the exit line is in the log. The job's exit
 status is that LOG line (`ddflow job status`), not the wrapper process's own status: the scope's stop
 may end the wrapper before its last statement.
+
+## Gate runs of the suite are contained too
+
+The `unit_tests` and `ci` gate commands (and the base-red probes, which run the same gate) now
+take the same suite scope `ddflow ci run` uses (`[ci].suite_scope`: `auto`, `required`, `off`).
+The scope is stopped when the run ends, whatever its outcome. With `required` and no systemd the
+gate is `unavailable` and never runs uncontained. A gate that is itself `ddflow ci run` is not
+wrapped twice.
