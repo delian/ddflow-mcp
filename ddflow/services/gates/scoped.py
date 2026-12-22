@@ -18,7 +18,6 @@ parameter (None = the default adapter), the same shape as `ci/runner_stages.cont
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -56,7 +55,8 @@ def contained(
     """The unit name for this gate run ("" = the process-group watcher), its scope stopped after.
     Raises `ScopeRefused` where `required` cannot be met."""
     plan = SS.plan(
-        cfg, owner=f"{gdef.id}-{hashlib.sha256(os.fsencode(Path(cwd).resolve())).hexdigest()[:8]}"
+        cfg,
+        owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode('utf-8', 'surrogateescape')).hexdigest()[:8]}",
     )
     if plan.refusal:
         raise ScopeRefused(plan.refusal)
