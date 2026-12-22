@@ -9,6 +9,14 @@ lookup = { "by" = "an actor id, the audit trail's who", "code_presented" = "the 
 exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"
 
 [[kind]]
+name = "ask.advised"
+doc = "An agent recommended approve or deny for a waiting approval request."
+fields = { "by" = ["str"], "id" = ["str"], "recommend" = ["str"], "why" = ["str"] }
+text = ["why"]
+lookup = { "by" = "an actor id, who recommends", "recommend" = "the word approve or deny" }
+exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"
+
+[[kind]]
 name = "ask.expired"
 doc = "A question went unanswered past its expiry."
 fields = { "by" = ["str"], "id" = ["str"] }

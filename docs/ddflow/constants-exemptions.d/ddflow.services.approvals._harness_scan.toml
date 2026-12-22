@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/approvals/_harness_scan.py:KILO_READ_TIMEOUT_S" = 'structural bound on one read-only query of a transcript store ddflow does not own, the same 2 s the adapter it replaces used by default: a read-safety ceiling, not a tunable product default'

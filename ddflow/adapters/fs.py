@@ -300,6 +300,18 @@ def is_executable_file(path: Path | str) -> bool:
     return p.is_file() and os.access(p, os.X_OK)
 
 
+def is_unopenable_file(path: Path | str) -> bool:
+    """Whether ``path`` is a file that cannot be opened for reading, or cannot even be looked at."""
+    p = Path(path)
+    try:
+        if p.is_file():
+            with p.open("rb"):
+                pass
+    except OSError:
+        return True
+    return False
+
+
 def _chmod_dir_fd(fd: int, mode: int) -> None:
     """Permission one open capture directory, never the path a peer may have substituted."""
     try:

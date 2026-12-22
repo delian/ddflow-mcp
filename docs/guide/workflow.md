@@ -375,6 +375,15 @@ nobody needs a terminal to approve. Prompt: "ask me to approve lane template NAM
 `unavailable`, `hold` (the parallel limit or paused admission) or `none` (nothing eligible, with
 the first `swarm.dispatch_why_items` refusals). It starts nothing: launching is a separate step.
 
+The agent that filed an approval request says what it recommends about it, while it waits, with `--recommend
+approve|deny --why TEXT`, on `ddflow approvals request` or, for a request a refusal filed, on
+`ddflow approvals ask ID` before the person sees it. Over MCP, `ddflow_session action=ask` with
+`verb` takes `options=["approve (Recommended)"]` (or deny), and `reason` says why. The words are shown quoted and marked
+untrusted in that choice's description and as `recommended:` in `approvals pending` and `show`.
+They bind nothing (the digest and the question text are unchanged), only a person's answer
+counts, the standing window can never be recommended, and ddflow attaches no recommendation of
+its own.
+
 ## Work that changes shape while you do it
 
 Tasks can be added at any time, including while their parent is being worked — mid-task
