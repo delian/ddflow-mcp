@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1249 knobs across 109 sections, every one documented in place and listed, with its default
+1256 knobs across 109 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=d448e2a4b157 -->
-<details><summary>All 1249 knobs across 109 sections</summary>
+<!-- ddflow:begin README/knobs sha=82a6969f1ffc -->
+<details><summary>All 1256 knobs across 109 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -937,6 +937,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pins.evidence_preview` | `true` |  |
 | `pins.evidence_lines` | `12` |  |
 | `pins.evidence_files` | `20` |  |
+| `pins.derived` | `["readme-*", "default-toml"]` |  |
+| `pins.behavioural` | (long: see `ddflow config --explain`) |  |
+| `pins.snapshot_max_lines` | `20` |  |
+| `pins.snapshot_in_globs` | `true` |  |
+| `pins.snapshot_require_reason` | `true` |  |
+| `pins.snapshot_extra_globs` | `[]` |  |
 | `pins.baseline_globs` | `[]` |  |
 | `pins.mergiraf` | `false` |  |
 | `pins.mergiraf_globs` | `["*.py"]` |  |
@@ -1078,6 +1084,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `review.exclude_globs` | (long: see `ddflow config --explain`) |  |
 | `review.manifest_max_files` | `40` |  |
 | `review.exclude_pin_files` | `true` |  |
+| `review.pin_evidence` | `true` |  |
 | `review.chunk_max_tokens` | `0` |  |
 | `review.split_rounds` | `2` |  |
 | `review.retry_min_answered` | `0.5` |  |
