@@ -533,7 +533,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=310542e68f48 -->
+<!-- ddflow:begin README/commands sha=3c37b60b2e97 -->
 <details><summary>All 129 commands</summary>
 
 | Command | What it does |
@@ -649,7 +649,7 @@ needs a line written by hand here.
 | `ddflow paths` | workflow-path variants: directly-follows, top variants, burst overlap, superseded passes, out-of-order |
 | `ddflow perf` | perf of the host (fingerprint, measuring wrapper) and the perf report (window, filters, format) |
 | `ddflow probe` | would an item's branch merge clean with main or a peer? (exit 1 = conflict, 2 = could not tell) |
-| `ddflow procs` | processes ddflow started (the ledger), its orphans and, on request, stop the orphans |
+| `ddflow procs` | processes ddflow started, their orphans; stop the orphans on request |
 | `ddflow digest` | the operator queue: what waits on a person, as askable entries |
 | `ddflow resources` | host capacity now: cpu, memory, pressure, disk, inodes, pids (null = unknown) |
 | `ddflow roadmap` | see `ddflow roadmap --help` |
@@ -801,7 +801,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=cd3426ffa756 -->
+<!-- ddflow:begin README/tools sha=01500745d248 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -998,7 +998,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Help | `ddflow_help` | core | Describe ddflow, its workflow and capabilities. |
 | view | `ddflow_archdeps` | standard | The external-dependency census as a read-only report: every dependency family (third-party packages and the… |
 | view | `ddflow_paths` | all | The workflow-path variant lens over the event log: the directly-follows gate graph with median gaps, the top… |
-| view | `ddflow_procs` | all | The process ledger: every process ddflow recorded starting (boot id, pid, kernel start time, command, owner… |
+| view | `ddflow_procs` | all | Process ledger: processes ddflow started and recorded (boot, pid, start time, owner). |
 | view | `ddflow_scan` | all | Scan for personal data and payment data (cards with Luhn and issuer checks, IBANs, national ids with… |
 | view | `ddflow_submodules` | all | The repository's git submodules (`.gitmodules` entries and index gitlinks), which of them are not… |
 
