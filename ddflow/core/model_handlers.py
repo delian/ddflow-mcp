@@ -113,6 +113,7 @@ from .handlers.links import (
 from .handlers.parking import PARKING_HANDLERS
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
+from .handlers.procs import PROCS_HANDLERS
 from .handlers.queue import QUEUE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
 from .handlers.recovery import RECOVERY_HANDLERS
@@ -277,6 +278,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **AGENTSMOKE_HANDLERS,
     # first writer: api/probe.py (`ddflow probe`)
     **PROBE_HANDLERS,
+    # first writer: services/procs/ledger.py (`ddflow procs`)
+    **PROCS_HANDLERS,
     # first writer: services/auth.py (a redeemed pairing, a revocation)
     **TOKEN_HANDLERS,
     # first writer: api/record_update.py (`ddflow update <bug|lesson|research|...>`)
