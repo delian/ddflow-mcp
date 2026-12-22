@@ -32,6 +32,7 @@ from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.lanes.jobwait import SUPERVISOR_ROLE
 from ..services.spawn import plan as P
 from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
@@ -350,7 +351,7 @@ def _detached(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
     command = " ".join(shlex.quote(a) for a in supervisor_argv(repo, entry.lane))
     return job_detach(
         repo, entry.item, command, cwd=str(repo), log_file=entry.log, agent=caller,
-        resume=f"ddflow spawn status {entry.lane}",
+        resume=f"ddflow spawn status {entry.lane}", role=SUPERVISOR_ROLE,
     )  # fmt: skip
 
 
