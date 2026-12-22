@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
+from ...adapters.scopecontrol import ScopeControl
 from ...config import Config
 from ...infra import fsio
 from .. import ci_scope as CS
@@ -24,6 +25,20 @@ from . import tree_guards as TG
 from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
+
+
+@contextmanager
+def contained(suite, control: ScopeControl | None = None) -> Iterator[str]:
+    """The unit name for ONE stage ("" = the watcher), and its scope stopped when the stage ends,
+    by any path (PC-scope-teardown): a child that left the process group (`setsid`) would
+    otherwise live to the wall-clock cap. Only the unit this plan handed out is stopped."""
+    plan = suite or SUITE_SCOPE.ScopePlan("off")
+    name = plan.next_unit()
+    try:
+        yield name
+    finally:
+        plan.release(name, control)
+
 
 TESTS_FAILED = 1  #: pytest's exit when its tests ran to the end and some failed
 
@@ -177,22 +192,23 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     on_tick, tick_s = tick or (None, 0)
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
-    p = CommandRunner().run(
-        Declared(cmd, "[ci].command"),
-        cwd=tree,
-        env={
-            **stage_env(cfg),
-            **(env_extra or {}),
-            **watch_env(budget),
-            **({"SKIP": scope.skip} if selected else {}),
-            **DU.stage_env(),
-        },
-        timeout_s=budget,
-        check_installed=False,  # checked before the scratch worktree was made
-        on_tick=on_tick,
-        tick_s=tick_s,
-        suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
-    )
+    with contained(suite) as unit:
+        p = CommandRunner().run(
+            Declared(cmd, "[ci].command"),
+            cwd=tree,
+            env={
+                **stage_env(cfg),
+                **(env_extra or {}),
+                **watch_env(budget),
+                **({"SKIP": scope.skip} if selected else {}),
+                **DU.stage_env(),
+            },
+            timeout_s=budget,
+            check_installed=False,  # checked before the scratch worktree was made
+            on_tick=on_tick,
+            tick_s=tick_s,
+            suite_scope=unit,
+        )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     more = selected or bool(_tree_checks(scope))
@@ -309,7 +325,10 @@ def _run_stage(
 ) -> CommandRun:
     """One stage's process, at most ``left`` seconds."""
     on_tick, tick_s = tick or (None, 0)
-    with nullcontext() if holding_suite else SL.test_activity():
+    with (
+        nullcontext() if holding_suite else SL.test_activity(),
+        contained(suite) as unit,
+    ):
         return CommandRunner().run(
             Declared(command, stage.source),
             cwd=tree,
@@ -318,7 +337,7 @@ def _run_stage(
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
             tick_s=tick_s,
-            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
+            suite_scope=unit,
         )
 
 
