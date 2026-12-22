@@ -54,6 +54,8 @@ def attach(log, cfg: Config, ask_id: str, recommend: str, why: str) -> str:
             return f"{ask_id} is a question: its recommendation is given when it is filed"
         if E.status(row, None) != E.PENDING:
             return f"{ask_id} is {E.status(row, None)}: only a waiting request takes advice"
+        if row["requested_by"] != log.agent_id:
+            return f"only {row['requested_by']}, who asked for {ask_id}, may recommend on it"
         want = {"recommend": recommend, "why": clipped(cfg, why), "by": log.agent_id}
         if row.get("advice") != want:
             log.append("ask.advised", ask_id, {"id": ask_id, **want})

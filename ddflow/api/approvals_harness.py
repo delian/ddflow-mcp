@@ -71,8 +71,9 @@ def _unadvised(row) -> str:
     if row.get("advice"):
         return ""
     return (
-        f"no recommendation is attached: say yours with `ddflow approvals ask {row['id']} "
-        "--recommend approve|deny --why ...`, before the person sees it.\n"
+        f"no recommendation is attached: its requester ({row['requested_by']}) may add one with "
+        f"`ddflow approvals ask {row['id']} --recommend approve|deny --why ...`, before the "
+        "person sees it.\n"
     )
 
 

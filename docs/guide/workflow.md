@@ -375,7 +375,7 @@ nobody needs a terminal to approve. Prompt: "ask me to approve lane template NAM
 `unavailable`, `hold` (the parallel limit or paused admission) or `none` (nothing eligible, with
 the first `swarm.dispatch_why_items` refusals). It starts nothing: launching is a separate step.
 
-An agent says what it recommends about a waiting approval request with `--recommend
+The agent that filed an approval request says what it recommends about it, while it waits, with `--recommend
 approve|deny --why TEXT`, on `ddflow approvals request` or, for a request a refusal filed, on
 `ddflow approvals ask ID` before the person sees it. Over MCP, `ddflow_session action=ask` with
 `verb` takes `options=["approve (Recommended)"]` (or deny), and `reason` says why. The words are shown quoted and marked

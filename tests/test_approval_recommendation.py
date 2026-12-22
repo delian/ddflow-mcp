@@ -324,3 +324,24 @@ def test_the_unopenable_check_goes_through_the_fs_port(repo, projects, log, cfg,
     monkeypatch.setattr(fs, "is_unopenable_file", lambda path: True)
     got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
     assert f"could not read {projects}" in got
+
+
+def test_only_the_requester_attaches_advice(repo, projects, log, cfg):
+    row = _file(log, cfg)
+    assert AH.approvals_ask(repo, row["id"], recommend="deny", agent="bot").exit == 0
+    other = AH.approvals_ask(repo, row["id"], recommend="approve", agent="peer")
+    assert other.exit == 3 and "bot" in other.reason
+    assert asks_of(_state(log))[row["id"]]["advice"]["recommend"] == "deny"
+    assert len([e for e in log.read_all() if e.kind == "ask.advised"]) == 1
+
+
+def test_a_store_with_another_part_schema_is_named(repo, projects, log, cfg, tmp_path):
+    db = tmp_path / "kilo.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE part (x)")
+    con.commit()
+    con.close()
+    row = _file(log, cfg)
+    cfg.approvals.transcript_dirs = [str(db)]
+    got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+    assert f"could not read {db}" in got
