@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.snapshot_in_globs"
+new = 'true'
+why = "Whether `pins_snapshot` answers only a diff whose files all lie inside the globs of the item the agent holds."
+impact = "additive"

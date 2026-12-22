@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.snapshot_max_lines"
+new = '20'
+why = "The largest pin re-record (changed lines) the standing rule `pins_snapshot` answers without a person."
+impact = "additive"

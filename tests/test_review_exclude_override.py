@@ -63,7 +63,7 @@ def test_include_pinned_reaches_the_reviewer(repo, tmp_path):
 
     import ddflow.api.review as api
 
-    seen = _setup(repo, tmp_path, "[review]\nexclude_globs = []\n")
+    seen = _setup(repo, tmp_path, "[review]\nexclude_globs = []\npin_evidence = false\n")
     (repo / ".ddflow" / "pins.toml").write_text(
         '[[pin]]\nname = "p"\nfiles = ["tests/golden/snap.json"]\ncheck = ["true"]\nregen = ["true"]\n'
     )

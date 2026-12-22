@@ -78,6 +78,12 @@ def evidence_lines(
         "  work item (the agent's own claim): "
         + (", ".join(flat(i, chars) for i in items[:5]) if items else "none held")
     ]
+    return out + diff_lines(preview, max_lines=max_lines, chars=chars, max_files=max_files)
+
+
+def diff_lines(preview: Preview, *, max_lines: int, chars: int, max_files: int = 20) -> list[str]:
+    """The diffstat per file and the changed lines, dealt out fairly and bounded."""
+    out: list[str] = []
     if preview.unavailable:
         out.append(f"  diff unavailable: {flat(preview.unavailable, chars)}")
         return out
