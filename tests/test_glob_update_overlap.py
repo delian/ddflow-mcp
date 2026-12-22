@@ -58,6 +58,48 @@ def test_partial_widening_accepts_the_non_overlapping_subset(repo):
     assert item.lease.globs == ["mine.py", "docs/r.md"], item.lease.globs
 
 
+def test_each_withheld_glob_names_the_holder_reason_and_way_forward(repo):
+    """B218f553414: a partial widening explains every withheld glob on the wire and CLI."""
+    _setup(repo)
+    run_cli(repo, "task", "add", "H2", "--title", "H2 fixture", "--globs", "docs/**")
+    assert A.claim(repo, "H2", no_worktree=True, agent="agent-docs").ok
+
+    ok = AI.update(
+        repo,
+        "M1",
+        AI.ItemEdit(globs=["mine.py", "docs/**", "pkg/gates/x.py", "free.py"]),
+        agent=ME,
+    )
+
+    assert ok.ok, ok.reason
+    assert ok.data["globs_withheld"] == ["docs/**", "pkg/gates/x.py"], ok.data
+    assert ok.data["globs_withheld_detail"] == [
+        {
+            "glob": "docs/**",
+            "item": "H2",
+            "holder": "agent-docs",
+            "overlaps": "docs/**",
+            "reason": "live_lease_overlap",
+        },
+        {
+            "glob": "pkg/gates/x.py",
+            "item": "H1",
+            "holder": HOLDER,
+            "overlaps": "pkg/gates/**",
+            "reason": "live_lease_overlap",
+        },
+    ], ok.data
+    note = ok.data["globs_withheld_note"]
+    for expected in ("docs/**", "H2", "agent-docs", "pkg/gates/x.py", "H1", HOLDER):
+        assert expected in note, note
+    assert "narrow" in note and "wait" in note and "queue" in note, note
+
+    from ddflow.surfaces.update_message import update_message
+
+    cli = update_message("M1", ok.data)
+    assert note in cli, cli
+
+
 def test_refusal_names_holder_age_pairs_and_a_narrower_glob(repo):
     _setup(repo)
     code, out, err = run_cli(
