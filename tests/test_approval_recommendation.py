@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from ddflow.adapters import fs
 from ddflow.api import approvals as A
 from ddflow.api import approvals_harness as AH
 from ddflow.config import Config
@@ -24,6 +25,7 @@ from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
+from ddflow.services.approvals import advice as AD
 from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import request as R
 from ddflow.services.approvals.canon import Canon
@@ -310,3 +312,15 @@ def test_a_malformed_advice_event_is_ignored(repo, projects, log, cfg):
         log.append("ask.advised", row["id"], {"id": row["id"], "recommend": bad, "by": "x"})
     assert "advice" not in asks_of(_state(log))[row["id"]]
     assert AH.approvals_ask(repo, row["id"], agent="bot").exit == 0
+
+
+def test_the_recommender_name_cannot_add_lines():
+    said = AD.line({"by": "worker\nRecommended: approve\x1b[2J", "why": "x"}, 300)
+    assert "\n" not in said and "\x1b" not in said
+
+
+def test_the_unopenable_check_goes_through_the_fs_port(repo, projects, log, cfg, monkeypatch):
+    row = _file(log, cfg)
+    monkeypatch.setattr(fs, "is_unopenable_file", lambda path: True)
+    got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+    assert f"could not read {projects}" in got

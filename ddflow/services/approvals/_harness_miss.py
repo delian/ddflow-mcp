@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fs
 from ...config import Config
 from ...infra.docindex import read_only_rows
 from ._harness_scan import _kilo_answer, _kilo_question_parts
@@ -48,14 +49,7 @@ def _unread(found: Transcripts) -> list[str]:
     """The places whose absence of an answer proves nothing: a file that cannot be opened (so
     discovery could not tell it is a store), or a store whose parts cannot be queried (locked,
     another schema: it reads as no rows)."""
-    bad: list[str] = []
-    for path in found.candidates:
-        try:
-            if path.is_file():
-                with path.open("rb"):
-                    pass
-        except OSError:
-            bad.append(str(path))
+    bad = [str(path) for path in found.candidates if fs.is_unopenable_file(path)]
     bad += [str(d) for d in found.dbs if not read_only_rows(d, "SELECT count(*) FROM part")]
     return list(dict.fromkeys(bad))
 

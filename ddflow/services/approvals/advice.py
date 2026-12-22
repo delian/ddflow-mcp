@@ -64,4 +64,4 @@ def line(advice: dict[str, Any], limit: int) -> str:
     """What the recommended choice's description says: who recommends it, and the quoted why."""
     why = advice.get("why", "")
     said = untrusted(why, limit) if why else "no reason given"
-    return f"{advice.get('by', 'the asker')} recommends this (untrusted): {said}"
+    return f"{flat(advice.get('by') or 'the asker')} recommends this (untrusted): {said}"
