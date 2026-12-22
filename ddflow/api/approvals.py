@@ -241,7 +241,8 @@ def approvals_request(
     # the request is filed by now: advice that cannot attach is said beside its id, not instead of it
     lost = AD.attach(log, cfg, filed.id, recommend, why) if recommend else ""
     note = f"; the recommendation was not attached: {lost}" if lost else ""
-    if not recommend:  # the operator expects one on every ask: say how, on either surface
+    # the operator expects one on every ask: say how, on either surface (not on an advised one)
+    if not recommend and not asks_of(_load(repo, agent)[2])[filed.id].get("advice"):
         note = (
             "; no recommendation is attached: add `--recommend approve|deny --why ...` (MCP: "
             "options=['approve (Recommended)'] or deny)"

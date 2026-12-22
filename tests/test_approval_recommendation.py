@@ -7,7 +7,9 @@ ddflow never recommends anything on its own (the standing window least of all)."
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -221,3 +223,42 @@ def test_a_given_why_wins_over_the_reason_for_a_marked_choice(repo, projects):
     )  # fmt: skip
     row = asks_of(_state(EventLog(repo, "bot")))[out.data["id"]]
     assert row["advice"]["why"] == "only tests"
+
+
+def test_tier_three_asks_for_a_typed_answer(repo, projects, log, cfg):
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.write_text(local.read_text() + "accept_chat_for_t3 = true\n")
+    out = A.approvals_request(repo, "config.set", target="x.y", reason="r", agent="bot")
+    row = asks_of(_state(log))[out.data["id"]]
+    assert row["min_level"] <= H.LEVEL  # config.set is tier 2: force the tier for the message
+    got = H._unmatched(cfg, {**row, "min_level": H.LEVEL + 1})
+    assert (
+        f"approve {row['id']}" in got and "typed" in got and "with AskUserQuestion, un" not in got
+    )
+
+
+def test_a_retry_of_an_advised_request_reports_no_missing_advice(repo, projects):
+    args = {"target": "x.y", "reason": "r", "agent": "bot"}
+    A.approvals_request(repo, "config.set", recommend="deny", **args)
+    again = A.approvals_request(repo, "config.set", **args)
+    assert "still waiting" in again.data["text"]
+    assert "no recommendation" not in again.data["text"]
+
+
+def test_an_altered_question_in_the_kilo_store_is_named(repo, projects, log, cfg, tmp_path):
+    db = tmp_path / "kilo.db"
+    row = _file(log, cfg)
+    state = {
+        "status": "completed",
+        "input": {"questions": [{"question": row["text"] + " (reworded)"}]},
+        "metadata": {"answers": [[H.labels(row["id"])[0]]]},
+    }
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE part (id TEXT, time_created INTEGER, data TEXT)")
+    part = json.dumps({"type": "tool", "tool": H.KILO_TOOL, "state": state})
+    con.execute("INSERT INTO part VALUES ('p1', ?, ?)", (int(time.time() * 1000) + 5000, part))
+    con.commit()
+    con.close()
+    cfg.approvals.transcript_dirs = [str(db)]
+    got = H._unmatched(cfg, row)
+    assert "did not match" in got and str(db) in got

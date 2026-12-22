@@ -602,20 +602,40 @@ def t3_refusal(row: dict[str, Any]) -> str:
     )
 
 
-def _unmatched(cfg: Config, row: dict[str, Any]) -> str:
-    """Why `attest` found no answer: the directories it read, and whether an answer to this
-    request's id is there whose question text is not the payload's."""
+def _asked_otherwise(cfg: Config, row: dict[str, Any], dbs: list[Path]) -> bool:
+    """Is there an accepted answer naming this request's id to a question whose text is not the
+    payload's, in a JSONL transcript or a Kilo store?"""
     ask_id, surfaced = row["id"], _surfaced_question(row)
     since = clock.epoch(row["requested_at"], default=0.0)
-    altered = any(
-        ask_id in question and question != surfaced
-        for path in _files(cfg, since)
-        for question, *_ in _answers_of(str(path))
-    )
-    where = ", ".join(map(str, _dirs(cfg))) or "no directory ([approvals].transcript_dirs is empty)"
+    asked = [q for path in _files(cfg, since) for q, *_ in _answers_of(str(path))]
+    for db in dbs:
+        for _pid, created, raw in _kilo_question_parts(str(db)):
+            if not isinstance(created, (int, float)) or created < since * 1000:
+                continue
+            state = _json_field(raw, dict).get("state")
+            given = state.get("input") if isinstance(state, dict) else None
+            for q in (given.get("questions") or []) if isinstance(given, dict) else []:
+                text = q.get("question") if isinstance(q, dict) else None
+                if isinstance(text, str) and _kilo_answer(state, text):
+                    asked.append(text)
+    return any(ask_id in q and q != surfaced for q in asked)
+
+
+def _unmatched(cfg: Config, row: dict[str, Any]) -> str:
+    """Why `attest` found no answer: what it read, and what would count."""
+    ask_id = row["id"]
+    dbs = _kilo_dbs(cfg)
+    places = dict.fromkeys(map(str, [*_dirs(cfg), *dbs]))
+    where = ", ".join(places) or "no directory ([approvals].transcript_dirs is empty)"
+    if row.get("min_level", 0) > LEVEL:  # an AskUserQuestion answer never counts for this act
+        return (
+            f"no typed answer to {ask_id} in the transcripts under {where}: the person types "
+            f"`approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` "
+            "(or `deny ...`) in their own chat; an AskUserQuestion answer does not count"
+        )
     said = (
         f"an answer naming {ask_id} is there, but its question text did not match the payload"
-        if altered
+        if _asked_otherwise(cfg, row, dbs)
         else f"no answer to {ask_id} matching the payload's question text"
     )
     return (
