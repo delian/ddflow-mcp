@@ -439,6 +439,10 @@ def _record_update(
 
     ``written`` is the commit the edit was written against (`services.intent.written_at`): the
     event of a body or globs edit carries it; the answer names the caller's fields only.
+
+    Ports and adapters: this API orchestration reuses ``adapters.clock.CLOCK`` for wall time
+    and the injected event-log/lease services for persistence and overlap decisions. Response
+    formatting stays in this API layer; the diagnostics add no port or external dependency.
     """
     globs = fields.get("globs")
     resources = fields.get("resources")
@@ -506,25 +510,39 @@ def _withheld_fields(log, cfg, it, lease, withheld: list[str], now: float) -> di
     This runs in the same append transaction and at the same instant as ``plan_retarget``:
     the detailed answer describes the leases that actually caused the withholding, even if
     a holder finishes before the caller reads the reply. The original string list stays for
-    compatibility; callers that need to act get one row per overlapping pair.
+    compatibility; callers that need to act get one row per withheld glob. Further clashes
+    with that glob are counted, not repeated: a cartesian clash set cannot amplify the reply
+    quadratically or defer the remaining requested globs past a row cap.
     """
     if not withheld:
         return {}
-    by_glob: dict[str, list[dict[str, str]]] = {glob: [] for glob in withheld}
+    by_glob: dict[str, dict[str, Any]] = {}
+    additional: dict[str, int] = dict.fromkeys(withheld, 0)
     clashes = L.glob_clashes(L._fold(log), cfg, it, lease.holder, withheld, now)
     for other_id, other, (mine, theirs) in clashes:
-        by_glob[mine].append(
-            {
-                "glob": mine,
-                "item": other_id,
-                "holder": other.holder,
-                "overlaps": theirs,
-                "reason": "live_lease_overlap",
-            }
-        )
-    rows = [row for glob in withheld for row in by_glob[glob]]
+        if mine in by_glob:
+            additional[mine] += 1
+            continue
+        by_glob[mine] = {
+            "glob": mine,
+            "item": other_id,
+            "holder": other.holder,
+            "overlaps": theirs,
+            "reason": "live_lease_overlap",
+        }
+    rows = [
+        {**by_glob[glob], "additional_overlaps": additional[glob]}
+        if additional[glob]
+        else by_glob[glob]
+        for glob in withheld
+    ]
     named = "; ".join(
         f"{row['glob']!r} overlaps {row['overlaps']!r} held by {row['holder']} on {row['item']}"
+        + (
+            f" (+{row['additional_overlaps']} further overlapping lease globs)"
+            if row.get("additional_overlaps")
+            else ""
+        )
         for row in rows
     )
     wait_commands = " and ".join(

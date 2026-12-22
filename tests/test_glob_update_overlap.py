@@ -104,6 +104,26 @@ def test_each_withheld_glob_names_the_holder_reason_and_way_forward(repo):
     assert note in cli, cli
 
 
+def test_many_holders_stay_one_row_per_withheld_glob(repo):
+    """A cartesian overlap set cannot multiply update's JSON and CLI output (bounded reply)."""
+    _setup(repo)
+    for n in (2, 3):
+        run_cli(repo, "task", "add", f"H{n}", "--title", "holder", "--globs", f"h{n}/**")
+        assert A.claim(repo, f"H{n}", no_worktree=True, agent=f"agent-h{n}").ok
+    requested = [f"**/f{n}.py" for n in range(6)]
+
+    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "free.py", *requested]), agent=ME)
+
+    assert ok.ok, ok.reason
+    assert ok.data["globs_withheld"] == requested
+    rows = ok.data["globs_withheld_detail"]
+    assert [row["glob"] for row in rows] == requested
+    assert len(rows) == len(requested)
+    assert all(row["additional_overlaps"] == 2 for row in rows), rows
+    assert all(row["item"] == "H1" and row["holder"] == HOLDER for row in rows), rows
+    assert len(ok.data["globs_withheld_note"]) < 10000
+
+
 def test_withheld_details_sample_lease_liveness_inside_the_append_lock(repo, monkeypatch):
     """The diagnostics must not use a stale clock sample from before lock contention."""
     _setup(repo)
