@@ -1,0 +1,25 @@
+# Event kinds owned by the process ledger: processes ddflow started and the ones it stopped.
+# The subject of each is the ledger id (PR- and twelve hex digits of boot id, pid, start time).
+
+[[kind]]
+name = "proc.started"
+doc = "ddflow started a process and recorded its identity (boot id, pid, kernel start time) and who owns it."
+fields = { "argv" = ["list"], "argv_digest" = ["str"], "boot_id" = ["str"], "cwd" = ["str"], "epoch" = ["int"], "group" = ["bool"], "item" = ["str"], "kind" = ["str"], "lifetime" = ["str"], "owner" = ["str"], "owner_pid" = ["int"], "owner_start" = ["str"], "pgid" = ["int"], "pid" = ["int"], "start" = ["str"], "unit" = ["str"] }
+text = ["argv"]
+lookup = { "argv_digest" = "a digest of the unredacted command line, compared with the live process", "boot_id" = "the kernel's boot id", "cwd" = "a working directory", "item" = "an item id", "kind" = "what started it: lane, gate, ci, companion, pty", "lifetime" = "ephemeral, durable or shared-daemon", "owner" = "a lane, session or item id", "owner_start" = "a process start time", "start" = "a process start time", "unit" = "a systemd scope unit name" }
+exempt = "a machine record of a process ddflow started: ids and process facts, no authored text"
+
+[[kind]]
+name = "proc.ended"
+doc = "A ledgered process is known to be over (it ended by itself, its pid was recycled, or the machine restarted); the ledger stops watching it."
+fields = { "reason" = ["str"] }
+text = ["reason"]
+exempt = "why one ledgered process is closed: tied to that process's own id, never a second copy of a record"
+
+[[kind]]
+name = "proc.reaped"
+doc = "ddflow stopped an orphaned ledgered process: SIGTERM, or SIGKILL after the grace, after re-checking its identity."
+fields = { "reason" = ["str"], "result" = ["str"], "sig" = ["int"] }
+text = ["reason"]
+lookup = { "result" = "terminated or killed" }
+exempt = "one reap of one ledgered process: tied to that process's own id, never a second copy of a record"

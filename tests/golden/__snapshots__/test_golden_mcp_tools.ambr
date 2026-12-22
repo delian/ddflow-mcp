@@ -1361,7 +1361,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins, lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins, lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, procs, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1634,6 +1634,30 @@
           "type": "integer",
           "description": "Last N merges, not the window's."
          },
+         "orphans": {
+          "type": "boolean",
+          "description": "Only orphans."
+         },
+         "reap": {
+          "type": "boolean",
+          "description": "Stop orphans."
+         },
+         "lookalikes": {
+          "type": "boolean",
+          "description": "List unrecorded lookalikes."
+         },
+         "record": {
+          "type": "integer",
+          "description": "Record this pid (a descendant of the caller)."
+         },
+         "lifetime": {
+          "type": "string",
+          "description": "With record."
+         },
+         "owner_pid": {
+          "type": "integer",
+          "description": "With record: owning pid."
+         },
          "depth": {
           "type": "integer",
           "description": "Depth."
@@ -1668,6 +1692,7 @@
            "coordinator_report",
            "paths",
            "perf",
+           "procs",
            "digest",
            "resources",
            "roadmap",
