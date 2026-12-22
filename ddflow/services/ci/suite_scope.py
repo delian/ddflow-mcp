@@ -34,6 +34,7 @@ import secrets
 from typing import Any
 
 from ...adapters import proc as _proc
+from ...adapters import scopecontrol as _sc
 from ...adapters.fs import which as _which
 from ...config_sections.ci import CI_SUITE_SCOPES
 
@@ -157,6 +158,7 @@ class ScopePlan:
         self.owner = owner
         self.pid = pid
         self.names: list[str] = []  # every unit handed to a stage, in order
+        self.stopped: list[str] = []  # the units stopped when their stage ended
 
     def next_unit(self) -> str:
         """The unit name for the next stage ("" = the process-group watcher for it): the plan's own
@@ -175,6 +177,18 @@ class ScopePlan:
             self.names.append(name)
         return name
 
+    def release(self, name: str, control: _sc.ScopeControl | None = None) -> bool:
+        """Stop the scope of a stage that has ended (PC-scope-teardown): whatever left the process
+        group (a `setsid` child) is killed with the cgroup instead of living to RuntimeMaxSec.
+        Only a name this plan handed to a stage is ever stopped, and once; returns whether the
+        manager accepted the stop."""
+        if not name or name not in self.names or name in self.stopped:
+            return False
+        done = (control or _sc.DEFAULT).stop(name)
+        if done:
+            self.stopped.append(name)
+        return done
+
     def __repr__(self) -> str:  # the evidence and any debug string read this, never the fields
         return f"ScopePlan({self.mode!r}, {self.unit!r})"
 
@@ -183,6 +197,8 @@ class ScopePlan:
         out = {"mode": self.mode, "scope": self.unit or "process-group"}
         if len(self.names) > 1:  # one unit per stage: say which cgroup ran which
             out["scopes"] = ",".join(self.names)
+        if self.stopped:  # the cgroups stopped when their stage ended
+            out["stopped"] = ",".join(self.stopped)
         return out
 
 

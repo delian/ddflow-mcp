@@ -86,3 +86,16 @@ Reading a process and signalling it go through the `ProcControl` port
 
 Linux reads `/proc`. A host without it reports every process as not confirmable, which the reaper
 reads as "gone/unknown", never as "safe to signal": it signals nothing it could not verify.
+
+## Suite scopes are stopped when their stage ends
+
+A ci or unit_tests suite runs in a transient systemd user scope (`[ci].suite_scope`). When a stage
+ends, by any path (it passed, failed, timed out or raised), ddflow stops THAT stage's scope
+(`ScopePlan.release`, through the `ScopeControl` port: [adapter page](../ddflow/adapters/scopecontrol.md)),
+so a child that left the process group (`setsid`) does not live on to the wall-clock cap. The
+owner watcher does the same when the suite's group is gone or the owning process died, which no
+in-process code can do after its own death.
+
+What it will never stop: a unit name the plan did not hand to a stage, and any name that does not
+start with `ddflow-ci-` or `ddflow-job-` (the port refuses it, and so does the watcher script).
+Nothing is matched by process name. The gate evidence lists the stopped scopes (`stopped`).
