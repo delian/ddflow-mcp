@@ -12,6 +12,7 @@ from ..core import outcome as O
 from ..services import pins as PN
 from ..services import pins_evidence as PE
 from ..services import pins_written as PW
+from ..services.approvals import policy as PO
 
 
 def pins_document(a) -> str:
@@ -34,13 +35,55 @@ def pins_no_document() -> O.Outcome:
     )
 
 
-def evidence_for(
-    primary: Path, repo: Path, cfg, st, agent: str, only: str, previewer, tick_of, names=None
-) -> Callable[[], list[str]]:
-    """The request's evidence lines, computed only when a NEW request is filed: the item(s) the
-    agent holds and the diff the regeneration would write (PIN-request-evidence)."""
+class Previews:
+    """The preview of ONE request, computed at most once: the evidence lines of a filed request
+    and the facts the snapshot policy rule reads are the same diff (PIN-snapshot-policy)."""
 
-    def lines() -> list[str]:
+    def __init__(
+        self, primary: Path, repo: Path, cfg, only: str, previewer, tick_of, names=None
+    ) -> None:
+        self._args = (primary, repo, cfg, only, previewer, tick_of, names)
+        self._got: PE.Preview | None = None
+
+    def get(self) -> PE.Preview:
+        if self._got is None:
+            self._got = self._compute()
+        return self._got
+
+    def _compute(self) -> PE.Preview:
+        primary, repo, cfg, only, previewer, tick_of, names = self._args
+        if not cfg.pins.evidence_preview:
+            return PE.Preview(unavailable="[pins].evidence_preview is off")
+        if (trusted := trusted_recipes(primary, repo, cfg)) is None:
+            return PE.Preview(
+                unavailable="the recipes file differs from the primary checkout's: its commands "
+                "are not run before a person has decided"
+            )
+        return (previewer or PE.ScratchPreviewer()).preview(
+            repo,
+            cfg,
+            only=only,
+            recipes=[r for r in trusted if names is None or r.name in names],
+            tick=tick_of(),
+        )
+
+    def facts(self) -> dict | None:
+        """What the snapshot rule reads: the lines the regeneration would change and the files,
+        or None when no diff could be computed. A binary change counts as over any budget."""
+        prev = self.get()
+        if prev.unavailable:
+            return None
+        cfg = self._args[2]
+        over = cfg.pins.snapshot_max_lines + 1
+        lines = sum(
+            (d.added + d.removed) or (over if d.note.startswith("binary") else 0)
+            for d in prev.diffs
+        )
+        return {"changed_lines": lines, "files": [d.path for d in prev.diffs]}
+
+    def lines(self, st, agent: str) -> list[str]:
+        """The request's evidence lines: the item(s) the agent holds and the diff."""
+        cfg = self._args[2]
         now = clock.now_utc().timestamp()
         items = tuple(
             i.id
@@ -49,30 +92,24 @@ def evidence_for(
             and i.lease.holder == agent
             and i.lease.live(now, cfg.lease.grace_s)
         )
-        if not cfg.pins.evidence_preview:
-            prev = PE.Preview(unavailable="[pins].evidence_preview is off")
-        elif (trusted := trusted_recipes(primary, repo, cfg)) is None:
-            prev = PE.Preview(
-                unavailable="the recipes file differs from the primary checkout's: its commands "
-                "are not run before a person has decided"
-            )
-        else:
-            prev = (previewer or PE.ScratchPreviewer()).preview(
-                repo,
-                cfg,
-                only=only,
-                recipes=[r for r in trusted if names is None or r.name in names],
-                tick=tick_of(),
-            )
         return PE.evidence_lines(
-            prev,
+            self.get(),
             items=items,
             max_lines=cfg.pins.evidence_lines,
             chars=cfg.approvals.reason_chars,
             max_files=cfg.pins.evidence_files,
         )
 
-    return lines
+
+def snapshot_rule_on(cfg, approval: str) -> bool:
+    """Does the standing snapshot rule get to answer this call (switched on, and the agent did
+    not ask a person with `--approval request`)? Only then is the preview worth computing early."""
+    return PO.PINS_SNAPSHOT_RULE_ID in cfg.approvals.policy and approval != "request"
+
+
+def evidence_for(previews: Previews, st, agent: str) -> Callable[[], list[str]]:
+    """The request's evidence lines, computed only when a NEW request is filed."""
+    return lambda: previews.lines(st, agent)
 
 
 def trusted_recipes(primary: Path, repo: Path, cfg):

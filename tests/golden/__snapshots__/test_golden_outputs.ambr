@@ -712,11 +712,15 @@
           times), `accept_baseline_red` (an agent may accept a partial that ddflow
           measured baseline-red), `complete_unavailable` (an agent may complete an
           item whose unmet condition is an unavailable tool/gate) `claim_unavailable`
-          (an agent may claim an item held by a vanished holder) and `pins_regenerate`
-          (an agent may re-record ONE generated pin recipe named in
-          `policy_pin_recipes`, once per recipe and work item; it also needs
-          `pins.regenerate` in `standing_verbs`, which is off by default, and it never
-          answers `--approval request`). Every rule auto-approves only while the
+          (an agent may claim an item held by a vanished holder) `pins_snapshot` (an
+          agent may re-record ONE behavioural pin recipe when the preview diff is
+          within `[pins].snapshot_max_lines`, inside the globs of the item it holds
+          and it gave `--why`; the pin diff reaches the reviewers; it also needs
+          `pins.regenerate` in `standing_verbs`, and never answers `--approval
+          request`) and `pins_regenerate` (an agent may re-record ONE generated pin
+          recipe named in `policy_pin_recipes`, once per recipe and work item; it also
+          needs `pins.regenerate` in `standing_verbs`, which is off by default, and it
+          never answers `--approval request`). Every rule auto-approves only while the
           standing window `standing_window_s` is open, at most `policy_max_uses` times
           per item and target, and every use is recorded as an approval answered by
           `policy:<id>`, never by a person. Every automatic skip of a review gate
@@ -5615,6 +5619,26 @@
           a regression, so an agent's `pins regenerate` asks a person (or a policy the
           operator switched on). A recipe in neither this list nor `derived` is
           treated the same way.
+      pins.snapshot_max_lines = 20   [default]
+          The standing rule `pins_snapshot` (off by default; switch it on in
+          `[approvals].policy` and add `pins.regenerate` to `standing_verbs`) approves
+          an agent's re-record of a BEHAVIOURAL pin only when the diff the
+          regeneration would write changes at most this many lines in all (added plus
+          removed; a binary change counts as over). A larger diff asks a person, with
+          the diff in the request.
+      pins.snapshot_in_globs = True   [default]
+          Whether the standing rule `pins_snapshot` answers only when every changed
+          pin file lies inside the globs the acting work item claimed (and
+          `snapshot_extra_globs`): a re-record the lane's own change explains. Off:
+          the size and the reason are the only conditions.
+      pins.snapshot_require_reason = True   [default]
+          Whether the standing rule `pins_snapshot` also needs the agent's own reason
+          (`pins regenerate --why TEXT`).
+      pins.snapshot_extra_globs = []   [default]
+          Pin files, as claim-style globs, the standing rule `pins_snapshot` may
+          answer for besides the acting item's own globs (the pins that follow from
+          every lane's change, e.g. `tests/golden/__snapshots__/**`). Empty by
+          default: only a pin inside the item's own globs.
       pins.baseline_globs = []   [default]
           Sorted, one-entry-per-line baseline files many tasks edit one line at a time
           (an allowlist, a ratchet baseline): ["tests/baseline/*.txt"]. `ddflow pins
@@ -6429,6 +6453,13 @@
           snapshots, the setup transcript: regenerated, never read) are left out of
           review chunks as well as [review].exclude_globs. Default true; false sends
           them.
+      review.pin_evidence = True   [default]
+          Whether the reviewers of `ddflow review` are told what changed in the pin
+          files that were left out of the diff (golden snapshots, transcripts, README
+          tables): a bounded summary, the diffstat per file and the first changed
+          lines (`[pins].evidence_lines`, `[pins].evidence_files`), added to the
+          context of every chunk, so a re-record cannot hide a regression. Default
+          true; false sends only the one line naming the excluded files.
       review.chunk_max_tokens = 0   [default]
           A cap on the tokens ONE review chunk's request may spend, below the
           reviewer's own `max_tokens` (default 0 = the reviewer's own). A reasoning

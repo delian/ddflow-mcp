@@ -123,12 +123,24 @@ def test_an_empty_list_sends_every_file(repo, tmp_path):
 
 
 def test_pin_files_are_left_out_unless_the_knob_says_otherwise(repo, tmp_path):
-    seen = _setup(repo, tmp_path, "[review]\nexclude_globs = []\n")
+    seen = _setup(repo, tmp_path, "[review]\nexclude_globs = []\npin_evidence = false\n")
     (repo / ".ddflow" / "pins.toml").write_text(
         '[[pin]]\nname = "p"\nfiles = ["tests/golden/snap.json"]\ncheck = ["true"]\nregen = ["true"]\n'
     )
     api.review(repo, gate="critic", item="T1")
     assert "GENERATED_MARK" not in seen.read_text()
+
+
+def test_the_pin_files_change_is_summarised_for_the_reviewers_by_default(repo, tmp_path):
+    """PIN-snapshot-policy: the pin file stays out of the diff, but what changed in it is told."""
+    seen = _setup(repo, tmp_path, "[review]\nexclude_globs = []\n")
+    (repo / ".ddflow" / "pins.toml").write_text(
+        '[[pin]]\nname = "p"\nfiles = ["tests/golden/snap.json"]\ncheck = ["true"]\nregen = ["true"]\n'
+    )
+    api.review(repo, gate="critic", item="T1")
+    sent = seen.read_text()
+    assert "Pin files re-recorded" in sent and "tests/golden/snap.json" in sent
+    assert "diff --git a/tests/golden/snap.json" not in sent  # summarised, not sent as a diff
 
 
 def test_only_excluded_files_changed_records_unavailable_naming_them(repo, tmp_path):

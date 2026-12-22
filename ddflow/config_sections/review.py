@@ -94,6 +94,10 @@ class ReviewConfig:
         True,
         doc="Whether the files `.ddflow/pins.toml` owns (README regions, golden snapshots, the setup transcript: regenerated, never read) are left out of review chunks as well as [review].exclude_globs. Default true; false sends them.",
     )
+    pin_evidence: bool = knob(
+        True,
+        doc="Whether the reviewers of `ddflow review` are told what changed in the pin files that were left out of the diff (golden snapshots, transcripts, README tables): a bounded summary, the diffstat per file and the first changed lines (`[pins].evidence_lines`, `[pins].evidence_files`), added to the context of every chunk, so a re-record cannot hide a regression. Default true; false sends only the one line naming the excluded files.",
+    )
     chunk_max_tokens: int = knob(
         0,
         doc="A cap on the tokens ONE review chunk's request may spend, below the reviewer's own `max_tokens` (default 0 = the reviewer's own). A reasoning model sampled cold can loop until its whole budget is gone (lesson Lf3feebf5d3); a chunk that does so is halved and retried (`[review].split_rounds`), so a lower cap finds out sooner. It never raises a reviewer's `max_tokens`.",
