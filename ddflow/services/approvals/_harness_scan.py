@@ -124,6 +124,21 @@ def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tu
     return tuple(tuple(r) for r in rows)
 
 
+#: The columns and JSON read the scan makes; one row for an empty, readable store.
+_KILO_READABLE = (
+    "SELECT count(id), count(time_created), count(json_extract(data, '$.type')) FROM part"
+)
+
+
+def kilo_readable(path: Path) -> bool:
+    """Can the scan's read of this store succeed, within the same deadline?"""
+    try:
+        read_only_rows(path, _KILO_READABLE, timeout_s=KILO_READ_TIMEOUT_S)
+    except ReadOnlyError:
+        return False
+    return True
+
+
 def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:
     """The accepted answer to exactly ``question`` in one Kilo transcript store (``marker`` is
     the ask id: every question part about it contains it). Only the harness-written `question`

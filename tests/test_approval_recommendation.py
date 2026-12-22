@@ -25,6 +25,7 @@ from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
+from ddflow.services.approvals import _harness_scan
 from ddflow.services.approvals import advice as AD
 from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import request as R
@@ -373,3 +374,19 @@ def test_a_refused_ask_writes_no_advice(repo, projects, log, cfg):
     out = AH.approvals_ask(repo, qid, recommend="approve", agent="bot")
     assert out.exit == 3, out
     assert not [e for e in log.read_all() if e.kind == "ask.advised"]
+
+
+def test_the_readability_probe_has_the_scan_deadline(
+    repo, projects, log, cfg, tmp_path, monkeypatch
+):
+    db = tmp_path / "kilo.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE part (id TEXT, time_created INTEGER, data TEXT)")
+    con.executemany("INSERT INTO part VALUES (?, 1, '{}')", [(str(i),) for i in range(50000)])
+    con.commit()
+    con.close()
+    row = _file(log, cfg)
+    cfg.approvals.transcript_dirs = [str(db)]
+    monkeypatch.setattr(_harness_scan, "KILO_READ_TIMEOUT_S", -1.0)  # already over at the start
+    got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+    assert f"could not read {db}" in got

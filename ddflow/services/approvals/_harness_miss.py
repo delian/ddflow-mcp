@@ -12,8 +12,7 @@ from typing import Any
 
 from ...adapters import fs
 from ...config import Config
-from ...infra.docindex import read_only_rows
-from ._harness_scan import _kilo_answer, _kilo_question_parts
+from ._harness_scan import _kilo_answer, _kilo_question_parts, kilo_readable
 
 
 @dataclass(frozen=True)
@@ -45,16 +44,12 @@ def _kilo_asked(found: Transcripts) -> list[str]:
     return asked
 
 
-#: The columns and JSON read `_kilo_question_parts` makes; one row for an empty, readable store.
-_READABLE = "SELECT count(id), count(time_created), count(json_extract(data, '$.type')) FROM part"
-
-
 def _unread(found: Transcripts) -> list[str]:
     """The places whose absence of an answer proves nothing: a file that cannot be opened (so
     discovery could not tell it is a store), or a store whose parts cannot be queried (locked,
     another schema: it reads as no rows)."""
     bad = [str(path) for path in found.candidates if fs.is_unopenable_file(path)]
-    bad += [str(d) for d in found.dbs if not read_only_rows(d, _READABLE)]
+    bad += [str(d) for d in found.dbs if not kilo_readable(d)]
     return list(dict.fromkeys(bad))
 
 
