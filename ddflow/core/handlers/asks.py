@@ -169,18 +169,20 @@ def h_answered(st: State, ev: Event) -> None:
 
 
 def h_advised(st: State, ev: Event) -> None:
-    """What the requester recommends for a waiting approval: untrusted words beside the choices,
-    never part of what is bound or answered (services/approvals/advice)."""
+    """What an agent recommends for a waiting approval: untrusted words beside the choices, never
+    part of what is bound or answered (services/approvals/advice). The requester's and a
+    relayer's are kept apart, so neither replaces the other; the latest relayer's stands."""
     row = asks_of(st).get(_id(ev))
     if row is None or row["state"] != PENDING or row["type"] == QUESTION:
         return  # an answered request keeps what the person was shown
     d = ev.data
     if d.get("recommend") not in ("approve", "deny"):
         return  # a hand-edited or foreign event: there is no such choice to describe
-    row["advice"] = {
+    by = str(d.get("by", ""))
+    row["advice" if by == row["requested_by"] else "relay_advice"] = {
         "recommend": str(d["recommend"]),
         "why": str(d.get("why", "")),
-        "by": str(d.get("by", "")),
+        "by": by,
     }
 
 

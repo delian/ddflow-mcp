@@ -1,11 +1,11 @@
-"""Is a passed review still about the head `ddflow merge` is about to land (B978b46ac45)?
+"""Which differences make a passed review stale, for every reader (Bbf899e9183).
 
-The answer is `complete`'s own: the note it prints as "passed on a different tree"
-(`stale_evidence_detail` narrowed by `refine_stale_notes`: the files the round reviewed or the
-item changes differ, wording and tests answering a finding aside, a review kept under
-`[locks].review_reuse` aside). One difference, for the merge only (B4b94cc1dc6): a file under
-`[lease].shared_globs` that no commit of the item's own touched since the round is main's
-change arriving by a sync, not new work of the item, so it stales nothing here."""
+`ddflow merge`, `gate status`, `sync`, `complete` and the report all ask here: the note printed
+as "passed on a different tree" (`stale_evidence_detail` narrowed by `refine_stale_notes`: the
+files the round reviewed or the item changes differ, wording and tests answering a finding
+aside, a review kept under `[locks].review_reuse` aside). Not counted either (`exempt_globs`):
+a pin file, which no review reads, and a file under `[lease].shared_globs` that no commit of the
+item's own touched since the round (B4b94cc1dc6: main's change arriving by a sync)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from ...adapters import git as GIT
 from ...config import Config
 from ...core.admission import is_shared
 from ...core.model import Item, State
+from ...infra import worktree as W
 from .. import gates as G
 from .. import logblobs as LB
 from .. import pins
@@ -51,7 +52,7 @@ def _round_head(evidence: object) -> str:
 
 def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: str) -> list[str]:
     """The reviewed `[lease].shared_globs` files none of the item's own commits touched since
-    the round, as literal globs; [] when git cannot tell. The item's own commits are the
+    the round; [] when git cannot tell. The item's own commits are the
     non-merge ones ``head`` reaches and neither the round's head nor ``base`` does: a side
     branch of the item merged in counts, and so does a merge commit that wrote the file itself
     (a conflict resolution); what a clean sync brought from the base does not. A file that is
@@ -76,7 +77,7 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
         if not own.ok or not cc.ok:
             return []
         if not own.out.strip() and not any(ln.startswith(_CC) for ln in cc.out.splitlines()):
-            out.append(_glob.escape(path))
+            out.append(path)
     return out
 
 
@@ -86,6 +87,91 @@ def _unread(tree: Path, cfg: Config) -> list[str]:
     if not cfg.review.exclude_pin_files:
         return []
     return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in pins.pin_files(tree, cfg)]
+
+
+def exempt_globs(
+    cwd: Path, cfg: Config, evidence: object, head: str, base: str, landing: str = ""
+) -> list[str]:
+    """THE rule of which moved files do not count against the review ``evidence`` records:
+    `[review].doc_globs`, the pin files and what only a sync brought to a shared file, as the
+    ``docs`` of `refine_stale_notes`. ``head`` is what is compared ("" = the working tree,
+    where a shared file edited and not committed is nobody's sync); ``base`` is what the item's
+    own commits are told apart from ("" = unknown, so no shared file is exempt). ``landing`` is
+    the commit compared when it is not ``head``: a shared file it wrote itself is no sync."""
+    synced = _synced_shared(cwd, cfg, evidence, head or "HEAD", base)
+    if not head:
+        synced = [p for p in synced if _clean(cwd, p)]
+    if landing:
+        synced = [p for p in synced if _as_merged(cwd, base, head, landing, p)]
+    return [*cfg.review.doc_globs, *_unread(cwd, cfg), *map(_glob.escape, synced)]
+
+
+def _clean(cwd: Path, path: str) -> bool:
+    """Is ``path`` as committed in ``cwd``? False when git cannot tell."""
+    seen = GIT.run(cwd, "status", "--porcelain", "--", f":(literal){path}")
+    return seen.ok and not seen.out.strip()
+
+
+def _as_merged(cwd: Path, base: str, head: str, landing: str, path: str) -> bool:
+    """Does ``landing`` hold ``path`` as a clean merge of ``head`` into ``base`` does (a merge
+    commit or a squash)? False on a conflict anywhere and when git cannot tell."""
+    tree = GIT.run(cwd, "merge-tree", "--write-tree", "--no-messages", base, head)
+    if not tree.ok:
+        return False
+    merged = tree.out.split()[0]
+    return GIT.run(cwd, "diff", "--quiet", merged, landing, "--", f":(literal){path}").ok
+
+
+def refine_review_notes(
+    notes: list,
+    it: Item,
+    cfg: Config,
+    cwd: Path,
+    landed: str,
+    own: list[str] | None,
+    *,
+    head: str,
+    base: str,
+    landing: str = "",
+) -> list:
+    """`refine_stale_notes` under `exempt_globs`, gate by gate: what a sync brought depends on
+    the head each round saw. ``head`` and ``base`` as in `exempt_globs`."""
+    passed = (g for g, r in it.gates.items() if r.outcome == "passed" and is_review(r.evidence))
+    out = []
+    for gate in dict.fromkeys([*(n.gate for n in notes), *passed]):
+        rec = it.gates.get(gate)
+        refined = refine_stale_notes(
+            [n for n in notes if n.gate == gate],
+            it,
+            cwd,
+            landed,
+            own,
+            cfg.review.triage_ignore_globs,
+            exempt_globs(cwd, cfg, rec.evidence if rec else None, head, base, landing),
+            cfg.locks.review_reuse,
+        )
+        out += [n for n in refined if n.gate == gate]
+    return sorted(out)
+
+
+def refine_item_notes(
+    repo: Path, cfg: Config, it: Item, cwd: Path, landed: str, own: list[str] | None, notes: list
+) -> list:
+    """`refine_review_notes` for a reader that is not the merge: the head and base merge would
+    have judged by. Once the item landed the base branch holds its commits, so they are told
+    apart from the base as it was before the landing; no record of that, no shared exemption.
+    ``HEAD`` stays the head when it is what is compared (a kept worktree): a commit made there
+    after the landing is the item's own and must still count."""
+    head, landing = landed, ""
+    if it.merged_sha or it.landed_after:  # landed: the base holds the item's commits now
+        base = it.landed_before
+        if landed not in ("", "HEAD") and it.merged_head and landed != it.merged_head:
+            head, landing = it.merged_head, landed
+    else:
+        base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
+    return refine_review_notes(
+        notes, it, cfg, cwd, landed, own, head=head, base=base, landing=landing
+    )
 
 
 def stale_reviews(
@@ -114,35 +200,19 @@ def stale_reviews(
     asked = dict.fromkeys([*cfg.gates.evidence_required, *wanted])
     weigh = replace(cfg, gates=replace(cfg.gates, evidence_required=list(asked)))
     notes = G.stale_evidence_detail(state, weigh, it.id, cwd, landed=head, own=own)
-    out: dict[str, str] = {}
-    unread = _unread(cwd, cfg)
+    mine = [n for n in notes if n.gate in wanted]
     for gate in wanted:
-        docs = [
-            *cfg.review.doc_globs,
-            *unread,
-            *_synced_shared(cwd, cfg, it.gates[gate].evidence, head, base),
-        ]
-        mine = [n for n in notes if n.gate == gate]
         ev = LB.full(it.gates[gate].evidence or {})
-        if not mine and not any(ev.get(k) for k in _JUDGED_BY):
+        if not any(n.gate == gate for n in mine) and not any(ev.get(k) for k in _JUDGED_BY):
             # a legacy record with no tree and no kind was judged by nobody (B0a3ea4b1a4):
             # ask for its file list to be compared all the same
-            mine = [StaleNote(gate, "")]
-        refined = refine_stale_notes(
-            mine,
-            it,
-            cwd,
-            head,
-            own,
-            cfg.review.triage_ignore_globs,
-            docs,
-            cfg.locks.review_reuse,
-        )
-        for note in refined:
-            if note.gate != gate or note.reused:
-                continue
-            if note.why and not note.unverified:
-                out[gate] = note.why
-            elif gate not in out:
-                out[gate] = ""  # could not be compared: not fresh, not shown stale either
+            mine.append(StaleNote(gate, ""))
+    out: dict[str, str] = {}
+    for note in refine_review_notes(mine, it, cfg, cwd, head, own, head=head, base=base):
+        if note.gate not in wanted or note.reused:
+            continue
+        if note.why and not note.unverified:
+            out[note.gate] = note.why
+        elif note.gate not in out:
+            out[note.gate] = ""  # could not be compared: not fresh, not shown stale either
     return out
