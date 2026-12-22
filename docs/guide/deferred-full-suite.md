@@ -23,6 +23,16 @@ scratch tree that could not be made) is in the run's output, `deferred.log` and 
 event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
+**When the search cannot decide.** The merges' prefixes (each a real commit, always buildable)
+are probed first: they find the change that ends the first failing prefix, and a change that fails
+the test alone is a culprit without building anything else. Other subsets are cherry-picked and may
+conflict. An undecided, unavailable, flaky or capped search clears and blames nobody, and its `why`
+says which probes gave no verdict (grouped by reason: the smallest subset, "could not be built:
+cherry-pick of T conflicts in f", or "could not be run: ..."), the change that ends the first
+failing prefix (a lead, not a verdict) and what to do next. It is bounded by `[ci].tail_chars`,
+redacted, written into the bug's evidence, and `ddflow ci deferred --run` also returns
+`blocked_probes`.
+
 **One bug per red file.** A run that finds a test file still failing does not file it again: it
 adds a sighting to the open bug of that file (the evidence becomes this run's, with its suspects;
 `sighted` in the result names the bugs) and files only the files that have none. A file's open bug

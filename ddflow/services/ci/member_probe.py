@@ -7,7 +7,8 @@ is `services.bisect.ddmin`; there is no second one.
 Nothing is cleared on a guess. ``found`` -- the only state that names culprits and clears the
 rest -- needs a confirmed failure with them, and a pass of every other change together. A subset
 that cannot be built, a run that could not be made, a failure that does not repeat and a spent
-probe cap each leave every change a suspect.
+probe cap each leave every change a suspect. Such a search says which probes gave no verdict and
+why (`member_report`); the prefixes of the range, which always build, are probed first.
 
 Ports: git and worktrees through `infra.worktree` and `ci.scratch`; the test run is a callable
 (``Runner``), by default the command-gate runner with the project's own test command.
@@ -28,6 +29,8 @@ from .. import testrunner as TRN
 from ..bisect import ddmin
 from ..gates import runner as G
 from ..gates.defs import GateDef
+from . import member_report as MR
+from .member_report import Probe
 from .scratch import merge_tree, scratch_git
 
 FOUND = "found"
@@ -74,6 +77,10 @@ class Culprit:
     failing: tuple[str, ...] = ()
     #: Changes the culprits need only because they add the failing test (``found`` only).
     context: tuple[str, ...] = ()
+    #: Every probe made, the unbuildable and unrun ones with their reason.
+    probes_run: tuple[Probe, ...] = ()
+    #: The change that ends the first failing prefix: a lead, never a verdict by itself.
+    first_bad: str = ""
 
 
 class RangeError(ValueError):
@@ -86,12 +93,21 @@ class _Stop(Exception):
         self.state, self.why = state, why
 
 
-def _pick(tree: Path, sha: str) -> bool:
+def _pick(tree: Path, sha: str) -> str:
+    """Cherry-pick ``sha``: "" when it applied, else why not."""
     parents = W.git(tree, "rev-list", "--parents", "-n", "1", sha).out.split()[1:]
     mainline = ["-m", "1"] if len(parents) > 1 else []
-    return scratch_git(
+    got = scratch_git(
         tree, "cherry-pick", "--allow-empty", "--keep-redundant-commits", *mainline, sha
-    ).ok
+    )
+    if got.ok:
+        return ""
+    files = scratch_git(tree, "diff", "--name-only", "--diff-filter=U").out.split()
+    if files:
+        more = f" and {len(files) - MR.SHOWN} more" if len(files) > MR.SHOWN else ""
+        return f"conflicts in {', '.join(files[: MR.SHOWN])}{more}"
+    said = (got.err or got.out).strip().splitlines()
+    return said[0][:200] if said else f"git exited {got.code}"
 
 
 class Budget:
@@ -118,6 +134,13 @@ class _Probes:
         self.unknown = False
         self._seen: dict[tuple[int, ...], bool | None] = {}
         self._confirmed: set[tuple[int, ...]] = set()
+        self.trail: list[Probe] = []
+        self.first_bad = ""
+        self._at: tuple[int, ...] = ()
+
+    def _note(self, outcome: str, reason: str = "") -> None:
+        subset = tuple(self.members[i].name for i in self._at)
+        self.trail.append(Probe(subset, outcome, reason))
 
     @contextmanager
     def _tree(self, chosen: tuple[int, ...]) -> Iterator[Path | None]:
@@ -126,16 +149,28 @@ class _Probes:
         # A prefix of the range is a commit that exists: check it out as it landed.
         prefix = chosen == tuple(range(len(chosen)))
         start = (self.members[chosen[-1]].sha if chosen else self.base) if prefix else self.base
-        with merge_tree(self.repo, start, "") as (tree, _why):
-            built = tree is not None and (
-                prefix or all(_pick(tree, self.members[i].sha) for i in chosen)
-            )
-            yield tree if built else None
+        self._at = chosen
+        with merge_tree(self.repo, start, "") as (tree, why):
+            reason = str(why) if tree is None else ""
+            if tree is not None and not prefix:
+                for i in chosen:
+                    if bad := _pick(tree, self.members[i].sha):
+                        reason = f"cherry-pick of {self.members[i].name} {bad}"
+                        break
+            if reason:
+                self._note(MR.UNBUILDABLE, reason)
+            yield None if reason else tree
 
     def _ran(self, tree: Path, ids: list[str]) -> bool | None:
         """One bounded run of ``ids`` in ``tree``: every run of the search counts against the cap."""
         self.budget.take()
-        return self.run(tree, ids)
+        got = self.run(tree, ids)
+        if got is None:
+            said = str(getattr(self.run, "why", "") or "")
+            self._note(MR.UNRUN, said or "the test run could not tell pass from fail")
+        else:
+            self._note(MR.PASSED if got else MR.FAILED)
+        return got
 
     def _stable(self, tree: Path, ids: list[str]) -> bool | None:
         """`_ran` twice: a verdict that does not repeat is a flake, which blames and clears
@@ -276,6 +311,22 @@ def _minimal(probes: _Probes, hit: list[int]) -> list[int]:
     return hit
 
 
+def _first_bad(probes: _Probes, count: int) -> int | None:
+    """The index of the change that ends the first failing prefix (prefixes are commits of the
+    range, so they always build): the empty one passes and the whole fails. None when a prefix
+    could not be run or its pass did not hold."""
+    good, bad = 0, count
+    while bad - good > 1:
+        mid = (good + bad) // 2
+        got = probes.passes(range(mid))
+        if got is None:
+            return None
+        good, bad = (mid, bad) if got else (good, mid)
+    if good and probes.confirmed_pass(range(good)) is not True:
+        return None
+    return bad - 1
+
+
 def _search(probes: _Probes, everything: list[int]) -> list[int]:
     """The indexes of every culprit; `_Stop` when no honest answer can be given."""
     whole = probes.passes(everything)
@@ -298,6 +349,13 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
         if probes.confirmed_pass(()) is not True:
             raise _Stop(UNDECIDED, "the new failures could not be told from the old ones")
     found: list[int] = []
+    first = _first_bad(probes, len(everything))
+    if first is not None:
+        probes.first_bad = probes.members[first].name
+        # It alone fails: a culprit without building any other subset. The loop below still
+        # demands that everything else passes together.
+        if probes.passes((first,)) is False:
+            found.append(first)
     # One culprit set at a time, until what is left passes together: two independent
     # breakages must both be named before anyone is cleared.
     while True:
@@ -323,6 +381,7 @@ def probe_members(
     max_probes: int = 200,
     present: Present | None = None,
     budget: Budget | None = None,
+    report_chars: int = MR.REPORT_CHARS,
 ) -> Culprit:
     """Which of ``members`` (oldest first, all after ``base_sha``) make ``failing`` fail."""
     names = tuple(m.name for m in members)
@@ -339,7 +398,24 @@ def probe_members(
         context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
     except _Stop as stop:
         suspects = () if stop.state == PREEXISTING else names
-        return Culprit(stop.state, stop.why, suspects=suspects, probes=budget.spent, failing=ids)
+        why = stop.why
+        if stop.state in (UNDECIDED, UNAVAILABLE, CAP, NOT_REPRODUCIBLE):
+            why = MR.report(
+                why,
+                probes.trail,
+                first_bad=probes.first_bad,
+                failing=probes.failing,
+                chars=report_chars,
+            )
+        return Culprit(
+            stop.state,
+            why,
+            suspects=suspects,
+            probes=budget.spent,
+            failing=ids,
+            probes_run=tuple(probes.trail),
+            first_bad=probes.first_bad,
+        )
     if len(context) == len(found):
         context = []
     bad = tuple(names[i] for i in found if i not in context)
@@ -351,6 +427,8 @@ def probe_members(
         cleared=tuple(n for i, n in enumerate(names) if i not in found),
         probes=budget.spent,
         failing=ids,
+        probes_run=tuple(probes.trail),
+        first_bad=probes.first_bad,
     )
 
 
@@ -444,16 +522,20 @@ def command_runner(
     by the test runner that recognises the command (`[test_runner]`); one nothing recognises is
     never run (the run reads None: could not tell)."""
 
+    def unknown(why: str) -> None:
+        run.why = why
+
     def run(tree: Path, ids: list[str]) -> bool | None:
+        run.why = ""
         runner = TRN.resolve(command, cfg, tree)  # each candidate tree has its own config
         if runner is None:
-            return None
+            return unknown("no test runner reads the test command")
         asked = list(dict.fromkeys(a for i in ids if (a := runner.locate(tree, i))))
         if not asked:
             return True
         got = _gate(runner, command, asked, tree, cfg, timeout_s, tick, tick_s)
         if got is None:
-            return None
+            return unknown("the runner has no command narrowed to these ids")
         outcome, ev = got
         # "not found": an id the tree does not have yet. Ask for a coarser one, and keep matching
         # failures against the id that was asked.
@@ -464,12 +546,17 @@ def command_runner(
             asked = loose
             got = _gate(runner, command, asked, tree, cfg, timeout_s, tick, tick_s)
             if got is None:
-                return None
+                return unknown("the runner has no command narrowed to these ids")
             outcome, ev = got
         if outcome == "passed" and runner.ran_nothing(str(ev.get("tail", ""))):
-            return None  # a pass that ran no test says nothing about the ids asked
-        return _verdict(runner, outcome, ev, ids)
+            return unknown("the run passed but ran no test")
+        verdict = _verdict(runner, outcome, ev, ids)
+        if verdict is None:
+            said = str(ev.get("reason") or "").strip()[:200]
+            unknown(said or f"the run {outcome} without naming an asked test")
+        return verdict
 
+    run.why = ""  # why the last run could not tell
     return run
 
 

@@ -1,0 +1,124 @@
+"""What a member search probed, and how an undecided one says so (GM-deferred-search-undecided-
+diagnosable): which subsets could not be built or run, why, and what to do next."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+PASSED = "passed"
+FAILED = "failed"
+UNBUILDABLE = "unbuildable"
+UNRUN = "unrun"
+_SAID = {UNBUILDABLE: "could not be built", UNRUN: "could not be run"}
+#: The most characters of a report when the caller names no `[ci].tail_chars`.
+REPORT_CHARS = 4000
+#: The names shown of a subset or a conflict list before "+N".
+SHOWN = 3
+
+
+@dataclass(frozen=True)
+class Probe:
+    """One probe: the changes put on the base (empty: the base alone) and what came of it."""
+
+    subset: tuple[str, ...]
+    outcome: str
+    reason: str = ""
+
+
+def _subset(names: Sequence[str]) -> str:
+    if not names:
+        return "the commit before the range"
+    shown = ", ".join(names[:SHOWN])
+    more = f", +{len(names) - SHOWN}" if len(names) > SHOWN else ""
+    return f"[{shown}{more}]"
+
+
+def blocked(probes: Sequence[Probe]) -> list[Probe]:
+    """The probes that gave no verdict."""
+    return [p for p in probes if p.outcome in _SAID]
+
+
+def rows(probes: Sequence[Probe], chars: int = REPORT_CHARS) -> list[dict]:
+    """The blocked probes as data, one row per outcome and reason with its smallest subset and
+    how many probes it stopped; rows stop once their text would pass ``chars``."""
+    out: list[dict] = []
+    used = 0
+    for (outcome, reason), subsets in _groups(probes).items():
+        row = {
+            "subset": list(min(subsets, key=len)),
+            "outcome": outcome,
+            "reason": reason,
+            "count": len(subsets),
+        }
+        used += len(str(row))
+        if out and used > chars:
+            break
+        out.append(row)
+    return out
+
+
+def _groups(probes: Sequence[Probe]) -> dict[tuple[str, str], list[tuple[str, ...]]]:
+    groups: dict[tuple[str, str], list[tuple[str, ...]]] = {}
+    for p in blocked(probes):
+        groups.setdefault((p.outcome, p.reason), []).append(p.subset)
+    return groups
+
+
+def _blocked_lines(probes: Sequence[Probe]) -> list[str]:
+    """One line per distinct outcome and reason, showing its smallest subset and how many."""
+    lines = []
+    for (outcome, reason), subsets in _groups(probes).items():
+        more = f" (and {len(subsets) - 1} more)" if len(subsets) > 1 else ""
+        lines.append(f"{_subset(min(subsets, key=len))}{more} {_SAID[outcome]}: {reason}")
+    return lines
+
+
+def next_step(first_bad: str, failing: Sequence[str]) -> str:
+    ids = ",".join(failing[:SHOWN])
+    if first_bad:
+        return (
+            f"Next: read the diff of {first_bad} and run {ids} on the commit before and after it; "
+            "after a fix `ddflow ci deferred --run` tries again."
+        )
+    return (
+        f"Next: run {ids} on single merges (`ddflow bisect --members BASE..HEAD`), fix what "
+        "blocked the probes above, then `ddflow ci deferred --run`."
+    )
+
+
+def report(
+    why: str,
+    probes: Sequence[Probe],
+    *,
+    first_bad: str = "",
+    failing: Sequence[str] = (),
+    chars: int = REPORT_CHARS,
+) -> str:
+    """``why`` with the blocked probes, the first failing prefix and the next step, at most
+    ``chars`` characters: the next step and the lead are kept, the list is cut."""
+    lines = _blocked_lines(probes)
+    lead = (
+        f"The first failing prefix ends at {first_bad} (the range passes without it and fails "
+        "with it); this blames nobody."
+        if first_bad
+        else ""
+    )
+    tail = " ".join(filter(None, (lead, next_step(first_bad, failing))))
+    head = f"{why}."
+    room = chars - len(head) - len(tail) - 2
+    shown: list[str] = []
+    for i, line in enumerate(lines):
+        left = len(lines) - i - 1
+        note = len(f"; +{left} more reason(s)") if left else 0
+        if len("; ".join([*shown, line])) + note > room:
+            break
+        shown.append(line)
+    middle = "; ".join(shown)
+    if len(shown) < len(lines):
+        rest = f"+{len(lines) - len(shown)} more reason(s)"
+        if not shown and room > len(rest) + 20:
+            middle = f"{lines[0][: room - len(rest) - 5]}...; {rest}"
+        else:
+            middle = "; ".join(filter(None, (middle, rest)))
+    return " ".join(filter(None, (head, middle, tail)))[: max(chars, 0)]

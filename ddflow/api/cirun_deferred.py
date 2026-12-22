@@ -4,15 +4,17 @@ tell, and the bug of each failing test file (split from `api.cirun`, which runs 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..services import deferred as D
 from ..services import repro_facts as RF
 from ..services.ci import deferred_report as DRP
+from ..services.ci.member_probe import FOUND, Culprit
 from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.handrecord import CI_RUN
 from ..services.logview import transaction_state
+from ..services.redact_report import redactor
 from ._base import _load
 from ._dedupe import Answer
 from .gates import Evidence, record
@@ -29,6 +31,8 @@ class SuiteRun:
     runner: object = None
     output: str = ""
     log: str = ""
+    #: Why the member search could not decide (blocked probes, next step), "" when it did.
+    search_why: str = ""
     #: The open bugs this run added a sighting to instead of filing anew.
     sighted: list[str] = field(default_factory=list)
 
@@ -42,9 +46,19 @@ class SuiteRun:
 
     def _evidence(self, ids: Sequence[str]) -> str:
         load = RF.machine(self.repo)["load_avg"]
-        return DRP.evidence(
+        said = DRP.evidence(
             self.cfg, head=self.head, log=self.log, output=self.output, ids=ids, load=load
         )
+        return f"member search: {self.search_why}\n{said}" if self.search_why else said
+
+    def searched(self, found: Culprit) -> Culprit:
+        """``found`` with its report and probe reasons redacted (they reach the committed event
+        log), and the report of an undecided search kept for the bugs."""
+        red = redactor("log", self.cfg)
+        probes = tuple(replace(p, reason=red.text(p.reason).text) for p in found.probes_run)
+        found = replace(found, why=red.text(found.why).text, probes_run=probes)
+        self.search_why = "" if found.state == FOUND else found.why
+        return found
 
     def absorb(self, failing: Sequence[str], suspects: Sequence[str], agent: str) -> Sequence[str]:
         """Record a sighting on the open bug of each failing file that already has one
