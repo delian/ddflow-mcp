@@ -93,8 +93,10 @@ def test_each_withheld_glob_names_the_holder_reason_and_way_forward(repo):
     note = ok.data["globs_withheld_note"]
     for expected in ("docs/**", "H2", "agent-docs", "pkg/gates/x.py", "H1", HOLDER):
         assert expected in note, note
-    assert "narrow" in note and "ddflow wait --item" in note and "`--queue`" in note, note
-    assert "does not retry automatically" in note, note
+    assert "every accepted/current glob" in note and "narrow" in note, note
+    assert "`--globs` replaces the whole list" in note and "`--queue`" in note, note
+    assert "ddflow wait --lease H2" in note and "ddflow wait --lease H1" in note, note
+    assert "<item>" not in note and "does not retry automatically" in note, note
 
     from ddflow.surfaces.update_message import update_message
 

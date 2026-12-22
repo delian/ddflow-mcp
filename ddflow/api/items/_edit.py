@@ -527,12 +527,16 @@ def _withheld_fields(log, cfg, it, lease, withheld: list[str], now: float) -> di
         f"{row['glob']!r} overlaps {row['overlaps']!r} held by {row['holder']} on {row['item']}"
         for row in rows
     )
+    wait_commands = " and ".join(
+        f"`ddflow wait --lease {item}`" for item in dict.fromkeys(row["item"] for row in rows)
+    )
     note = (
         f"Withheld because another agent's live lease overlaps: {named}. "
-        "Try narrower, non-overlapping globs now. Otherwise, re-run the original full "
-        "`ddflow update` with `--queue` to join the FIFO queue, or run "
-        "`ddflow wait --item <item>` before re-running the full update. "
-        "The waiting record does not retry automatically."
+        "To proceed now, re-run `ddflow update` with every accepted/current glob plus "
+        "narrower, non-overlapping replacements for the withheld ones (`--globs` replaces "
+        "the whole list). Otherwise, re-run the original full `ddflow update` with `--queue` "
+        f"to join the FIFO queue, or wait for the holder item(s) with {wait_commands}, then "
+        "re-run the original full update. The waiting record does not retry automatically."
     )
     return {"globs_withheld_detail": rows, "globs_withheld_note": note}
 
