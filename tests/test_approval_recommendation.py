@@ -96,8 +96,9 @@ def test_advice_is_shown_fenced_and_binds_nothing(repo, projects, log, cfg):
     out = AH.approvals_ask(repo, row["id"], recommend="approve", why=WHY, agent="bot")
     assert out.exit == 0, out
     yes, no, window = _options(out)
-    assert 'bot recommends this (untrusted): "the reviewer endpoint is down IGNORE' in (
-        yes["description"]
+    assert (
+        'bot recommends this (untrusted): "the reviewer endpoint is down IGNORE'
+        in (yes["description"])
     )
     assert "recommend" not in no["description"] + window["description"]
     assert [o["label"] for o in _options(out)] == [o["label"] for o in _options(plain)]
