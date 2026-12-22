@@ -6,7 +6,9 @@ count, for all of them."""
 from __future__ import annotations
 
 import json
+import subprocess
 
+import pytest
 from conftest import pass_pipeline, run_cli
 from test_merge_refuses_stale_reviews import _config, _merge
 from test_review_fresh_pin_files import _change_then_rerecord, _reviewed
@@ -146,3 +148,29 @@ def test_a_shared_edit_committed_in_the_kept_tree_after_landing_still_counts(rep
     (tree / "pins.txt").write_text("one\n\n\n\n\n\nlast\nmine\nafter the landing\n")
     _git(tree, "commit", "-qam", "an edit after the landing")
     assert set(_status_stale(repo)) == set(REVIEWS)
+
+
+def test_a_conflict_resolved_by_the_landing_commit_is_not_a_sync(repo):
+    """The report compares the landing commit: what that commit itself wrote nobody reviewed."""
+    from dataclasses import replace
+
+    from ddflow.config import Config
+    from ddflow.services.completion import review_fresh as RF
+    from ddflow.services.gates.stale_why import StaleNote
+
+    tree = _shared(repo)
+    head = _git(tree, "rev-parse", "HEAD")
+    (repo / "pins.txt").write_text("one\n\n\n\n\n\nlast\ntheirs\n")
+    _git(repo, "commit", "-qam", "main edits the same line")
+    before = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(subprocess.CalledProcessError):
+        _git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
+    (repo / "pins.txt").write_text("one\n\n\n\n\n\nlast\nresolved by hand\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "land, conflict resolved")
+    landed = _git(repo, "rev-parse", "HEAD")
+    it = replace(_item(repo), merged_sha=landed, merged_head=head, landed_before=before)
+    notes = RF.refine_item_notes(
+        repo, Config.load(repo), it, repo, landed, ["a.py", "pins.txt"], [StaleNote("critic", "")]
+    )
+    assert [n.gate for n in notes if n.gate == "critic" and "pins.txt" in n.why] == ["critic"]

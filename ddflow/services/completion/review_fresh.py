@@ -148,7 +148,13 @@ def refine_item_notes(
     after the landing is the item's own and must still count."""
     if it.merged_sha or it.landed_after:
         base = it.landed_before
-        head = it.merged_head if it.merged_head and landed not in ("", "HEAD") else landed
+        head = landed
+        if (
+            landed not in ("", "HEAD")
+            and it.merged_head
+            and not GIT.run(repo, "merge-base", "--is-ancestor", it.merged_head, landed).ok
+        ):
+            head = it.merged_head  # a squash or rebase: the landed commit holds no round's head
     else:
         base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
         head = landed
