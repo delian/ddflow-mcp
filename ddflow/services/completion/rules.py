@@ -41,6 +41,7 @@ from ..gates.evidence import head_of
 from ..gates.evidence import tree_being_completed as _tree_being_completed
 from ..review.model import named_families
 from . import deferred_cover as DC
+from . import review_fresh as RF
 from ._changed import changed_paths
 from ._lineage import descends_by_state_only
 from .deferred_cover import deferred_ci_settles as _deferred_ci_settles  # noqa: F401
@@ -561,16 +562,7 @@ def verdict(
     cwd, landed = _tree_being_completed(repo, it)
     v.trivial = _trivial_declaration(it, cfg, repo, own)
     stale = G.stale_evidence_detail(state, cfg, item_id, cwd, landed=landed, own=own)
-    for note in refine_stale_notes(
-        stale,
-        it,
-        cwd,
-        landed,
-        own,
-        cfg.review.triage_ignore_globs,
-        cfg.review.doc_globs,
-        cfg.locks.review_reuse,
-    ):
+    for note in RF.refine_item_notes(repo, cfg, it, cwd, landed, own, stale):
         if note.unverified:
             v.warnings.append(
                 f"{note.gate} passed, but whether on the tree you are completing could "

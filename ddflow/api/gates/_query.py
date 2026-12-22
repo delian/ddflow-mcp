@@ -19,7 +19,8 @@ from ...services import grants as GNT
 from ...services import observed_globs as OG
 from ...services import prompts as P
 from ...services.approvals import overrides as OVR
-from ...services.completion import changed_paths, readme_report, refine_stale_notes
+from ...services.completion import changed_paths, readme_report
+from ...services.completion import review_fresh as RF
 from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates.testcmd import coverage_of
@@ -167,15 +168,10 @@ def status(repo: Path, item: str, *, agent: str = "") -> O.Outcome:
     stale_notes: list = []
     if it.worktree:
         cwd = W.load_path(repo, it.worktree)
-        stale_notes = refine_stale_notes(
-            G.stale_evidence_detail(st, cfg, item, cwd, landed="HEAD"),
-            it,
-            cwd,
-            "HEAD",
-            changed_paths(repo, it),
-            cfg.review.triage_ignore_globs,
-            cfg.review.doc_globs,
-        )
+        notes = G.stale_evidence_detail(st, cfg, item, cwd, landed="HEAD")
+        own = changed_paths(repo, it)
+        refined = RF.refine_item_notes(repo, cfg, it, cwd, "HEAD", own, notes)
+        stale_notes = [n for n in refined if not n.reused]
     try:
         s = G.status(
             st,
