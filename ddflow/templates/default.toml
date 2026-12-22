@@ -548,6 +548,9 @@ end_append_backoff_s = 1
 transient_exit_code = 75
 run_idle_s = 900
 run_wall_s = 0
+job_resume_wait_s = 3600
+job_resume_poll_s = 10
+job_resume_ends = ["unfinished", "idle_timeout"]
 end_model_patterns = ["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]
 watch_interval_s = 5
 advise_max = 10
@@ -1029,6 +1032,7 @@ pids_busy_pct = 80.0
 pids_overloaded_pct = 95.0
 fd_busy_pct = 80.0
 fd_overloaded_pct = 95.0
+surface_line = true
 
 [restart]
 window_s = 3600

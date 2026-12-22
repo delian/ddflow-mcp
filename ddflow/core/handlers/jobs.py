@@ -27,6 +27,7 @@ def _h_job_started(st: State, ev: Event) -> None:
         cwd=d.get("cwd", ""),
         started_at=ev.ts,
         by=ev.agent,
+        role=d.get("role", ""),
     )
 
 

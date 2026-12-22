@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.job_resume_poll_s"
+new = '10'
+why = "A lane that ends its turn while its own detached job runs is resumed when the job ends. (LN-headless-resume-on-job-end)"
+effect = "Additive: read only by the lane supervisor after a lane ends with its item unfinished and a live job of its own."
+impact = "additive"

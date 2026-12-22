@@ -327,6 +327,7 @@ def claim_body(out, a) -> Any:
         k
         for k in (
             "guidance",
+            "host",
             "glob_warnings",
             "globs_from_bug",
             "bug",
@@ -457,6 +458,8 @@ def claim_text(out, a, ctx) -> str:
     if d.get("globs_from_bug"):
         msg += _bug_globs_line(d["globs_from_bug"], d["item"])
     msg += "".join(f"\n  warning:  {w}" for w in d.get("glob_warnings", []))
+    if d.get("host"):
+        msg += f"\n  {d['host']}"
     if d["port_advice"]:
         msg += f"\n  {d['port_advice']}"
     if d.get("guidance"):
