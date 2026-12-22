@@ -6,13 +6,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ...config_sections.ci import CiConfig
+
 PASSED = "passed"
 FAILED = "failed"
 UNBUILDABLE = "unbuildable"
 UNRUN = "unrun"
 _SAID = {UNBUILDABLE: "could not be built", UNRUN: "could not be run"}
-#: The most characters of a report when the caller names no `[ci].tail_chars`.
-REPORT_CHARS = 4000
+#: A report's bound when the caller passes none: the knob's own default.
+REPORT_CHARS = CiConfig().tail_chars
 #: The names shown of a subset or a conflict list before "+N".
 SHOWN = 3
 
