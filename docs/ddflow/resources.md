@@ -19,8 +19,9 @@ cpu divisor) or `null`. `null` is **unknown**, never `0`, and `reasons` says why
 | `disk_used_pct`, `inode_used_pct` | worst of the repo, worktree and temp filesystems, deduplicated by device |
 | `pids_used_pct`, `fd_used_pct` | cgroup `pids.current / pids.max`; open fds over the soft `RLIMIT_NOFILE` |
 
-Only Linux has the cgroup and PSI readers. Any other platform reports what the shared
-host-signals source (`ddflow/infra/signals.py`) supplies, and the rest as unknown. A figure
+Only Linux has the cgroup and PSI readers. Any other platform takes cpu and memory from the
+shared host-signals source (`ddflow/infra/signals.py`), still reads disk and inodes where
+`statvfs` exists, and reports the rest as unknown. A figure
 that cannot be read never raises the level and is never printed as `0`.
 
 ## The level
