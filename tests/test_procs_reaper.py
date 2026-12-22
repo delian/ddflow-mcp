@@ -248,7 +248,7 @@ def test_the_command_lists_orphans_and_stops_nothing_without_reap(tmp_path, monk
     from ddflow import api
 
     table = _project(tmp_path, monkeypatch)
-    out = api.procs(tmp_path, orphans=True, table=table, clock=FakeClock())
+    out = api.run_procs(tmp_path, orphans=True, table=table, clock=FakeClock())
     assert out.exit == 0 and out.data["entries"][0]["verdict"] == "orphan"
     assert table.signals == [] and "pid 500" in out.data["text"]
 
@@ -258,7 +258,7 @@ def test_reap_stops_the_orphan_and_records_it(tmp_path, monkeypatch):
     from ddflow.infra.log import EventLog
 
     table = _project(tmp_path, monkeypatch)
-    out = api.procs(tmp_path, reap=True, table=table, clock=FakeClock())
+    out = api.run_procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert out.exit == 0 and out.data["reaped"][0]["result"] == "terminated"
     assert table.inspect(500) is None
     kinds = [
@@ -267,7 +267,7 @@ def test_reap_stops_the_orphan_and_records_it(tmp_path, monkeypatch):
         if e.kind.startswith("proc.")
     ]
     assert kinds == ["proc.started", "proc.reaped"]
-    again = api.procs(tmp_path, reap=True, table=table, clock=FakeClock())
+    again = api.run_procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert again.exit == 2, "nothing left to reap is `nothing`, never success"
 
 
@@ -276,7 +276,7 @@ def test_reap_is_refused_when_the_knob_is_off(tmp_path, monkeypatch):
 
     table = _project(tmp_path, monkeypatch)
     monkeypatch.setenv("DDFLOW_PROCS_REAP", "off")
-    out = api.procs(tmp_path, reap=True, table=table, clock=FakeClock())
+    out = api.run_procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert out.exit == 3 and table.signals == []
 
 
@@ -297,7 +297,7 @@ def test_the_command_records_a_descendant_and_refuses_a_stranger(tmp_path, monke
         [me, ProcState(4000, "2", ("bash",), 4000, 1), ProcState(600, "3", ("job",), 600, 4000),
          ProcState(700, "5", ("other",), 700, 1)]
     )  # fmt: skip
-    got = api.procs(
+    got = api.run_procs(
         tmp_path,
         record=600,
         kind="job",
@@ -307,7 +307,7 @@ def test_the_command_records_a_descendant_and_refuses_a_stranger(tmp_path, monke
         clock=FakeClock(),
     )
     assert got.exit == 0 and got.data["recorded"]["pid"] == 600
-    bad = api.procs(
+    bad = api.run_procs(
         tmp_path,
         record=700,
         kind="job",

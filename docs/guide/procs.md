@@ -44,7 +44,7 @@ this process or of its parent** (the shell or agent that ran the command), so no
 unrelated process into what the reaper may stop. `--owner-pid` names the process whose death makes
 it an orphan; it vouches for nothing.
 
-MCP: `ddflow_view action=procs` with `orphans`, `reap`, `lookalikes`, `record`, `kind`, `lifetime`, `owner`, `owner_pid`. Exit `0` fine, `2` when
+MCP: `ddflow_view action=procs` with `orphans`, `reap`, `lookalikes`, `record`, `kind`, `lifetime`, `owner_pid`. Exit `0` fine, `2` when
 `--reap` found nothing to do (never read as success), `3` when `[procs].reap` is `off`.
 
 ## What the reaper never does

@@ -11,7 +11,7 @@ from ..tools._common import _api
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("procs",),
-        summary="processes ddflow started (the ledger), its orphans and, on request, stop the orphans",
+        summary="processes ddflow started, their orphans; stop the orphans on request",
         tool="ddflow_procs",
         family="ddflow_view",
         action="procs",
@@ -19,17 +19,11 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="view",
         description=(
-            "The process ledger: every process ddflow recorded starting (boot id, pid, kernel start "
-            "time, command, owner, lifetime class). `--orphans` shows those whose owner is gone. "
-            "`--reap` stops only those, SIGTERM then SIGKILL after the grace, re-checking each "
-            "process's identity at the moment of the signal; a recycled pid, a changed command line "
-            "or a live owner is never signalled, and `[procs].reap = off` stops nothing. "
-            "`--lookalikes` lists unrecorded processes that look like a companion daemon: listed "
-            "for a person, never stopped by ddflow. `--record PID --kind K` records a process the "
-            "caller started (a descendant of this process or its parent; any other "
-            "is refused)."
+            "Process ledger: processes ddflow started and recorded (boot, pid, start time, owner). "
+            "`reap` stops only ledgered orphans, identity re-checked at the signal; processes "
+            "ddflow did not record are only listed. `record` enrols a descendant of the caller."
         ),
-        call=lambda repo, a, agent: _api().procs(
+        call=lambda repo, a, agent: _api().run_procs(
             repo,
             orphans=bool(a.get("orphans")),
             reap=bool(a.get("reap")),
@@ -37,7 +31,6 @@ COMMANDS: tuple[Command, ...] = (
             record=int(a.get("record") or 0),
             kind=a.get("kind") or "",
             lifetime=a.get("lifetime") or "ephemeral",
-            owner=a.get("owner") or "",
             owner_pid=int(a.get("owner_pid") or 0),
             agent=agent,
         ),
@@ -47,55 +40,49 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "orphans",
                 type="boolean",
-                help="Only the orphans.",
+                help="Only orphans.",
                 cli_help="only the orphans",
                 default=False,
             ),
             Param(
                 "reap",
                 type="boolean",
-                help="Stop the orphans.",
-                cli_help="stop the orphans (SIGTERM, then SIGKILL after [procs].grace_s)",
+                help="Stop orphans.",
+                cli_help="stop the orphans",
                 default=False,
             ),
             Param(
                 "lookalikes",
                 type="boolean",
-                help="Also list unrecorded companion-daemon lookalikes.",
-                cli_help="also list unrecorded companion-daemon lookalikes (never stopped)",
+                help="List unrecorded lookalikes.",
+                cli_help="also list unrecorded lookalikes (never stopped)",
                 default=False,
             ),
             Param(
                 "record",
                 type="integer",
-                help="Record this process as one ddflow-side work started (a descendant of the caller or its parent).",
-                cli_help="record a process you started (a descendant of this process or its parent)",
+                help="Record this pid (a descendant of the caller).",
+                cli_help="record a process you started",
                 default=0,
             ),
             Param(
                 "kind",
-                help="With record: what started it (lane, gate, ci, companion, pty, job).",
-                cli_help="with --record: what started it (lane, gate, ci, companion, pty, job)",
+                help="With record: lane, gate, ci, job.",
+                cli_help="with --record: lane, gate, ci, job",
                 default="",
             ),
             Param(
                 "lifetime",
-                help="With record: ephemeral (default), durable or shared-daemon.",
-                cli_help="with --record: ephemeral (default), durable or shared-daemon",
+                help="With record.",
+                cli_help="with --record",
                 choices=("ephemeral", "durable", "shared-daemon"),
                 default="ephemeral",
             ),
             Param(
-                "owner",
-                help="With record: the lane, session or item that owns it (default: you).",
-                cli_help="with --record: who owns it (default: you)",
-                default="",
-            ),
-            Param(
                 "owner_pid",
                 type="integer",
-                help="With record: the owning process; the entry is an orphan once it is gone.",
-                cli_help="with --record: the owning process; the entry is an orphan once it is gone",
+                help="With record: owning pid.",
+                cli_help="with --record: the owning pid",
                 default=0,
             ),
         ),

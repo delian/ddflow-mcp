@@ -186,7 +186,7 @@ from .phases import phase_lift
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
 from .plan_request import plan_request_pack
 from .probe import probe as conflict_probe
-from .procs import procs
+from .procs import procs as run_procs
 from .records import record_resource_listing, record_resource_read
 from .report import item_report, show_report
 from .reporting import (
@@ -392,7 +392,7 @@ __all__ = [
     "pr_sync",
     "pr_threads",
     "precommit",
-    "procs",
+    "run_procs",
     "progress",
     "promote_add",
     "promote_deployed",
