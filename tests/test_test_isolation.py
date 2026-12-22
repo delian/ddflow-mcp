@@ -185,6 +185,18 @@ def test_a_wholly_empty_config_after_read_is_not_a_list_of_removals(monkeypatch,
     assert "removed" not in said and "added" not in said
 
 
+def test_an_empty_baseline_read_does_not_blame_later_entries_on_the_suite(
+    monkeypatch, tmp_path
+) -> None:
+    empty = subprocess.CompletedProcess(["git", "config"], 0, stdout="")
+    calls = _fake_config_reads(monkeypatch, tmp_path, [empty])
+    before = ISO._config_snapshot()
+    said = "; ".join(ISO._changes(before, _CONFIG_BEFORE))
+    assert len(calls) == 2
+    assert "could not read" in said
+    assert "removed" not in said and "added" not in said
+
+
 def test_an_inconclusive_after_read_does_not_blame_the_suite(monkeypatch, capsys) -> None:
     monkeypatch.setattr(ISO, "_BASELINE", _CONFIG_BEFORE)
     monkeypatch.setattr(

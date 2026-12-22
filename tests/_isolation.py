@@ -278,7 +278,7 @@ def _config_snapshot() -> dict[str, object]:
             listed = result.stdout.splitlines()
             if listed:
                 break
-    if listed is None:
+    if not listed:  # a real repository config has entries; twice-empty is not evidence of removal
         return {"config": _CONFIG_UNREADABLE, "bare": _CONFIG_UNREADABLE}
     kept = sorted(line for line in listed if not line.startswith(_VOLATILE))
     bare = [line for line in listed if line.startswith("core.bare=")]
