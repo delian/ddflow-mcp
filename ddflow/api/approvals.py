@@ -229,7 +229,7 @@ def approvals_request(
                 "with `verb`, `options` is one choice: 'approve (Recommended)' or "
                 "'deny (Recommended)'",
             )
-        recommend, why = mark.lower(), AD.clipped(cfg, reason)
+        recommend, why = mark.lower(), why or AD.clipped(cfg, reason)
     if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
         return O.refused("approvals.request", refused)
     try:

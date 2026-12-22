@@ -24,6 +24,7 @@ from ddflow.services import approval as AP
 from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import request as R
 from ddflow.services.approvals.canon import Canon
+from ddflow.services.ask import engine as E
 from ddflow.surfaces.mcp import Server
 
 VERB = "gate.skip.failed_review"
@@ -204,3 +205,19 @@ def test_a_zero_reason_limit_never_shows_the_why(repo, projects, log, cfg):
         assert "s3cretwhy" not in text
     assert "recommends this" in shown
     assert not [e for e in log.read_all() if "s3cretwhy" in json.dumps(e.data)]
+
+
+def test_a_question_is_never_told_to_attach_advice(repo, projects, log, cfg):
+    qid = E.request(log, cfg, subject="a question", text="red or blue?", kind=E.QUESTION).id
+    out = AH.approvals_ask(repo, qid, agent="bot")
+    assert out.exit == 0, out
+    assert "no recommendation" not in out.data["text"]
+
+
+def test_a_given_why_wins_over_the_reason_for_a_marked_choice(repo, projects):
+    out = A.approvals_request(
+        repo, "config.set", target="x.y", reason="permission required", why="only tests",
+        marked=["approve (Recommended)"], agent="bot",
+    )  # fmt: skip
+    row = asks_of(_state(EventLog(repo, "bot")))[out.data["id"]]
+    assert row["advice"]["why"] == "only tests"
