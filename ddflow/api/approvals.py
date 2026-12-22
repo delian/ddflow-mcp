@@ -239,8 +239,13 @@ def approvals_request(
         return O.failed("approvals.request", str(exc))
     filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
     # the request is filed by now: advice that cannot attach is said beside its id, not instead of it
-    lost = AD.attach(log, filed.id, recommend, why) if recommend else ""
+    lost = AD.attach(log, cfg, filed.id, recommend, why) if recommend else ""
     note = f"; the recommendation was not attached: {lost}" if lost else ""
+    if not recommend:  # the operator expects one on every ask: say how, on either surface
+        note = (
+            "; no recommendation is attached: add `--recommend approve|deny --why ...` (MCP: "
+            "options=['approve (Recommended)'] or deny)"
+        )
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,

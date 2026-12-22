@@ -39,12 +39,12 @@ def problem(cfg: Config, recommend: str, why: str) -> str:
 
 
 def clipped(cfg: Config, why: str) -> str:
-    """``why`` cut to what an advice may hold ([approvals].reason_chars)."""
-    limit = cfg.approvals.reason_chars
-    return flat(why)[:limit] if limit > 0 else flat(why)
+    """``why`` cut to what an advice may hold ([approvals].reason_chars; 0 holds none, as the
+    request's reason is then not shown)."""
+    return flat(why)[: max(cfg.approvals.reason_chars, 0)]
 
 
-def attach(log, ask_id: str, recommend: str, why: str) -> str:
+def attach(log, cfg: Config, ask_id: str, recommend: str, why: str) -> str:
     """Record the advice on a waiting approval request; why not, or "". The same advice again
     writes nothing."""
     with log_view(), log.decide_then_append(lambda: E.get(view_state(log), ask_id)) as row:
@@ -54,7 +54,7 @@ def attach(log, ask_id: str, recommend: str, why: str) -> str:
             return f"{ask_id} is a question: its recommendation is given when it is filed"
         if E.status(row, None) != E.PENDING:
             return f"{ask_id} is {E.status(row, None)}: only a waiting request takes advice"
-        want = {"recommend": recommend, "why": flat(why), "by": log.agent_id}
+        want = {"recommend": recommend, "why": clipped(cfg, why), "by": log.agent_id}
         if row.get("advice") != want:
             log.append("ask.advised", ask_id, {"id": ask_id, **want})
     return ""

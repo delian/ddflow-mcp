@@ -33,7 +33,7 @@ def approvals_ask(
     if theirs := CA.users_own(cfg, _log, {row["requested_by"]}):
         return O.refused("approvals.ask", _users(row, theirs[row["requested_by"]]))
     if recommend or why:
-        refused = AD.problem(cfg, recommend, why) or AD.attach(_log, ask_id, recommend, why)
+        refused = AD.problem(cfg, recommend, why) or AD.attach(_log, cfg, ask_id, recommend, why)
         if refused:
             return O.refused("approvals.ask", refused)
         _log, cfg, st = _load(repo, agent)

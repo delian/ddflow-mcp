@@ -187,3 +187,20 @@ def test_an_mcp_agent_recommends_with_the_marked_option(repo):
     call(**base, options=["Deny (Recommended)"])
     (row,) = asks_of(_state(EventLog(repo, "bot"))).values()
     assert row["advice"]["recommend"] == "deny" and row["advice"]["why"].startswith("rrr")
+
+
+def test_a_zero_reason_limit_never_shows_the_why(repo, projects, log, cfg):
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.write_text(local.read_text() + "reason_chars = 0\n")
+    row = _file(log, cfg)
+    out = AH.approvals_ask(repo, row["id"], recommend="approve", why="s3cretwhy", agent="bot")
+    assert out.exit == 0, out
+    shown = json.dumps(out.data["input"])
+    for text in (
+        shown,
+        A.approvals_pending(repo, agent="bot").data["text"],
+        A.approvals_show(repo, row["id"], agent="bot").data["text"],
+    ):
+        assert "s3cretwhy" not in text
+    assert "recommends this" in shown
+    assert not [e for e in log.read_all() if "s3cretwhy" in json.dumps(e.data)]
