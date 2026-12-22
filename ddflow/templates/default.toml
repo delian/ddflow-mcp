@@ -550,6 +550,7 @@ run_idle_s = 900
 run_wall_s = 0
 job_resume_wait_s = 3600
 job_resume_poll_s = 10
+job_resume_ends = ["unfinished", "idle_timeout"]
 end_model_patterns = ["\\b404\\b", "model.{0,40}(not found|unavailable|does not exist|no longer)", "unknown model"]
 watch_interval_s = 5
 advise_max = 10
