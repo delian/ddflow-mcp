@@ -7,8 +7,9 @@ says why each unknown is unknown. Read by `ddflow resources [--json]` (MCP `ddfl
 action=resources`); the user-facing page is [docs/guide/resources.md](../../guide/resources.md).
 
 - **Default adapter (stdlib):** `HostProbe` in `ddflow/infra/hostprobe.py` (the home has not moved
-  into the family module). Linux reads `/proc` and cgroup v2; another platform reports only what
-  the shared host-signals source (`ddflow/infra/signals.py`) supplies, the rest unknown.
+  into the family module). Linux reads `/proc` and cgroup v2; another platform takes cpu and
+  memory from the shared host-signals source (`ddflow/infra/signals.py`), still reads disk and
+  inodes where `statvfs` exists, and leaves the rest unknown.
 - **Fake:** `FakeHostResources` in `ddflow/adapters/fakes/host_resources.py`: scripted readings.
 - **Conformance cases:** `tests/test_adapter_host_resources.py`; the adapter's fixture
   `/proc` and `/sys/fs/cgroup` tests are in `tests/test_resources_probe.py`.
