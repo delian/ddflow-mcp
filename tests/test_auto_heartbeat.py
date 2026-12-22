@@ -111,7 +111,7 @@ def _long_gate(repo: Path, monkeypatch) -> tuple[FakeClock, list[bool]]:
         return real_popen(*args, **kwargs)
 
     monkeypatch.setattr(L, "renew", observed_renew)
-    monkeypatch.setattr(PS, "_start_watcher", lambda: None)
+    monkeypatch.setattr(PS, "_start_watcher", lambda *_a, **_k: None)
     monkeypatch.setattr(PS, "_arm_watcher", lambda *_args: None)
     monkeypatch.setattr(PS, "_note_cost", lambda *_args: None)
     monkeypatch.setattr(PS._proc, "popen", popen)

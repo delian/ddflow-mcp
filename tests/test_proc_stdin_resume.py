@@ -51,8 +51,10 @@ def _spawned(monkeypatch):
     real = P.popen
 
     def spy(*a, **k):
-        made.append(real(*a, **k))
-        return made[-1]
+        child = real(*a, **k)
+        if "ddflow-owner-watch" not in str(a[:1]):  # the owner watcher is not the run's child
+            made.append(child)
+        return child
 
     # `_shell_group` lives in `ddflow.adapters.proc_server` and reaches `popen` through
     # `ddflow.adapters.proc`, so the seam is patched there (the compat shim's copy is a
