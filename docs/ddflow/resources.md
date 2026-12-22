@@ -8,8 +8,8 @@ never probes with `uptime`, `df` or `free`. This page is the reference; the user
 ## The reading
 
 `ddflow resources [--json]` (MCP: `ddflow_view action=resources`, same payload) returns one
-`Resources` reading. Every figure is a percentage or `null`; `null` is **unknown**, never
-`0`, and `reasons` says why.
+`Resources` reading. Every usage figure is a percentage or `null`; `cpu_cores` is the effective core count (the
+cpu divisor) or `null`. `null` is **unknown**, never `0`, and `reasons` says why.
 
 | field | where it comes from |
 | --- | --- |
@@ -62,10 +62,12 @@ scheduled run (`[ci].full_suite_interval_s`).
 
 ## What steers and what only advises
 
-The load governor (`[schedule.signals]`) shrinks the admission limit only when
-`parallel = auto`. A fixed cap (`parallel = fixed`) bypasses it, and an agent launched by
-hand bypasses it too, because no limit is being computed for it. So the pressure level is
-**advisory** for hand-launched agents: ddflow shows it and the agent is expected to follow
-the rules above. Under `parallel = auto` the same signals also shrink or pause admission
-without the agent doing anything. (This folds in the lesson
-`L-load-governor-needs-auto` and the decision `D-agent-test-etiquette`.)
+The load governor (`[schedule.signals]`) lowers the admission limit, and pauses admission at
+a signal's `critical` mark, in both modes: with `parallel = fixed` the limit starts at
+`max_parallel_tasks`, may be lowered down to `max_parallel_min` under load and never
+exceeds `max_parallel_tasks`; with `parallel = auto` it can also rise up to
+`max_parallel_max`. An agent launched by hand is not admitted through that limit at all, so
+for it the pressure level is **advisory**: ddflow shows it and the agent is expected to
+follow the rules above. (This folds in the lesson `L-load-governor-needs-auto`, whose
+"fixed bypasses the governor" wording the code has since superseded, and the decision
+`D-agent-test-etiquette`.)
