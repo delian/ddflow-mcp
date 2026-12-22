@@ -262,3 +262,27 @@ def test_an_altered_question_in_the_kilo_store_is_named(repo, projects, log, cfg
     cfg.approvals.transcript_dirs = [str(db)]
     got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
     assert "did not match" in got and str(db) in got
+
+
+def test_an_unreadable_kilo_store_is_not_reported_as_no_answer(repo, projects, log, cfg, tmp_path):
+    db = tmp_path / "kilo.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE other (x)")
+    con.commit()
+    con.close()
+    row = _file(log, cfg)
+    cfg.approvals.transcript_dirs = [str(db)]
+    got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+    assert f"could not read {db}" in got and "cannot be ruled out" in got
+
+
+def test_a_tier_three_ask_also_says_no_recommendation_is_attached(repo, projects, log, cfg):
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.write_text(local.read_text() + "accept_chat_for_t3 = true\n")
+    canon = Canon(verb="reviewers.approve_command", agent="bot", target="t", state="s1")
+    qid = R.file(log, cfg, _state(log), canon, reason="r").id
+    out = AH.approvals_ask(repo, qid, agent="bot")
+    assert out.exit == 0, out
+    assert "no recommendation is attached" in out.data["text"]
+    out = AH.approvals_ask(repo, qid, recommend="deny", agent="bot")
+    assert "no recommendation" not in out.data["text"]

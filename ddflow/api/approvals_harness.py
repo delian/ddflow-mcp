@@ -45,7 +45,8 @@ def approvals_ask(
         return O.ok(  # a T3 act: only the typed answer counts, so no AskUserQuestion is offered
             "approvals.ask",
             id=ask_id,
-            text=(
+            text=_unadvised(row)
+            + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
                 f"(rated L2-typed, no stronger than L2; every use is warned on). Show the person the "
                 f"request (`ddflow approvals show {ask_id}`); they type `approve {ask_id} <first "
@@ -62,12 +63,17 @@ def approvals_ask(
         f"type `approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` (or `deny ...`) "
         f"in their own chat:\n" + json.dumps(body, indent=2)
     )
-    if not row.get("advice"):
-        text = (
-            f"no recommendation is attached: say yours with `ddflow approvals ask {ask_id} "
-            f"--recommend approve|deny --why ...`, before the person sees it.\n{text}"
-        )
-    return O.ok("approvals.ask", id=ask_id, input=body, text=text)
+    return O.ok("approvals.ask", id=ask_id, input=body, text=_unadvised(row) + text)
+
+
+def _unadvised(row) -> str:
+    """The line asking the filer for its recommendation, or ""."""
+    if row.get("advice"):
+        return ""
+    return (
+        f"no recommendation is attached: say yours with `ddflow approvals ask {row['id']} "
+        "--recommend approve|deny --why ...`, before the person sees it.\n"
+    )
 
 
 def _users(row, cid: str) -> str:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...infra.docindex import read_only_rows
 from ._harness_scan import _kilo_answer, _kilo_question_parts
 
 
@@ -46,6 +47,10 @@ def unmatched(cfg: Config, row: dict[str, Any], found: Transcripts, level: int) 
     """The sentence after "nothing to attest yet: " for ``row``; ``level`` is the harness's."""
     ask_id = row["id"]
     where = ", ".join(found.places) or "no directory ([approvals].transcript_dirs is empty)"
+    # a locked or foreign-schema store reads as no rows: its absence of an answer proves nothing
+    unread = [str(d) for d in found.dbs if not read_only_rows(d, "SELECT count(*) FROM part")]
+    if unread:
+        where += f" (could not read {', '.join(unread)}: an answer there cannot be ruled out)"
     if row.get("min_level", 0) > level:  # an AskUserQuestion answer never counts for this act
         return (
             f"no typed answer to {ask_id} in the transcripts under {where}: the person types "
