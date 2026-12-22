@@ -446,8 +446,8 @@ def _record_update(
     # may bring the held State forward in place (`services.logview`).
     it = copy.deepcopy(it)
     view = AfterState(log, state)
-    now = CLOCK.wall()
     with log.transaction():
+        now = CLOCK.wall()
         # Judged on the fold the caller took under this same lock: nothing is appended before
         # the decision, so a second fold of the whole log would only repeat it.
         with pinned_fold(log, state):
@@ -529,9 +529,10 @@ def _withheld_fields(log, cfg, it, lease, withheld: list[str], now: float) -> di
     )
     note = (
         f"Withheld because another agent's live lease overlaps: {named}. "
-        "Try narrower, non-overlapping globs now, or wait for the named item(s) and re-run "
-        "`ddflow update` with every glob you still need. The request is recorded as waiting; "
-        "use `--queue` on a later request to keep its place in the FIFO queue."
+        "Try narrower, non-overlapping globs now. Otherwise, re-run the original full "
+        "`ddflow update` with `--queue` to join the FIFO queue, or run "
+        "`ddflow wait --item <item>` before re-running the full update. "
+        "The waiting record does not retry automatically."
     )
     return {"globs_withheld_detail": rows, "globs_withheld_note": note}
 

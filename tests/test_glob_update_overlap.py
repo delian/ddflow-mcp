@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import contextmanager
 
 from conftest import run_cli
 from helpers import items_of as _items
@@ -92,12 +93,55 @@ def test_each_withheld_glob_names_the_holder_reason_and_way_forward(repo):
     note = ok.data["globs_withheld_note"]
     for expected in ("docs/**", "H2", "agent-docs", "pkg/gates/x.py", "H1", HOLDER):
         assert expected in note, note
-    assert "narrow" in note and "wait" in note and "queue" in note, note
+    assert "narrow" in note and "ddflow wait --item" in note and "`--queue`" in note, note
+    assert "does not retry automatically" in note, note
 
     from ddflow.surfaces.update_message import update_message
 
     cli = update_message("M1", ok.data)
     assert note in cli, cli
+
+
+def test_withheld_details_sample_lease_liveness_inside_the_append_lock(repo, monkeypatch):
+    """The diagnostics must not use a stale clock sample from before lock contention."""
+    _setup(repo)
+    from ddflow.api.items import _edit
+
+    class Clock:
+        now = 1000.0
+
+        def wall(self):
+            return self.now
+
+    clock = Clock()
+    real_transaction = EventLog.transaction
+
+    @contextmanager
+    def contended_transaction(self, *args, **kwargs):
+        with real_transaction(self, *args, **kwargs):
+            clock.now += 25.0  # another writer made us wait after acquiring the lock
+            yield
+
+    seen = []
+    real_plan = L.plan_retarget
+
+    def plan_retarget(*args, **kwargs):
+        seen.append(kwargs["now"])
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(_edit, "CLOCK", clock)
+    monkeypatch.setattr(EventLog, "transaction", contended_transaction)
+    monkeypatch.setattr(L, "plan_retarget", plan_retarget)
+
+    ok = AI.update(
+        repo,
+        "M1",
+        AI.ItemEdit(globs=["mine.py", "docs/free.md", "pkg/gates/x.py"]),
+        agent=ME,
+    )
+
+    assert ok.ok, ok.reason
+    assert seen == [clock.now], (seen, clock.now)
 
 
 def test_refusal_names_holder_age_pairs_and_a_narrower_glob(repo):
