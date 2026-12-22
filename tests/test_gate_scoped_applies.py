@@ -16,6 +16,8 @@ from ddflow.services.gates.defs import GateDef
         ("my_tests", "pytest tests/test_a.py", True),
         ("unit_tests", "ddflow ci run", False),
         ("unit_tests", "true", False),
+        ("fast_tests", "pytest", True),
+        ("fast_tests", "make test", True),
         ("lint", "ruff check .", False),
     ],
 )

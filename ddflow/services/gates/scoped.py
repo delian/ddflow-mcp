@@ -7,10 +7,17 @@ checkout) left whatever escaped the process group (`setsid`, a forkserver worker
 the plan `[ci].suite_scope` already defines (`auto`, `required`, `off`) and the scope is stopped
 when the run ends, through the `ScopeControl` port. A gate that is `ddflow ci run` itself is not
 wrapped twice: it makes its own scopes.
+
+Ports and adapters: no new port. This service module reuses the `ScopeControl` port
+(`adapters/scopecontrol.py`, fake in `adapters/fakes/scopecontrol.py`, doc
+`docs/ddflow/adapters/scopecontrol.md`) and the scope plan of `services/ci/suite_scope.py`; it is
+the service layer (`applies`: which command; `contained`: plan, teardown). The control is a
+parameter (None = the default adapter), the same shape as `ci/runner_stages.contained`.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,21 +32,34 @@ from .suite_shape import _is_trivial, _runs_nested_ci
 SCOPED_GATES = ("unit_tests", "ci", "regression_check")
 
 
+#: A command that is a test runner by its words (`pytest`, `make test`, `npm test`, `cargo test`,
+#: `go test`, `tox`...), whatever the gate's id: a project's own gate that runs its suite.
+_RUNNER = re.compile(
+    r"(?:^|[\s/;&|])(?:pytest|py\.test|tox|nox|(?:make|npm|yarn|pnpm|cargo|go|mvn|gradle)\s+(?:run\s+)?(?:test|check))\b|-m\s+(?:pytest|unittest)\b"
+)
+
+
 class ScopeRefused(RuntimeError):
     """`[ci].suite_scope = required` and no scope can be made: the gate is not run uncontained."""
 
 
 def applies(gdef: Any) -> bool:
     """Whether this gate's command takes a scope: it runs tests (one of the suite gates, or any
-    gate whose command names test files) and is neither a no-op nor itself a `ddflow ci run`."""
+    gate whose command is a test runner or names test files) and is neither a no-op nor itself a `ddflow ci run`."""
     command = gdef.command
     if _runs_nested_ci(command) or _is_trivial(command):
         return False
-    return gdef.id in SCOPED_GATES or WK.count_test_files(command) is not None
+    return (
+        gdef.id in SCOPED_GATES
+        or WK.count_test_files(command) is not None
+        or _RUNNER.search(command) is not None
+    )
 
 
 @contextmanager
-def contained(cfg: Any, gdef: Any, cwd: Path) -> Iterator[str]:
+def contained(
+    cfg: Any, gdef: Any, cwd: Path, control: _sc.ScopeControl | None = None
+) -> Iterator[str]:
     """The unit name for this gate run ("" = the process-group watcher), its scope stopped after.
     Raises `ScopeRefused` where `required` cannot be met."""
     plan = SS.plan(cfg, owner=f"{gdef.id}-{Path(cwd).name}")
@@ -49,4 +69,4 @@ def contained(cfg: Any, gdef: Any, cwd: Path) -> Iterator[str]:
     try:
         yield unit
     finally:
-        plan.release(unit, _sc.DEFAULT)  # looked up now: a test swaps in the fake
+        plan.release(unit, control)  # None = the default adapter, as the ci runner does
