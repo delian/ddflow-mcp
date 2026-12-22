@@ -24,12 +24,16 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import scopecontrol as _sc
+from .. import cmdrunner
 from ..ci import suite_scope as SS
 from .suite_shape import _is_trivial, _runs_nested_ci
 
 
 class ScopeRefused(RuntimeError):
-    """`[ci].suite_scope = required` and no scope can be made: the gate is not run uncontained."""
+    """`[ci].suite_scope = required` and no scope can be made: the gate is not run uncontained.
+    The gate runner reports it as it does a busy suite: unavailable, with this reason."""
+
+    waited_s = 0.0  # read where `SuiteBusy` is: no wait happened
 
 
 def applies(gdef: Any, cfg: Any) -> bool:
@@ -62,3 +66,14 @@ def contained(
         yield unit
     finally:
         plan.release(unit, control)  # None = the default adapter, as the ci runner does
+
+
+def run_contained(cfg: Any, gdef: Any, cwd: Path, command: str, **kw: Any) -> Any:
+    """Run the gate's command in its scope (when it takes one); the scope is stopped after."""
+    with contained(cfg, gdef, cwd) as unit:
+        return cmdrunner.CommandRunner().run(
+            cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
+            cwd=cwd,
+            suite_scope=unit,
+            **kw,
+        )

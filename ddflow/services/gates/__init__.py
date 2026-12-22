@@ -246,7 +246,7 @@ from .running import (  # noqa: F401
     start_lock,
     terminating,
 )
-from .scoped import ScopeRefused, applies, contained  # noqa: F401
+from .scoped import ScopeRefused, applies, contained, run_contained  # noqa: F401
 from .skip_followup import (  # noqa: F401
     file_for_skip,
     open_followup,
