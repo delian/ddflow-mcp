@@ -168,3 +168,15 @@ def test_diff_lines_is_the_shared_body():
     prev = PE.Preview((PE.FileDiff("f", 1, 1, ("-a", "+b")),))
     out = PE.diff_lines(prev, max_lines=12, chars=200)
     assert any("f" in ln for ln in out) and any("+b" in ln for ln in out)
+
+
+def test_a_pin_file_excluded_on_purpose_is_never_quoted(proj):
+    cfg = Config.load(proj)
+    diff = (
+        "diff --git a/snaps/s.txt b/snaps/s.txt\n--- a/snaps/s.txt\n+++ b/snaps/s.txt\n"
+        "@@ -1 +1 @@\n-a\n+SECRET_TOKEN\n"
+    )
+    _kept, gone = REX.filter_diff(diff, ["snaps/*.txt"], ["snaps/"])
+    assert gone.files and gone.pin_block(cfg) == ""
+    _kept, gone = REX.filter_diff(diff, [], ["snaps/"])
+    assert "SECRET_TOKEN" in gone.pin_block(cfg)

@@ -186,7 +186,10 @@ def filter_diff(
         # whose every path is excluded goes.
         if all(_hit(p, pats, pinned) for p in fd.paths):
             gone.files.append((fd.path, len(section.encode("utf-8", "replace"))))
-            if all(_hit(p, [], pinned) for p in fd.paths):
+            # a path the operator or the item EXCLUDED on purpose (privacy) is never quoted:
+            # only the shipped generated patterns and pin ownership leave a summary
+            private = [g for g in pats if g not in GENERATED_EXCLUDE_DEFAULTS]
+            if all(_hit(p, [], pinned) and not _hit(p, private, []) for p in fd.paths):
                 gone.pins.append(_pin_change(fd.path, section))
         else:
             kept.append(section)
