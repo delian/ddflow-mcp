@@ -68,6 +68,8 @@ class Verdict:
     suspects: tuple[str, ...] = ()
     why: str = ""
     evidence: Mapping[str, Any] | None = None
+    #: The member search's probes (`member_report.Probe`); `why` names the blocked ones.
+    probes_run: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,7 +202,7 @@ def run_full(
     if found.state != FOUND:
         return Verdict(
             FAILED, items, failing=failing, suspects=found.suspects or names, evidence=evidence,
-            why=f"{found.state}: {found.why}",
+            why=f"{found.state}: {found.why}", probes_run=found.probes_run,
         )  # fmt: skip
     verdicts = dict(items)
     for name in found.cleared:
@@ -211,7 +213,7 @@ def run_full(
             verdicts[name] = FAILED
     return Verdict(
         FAILED, verdicts, failing=failing, culprits=tuple(found.culprits), evidence=evidence,
-        why=found.why,
+        why=found.why, probes_run=found.probes_run,
     )  # fmt: skip
 
 
@@ -265,13 +267,22 @@ def open_bug_of(file: str, bugs: Iterable[Any], file_of: Callable[[str], str]) -
     return None
 
 
-def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: int, run: Any):
+def default_search(
+    repo: Path,
+    base_sha: str,
+    requests: Sequence[Request],
+    cap: int,
+    run: Any,
+    report_chars: int = MP.MR.REPORT_CHARS,
+):
     """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
     `member_probe.command_runner(...)`, which narrows by id through the adapter."""
     members = [MP.Member(r.item, r.sha) for r in requests]
 
     def search(failing: list[str]) -> Culprit:
-        return MP.probe_members(repo, base_sha, members, failing, run, max_probes=cap)
+        return MP.probe_members(
+            repo, base_sha, members, failing, run, max_probes=cap, report_chars=report_chars
+        )
 
     return search
 

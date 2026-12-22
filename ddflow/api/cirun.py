@@ -21,6 +21,7 @@ from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
 from ..services.ci import member_probe as MP
+from ..services.ci import member_report as MR
 from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
@@ -536,8 +537,14 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         member = MP.command_runner(command, cfg, timeout_s=0)
         cap = cfg.ci.full_suite_probe_max
         if not base or cap <= 0:
-            return MP.Culprit(MP.UNAVAILABLE, "no search (cap 0 or no base)", suspects=())
-        return D.default_search(repo, base, oldest, cap, member)(failing)
+            why = (
+                "no search: [ci].full_suite_probe_max is 0"
+                if cap <= 0
+                else "no search: no commit before the oldest pending merge"
+            )
+            return suite_run.searched(MP.Culprit(MP.UNAVAILABLE, why, suspects=()))
+        found = D.default_search(repo, base, oldest, cap, member, cfg.ci.tail_chars)(failing)
+        return suite_run.searched(found)
 
     landed = {r.item: r.sha for r in pending}  # each covered request's own landing
 
@@ -580,6 +587,9 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "bugs": [b.title for b in result.bugs],
         "sighted": suite_run.sighted,
         "output_log": suite_run.log,
+        "blocked_probes": MR.rows(result.verdict.probes_run, cfg.ci.tail_chars)
+        if result.verdict
+        else [],
         **info,
     }
     if state == D.UNAVAILABLE:
