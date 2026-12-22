@@ -232,30 +232,6 @@ def test_host_signals_is_a_signal_source(tmp_path):
     assert isinstance(S.HostSignals(root=tmp_path), S.SignalSource)
 
 
-def test_doctor_note_names_unavailable_signals():
-    fake = S.FakeSource([{"load": None, "memory_free_frac": 0.5}])
-    fake.reasons = {"load": "os.getloadavg is not available on this platform"}
-    notes = S.doctor_notes(fake)
-    assert len(notes) == 1
-    assert "load" in notes[0] and "getloadavg" in notes[0]
-    assert "start value" in notes[0]
-    assert (
-        S.doctor_notes(
-            S.FakeSource(
-                [
-                    {
-                        "load": 0.1,
-                        "memory_free_frac": 0.5,
-                        "disk_free_bytes": 1.0,
-                        "disk_free_frac": 0.5,
-                    }
-                ]
-            )
-        )
-        == []
-    )
-
-
 def test_doctor_reports_unavailable_host_signal_as_a_note(repo, monkeypatch):
     import sys as _sys
     from pathlib import Path
@@ -266,10 +242,11 @@ def test_doctor_reports_unavailable_host_signal_as_a_note(repo, monkeypatch):
     from ddflow.api import reporting
 
     assert run_cli(repo, "init")[0] == 0
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "true")
     monkeypatch.delattr(os, "getloadavg", raising=False)
     out = reporting.doctor(repo, agent="a1")
-    notes = [n for n in out.data["notes"] if n.startswith("host signals unavailable")]
-    assert len(notes) == 1 and "load (" in notes[0], out.data["notes"]
+    notes = [n for n in out.data["notes"] if n.startswith("host figures unavailable")]
+    assert len(notes) == 1 and "cpu_pct (" in notes[0], out.data["notes"]
     assert not any("host signal" in p for p in out.data["problems"])
 
 

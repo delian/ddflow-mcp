@@ -264,6 +264,9 @@ class Job:
     ended_at: str = ""
     exit_code: int | None = None
     note: str = ""
+    #: What the launcher says this job IS ("" = an ordinary job; "lane-supervisor" = the process
+    #: that runs a lane): a tag written at launch, so no one has to parse `command` to know.
+    role: str = ""
 
 
 @dataclass

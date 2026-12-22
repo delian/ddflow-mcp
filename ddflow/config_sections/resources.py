@@ -93,3 +93,7 @@ class ResourcesConfig:
         doc="Open file descriptor share at which the level is overloaded.",
         check=_PCT,
     )
+    surface_line: bool = knob(
+        True,
+        doc="Carry the one-line host figure (level, cpu, io, memory, disk, inodes) in the brief, status, lanes, next, claim, the ci and unit_tests gate evidence and doctor, so an agent needs no uptime, df or free call. False leaves every surface exactly as it was.",
+    )

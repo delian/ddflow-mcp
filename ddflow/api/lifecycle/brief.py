@@ -23,6 +23,7 @@ from ...infra.store import Store
 from ...services import choices as CHO
 from ...services import cleanup as CL
 from ...services import gates as G
+from ...services import hostline as HL
 from ...services import inbox as IB
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT2
@@ -545,7 +546,8 @@ def brief(
     # What the agent may have wrong about the code: the base moved, or the task text is older.
     text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
-    text = inbox_text + paused_text + status_text + text  # delivery and queue warnings come first
+    host_text = HL.brief_block(repo, cfg)  # beside the parallel line; only when the host is not ok
+    text = inbox_text + paused_text + status_text + host_text + text  # warnings come first
     return O.ok(
         "brief",
         brief=text,

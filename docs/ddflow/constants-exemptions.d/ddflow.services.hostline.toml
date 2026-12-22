@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/services/hostline.py:_CACHE_S" = "one sample per command: the reuse window only has to outlast one command, tracked for knob status in RES-hostline-remote-tunables"
+"ddflow/services/hostline.py:_READ_BUDGET_S" = "the 1 s sampling budget the task fixes (never a subprocess, bounded per reader); tracked in RES-hostline-remote-tunables"
+"ddflow/services/hostline.py:_CACHE_MAX" = "memory bound of a process-wide cache, not a behaviour; tracked in RES-hostline-remote-tunables"

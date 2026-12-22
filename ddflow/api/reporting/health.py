@@ -17,7 +17,6 @@ from ...core.schedule import is_external, unpickable
 from ...core.stuck import stuck_edges
 from ...core.tier import unknown_tier_notes
 from ...infra import container as CT
-from ...infra import signals as SIG
 from ...infra import worktree as W
 from ...infra.store import Store
 from ...services import adopt as AD
@@ -34,6 +33,7 @@ from ...services import flakes as FK
 from ...services import flowstate as FL
 from ...services import gateenv as GENV
 from ...services import harness_suspend as HSUS
+from ...services import hostline as HL
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
 from ...services import launchers as LA
@@ -418,7 +418,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
 
     # A NOTE: a host signal this platform cannot supply only narrows what adaptive
     # parallelism steers by; it is never a failure.
-    notes.extend(SIG.doctor_notes(SIG.HostSignals(repo)))
+    notes.extend(HL.doctor_notes(repo, cfg))
     # The effective Claude Code subagent cache TTL, and the warning while it is 5m
     # (TE-subagent-ttl): a host that launches Claude Code with the 1-hour knob already set is
     # not warned; a host on the 5-minute default is told the one-line remedy.
