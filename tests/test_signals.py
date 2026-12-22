@@ -242,6 +242,7 @@ def test_doctor_reports_unavailable_host_signal_as_a_note(repo, monkeypatch):
     from ddflow.api import reporting
 
     assert run_cli(repo, "init")[0] == 0
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "true")
     monkeypatch.delattr(os, "getloadavg", raising=False)
     out = reporting.doctor(repo, agent="a1")
     notes = [n for n in out.data["notes"] if n.startswith("host figures unavailable")]
