@@ -45,6 +45,13 @@ def applies(gdef: Any, cfg: Any) -> bool:
     return gdef.id in cfg.ci.suite_scope_gates
 
 
+def owner_of(gdef: Any, cwd: Path) -> str:
+    """The scope owner of a gate run: its id and a digest of the whole resolved cwd. `ascii()`
+    escapes any character (a lone surrogate included) and doubles a backslash, so two different
+    paths never share an owner and no path raises."""
+    return f"{gdef.id}-{hashlib.sha256(ascii(str(Path(cwd).resolve())).encode()).hexdigest()[:8]}"
+
+
 @contextmanager
 def contained(
     cfg: Any, gdef: Any, cwd: Path, control: _sc.ScopeControl | None = None
@@ -57,7 +64,7 @@ def contained(
         return
     plan = SS.plan(
         cfg,
-        owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode('utf-8', 'backslashreplace')).hexdigest()[:8]}",
+        owner=owner_of(gdef, cwd),
     )
     if plan.refusal:
         raise ScopeRefused(plan.refusal)
