@@ -27,25 +27,18 @@ from ...adapters import scopecontrol as _sc
 from ..ci import suite_scope as SS
 from .suite_shape import _is_trivial, _runs_nested_ci
 
-#: The gates whose command runs a project's tests; the others (a linter, a reviewer) run as before.
-SCOPED_GATES = ("unit_tests", "ci", "regression_check")
-
 
 class ScopeRefused(RuntimeError):
     """`[ci].suite_scope = required` and no scope can be made: the gate is not run uncontained."""
 
 
-def applies(gdef: Any) -> bool:
-    """Whether this gate's command takes a scope: one of the suite gates (`SCOPED_GATES`), unless
-    its command is a no-op or itself a `ddflow ci run` (which makes its own scopes).
-
-    The set is the gate ids the product defines for running a project's tests, not a guess from
-    the command's words: a project's own differently-named suite gate is a follow-up knob
-    (PC-gate-scope-knob), and until then it runs as before."""
+def applies(gdef: Any, cfg: Any) -> bool:
+    """Whether this gate's command takes a scope: its id is in `[ci].suite_scope_gates`, unless
+    its command is a no-op or itself a `ddflow ci run` (which makes its own scopes)."""
     command = gdef.command
     if _runs_nested_ci(command) or _is_trivial(command):
         return False
-    return gdef.id in SCOPED_GATES
+    return gdef.id in cfg.ci.suite_scope_gates
 
 
 @contextmanager

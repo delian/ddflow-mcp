@@ -209,7 +209,7 @@ def _run_holding_the_suite_lock(
             # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
         command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
-        with contained(cfg, gdef, cwd) if applies(gdef) else nullcontext("") as unit:
+        with contained(cfg, gdef, cwd) if applies(gdef, cfg) else nullcontext("") as unit:
             p = cmdrunner.CommandRunner().run(
                 cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
                 cwd=cwd,
