@@ -102,7 +102,8 @@ def _pick(tree: Path, sha: str) -> str:
     )
     if got.ok:
         return ""
-    files = scratch_git(tree, "diff", "--name-only", "--diff-filter=U").out.split()
+    listed = scratch_git(tree, "diff", "-z", "--name-only", "--diff-filter=U").out
+    files = [f for f in listed.split("\0") if f.strip()]
     if files:
         more = f" and {len(files) - MR.SHOWN} more" if len(files) > MR.SHOWN else ""
         return f"conflicts in {', '.join(files[: MR.SHOWN])}{more}"

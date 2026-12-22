@@ -201,3 +201,17 @@ def test_a_capped_search_is_told_to_raise_the_cap_not_that_it_is_flaky(repo):
     assert got.state == MP.CAP
     assert "[ci].full_suite_probe_max" in got.why
     assert "flaky" not in got.why
+
+
+def test_a_conflicting_path_with_a_space_is_named_whole(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    members = [
+        MP.Member(f"item{i}", merge(repo, f"item{i}", {"my file.txt": f"{i}\n"})) for i in (1, 2)
+    ]
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        f = tree / "my file.txt"
+        return not (f.is_file() and f.read_text() == "2\n")
+
+    got = find(repo, base, members, run)
+    assert "conflicts in my file.txt" in got.why
