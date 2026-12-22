@@ -46,10 +46,11 @@ def applies(gdef: Any, cfg: Any) -> bool:
 
 
 def owner_of(gdef: Any, cwd: Path) -> str:
-    """The scope owner of a gate run: its id and a digest of the whole resolved cwd. `ascii()`
-    escapes any character (a lone surrogate included) and doubles a backslash, so two different
-    paths never share an owner and no path raises."""
-    return f"{gdef.id}-{hashlib.sha256(ascii(str(Path(cwd).resolve())).encode()).hexdigest()[:8]}"
+    """The scope owner label of a gate run: its id and a 64-bit digest of the absolute cwd. The
+    path is not resolved (no filesystem call, so nothing here raises) and `ascii()` escapes any
+    character, a lone surrogate included, and doubles a backslash. It is a label for the run;
+    the unit name itself is unique per run, so a digest collision cannot stop another run."""
+    return f"{gdef.id}-{hashlib.sha256(ascii(str(Path(cwd).absolute())).encode()).hexdigest()[:16]}"
 
 
 @contextmanager
