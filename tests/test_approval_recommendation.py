@@ -157,3 +157,13 @@ def test_attest_says_the_payload_did_not_match_and_where_it_looked(repo, project
     altered = AH.approvals_attest(repo, row["id"], agent="bot")
     assert altered.exit == 2
     assert "did not match" in altered.reason and str(projects) in altered.reason
+
+
+def test_advice_that_cannot_attach_still_reports_the_filed_request(repo, projects, monkeypatch):
+    monkeypatch.setattr(A.AD, "attach", lambda *a: "it expired just now")
+    out = A.approvals_request(
+        repo, "config.set", target="x.y", reason="r", recommend="deny", agent="bot"
+    )
+    assert out.exit == 0, out
+    assert out.data["id"] in asks_of(_state(EventLog(repo, "bot")))
+    assert "recommendation was not attached: it expired just now" in out.data["text"]

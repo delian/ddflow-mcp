@@ -226,12 +226,13 @@ def approvals_request(
     except (UnknownVerb, ValueError) as exc:
         return O.failed("approvals.request", str(exc))
     filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
-    if recommend and (refused := AD.attach(log, filed.id, recommend, why)):
-        return O.refused("approvals.request", refused)
+    # the request is filed by now: advice that cannot attach is said beside its id, not instead of it
+    lost = AD.attach(log, filed.id, recommend, why) if recommend else ""
+    note = f"; the recommendation was not attached: {lost}" if lost else ""
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
-        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`",
+        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`{note}",
     )  # fmt: skip
 
 

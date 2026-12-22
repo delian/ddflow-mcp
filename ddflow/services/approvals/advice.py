@@ -3,7 +3,11 @@
 It is untrusted data beside the choices a person is offered and in `pending`/`show`. It is in its
 own event, so it binds nothing: the digest, the labels and the question text the transcript is
 matched against stay what the request was filed with. Only `approve` and `deny` can be
-recommended, never the standing window, and ddflow never attaches one itself."""
+recommended, never the standing window, and ddflow never attaches one itself.
+
+Ports and adapters: the only IO is the event log, reached through the reused log port
+(`decide_then_append`, `append`) and the ask engine's reads over `logview`. `problem` and `line`
+are pure domain rules; `attach` is the one application step."""
 
 from __future__ import annotations
 
