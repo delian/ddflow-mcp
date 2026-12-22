@@ -73,7 +73,9 @@ def _not_held(log, cfg, it) -> O.Outcome | None:
     return O.refused("job.started", why, id="")
 
 
-def _record(log, cfg, st, item: str, command: str, pid: int, log_path: str, cwd: str) -> str:
+def _record(
+    log, cfg, st, item: str, command: str, pid: int, log_path: str, cwd: str, role: str = ""
+) -> str:
 
     parts = (item, command, str(pid))
     minted = IDS.mint(cfg, st, "job", events=log.read_all, hash_parts=parts)
@@ -92,6 +94,7 @@ def _record(log, cfg, st, item: str, command: str, pid: int, log_path: str, cwd:
                 "proc_start": J.proc_start(pid),
                 "log": log_path,
                 "cwd": cwd,
+                **({"role": role} if role else {}),
             },
         )
     return jid
@@ -159,6 +162,7 @@ def job_detach(
     log_file: str = "",
     agent: str = "",
     resume: str = "",
+    role: str = "",
 ) -> O.Outcome:
     """`ddflow review --detach` (and other long commands whose own guards already ran): launch
     `command` detached into its own session, streamed to a job log, and record it.
@@ -182,7 +186,7 @@ def job_detach(
         pid, plan = _launch(cfg, log.agent_id, item, command, where, out, resume)
     except RuntimeError as exc:
         return O.failed("job.started", str(exc), id="")
-    jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
+    jid = _record(log, cfg, st, item, command, pid, str(out), str(where), role)
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 

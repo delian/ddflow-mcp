@@ -308,6 +308,7 @@ def test_the_loop_cli_transcript_is_unchanged(repo, monkeypatch):
     # argparse wraps at the terminal width; a piped child never has one, so pin it to 80 for
     # this process and the children alike, whatever terminal runs pytest.
     monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
     got = [[list(w), c, o, e] for (w, c, o, e) in transcript(repo)]
     _agree(repo)
     want = json.loads(EXPECTED.read_text("utf-8"))

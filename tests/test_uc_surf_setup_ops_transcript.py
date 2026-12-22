@@ -169,6 +169,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
     for key in [k for k in __import__("os").environ if k.startswith("DDFLOW_")]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("DDFLOW_DEDUPE_ON_MATCH", "off")
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
     monkeypatch.setenv("COLUMNS", "100")
     monkeypatch.setenv("NO_COLOR", "1")
     # Nothing of the machine's own user-level state reaches the transcript.

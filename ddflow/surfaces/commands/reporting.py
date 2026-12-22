@@ -148,6 +148,8 @@ def _queue_lines(r) -> list[str]:
     out += [f"  INTERRUPTED: {note}" for note in r["interrupted"]]
     if r.get("parallel"):
         out += ["", r["parallel"]]
+    if r.get("host"):
+        out += [r["host"]] if r.get("parallel") else ["", r["host"]]
     if r["capped"]:
         out.append("")
         held = _first([t.id for t in r["capped"]])

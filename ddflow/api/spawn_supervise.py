@@ -32,6 +32,7 @@ from ..services.approvals import question as Q
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
 from ..services.lanes import ended as EN
+from ..services.lanes import jobwait as JW
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
@@ -208,11 +209,94 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         )
 
 
-def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
+def _note(repo: Path, lane: str, base: Any, detail: str) -> bool:
+    """Write the lane's detail only while the registry still holds the run ``base`` (one locked
+    read-compare-write): a follow-up that outlived its run never labels the newer one."""
+    try:
+        with REG.locked(repo, lane):
+            now = REG.read(repo, lane)
+            if now is None or not JW.same_run(base, now):
+                return False
+            REG.update(repo, lane, detail=detail)
+            return True
+    except REG.LockTimeout:
+        return (
+            False  # the caller decides: a lost needs-resume note falls back to the re-offer route
+        )
+
+
+def _await_jobs(
+    repo: Path, holder: str, item: str, cfg: Any, live: list[Any]
+) -> tuple[list, float]:
+    """Poll the holder's own live jobs every ``job_resume_poll_s`` for at most ``job_resume_wait_s``;
+    the jobs still running at the bound and the seconds waited. Never stops a job."""
+    waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
+    while waited < wait_s and live:
+        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
+        CLOCK.sleep(step)
+        waited += step
+        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, item, holder)
+    return live, waited
+
+
+def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> bool:
+    """A lane that ended with its item open while a detached job of its OWN still runs is resumed
+    when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
+    (or a wait of 0) leaves the lane `needs-resume` naming the job. The job is never stopped.
+    True when the lane had such a job (this follow-up handled it). Only ends of class
+    ``[lanes].job_resume_ends`` qualify: every other class (an operator stop, a crash, a budget stop)
+    is left to the existing re-offer route, which is its resumer.
+
+    Ports and adapters: api layer (use-case orchestration); reuses the lane registry (REG), the
+    job store via ``_load_fresh``, the CLOCK port and ``spawn_run.resume``; the ownership and
+    wording rules are pure functions in ``services/lanes/jobwait.py``. No new port."""
+    holder = e.holder or lane
+    if klass not in cfg.lanes.job_resume_ends or not _item_open(repo, e.item, holder):
+        return False
+    base = REG.read(repo, lane)  # read BEFORE the job scan: it anchors this follow-up to its run
+    if base is None or not JW.same_run(e, base):
+        return False
+    jobs_now = _load_fresh(repo, holder)[2].jobs
+    live = JW.own_live_jobs(jobs_now, e.item, holder)
+    early = JW.ended_since(jobs_now, e.item, holder, float(base.ended_at or 0))
+    if not live and not early:
+        return False
+    wait_s = float(cfg.lanes.job_resume_wait_s)
+    ids = ", ".join(j.id for j in [*early, *live])
+    if wait_s > 0:
+        _note(repo, lane, base, f"waiting up to {wait_s:.0f}s for its job {ids} to end")
+    live, waited = _await_jobs(repo, holder, e.item, cfg, live)
+    now = REG.read(repo, lane)
+    if now is None or not JW.same_run(base, now):
+        return True  # another run took the lane while it waited: this follow-up is stale
+    if live:
+        noted = _note(
+            repo, lane, base,
+            f"needs-resume: its job {', '.join(j.id for j in live)} still runs after "
+            f"{waited:.0f}s (left running): once it ends, ddflow spawn resume {lane}",
+        )  # fmt: skip
+        return noted  # False (a busy lock): not handled, so the re-offer route runs
+    jobs = [j for j in _load_fresh(repo, holder)[2].jobs.values() if j.id in ids.split(", ")]
+    got = spawn_run.resume(repo, lane, task=JW.continuation(jobs), agent=holder)
+    if getattr(got, "exit", None) != O.OK:
+        why = (getattr(got, "reason", "") or "refused")[:200]
+        _note(
+            repo, lane, base,
+            f"needs-resume: its job {ids} ended but the resume was refused ({why}): "
+            f"ddflow spawn resume {lane}",
+        )  # fmt: skip
+    return True
+
+
+def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cfg: Any) -> None:
     """An ended lane is resumed for an ask answered while it ran that it never saw
-    (RA-answered-wake); else it is answered if it ended asking the absent user."""
-    if not ask_wake.after_end(repo, e):
-        _reoffer(repo, lane, e, data, events, cap)
+    (RA-answered-wake), else when its own detached job ends (LN-headless-resume-on-job-end); else
+    it is answered if it ended asking the absent user."""
+    if ask_wake.after_end(repo, e) or job_follow_up(
+        repo, lane, e, cfg, (data or {}).get("class", "")
+    ):
+        return
+    _reoffer(repo, lane, e, data, events, cfg.continuation.max_reoffers)
 
 
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
@@ -379,7 +463,7 @@ def supervise(repo: Path, lane: str) -> int:
         or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept"
         + (f"; {left}" if left else ""),
     )  # fmt: skip
-    _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    _follow_up(repo, lane, e, data, tee.seen, cfg)
     return O.OK
 
 
