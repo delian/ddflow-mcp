@@ -419,6 +419,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_procs": [
+  "ddflow_view action=procs",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_progress": [
   "ddflow_view action=progress",
   "0.2.8",

@@ -903,6 +903,13 @@ test_command = "python -m pytest -q -x"
 limit = {}
 reset = {}
 
+[procs]
+reap = "request"
+grace_s = 5
+max_per_pass = 20
+max_age_s = 0
+lookalike = ["roborev daemon"]
+
 [prompts]
 review_system = ""
 review_user = ""

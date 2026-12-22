@@ -1105,6 +1105,41 @@
    },
    "v": 1
   },
+  "proc.ended": {
+   "fields": {
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "proc.reaped": {
+   "fields": {
+    "reason": ["str"],
+    "result": ["str"],
+    "sig": ["int"]
+   },
+   "v": 1
+  },
+  "proc.started": {
+   "fields": {
+    "argv": ["list"],
+    "argv_digest": ["str"],
+    "boot_id": ["str"],
+    "cwd": ["str"],
+    "epoch": ["int"],
+    "group": ["bool"],
+    "item": ["str"],
+    "kind": ["str"],
+    "lifetime": ["str"],
+    "owner": ["str"],
+    "owner_pid": ["int"],
+    "owner_start": ["str"],
+    "pgid": ["int"],
+    "pid": ["int"],
+    "start": ["str"],
+    "unit": ["str"]
+   },
+   "v": 1
+  },
   "queue.enqueued": {
    "fields": {
     "agent": ["str"],
