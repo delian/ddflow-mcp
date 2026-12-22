@@ -175,8 +175,10 @@ def h_advised(st: State, ev: Event) -> None:
     if row is None or row["state"] != PENDING or row["type"] == QUESTION:
         return  # an answered request keeps what the person was shown
     d = ev.data
+    if d.get("recommend") not in ("approve", "deny"):
+        return  # a hand-edited or foreign event: there is no such choice to describe
     row["advice"] = {
-        "recommend": str(d.get("recommend", "")),
+        "recommend": str(d["recommend"]),
         "why": str(d.get("why", "")),
         "by": str(d.get("by", "")),
     }

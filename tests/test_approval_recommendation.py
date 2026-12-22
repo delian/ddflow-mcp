@@ -302,3 +302,11 @@ def test_a_store_that_cannot_be_opened_is_named(repo, projects, log, cfg, tmp_pa
     finally:
         db.chmod(0o600)
     assert f"could not read {db}" in got
+
+
+def test_a_malformed_advice_event_is_ignored(repo, projects, log, cfg):
+    row = _file(log, cfg)
+    for bad in ("", "window"):
+        log.append("ask.advised", row["id"], {"id": row["id"], "recommend": bad, "by": "x"})
+    assert "advice" not in asks_of(_state(log))[row["id"]]
+    assert AH.approvals_ask(repo, row["id"], agent="bot").exit == 0
