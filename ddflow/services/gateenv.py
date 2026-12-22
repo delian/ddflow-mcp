@@ -5,7 +5,9 @@ test command, and three `test_clone_id_recovery` tests that read the caller's id
 in the gate yet passed with the variable unset (B3a8e04ca38). The identity variables ddflow
 reads are the caller's, not the suite's, so they are removed from the child's environment:
 `[gates].scrub_env` names them (plus any the project adds), `[gates].keep_env` and
-`[ci].keep_env` list the ones to preserve.
+`[ci].keep_env` list the ones to preserve. The caller's git identity (`GIT_IDENTITY_VARS`, which
+a lane is launched with) and git repository variables (`REPO_VARS`) are withheld whatever
+`scrub_env` says; a project whose tests need the identity from the environment keeps it.
 
 The caller's secrets are the second half (SEC-gate-env-secrets). Reviewer keys are exported into
 the operator's shell before `ddflow review`, and a gate command is project code run through a
@@ -22,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..config_sections._docs import KNOB_DOCS
 from ..config_sections.gates import GatesConfig
@@ -45,6 +48,16 @@ REPO_VARS = (
     "GIT_NAMESPACE",
     "GIT_QUARANTINE_PATH",
     "GIT_INTERNAL_SUPER_PREFIX",
+)
+
+#: The git identity a lane is launched with (`lane_headless.IDENTITY_ENV`: its private HOME hides
+#: the git config) and the dates a git hook exports beside it. They are the CALLER's, for the
+#: caller's own commits, and they beat every `git config`: a test that commits in its scratch
+#: repository signed as the lane, two isolation tests failed in every lane, and the baseline
+#: probe inherited them and reported a green main as red (B478d776cc1). Withheld from every
+#: gate, CI, probe and test child; `keep_env` preserves one.
+GIT_IDENTITY_VARS = tuple(
+    f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL", "DATE")
 )
 
 #: The "active virtualenv" variables a shell exports point outside the tree to a venv the
@@ -73,9 +86,15 @@ def _without_active_venv(env: dict[str, str]) -> dict[str, str]:
     }
 
 
+def without_git_identity(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """``env`` (default `os.environ`) without `GIT_IDENTITY_VARS`, for a test or probe child that
+    is run outside `child_env` and is otherwise given what the caller has."""
+    return {k: v for k, v in _ambient(env).items() if k not in GIT_IDENTITY_VARS}
+
+
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:
     """``base``, or the process environment: the one place this module reads it."""
-    return os.environ if base is None else base
+    return ENV.snapshot() if base is None else base
 
 
 def own_setting_names() -> frozenset[str]:
@@ -94,7 +113,7 @@ def secret_names(
     knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES` contains `_SECRET`, and a nested ddflow must keep it). Names only: a value never passes through here."""
     own = own_setting_names()
     pats = [p.upper() for p in gates.secret_name_patterns if p]
-    skip = set(keep) | set(gates.keep_env) | set(gates.scrub_env) | set(REPO_VARS)
+    skip = set(keep) | set(gates.keep_env) | set(gates.scrub_env) | {*REPO_VARS, *GIT_IDENTITY_VARS}
     return sorted(
         k
         for k in base
@@ -156,7 +175,8 @@ def child_env(
     *,
     ci: bool = False,
 ) -> dict[str, str]:
-    """``base`` (default `os.environ`) without the scrubbed variables, `REPO_VARS` and the
+    """``base`` (default `os.environ`) without the scrubbed variables, `REPO_VARS`,
+    `GIT_IDENTITY_VARS` and the
     active-venv pin (`ACTIVE_VENV_VARS`), minus the kept ones; under
     `[gates].scrub_secret_names = on` also without the secret-shaped names. The active-venv
     pin is removed LAST, and `keep_env` does not preserve it: that scrub is what stops a
@@ -169,7 +189,7 @@ def child_env(
     if ci and cfg is not None:
         keep |= set(cfg.ci.keep_env)
     env = _ambient(base)
-    scrub = (set(gates.scrub_env) | set(REPO_VARS)) - keep
+    scrub = (set(gates.scrub_env) | set(REPO_VARS) | set(GIT_IDENTITY_VARS)) - keep
     if gates.scrub_secret_names == "on":
         scrub |= set(secret_names(env, gates, keep))
     env = {k: v for k, v in env.items() if k not in scrub}

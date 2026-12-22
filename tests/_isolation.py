@@ -48,6 +48,12 @@ REPO_VARS = (
     "GIT_CONFIG_PARAMETERS",
 )
 
+#: The caller's git identity (a lane is launched with it): it beats the `git config` a fixture
+#: writes, so a test would commit as the lane (B478d776cc1).
+IDENTITY_VARS = tuple(
+    f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL", "DATE")
+)
+
 #: What the scratch global git configuration carries: the identity the `repo` fixture uses
 #: (so a test that commits without configuring one still can), and nothing else.
 SUITE_EMAIL = "t@example.com"
@@ -78,9 +84,9 @@ def _short_parent() -> Path:
 
 
 def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
-    """Strip ``REPO_VARS`` and point git's global/system configuration and ``HOME`` at a
+    """Strip ``REPO_VARS`` and ``IDENTITY_VARS`` and point git's global/system configuration and ``HOME`` at a
     scratch directory (one per suite run: xdist workers inherit it). Returns that directory."""
-    for var in REPO_VARS:
+    for var in (*REPO_VARS, *IDENTITY_VARS):
         env.pop(var, None)
     named = env.get(HOME_ENV, "")
     home = Path(named)

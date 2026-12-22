@@ -41,7 +41,7 @@ from ..infra import git as G
 from ..infra import proc as P
 from ..infra.fsio import LockTimeout, atomic_write, file_lock, replace_text
 from .cmdrunner import TIMEOUT, CommandRunner, Declared
-from .gateenv import REPO_VARS
+from .gateenv import REPO_VARS, without_git_identity
 from .install_info import FOREIGN_LAUNCH_REFUSAL
 from .pins_conflict import apply as apply_settled
 from .pins_conflict import settle_files, take_side
@@ -196,7 +196,7 @@ def _run(
     re-record what it is checking."""
     # Not the caller's git repository: run by the post-merge hook this inherits GIT_DIR and
     # GIT_INDEX_FILE, and the tests it runs then commit "init" to the worktree (B683c75d7b3).
-    env = {k: v for k, v in os.environ.items() if k not in REPO_VARS}
+    env = {k: v for k, v in without_git_identity().items() if k not in REPO_VARS}
     env.update(dict(r.env) if write else {})
     if not write:
         env.pop("DDFLOW_UPDATE_GOLDEN", None)
