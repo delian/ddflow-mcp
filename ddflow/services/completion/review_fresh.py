@@ -52,7 +52,7 @@ def _round_head(evidence: object) -> str:
 
 def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: str) -> list[str]:
     """The reviewed `[lease].shared_globs` files none of the item's own commits touched since
-    the round, as literal globs; [] when git cannot tell. The item's own commits are the
+    the round; [] when git cannot tell. The item's own commits are the
     non-merge ones ``head`` reaches and neither the round's head nor ``base`` does: a side
     branch of the item merged in counts, and so does a merge commit that wrote the file itself
     (a conflict resolution); what a clean sync brought from the base does not. A file that is
@@ -77,7 +77,7 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
         if not own.ok or not cc.ok:
             return []
         if not own.out.strip() and not any(ln.startswith(_CC) for ln in cc.out.splitlines()):
-            out.append(_glob.escape(path))
+            out.append(path)
     return out
 
 
@@ -98,12 +98,11 @@ def exempt_globs(cwd: Path, cfg: Config, evidence: object, head: str, base: str)
     synced = _synced_shared(cwd, cfg, evidence, head or "HEAD", base)
     if not head:
         synced = [p for p in synced if _clean(cwd, p)]
-    return [*cfg.review.doc_globs, *_unread(cwd, cfg), *synced]
+    return [*cfg.review.doc_globs, *_unread(cwd, cfg), *map(_glob.escape, synced)]
 
 
-def _clean(cwd: Path, escaped: str) -> bool:
-    """Is the literal glob ``escaped``'s file as committed? False when git cannot tell."""
-    path = escaped.replace("[[]", "[").replace("[*]", "*").replace("[?]", "?")
+def _clean(cwd: Path, path: str) -> bool:
+    """Is ``path`` as committed in ``cwd``? False when git cannot tell."""
     seen = GIT.run(cwd, "status", "--porcelain", "--", f":(literal){path}")
     return seen.ok and not seen.out.strip()
 
@@ -144,7 +143,9 @@ def refine_item_notes(
 ) -> list:
     """`refine_review_notes` for a reader that is not the merge: the head and base merge would
     have judged by. Once the item landed the base branch holds its commits, so they are told
-    apart from the base as it was before the landing; no record of that, no shared exemption."""
+    apart from the base as it was before the landing; no record of that, no shared exemption.
+    ``HEAD`` stays the head when it is what is compared (a kept worktree): a commit made there
+    after the landing is the item's own and must still count."""
     if it.merged_sha or it.landed_after:
         base = it.landed_before
         head = it.merged_head if it.merged_head and landed not in ("", "HEAD") else landed

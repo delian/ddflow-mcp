@@ -136,3 +136,13 @@ def test_an_uncommitted_shared_edit_is_not_taken_for_a_sync(repo):
     assert "pins.txt" not in RF.exempt_globs(*args)
     _git(tree, "checkout", "--", "pins.txt")
     assert "pins.txt" in RF.exempt_globs(*args)
+
+
+def test_a_shared_edit_committed_in_the_kept_tree_after_landing_still_counts(repo):
+    """The head compared is the kept tree's, not the landed one: later work is not exempt."""
+    tree = _shared(repo)
+    code, text = _merge(repo, "--keep")
+    assert code == 0, text
+    (tree / "pins.txt").write_text("one\n\n\n\n\n\nlast\nmine\nafter the landing\n")
+    _git(tree, "commit", "-qam", "an edit after the landing")
+    assert set(_status_stale(repo)) == set(REVIEWS)
