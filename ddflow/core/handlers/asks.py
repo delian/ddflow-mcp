@@ -5,7 +5,8 @@ it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back an
 is the audit mark a sweep writes for an ask whose time ran out. The fold is pure: whether a
 pending ask has EXPIRED is a question of ``expires_at`` against a clock, so it is answered by
 `status` below (the engine re-exports it), never by the fold -- replaying a log at any time yields the same
-rows. The engine in `services/ask` writes these events; nothing else does.
+rows. The engine in `services/ask` writes the request-and-answer events and nothing else does;
+`ask.advised`, which binds and answers nothing, is written by `services/approvals/advice`.
 """
 
 from __future__ import annotations

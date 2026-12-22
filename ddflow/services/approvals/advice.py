@@ -38,6 +38,12 @@ def problem(cfg: Config, recommend: str, why: str) -> str:
     return ""
 
 
+def clipped(cfg: Config, why: str) -> str:
+    """``why`` cut to what an advice may hold ([approvals].reason_chars)."""
+    limit = cfg.approvals.reason_chars
+    return flat(why)[:limit] if limit > 0 else flat(why)
+
+
 def attach(log, ask_id: str, recommend: str, why: str) -> str:
     """Record the advice on a waiting approval request; why not, or "". The same advice again
     writes nothing."""

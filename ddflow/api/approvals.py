@@ -201,9 +201,12 @@ def approvals_request(
     reason: str = "",
     recommend: str = "",
     why: str = "",
+    marked: list[str] | None = None,
     agent: str = "",
 ) -> O.Outcome:
-    """An agent files the request itself (what a refusal does when `auto_request` is on)."""
+    """An agent files the request itself (what a refusal does when `auto_request` is on).
+    ``marked`` is MCP's form of ``recommend``: one choice ending "(Recommended)", the reason
+    being why."""
     log, cfg, st = _load(repo, agent)
     provider = PS.PROVIDERS.get(verb)
     if provider is None:
@@ -218,6 +221,15 @@ def approvals_request(
             "a request needs a --reason: say what you are asking the operator to allow and why "
             "(the evidence from ddflow's state is added beside it)",
         )
+    if marked:
+        choices, mark = Q.split_recommended(marked)
+        if len(choices) != 1 or not mark:
+            return O.refused(
+                "approvals.request",
+                "with `verb`, `options` is one choice: 'approve (Recommended)' or "
+                "'deny (Recommended)'",
+            )
+        recommend, why = mark.lower(), AD.clipped(cfg, reason)
     if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
         return O.refused("approvals.request", refused)
     try:

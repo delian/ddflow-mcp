@@ -78,9 +78,11 @@ def _ask(repo, a, agent):
         )
     if a.get("text"):
         return _question(repo, a, agent)
+    # no recommend/why params here either: an option marked "(Recommended)" is the recommendation
     return _api().approvals_request(
         repo,
         a.get("verb", "") or "",
+        marked=a.get("options") or [],
         item=a.get("item", "") or "",
         target=a.get("target", "") or "",
         reason=a.get("reason", "") or "",

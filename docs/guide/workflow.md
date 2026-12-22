@@ -377,7 +377,8 @@ the first `swarm.dispatch_why_items` refusals). It starts nothing: launching is 
 
 An agent says what it recommends about a waiting approval request with `--recommend
 approve|deny --why TEXT`, on `ddflow approvals request` or, for a request a refusal filed, on
-`ddflow approvals ask ID` before the person sees it. The words are shown quoted and marked
+`ddflow approvals ask ID` before the person sees it. Over MCP, `ddflow_session action=ask` with
+`verb` takes `options=["approve (Recommended)"]` (or deny), and `reason` says why. The words are shown quoted and marked
 untrusted in that choice's description and as `recommended:` in `approvals pending` and `show`.
 They bind nothing (the digest and the question text are unchanged), only a person's answer
 counts, the standing window can never be recommended, and ddflow attaches no recommendation of
