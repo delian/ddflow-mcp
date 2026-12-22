@@ -221,9 +221,15 @@ def split_recommended(options: list[str]) -> tuple[list[str], str]:
     return out, rec
 
 
+def advised_by(row: dict[str, Any]) -> str:
+    """Whose words `recommendation` quotes: the asker's, or whoever advised an approval."""
+    return (row.get("advice") or {}).get("by") or row["requested_by"]
+
+
 def recommendation(row: dict[str, Any]) -> str:
-    """The asker's "recommended X, because Y" line from the question's record, or ""."""
-    rec = record_of(row)
+    """The "recommended X, because Y" line of a question's record or of an approval's advice
+    (services/approvals/advice), or ""."""
+    rec = row.get("advice") or record_of(row)
     if not rec.get("recommend"):
         return ""
     return f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else "")

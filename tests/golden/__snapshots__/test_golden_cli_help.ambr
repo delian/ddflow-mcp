@@ -74,13 +74,16 @@
 # ---
 # name: test_help[ddflow approvals ask]
   '''
-  usage: ddflow approvals ask [-h] id
+  usage: ddflow approvals ask [-h] [--recommend RECOMMEND] [--why WHY] id
   
   positional arguments:
-    id          the request id
+    id                    the request id
   
   options:
-    -h, --help  show this help message and exit
+    -h, --help            show this help message and exit
+    --recommend RECOMMEND
+                          approve or deny: what you recommend, shown to the person as untrusted
+    --why WHY             why you recommend it (with --recommend)
   
   '''
 # ---
@@ -181,16 +184,19 @@
 # ---
 # name: test_help[ddflow approvals request]
   '''
-  usage: ddflow approvals request [-h] [--item ITEM] [--target TARGET] [--reason REASON] verb
+  usage: ddflow approvals request [-h] [--item ITEM] [--target TARGET] [--reason REASON] [--recommend RECOMMEND] [--why WHY] verb
   
   positional arguments:
-    verb             the gated verb
+    verb                  the gated verb
   
   options:
-    -h, --help       show this help message and exit
-    --item ITEM      the item the command acts on
-    --target TARGET  the gate or other target
-    --reason REASON  why (shown to the person as untrusted text)
+    -h, --help            show this help message and exit
+    --item ITEM           the item the command acts on
+    --target TARGET       the gate or other target
+    --reason REASON       why (shown to the person as untrusted text)
+    --recommend RECOMMEND
+                          approve or deny: what you recommend, shown to the person as untrusted
+    --why WHY             why you recommend it (with --recommend)
   
   '''
 # ---
