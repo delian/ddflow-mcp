@@ -150,27 +150,45 @@ def test_a_shared_edit_committed_in_the_kept_tree_after_landing_still_counts(rep
     assert set(_status_stale(repo)) == set(REVIEWS)
 
 
-def test_a_conflict_resolved_by_the_landing_commit_is_not_a_sync(repo):
-    """The report compares the landing commit: what that commit itself wrote nobody reviewed."""
+def _landed_notes(repo, head: str, before: str) -> list[str]:
+    """The gates whose note names pins.txt when the repo's HEAD is what landed ``head``."""
     from dataclasses import replace
 
     from ddflow.config import Config
     from ddflow.services.completion import review_fresh as RF
     from ddflow.services.gates.stale_why import StaleNote
 
+    landed = _git(repo, "rev-parse", "HEAD")
+    it = replace(_item(repo), merged_sha=landed, merged_head=head, landed_before=before)
+    notes = RF.refine_item_notes(
+        repo, Config.load(repo), it, repo, landed, ["a.py", "pins.txt"], [StaleNote("critic", "")]
+    )
+    return [n.gate for n in notes if n.gate == "critic" and "pins.txt" in n.why]
+
+
+@pytest.mark.parametrize("how", ["--no-ff", "--squash"])
+def test_what_the_landing_commit_itself_wrote_is_not_a_sync(repo, how):
+    """The report compares the landing commit: a resolution written there nobody reviewed."""
     tree = _shared(repo)
     head = _git(tree, "rev-parse", "HEAD")
     (repo / "pins.txt").write_text("one\n\n\n\n\n\nlast\ntheirs\n")
     _git(repo, "commit", "-qam", "main edits the same line")
     before = _git(repo, "rev-parse", "HEAD")
     with pytest.raises(subprocess.CalledProcessError):
-        _git(repo, "merge", "-q", "--no-ff", "--no-edit", head)
+        _git(repo, "merge", "-q", how, "--no-edit", head)
     (repo / "pins.txt").write_text("one\n\n\n\n\n\nlast\nresolved by hand\n")
-    _git(repo, "add", "pins.txt")
+    _git(repo, "add", "-A", "pins.txt", "a.py")
     _git(repo, "commit", "-qm", "land, conflict resolved")
-    landed = _git(repo, "rev-parse", "HEAD")
-    it = replace(_item(repo), merged_sha=landed, merged_head=head, landed_before=before)
-    notes = RF.refine_item_notes(
-        repo, Config.load(repo), it, repo, landed, ["a.py", "pins.txt"], [StaleNote("critic", "")]
-    )
-    assert [n.gate for n in notes if n.gate == "critic" and "pins.txt" in n.why] == ["critic"]
+    assert _landed_notes(repo, head, before) == ["critic"]
+
+
+@pytest.mark.parametrize("how", ["--no-ff", "--squash"])
+def test_a_clean_landing_keeps_mains_shared_change_a_sync(repo, how):
+    tree = _shared(repo)
+    _main_edits_shared(repo, tree)
+    head = _git(tree, "rev-parse", "HEAD")
+    before = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "merge", "-q", how, "--no-edit", head)
+    if how == "--squash":
+        _git(repo, "commit", "-qm", "land")
+    assert _landed_notes(repo, head, before) == []

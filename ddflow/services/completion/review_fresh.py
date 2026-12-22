@@ -89,15 +89,20 @@ def _unread(tree: Path, cfg: Config) -> list[str]:
     return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in pins.pin_files(tree, cfg)]
 
 
-def exempt_globs(cwd: Path, cfg: Config, evidence: object, head: str, base: str) -> list[str]:
+def exempt_globs(
+    cwd: Path, cfg: Config, evidence: object, head: str, base: str, landing: str = ""
+) -> list[str]:
     """THE rule of which moved files do not count against the review ``evidence`` records:
     `[review].doc_globs`, the pin files and what only a sync brought to a shared file, as the
     ``docs`` of `refine_stale_notes`. ``head`` is what is compared ("" = the working tree,
     where a shared file edited and not committed is nobody's sync); ``base`` is what the item's
-    own commits are told apart from ("" = unknown, so no shared file is exempt)."""
+    own commits are told apart from ("" = unknown, so no shared file is exempt). ``landing`` is
+    the commit compared when it is not ``head``: a shared file it wrote itself is no sync."""
     synced = _synced_shared(cwd, cfg, evidence, head or "HEAD", base)
     if not head:
         synced = [p for p in synced if _clean(cwd, p)]
+    if landing:
+        synced = [p for p in synced if _as_merged(cwd, base, head, landing, p)]
     return [*cfg.review.doc_globs, *_unread(cwd, cfg), *map(_glob.escape, synced)]
 
 
@@ -105,6 +110,16 @@ def _clean(cwd: Path, path: str) -> bool:
     """Is ``path`` as committed in ``cwd``? False when git cannot tell."""
     seen = GIT.run(cwd, "status", "--porcelain", "--", f":(literal){path}")
     return seen.ok and not seen.out.strip()
+
+
+def _as_merged(cwd: Path, base: str, head: str, landing: str, path: str) -> bool:
+    """Does ``landing`` hold ``path`` as a clean merge of ``head`` into ``base`` does (a merge
+    commit or a squash)? False on a conflict anywhere and when git cannot tell."""
+    tree = GIT.run(cwd, "merge-tree", "--write-tree", "--no-messages", base, head)
+    if not tree.ok:
+        return False
+    merged = tree.out.split()[0]
+    return GIT.run(cwd, "diff", "--quiet", merged, landing, "--", f":(literal){path}").ok
 
 
 def refine_review_notes(
@@ -117,6 +132,7 @@ def refine_review_notes(
     *,
     head: str,
     base: str,
+    landing: str = "",
 ) -> list:
     """`refine_stale_notes` under `exempt_globs`, gate by gate: what a sync brought depends on
     the head each round saw. ``head`` and ``base`` as in `exempt_globs`."""
@@ -131,7 +147,7 @@ def refine_review_notes(
             landed,
             own,
             cfg.review.triage_ignore_globs,
-            exempt_globs(cwd, cfg, rec.evidence if rec else None, head, base),
+            exempt_globs(cwd, cfg, rec.evidence if rec else None, head, base, landing),
             cfg.locks.review_reuse,
         )
         out += [n for n in refined if n.gate == gate]
@@ -146,19 +162,16 @@ def refine_item_notes(
     apart from the base as it was before the landing; no record of that, no shared exemption.
     ``HEAD`` stays the head when it is what is compared (a kept worktree): a commit made there
     after the landing is the item's own and must still count."""
-    if it.merged_sha or it.landed_after:
+    head, landing = landed, ""
+    if it.merged_sha or it.landed_after:  # landed: the base holds the item's commits now
         base = it.landed_before
-        head = landed
-        if (
-            landed not in ("", "HEAD")
-            and it.merged_head
-            and not GIT.run(repo, "merge-base", "--is-ancestor", it.merged_head, landed).ok
-        ):
-            head = it.merged_head  # a squash or rebase: the landed commit holds no round's head
+        if landed not in ("", "HEAD") and it.merged_head and landed != it.merged_head:
+            head, landing = it.merged_head, landed
     else:
         base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
-        head = landed
-    return refine_review_notes(notes, it, cfg, cwd, landed, own, head=head, base=base)
+    return refine_review_notes(
+        notes, it, cfg, cwd, landed, own, head=head, base=base, landing=landing
+    )
 
 
 def stale_reviews(
