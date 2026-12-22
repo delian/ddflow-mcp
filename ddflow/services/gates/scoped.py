@@ -17,14 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import scopecontrol as _sc
+from .. import workers as WK
 from ..ci import suite_scope as SS
-from .suite_shape import _runs_nested_ci
+from .suite_shape import _is_trivial, _runs_nested_ci
 
 #: The gates whose command runs a project's tests; the others (a linter, a reviewer) run as before.
 SCOPED_GATES = ("unit_tests", "ci", "regression_check")
-
-#: The control the scope is stopped through; a test swaps in the fake.
-CONTROL: _sc.ScopeControl = _sc.DEFAULT
 
 
 class ScopeRefused(RuntimeError):
@@ -32,8 +30,12 @@ class ScopeRefused(RuntimeError):
 
 
 def applies(gdef: Any) -> bool:
-    """Whether this gate's command takes a scope: a suite-running gate that is not itself a ci run."""
-    return gdef.id in SCOPED_GATES and not _runs_nested_ci(gdef.command)
+    """Whether this gate's command takes a scope: it runs tests (one of the suite gates, or any
+    gate whose command names test files) and is neither a no-op nor itself a `ddflow ci run`."""
+    command = gdef.command
+    if _runs_nested_ci(command) or _is_trivial(command):
+        return False
+    return gdef.id in SCOPED_GATES or WK.count_test_files(command) is not None
 
 
 @contextmanager
@@ -47,4 +49,4 @@ def contained(cfg: Any, gdef: Any, cwd: Path) -> Iterator[str]:
     try:
         yield unit
     finally:
-        plan.release(unit, CONTROL)
+        plan.release(unit, _sc.DEFAULT)  # looked up now: a test swaps in the fake

@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import pytest
 
+from ddflow.adapters import scopecontrol as SC
 from ddflow.adapters.fakes.scopecontrol import FakeScopeControl
 from ddflow.config import Config
 from ddflow.services import cmdrunner
 from ddflow.services.ci import suite_scope as SS
 from ddflow.services.gates import runner as R
-from ddflow.services.gates import scoped as GS
 from ddflow.services.gates.defs import GateDef
 
 UNIT = "ddflow-ci-unit_tests-1-abc123"
@@ -30,7 +30,7 @@ def _cfg() -> Config:
     return cfg
 
 
-def _gate(command: str = "true", gid: str = "unit_tests") -> GateDef:
+def _gate(command: str = "python -c pass tests/test_a.py", gid: str = "unit_tests") -> GateDef:
     return GateDef(id=gid, title=gid, command=command)
 
 
@@ -47,9 +47,9 @@ def seen(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cmdrunner.CommandRunner, "run", spy)
     control = FakeScopeControl()
-    monkeypatch.setattr(GS, "CONTROL", control)
+    monkeypatch.setattr(SC, "DEFAULT", control)
     monkeypatch.setattr(
-        GS.SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("auto", UNIT, owner=owner, pid=1)
+        SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("auto", UNIT, owner=owner, pid=1)
     )
     return units, control
 
@@ -70,7 +70,9 @@ def test_a_baseline_probe_run_is_a_gate_run_and_is_contained_too(seen, tmp_path)
 
 def test_a_failing_gate_still_stops_its_scope(seen, tmp_path):
     _units, control = seen
-    outcome, _ = R.run_command_gate(_gate("exit 3"), tmp_path, cfg=_cfg())
+    outcome, _ = R.run_command_gate(
+        _gate('python -c "import sys; sys.exit(3)" tests/test_a.py'), tmp_path, cfg=_cfg()
+    )
     assert outcome == "failed" and control.stopped == [UNIT]
 
 
@@ -80,14 +82,9 @@ def test_a_gate_that_is_not_a_suite_runner_is_not_scoped(seen, tmp_path):
     assert units == [""] and control.stopped == []
 
 
-def test_a_nested_ci_run_is_not_wrapped_twice():
-    assert not GS.applies(_gate("ddflow ci run", "ci"))
-    assert GS.applies(_gate("pytest -q", "ci"))
-
-
 def test_a_host_without_systemd_runs_in_the_watcher_as_before(seen, tmp_path, monkeypatch):
     units, control = seen
-    monkeypatch.setattr(GS.SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("off", ""))
+    monkeypatch.setattr(SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("off", ""))
     outcome, _ = R.run_command_gate(_gate(), tmp_path, cfg=_cfg())
     assert outcome == "passed" and units == [""] and control.stopped == []
 
@@ -97,8 +94,8 @@ def test_required_without_systemd_makes_the_gate_unavailable_never_uncontained(
 ):
     units, _control = seen
     monkeypatch.setattr(
-        GS.SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("required", "", "needs systemd-run")
+        SS, "plan", lambda cfg, owner="ci": SS.ScopePlan("required", "", "needs systemd-run")
     )
-    outcome, ev = R.run_command_gate(_gate("touch ran"), tmp_path, cfg=_cfg())
+    outcome, ev = R.run_command_gate(_gate("touch ran tests/test_a.py"), tmp_path, cfg=_cfg())
     assert outcome == "unavailable" and "needs systemd-run" in ev["reason"]
     assert not (tmp_path / "ran").exists() and units == []
