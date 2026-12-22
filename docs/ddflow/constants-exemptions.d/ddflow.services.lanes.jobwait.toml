@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/lanes/jobwait.py:LOG_TAIL_BYTES" = "LN-headless-resume-on-job-end: how much of a finished job's log the resume prompt quotes (the tail, where the verdict is); a prompt-size bound, not a policy: the wait itself is lanes.job_resume_wait_s"
