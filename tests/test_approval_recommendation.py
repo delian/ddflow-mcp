@@ -390,3 +390,24 @@ def test_the_readability_probe_has_the_scan_deadline(
     monkeypatch.setattr(_harness_scan, "KILO_READ_TIMEOUT_S", -1.0)  # already over at the start
     got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
     assert f"could not read {db}" in got
+
+
+def test_a_readable_store_is_queried_once_for_many_misses(
+    repo, projects, log, cfg, tmp_path, monkeypatch
+):
+    db = tmp_path / "kilo.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE part (id TEXT, time_created INTEGER, data TEXT)")
+    con.commit()
+    con.close()
+    row = _file(log, cfg)
+    cfg.approvals.transcript_dirs = [str(db)]
+    asked = []
+    real = _harness_scan.read_only_rows
+    monkeypatch.setattr(
+        _harness_scan, "read_only_rows", lambda *a, **k: asked.append(a) or real(*a, **k)
+    )
+    for _ in range(3):
+        got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+        assert "could not read" not in got
+    assert len(asked) == 1

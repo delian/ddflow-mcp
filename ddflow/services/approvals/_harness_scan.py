@@ -124,16 +124,11 @@ def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tu
     return tuple(tuple(r) for r in rows)
 
 
-#: The columns and JSON read the scan makes; one row for an empty, readable store.
-_KILO_READABLE = (
-    "SELECT count(id), count(time_created), count(json_extract(data, '$.type')) FROM part"
-)
-
-
 def kilo_readable(path: Path) -> bool:
-    """Can the scan's read of this store succeed, within the same deadline?"""
+    """Did the scan read this store? A success is the cached one (no second query); a failure
+    was not cached, so it is tried again."""
     try:
-        read_only_rows(path, _KILO_READABLE, timeout_s=KILO_READ_TIMEOUT_S)
+        _kilo_question_parts_cached(str(path), *_stat_key(str(path)))
     except ReadOnlyError:
         return False
     return True
