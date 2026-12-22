@@ -465,7 +465,7 @@ def _record_update(
             if globs is not None and accepted is not None
             else []
         )
-        withheld_fields = _withheld_fields(log, cfg, it, lease, withheld, now) if withheld else {}
+        withheld_fields = _withheld_fields(log, cfg, it, lease, withheld, now)
         if withheld:
             # Widening that only partly overlaps another lease takes the rest
             # (B-ddflow-glob-widen-refused-broad): the clashing globs are held back, the
@@ -508,6 +508,8 @@ def _withheld_fields(log, cfg, it, lease, withheld: list[str], now: float) -> di
     a holder finishes before the caller reads the reply. The original string list stays for
     compatibility; callers that need to act get one row per overlapping pair.
     """
+    if not withheld:
+        return {}
     by_glob: dict[str, list[dict[str, str]]] = {glob: [] for glob in withheld}
     clashes = L.glob_clashes(L._fold(log), cfg, it, lease.holder, withheld, now)
     for other_id, other, (mine, theirs) in clashes:
