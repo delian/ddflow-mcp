@@ -3681,6 +3681,13 @@
           Seconds between the supervisor's looks at the lane's own detached job while
           it waits for it to end (`job_resume_wait_s`). A look reads the log and a
           process table entry, nothing more.
+      lanes.job_resume_ends = ['unfinished', 'idle_timeout']   [default]
+          The lane end classes after which the supervisor waits for the lane's own
+          detached job and resumes the session when it ends (`job_resume_wait_s`):
+          `unfinished` (it ended its turn with the item open) and `idle_timeout`
+          (stopped for silence). An operator stop, a budget stop or a crash are not
+          listed: add a class here to resume after it too, remove one to leave it to a
+          manual `ddflow spawn resume`. Empty turns the job-end resume off.
       lanes.end_model_patterns = ['\\b404\\b', 'model.{0,40}(not found|unavailable|does not exist|no longer)', 'unknown model']   [default]
           Case-insensitive regular expressions: a lane's `error` event whose message
           matches one ends the run as class `model_unavailable` (the model or route is
