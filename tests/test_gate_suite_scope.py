@@ -98,4 +98,5 @@ def test_required_without_systemd_makes_the_gate_unavailable_never_uncontained(
     )
     outcome, ev = R.run_command_gate(_gate("touch ran tests/test_a.py"), tmp_path, cfg=_cfg())
     assert outcome == "unavailable" and "needs systemd-run" in ev["reason"]
+    assert ev["waited_s"] == 0.0  # the refusal reads like a busy suite, no wait happened
     assert not (tmp_path / "ran").exists() and units == []
