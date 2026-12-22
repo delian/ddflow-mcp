@@ -48,6 +48,16 @@ def clip(one: str, limit: int, where: str = "ddflow approvals show") -> tuple[st
     return kept, f"(+{len(one) - len(kept)} more characters; {where})"
 
 
+def untrusted(reason: str, limit: int) -> str:
+    """The agent's words as one quoted, control-free, clipped line the person reads as data."""
+    if limit <= 0:
+        return '"(not shown)"'
+    flat = CONTROL.sub(" ", reason).strip()
+    kept, marker = clip(flat, limit)
+    quoted = '"' + kept.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"{quoted} {marker}" if marker else quoted
+
+
 def _flat(text: str, limit: int, where: str = "ddflow approvals show") -> str:
     """One recorded value as a control-free line: the person reads these as ddflow's words, so
     a reviewer name or reason must not be able to add a line or move the cursor. ``limit`` is

@@ -231,7 +231,7 @@ def test_tier_three_asks_for_a_typed_answer(repo, projects, log, cfg):
     out = A.approvals_request(repo, "config.set", target="x.y", reason="r", agent="bot")
     row = asks_of(_state(log))[out.data["id"]]
     assert row["min_level"] <= H.LEVEL  # config.set is tier 2: force the tier for the message
-    got = H._unmatched(cfg, {**row, "min_level": H.LEVEL + 1})
+    got = H.unmatched(cfg, {**row, "min_level": H.LEVEL + 1}, H._transcripts(cfg, row), H.LEVEL)
     assert (
         f"approve {row['id']}" in got and "typed" in got and "with AskUserQuestion, un" not in got
     )
@@ -260,5 +260,5 @@ def test_an_altered_question_in_the_kilo_store_is_named(repo, projects, log, cfg
     con.commit()
     con.close()
     cfg.approvals.transcript_dirs = [str(db)]
-    got = H._unmatched(cfg, row)
+    got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
     assert "did not match" in got and str(db) in got

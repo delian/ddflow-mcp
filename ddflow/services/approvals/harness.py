@@ -36,6 +36,7 @@ from ..ask import engine as E
 from . import advice as AD
 from . import policy as PO
 from . import question as Q
+from ._harness_miss import Transcripts, unmatched
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
     OPERATOR_HOME_ENV,
@@ -142,7 +143,7 @@ WINDOW_CHOICE_POLICY = (
 
 
 def window_label(ask_id: str) -> str:
-    """The third AskUserQuestion option a GENERIC request offers: approve AND open the window."""
+    """The third option a GENERIC request offers: approve AND open the window."""
     return f"Approve {ask_id} + standing window ({WINDOW_CHOICE_HOURS}h)"
 
 
@@ -182,8 +183,7 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
-    id a stored approval text already carries."""
+    """The question text in the payload (`question.surfaced` adds a question's id)."""
     return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
@@ -602,45 +602,16 @@ def t3_refusal(row: dict[str, Any]) -> str:
     )
 
 
-def _asked_otherwise(cfg: Config, row: dict[str, Any], dbs: list[Path]) -> bool:
-    """Is there an accepted answer naming this request's id to a question whose text is not the
-    payload's, in a JSONL transcript or a Kilo store?"""
-    ask_id, surfaced = row["id"], _surfaced_question(row)
+def _transcripts(cfg: Config, row: dict[str, Any]) -> Transcripts:
+    """What `find_all` searched, read, for `unmatched`."""
     since = clock.epoch(row["requested_at"], default=0.0)
-    asked = [q for path in _files(cfg, since) for q, *_ in _answers_of(str(path))]
-    for db in dbs:
-        for _pid, created, raw in _kilo_question_parts(str(db)):
-            if not isinstance(created, (int, float)) or created < since * 1000:
-                continue
-            state = _json_field(raw, dict).get("state")
-            given = state.get("input") if isinstance(state, dict) else None
-            for q in (given.get("questions") or []) if isinstance(given, dict) else []:
-                text = q.get("question") if isinstance(q, dict) else None
-                if isinstance(text, str) and _kilo_answer(state, text):
-                    asked.append(text)
-    return any(ask_id in q and q != surfaced for q in asked)
-
-
-def _unmatched(cfg: Config, row: dict[str, Any]) -> str:
-    """Why `attest` found no answer: what it read, and what would count."""
-    ask_id = row["id"]
     dbs = _kilo_dbs(cfg)
-    places = dict.fromkeys(map(str, [*_dirs(cfg), *dbs]))
-    where = ", ".join(places) or "no directory ([approvals].transcript_dirs is empty)"
-    if row.get("min_level", 0) > LEVEL:  # an AskUserQuestion answer never counts for this act
-        return (
-            f"no typed answer to {ask_id} in the transcripts under {where}: the person types "
-            f"`approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` "
-            "(or `deny ...`) in their own chat; an AskUserQuestion answer does not count"
-        )
-    said = (
-        f"an answer naming {ask_id} is there, but its question text did not match the payload"
-        if _asked_otherwise(cfg, row, dbs)
-        else f"no answer to {ask_id} matching the payload's question text"
-    )
-    return (
-        f"{said}, in the transcripts under {where}: put `ddflow approvals ask {ask_id}` to the "
-        "person with AskUserQuestion, unaltered, first"
+    return Transcripts(
+        surfaced=_surfaced_question(row),
+        since=since,
+        asked=[q for path in _files(cfg, since) for q, *_ in _answers_of(str(path))],
+        dbs=dbs,
+        places=list(dict.fromkeys(map(str, [*_dirs(cfg), *dbs]))),
     )
 
 
@@ -663,7 +634,7 @@ def attest(
         return False, f"{ask_id} is {E.status(row, now)}"
     hit = find(cfg, row, typed_only=t3)
     if hit is None:
-        return False, WAITING + _unmatched(cfg, row)
+        return False, WAITING + unmatched(cfg, row, _transcripts(cfg, row), LEVEL)
     if Q.not_an_answer(row, hit.answer):
         return False, WAITING + (
             f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "

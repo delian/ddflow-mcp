@@ -16,8 +16,8 @@ from typing import Any
 from ...config import Config
 from ..ask import engine as E
 from ..logview import log_view, view_state
+from .evidence import untrusted
 from .question import flat
-from .request import untrusted
 
 #: The only choices an agent may recommend.
 CHOICES = ("approve", "deny")
