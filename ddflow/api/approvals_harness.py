@@ -23,7 +23,8 @@ def approvals_ask(
     repo: Path, ask_id: str, *, recommend: str = "", why: str = "", agent: str = ""
 ) -> O.Outcome:
     """The exact AskUserQuestion input for a waiting request or question; ``recommend`` and
-    ``why`` first attach this agent's advice to an approval request."""
+    ``why`` first attach this agent's advice to an approval request: the requester's own, or,
+    from any other agent relaying it, a relayer's beside it."""
     _log, cfg, st = _load(repo, agent)
     row = asks_of(st).get(ask_id)
     if row is None:
@@ -68,12 +69,11 @@ def approvals_ask(
 
 def _unadvised(row) -> str:
     """The line asking the filer for its recommendation, or ""."""
-    if row.get("advice"):
+    if Q.recommendations(row):
         return ""
     return (
-        f"no recommendation is attached: its requester ({row['requested_by']}) may add one with "
-        f"`ddflow approvals ask {row['id']} --recommend approve|deny --why ...`, before the "
-        "person sees it.\n"
+        f"no recommendation is attached: add yours with `ddflow approvals ask {row['id']} "
+        "--recommend approve|deny --why ...`, before the person sees it.\n"
     )
 
 

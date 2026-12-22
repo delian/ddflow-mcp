@@ -125,13 +125,15 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
         if r["type"] == "question"
         else f"{r['id']}  {r['verb']}  for {r['requested_by']}  ({_pending_status(r, now)})"
     )
-    advice = Q.recommendation(r)
-    rec = (
-        "\n  recommended: " + fence("recommended", r["id"], advice, Origin(AGENT, Q.advised_by(r)))
-        if advice
-        else ""
+    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{_advice_lines(r)}"
+
+
+def _advice_lines(row: dict[str, Any]) -> str:
+    """Each recommendation on its own line, fenced as its author's words."""
+    return "".join(
+        "\n  recommended: " + fence("recommended", row["id"], role + text, Origin(AGENT, by))
+        for by, role, text in Q.recommendations(row)
     )
-    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{rec}"
 
 
 def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
@@ -161,10 +163,7 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         tail += "\n  options : " + fence(
             "options", ask_id, options, Origin(AGENT, row["requested_by"])
         )
-    if advice := Q.recommendation(row):  # an agent's words: fenced like a question's text
-        tail += "\n  recommended: " + fence(
-            "recommended", ask_id, advice, Origin(AGENT, Q.advised_by(row))
-        )
+    tail += _advice_lines(row)  # agents' words: fenced like a question's text
     if row["state"] == "answered":
         outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
         who = (
@@ -242,7 +241,7 @@ def approvals_request(
     lost = AD.attach(log, cfg, filed.id, recommend, why) if recommend else ""
     note = f"; the recommendation was not attached: {lost}" if lost else ""
     # the operator expects one on every ask: say how, on either surface (not on an advised one)
-    if not recommend and not asks_of(_load(repo, agent)[2])[filed.id].get("advice"):
+    if not recommend and not Q.recommendations(asks_of(_load(repo, agent)[2])[filed.id]):
         note = (
             "; no recommendation is attached: add `--recommend approve|deny --why ...` (MCP: "
             "options=['approve (Recommended)'] or deny)"
