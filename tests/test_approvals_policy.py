@@ -87,6 +87,7 @@ def test_a_rule_approves_nothing_but_its_own_verb_and_unknown_ids_do_nothing(pro
         "complete_unavailable",
         "claim_unavailable",
         "pins_regenerate",
+        "pins_snapshot",
     }
     assert all(
         r.verb

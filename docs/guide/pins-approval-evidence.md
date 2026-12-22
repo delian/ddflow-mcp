@@ -44,3 +44,20 @@ region may not change, except the numbers of a count in the prose (the run is un
 A `pins.regenerated` event records it. `[pins].behavioural` lists the pins that record expected
 behaviour (golden snapshots, transcripts, result schemas): those, and any recipe in neither list,
 still ask a person. A name in both lists is behavioural. The lists are the operator's to edit.
+
+## Behavioural pins by policy, and the pin diff in review
+
+The standing rule `pins_snapshot` (off by default; add it to `[approvals].policy` and
+`pins.regenerate` to `[approvals].standing_verbs` in the local layer) answers a request to
+re-record ONE behavioural pin when the preview diff is small (`[pins].snapshot_max_lines`, default
+20 changed lines), every changed file is inside the globs of the one item the agent holds
+(`[pins].snapshot_in_globs`, with `[pins].snapshot_extra_globs` beside them) and the agent gave
+its reason with `--why` (`[pins].snapshot_require_reason`). With no computable diff, a large one,
+one outside the item's globs, or `--approval request`, a person is asked as before. The answer is
+recorded as `policy:pins_snapshot` and quotes the diffstat, so it shows as informational in
+`approvals log`.
+
+So that a re-record cannot hide a regression, `ddflow review` adds the pin files' changes (the
+diffstat and the first changed lines, bounded by `[pins].evidence_lines` and `evidence_files`) to
+the context of every reviewer, though the generated text itself stays out of the diff. Switch it
+off with `[review].pin_evidence = false`.

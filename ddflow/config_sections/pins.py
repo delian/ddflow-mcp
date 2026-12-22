@@ -98,6 +98,24 @@ class PinsConfig:
         doc="Pin recipes (names, `*` globs allowed) whose files record expected BEHAVIOUR (golden snapshots, transcripts, result schemas): re-recording one can bless a regression, so an agent's `pins regenerate` asks a person (or a policy the operator switched on). A recipe in neither this list nor `derived` is treated the same way.",
     )
 
+    snapshot_max_lines: int = knob(
+        20,
+        doc="The standing rule `pins_snapshot` (off by default; switch it on in `[approvals].policy` and add `pins.regenerate` to `standing_verbs`) approves an agent's re-record of a BEHAVIOURAL pin only when the diff the regeneration would write changes at most this many lines in all (added plus removed; a binary change counts as over). A larger diff asks a person, with the diff in the request.",
+        check=int_at_least(0),
+    )
+    snapshot_in_globs: bool = knob(
+        True,
+        doc="Whether the standing rule `pins_snapshot` answers only when every changed pin file lies inside the globs the acting work item claimed (and `snapshot_extra_globs`): a re-record the lane's own change explains. Off: the size and the reason are the only conditions.",
+    )
+    snapshot_require_reason: bool = knob(
+        True,
+        doc="Whether the standing rule `pins_snapshot` also needs the agent's own reason (`pins regenerate --why TEXT`).",
+    )
+    snapshot_extra_globs: list[str] = knob(
+        factory=list,
+        doc="Pin files, as claim-style globs, the standing rule `pins_snapshot` may answer for besides the acting item's own globs (the pins that follow from every lane's change, e.g. `tests/golden/__snapshots__/**`). Empty by default: only a pin inside the item's own globs.",
+    )
+
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---
 
     baseline_globs: list[str] = knob(
