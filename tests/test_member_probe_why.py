@@ -169,3 +169,11 @@ def test_the_deferred_run_reports_and_files_what_stopped_the_search(repo):
     cirun.deferred(repo, run=True)
     bugs = list(_load(repo, "")[2].bugs.values())
     assert len(bugs) == 1 and "conflicts in chain.txt" in bugs[0].found_evidence
+
+
+def test_the_next_step_speaks_of_blocked_probes_only_when_there_are_some(repo):
+    base, members = range_of(repo, 3)
+    got = find(repo, base, members, lambda tree, ids: True)  # nothing fails: a flake
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert "blocked" not in got.why
+    assert "Next:" in got.why and "flaky" in got.why

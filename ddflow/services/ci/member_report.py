@@ -74,16 +74,22 @@ def _blocked_lines(probes: Sequence[Probe]) -> list[str]:
     return lines
 
 
-def next_step(first_bad: str, failing: Sequence[str]) -> str:
+def next_step(first_bad: str, failing: Sequence[str], *, stopped: bool) -> str:
+    """What to do about a search that gave no verdict; ``stopped``: a probe was blocked."""
     ids = ",".join(failing[:SHOWN])
     if first_bad:
         return (
             f"Next: read the diff of {first_bad} and run {ids} on the commit before and after it; "
             "after a fix `ddflow ci deferred --run` tries again."
         )
+    if stopped:
+        return (
+            f"Next: run {ids} on single merges (`ddflow bisect --members BASE..HEAD`), fix what "
+            "blocked the probes above, then `ddflow ci deferred --run`."
+        )
     return (
-        f"Next: run {ids} on single merges (`ddflow bisect --members BASE..HEAD`), fix what "
-        "blocked the probes above, then `ddflow ci deferred --run`."
+        f"Next: run {ids} on the tested commit; if it passes it is flaky or already fixed, and "
+        "`ddflow ci deferred --run` tries again."
     )
 
 
@@ -104,7 +110,7 @@ def report(
         if first_bad
         else ""
     )
-    tail = " ".join(filter(None, (lead, next_step(first_bad, failing))))
+    tail = " ".join(filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines)))))
     head = f"{why}."
     room = chars - len(head) - len(tail) - 2
     shown: list[str] = []
