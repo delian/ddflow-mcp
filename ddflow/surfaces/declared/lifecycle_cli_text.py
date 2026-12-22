@@ -34,6 +34,8 @@ def next_text(out, a, ctx) -> str | None:
     lines += _blocked_lines(out, p, bool(p.ready or bdeps), bool(a.get("blocked")))
     if p.finished and (p.ready or bdeps):
         lines.append(p.close_note())
+    if host := out.data.get("host"):
+        lines.append(host)
     if note := out.data.get("_footer"):
         lines.append(note)
     return "\n".join(lines)

@@ -6258,6 +6258,11 @@
           busy.
       resources.fd_overloaded_pct = 95.0   [default]
           Open file descriptor share at which the level is overloaded.
+      resources.surface_line = False   [env]
+          Carry the one-line host figure (level, cpu, io, memory, disk, inodes) in the
+          brief, status, lanes, next, claim, the ci and unit_tests gate evidence and
+          doctor, so an agent needs no uptime, df or free call. False leaves every
+          surface exactly as it was.
       restart.window_s = 3600   [default]
           How long after a machine restart is seen the per-lane IDLE and ORPHAN_WAIT
           findings of the lanes that died with it are folded into the single RESTARTED

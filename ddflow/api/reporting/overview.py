@@ -14,6 +14,7 @@ from ...core.model import fold
 from ...core.plain import plain
 from ...infra.log import EventLog, reads_once
 from ...services import gates as G
+from ...services import hostline as HL
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import mainwatch as MW
@@ -185,6 +186,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "cap": p.cap_note if capped else "",
         # "parallel: 6 (auto: ceiling 8; limited by ...)" or "parallel: 4 (fixed)"
         "parallel": p.parallel_line,
+        **({"host": h} if (h := HL.host_line(repo, cfg)) else {}),
         "agent_hours": round(hours, 2),
         "commits": commits,
         "decisions": len(live_decisions),
@@ -290,6 +292,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "capped": capped,
         "cap": p.cap_note,
         "parallel": p.parallel_line,
+        "host": data.get("host", ""),
         "blocked": blocked,
         "taken_over": {i: by for i, (_holder, by) in taken.items()},
         "contested": contested,
