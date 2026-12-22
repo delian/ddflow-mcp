@@ -17,7 +17,6 @@ parameter (None = the default adapter), the same shape as `ci/runner_stages.cont
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,6 +25,7 @@ from typing import Any
 from ...adapters import scopecontrol as _sc
 from .. import cmdrunner
 from ..ci import suite_scope as SS
+from .evidence import digest
 from .suite_shape import _is_trivial, _runs_nested_ci
 
 
@@ -46,12 +46,12 @@ def applies(gdef: Any, cfg: Any) -> bool:
 
 
 def owner_of(gdef: Any, cwd: Path) -> str:
-    """The scope owner label of a gate run: its id and a 64-bit digest of the cwd as given (the
+    """The scope owner label of a gate run: its id and a 64-bit digest (the evidence `digest`) of the cwd as given (the
     gate runner hands over the absolute checkout path). Nothing touches the filesystem and
     `ascii()` escapes any character, a lone surrogate included, and doubles a backslash, so this
     never raises. It is a label: the unit name itself is unique per run, so a digest collision
     cannot stop another run."""
-    return f"{gdef.id}-{hashlib.sha256(ascii(str(cwd)).encode()).hexdigest()[:16]}"
+    return f"{gdef.id}-{digest(ascii(str(cwd)))}"
 
 
 @contextmanager
