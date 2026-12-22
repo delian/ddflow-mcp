@@ -255,14 +255,31 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+_CONFIG_UNREADABLE = "could not read"
+
+
 def _config_snapshot() -> dict[str, object]:
     common = _git("rev-parse", "--git-common-dir").stdout.strip()
     cfg = (REAL_REPO / common / "config") if common else None
     if cfg is None or not cfg.is_file():
         return {"config": None, "bare": None}
-    listed = subprocess.run(
-        ["git", "config", "--file", str(cfg), "--list"], capture_output=True, text=True, timeout=60
-    ).stdout.splitlines()
+    listed = None
+    for _ in range(2):  # a busy shared .git can make one read fail or come back wholly empty
+        try:
+            result = subprocess.run(
+                ["git", "config", "--file", str(cfg), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0:
+            listed = result.stdout.splitlines()
+            if listed:
+                break
+    if listed is None:
+        return {"config": _CONFIG_UNREADABLE, "bare": _CONFIG_UNREADABLE}
     kept = sorted(line for line in listed if not line.startswith(_VOLATILE))
     bare = [line for line in listed if line.startswith("core.bare=")]
     return {"config": kept, "bare": bare}
@@ -334,8 +351,19 @@ def _changes(before: dict[str, object], after: dict[str, object]) -> list[str]:
     out = []
     if before.get("head") and (stray := stray_commits(str(before["head"]))):
         out.append(f"fixture commits on the real branch: {stray}")
+    config_unreadable = any(
+        snap.get(key) == _CONFIG_UNREADABLE
+        for snap in (before, after)
+        for key in ("config", "bare")
+    ) or (
+        bool(before.get("config") or before.get("bare"))
+        and after.get("config") == []
+        and after.get("bare") == []
+    )
     for key in sorted(after):
-        if key != "head" and key in before and before[key] != after[key]:
+        if key in ("config", "bare") and config_unreadable:
+            out.append(f"{key}: {_CONFIG_UNREADABLE}")
+        elif key != "head" and key in before and before[key] != after[key]:
             old, new = before[key] or [], after[key] or []
             gone = [x for x in old if x not in new]  # type: ignore[union-attr]
             came = [x for x in new if x not in old]  # type: ignore[union-attr]
@@ -362,9 +390,17 @@ def _real_repo_config_untouched(request: pytest.FixtureRequest):
     yield
     changed = _changes(_BASELINE, snapshot(status=False))
     if changed:
+        detail = "; ".join(changed)
+        if any(change.endswith(f": {_CONFIG_UNREADABLE}") for change in changed):
+            pytest.fail(
+                f"{request.module.__name__}: could not verify the REAL repository {REAL_REPO}: "
+                f"{detail}. An unreadable after-read is inconclusive, not a repository change "
+                "blamed on this module.",
+                pytrace=False,
+            )
         pytest.fail(
             f"{request.module.__name__} (or a test run beside it) changed the REAL repository "
-            f"{REAL_REPO}: {'; '.join(changed)}. A git command ran without an explicit "
+            f"{REAL_REPO}: {detail}. A git command ran without an explicit "
             "cwd/-C, or git was redirected by GIT_DIR (tests/_isolation.py).",
             pytrace=False,
         )
@@ -382,5 +418,9 @@ def _updating(session: pytest.Session) -> bool:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     changed = _changes(_BASELINE, snapshot(status=not _updating(session)))
     if changed:
-        print(f"\nREAL repository {REAL_REPO} was modified by the suite: {'; '.join(changed)}")
+        detail = "; ".join(changed)
+        if any(change.endswith(f": {_CONFIG_UNREADABLE}") for change in changed):
+            print(f"\nREAL repository guard could not verify {REAL_REPO}: {detail}")
+        else:
+            print(f"\nREAL repository {REAL_REPO} was modified by the suite: {detail}")
         session.exitstatus = 1
