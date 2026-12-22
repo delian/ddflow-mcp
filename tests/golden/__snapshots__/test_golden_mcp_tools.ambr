@@ -1427,7 +1427,7 @@
          },
          "owner": {
           "type": "string",
-          "description": "With record: the lane, session or item that owns it (default: you)."
+          "description": "Only this agent's rows."
          },
          "since": {
           "type": "string",
@@ -1636,27 +1636,27 @@
          },
          "orphans": {
           "type": "boolean",
-          "description": "Only the orphans."
+          "description": "Only orphans."
          },
          "reap": {
           "type": "boolean",
-          "description": "Stop the orphans."
+          "description": "Stop orphans."
          },
          "lookalikes": {
           "type": "boolean",
-          "description": "Also list unrecorded companion-daemon lookalikes."
+          "description": "List unrecorded lookalikes."
          },
          "record": {
           "type": "integer",
-          "description": "Record this process as one ddflow-side work started (a descendant of the caller or its parent)."
+          "description": "Record this pid (a descendant of the caller)."
          },
          "lifetime": {
           "type": "string",
-          "description": "With record: ephemeral (default), durable or shared-daemon."
+          "description": "With record."
          },
          "owner_pid": {
           "type": "integer",
-          "description": "With record: the owning process; the entry is an orphan once it is gone."
+          "description": "With record: owning pid."
          },
          "depth": {
           "type": "integer",
