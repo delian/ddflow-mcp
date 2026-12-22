@@ -1361,7 +1361,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins, lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins, lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, procs, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1427,7 +1427,7 @@
          },
          "owner": {
           "type": "string",
-          "description": "Only this agent's rows."
+          "description": "With record: the lane, session or item that owns it (default: you)."
          },
          "since": {
           "type": "string",
@@ -1634,6 +1634,30 @@
           "type": "integer",
           "description": "Last N merges, not the window's."
          },
+         "orphans": {
+          "type": "boolean",
+          "description": "Only the orphans."
+         },
+         "reap": {
+          "type": "boolean",
+          "description": "Stop the orphans."
+         },
+         "lookalikes": {
+          "type": "boolean",
+          "description": "Also list unrecorded companion-daemon lookalikes."
+         },
+         "record": {
+          "type": "integer",
+          "description": "Record this process as one ddflow-side work started (a descendant of the caller or its parent)."
+         },
+         "lifetime": {
+          "type": "string",
+          "description": "With record: ephemeral (default), durable or shared-daemon."
+         },
+         "owner_pid": {
+          "type": "integer",
+          "description": "With record: the owning process; the entry is an orphan once it is gone."
+         },
          "depth": {
           "type": "integer",
           "description": "Depth."
@@ -1668,6 +1692,7 @@
            "coordinator_report",
            "paths",
            "perf",
+           "procs",
            "digest",
            "resources",
            "roadmap",

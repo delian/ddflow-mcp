@@ -2963,6 +2963,25 @@
   
   '''
 # ---
+# name: test_help[ddflow procs]
+  '''
+  usage: ddflow procs [-h] [--orphans] [--reap] [--lookalikes] [--record RECORD] [--kind KIND] [--lifetime {ephemeral,durable,shared-daemon}] [--owner OWNER] [--owner-pid OWNER_PID]
+  
+  options:
+    -h, --help            show this help message and exit
+    --orphans             only the orphans
+    --reap                stop the orphans (SIGTERM, then SIGKILL after [procs].grace_s)
+    --lookalikes          also list unrecorded companion-daemon lookalikes (never stopped)
+    --record RECORD       record a process you started (a descendant of this process or its parent)
+    --kind KIND           with --record: what started it (lane, gate, ci, companion, pty, job)
+    --lifetime {ephemeral,durable,shared-daemon}
+                          with --record: ephemeral (default), durable or shared-daemon
+    --owner OWNER         with --record: who owns it (default: you)
+    --owner-pid OWNER_PID
+                          with --record: the owning process; the entry is an orphan once it is gone
+  
+  '''
+# ---
 # name: test_help[ddflow progress]
   '''
   usage: ddflow progress [-h] [id]
@@ -5074,13 +5093,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -5233,6 +5252,8 @@
                           (window, filters, format)
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
+      procs               processes ddflow started (the ledger), its orphans and, on request, stop
+                          the orphans
       digest              the operator queue: what waits on a person, as askable entries
       resources           host capacity now: cpu, memory, pressure, disk, inodes, pids (null =
                           unknown)
@@ -5453,6 +5474,7 @@
     'ddflow pr threads',
     'ddflow precommit',
     'ddflow probe',
+    'ddflow procs',
     'ddflow progress',
     'ddflow promote',
     'ddflow promote add',

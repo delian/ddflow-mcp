@@ -3680,6 +3680,41 @@
   },
   "array_schema": null
  },
+ "ddflow_procs": {
+  "command": "procs",
+  "schema": "procs@1",
+  "shape": "object",
+  "payload": [
+   "open",
+   "entries",
+   "lookalikes",
+   "reaped",
+   "recorded",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "procs@1"
+    },
+    "open": {},
+    "entries": {},
+    "lookalikes": {},
+    "reaped": {},
+    "recorded": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_correct": {
   "command": "correct",
   "schema": "correct@1",
