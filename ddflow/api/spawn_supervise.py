@@ -219,12 +219,10 @@ def _note(repo: Path, lane: str, base: Any, detail: str) -> bool:
                 return False
             REG.update(repo, lane, detail=detail)
             return True
-    except REG.LockTimeout:  # the bookkeeping must not be lost to a busy lock: write it unlocked
-        now = REG.read(repo, lane)
-        if now is None or not JW.same_run(base, now):
-            return False
-        REG.update(repo, lane, detail=detail)
-        return True
+    except REG.LockTimeout:
+        return (
+            False  # the caller decides: a lost needs-resume note falls back to the re-offer route
+        )
 
 
 def _await_jobs(
@@ -272,12 +270,12 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     if now is None or not JW.same_run(base, now):
         return True  # another run took the lane while it waited: this follow-up is stale
     if live:
-        _note(
+        noted = _note(
             repo, lane, base,
             f"needs-resume: its job {', '.join(j.id for j in live)} still runs after "
             f"{waited:.0f}s (left running): once it ends, ddflow spawn resume {lane}",
         )  # fmt: skip
-        return True
+        return noted  # False (a busy lock): not handled, so the re-offer route runs
     jobs = [j for j in _load_fresh(repo, holder)[2].jobs.values() if j.id in ids.split(", ")]
     got = spawn_run.resume(repo, lane, task=JW.continuation(jobs), agent=holder)
     if getattr(got, "exit", None) != O.OK:

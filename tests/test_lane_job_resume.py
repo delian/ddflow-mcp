@@ -298,7 +298,7 @@ def test_the_wait_bound_rejects_a_non_finite_value():
     assert _whole(float("inf")) != ""
 
 
-def test_a_busy_registry_lock_does_not_lose_the_needs_resume_note(proj, monkeypatch):
+def test_a_busy_registry_lock_is_reported_not_written_around(proj, monkeypatch):
     e = _lane(proj)
 
     class Busy:
@@ -309,8 +309,13 @@ def test_a_busy_registry_lock_does_not_lose_the_needs_resume_note(proj, monkeypa
             return False
 
     monkeypatch.setattr(REG, "locked", lambda *a, **k: Busy())
-    assert SS._note(proj, "L1", e, "needs-resume: job J1") is True
-    assert REG.read(proj, "L1").detail == "needs-resume: job J1"
+    assert SS._note(proj, "L1", e, "needs-resume: job J1") is False  # never an unlocked write
+    assert REG.read(proj, "L1").detail == ""
+    proc = _job(proj, 1.5, proj / "job.log")
+    off = _cfg(job_resume_wait_s=0, job_resume_poll_s=1)
+    # the needs-resume note could not be written: the follow-up is not claimed (re-offer runs)
+    assert SS.job_follow_up(proj, "L1", e, off, "unfinished") is False
+    proc.wait()
 
 
 def test_the_poll_interval_knob_rejects_zero():
