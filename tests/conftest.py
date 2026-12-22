@@ -123,6 +123,13 @@ def _no_real_suite_scopes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[resources].surface_line`` puts this machine's load on status surfaces; goldens and
+    budgets must not depend on it. tests/test_resources_surface.py turns it on with fakes."""
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_host_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[health].host_checks`` (default on) makes `ddflow doctor` read the HOST's systemd user
     manager and units; the suite's doctor tests must not depend on the machine they run on, and

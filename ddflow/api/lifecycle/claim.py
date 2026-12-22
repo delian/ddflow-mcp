@@ -20,6 +20,7 @@ from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import branchsync as BS
+from ...services import hostline as HL
 from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
@@ -466,6 +467,7 @@ def _claimed(
         "item.claimed",
         # Only when something governs the item: the key is absent otherwise, as it always was.
         **({"guidance": guidance} if guidance else {}),
+        **({"host": host} if (host := HL.host_line(stands, cfg)) else {}),
         **({"merge_back": merge_back} if merge_back else {}),
         port=port,
         port_advice=TB.with_advice(PT.advice(port, item) if port else "", wt),
