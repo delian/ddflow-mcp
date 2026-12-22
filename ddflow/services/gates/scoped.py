@@ -57,7 +57,7 @@ def contained(
         return
     plan = SS.plan(
         cfg,
-        owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode('utf-8', 'surrogateescape')).hexdigest()[:8]}",
+        owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode('utf-8', 'backslashreplace')).hexdigest()[:8]}",
     )
     if plan.refusal:
         raise ScopeRefused(plan.refusal)
