@@ -43,7 +43,10 @@ One line, `host: <level> (<hint>) cpu 41% io 3% mem 62% free disk 71% (repo) ino
 unknown figures omitted, in: `brief` (before the parallel line), `status`, `lanes`, `next`,
 the `claim` result, the `host` field of `ci` and `unit_tests` gate evidence, and `ddflow
 doctor` (a note when the level is not ok, plus which figures this platform cannot supply).
-It is sampled once per command (a one-second cache, no subprocess, one second per reader).
+It is sampled once per command (a one-second cache). On Linux the readers start no
+subprocess and each is bounded to one second; on macOS the shared signals source may run
+`vm_stat` and `sysctl` with their own timeouts, and that read is not yet bounded by the
+probe (tracked in `RES-hostline-roborev-followups`).
 `[resources].surface_line = false` removes the line everywhere.
 
 ## What an agent does at each level
