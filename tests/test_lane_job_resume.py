@@ -296,3 +296,24 @@ def test_the_wait_bound_rejects_a_non_finite_value():
     from ddflow.config_sections.lanes import _whole
 
     assert _whole(float("inf")) != ""
+
+
+def test_a_busy_registry_lock_does_not_lose_the_needs_resume_note(proj, monkeypatch):
+    e = _lane(proj)
+
+    class Busy:
+        def __enter__(self):
+            raise REG.LockTimeout("lane", 1.0)
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(REG, "locked", lambda *a, **k: Busy())
+    assert SS._note(proj, "L1", e, "needs-resume: job J1") is True
+    assert REG.read(proj, "L1").detail == "needs-resume: job J1"
+
+
+def test_the_poll_interval_knob_rejects_zero():
+    from ddflow.config_sections.lanes import _positive
+
+    assert _positive(0) != "" and _positive(1) == ""

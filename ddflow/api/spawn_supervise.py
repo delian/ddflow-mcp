@@ -219,8 +219,12 @@ def _note(repo: Path, lane: str, base: Any, detail: str) -> bool:
                 return False
             REG.update(repo, lane, detail=detail)
             return True
-    except REG.LockTimeout:
-        return False
+    except REG.LockTimeout:  # the bookkeeping must not be lost to a busy lock: write it unlocked
+        now = REG.read(repo, lane)
+        if now is None or not JW.same_run(base, now):
+            return False
+        REG.update(repo, lane, detail=detail)
+        return True
 
 
 def _await_jobs(
