@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import _isolation as ISO
+import pytest
 
 from ddflow.config import Config
 from ddflow.services.gateenv import REPO_VARS, child_env
@@ -105,6 +106,116 @@ def test_the_guard_names_what_changed_in_the_real_repo_config() -> None:
     said = "; ".join(ISO._changes(before, after))
     assert "user.name=Test" in said and "core.bare=true" in said and "README.md" in said
     assert ISO._changes(before, before) == []
+
+
+def _fake_config_reads(monkeypatch, tmp_path: Path, replies: list[object]) -> list[str]:
+    """Make the local config list command return each controlled reply, with a real file path."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text("[core]\n\tbare = false\n")
+    monkeypatch.setattr(ISO, "REAL_REPO", tmp_path)
+    monkeypatch.setattr(
+        ISO,
+        "_git",
+        lambda *args: subprocess.CompletedProcess(args, 0, stdout=".git\n", stderr=""),
+    )
+    calls = []
+
+    def read(*args, **_kwargs):
+        calls.append("read")
+        reply = replies[min(len(calls) - 1, len(replies) - 1)]
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(ISO.subprocess, "run", read)
+    return calls
+
+
+_CONFIG_BEFORE = {"config": ["core.bare=false", "user.name=Test"], "bare": ["core.bare=false"]}
+_CONFIG_LISTED = "core.bare=false\nuser.name=Test\n"
+_CONFIG_FAILED = subprocess.CompletedProcess(["git", "config"], 1, stdout="", stderr="busy")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [_CONFIG_FAILED, subprocess.TimeoutExpired(["git", "config"], 60)],
+    ids=["exit-status", "timeout"],
+)
+def test_a_failed_config_after_read_is_retried_once(monkeypatch, tmp_path, failure) -> None:
+    calls = _fake_config_reads(
+        monkeypatch,
+        tmp_path,
+        [failure, subprocess.CompletedProcess(["git", "config"], 0, stdout=_CONFIG_LISTED)],
+    )
+    after = ISO._config_snapshot()
+    assert ISO._changes(_CONFIG_BEFORE, after) == []
+    assert len(calls) == 2
+
+
+def test_an_empty_config_after_read_is_retried_once(monkeypatch, tmp_path) -> None:
+    calls = _fake_config_reads(
+        monkeypatch,
+        tmp_path,
+        [
+            subprocess.CompletedProcess(["git", "config"], 0, stdout=""),
+            subprocess.CompletedProcess(["git", "config"], 0, stdout=_CONFIG_LISTED),
+        ],
+    )
+    after = ISO._config_snapshot()
+    assert ISO._changes(_CONFIG_BEFORE, after) == []
+    assert len(calls) == 2
+
+
+def test_an_unreadable_config_after_read_is_not_a_list_of_removals(monkeypatch, tmp_path) -> None:
+    calls = _fake_config_reads(monkeypatch, tmp_path, [_CONFIG_FAILED])
+    after = ISO._config_snapshot()
+    said = "; ".join(ISO._changes(_CONFIG_BEFORE, after))
+    assert len(calls) == 2
+    assert "could not read" in said
+    assert "removed" not in said and "added" not in said
+
+
+def test_a_wholly_empty_config_after_read_is_not_a_list_of_removals(monkeypatch, tmp_path) -> None:
+    empty = subprocess.CompletedProcess(["git", "config"], 0, stdout="")
+    calls = _fake_config_reads(monkeypatch, tmp_path, [empty])
+    after = ISO._config_snapshot()
+    said = "; ".join(ISO._changes(_CONFIG_BEFORE, after))
+    assert len(calls) == 2
+    assert "could not read" in said
+    assert "removed" not in said and "added" not in said
+
+
+def test_an_empty_baseline_read_does_not_blame_later_entries_on_the_suite(
+    monkeypatch, tmp_path
+) -> None:
+    empty = subprocess.CompletedProcess(["git", "config"], 0, stdout="")
+    calls = _fake_config_reads(monkeypatch, tmp_path, [empty])
+    before = ISO._config_snapshot()
+    said = "; ".join(ISO._changes(before, _CONFIG_BEFORE))
+    assert len(calls) == 2
+    assert "could not read" in said
+    assert "removed" not in said and "added" not in said
+
+
+def test_an_inconclusive_after_read_does_not_blame_the_suite(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(ISO, "_BASELINE", _CONFIG_BEFORE)
+    monkeypatch.setattr(
+        ISO, "snapshot", lambda status=True: {"config": [], "bare": [], "status": []}
+    )
+    session = SimpleNamespace(exitstatus=0)
+    ISO.pytest_sessionfinish(session, 0)
+    said = capsys.readouterr().out
+    assert session.exitstatus == 1
+    assert "could not read" in said
+    assert "was modified by the suite" not in said
+
+    request = SimpleNamespace(module=SimpleNamespace(__name__="test_quiet"))
+    guard = ISO._real_repo_config_untouched.__wrapped__(request)
+    next(guard)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        next(guard)
+    assert "could not read" in str(failure.value)
+    assert "changed the REAL repository" not in str(failure.value)
 
 
 def test_the_guard_fails_the_session_when_the_real_repo_changed(monkeypatch) -> None:
