@@ -9,8 +9,8 @@ from typing import Any
 
 from . import gates as G
 from . import logblobs as LB
+from .completion import review_fresh as RF
 from .completion._changed import changed_paths
-from .completion.rules_notes import refine_stale_notes
 from .gates.handrecord import RAN_BY
 from .gates.reviewers import family_of
 
@@ -137,20 +137,8 @@ def earlier_tree(st, cfg, item_id: str, repo: Path, landed: str) -> dict[str, st
         notes = G.stale_evidence_detail(st, cfg, item_id, repo, landed=landed, own=own)
         # The narrowing `complete` applies: a merge of the base that touches none of the
         # reviewed files is not a different tree for the review.
-        notes = [
-            n
-            for n in refine_stale_notes(
-                notes,
-                it,
-                repo,
-                landed,
-                own,
-                cfg.review.triage_ignore_globs,
-                cfg.review.doc_globs,
-                cfg.locks.review_reuse,
-            )
-            if not n.reused
-        ]
+        refined = RF.refine_item_notes(repo, cfg, it, repo, landed, own, notes)
+        notes = [n for n in refined if not n.reused]
     except Exception:
         return {}
     return {
