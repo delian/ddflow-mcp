@@ -407,6 +407,7 @@ def probe_members(
                 first_bad=probes.first_bad,
                 failing=probes.failing,
                 chars=report_chars,
+                capped=stop.state == CAP,
             )
         return Culprit(
             stop.state,

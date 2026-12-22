@@ -193,3 +193,11 @@ def test_the_lead_does_not_claim_to_be_the_first_failure(repo):
     got = find(repo, base, members, from_change(3))
     assert "first failing prefix" not in got.why
     assert "a later fix can hide an earlier failure" in got.why
+
+
+def test_a_capped_search_is_told_to_raise_the_cap_not_that_it_is_flaky(repo):
+    base, members = range_of(repo, 3)
+    got = find(repo, base, members, broken_when("m2.txt"), max_probes=3)
+    assert got.state == MP.CAP
+    assert "[ci].full_suite_probe_max" in got.why
+    assert "flaky" not in got.why

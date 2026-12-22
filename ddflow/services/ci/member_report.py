@@ -74,9 +74,14 @@ def _blocked_lines(probes: Sequence[Probe]) -> list[str]:
     return lines
 
 
-def next_step(first_bad: str, failing: Sequence[str], *, stopped: bool) -> str:
+def next_step(first_bad: str, failing: Sequence[str], *, stopped: bool, capped: bool) -> str:
     """What to do about a search that gave no verdict; ``stopped``: a probe was blocked."""
     ids = ",".join(failing[:SHOWN])
+    if capped:
+        return (
+            "Next: raise [ci].full_suite_probe_max (or `ddflow bisect --members BASE..HEAD "
+            "--max-runs N`), then `ddflow ci deferred --run`."
+        )
     if first_bad:
         return (
             f"Next: read the diff of {first_bad} and run {ids} on the commit before and after it; "
@@ -100,6 +105,7 @@ def report(
     first_bad: str = "",
     failing: Sequence[str] = (),
     chars: int = REPORT_CHARS,
+    capped: bool = False,
 ) -> str:
     """``why`` with the blocked probes, the change where the prefixes start to fail and the next
     step, at most ``chars`` characters: the next step and the lead stay whole (in a short form
@@ -111,7 +117,7 @@ def report(
         if first_bad
         else ""
     )
-    tail = " ".join(filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines)))))
+    tail = " ".join(filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines), capped=capped))))
     head = f"{why}."
     if len(tail) > chars // 2:  # a small bound: the short form, never a cut instruction
         short = f"Next: check {first_bad}; " if first_bad else "Next: "
