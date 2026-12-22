@@ -33,8 +33,10 @@ from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
+from . import advice as AD
 from . import policy as PO
 from . import question as Q
+from ._harness_miss import Transcripts, unmatched
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
     OPERATOR_HOME_ENV,
@@ -68,8 +70,7 @@ GRADE_T3_CHAT = "L2-typed"
 KNOB_T3 = "approvals.accept_chat_for_t3"
 _TRUE = ("1", "true", "yes", "on")
 
-#: Kilo holds its session transcripts in SQLite, not JSONL, at this standard path (a pinned
-#: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
+#: Kilo holds its session transcripts in SQLite, not JSONL, at this standard path.
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
 KILO_DB = Path("~/.local/share/kilo/kilo.db")  # `~` is the operator's home: `expand_root`
@@ -141,7 +142,7 @@ WINDOW_CHOICE_POLICY = (
 
 
 def window_label(ask_id: str) -> str:
-    """The third AskUserQuestion option a GENERIC request offers: approve AND open the window."""
+    """The third option a GENERIC request offers: approve AND open the window."""
     return f"Approve {ask_id} + standing window ({WINDOW_CHOICE_HOURS}h)"
 
 
@@ -181,8 +182,7 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
-    id a stored approval text already carries."""
+    """The question text in the payload (`question.surfaced` adds a question's id)."""
     return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
@@ -198,6 +198,9 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         {"label": yes, "description": "approve exactly this command, once"},
         {"label": no, "description": "deny it"},
     ]
+    if advice := row.get("advice"):
+        chosen = options[AD.CHOICES.index(advice["recommend"])]
+        chosen["description"] += f". {AD.line(advice, cfg.approvals.reason_chars)}"
     it = state.items.get(str(_canon_of(row).get("item", ""))) if state is not None else None
     if _generic(cfg, row, it):
         options.append(
@@ -598,6 +601,20 @@ def t3_refusal(row: dict[str, Any]) -> str:
     )
 
 
+def _transcripts(cfg: Config, row: dict[str, Any]) -> Transcripts:
+    """What `find_all` searched, read, for `unmatched`."""
+    since = clock.epoch(row["requested_at"], default=0.0)
+    dbs = _kilo_dbs(cfg)
+    return Transcripts(
+        surfaced=_surfaced_question(row),
+        since=since,
+        asked=[q for path in _files(cfg, since) for q, *_ in _answers_of(str(path))],
+        dbs=dbs,
+        places=list(dict.fromkeys(map(str, [*_dirs(cfg), *dbs]))),
+        candidates=[*_dirs(cfg), *expand_roots(KILO_DB)],
+    )
+
+
 def attest(
     log, cfg: Config, ask_id: str, *, repo: Path | None = None, now: float | None = None
 ) -> tuple[bool, str]:
@@ -617,10 +634,7 @@ def attest(
         return False, f"{ask_id} is {E.status(row, now)}"
     hit = find(cfg, row, typed_only=t3)
     if hit is None:
-        return False, WAITING + (
-            f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
-            f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
-        )
+        return False, WAITING + unmatched(cfg, row, _transcripts(cfg, row), LEVEL)
     if Q.not_an_answer(row, hit.answer):
         return False, WAITING + (
             f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "

@@ -78,9 +78,11 @@ def _ask(repo, a, agent):
         )
     if a.get("text"):
         return _question(repo, a, agent)
+    # no recommend/why params here either: an option marked "(Recommended)" is the recommendation
     return _api().approvals_request(
         repo,
         a.get("verb", "") or "",
+        marked=a.get("options") or [],
         item=a.get("item", "") or "",
         target=a.get("target", "") or "",
         reason=a.get("reason", "") or "",
@@ -185,6 +187,16 @@ _DIGEST = Param(
     cli_help="the first characters of the digest `ddflow approvals show` printed (a read-receipt that you looked at this request, not a secret)",
 )
 
+#: What an agent may say about an approval request: its own choice, never the standing window.
+_ADVICE = (
+    Param(
+        "recommend",
+        default="",
+        cli_help="approve or deny: what you recommend, shown to the person as untrusted",
+    ),
+    Param("why", default="", cli_help="why you recommend it (with --recommend)"),
+)
+
 COMMANDS: tuple[Command, ...] = (
     *_MCP,
     _QUESTION,
@@ -243,6 +255,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", default="", cli_help="the item the command acts on"),
             Param("target", default="", cli_help="the gate or other target"),
             Param("reason", default="", cli_help="why (shown to the person as untrusted text)"),
+            *_ADVICE,
         ),
     ),
     Command(
@@ -250,7 +263,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="the exact AskUserQuestion to put to the person for a request (the harness channel)",
         tool="",
         reason="CLI-only with the rest of `approvals`",
-        params=(Param("id", required=True, positional=True, cli_help="the request id"),),
+        params=(Param("id", required=True, positional=True, cli_help="the request id"), *_ADVICE),
     ),
     Command(
         path=("approvals", "attest"),

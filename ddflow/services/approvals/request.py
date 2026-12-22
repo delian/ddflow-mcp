@@ -16,6 +16,7 @@ from .. import attention_asks as AT
 from ..ask import engine as E
 from . import evidence as EV
 from .canon import Canon
+from .evidence import untrusted
 
 _CONTROL = EV.CONTROL  # one filter for the reason and the evidence
 
@@ -26,16 +27,6 @@ class Filed:
     #: False when an identical request was already waiting and is returned unchanged.
     new: bool
     digest: str
-
-
-def untrusted(reason: str, limit: int) -> str:
-    """The agent's words as one quoted, control-free, clipped line the person reads as data."""
-    if limit <= 0:
-        return '"(not shown)"'
-    flat = _CONTROL.sub(" ", reason).strip()
-    kept, marker = EV.clip(flat, limit)
-    quoted = '"' + kept.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    return f"{quoted} {marker}" if marker else quoted
 
 
 def render(
