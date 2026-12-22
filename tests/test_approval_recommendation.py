@@ -327,13 +327,40 @@ def test_the_unopenable_check_goes_through_the_fs_port(repo, projects, log, cfg,
     assert f"could not read {projects}" in got
 
 
-def test_only_the_requester_attaches_advice(repo, projects, log, cfg):
+def test_a_relayer_adds_its_own_recommendation_beside_the_requesters(repo, projects, log, cfg):
+    """Q809a0a8665: the coordinator relaying a request may recommend too. Recorded as its own,
+    never over the requester's, never the standing window, binding nothing."""
     row = _file(log, cfg)
-    assert AH.approvals_ask(repo, row["id"], recommend="deny", agent="bot").exit == 0
-    other = AH.approvals_ask(repo, row["id"], recommend="approve", agent="peer")
-    assert other.exit == 3 and "bot" in other.reason
-    assert asks_of(_state(log))[row["id"]]["advice"]["recommend"] == "deny"
-    assert len([e for e in log.read_all() if e.kind == "ask.advised"]) == 1
+    assert AH.approvals_ask(repo, row["id"], recommend="deny", why="mine", agent="bot").exit == 0
+    out = AH.approvals_ask(repo, row["id"], recommend="approve", why="seen it", agent="coord")
+    assert out.exit == 0, out
+    yes, no, window = _options(out)
+    assert 'relayer coord recommends this (untrusted): "seen it"' in yes["description"]
+    assert 'bot recommends this (untrusted): "mine"' in no["description"]
+    assert "relayer" not in no["description"] and "recommend" not in window["description"]
+    after = asks_of(_state(log))[row["id"]]
+    assert after["advice"]["by"] == "bot" and after["relay_advice"]["by"] == "coord"
+    for field in ("digest", "canon", "text"):
+        assert after[field] == row[field]
+    for text in (
+        A.approvals_pending(repo, agent="bot").data["text"],
+        A.approvals_show(repo, row["id"], agent="bot").data["text"],
+    ):
+        assert "approve, because seen it" in text and "deny, because mine" in text
+        assert 'by="coord" trust="agent"' in text
+    line = A.approvals_log(repo, agent="bot").data["text"]
+    assert "deny, because mine" in line and "relayer: approve, because seen it" in line
+    bad = AH.approvals_ask(repo, row["id"], recommend="window", agent="coord")
+    assert bad.exit == 3
+
+
+def test_a_relayer_alone_is_enough_and_is_named_as_relayer(repo, projects, log, cfg):
+    row = _file(log, cfg)
+    out = AH.approvals_ask(repo, row["id"], recommend="approve", agent="coord")
+    assert out.exit == 0, out
+    assert "no recommendation" not in out.data["text"]
+    assert "advice" not in asks_of(_state(log))[row["id"]]
+    assert "relayer coord recommends" in _options(out)[0]["description"]
 
 
 def test_a_store_with_another_part_schema_is_named(repo, projects, log, cfg, tmp_path):
