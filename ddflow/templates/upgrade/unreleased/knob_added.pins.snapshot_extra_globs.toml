@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.snapshot_extra_globs"
+new = '[]'
+why = "Further globs, beside the item's own, that `pins_snapshot` treats as in scope."
+impact = "additive"

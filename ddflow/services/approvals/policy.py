@@ -24,10 +24,12 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...core.admission import is_shared
+from ...core.globs import inside
 from ...core.handlers.asks import EXPIRED, PENDING, asks_of
 from ...core.records.gates import COVERAGE_GAP_OUTCOMES, GateOutcome
 from .. import gate_accept as GA
 from .. import pins as PN
+from .. import pins_derived as PD
 from ..ask import engine as E
 from ..gates import review_debt as RD
 from ..gates.defs import required_gates
@@ -55,6 +57,10 @@ class Rule:
     verify: Callable[[Any, Any, Canon, Config, str], str] | None = None
     #: Every use notifies the operator (`approvals log`, `doctor`), not only the record.
     notify: bool = False
+    #: A rule that also reads FACTS the caller computed before asking (the pins snapshot rule:
+    #: the diff the regeneration would write): (item, canon, cfg, reason, facts) -> "" when
+    #: every condition holds, else why not. Without facts such a rule steps aside.
+    verify_facts: Callable[[Any, Canon, Config, str, dict | None], str] | None = None
 
 
 def _claim_unavailable(it, target: str, cfg: Config) -> bool:
@@ -167,6 +173,33 @@ def _generated_recipe(it, recipe: str, cfg: Config) -> bool:
     return r is not None and bool(r.files) and all(is_shared(f, shared) for f in r.files)
 
 
+PINS_SNAPSHOT_RULE_ID = "pins_snapshot"
+
+
+def _behavioural_recipe(it, recipe: str, cfg: Config) -> bool:
+    """`pins_snapshot`: ``recipe`` is a pin that records expected BEHAVIOUR (not derived: a
+    derived pin needs no approval at all)."""
+    return bool(recipe) and not PD.is_derived(recipe, cfg.pins.derived, cfg.pins.behavioural)
+
+
+def _snapshot_facts(it, canon: Canon, cfg: Config, reason: str, facts: dict | None) -> str:
+    """Why the snapshot rule does not answer ("" when it does): a SMALL mechanical re-record,
+    inside the files the acting item's own change covers, with the agent's reason. ``facts`` is
+    what the door computed from the preview diff: ``{"changed_lines": n, "files": [...]}``."""
+    if facts is None:
+        return "no diff could be computed"
+    if cfg.pins.snapshot_require_reason and not reason.strip():
+        return "the agent gave no --why"
+    if facts["changed_lines"] > cfg.pins.snapshot_max_lines:
+        return f"{facts['changed_lines']} changed lines is over [pins].snapshot_max_lines"
+    if cfg.pins.snapshot_in_globs:
+        own = [*it.globs, *cfg.pins.snapshot_extra_globs]
+        out = [f for f in facts["files"] if not any(inside(f, g) for g in own)]
+        if out:
+            return f"{out[0]} is outside the item's own globs"
+    return ""
+
+
 def _acting_item(state, canon: Canon, cfg: Config):
     """The ONE work item the acting agent holds a live lease on (None for none or several):
     the item whose use of a pins rule is counted. A rule answers an agent that is working an item,
@@ -218,6 +251,14 @@ RULES: dict[str, Rule] = {
             "claim.force",
             "claim an item held by a vanished/unavailable holder, inside the standing window",
             _claim_unavailable,
+        ),
+        Rule(
+            PINS_SNAPSHOT_RULE_ID,
+            PINS_VERB,
+            "re-record ONE behavioural pin recipe when the preview diff is small, inside the "
+            "acting item's own globs, and the agent gave its reason, inside the standing window",
+            _behavioural_recipe,
+            verify_facts=_snapshot_facts,
         ),
         Rule(
             PINS_RULE_ID,
@@ -275,6 +316,11 @@ def _window_open(canon: Canon, state, cfg: Config, now: float) -> bool:
 
 
 _WORK_ITEM_PREFIX = "  work item: "
+
+
+def _facts_line(facts: dict) -> str:
+    files = ", ".join(facts.get("files", [])[:5])
+    return f"\n  diff: {facts.get('changed_lines', 0)} changed line(s) in {files or '-'}"
 
 
 def _work_item_line(item_id: str) -> str:
@@ -351,6 +397,7 @@ def _approved(
     notify: int = 0,
     work_item: str = "",
     consume: bool = True,
+    facts: dict | None = None,
 ) -> dict[str, Any]:
     """Record a standing-rule answer of ``canon`` (reused by the window rules and the retry rule):
     the request, its `policy:<id>` answer and its single spend, with the stamp the effect event
@@ -364,6 +411,7 @@ def _approved(
         digest=canon.digest(),
         text=R.render(canon, reason, cfg.approvals.reason_chars)
         + (_work_item_line(work_item) if work_item else "")
+        + (_facts_line(facts) if facts else "")
         + f"\n  approved by standing rule: {rule_id}",
         command=R.command_of(canon, cfg),
         rule_id=rule_id,
@@ -405,6 +453,7 @@ def _rule_stamp(
     reason: str,
     now: float,
     consume: bool = True,
+    facts: dict | None = None,
 ) -> dict[str, Any] | None:
     """The stamp of the first enabled `RULES` entry that approves ``canon`` now (``work`` is the
     pins rule's work item: its canon names a recipe, not an item), or None. ``consume`` False
@@ -425,6 +474,8 @@ def _rule_stamp(
             continue
         if rule.verify is not None and rule.verify(state, it, canon, cfg, reason):
             continue
+        if rule.verify_facts is not None and rule.verify_facts(it, canon, cfg, reason, facts):
+            continue
         return _approved(
             log,
             cfg,
@@ -434,6 +485,7 @@ def _rule_stamp(
             notify=1 if rule.notify else 0,
             work_item=work,
             consume=consume,
+            facts=facts,
         )
     return None
 
@@ -465,6 +517,7 @@ def apply(
     reason: str = "",
     now: float | None = None,
     consume: bool = True,
+    facts: dict | None = None,
 ) -> dict[str, Any] | None:
     """The stamp of an enabled rule that approves ``canon`` now, or None (ask a person)."""
     pins = canon.verb == PINS_VERB  # its canon names a recipe, not an item (see `PINS_VERB`)
@@ -473,7 +526,7 @@ def apply(
         return None
     now = clock.now_utc().timestamp() if now is None else now
     if stamp := _rule_stamp(
-        log, cfg, state, canon, it, it.id if pins else "", reason, now, consume
+        log, cfg, state, canon, it, it.id if pins else "", reason, now, consume, facts
     ):
         return stamp
     if pins:  # only its own rule answers a regeneration: never the retry threshold

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.snapshot_require_reason"
+new = 'true'
+why = "Whether `pins_snapshot` needs the agent's own `--why` before it answers."
+impact = "additive"

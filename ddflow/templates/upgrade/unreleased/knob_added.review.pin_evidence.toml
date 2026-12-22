@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.pin_evidence"
+new = 'true'
+why = "Whether the reviewers are told what changed in the pin files left out of the review diff."
+impact = "additive"
