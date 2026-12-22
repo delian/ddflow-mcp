@@ -36,7 +36,7 @@ from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
 from .regression_env import isolate_regression_code_roots
-from .scoped import ScopeRefused, applies, contained
+from .scoped import ScopeRefused, contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
@@ -209,7 +209,7 @@ def _run_holding_the_suite_lock(
             # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
         command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
-        with contained(cfg, gdef, cwd) if applies(gdef, cfg) else nullcontext("") as unit:
+        with contained(cfg, gdef, cwd) as unit:
             p = cmdrunner.CommandRunner().run(
                 cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
                 cwd=cwd,

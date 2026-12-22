@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1264 knobs across 110 sections, every one documented in place and listed, with its default
+1265 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=bd166651d57e -->
-<details><summary>All 1264 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=d7ddc152771a -->
+<details><summary>All 1265 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -313,6 +313,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
+| `ci.suite_scope_gates` | `["unit_tests", "ci", "regression_check"]` |  |
 | `ci.full_suite_interval_s` | `14400` |  |
 | `ci.full_suite_max_wait_s` | `86400` |  |
 | `ci.full_suite_backoff_s` | `0` |  |

@@ -45,8 +45,12 @@ def applies(gdef: Any, cfg: Any) -> bool:
 def contained(
     cfg: Any, gdef: Any, cwd: Path, control: _sc.ScopeControl | None = None
 ) -> Iterator[str]:
-    """The unit name for this gate run ("" = the process-group watcher), its scope stopped after.
+    """The unit name for this gate run ("" = the process-group watcher, also for a gate that
+    takes no scope), its scope stopped after.
     Raises `ScopeRefused` where `required` cannot be met."""
+    if not applies(gdef, cfg):
+        yield ""
+        return
     plan = SS.plan(
         cfg,
         owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode('utf-8', 'surrogateescape')).hexdigest()[:8]}",
