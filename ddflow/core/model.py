@@ -60,6 +60,7 @@ from .handlers.flow import (
     _h_merge_forced,
     _h_merge_reconciled,
     _h_path_moved,
+    _h_pins_regenerated,
     _h_port_applied,
     _h_pr_changes_requested,
     _h_pr_closed,

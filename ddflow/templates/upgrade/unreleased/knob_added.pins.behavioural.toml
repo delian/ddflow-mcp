@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.behavioural"
+new = '["golden-snapshots", "setup-ops-transcript", "result-schemas", "knowledge-pin", "loop-transcript"]'
+why = "Pin recipes that record expected behaviour: re-recording one asks a person (or an opt-in policy)."
+impact = "additive"

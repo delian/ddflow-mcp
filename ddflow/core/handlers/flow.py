@@ -58,6 +58,12 @@ def _h_branch_synced(st: State, ev: Event) -> None:
     can read them."""
 
 
+def _h_pins_regenerated(st: State, ev: Event) -> None:
+    """`pins.regenerated`: the record of derived pin files re-recorded without an approval
+    (PIN-derived-auto): which recipes, which files, and that the recipe's own check proved the
+    output. It changes no state."""
+
+
 def _h_path_moved(st: State, ev: Event) -> None:
     """`path.moved`: a rename, move or package split a merge landed, one event per move, plus
     an ``how = "unavailable"`` record when git could not detect (never read as a move). The
