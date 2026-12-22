@@ -17,6 +17,7 @@ parameter (None = the default adapter), the same shape as `ci/runner_stages.cont
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -35,7 +36,8 @@ SCOPED_GATES = ("unit_tests", "ci", "regression_check")
 #: A command that is a test runner by its words (`pytest`, `make test`, `npm test`, `cargo test`,
 #: `go test`, `tox`...), whatever the gate's id: a project's own gate that runs its suite.
 _RUNNER = re.compile(
-    r"(?:^|[\s/;&|])(?:pytest|py\.test|tox|nox|(?:make|npm|yarn|pnpm|cargo|go|mvn|gradle)\s+(?:run\s+)?(?:test|check))\b|-m\s+(?:pytest|unittest)\b"
+    r"(?:^|[\s/;&|])(?:pytest|py\.test|tox|nox|python3?\s+-m\s+(?:pytest|unittest)"
+    r"|make\s+(?:test|check)|(?:npm|yarn|pnpm|cargo|go|mvn|gradle|gradlew)\s+(?:run\s+)?test)(?=\s|$)"
 )
 
 
@@ -62,7 +64,9 @@ def contained(
 ) -> Iterator[str]:
     """The unit name for this gate run ("" = the process-group watcher), its scope stopped after.
     Raises `ScopeRefused` where `required` cannot be met."""
-    plan = SS.plan(cfg, owner=f"{gdef.id}-{Path(cwd).name}")
+    plan = SS.plan(
+        cfg, owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode()).hexdigest()[:8]}"
+    )
     if plan.refusal:
         raise ScopeRefused(plan.refusal)
     unit = plan.next_unit()

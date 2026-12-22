@@ -18,6 +18,8 @@ from ddflow.services.gates.defs import GateDef
         ("unit_tests", "true", False),
         ("fast_tests", "pytest", True),
         ("fast_tests", "make test", True),
+        ("lint", "cargo check", False),
+        ("commit", "git commit -m pytest-skip", False),
         ("lint", "ruff check .", False),
     ],
 )
