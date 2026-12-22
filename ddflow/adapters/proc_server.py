@@ -24,6 +24,7 @@ from typing import Any, NoReturn
 from . import proc as _proc
 from . import resources as R
 from .proc_stdin import feed_stdin as _feed_stdin
+from .proc_watch import _WATCHER, _start_watcher  # noqa: F401 -- the watcher's home
 
 
 def spawn_stdio(
@@ -332,7 +333,7 @@ def _shell_group(
         kwargs["start_new_session"] = True
     if input is not None:
         kwargs["stdin"] = _proc.PIPE
-    watcher = _start_watcher()
+    watcher = _start_watcher(scope)
     before = R.children_snapshot()
     spawn = _spawn(command, scope, timeout)
     try:
@@ -409,67 +410,6 @@ def _note_cost(cost: list[R.Resources] | None, p: subprocess.Popen, before: Any)
     """Append what the reaped ``p`` cost to ``cost`` (the caller's out-parameter), if it asked."""
     if cost is not None and p.returncode is not None:
         cost.append(R.measure(p, before))
-
-
-#: The watcher: started BY the owner BEFORE the command and told the command's process group on
-#: its stdin once that exists, so the only moment the command runs unwatched is the pipe write
-#: after it starts: microseconds (bug Bdced4d9917). It polls whether the owner is still its
-#: parent; when the owner is gone it kills the group until it is gone, and it ends when the
-#: group is gone (or at once if the owner died before it was told a group). The last argv element
-#: names it for `ps` and the tests.
-_WATCHER = (
-    "import os, signal, sys, time\n"
-    "owner = int(sys.argv[1])\n"
-    "line = sys.stdin.readline()\n"
-    "if not line.strip():\n"
-    "    sys.exit(0)\n"
-    "group = int(line)\n"
-    "def alive():\n"
-    "    try:\n"
-    "        os.killpg(group, 0)\n"
-    "    except OSError:\n"
-    "        return False\n"
-    "    return True\n"
-    "while os.getppid() == owner and alive():\n"
-    "    time.sleep(1)\n"
-    "for _ in range(50):\n"
-    "    try:\n"
-    "        os.killpg(group, signal.SIGKILL)\n"
-    "    except ProcessLookupError:\n"
-    "        break\n"
-    "    except OSError:\n"
-    "        pass\n"
-    "    time.sleep(0.2)\n"
-    "# ddflow-owner-watch\n"
-)
-
-
-def _start_watcher() -> subprocess.Popen | None:
-    """Start the watcher of the command about to start (Ba3b7509530: a suite ran 8.3 hours after
-    the gate run that started it was killed, and nothing reaped it). A SIGKILLed owner cannot
-    clean up after itself, so a small process outside the group does it. Best effort: a
-    watcher that cannot start leaves the old behaviour."""
-    if os.name != "posix":
-        return None
-    try:
-        w = subprocess.Popen(  # nosec B603 - our own interpreter and a fixed script
-            [sys.executable, "-c", _WATCHER, str(os.getpid()), "ddflow-owner-watch"],
-            **_proc.inherit_unblocked(
-                {
-                    "stdin": subprocess.PIPE,
-                    "stdout": subprocess.DEVNULL,
-                    "stderr": subprocess.DEVNULL,
-                    "start_new_session": True,
-                    "close_fds": True,
-                    "text": True,
-                }
-            ),
-        )
-    except (OSError, ValueError):
-        return None
-    # Reaped when it ends (a long-lived owner must not collect a zombie per command).
-    threading.Thread(target=w.wait, name="owner-watch-reaper", daemon=True).start()
-    return w
 
 
 def _arm_watcher(w: subprocess.Popen | None, p: subprocess.Popen | None) -> None:

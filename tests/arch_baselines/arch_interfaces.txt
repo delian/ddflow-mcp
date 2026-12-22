@@ -201,7 +201,6 @@
 ["program", "git", "ddflow/services/upgrade_written.py", 1]
 ["program", "git", "ddflow/services/version_files.py", 2]
 ["program", "node", "ddflow/services/swarm/lanehooks.py", 3]
-["program", "python", "ddflow/adapters/proc_server.py", 1]
 ["program", "python", "ddflow/services/onboard_verify.py", 2]
 ["program", "python", "ddflow/services/repro_facts.py", 1]
 ["program", "python", "ddflow/services/upgrade_registry.py", 1]

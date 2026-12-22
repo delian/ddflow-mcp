@@ -60,6 +60,23 @@ _PARK_RE = re.compile(rf"^{re.escape(PARK_MARK)}\s*(.+?)\s*$", re.M)
 #: How much of the log's end `logged_park` reads: the park line is bounded (`unit.RESUME_MAX`), and
 #: output a surviving child writes after it must not push it out of view.
 _PARK_WINDOW = 32768
+#: A unit name a job wrapper may stop (its own scope): the shape `services/lanes/unit.py` makes.
+_OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
+
+
+def _teardown(plan: UnitPlan) -> str:
+    """The last lines of a planned launch's script: end the job's OWN scope (PC-shared-daemon-unit).
+    The exit line is already written, so what stops with the cgroup (a companion daemon the command
+    started, a `setsid` helper) cannot cost the record: the LOG's exit line is the job's exit
+    status, not the wrapper's own (the stop is queued without blocking, and the wrapper may be
+    ended by it before its own `exit`). Nothing for the plain launch, and nothing
+    for a name that is not a ddflow job scope: the name is the plan's, never a pattern."""
+    if not plan.unit or not _OWN_UNIT.fullmatch(plan.unit) or ".." in plan.unit:
+        return ""
+    return (
+        "trap - TERM HUP\n"
+        f"systemctl --user stop --no-block {shlex.quote(plan.unit + '.scope')} >/dev/null 2>&1\n"
+    )
 
 
 def _wrapped(command: str) -> str:
@@ -69,6 +86,14 @@ def _wrapped(command: str) -> str:
     # `echo` glued it mid-line, `logged_exit` (anchored at ^) missed it, and a clean
     # exit read as "killed" (cross-family critic).
     return f'(\n{command}\n)\nrc=$?; printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit $rc\n'
+
+
+def _wrapped_with_teardown(command: str, plan: UnitPlan) -> str:
+    """`_wrapped` that ends the job's own scope after the exit line (see `_teardown`)."""
+    tail = _teardown(plan)
+    if not tail:
+        return _wrapped(command)
+    return f'(\n{command}\n)\nrc=$?; printf "\\n{EXIT_MARK} %s\\n" "$rc"\n{tail}exit $rc\n'
 
 
 def _wrapped_planned(command: str, plan: UnitPlan) -> str:
@@ -81,7 +106,7 @@ def _wrapped_planned(command: str, plan: UnitPlan) -> str:
     who = plan.unit or f"none ({plan.fallback or 'job_unit=' + plan.mode})"
     head = f"printf '%s %s\\n' {shlex.quote(UNIT_MARK)} {shlex.quote(who)}\n"
     if not plan.park:
-        return head + _wrapped(command)
+        return head + _wrapped_with_teardown(command, plan)
     resume = shlex.quote(plan.resume or "ddflow job list")
     return head + (
         "park() {\n"
@@ -96,7 +121,8 @@ def _wrapped_planned(command: str, plan: UnitPlan) -> str:
         f"(\n{command}\n) &\n"
         "c=$!\n"
         'wait "$c"; rc=$?; fin=1\n'
-        f'printf "\\n{EXIT_MARK} %s\\n" "$rc"; exit "$rc"\n'
+        f'printf "\\n{EXIT_MARK} %s\\n" "$rc"\n'
+        f'{_teardown(plan)}exit "$rc"\n'
     )
 
 
