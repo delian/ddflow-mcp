@@ -79,7 +79,7 @@ class Culprit:
     context: tuple[str, ...] = ()
     #: Every probe made, the unbuildable and unrun ones with their reason.
     probes_run: tuple[Probe, ...] = ()
-    #: The change that ends the first failing prefix: a lead, never a verdict by itself.
+    #: A change where the prefixes start to fail: a lead, never a verdict by itself.
     first_bad: str = ""
 
 
@@ -312,9 +312,10 @@ def _minimal(probes: _Probes, hit: list[int]) -> list[int]:
 
 
 def _first_bad(probes: _Probes, count: int) -> int | None:
-    """The index of the change that ends the first failing prefix (prefixes are commits of the
-    range, so they always build): the empty one passes and the whole fails. None when a prefix
-    could not be run or its pass did not hold."""
+    """The index of a change where the prefixes turn from passing to failing, by binary search
+    between the empty one (passes) and the whole range (fails): the first failure when it is
+    monotone. Prefixes are commits of the range, so they always build. None when a prefix could
+    not be run or its pass did not hold."""
     good, bad = 0, count
     while bad - good > 1:
         mid = (good + bad) // 2

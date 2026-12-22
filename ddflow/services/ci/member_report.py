@@ -101,17 +101,23 @@ def report(
     failing: Sequence[str] = (),
     chars: int = REPORT_CHARS,
 ) -> str:
-    """``why`` with the blocked probes, the first failing prefix and the next step, at most
-    ``chars`` characters: the next step and the lead are kept, the list is cut."""
+    """``why`` with the blocked probes, the change where the prefixes start to fail and the next
+    step, at most ``chars`` characters: the next step and the lead stay whole (in a short form
+    under a very small bound); the list and then ``why`` are cut."""
     lines = _blocked_lines(probes)
     lead = (
-        f"The first failing prefix ends at {first_bad} (the range passes without it and fails "
-        "with it); this blames nobody."
+        f"The prefixes turn from passing to failing at {first_bad} (a binary search: a later fix "
+        "can hide an earlier failure); this blames nobody."
         if first_bad
         else ""
     )
     tail = " ".join(filter(None, (lead, next_step(first_bad, failing, stopped=bool(lines)))))
     head = f"{why}."
+    if len(tail) > chars // 2:  # a small bound: the short form, never a cut instruction
+        short = f"Next: check {first_bad}; " if first_bad else "Next: "
+        if len(head) + len(tail) + 2 > chars:
+            tail = f"{short}then `ddflow ci deferred --run`."
+    head = head[: max(chars - len(tail) - 1, 0)]
     room = chars - len(head) - len(tail) - 2
     shown: list[str] = []
     for i, line in enumerate(lines):
@@ -127,4 +133,6 @@ def report(
             middle = f"{lines[0][: room - len(rest) - 5]}...; {rest}"
         else:
             middle = "; ".join(filter(None, (middle, rest)))
+    if len(middle) > room:  # not even the count fits beside the next step
+        middle = ""
     return " ".join(filter(None, (head, middle, tail)))[: max(chars, 0)]

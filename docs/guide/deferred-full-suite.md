@@ -24,12 +24,13 @@ event (stage `deferred`, status `unavailable`). The lazy tick starts that retry 
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
 **When the search cannot decide.** The merges' prefixes (each a real commit, always buildable)
-are probed first: they find the change that ends the first failing prefix, and a change that fails
+are probed first by binary search: it finds a change where the prefixes turn from passing to
+failing (the first one when the failure is monotone), and a change that fails
 the test alone is a culprit without building anything else. Other subsets are cherry-picked and may
 conflict. An undecided, unavailable, flaky or capped search clears and blames nobody, and its `why`
 says which probes gave no verdict (grouped by reason: the smallest subset, "could not be built:
-cherry-pick of T conflicts in f", or "could not be run: ..."), the change that ends the first
-failing prefix (a lead, not a verdict) and what to do next. It is bounded by `[ci].tail_chars`,
+cherry-pick of T conflicts in f", or "could not be run: ..."), the change where the prefixes
+start to fail (a lead, not a verdict) and what to do next. It is bounded by `[ci].tail_chars`,
 redacted, written into the bug's evidence, and `ddflow ci deferred --run` also returns
 `blocked_probes`.
 

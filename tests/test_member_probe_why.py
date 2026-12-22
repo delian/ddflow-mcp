@@ -48,7 +48,7 @@ def test_an_undecided_search_names_the_probe_that_could_not_be_built_and_why(rep
     assert got.suspects == tuple(m.name for m in members)
     assert "could not be built" in got.why
     assert "conflicts in chain.txt" in got.why
-    assert "first failing prefix ends at item3" in got.why
+    assert "prefixes turn from passing to failing at item3" in got.why
     assert "Next:" in got.why
     blocked = [p for p in got.probes_run if p.outcome == "unbuildable"]
     assert blocked and all(p.reason and p.subset for p in blocked)
@@ -69,7 +69,7 @@ def test_a_subset_that_could_not_be_run_says_so_with_the_runners_reason(repo):
     assert got.state == MP.UNDECIDED
     assert "could not be run" in got.why
     assert "the machine was too busy" in got.why
-    assert "first failing prefix ends at item3" in got.why
+    assert "prefixes turn from passing to failing at item3" in got.why
 
 
 def test_the_prefix_chain_finds_a_lone_culprit_without_building_other_subsets(repo):
@@ -93,7 +93,7 @@ def test_the_report_is_bounded_and_keeps_the_next_step(repo):
     got = find(repo, base, members, from_change(7), report_chars=600)
     assert got.state == MP.UNDECIDED
     assert len(got.why) <= 600
-    assert "first failing prefix ends at item7" in got.why
+    assert "prefixes turn from passing to failing at item7" in got.why
     assert "Next:" in got.why
 
 
@@ -154,7 +154,7 @@ def test_the_deferred_run_reports_and_files_what_stopped_the_search(repo):
     assert set(out.data["items"].values()) == {"awaiting"}
     why = out.data["why"]
     assert "could not be built" in why and "conflicts in chain.txt" in why
-    assert "first failing prefix ends at item2" in why and "Next:" in why
+    assert "prefixes turn from passing to failing at item2" in why and "Next:" in why
     rows = out.data["blocked_probes"]
     assert rows and all(r["outcome"] == "unbuildable" and r["reason"] for r in rows)
     bugs = list(_load(repo, "")[2].bugs.values())
@@ -177,3 +177,19 @@ def test_the_next_step_speaks_of_blocked_probes_only_when_there_are_some(repo):
     assert got.state == MP.NOT_REPRODUCIBLE
     assert "blocked" not in got.why
     assert "Next:" in got.why and "flaky" in got.why
+
+
+def test_a_small_bound_still_ends_with_a_whole_next_step(repo):
+    base, members = chain(repo, 6)
+    got = find(repo, base, members, from_change(3), report_chars=100)
+    assert got.state == MP.UNDECIDED
+    assert len(got.why) <= 100
+    assert "item3" in got.why
+    assert got.why.endswith("`ddflow ci deferred --run`.")
+
+
+def test_the_lead_does_not_claim_to_be_the_first_failure(repo):
+    base, members = chain(repo, 6)
+    got = find(repo, base, members, from_change(3))
+    assert "first failing prefix" not in got.why
+    assert "a later fix can hide an earlier failure" in got.why
