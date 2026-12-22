@@ -1,0 +1,71 @@
+# Host resources: the interface and the rules agents follow
+
+An agent reads host pressure from the `host:` line ddflow already puts in front of it, so it
+never probes with `uptime`, `df` or `free`. This page is the reference; the user page is
+[docs/guide/resources.md](../guide/resources.md) and the port is
+[docs/ddflow/adapters/host_resources.md](adapters/host_resources.md).
+
+## The reading
+
+`ddflow resources [--json]` (MCP: `ddflow_view action=resources`, same payload) returns one
+`Resources` reading. Every figure is a percentage or `null`; `null` is **unknown**, never
+`0`, and `reasons` says why.
+
+| field | where it comes from |
+| --- | --- |
+| `cpu_pct`, `cpu_cores` | one-minute load over the effective cores: the cgroup v2 `cpu.max` quota, else the scheduler affinity, else the cpu count |
+| `psi_cpu`, `psi_io`, `psi_mem` | `some avg10` of `/proc/pressure/{cpu,io,memory}`; unknown where the kernel has no PSI |
+| `mem_available_pct` | `MemAvailable / MemTotal`, clamped by the tightest cgroup `memory.max` / `memory.current` pair on the path to the root |
+| `disk_used_pct`, `inode_used_pct` | worst of the repo, worktree and temp filesystems, deduplicated by device |
+| `pids_used_pct`, `fd_used_pct` | cgroup `pids.current / pids.max`; open fds over the soft `RLIMIT_NOFILE` |
+
+Only Linux has the cgroup and PSI readers. Any other platform reports what the shared
+host-signals source (`ddflow/infra/signals.py`) supplies, and the rest as unknown. A figure
+that cannot be read never raises the level and is never printed as `0`.
+
+## The level
+
+`pressure()` turns the reading into one of `ok`, `busy`, `overloaded`: the worst known
+figure sets the level, and the answer names that figure and carries a hint.
+
+| figure | busy | overloaded | default source |
+| --- | --- | --- | --- |
+| cpu | `[resources].cpu_busy_pct` | `cpu_overloaded_pct` | `0` follows `[schedule.signals.load_per_core]` low and high (x100), so there is one source of truth |
+| PSI | `psi_busy_pct` (10) | `psi_overloaded_pct` (30) | |
+| memory available | `mem_available_busy_pct` (25) | `mem_available_overloaded_pct` (10) | lower is worse |
+| disk, inodes | `disk_busy_pct`, `inode_busy_pct` (85) | `disk_overloaded_pct` (93), `inode_overloaded_pct` (95) | |
+| pids, fds | `pids_busy_pct`, `fd_busy_pct` (80) | `pids_overloaded_pct`, `fd_overloaded_pct` (95) | |
+
+## Where an agent sees it
+
+One line, `host: <level> (<hint>) cpu 41% io 3% mem 62% free disk 71% (repo) inodes 12%`,
+unknown figures omitted, in: `brief` (before the parallel line), `status`, `lanes`, `next`,
+the `claim` result, the `host` field of `ci` and `unit_tests` gate evidence, and `ddflow
+doctor` (a note when the level is not ok, plus which figures this platform cannot supply).
+It is sampled once per command (a one-second cache, no subprocess, one second per reader).
+`[resources].surface_line = false` removes the line everywhere.
+
+## What an agent does at each level
+
+- **ok**: work as usual.
+- **busy**: run targeted tests only (the tests the change reaches), no full suite, no
+  extra parallel lanes.
+- **overloaded**: no full suites and no new lanes; finish or park what is running. If the
+  hint is `run ddflow cleanup` (disk or inodes), run it before anything else.
+- **unknown** (`host: unknown`): the platform could not be read; use the same care as
+  `busy` and do not assume spare capacity.
+
+The `ci` and `unit_tests` gates still compute their worker count at run time
+(`-n {workers}`, from cores, memory and load): never hard-code `-n`, and never read the
+absence of a line as permission to run the whole suite. The whole suite stays with the
+scheduled run (`[ci].full_suite_interval_s`).
+
+## What steers and what only advises
+
+The load governor (`[schedule.signals]`) shrinks the admission limit only when
+`parallel = auto`. A fixed cap (`parallel = fixed`) bypasses it, and an agent launched by
+hand bypasses it too, because no limit is being computed for it. So the pressure level is
+**advisory** for hand-launched agents: ddflow shows it and the agent is expected to follow
+the rules above. Under `parallel = auto` the same signals also shrink or pause admission
+without the agent doing anything. (This folds in the lesson
+`L-load-governor-needs-auto` and the decision `D-agent-test-etiquette`.)

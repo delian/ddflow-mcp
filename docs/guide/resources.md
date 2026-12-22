@@ -31,3 +31,6 @@ could not supply it) and is never `0`; `reasons` names why each unknown field is
 - Every reader is injectable (`proc`, `cgroup`, `paths`, `loadavg`, `ncpu`, `statvfs`, ...), so
   the conformance tests use fixture `/proc` and `/sys/fs/cgroup` trees
   (`tests/test_resources_probe.py`).
+
+The pressure level, its `[resources]` thresholds and what an agent does at each level are in
+[docs/ddflow/resources.md](../ddflow/resources.md).
