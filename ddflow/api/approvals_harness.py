@@ -10,6 +10,7 @@ from pathlib import Path
 from ..core import outcome as O
 from ..core.handlers.asks import SUPERSEDED, asks_of
 from ..core.model import fold
+from ..services.approvals import advice as AD
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
 from . import approvals_question as AQ
@@ -18,8 +19,11 @@ from ._base import _load
 from .ask_wake import ring
 
 
-def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
-    """The exact AskUserQuestion input for a waiting request or question."""
+def approvals_ask(
+    repo: Path, ask_id: str, *, recommend: str = "", why: str = "", agent: str = ""
+) -> O.Outcome:
+    """The exact AskUserQuestion input for a waiting request or question; ``recommend`` and
+    ``why`` first attach this agent's advice to an approval request."""
     _log, cfg, st = _load(repo, agent)
     row = asks_of(st).get(ask_id)
     if row is None:
@@ -28,6 +32,12 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         return O.refused("approvals.ask", "the harness channel is off ([approvals].accept_harness)")
     if theirs := CA.users_own(cfg, _log, {row["requested_by"]}):
         return O.refused("approvals.ask", _users(row, theirs[row["requested_by"]]))
+    if recommend or why:
+        refused = AD.problem(cfg, recommend, why) or AD.attach(_log, ask_id, recommend, why)
+        if refused:
+            return O.refused("approvals.ask", refused)
+        _log, cfg, st = _load(repo, agent)
+        row = asks_of(st)[ask_id]
     if row["min_level"] > H.LEVEL:
         if not H.chat_t3(cfg):
             return O.refused("approvals.ask", H.t3_refusal(row))
@@ -52,6 +62,11 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         f"type `approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` (or `deny ...`) "
         f"in their own chat:\n" + json.dumps(body, indent=2)
     )
+    if not row.get("advice"):
+        text = (
+            f"no recommendation is attached: say yours with `ddflow approvals ask {ask_id} "
+            f"--recommend approve|deny --why ...`, before the person sees it.\n{text}"
+        )
     return O.ok("approvals.ask", id=ask_id, input=body, text=text)
 
 

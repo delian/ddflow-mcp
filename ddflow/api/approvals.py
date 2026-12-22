@@ -16,6 +16,7 @@ from ..core import outcome as O
 from ..core.handlers.asks import asks_of
 from ..core.provenance import AGENT, OPERATOR, Origin, fence
 from ..services import actors as A
+from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
@@ -124,10 +125,10 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
         if r["type"] == "question"
         else f"{r['id']}  {r['verb']}  for {r['requested_by']}  ({_pending_status(r, now)})"
     )
-    advice = Q.recommendation(r) if r["type"] == "question" else ""
+    advice = Q.recommendation(r)
     rec = (
         "\n  recommended: "
-        + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
+        + fence("recommended", r["id"], advice, Origin(AGENT, Q.advised_by(r)))
         if advice
         else ""
     )
@@ -161,9 +162,9 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         tail += "\n  options : " + fence(
             "options", ask_id, options, Origin(AGENT, row["requested_by"])
         )
-    if question and (advice := Q.recommendation(row)):  # the asker's words: fenced like its text
+    if advice := Q.recommendation(row):  # an agent's words: fenced like a question's text
         tail += "\n  recommended: " + fence(
-            "recommended", ask_id, advice, Origin(AGENT, row["requested_by"])
+            "recommended", ask_id, advice, Origin(AGENT, Q.advised_by(row))
         )
     if row["state"] == "answered":
         outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
@@ -193,7 +194,15 @@ def _answer_fence(row: dict[str, Any], cfg) -> str:
 
 
 def approvals_request(
-    repo: Path, verb: str, *, item: str = "", target: str = "", reason: str = "", agent: str = ""
+    repo: Path,
+    verb: str,
+    *,
+    item: str = "",
+    target: str = "",
+    reason: str = "",
+    recommend: str = "",
+    why: str = "",
+    agent: str = "",
 ) -> O.Outcome:
     """An agent files the request itself (what a refusal does when `auto_request` is on)."""
     log, cfg, st = _load(repo, agent)
@@ -210,12 +219,16 @@ def approvals_request(
             "a request needs a --reason: say what you are asking the operator to allow and why "
             "(the evidence from ddflow's state is added beside it)",
         )
+    if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
+        return O.refused("approvals.request", refused)
     try:
         canon = Canon(verb=verb, agent=log.agent_id, item=item, target=target,
                       state=provider(st, item, target, {}))  # fmt: skip
     except (UnknownVerb, ValueError) as exc:
         return O.failed("approvals.request", str(exc))
     filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
+    if recommend and (refused := AD.attach(log, filed.id, recommend, why)):
+        return O.refused("approvals.request", refused)
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,

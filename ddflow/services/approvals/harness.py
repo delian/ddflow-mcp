@@ -33,6 +33,7 @@ from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
+from . import advice as AD
 from . import policy as PO
 from . import question as Q
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
@@ -198,6 +199,9 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         {"label": yes, "description": "approve exactly this command, once"},
         {"label": no, "description": "deny it"},
     ]
+    if advice := row.get("advice"):
+        chosen = options[AD.CHOICES.index(advice["recommend"])]
+        chosen["description"] += f". {AD.line(advice, cfg.approvals.reason_chars)}"
     it = state.items.get(str(_canon_of(row).get("item", ""))) if state is not None else None
     if _generic(cfg, row, it):
         options.append(
@@ -598,6 +602,28 @@ def t3_refusal(row: dict[str, Any]) -> str:
     )
 
 
+def _unmatched(cfg: Config, row: dict[str, Any]) -> str:
+    """Why `attest` found no answer: the directories it read, and whether an answer to this
+    request's id is there whose question text is not the payload's."""
+    ask_id, surfaced = row["id"], _surfaced_question(row)
+    since = clock.epoch(row["requested_at"], default=0.0)
+    altered = any(
+        ask_id in question and question != surfaced
+        for path in _files(cfg, since)
+        for question, *_ in _answers_of(str(path))
+    )
+    where = ", ".join(map(str, _dirs(cfg))) or "no directory ([approvals].transcript_dirs is empty)"
+    said = (
+        f"an answer naming {ask_id} is there, but its question text did not match the payload"
+        if altered
+        else f"no answer to {ask_id} matching the payload's question text"
+    )
+    return (
+        f"{said}, in the transcripts under {where}: put `ddflow approvals ask {ask_id}` to the "
+        "person with AskUserQuestion, unaltered, first"
+    )
+
+
 def attest(
     log, cfg: Config, ask_id: str, *, repo: Path | None = None, now: float | None = None
 ) -> tuple[bool, str]:
@@ -617,10 +643,7 @@ def attest(
         return False, f"{ask_id} is {E.status(row, now)}"
     hit = find(cfg, row, typed_only=t3)
     if hit is None:
-        return False, WAITING + (
-            f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
-            f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
-        )
+        return False, WAITING + _unmatched(cfg, row)
     if Q.not_an_answer(row, hit.answer):
         return False, WAITING + (
             f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "

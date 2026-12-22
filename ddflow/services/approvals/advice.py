@@ -1,0 +1,57 @@
+"""The recommendation an agent attaches to a request for approval (B5160f899f9).
+
+It is untrusted data beside the choices a person is offered and in `pending`/`show`. It is in its
+own event, so it binds nothing: the digest, the labels and the question text the transcript is
+matched against stay what the request was filed with. Only `approve` and `deny` can be
+recommended, never the standing window, and ddflow never attaches one itself."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ...config import Config
+from ..ask import engine as E
+from ..logview import log_view, view_state
+from .question import flat
+from .request import untrusted
+
+#: The only choices an agent may recommend.
+CHOICES = ("approve", "deny")
+
+
+def problem(cfg: Config, recommend: str, why: str) -> str:
+    """Why this advice cannot be attached, or ""."""
+    if why and not recommend:
+        return "--why explains a recommendation: give --recommend approve|deny too"
+    if recommend and recommend not in CHOICES:
+        return (
+            f"only {' or '.join(CHOICES)} can be recommended, not {recommend!r}: the standing "
+            "window is the person's own choice"
+        )
+    limit = cfg.approvals.reason_chars
+    if recommend and limit > 0 and len(flat(why)) > limit:
+        return f"--why is longer than {limit} characters ([approvals].reason_chars)"
+    return ""
+
+
+def attach(log, ask_id: str, recommend: str, why: str) -> str:
+    """Record the advice on a waiting approval request; why not, or "". The same advice again
+    writes nothing."""
+    with log_view(), log.decide_then_append(lambda: E.get(view_state(log), ask_id)) as row:
+        if row is None:
+            return f"no ask {ask_id}"
+        if row["type"] == E.QUESTION:
+            return f"{ask_id} is a question: its recommendation is given when it is filed"
+        if E.status(row, None) != E.PENDING:
+            return f"{ask_id} is {E.status(row, None)}: only a waiting request takes advice"
+        want = {"recommend": recommend, "why": flat(why), "by": log.agent_id}
+        if row.get("advice") != want:
+            log.append("ask.advised", ask_id, {"id": ask_id, **want})
+    return ""
+
+
+def line(advice: dict[str, Any], limit: int) -> str:
+    """What the recommended choice's description says: who recommends it, and the quoted why."""
+    why = advice.get("why", "")
+    said = untrusted(why, limit) if why else "no reason given"
+    return f"{advice.get('by', 'the asker')} recommends this (untrusted): {said}"

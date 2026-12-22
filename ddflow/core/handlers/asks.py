@@ -167,6 +167,20 @@ def h_answered(st: State, ev: Event) -> None:
             sibling.update(state=SUPERSEDED, superseded_by=row["id"])
 
 
+def h_advised(st: State, ev: Event) -> None:
+    """What the requester recommends for a waiting approval: untrusted words beside the choices,
+    never part of what is bound or answered (services/approvals/advice)."""
+    row = asks_of(st).get(_id(ev))
+    if row is None or row["state"] != PENDING or row["type"] == QUESTION:
+        return  # an answered request keeps what the person was shown
+    d = ev.data
+    row["advice"] = {
+        "recommend": str(d.get("recommend", "")),
+        "why": str(d.get("why", "")),
+        "by": str(d.get("by", "")),
+    }
+
+
 def h_consumed(st: State, ev: Event) -> None:
     """A use of an answered approval was spent by ``by``. Uses beyond the ask's own are not
     counted (a replayed duplicate changes nothing past the cap)."""
@@ -219,6 +233,7 @@ def h_withdrawn(st: State, ev: Event) -> None:
 ASK_HANDLERS = {
     "ask.requested": h_requested,
     "ask.answered": h_answered,
+    "ask.advised": h_advised,
     "ask.consumed": h_consumed,
     "ask.withdrawn": h_withdrawn,
     "ask.expired": _closer(EXPIRED),
