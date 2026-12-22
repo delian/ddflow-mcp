@@ -43,6 +43,7 @@ def _pinned_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         if key.startswith("DDFLOW_") and key != "DDFLOW_LAUNCH_ROOT":
             monkeypatch.delenv(key)
     monkeypatch.setenv("DDFLOW_DEDUPE_ON_MATCH", "off")
+    monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
     monkeypatch.setenv("COLUMNS", "100")
     # Python 3.14's argparse colours help when the environment asks for it.
     monkeypatch.delenv("FORCE_COLOR", raising=False)

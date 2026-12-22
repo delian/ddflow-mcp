@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.job_resume_ends"
+new = '["unfinished", "idle_timeout"]'
+why = "Which lane end classes resume on a job's end is a changeable policy, not a constant. (LN-headless-resume-on-job-end)"
+effect = "Additive: the default keeps the behaviour of the job-end resume exactly as shipped."
+impact = "additive"

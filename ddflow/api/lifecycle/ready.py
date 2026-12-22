@@ -26,6 +26,7 @@ from ...core.schedule import (
 )
 from ...core.tier import tier_of
 from ...services import flow as FS
+from ...services import hostline as HL
 from ...services import leases as LS
 from ...services import promotions as PM
 from ...services import why_not_running as WNR
@@ -126,6 +127,8 @@ def next_(
         "_render": {"plan": p, "own_sections": _own_sections(held, merged)},
     }
     data.update(_why_field(st, cfg, log, p))
+    if host := HL.host_line(repo, cfg):
+        data["host"] = host
     if contested := [LS.contest_row(st, cfg, i) for i in LS.contested_items(st)]:
         data["contested"] = contested
     if _actionable(p):
