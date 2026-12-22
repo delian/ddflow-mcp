@@ -26,6 +26,7 @@ from ..infra import proc as P
 from ..infra import worktree as W
 from . import cmdrunner as CR
 from .cmdrunner import Declared
+from .gateenv import without_git_identity
 from .gates import testcmd as TC
 from .gates.testcmd import Runner
 
@@ -145,6 +146,7 @@ def _run_bounded(command: str, cwd: Path, timeout: int) -> tuple[int | None, str
         Declared(command, "onboarding: the detected test command the operator accepted"),
         timeout_s=timeout,
         cwd=cwd,
+        env=without_git_identity(),
         merge_stderr=True,
         check_installed=False,
     )

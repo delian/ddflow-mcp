@@ -40,6 +40,7 @@ from typing import Any
 from ..infra import fsio as F
 from ..infra import git as G
 from . import cmdrunner as CR
+from .gateenv import without_git_identity
 
 
 def check(
@@ -201,6 +202,7 @@ def _one_run(
     shot = CR.CommandRunner().run(
         CR.Declared(f"( {line}\n){dest}", "bug --repro-cmd"),
         cwd=scratch,
+        env=without_git_identity(),
         timeout_s=timeout_s,
         merge_stderr=True,
     )
