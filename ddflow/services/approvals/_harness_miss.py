@@ -24,6 +24,7 @@ class Transcripts:
     asked: list[str]  #: the questions with an accepted answer in the JSONL transcripts
     dbs: list[Path]  #: the Kilo stores
     places: list[str]  #: every directory and store read
+    candidates: list[Path]  #: every configured or default place a store may be
 
 
 def _kilo_asked(found: Transcripts) -> list[str]:
@@ -43,13 +44,27 @@ def _kilo_asked(found: Transcripts) -> list[str]:
     return asked
 
 
+def _unread(found: Transcripts) -> list[str]:
+    """The places whose absence of an answer proves nothing: a file that cannot be opened (so
+    discovery could not tell it is a store), or a store whose parts cannot be queried (locked,
+    another schema: it reads as no rows)."""
+    bad: list[str] = []
+    for path in found.candidates:
+        try:
+            if path.is_file():
+                with path.open("rb"):
+                    pass
+        except OSError:
+            bad.append(str(path))
+    bad += [str(d) for d in found.dbs if not read_only_rows(d, "SELECT count(*) FROM part")]
+    return list(dict.fromkeys(bad))
+
+
 def unmatched(cfg: Config, row: dict[str, Any], found: Transcripts, level: int) -> str:
     """The sentence after "nothing to attest yet: " for ``row``; ``level`` is the harness's."""
     ask_id = row["id"]
     where = ", ".join(found.places) or "no directory ([approvals].transcript_dirs is empty)"
-    # a locked or foreign-schema store reads as no rows: its absence of an answer proves nothing
-    unread = [str(d) for d in found.dbs if not read_only_rows(d, "SELECT count(*) FROM part")]
-    if unread:
+    if unread := _unread(found):
         where += f" (could not read {', '.join(unread)}: an answer there cannot be ruled out)"
     if row.get("min_level", 0) > level:  # an AskUserQuestion answer never counts for this act
         return (

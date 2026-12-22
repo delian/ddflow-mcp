@@ -7,6 +7,7 @@ ddflow never recommends anything on its own (the standing window least of all)."
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -286,3 +287,18 @@ def test_a_tier_three_ask_also_says_no_recommendation_is_attached(repo, projects
     assert "no recommendation is attached" in out.data["text"]
     out = AH.approvals_ask(repo, qid, recommend="deny", agent="bot")
     assert "no recommendation" not in out.data["text"]
+
+
+def test_a_store_that_cannot_be_opened_is_named(repo, projects, log, cfg, tmp_path):
+    db = tmp_path / "kilo.db"
+    db.write_bytes(b"SQLite format 3\x00")
+    row = _file(log, cfg)
+    cfg.approvals.transcript_dirs = [str(db)]
+    db.chmod(0)
+    try:
+        if os.access(db, os.R_OK):
+            pytest.skip("this user reads a mode 0 file")
+        got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
+    finally:
+        db.chmod(0o600)
+    assert f"could not read {db}" in got

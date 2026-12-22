@@ -70,8 +70,7 @@ GRADE_T3_CHAT = "L2-typed"
 KNOB_T3 = "approvals.accept_chat_for_t3"
 _TRUE = ("1", "true", "yes", "on")
 
-#: Kilo holds its session transcripts in SQLite, not JSONL, at this standard path (a pinned
-#: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
+#: Kilo holds its session transcripts in SQLite, not JSONL, at this standard path.
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
 KILO_DB = Path("~/.local/share/kilo/kilo.db")  # `~` is the operator's home: `expand_root`
@@ -612,6 +611,7 @@ def _transcripts(cfg: Config, row: dict[str, Any]) -> Transcripts:
         asked=[q for path in _files(cfg, since) for q, *_ in _answers_of(str(path))],
         dbs=dbs,
         places=list(dict.fromkeys(map(str, [*_dirs(cfg), *dbs]))),
+        candidates=[*_dirs(cfg), *expand_roots(KILO_DB)],
     )
 
 
