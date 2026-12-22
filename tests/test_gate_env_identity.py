@@ -17,25 +17,29 @@ import _isolation as ISO
 import pytest
 
 from ddflow.config import Config
-from ddflow.services import bisect, onboard_tests, pins, repro_facts, reprocheck, smoke
+from ddflow.services import bisect, gateenv, onboard_tests, pins, repro_facts, reprocheck, smoke
 from ddflow.services import gates as G
 from ddflow.services.ci.runner_stages import stage_env
-from ddflow.services.gateenv import GIT_IDENTITY_VARS, child_env
+from ddflow.services.gateenv import child_env
 from ddflow.services.lane_headless import IDENTITY_ENV
 
+#: Spelled out here, not imported: on unfixed code this file must still collect and FAIL.
+IDENTITY = tuple(
+    f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL", "DATE")
+)
 SHOW = 'printf "[%s]" "$(env | grep -c -E "^GIT_(AUTHOR|COMMITTER)_")"'
 PY_SHOW = "import os; print(sorted(k for k in os.environ if k.startswith(('GIT_AUTHOR_', 'GIT_COMMITTER_'))))"
 
 
 @pytest.fixture(autouse=True)
 def lane_identity(monkeypatch):
-    for name in GIT_IDENTITY_VARS:
+    for name in IDENTITY:
         monkeypatch.setenv(name, "2026-01-01T00:00:00Z" if name.endswith("DATE") else "lane")
 
 
 def test_every_variable_the_lane_launcher_sets_is_withheld():
     launched = {name for _, names in IDENTITY_ENV for name in names}
-    assert launched <= set(GIT_IDENTITY_VARS)
+    assert launched <= set(IDENTITY) == set(gateenv.GIT_IDENTITY_VARS)
 
 
 def test_a_gate_command_does_not_see_the_lanes_git_identity(tmp_path):
@@ -58,7 +62,7 @@ def test_keep_env_preserves_a_named_identity_variable():
 
 
 def test_a_ci_stage_does_not_see_the_lanes_git_identity():
-    assert not set(stage_env(Config())) & set(GIT_IDENTITY_VARS)
+    assert not set(stage_env(Config())) & set(IDENTITY)
 
 
 def test_a_bisect_probe_does_not_see_the_lanes_git_identity(tmp_path):
@@ -101,7 +105,7 @@ def test_a_pin_recipe_does_not_see_the_lanes_git_identity(tmp_path):
 
 
 def test_the_suite_itself_drops_an_inherited_git_identity(tmp_path: Path):
-    env = dict.fromkeys(GIT_IDENTITY_VARS, "lane")
+    env = dict.fromkeys(IDENTITY, "lane")
     env[ISO.HOME_ENV] = str(tmp_path)
     ISO.isolate_environment(env)
-    assert not set(env) & set(GIT_IDENTITY_VARS)
+    assert not set(env) & set(IDENTITY)
