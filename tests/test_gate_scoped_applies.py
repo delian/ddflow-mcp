@@ -12,14 +12,10 @@ from ddflow.services.gates.defs import GateDef
     ("gid", "command", "scoped"),
     [
         ("unit_tests", "pytest -q", True),
+        ("my_tests", "pytest tests/test_a.py", False),  # not a suite gate id: a follow-up knob
         ("ci", "make check", True),
-        ("my_tests", "pytest tests/test_a.py", True),
         ("unit_tests", "ddflow ci run", False),
         ("unit_tests", "true", False),
-        ("fast_tests", "pytest", True),
-        ("fast_tests", "make test", True),
-        ("lint", "cargo check", False),
-        ("commit", "git commit -m pytest-skip", False),
         ("lint", "ruff check .", False),
     ],
 )

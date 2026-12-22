@@ -18,14 +18,13 @@ parameter (None = the default adapter), the same shape as `ci/runner_stages.cont
 from __future__ import annotations
 
 import hashlib
-import re
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from ...adapters import scopecontrol as _sc
-from .. import workers as WK
 from ..ci import suite_scope as SS
 from .suite_shape import _is_trivial, _runs_nested_ci
 
@@ -33,29 +32,21 @@ from .suite_shape import _is_trivial, _runs_nested_ci
 SCOPED_GATES = ("unit_tests", "ci", "regression_check")
 
 
-#: A command that is a test runner by its words (`pytest`, `make test`, `npm test`, `cargo test`,
-#: `go test`, `tox`...), whatever the gate's id: a project's own gate that runs its suite.
-_RUNNER = re.compile(
-    r"(?:^|[\s/;&|])(?:pytest|py\.test|tox|nox|python3?\s+-m\s+(?:pytest|unittest)"
-    r"|make\s+(?:test|check)|(?:npm|yarn|pnpm|cargo|go|mvn|gradle|gradlew)\s+(?:run\s+)?test)(?=\s|$)"
-)
-
-
 class ScopeRefused(RuntimeError):
     """`[ci].suite_scope = required` and no scope can be made: the gate is not run uncontained."""
 
 
 def applies(gdef: Any) -> bool:
-    """Whether this gate's command takes a scope: it runs tests (one of the suite gates, or any
-    gate whose command is a test runner or names test files) and is neither a no-op nor itself a `ddflow ci run`."""
+    """Whether this gate's command takes a scope: one of the suite gates (`SCOPED_GATES`), unless
+    its command is a no-op or itself a `ddflow ci run` (which makes its own scopes).
+
+    The set is the gate ids the product defines for running a project's tests, not a guess from
+    the command's words: a project's own differently-named suite gate is a follow-up knob
+    (PC-gate-scope-knob), and until then it runs as before."""
     command = gdef.command
     if _runs_nested_ci(command) or _is_trivial(command):
         return False
-    return (
-        gdef.id in SCOPED_GATES
-        or WK.count_test_files(command) is not None
-        or _RUNNER.search(command) is not None
-    )
+    return gdef.id in SCOPED_GATES
 
 
 @contextmanager
@@ -65,7 +56,7 @@ def contained(
     """The unit name for this gate run ("" = the process-group watcher), its scope stopped after.
     Raises `ScopeRefused` where `required` cannot be met."""
     plan = SS.plan(
-        cfg, owner=f"{gdef.id}-{hashlib.sha256(str(Path(cwd).resolve()).encode()).hexdigest()[:8]}"
+        cfg, owner=f"{gdef.id}-{hashlib.sha256(os.fsencode(Path(cwd).resolve())).hexdigest()[:8]}"
     )
     if plan.refusal:
         raise ScopeRefused(plan.refusal)
