@@ -198,9 +198,7 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         {"label": yes, "description": "approve exactly this command, once"},
         {"label": no, "description": "deny it"},
     ]
-    if advice := row.get("advice"):
-        chosen = options[AD.CHOICES.index(advice["recommend"])]
-        chosen["description"] += f". {AD.line(advice, cfg.approvals.reason_chars)}"
+    AD.describe(options, row, cfg.approvals.reason_chars)
     it = state.items.get(str(_canon_of(row).get("item", ""))) if state is not None else None
     if _generic(cfg, row, it):
         options.append(
