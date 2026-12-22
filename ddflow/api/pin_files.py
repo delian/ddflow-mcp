@@ -488,6 +488,15 @@ def _regenerate_approval(
         return _PendingSpend(
             d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
         )
+    previews = PEV.Previews(
+        primary,
+        repo,
+        cfg,
+        only,
+        previewer,
+        lambda: _lease_tick(primary, agent),
+        None if listed is None else tuple(listed),
+    )
     decision = CN.operator_gate(
         log,
         cfg,
@@ -495,17 +504,8 @@ def _regenerate_approval(
         approval_id=approval,
         reason=why,
         defer=True,
-        extra=PEV.evidence_for(
-            primary,
-            repo,
-            cfg,
-            _st,
-            log.agent_id,
-            only,
-            previewer,
-            lambda: _lease_tick(primary, agent),
-            None if listed is None else tuple(listed),
-        ),
+        extra=PEV.evidence_for(previews, _st, log.agent_id),
+        facts=previews.facts() if PEV.snapshot_rule_on(cfg, approval) else None,
     )
     if not decision.ok:
         return O.refused("pins", decision.message)

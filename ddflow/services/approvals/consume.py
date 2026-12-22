@@ -232,6 +232,7 @@ def operator_gate(
     auto: bool = True,
     defer: bool = False,
     extra=None,
+    facts: dict | None = None,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
     file no request unless the agent says `--approval request`. ``defer`` True records a standing
@@ -243,7 +244,7 @@ def operator_gate(
     # must not answer for it, window or not (Bef8d328af3). Only when the agent has NOT named
     # "request" may a standing rule supply the person's stand-in stamp.
     if approval_id != REQUEST and (
-        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer)
+        stamp := PO.apply(log, cfg, state, canon, reason=reason, consume=not defer, facts=facts)
     ):
         return Decision(True, stamp=stamp, ask_id=stamp["ask"])
     if not approval_id and not auto:
