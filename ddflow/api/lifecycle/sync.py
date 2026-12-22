@@ -12,7 +12,8 @@ from ...infra import worktree as W
 from ...services import autosync as AS
 from ...services import branchsync as BS
 from ...services import testscope as TSC
-from ...services.completion import changed_paths, refine_stale_notes
+from ...services.completion import changed_paths
+from ...services.completion import review_fresh as RF
 from ...services.gates import load_gates
 from ...services.gates import outcomes as GO
 from ...services.pipeline_diff import effective_pipeline
@@ -111,16 +112,8 @@ def _sync_item(
     if r.status in ("merged", "rebased"):
         notes = GO.stale_evidence_detail(st, cfg, it.id, tree, landed="HEAD")
         # a judged gate is stale only when the item's OWN files moved, not for main's work
-        notes = refine_stale_notes(
-            notes,
-            it,
-            tree,
-            "HEAD",
-            changed_paths(repo, it),
-            cfg.review.triage_ignore_globs,
-            cfg.review.doc_globs,
-            cfg.locks.review_reuse,
-        )
+        own = changed_paths(repo, it)
+        notes = RF.refine_item_notes(repo, cfg, it, tree, "HEAD", own, notes)
         unverified = {n.gate for n in notes if n.unverified}
         stale = {n.gate for n in notes if not n.unverified and not n.reused}
         recorded = {g for g, rec in it.gates.items() if rec.outcome == "passed"}

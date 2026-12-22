@@ -16,6 +16,7 @@ from ..core import outcome as O
 from ..core.handlers.asks import asks_of
 from ..core.provenance import AGENT, OPERATOR, Origin, fence
 from ..services import actors as A
+from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
@@ -124,14 +125,15 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
         if r["type"] == "question"
         else f"{r['id']}  {r['verb']}  for {r['requested_by']}  ({_pending_status(r, now)})"
     )
-    advice = Q.recommendation(r) if r["type"] == "question" else ""
-    rec = (
-        "\n  recommended: "
-        + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
-        if advice
-        else ""
+    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{_advice_lines(r)}"
+
+
+def _advice_lines(row: dict[str, Any]) -> str:
+    """Each recommendation on its own line, fenced as its author's words."""
+    return "".join(
+        "\n  recommended: " + fence("recommended", row["id"], role + text, Origin(AGENT, by))
+        for by, role, text in Q.recommendations(row)
     )
-    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{rec}"
 
 
 def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
@@ -161,10 +163,7 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         tail += "\n  options : " + fence(
             "options", ask_id, options, Origin(AGENT, row["requested_by"])
         )
-    if question and (advice := Q.recommendation(row)):  # the asker's words: fenced like its text
-        tail += "\n  recommended: " + fence(
-            "recommended", ask_id, advice, Origin(AGENT, row["requested_by"])
-        )
+    tail += _advice_lines(row)  # agents' words: fenced like a question's text
     if row["state"] == "answered":
         outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
         who = (
@@ -193,9 +192,20 @@ def _answer_fence(row: dict[str, Any], cfg) -> str:
 
 
 def approvals_request(
-    repo: Path, verb: str, *, item: str = "", target: str = "", reason: str = "", agent: str = ""
+    repo: Path,
+    verb: str,
+    *,
+    item: str = "",
+    target: str = "",
+    reason: str = "",
+    recommend: str = "",
+    why: str = "",
+    marked: list[str] | None = None,
+    agent: str = "",
 ) -> O.Outcome:
-    """An agent files the request itself (what a refusal does when `auto_request` is on)."""
+    """An agent files the request itself (what a refusal does when `auto_request` is on).
+    ``marked`` is MCP's form of ``recommend``: one choice ending "(Recommended)", the reason
+    being why."""
     log, cfg, st = _load(repo, agent)
     provider = PS.PROVIDERS.get(verb)
     if provider is None:
@@ -210,16 +220,36 @@ def approvals_request(
             "a request needs a --reason: say what you are asking the operator to allow and why "
             "(the evidence from ddflow's state is added beside it)",
         )
+    if marked:
+        choices, mark = Q.split_recommended(marked)
+        if len(choices) != 1 or not mark:
+            return O.refused(
+                "approvals.request",
+                "with `verb`, `options` is one choice: 'approve (Recommended)' or "
+                "'deny (Recommended)'",
+            )
+        recommend, why = mark.lower(), why or AD.clipped(cfg, reason)
+    if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
+        return O.refused("approvals.request", refused)
     try:
         canon = Canon(verb=verb, agent=log.agent_id, item=item, target=target,
                       state=provider(st, item, target, {}))  # fmt: skip
     except (UnknownVerb, ValueError) as exc:
         return O.failed("approvals.request", str(exc))
     filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
+    # the request is filed by now: advice that cannot attach is said beside its id, not instead of it
+    lost = AD.attach(log, cfg, filed.id, recommend, why) if recommend else ""
+    note = f"; the recommendation was not attached: {lost}" if lost else ""
+    # the operator expects one on every ask: say how, on either surface (not on an advised one)
+    if not recommend and not Q.recommendations(asks_of(_load(repo, agent)[2])[filed.id]):
+        note = (
+            "; no recommendation is attached: add `--recommend approve|deny --why ...` (MCP: "
+            "options=['approve (Recommended)'] or deny)"
+        )
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
-        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`",
+        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`{note}",
     )  # fmt: skip
 
 

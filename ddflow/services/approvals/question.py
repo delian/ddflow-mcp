@@ -221,12 +221,26 @@ def split_recommended(options: list[str]) -> tuple[list[str], str]:
     return out, rec
 
 
+def recommendations(row: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """``(author, "relayer: " or "", "X, because Y")`` of each recommendation on the ask: a
+    question's own record, or an approval's requester and relayer (services/approvals/advice)."""
+    given = [(row.get("advice"), ""), (row.get("relay_advice"), "relayer: ")]
+    if row.get("type") == QUESTION:
+        given = [(record_of(row), "")]
+    return [
+        (
+            rec.get("by") or row["requested_by"],
+            role,
+            f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else ""),
+        )
+        for rec, role in given
+        if rec and rec.get("recommend")
+    ]
+
+
 def recommendation(row: dict[str, Any]) -> str:
-    """The asker's "recommended X, because Y" line from the question's record, or ""."""
-    rec = record_of(row)
-    if not rec.get("recommend"):
-        return ""
-    return f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else "")
+    """All of `recommendations` on one line, or ""."""
+    return "; ".join(role + text for _by, role, text in recommendations(row))
 
 
 def waiting_on(state, agent: str, item: str, now: float) -> list[str]:

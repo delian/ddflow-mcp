@@ -5,7 +5,8 @@ it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back an
 is the audit mark a sweep writes for an ask whose time ran out. The fold is pure: whether a
 pending ask has EXPIRED is a question of ``expires_at`` against a clock, so it is answered by
 `status` below (the engine re-exports it), never by the fold -- replaying a log at any time yields the same
-rows. The engine in `services/ask` writes these events; nothing else does.
+rows. The engine in `services/ask` writes the request-and-answer events and nothing else does;
+`ask.advised`, which binds and answers nothing, is written by `services/approvals/advice`.
 """
 
 from __future__ import annotations
@@ -167,6 +168,24 @@ def h_answered(st: State, ev: Event) -> None:
             sibling.update(state=SUPERSEDED, superseded_by=row["id"])
 
 
+def h_advised(st: State, ev: Event) -> None:
+    """What an agent recommends for a waiting approval: untrusted words beside the choices, never
+    part of what is bound or answered (services/approvals/advice). The requester's and a
+    relayer's are kept apart, so neither replaces the other; the latest relayer's stands."""
+    row = asks_of(st).get(_id(ev))
+    if row is None or row["state"] != PENDING or row["type"] == QUESTION:
+        return  # an answered request keeps what the person was shown
+    d = ev.data
+    if d.get("recommend") not in ("approve", "deny"):
+        return  # a hand-edited or foreign event: there is no such choice to describe
+    by = str(d.get("by", ""))
+    row["advice" if by == row["requested_by"] else "relay_advice"] = {
+        "recommend": str(d["recommend"]),
+        "why": str(d.get("why", "")),
+        "by": by,
+    }
+
+
 def h_consumed(st: State, ev: Event) -> None:
     """A use of an answered approval was spent by ``by``. Uses beyond the ask's own are not
     counted (a replayed duplicate changes nothing past the cap)."""
@@ -219,6 +238,7 @@ def h_withdrawn(st: State, ev: Event) -> None:
 ASK_HANDLERS = {
     "ask.requested": h_requested,
     "ask.answered": h_answered,
+    "ask.advised": h_advised,
     "ask.consumed": h_consumed,
     "ask.withdrawn": h_withdrawn,
     "ask.expired": _closer(EXPIRED),

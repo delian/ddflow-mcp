@@ -79,7 +79,7 @@ def cmd_approvals_why(a, c: Ctx) -> int:
 def cmd_approvals_request(a, c: Ctx) -> int:
     out = A.approvals_request(
         c.repo, a.verb, item=a.item or "", target=a.target or "", reason=a.reason or "",
-        agent=c.requested_agent,
+        recommend=a.recommend or "", why=a.why or "", agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "request")
 
@@ -151,7 +151,10 @@ def cmd_approvals_withdraw(a, c: Ctx) -> int:
 
 
 def cmd_approvals_ask(a, c: Ctx) -> int:
-    return _finish(c, AH.approvals_ask(c.repo, a.id, agent=c.requested_agent), "ask")
+    out = AH.approvals_ask(
+        c.repo, a.id, recommend=a.recommend or "", why=a.why or "", agent=c.requested_agent
+    )
+    return _finish(c, out, "ask")
 
 
 def cmd_approvals_attest(a, c: Ctx) -> int:

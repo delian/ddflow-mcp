@@ -92,6 +92,6 @@ def continuation(jobs: list[Any]) -> str:
     return (
         "Your detached job(s) ended while your turn was over:\n"
         + "\n".join(parts)
-        + "\nRead the result (`ddflow job status <id>`, the log), record the gate it answers, "
+        + "\nRead the result (`ddflow job list --all`, the log), record the gate it answers, "
         "and go on with the item; do not end your turn while another job of yours runs."
     )

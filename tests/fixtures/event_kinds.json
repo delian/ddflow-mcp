@@ -37,6 +37,15 @@
    },
    "v": 1
   },
+  "ask.advised": {
+   "fields": {
+    "by": ["str"],
+    "id": ["str"],
+    "recommend": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
   "ask.answered": {
    "fields": {
     "answer": ["str"],

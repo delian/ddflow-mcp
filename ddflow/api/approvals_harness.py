@@ -10,6 +10,7 @@ from pathlib import Path
 from ..core import outcome as O
 from ..core.handlers.asks import SUPERSEDED, asks_of
 from ..core.model import fold
+from ..services.approvals import advice as AD
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
 from . import approvals_question as AQ
@@ -18,8 +19,12 @@ from ._base import _load
 from .ask_wake import ring
 
 
-def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
-    """The exact AskUserQuestion input for a waiting request or question."""
+def approvals_ask(
+    repo: Path, ask_id: str, *, recommend: str = "", why: str = "", agent: str = ""
+) -> O.Outcome:
+    """The exact AskUserQuestion input for a waiting request or question; ``recommend`` and
+    ``why`` first attach this agent's advice to an approval request: the requester's own, or,
+    from any other agent relaying it, a relayer's beside it."""
     _log, cfg, st = _load(repo, agent)
     row = asks_of(st).get(ask_id)
     if row is None:
@@ -28,14 +33,21 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         return O.refused("approvals.ask", "the harness channel is off ([approvals].accept_harness)")
     if theirs := CA.users_own(cfg, _log, {row["requested_by"]}):
         return O.refused("approvals.ask", _users(row, theirs[row["requested_by"]]))
+    if row["min_level"] > H.LEVEL and not H.chat_t3(cfg):  # refused: nothing is written
+        return O.refused("approvals.ask", H.t3_refusal(row))
+    if recommend or why:
+        refused = AD.problem(cfg, recommend, why) or AD.attach(_log, cfg, ask_id, recommend, why)
+        if refused:
+            return O.refused("approvals.ask", refused)
+        _log, cfg, st = _load(repo, agent)
+        row = asks_of(st)[ask_id]
     if row["min_level"] > H.LEVEL:
-        if not H.chat_t3(cfg):
-            return O.refused("approvals.ask", H.t3_refusal(row))
         digits = cfg.approvals.min_digest_chars
         return O.ok(  # a T3 act: only the typed answer counts, so no AskUserQuestion is offered
             "approvals.ask",
             id=ask_id,
-            text=(
+            text=_unadvised(row)
+            + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
                 f"(rated L2-typed, no stronger than L2; every use is warned on). Show the person the "
                 f"request (`ddflow approvals show {ask_id}`); they type `approve {ask_id} <first "
@@ -52,7 +64,17 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         f"type `approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest characters>` (or `deny ...`) "
         f"in their own chat:\n" + json.dumps(body, indent=2)
     )
-    return O.ok("approvals.ask", id=ask_id, input=body, text=text)
+    return O.ok("approvals.ask", id=ask_id, input=body, text=_unadvised(row) + text)
+
+
+def _unadvised(row) -> str:
+    """The line asking the filer for its recommendation, or ""."""
+    if Q.recommendations(row):
+        return ""
+    return (
+        f"no recommendation is attached: add yours with `ddflow approvals ask {row['id']} "
+        "--recommend approve|deny --why ...`, before the person sees it.\n"
+    )
 
 
 def _users(row, cid: str) -> str:
