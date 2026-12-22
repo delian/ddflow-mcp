@@ -345,3 +345,23 @@ def test_a_store_with_another_part_schema_is_named(repo, projects, log, cfg, tmp
     cfg.approvals.transcript_dirs = [str(db)]
     got = H.unmatched(cfg, row, H._transcripts(cfg, row), H.LEVEL)
     assert f"could not read {db}" in got
+
+
+def test_a_locked_kilo_store_is_read_again_once_free(repo, projects, log, cfg, tmp_path):
+    db = tmp_path / "kilo.db"
+    row = _file(log, cfg)
+    state = {
+        "status": "completed",
+        "input": {"questions": [{"question": row["text"]}]},
+        "metadata": {"answers": [[H.labels(row["id"])[0]]]},
+    }
+    con = sqlite3.connect(db, isolation_level=None)
+    con.execute("CREATE TABLE part (id TEXT, time_created INTEGER, data TEXT)")
+    part = json.dumps({"type": "tool", "tool": H.KILO_TOOL, "state": state})
+    con.execute("INSERT INTO part VALUES ('p1', ?, ?)", (int(time.time() * 1000) + 5000, part))
+    cfg.approvals.transcript_dirs = [str(db)]
+    con.execute("BEGIN EXCLUSIVE")
+    assert H.find(cfg, row) is None
+    con.execute("ROLLBACK")  # released, and the file is as it was
+    con.close()
+    assert H.find(cfg, row) is not None

@@ -12,9 +12,10 @@ from ...adapters import env as ENV
 from ...adapters import platform as PLATFORM
 from ...config import Config
 from ...core import clock
-from ...infra.docindex import read_only_rows
+from ...infra.store._schema import ReadOnlyError, read_only_rows
 from .. import harnessreg
 
+KILO_READ_TIMEOUT_S = 2.0
 KILO_TOOL = "question"
 
 #: A lane runs with a private HOME, so a root written ``~/...`` would name the lane's empty home
@@ -104,7 +105,10 @@ def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
     re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
     `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
     (wrong schema, locked, missing)."""
-    return _kilo_question_parts_cached(path, *_stat_key(path))
+    try:
+        return _kilo_question_parts_cached(path, *_stat_key(path))
+    except ReadOnlyError:
+        return ()  # locked or another schema: tried again at the next call
 
 
 @cache
@@ -115,7 +119,8 @@ def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tu
         "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
         "ORDER BY time_created ASC",
         (KILO_TOOL,),
-    )
+        timeout_s=KILO_READ_TIMEOUT_S,
+    )  # raises on a store it cannot read, so that failure is not cached as "no rows"
     return tuple(tuple(r) for r in rows)
 
 
