@@ -32,6 +32,8 @@ def approvals_ask(
         return O.refused("approvals.ask", "the harness channel is off ([approvals].accept_harness)")
     if theirs := CA.users_own(cfg, _log, {row["requested_by"]}):
         return O.refused("approvals.ask", _users(row, theirs[row["requested_by"]]))
+    if row["min_level"] > H.LEVEL and not H.chat_t3(cfg):  # refused: nothing is written
+        return O.refused("approvals.ask", H.t3_refusal(row))
     if recommend or why:
         refused = AD.problem(cfg, recommend, why) or AD.attach(_log, cfg, ask_id, recommend, why)
         if refused:
@@ -39,8 +41,6 @@ def approvals_ask(
         _log, cfg, st = _load(repo, agent)
         row = asks_of(st)[ask_id]
     if row["min_level"] > H.LEVEL:
-        if not H.chat_t3(cfg):
-            return O.refused("approvals.ask", H.t3_refusal(row))
         digits = cfg.approvals.min_digest_chars
         return O.ok(  # a T3 act: only the typed answer counts, so no AskUserQuestion is offered
             "approvals.ask",

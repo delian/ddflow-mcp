@@ -365,3 +365,11 @@ def test_a_locked_kilo_store_is_read_again_once_free(repo, projects, log, cfg, t
     con.execute("ROLLBACK")  # released, and the file is as it was
     con.close()
     assert H.find(cfg, row) is not None
+
+
+def test_a_refused_ask_writes_no_advice(repo, projects, log, cfg):
+    canon = Canon(verb="reviewers.approve_command", agent="bot", target="t", state="s1")
+    qid = R.file(log, cfg, _state(log), canon, reason="r").id
+    out = AH.approvals_ask(repo, qid, recommend="approve", agent="bot")
+    assert out.exit == 3, out
+    assert not [e for e in log.read_all() if e.kind == "ask.advised"]
