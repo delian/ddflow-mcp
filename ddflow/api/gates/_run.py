@@ -126,8 +126,9 @@ def _record_gate_started(log, item, gate, forced) -> str | None:
 def _expected_s(cfg, gdef) -> int:
     """How long this gate run may take, for its started-marker: the gate's timeout, plus the
     suite-slot wait when the command queues for one, itself or in the `ci run` it nests
-    (B-gate-run-marker-omits-suite-wait). An unlimited timeout stays 0, "unknown"."""
-    queues = gdef.timeout_s > 0 and (SS._runs_whole_suite(gdef) or SS._runs_nested_ci(gdef.command))
+    (B-gate-run-marker-omits-suite-wait). An unlimited timeout adds nothing: a queueing run
+    is then covered for its wait, one that never queues stays 0, "unknown"."""
+    queues = SS._runs_whole_suite(gdef) or SS._runs_nested_ci(gdef.command)
     return RUN.span_s(gdef.timeout_s, cfg.ci.suite_wait_s if queues else 0)
 
 

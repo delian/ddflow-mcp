@@ -70,6 +70,13 @@ def test_a_gate_that_never_queues_keeps_its_own_timeout(repo, monkeypatch):
     assert seen["busy_late"] is False
 
 
-def test_an_unlimited_gate_keeps_an_unknown_duration(repo, monkeypatch):
+def test_an_unlimited_queueing_gate_still_covers_the_suite_waits(repo, monkeypatch):
+    """The run has no bound, its wait in the queue does."""
     seen = _marker_during_gate_run(repo, monkeypatch, "pytest -q", timeout_s=0)
+    assert seen["marker"].expected_s == 2 * SUITE_WAIT_S
+    assert seen["busy_late"] is True
+
+
+def test_an_unlimited_gate_that_never_queues_keeps_an_unknown_duration(repo, monkeypatch):
+    seen = _marker_during_gate_run(repo, monkeypatch, "echo lint", timeout_s=0)
     assert seen["marker"].expected_s == 0
