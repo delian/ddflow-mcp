@@ -77,7 +77,21 @@ def fail(rid: Any, code: int, message: str, ddflow: str, **extra: Any) -> dict[s
     return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message, "data": data}}
 
 
-def lost(rid: Any) -> dict[str, Any]:
+def lost(rid: Any, unknown: bool = False) -> dict[str, Any]:
+    """The answer to a call whose worker is gone. `unknown`: it was handed to the worker and may
+    have done its work before the reply was lost (a merge lands, then the reply goes missing), so
+    it must be checked, not repeated. Otherwise it never ran or only read: repeat it."""
+    if unknown:
+        return fail(
+            rid,
+            WORKER_LOST,
+            "ddflow's worker stopped while serving this call and its reply was lost, so the "
+            "outcome is unknown: it may have taken effect. First check the item (ddflow_show with "
+            "its id, or ddflow_brief); repeat the call only if its effect is missing",
+            "worker_lost",
+            retry=False,
+            outcome="unknown",
+        )
     return fail(
         rid,
         WORKER_LOST,
