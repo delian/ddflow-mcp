@@ -49,7 +49,8 @@ WRAPPER = """#!{py}
 import os, sys, time
 if "--version" in sys.argv:
     print("2.1.0"); sys.exit(0)
-while os.path.exists({hold!r}):  # silent until the test lets it speak (teardown removes the file)
+hold = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hold")
+while os.path.exists(hold):  # silent until the test lets it speak (teardown removes the file)
     time.sleep(0.05)
 os.execv({py!r}, [{py!r}, {fake!r}, {recording!r}, "--read-stdin"{hang}])
 """
@@ -124,7 +125,6 @@ def _wrapper(tmp_path: Path, hang: bool, ignore_int: bool = False) -> None:
     p.write_text(
         WRAPPER.format(
             py=sys.executable, fake=str(FAKE_AGENT), recording=str(rec),
-            hold=str(tmp_path / "hold"),
             hang=(', "--hang"' if hang else "") + (', "--ignore-int"' if ignore_int else ""),
         )
     )  # fmt: skip
