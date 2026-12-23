@@ -162,10 +162,11 @@ def test_server_settings_may_not_name_ddflows_own_keys(tmp_path, key):
 def test_a_home_config_knob_without_a_home_config_is_refused_at_load(extra):
     text = (
         'id = "x"\nrank = 99\nfamily = "x"\ntitle = "X"\ndelta = "x.md"\n\n'
-        f'[mcp]\npath = ".mcp.json"\nshape = "mcpServers"\n{extra}\n'
+        f'[mcp]\npath = ".mcp.json"\nshape = "mcpServers"\n{extra}\n\n'
+        '[verified]\ndate = "2026-12-23"\nsources = ["test"]\n'
     )
     with pytest.raises(DescriptorError, match="config_file"):
-        HR.parse(text, "x.toml")
+        HR.parse(text, "x")
 
 
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):
