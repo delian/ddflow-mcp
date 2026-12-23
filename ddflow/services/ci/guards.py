@@ -98,6 +98,8 @@ class Tier:
         if self.scans:
             ev["scans"] = [g.path for g in self.scans]
             ev["scans_s"] = round(sum(g.seconds or 0.0 for g in self.scans), 1)
+            if fresh := [g.path for g in self.scans if g.seconds is None]:
+                ev["scans_unmeasured"] = fresh  # their time is not in ``scans_s``
         if self.scans_left_out:
             ev["scans_left_out"] = [list(entry) for entry in self.scans_left_out]
         return ev

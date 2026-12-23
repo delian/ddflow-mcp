@@ -89,7 +89,8 @@ runs beside the guard tier **when a file it scans changed**, whatever it costs a
 `guard_budget_s`. `.ddflow/` files wake none.
 
 * The ci gate evidence names what ran (`guard_tier.scans`) and its measured serial seconds
-  (`scans_s`); the unit_tests gate, covered by that run, counts them as run.
+  (`scans_s`; `scans_unmeasured` names those no run has timed); the unit_tests gate, covered by
+  that run, counts them as run.
 * A scanner too dear for that says so in its module, `SLOW_SCAN = "why"`. It then runs in the
   whole-suite runs only, and `guard_tier.scans_left_out` names it with the reason on every run whose
   change would have woken it. `[gates].unit_tests_reads_index = "off"` leaves them all out, named too.

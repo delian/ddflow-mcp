@@ -125,6 +125,7 @@ def test_an_unmeasured_scanner_runs_a_missing_time_is_no_reason_to_drop_it(monke
     _times(project, {"tests/test_guard.py": 0.1})
     scope = _planned(monkeypatch, project, ["pkg/mod.py"])
     assert "tests/test_scan.py" in scope.always
+    assert scope.evidence()["guard_tier"]["scans_unmeasured"] == ["tests/test_scan.py"]
 
 
 def test_a_scan_is_not_charged_to_the_tier_budget_and_an_always_guard_runs_once(project):
