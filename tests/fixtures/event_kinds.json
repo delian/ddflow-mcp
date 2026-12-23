@@ -1052,9 +1052,11 @@
   "pins.regenerated": {
    "fields": {
     "agent": ["str"],
+    "approval": ["str"],
     "files": ["list"],
     "proved": ["str"],
-    "recipes": ["list"]
+    "recipes": ["list"],
+    "vouched": ["dict"]
    },
    "v": 1
   },

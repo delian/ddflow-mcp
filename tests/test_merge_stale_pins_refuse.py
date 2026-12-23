@@ -96,6 +96,9 @@ def _fresh_base_then_branch(repo: Path, branch_text: str) -> None:
     _git(repo, "commit", "-qm", "ddflow")
     code, _o, err = run_cli(repo, "config", "merge.stale_pins", "refuse")
     assert code == 0, err
+    # a table: a behavioural pin written by hand is refused before its staleness is asked
+    code, _o, err = run_cli(repo, "config", "pins.derived", '["fast-table"]', "--local")
+    assert code == 0, err
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "cfg")
     run_cli(repo, "task", "add", "T1", "--title", "edit", "--globs", "table.txt")
