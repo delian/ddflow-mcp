@@ -130,20 +130,25 @@ def _unescape(field: str) -> str:
 
 def _cgroup_mounted_read_only(here: Path, table: str | None = None) -> bool:
     """Is the cgroup directory ``here`` on a read-only mount, or not on a cgroup2 mount at all?
-    The effective mount is the deepest mount point that is ``here`` or above it (the last such
-    entry wins among equals, a later mount covers an earlier), so a read-only bind placed on
+    The effective mount is the deepest VISIBLE mount point that is ``here`` or above it: a later
+    mount at or above an earlier one's point hides it, and the last entry wins among equals, so a read-only bind placed on
     ``here`` itself counts. ``table`` is `/proc/self/mounts` text (a test passes its own)."""
     text = table
     if text is None:
         text = Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace")
-    best_depth, state = -1, True
+    visible: list[tuple[Path, bool]] = []  # (mount point, read-only or not cgroup2), in table order
     for line in text.splitlines():
         _dev, point, fstype, options, *_ = [*line.split(), "", "", "", ""]
+        if not point:
+            continue
         mount = Path(_unescape(point))
-        if point and (mount == here or mount in here.parents):
-            if len(mount.parts) >= best_depth:
-                best_depth = len(mount.parts)
-                state = fstype != "cgroup2" or "ro" in options.split(",")
+        # a later mount covers every earlier one at or below its point
+        visible = [(m, ro) for m, ro in visible if m != mount and mount not in m.parents]
+        visible.append((mount, fstype != "cgroup2" or "ro" in options.split(",")))
+    state, best_depth = True, -1
+    for mount, read_only in visible:
+        if (mount == here or mount in here.parents) and len(mount.parts) >= best_depth:
+            best_depth, state = len(mount.parts), read_only
     return state
 
 

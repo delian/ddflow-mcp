@@ -122,3 +122,12 @@ MOUNTS = (
 )
 def test_the_effective_mount_of_a_cgroup_directory_decides_read_only(where, read_only):
     assert C._cgroup_mounted_read_only(C.Path(where), MOUNTS) is read_only
+
+
+def test_a_later_overmount_of_an_ancestor_hides_an_earlier_submount():
+    table = (
+        "cgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n"
+        "cgroup2 /sys/fs/cgroup/delegated cgroup2 rw 0 0\n"
+        "cgroup2 /sys/fs/cgroup cgroup2 ro 0 0\n"
+    )
+    assert C._cgroup_mounted_read_only(C.Path("/sys/fs/cgroup/delegated"), table) is True
