@@ -19,13 +19,17 @@ what each tier does when it is applied is theirs, and a lower tier is always nam
 
 from __future__ import annotations
 
-import ctypes
 import re
 import sys
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+
+try:  # a CPython built without _ctypes still loads the adapter; the subreaper probe is then False
+    import ctypes
+except ImportError:
+    ctypes = None  # type: ignore[assignment]
 
 from . import env as _env
 from . import fs as _fs
@@ -185,7 +189,7 @@ class SystemContainment:
     @staticmethod
     def _subreaper() -> bool:
         """Linux AND the kernel answers the read-only `PR_GET_CHILD_SUBREAPER` (nothing is set)."""
-        if not sys.platform.startswith("linux"):
+        if ctypes is None or not sys.platform.startswith("linux"):
             return False
         try:
             got = ctypes.c_int(0)

@@ -131,3 +131,8 @@ def test_a_later_overmount_of_an_ancestor_hides_an_earlier_submount():
         "cgroup2 /sys/fs/cgroup cgroup2 ro 0 0\n"
     )
     assert C._cgroup_mounted_read_only(C.Path("/sys/fs/cgroup/delegated"), table) is True
+
+
+def test_a_python_without_ctypes_still_loads_and_reports_no_subreaper(monkeypatch):
+    monkeypatch.setattr(C, "ctypes", None)
+    assert C.SystemContainment._subreaper() is False
