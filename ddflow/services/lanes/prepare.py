@@ -43,13 +43,14 @@ from .. import tmproot as TR
 from .. import tmpspill as TS
 from ..engines import stream_map
 from ..engines.safety import EngineError
-from ..harnessv2 import DescriptorError
+from ..harnessv2 import Autonomy, DescriptorError
 from ..lane_driver import LaunchSpec, Result, lane_options, spec_from_headless, unavailable
 from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import auth as AU
+from . import codex_exec as CE
 from . import endpoint as E
 from . import home_config as HC
 from . import isolation as ISO
@@ -386,7 +387,32 @@ def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result
     return ep, key, login
 
 
-def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -> str | Result:
+def _moved_home(mcp: HR.Mcp) -> dict[str, str]:
+    """{the user-home directory the agent's home variable moves: where it is in the lane's home}."""
+    if not (mcp.user_home and mcp.config_file):
+        return {}
+    return {mcp.user_home.removeprefix("~/"): f"{PRIVATE_DIR}/{HC.HOME_DIR}"}
+
+
+def _autonomy(r: PrepareRequest, h: HR.Harness) -> tuple[Any, str, str] | Result:
+    """``(autonomy profiles, the profile to use, launch note)``. A ``full_access`` template
+    replaces the profile with the harness's sandbox-off flags, only in a linked git worktree."""
+    profile = getattr(r.template, "autonomy", "") or h.headless.autonomy
+    if not getattr(r.template, "full_access", False):
+        return h.autonomy, profile, ""
+    flags = CE.FULL_ACCESS_FLAGS.get(r.harness)
+    if flags is None:
+        return unavailable(f"full_access is not supported for harness {r.harness!r}")
+    where = Path(r.worktree).resolve()
+    if not CE.is_linked_worktree(where):
+        return unavailable(f"full_access is only allowed inside a git worktree, not {where}")
+    note = f"full_access: {r.harness}'s own sandbox is OFF, in worktree {where}"
+    return Autonomy(profiles={CE.FULL_ACCESS: flags}), CE.FULL_ACCESS, note
+
+
+def _place_login(
+    r: PrepareRequest, home: Path, login: tuple[str, ...] | None, mcp: HR.Mcp
+) -> str | Result:
     """The launch note of the read-only login copies placed in ``home`` ("" for none). A route
     template still clears the copies an earlier harness-login launch left in a reused home."""
     if login is None:
@@ -396,7 +422,7 @@ def _place_login(r: PrepareRequest, home: Path, login: tuple[str, ...] | None) -
             return unavailable(f"earlier login copies in the lane's home cannot be removed: {e}")
         return ""
     try:
-        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home())
+        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home(), _moved_home(mcp))
     except AuthError as e:
         return unavailable(f"login pass-through for {r.harness}: {e}")
     return AU.note(r.harness, placed)
@@ -531,9 +557,13 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     ep, key, login = got_auth
     if gap := endpoint_gap(h, ep):
         return unavailable(f"harness {r.harness!r} cannot be launched on route {r.route!r}: {gap}")
+    got_autonomy = _autonomy(r, h)
+    if isinstance(got_autonomy, Result):
+        return got_autonomy
+    autonomy, profile, sandbox_note = got_autonomy
     home = Path(r.home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    login_note = _place_login(r, home, login)
+    login_note = _place_login(r, home, login, h.mcp)
     if isinstance(login_note, Result):
         return login_note
     hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
@@ -553,7 +583,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     hl = replace(
         h.headless,
         argv=(b.path, *h.headless.argv[1:]),
-        autonomy=(getattr(t, "autonomy", "") or h.headless.autonomy),
+        autonomy=profile,
     )
     opts = lane_options(r.cfg)
     env_in = ISO.inherited(r.cfg, r.repo, opts.pop("pass_env"))
@@ -561,7 +591,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     spec = spec_from_headless(
         r.agent,
         hl,
-        autonomy=h.autonomy,
+        autonomy=autonomy,
         stream_rules=rules,
         effort=getattr(t, "effort", ""),
         **_route_args(h, ep, t),
@@ -593,6 +623,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
             rules_note,
             hooks.note,
             login_note,
+            sandbox_note,
             env_in.note,
             spill_note(r.repo, r.cfg, r.harness),
         )

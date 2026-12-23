@@ -24,6 +24,7 @@ from ..approvals.canon import Canon
 from ..swarm import lanehooks as LH
 from ..swarm import projectplugin as PP
 from . import auth as AU
+from . import codex_exec as CE
 from . import prepare
 
 PREFIX = "lane-template:"
@@ -33,7 +34,7 @@ _NUM = ("trust", "budget_usd", "price_in", "price_out")
 #: Optional launch fields of a descriptor-driven harness and their defaults. A field at its
 #: default is left out of ``canonical``/``body``, so a template written before they existed
 #: keeps its digest (and its approval).
-_OPTIONAL: dict[str, Any] = {"autonomy": "", "effort": "", "max_turns": 0, "auth": AU.ROUTE}
+_OPTIONAL: dict[str, Any] = {"autonomy": "", "effort": "", "max_turns": 0, "auth": AU.ROUTE, "full_access": False}
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,9 @@ class Template:
     #: how the lane authenticates: ``route`` (the route's key by env NAME, or keyless) or
     #: ``harness_login`` (the operator's consented, read-only login files; ``services/lanes/auth``)
     auth: str = AU.ROUTE
+    #: run with the agent's own sandbox OFF, only in a linked git worktree (the explicit
+    #: opt-in; only a harness in ``codex_exec.FULL_ACCESS_FLAGS`` supports it)
+    full_access: bool = False
 
     def _data(self) -> dict[str, Any]:
         d = asdict(self)
@@ -134,6 +138,10 @@ def problems(t: Template, root: Path | None = None) -> list[str]:
             "(reserved for person consent routes)"
         )
     out += _harness_problems(t, root)
+    if t.full_access and t.harness not in CE.FULL_ACCESS_FLAGS:
+        out.append(f"full_access is not supported for harness {t.harness!r}")
+    if t.full_access and t.autonomy:
+        out.append("full_access replaces the autonomy profile: set one of the two")
     if t.min_hooks not in HOOK_LEVELS:
         out.append(f"min_hooks must be one of {list(HOOK_LEVELS)}")
     if min(t.trust, t.budget_usd, t.price_in or 0, t.price_out or 0, t.max_turns) < 0:
@@ -188,6 +196,7 @@ def canon(agent: str, t: Template) -> Canon:
             "budget_usd": f"{t.budget_usd:g}",
             "trust": str(t.trust),
             "auth": t.auth,
+            **({"full_access": "the agent's own sandbox is OFF"} if t.full_access else {}),
             "template_digest": t.digest(),
         },
         state=t.digest(),
@@ -224,8 +233,9 @@ def _bad_type(raw: dict[str, Any]) -> str:
     mt = raw.get("max_turns")
     if mt is not None and (isinstance(mt, bool) or not isinstance(mt, int)):
         return "max_turns must be a whole number"
-    if "local" in raw and not isinstance(raw["local"], bool):
-        return "local must be true or false"
+    for k in ("local", "full_access"):
+        if k in raw and not isinstance(raw[k], bool):
+            return f"{k} must be true or false"
     kinds = raw.get("kinds", [])
     if not isinstance(kinds, list) or not all(isinstance(x, str) for x in kinds):
         return "kinds must be a list of text"

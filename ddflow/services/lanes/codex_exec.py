@@ -52,6 +52,9 @@ GUARDED_KEYS = frozenset(
 _KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 FULL_ACCESS = "danger-full-access"
+#: harness -> the flags a lane whose template says `full_access = true` gets instead of its
+#: autonomy profile: the agent's own sandbox is off and it asks nobody. Never a shipped default.
+FULL_ACCESS_FLAGS = {HARNESS: f"--sandbox {FULL_ACCESS} -c 'approval_policy=\"never\"'"}
 #: Codex 0.172.0 rejects `untrusted` ("no longer supported"); these are the values seen valid.
 APPROVAL_POLICIES = ("on-request", "never", "on-failure")
 STEER = "unavailable: a headless exec run takes one turn from its argv and cannot be steered"

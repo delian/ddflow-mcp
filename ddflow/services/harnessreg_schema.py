@@ -127,6 +127,10 @@ class Mcp:
     config_format: str = ""  #: one of HOME_CONFIG_FORMATS
     config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
     home_env: str = ""  #: the variable that points the agent at its home directory
+    #: The directory under the user's home that ``home_env`` moves (``~/.<agent>``): a lane's
+    #: consented login copies of files in it go into the lane's redirected home, where the agent
+    #: looks. "" = nothing moves (the copies keep their path under the lane's HOME).
+    user_home: str = ""
     #: Other variables that move this agent's config, data or session store away from HOME
     #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them, nor ``home_env``.
     home_vars: tuple[str, ...] = ()
