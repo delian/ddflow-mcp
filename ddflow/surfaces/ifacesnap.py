@@ -34,6 +34,8 @@ def limits(server: Any) -> dict[str, Any]:
             "restart_window_s": mcp.shim_restart_window_s,
             "hello_timeout_s": mcp.shim_hello_timeout_s,
             "drain_timeout_s": mcp.shim_drain_timeout_s,
+            "retiring_max": mcp.shim_retiring_max,
+            "retire_max_s": mcp.shim_retire_max_s,
             "max_line_bytes": mcp.shim_max_line_bytes,
             "init_max_age_s": mcp.init_snapshot_max_age_s,
             "announce": int(mcp.announce_list_changed),

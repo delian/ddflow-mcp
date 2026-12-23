@@ -263,7 +263,17 @@ class McpConfig:
     )
     shim_drain_timeout_s: float = knob(
         30.0,
-        doc="Seconds the shim lets a worker finish its calls and drain when the client disconnects, before it kills the worker and answers what was in flight with a typed `worker_lost` error (ceiling 600). Read by the shim from the interface snapshot.",
+        doc="Seconds the shim lets its workers finish their calls and drain when the client disconnects, before it kills them and answers what was in flight with a typed `worker_lost` error (ceiling 600). A worker replaced after a source change is not ended at this time while it still serves a call (`shim_retire_max_s`), only when it serves nothing and does not exit. Read by the shim from the interface snapshot.",
+        check=_positive,
+    )
+    shim_retiring_max: int = knob(
+        3,
+        doc="How many replaced workers may keep serving their running calls at the same time, per connection; each holds its own memory, up to a few GB on a large log. At the cap a busy worker is not replaced after a source change: it stays current, on the code it started with, until one of the others is gone (ceiling 16). Read by the shim from the interface snapshot.",
+        check=int_at_least(1),
+    )
+    shim_retire_max_s: float = knob(
+        21600.0,
+        doc="The longest, in seconds, a replaced worker is left to the calls it still serves before the shim kills it and answers them with a typed `worker_lost` error, so a call that hangs cannot keep a worker forever. The default is that of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling 86400, floor 1). Read by the shim from the interface snapshot.",
         check=_positive,
     )
     shim_max_line_bytes: int = knob(
