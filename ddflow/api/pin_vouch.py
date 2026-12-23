@@ -1,0 +1,209 @@
+"""What a `pins regenerate` vouches for (Bb63b008bba): application layer over `services.pins_cover`.
+
+An approval, or a person's own run, covers the CONTENT of the behavioural pins it was about: the
+`pins.regenerated` event names each file's git blob, and `ddflow merge` refuses a behavioural pin
+whose blob no event names. A pin that is current but was re-recorded some other way has owed
+content: the request shows it, and the approval covers it although nothing is re-recorded."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..adapters import git as G
+from ..config import Config
+from ..core import clock
+from ..core import outcome as O
+from ..services import drift as DR
+from ..services import pins as PN
+from ..services import pins_cover as PC
+from ..services import pins_evidence as PE
+from ..services import pins_written as PW
+from ..services.approvals import consume as CN
+from ..services.approvals import policy as PO
+from ..services.approvals.canon import Canon
+from ._base import _load
+
+
+@dataclass(frozen=True)
+class PendingSpend:
+    """An approval validated but not yet spent; its use is spent only once a recipe has
+    actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
+
+    stamp: dict
+    #: An operator-granted approval id spent INSIDE the per-tree lock once a stale recipe is
+    #: about to re-record, re-validated with ``canon`` ("" = a standing rule answered deferred,
+    #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
+    spend: str = ""
+    canon: Canon | None = None
+    #: With ``--all``: the stale pins the approval names; only these are re-recorded.
+    names: tuple[str, ...] | None = None
+    #: What each spend answered ("" = it landed): only a use that landed vouches for content.
+    spent: list[str] = field(default_factory=list)
+
+
+def spend_under_lock(primary: Path, agent: str, pending: PendingSpend) -> Callable[[], str]:
+    """The `pins.regenerate` ``spend`` callback for pending ``spend``: spend the operator-granted
+    approval (one use, under the log lock) INSIDE the per-tree lock, once a stale recipe is about
+    to re-record. "" when it lands, else the refusal -- a run that reaches the lock after the
+    single use went somewhere else is refused before re-recording anything (B91ec37faa1)."""
+
+    def spend_once() -> str:
+        log, cfg, _st = _load(primary, agent)
+        spent = CN.spend(log, pending.canon, pending.spend, cfg=cfg)
+        pending.spent.append("" if spent.ok else spent.message)
+        return pending.spent[-1]
+
+    return spend_once
+
+
+def spend_deferred(primary: Path, agent: str, pending: PendingSpend, out: O.Outcome) -> None:
+    """Spend a deferred standing-rule pins `stamp` only once a recipe has ACTUALLY re-recorded: a
+    current pin or a refused/failed recipe re-records nothing, so the single use stays available
+    for the retry (Bebbcb8261c)."""
+    if not pending.stamp.get("deferred") or not any(
+        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
+    ):
+        return
+    _consume_standing(primary, agent, pending)
+
+
+def _consume_standing(primary: Path, agent: str, pending: PendingSpend) -> None:
+    """Record the one use of a standing rule's deferred answer."""
+    log, _cfg, _st = _load(primary, agent)
+    PO.consume_policy(
+        log,
+        pending.stamp["ask"],
+        agent=log.agent_id,
+        verb=PO.PINS_VERB,
+        digest=pending.stamp["digest"],
+    )
+
+
+def owed(primary: Path, repo: Path, agent: str, names: Iterable[str] | None) -> list[PC.Owed]:
+    """The behavioural pin files of the recipes ``names`` (None = all) in the tree ``repo`` whose
+    content nobody vouched for. Raises `CannotTell`."""
+    log, cfg, _st = _load(primary, agent)
+    try:
+        known = PN.load_recipes(repo, Config.load(repo))
+    except ValueError as exc:
+        raise PC.CannotTell(str(exc)) from exc
+    chosen = [r for r in known if names is None or r.name in set(names)]
+    if not PC.behavioural(cfg, chosen):
+        return []
+    return PC.owed_in_tree(repo, cfg, DR.base_of(primary, repo, cfg), chosen, log.read_all())
+
+
+def _content(repo: Path, blob: str) -> bytes | None:
+    if blob == PC.ABSENT:
+        return None
+    r = G.run(repo, "cat-file", "blob", blob, binary=True)
+    if not r.ok:
+        raise PC.CannotTell(f"git could not read {blob[:12]}: {r.err}")
+    return r.out_bytes
+
+
+def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | None) -> PE.Preview:
+    """The change the tree already holds with no record behind it, as the request shows it."""
+    try:
+        diffs = [
+            PE.diff_text(o.path, _content(repo, o.base), _content(repo, o.now))
+            for o in owed(primary, repo, agent, names)
+        ]
+    except PC.CannotTell as exc:
+        return PE.Preview(unavailable=str(exc))
+    return PE.Preview(tuple(d for d in diffs if d is not None))
+
+
+def _good(rep: PN.Report) -> dict[str, bool]:
+    """{recipe: was it re-recorded} of the recipes whose own check accepts what is there now."""
+    return {p.name: p.regenerated for p in rep.pins if not p.error and not p.unavailable}
+
+
+def settle(
+    primary: Path,
+    repo: Path,
+    agent: str,
+    rep: PN.Report,
+    *,
+    approval: str,
+    authorised: Callable[[bool], str],
+) -> tuple[str, bool]:
+    """Record what this run vouches for: ``(what to tell the caller, was it refused)``.
+
+    ``authorised(redone)`` spends the approval when the run has not (nothing was re-recorded)
+    and gives "" or why it does not stand; it is asked only when some content is owed a record.
+    ``approval`` is the request's id, "" for a person."""
+    good = _good(rep)
+    if not good:
+        return "", False
+    try:
+        found = owed(primary, repo, agent, good)
+    except PC.CannotTell as exc:
+        return f"what was re-recorded could not be put on record ({exc}): merge will ask", False
+    if not found:
+        return "", False
+    redone = any(good.values())
+    if why := authorised(redone):
+        return why, not redone
+    log, cfg, st = _load(primary, agent)
+    now = clock.now_utc().timestamp()
+    held = [
+        i.id
+        for i in st.items.values()
+        if i.lease and i.lease.holder == log.agent_id and i.lease.live(now, cfg.lease.grace_s)
+    ]
+    log.append(
+        PC.EVENT,
+        held[0] if len(held) == 1 else "pins",
+        {
+            "recipes": list(good),
+            "files": [o.path for o in found],
+            "proved": "approval" if approval else "person",
+            "agent": log.agent_id,
+            "vouched": {o.path: [o.head, o.now] for o in found},
+            **({"approval": approval} if approval else {}),
+        },
+    )
+    if redone:
+        return "", False
+    return (
+        f"already current; its content is now on record: {', '.join(o.path for o in found)}",
+        False,
+    )
+
+
+def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Outcome) -> O.Outcome:
+    """``out``, once the behavioural content this run stands behind is on record: what it
+    re-recorded, and what was already there unapproved (the approval named both)."""
+
+    def authorised(redone: bool) -> str:
+        if pending is None:  # a person's own run
+            return ""
+        if redone:
+            if pending.spend:
+                return "" if pending.spent == [""] else "the approval was spent elsewhere"
+            return "" if out.exit == O.OK else "a recipe failed: re-run for the rest"
+        # `.gitattributes` is watched with the pins, and this run may have added a line to it
+        pins = {f: d for f, d in before.items() if f != ".gitattributes"}
+        if PW.snapshot(repo, PN.pin_files(repo, Config.load(repo))) != pins:
+            return "the pin files changed while they were checked: nothing was approved for them"
+        if pending.spend:
+            return spend_under_lock(primary, agent, pending)()
+        _consume_standing(primary, agent, pending)
+        return ""
+
+    said, refused = settle(
+        primary,
+        repo,
+        agent,
+        rep,
+        approval=str(pending.stamp.get("ask", "")) if pending is not None else "",
+        authorised=authorised,
+    )
+    if refused:
+        return O.refused("pins", said, pins=out.data.get("pins", []))
+    if said:
+        out.data["note"] = "\n".join(filter(None, [out.data.get("note", ""), said]))
+    return out

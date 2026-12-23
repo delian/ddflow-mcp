@@ -59,9 +59,9 @@ def _h_branch_synced(st: State, ev: Event) -> None:
 
 
 def _h_pins_regenerated(st: State, ev: Event) -> None:
-    """`pins.regenerated`: the record of derived pin files re-recorded without an approval
-    (PIN-derived-auto): which recipes, which files, and that the recipe's own check proved the
-    output. It changes no state."""
+    """`pins.regenerated`: the record of pin files re-recorded, derived ones on the recipe's own
+    check (PIN-derived-auto), behavioural ones on an approval or a person's run, with the content
+    vouched for (Bb63b008bba; `services.pins_cover` reads it). It changes no state."""
 
 
 def _h_path_moved(st: State, ev: Event) -> None:

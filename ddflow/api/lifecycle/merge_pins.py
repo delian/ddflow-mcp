@@ -1,0 +1,103 @@
+"""`[merge].unapproved_pins`: a behavioural pin nobody approved does not land (Bb63b008bba).
+
+Part of `ddflow.api.lifecycle`: the refusal of a merge, and the unmet condition of a completion
+whose branch was landed by hand. What counts as approved is `services.pins_cover`'s."""
+
+from __future__ import annotations
+
+import shlex
+from pathlib import Path
+from typing import Any
+
+from ...core import outcome as O
+from ...infra import worktree as W
+from ...services import pins_cover as PC
+from .merge_landing import _stranded_or_refusal
+
+#: Files named in one refusal; the rest are counted.
+_SHOWN = 8
+
+
+def _commands(found: list[PC.Unapproved]) -> str:
+    names = dict.fromkeys(u.recipe for u in found if u.recipe)
+    runs = [f"`ddflow pins regenerate --only {shlex.quote(n)} --approval request`" for n in names]
+    return " and ".join(runs)
+
+
+def _why(repo: Path, cfg: Any, log: Any, base: str, branch: str) -> str:
+    """What is wrong with ``branch``'s behavioural pins and the approved command, or ""."""
+    try:
+        found = PC.unapproved(repo, cfg, base, branch, log.read_all)
+    except (PC.CannotTell, OSError) as exc:
+        return (
+            f"could not verify that the behavioural pins of {branch} were approved: {exc}. Fix "
+            "what stops it and run this again"
+        )
+    if not found:
+        return ""
+    files = "; ".join(f"{u.path} (commit {u.commit[:12]})" for u in found[:_SHOWN]) + (
+        f"; {len(found) - _SHOWN} more" if len(found) > _SHOWN else ""
+    )
+    how = (
+        f"In the item's worktree run {run} (a person: without `--approval`); the request shows "
+        "the change, and its approval, or that person's run, puts exactly this content on record"
+        if (run := _commands(found))
+        else ""
+    )
+    lost = (
+        "A file no recipe of the branch owns needs its recipe back in "
+        f"{cfg.pins.recipes_file} first, then `ddflow pins regenerate --only NAME --approval "
+        "request`"
+        if any(not u.recipe for u in found)
+        else ""
+    )
+    return (
+        f"behavioural pin file(s) changed on {branch} with no approval on record for their "
+        f"content: {files}. A test run that rewrites them (DDFLOW_UPDATE_GOLDEN=1, pytest "
+        f"--snapshot-update) or an edit by hand asks nobody. {'. '.join(filter(None, [how, lost]))}"
+    )
+
+
+def unapproved_pins(repo: Path, cfg: Any, log: Any, wt: Any, item: str, say: Any) -> Any:
+    """The refusal of a landing (or of a request to land) that carries one, else None."""
+    why = _why(repo, cfg, log, wt.base, wt.branch)
+    if not why:
+        return None
+    if cfg.merge.unapproved_pins == "warn":
+        if say:
+            say(f"merging all the same ([merge].unapproved_pins = warn): {why}")
+        return None
+    return O.refused(
+        "worktree.merged",
+        f"cannot merge {item}: {why}. Commit, then merge again; nothing was merged.",
+        id=item,
+        sha="",
+        dirty=[],
+    )
+
+
+def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed through
+    repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, say
+) -> tuple[bool, Any]:
+    """``(stranded, refusal)`` of `_stranded_or_refusal`, and then the pins of what would land."""
+    stranded, refusal = _stranded_or_refusal(
+        repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty
+    )
+    if refusal is None:  # never `or`: a refused Outcome is falsy
+        refusal = unapproved_pins(repo, cfg, log, wt, item, say)
+    return stranded, refusal
+
+
+def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any) -> None:
+    """Add to the completion verdict ``v`` a branch that reached its base without `ddflow merge`
+    (which checks this itself) and carries such a pin."""
+    if it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
+        return
+    if it.pr and it.pr.state == "merged":
+        return
+    base = it.base if it.base and W.rev(repo, it.base) else ""
+    base = base or cfg.worktree.base_ref or W.default_branch(repo)
+    if not W.branch_exists(repo, it.branch) or not W.is_merged(repo, it.branch, base):
+        return  # nothing landed: an unmerged branch is a blocker of its own
+    if why := _why(repo, cfg, log, base, it.branch):
+        (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)

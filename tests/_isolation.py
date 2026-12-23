@@ -28,6 +28,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -425,6 +426,38 @@ def _updating(session: pytest.Session) -> bool:
     return bool(os.environ.get("DDFLOW_UPDATE_GOLDEN")) or bool(
         config is not None and config.getoption("update_snapshots", False)
     )
+
+
+def _hand_recorded(config: pytest.Config, files: set[str]) -> list[str]:
+    """The pin recipes this session would re-record: their test files are collected and what
+    makes them write (the recipe's `env`, or `--snapshot-update`) is on."""
+    recipes = REAL_REPO / ".ddflow" / "pins.toml"
+    if os.environ.get("DDFLOW_PINS_REGENERATE") or not recipes.is_file():
+        return []
+    out = []
+    for pin in tomllib.loads(recipes.read_text("utf-8")).get("pin", []):
+        paths = [a.rstrip("/") for a in pin["regen"] if a.startswith("tests/")]
+        env = pin.get("env", {})
+        writes = bool(env) and all(os.environ.get(k) for k in env)
+        if "--snapshot-update" in pin["regen"]:
+            writes = bool(config.getoption("update_snapshots", False))
+        if writes and any(f == p or f.startswith(f"{p}/") for f in files for p in paths):
+            out.append(pin["name"])
+    return out
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Bb63b008bba: a pin file is re-recorded by `ddflow pins regenerate`, which asks for the
+    approval; a session started by hand to rewrite one stops before it writes. (`ddflow merge`
+    refuses such content whatever wrote it: `[merge].unapproved_pins`.)"""
+    root = REAL_REPO.resolve()
+    files = {str(i.path.relative_to(root)) for i in items if i.path.is_relative_to(root)}
+    if names := _hand_recorded(config, files):
+        runs = "; ".join(f"ddflow pins regenerate --only {n} --approval request" for n in names)
+        raise pytest.UsageError(
+            "this run would re-record pin files with no approval, and `ddflow merge` refuses "
+            f"what it writes. Re-record them with: {runs} (a person: without --approval)"
+        )
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:

@@ -1,0 +1,349 @@
+"""Bb63b008bba: a BEHAVIOURAL pin could be re-recorded with no approval by running its test with
+`DDFLOW_UPDATE_GOLDEN=1` (or `pytest --snapshot-update`), and `ddflow merge` landed it: the merge
+leaves pin files out of review staleness, so the approval is the only check on them.
+
+`[merge].unapproved_pins = "refuse"` (default): the merge, and the completion of a branch landed
+by hand, refuse a behavioural pin whose content no `pins regenerate` recorded. What a sync
+brought from the base is not the item's; the refusal names the approved command."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from helpers import git
+
+from ddflow import api
+from ddflow.api import pin_evidence as PEV
+from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import actors as A
+from ddflow.services import approval as AP
+from ddflow.services.ask import engine as E
+
+#: The pin is what `code.txt` says, line by line, with a header: a "snapshot" of behaviour.
+GEN = """\
+import sys
+from pathlib import Path
+
+want = "".join(f"out: {ln}\\n" for ln in Path("code.txt").read_text().splitlines())
+pin = Path("snap.txt")
+if "--check" in sys.argv:
+    sys.exit(0 if pin.exists() and pin.read_text() == want else 1)
+pin.write_text(want)
+"""
+
+RECIPES = """\
+[[pin]]
+name = "golden-snapshots"
+files = ["snap.txt"]
+check = ["{python}", "gen.py", "--check"]
+regen = ["{python}", "gen.py"]
+"""
+
+LINES = [f"line {n}" for n in range(12)]
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+
+
+def _commit(tree: Path, message: str) -> None:
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", message)
+
+
+def _code(tree: Path, lines: list[str]) -> None:
+    (tree / "code.txt").write_text("\n".join(lines) + "\n")
+
+
+def _bypass(tree: Path) -> None:
+    """What `DDFLOW_UPDATE_GOLDEN=1 pytest` does: the pin is re-recorded, ddflow is not asked."""
+    subprocess.run([sys.executable, "gen.py"], cwd=tree, check=True)
+
+
+@pytest.fixture
+def proj(repo: Path) -> Path:
+    run_cli(repo, "init")
+    (repo / "gen.py").write_text(GEN)
+    (repo / ".ddflow" / "pins.toml").write_text(RECIPES)
+    _code(repo, LINES)
+    _bypass(repo)
+    _commit(repo, "base")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "code.txt")
+    return repo
+
+
+@pytest.fixture
+def tree(proj: Path) -> Path:
+    code, out, err = run_cli(proj, "--json", "claim", "T1", agent="bot")
+    assert code == 0, out + err
+    return Path(json.loads(out)["worktree"])
+
+
+def _regenerate(tree: Path, *args: str, agent: str = "bot"):
+    return run_cli(tree, "pins", "regenerate", "--only", "golden-snapshots", *args, agent=agent)
+
+
+def _approved(proj: Path, tree: Path) -> str:
+    """The whole route: the agent files the request, a person answers, the agent re-runs."""
+    code, out, err = _regenerate(tree, "--approval", "request")
+    assert code == 3, out + err
+    log = EventLog(proj, "bot")
+    rows = asks_of(fold(log.read_all(), strict=False))
+    (aid,) = [k for k, r in rows.items() if r["verb"] == "pins.regenerate" and not r["used"]]
+    cfg = Config.load(proj)
+    E.answer(
+        log, cfg, aid, "approved", actor=A.resolve_actor(cfg, "me"), digest=rows[aid]["digest"]
+    )
+    code, out, err = _regenerate(tree, "--approval", aid)
+    assert code == 0, out + err
+    return aid
+
+
+def _events(proj: Path) -> list:
+    return [e for e in EventLog(proj, "probe").read_all() if e.kind == "pins.regenerated"]
+
+
+def _merge(proj: Path):
+    return api.merge_item(proj, "T1", agent="bot")
+
+
+def test_a_pin_re_recorded_outside_the_approved_route_does_not_merge(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work, and the pin with it")
+    before = git(proj, "rev-parse", "main")
+    out = _merge(proj)
+    assert out.exit == 3, (out.exit, out.reason)
+    assert "snap.txt" in out.reason and "nothing was merged" in out.reason
+    assert "ddflow pins regenerate --only golden-snapshots --approval request" in out.reason
+    assert git(proj, "show", "main:snap.txt") == git(proj, "show", f"{before}:snap.txt")
+
+
+def test_the_approved_route_merges(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _approved(proj, tree)
+    _commit(tree, "work, and the approved pin")
+    (ev,) = _events(proj)
+    assert list(ev.data["vouched"]) == ["snap.txt"] and ev.data["proved"] == "approval"
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_a_bypassed_pin_can_still_be_approved_and_the_request_shows_its_diff(proj, tree):
+    _code(tree, [*LINES, "sneaked in"])
+    _bypass(tree)
+    _commit(tree, "work")
+    assert _merge(proj).exit == 3
+    aid = _approved(proj, tree)  # the pin is current: nothing is re-recorded, its content is
+    rows = asks_of(fold(EventLog(proj, "bot").read_all(), strict=False))
+    assert rows[aid]["used"] == 1
+    asked = [e for e in EventLog(proj, "p").read_all() if e.kind == "ask.requested"]
+    assert "+out: sneaked in" in json.dumps(asked[-1].data)
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_an_edit_after_the_approval_is_not_covered_by_it(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _approved(proj, tree)
+    _commit(tree, "approved")
+    _code(tree, [*LINES, "new", "and more"])
+    _bypass(tree)
+    _commit(tree, "bypassed")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
+def test_a_person_re_records_without_an_approval_and_it_merges(proj, tree):
+    _code(tree, [*LINES, "new"])
+    code, out, err = _regenerate(tree, agent="")
+    assert code == 0, out + err
+    _commit(tree, "work")
+    assert _events(proj)[-1].data["proved"] == "person"
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def _main_moves(proj: Path) -> None:
+    _code(proj, ["changed on main", *LINES[1:]])
+    _bypass(proj)
+    _commit(proj, "main's own pin")
+
+
+def test_what_a_sync_brought_from_main_is_not_blamed_on_the_item(proj, tree):
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "work with no pin")
+    _main_moves(proj)
+    git(tree, "merge", "-q", "--no-edit", "main")
+    _main_moves_again = (proj / "code.txt").read_text() + "later\n"
+    (proj / "code.txt").write_text(_main_moves_again)
+    _bypass(proj)
+    _commit(proj, "main moves past the sync")
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_an_approved_pin_merged_cleanly_with_mains_is_covered(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _approved(proj, tree)
+    _commit(tree, "approved")
+    _main_moves(proj)
+    git(tree, "merge", "-q", "--no-edit", "main")
+    text = (tree / "snap.txt").read_text()
+    assert "changed on main" in text and "new" in text  # neither side's own content
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_an_approved_pin_rebased_onto_main_is_covered(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _approved(proj, tree)
+    _commit(tree, "approved")
+    _main_moves(proj)
+    git(tree, "rebase", "-q", "main")
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_a_merge_commit_that_rewrites_the_pin_itself_is_refused(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _approved(proj, tree)
+    _commit(tree, "approved")
+    _main_moves(proj)
+    git(tree, "merge", "-q", "--no-commit", "main")
+    (tree / "snap.txt").write_text((tree / "snap.txt").read_text() + "slipped into the merge\n")
+    _commit(tree, "merge main")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
+def test_the_branch_cannot_reclassify_its_way_past(proj, tree):
+    """Which pins are behavioural is the target's word: a branch that drops the recipe, or lists
+    it as derived in its own config, changes nothing."""
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    (tree / ".ddflow" / "pins.toml").write_text(
+        RECIPES.replace("golden-snapshots", "readme-x").replace("snap.txt", "else.txt")
+    )
+    with (tree / ".ddflow" / "config.toml").open("a") as f:
+        f.write('\n[pins]\nderived = ["golden-*"]\nbehavioural = []\n')
+    _commit(tree, "work")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
+def test_a_deleted_pin_is_a_change_too(proj, tree):
+    (tree / "snap.txt").unlink()
+    _commit(tree, "no more snapshot")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
+def test_a_derived_pin_needs_no_record(proj, tree):
+    code, _o, err = run_cli(proj, "config", "pins.derived", '["golden-*"]', "--local")
+    assert code == 0, err
+    code, _o, err = run_cli(proj, "config", "pins.behavioural", "[]", "--local")
+    assert code == 0, err
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_warn_lands_it_and_says_so(proj, tree):
+    code, _o, err = run_cli(proj, "config", "merge.unapproved_pins", "warn", "--local")
+    assert code == 0, err
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    said: list[str] = []
+    out = api.merge_item(proj, "T1", agent="bot", on_progress=said.append)
+    assert out.exit == 0, out.reason
+    assert any("snap.txt" in s and "ddflow pins regenerate" in s for s in said), said
+
+
+def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    git(proj, "merge", "-q", "--no-ff", "--no-edit", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
+    code, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
+    assert code == 1 and "snap.txt" in out + err, out + err
+    assert "ddflow pins regenerate --only golden-snapshots --approval request" in out + err
+    late = _merge(proj)  # recording that landing now is refused for the same reason
+    assert late.exit == 3 and "snap.txt" in late.reason, late.reason
+    _approved(proj, tree)  # and the approved route, in the item's tree, settles both
+    code, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
+    assert "snap.txt" not in out + err, out + err
+
+
+def _facts(proj: Path, tree: Path) -> dict | None:
+    cfg = Config.load(proj)
+    only = "golden-snapshots"
+    return PEV.Previews(proj, tree, cfg, only, None, lambda: None, None, "bot").facts()
+
+
+def test_the_small_diff_policy_rule_counts_what_is_already_in_the_tree(proj, tree):
+    """`pins_snapshot` approves a small diff: a regeneration that changes nothing must not read
+    as zero lines while the approval would cover a bypassed re-recording."""
+    _code(tree, [*LINES, "a", "b", "c"])
+    _bypass(tree)
+    assert _facts(proj, tree) == {"changed_lines": 3, "files": ["snap.txt"]}
+    _commit(tree, "work")
+    assert _facts(proj, tree) == {"changed_lines": 3, "files": ["snap.txt"]}
+
+
+def test_a_current_pin_with_nothing_owed_spends_and_records_nothing(proj, tree):
+    code, out, err = _regenerate(tree, "--approval", "request")
+    assert code == 3 and "ALSO COVERED" not in out + err
+    code, _o, err = _regenerate(tree, agent="")
+    assert code == 0, err
+    assert _events(proj) == []
+
+
+def test_an_approval_covers_only_its_own_recipe(proj, tree):
+    """Two behavioural pins bypassed, one approved: the other still refuses."""
+    two = RECIPES + RECIPES.replace("golden-snapshots", "loop-transcript").replace(
+        "snap.txt", "loop.txt"
+    ).replace("gen.py", "gen2.py")
+    for top in (proj, tree):
+        (top / ".ddflow" / "pins.toml").write_text(two)
+        (top / "gen2.py").write_text(GEN.replace("snap.txt", "loop.txt"))
+    _commit(proj, "a second pin's recipe")
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    subprocess.run([sys.executable, "gen2.py"], cwd=tree, check=True)
+    _commit(tree, "work")
+    _approved(proj, tree)
+    out = _merge(proj)
+    assert out.exit == 3 and "loop.txt" in out.reason and "snap.txt" not in out.reason, out.reason
+
+
+def test_a_git_that_cannot_answer_refuses(proj, tree, monkeypatch):
+    from ddflow.services import pins_cover as PC
+
+    _code(tree, [*LINES, "new"])
+    _commit(tree, "work")
+
+    def broken(*_a, **_k):
+        raise PC.CannotTell("git timed out")
+
+    monkeypatch.setattr(PC, "unapproved", broken)
+    out = _merge(proj)
+    assert out.exit == 3 and "git timed out" in out.reason, out.reason

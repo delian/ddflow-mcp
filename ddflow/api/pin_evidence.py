@@ -13,6 +13,7 @@ from ..services import pins as PN
 from ..services import pins_evidence as PE
 from ..services import pins_written as PW
 from ..services.approvals import policy as PO
+from . import pin_vouch as PV
 
 
 def pins_document(a) -> str:
@@ -40,15 +41,25 @@ class Previews:
     and the facts the snapshot policy rule reads are the same diff (PIN-snapshot-policy)."""
 
     def __init__(
-        self, primary: Path, repo: Path, cfg, only: str, previewer, tick_of, names=None
+        self, primary: Path, repo: Path, cfg, only: str, previewer, tick_of, names=None, agent=""
     ) -> None:
         self._args = (primary, repo, cfg, only, previewer, tick_of, names)
+        self._agent = agent
         self._got: PE.Preview | None = None
+        self._owed: PE.Preview | None = None
 
     def get(self) -> PE.Preview:
         if self._got is None:
             self._got = self._compute()
         return self._got
+
+    def owed(self) -> PE.Preview:
+        """The behavioural content already in the tree with no record behind it: the approval
+        would cover it too, so it is shown and counted (Bb63b008bba)."""
+        if self._owed is None:
+            primary, repo, _cfg, only, _p, _t, names = self._args
+            self._owed = PV.owed_preview(primary, repo, self._agent, [only] if only else names)
+        return self._owed
 
     def _compute(self) -> PE.Preview:
         primary, repo, cfg, only, previewer, tick_of, names = self._args
@@ -70,16 +81,16 @@ class Previews:
     def facts(self) -> dict | None:
         """What the snapshot rule reads: the lines the regeneration would change and the files,
         or None when no diff could be computed. A binary change counts as over any budget."""
-        prev = self.get()
-        if prev.unavailable:
+        prev, owed = self.get(), self.owed()
+        if prev.unavailable or owed.unavailable:
             return None
+        diffs = (*prev.diffs, *owed.diffs)
         cfg = self._args[2]
         over = cfg.pins.snapshot_max_lines + 1
         lines = sum(
-            (d.added + d.removed) or (over if d.note.startswith("binary") else 0)
-            for d in prev.diffs
+            (d.added + d.removed) or (over if d.note.startswith("binary") else 0) for d in diffs
         )
-        return {"changed_lines": lines, "files": [d.path for d in prev.diffs]}
+        return {"changed_lines": lines, "files": list(dict.fromkeys(d.path for d in diffs))}
 
     def lines(self, st, agent: str) -> list[str]:
         """The request's evidence lines: the item(s) the agent holds and the diff."""
@@ -92,13 +103,20 @@ class Previews:
             and i.lease.holder == agent
             and i.lease.live(now, cfg.lease.grace_s)
         )
-        return PE.evidence_lines(
-            self.get(),
-            items=items,
-            max_lines=cfg.pins.evidence_lines,
-            chars=cfg.approvals.reason_chars,
-            max_files=cfg.pins.evidence_files,
-        )
+        bounds = {
+            "max_lines": cfg.pins.evidence_lines,
+            "chars": cfg.approvals.reason_chars,
+            "max_files": cfg.pins.evidence_files,
+        }
+        out = PE.evidence_lines(self.get(), items=items, **bounds)
+        owed = self.owed()
+        if owed.diffs or owed.unavailable:
+            out.append(
+                "  ALSO COVERED: this content is already in the tree, re-recorded with no approval "
+                "on record (compared with where the branch forked)"
+            )
+            out += PE.diff_lines(owed, **bounds)
+        return out
 
 
 def snapshot_rule_on(cfg, approval: str) -> bool:

@@ -179,6 +179,11 @@ def in_order(recipes: list[Recipe]) -> list[Recipe]:
     return done
 
 
+#: Set for a recipe's ``regen`` command only: a test session that would re-record a pin file can
+#: tell the approved route from a hand-run `DDFLOW_UPDATE_GOLDEN=1` (Bb63b008bba). It guides an
+#: honest author; the control is `[merge].unapproved_pins`.
+ROUTE_ENV = "DDFLOW_PINS_REGENERATE"
+
 #: (a callback, its interval in seconds): called while a recipe command runs.
 Tick = tuple[Callable[[], None], float]
 
@@ -197,7 +202,8 @@ def _run(
     # Not the caller's git repository: run by the post-merge hook this inherits GIT_DIR and
     # GIT_INDEX_FILE, and the tests it runs then commit "init" to the worktree (B683c75d7b3).
     env = {k: v for k, v in without_git_identity().items() if k not in REPO_VARS}
-    env.update(dict(r.env) if write else {})
+    env.pop(ROUTE_ENV, None)
+    env.update({**dict(r.env), ROUTE_ENV: "1"} if write else {})
     if not write:
         env.pop("DDFLOW_UPDATE_GOLDEN", None)
     env.pop("PYTEST_XDIST_WORKER", None)

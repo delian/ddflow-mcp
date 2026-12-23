@@ -45,6 +45,27 @@ A `pins.regenerated` event records it. `[pins].behavioural` lists the pins that 
 behaviour (golden snapshots, transcripts, result schemas): those, and any recipe in neither list,
 still ask a person. A name in both lists is behavioural. The lists are the operator's to edit.
 
+## A behavioural pin nobody approved does not land
+
+A pin's test re-records it when it runs with `DDFLOW_UPDATE_GOLDEN=1` or `--snapshot-update`, and
+asks nobody. So an approved `pins regenerate`, or a person's own, records the content it stands
+behind (`pins.regenerated`, field `vouched`: each file's git blob), and `ddflow merge` traces every
+behavioural pin the branch changed back to such a record (`[merge].unapproved_pins`, default
+`refuse`; `warn` lands it and says so). `ddflow complete` asks the same of a branch that was landed
+by hand. What the branch got from its base is not counted: a sync, git's own clean merge of the two
+sides, and a rebase of a recorded change. Which pins count is the target's recipes joined with the
+branch's, read with the primary checkout's configuration.
+
+The way out is the command the refusal names, `ddflow pins regenerate --only NAME --approval
+request`, run in the item's worktree. It works on a pin that is already current: the request lists
+that content under `ALSO COVERED`, compared with where the branch forked, and the approval puts it
+on record. A person runs the same command without `--approval`. A branch re-recorded by an older
+ddflow has no such record and is asked once more. One case is not seen: a branch fast-forwarded
+onto its target by hand leaves no sign of where it began.
+
+In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
+command. That only helps an honest author; the merge is the control.
+
 ## Behavioural pins by policy, and the pin diff in review
 
 The standing rule `pins_snapshot` (off by default; add it to `[approvals].policy` and
