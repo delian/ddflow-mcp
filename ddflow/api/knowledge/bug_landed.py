@@ -4,6 +4,10 @@ The landing must be on the base and its first parent must provide the unfixed tr
 regression test runs on both, and where the report has a captured pytest assertion, that
 same assertion must fail on the parent: an unrelated red-to-green transition is not proof
 of this bug's repair (B-landed-check-wrong-commit).
+
+Ports and adapters: this API orchestrates the existing ``CI.merge_tree`` worktree boundary,
+``services.testrunner`` readers and ``services.gates`` command-execution port. Those reused
+layers own filesystem, runner-specific collection and subprocess work; no new adapter is added.
 """
 
 from __future__ import annotations
@@ -73,8 +77,30 @@ class _Observation:
     unavailable: str = ""
 
 
+def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader) -> bool:
+    """Only a completed, non-empty collection can settle a parametrized or inherited node."""
+    listing = reader.collect_command(command, [reader.file_of(test)], tree)
+    if not listing:
+        return False
+    seen: list[str] = []
+    outcome, _ = G.run_command_gate(
+        G.GateDef(id="regression_check", title="regression test collection", command=listing),
+        tree,
+        cfg=cfg,
+        code_root=repo,
+        keep_output=lambda out: seen.append(out) or "",
+    )
+    listed = reader.listed_ids("".join(seen)) if outcome == "passed" else set()
+    if not listed or test in listed:
+        return False
+    # A different parametrization (including the former unparametrized id) is exact absence,
+    # not an ambiguous parent listing. Non-parametrized child ids stay conservative.
+    exact_pytest_case = reader is TR.PYTEST and reader.needs_listing(test)
+    return exact_pytest_case or not any(reader.names(test, w) for w in listed)
+
+
 def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
-    """The whole failure evidence for ``test`` on ``sha``; None when its file is absent.
+    """The whole failure evidence for ``test`` on ``sha``; None when its node is absent.
 
     Read the runner's full parsed reasons/details, not its short presentation tail. Anything
     missing or deliberately suppressed is NOT silently interpreted as a newly introduced test.
@@ -89,14 +115,16 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         command = TS.run_command(defn.command if defn else "", [test], tree)
         if not command:
             return _Observation(unavailable="no runnable pytest command")
+        reader = TR.reader_for(command, cfg)
+        needs_collection = reader is TR.PYTEST or reader.needs_listing(test)
+        if needs_collection and _listing_proves_absent(repo, cfg, command, tree, test, reader):
+            return None  # A completed, non-empty collection proves this node did not exist.
         outcome, ev = G.run_command_gate(
             G.GateDef(id="regression_check", title="regression test", command=command),
             tree,
             cfg=cfg,
             code_root=repo,
         )
-    if TR.reader_for(command, cfg).not_found(ev):
-        return None  # The module existed; this particular regression node did not.
     if outcome == "passed":
         return _Observation(passed=True)
     if outcome != "failed":
