@@ -10,6 +10,7 @@ from ...core import progress as PR
 from ...infra import worktree as W
 from ...services import gates as G
 from ...services.gates import running as RUN
+from ...services.gates import suite_shape as SS
 from ._autosync import before_gate
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
@@ -50,6 +51,15 @@ def _refuse_repeated_failure(log, cfg, st, item: str, gate: str, cwd) -> O.Outco
             looping=[f.__dict__],
         )
     return None
+
+
+def _expected_s(cfg, gdef) -> int:
+    """How long this gate run may take, for its started-marker: the gate's timeout, plus the
+    suite-slot wait when the command queues for one, itself or in the `ci run` it nests
+    (B-gate-run-marker-omits-suite-wait). An unlimited timeout adds nothing: a queueing run
+    is then covered for its wait, one that never queues stays 0, "unknown"."""
+    queues = SS._runs_whole_suite(gdef) or SS._runs_nested_ci(gdef.command)
+    return RUN.span_s(gdef.timeout_s, cfg.ci.suite_wait_s if queues else 0)
 
 
 def _mark_or_refuse_twin(repo, item, gate, started_on, expected_s=0):
