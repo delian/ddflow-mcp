@@ -227,7 +227,7 @@ async function setup(ctx) {
       );
     });
   }
-  if (ctx.event && (EVENTS.session_start || EVENTS.session_end)) {
+  if (EVENTS.session_start || EVENTS.session_end) {
     (async () => {
       try {
         for await (const ev of ctx.event.subscribe()) {

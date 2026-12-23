@@ -85,7 +85,7 @@ if (out.setup === "function") {
     out.system = comp.system;
   }
   drop();
-  await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 0));
 }
 console.log(JSON.stringify(out));
 """
