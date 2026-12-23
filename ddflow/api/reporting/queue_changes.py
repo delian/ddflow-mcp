@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .._base import events_or_read
+from ..knowledge.bug_tasks import _needs_fix_task
 from .delta import _OneRead, _parse_since
 from .delta_sections import DeltaContext, _bugs, _ids, _progress
 
@@ -19,7 +20,7 @@ from .delta_sections import DeltaContext, _bugs, _ids, _progress
 def queue_inputs(
     repo: Path, log: Any, cfg: Any, st: Any, since: str, now: float, agent: str
 ) -> dict[str, Any]:
-    """``events``, ``plan`` and ``changes`` for the queue view. The events are the ones the
+    """``events``, ``plan``, ``unfiled`` and ``changes`` for the queue view. The events are the ones the
     state was folded from: the log is not parsed again for each of them.
     ``since``: a duration back or a date or time, default ``[delta].coordinator_since``;
     ``ValueError`` when it is neither or in the future."""
@@ -31,6 +32,9 @@ def queue_inputs(
     return {
         "events": ctx.events,
         "plan": ctx.plan,
+        "unfiled": frozenset(
+            b.id for b in st.bugs.values() if b.open and _needs_fix_task(st, b, cfg)
+        ),
         "changes": {
             "since": since or cfg.delta.coordinator_since,
             "added": _ids(ctx.recent, ("task.added",)),

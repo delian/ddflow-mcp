@@ -47,20 +47,23 @@ def _severity(bug: Any) -> str:
     return sev if sev in _SEVERITIES else "unspecified"
 
 
-def _bugs(st: State, cfg: Config, phase: str) -> dict[str, Any]:
+def _bugs(st: State, cfg: Config, phase: str, unfiled: frozenset[str]) -> dict[str, Any]:
     bugs = _phase_bugs(st, phase)
-    # One pass over the items, not one search per bug: a bug is covered when a task that is
-    # neither removed nor finished was filed to fix it.
-    live = [i for i in st.items.values() if not i.removed and not i.terminal]
-    live_ids = {i.id for i in live}
-    covered = {b for i in live for b in fixes_of(st, i.id, cfg)}
+    # ``unfiled`` is `bug file_tasks`' answer (the link a bug carries). A task also covers a
+    # bug by naming it (a hand-filed `fix-<bug>`), read in one pass over the items.
+    covered = {
+        b
+        for i in st.items.values()
+        if not i.removed and not i.terminal
+        for b in fixes_of(st, i.id, cfg)
+    }
     severity = dict.fromkeys(_SEVERITIES, 0)
     without = []
     for b in bugs:
         if not b.open:
             continue
         severity[_severity(b)] += 1
-        if b.id not in covered and b.fix_task not in live_ids:
+        if b.id in unfiled and b.id not in covered:
             without.append(b)
     without.sort(key=lambda b: (_SEVERITIES.index(_severity(b)), b.id))
     by_state = Counter(b.resolution or "open" for b in bugs)
@@ -145,8 +148,8 @@ def _chain(st: State, cfg: Config, phase: str) -> dict[str, Any]:
 def build(
     st: State, cfg: Config, inputs: Mapping[str, Any], phase: str = "", full: bool = False
 ) -> dict[str, Any]:
-    """The figures. ``inputs``: ``plan`` (a scheduler plan, splitting the open tasks) and
-    ``changes`` (``since`` and the ids per kind of change). Lists are cut at
+    """The figures. ``inputs``: ``plan`` (a scheduler plan, splitting the open tasks),
+    ``unfiled`` (the open bugs `bug file_tasks` would file a task for) and ``changes`` (``since`` and the ids per kind of change). Lists are cut at
     ``[delta].data_rows`` (``full`` lifts it where ``[output].allow_full`` lets it) and the
     cut is counted as ``<key>_more``; the counts are never cut."""
     tasks = st.tasks(phase)
@@ -154,7 +157,7 @@ def build(
     since = changes.pop("since")
     data: dict[str, Any] = {
         "tasks": _tasks(st, inputs["plan"], phase),
-        "bugs": _bugs(st, cfg, phase),
+        "bugs": _bugs(st, cfg, phase, inputs["unfiled"]),
         "phases": _phase_rows(st, phase),
         "priority": _priorities(tasks),
         "waves": _waves(tasks),

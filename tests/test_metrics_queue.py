@@ -206,3 +206,14 @@ def test_a_padded_severity_sorts_where_it_is_counted(repo):
     bugs = _queue(repo, "--full")["bugs"]
     assert bugs["open_by_severity"]["high"] == 1
     assert bugs["without_fix_task"] == ["Z-padded", "Z-low"]
+
+
+def test_a_report_against_another_bugs_fix_task_has_no_fix_task(repo):
+    """A bug linked to a live task that fixes a different bug stays open when that task
+    completes, so it is listed as lacking a fix task."""
+    _ok(repo, "init")
+    _ok(repo, "task", "add", "fix-K1", "--title", "fix one", "--globs", "a.py")
+    log = EventLog(repo, "seeder")
+    log.append("bug.found", "K1", {"summary": "one", "fix_task": "fix-K1"})
+    log.append("bug.found", "K2", {"summary": "two", "fix_task": "fix-K1"})
+    assert _queue(repo, "--full")["bugs"]["without_fix_task"] == ["K2"]
