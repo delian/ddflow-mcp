@@ -60,6 +60,13 @@ def _dir(repo: Path, item: str) -> Path:
     return Path(repo) / ".ddflow" / RUNS_DIR / item
 
 
+def span_s(budget_s: float, suite_wait_s: float) -> int:
+    """The ``expected_s`` of a run that may queue for a host suite slot: its budget and the
+    slot wait, twice (`suitelock.hold` starts the wait afresh at the head of the line). The one
+    computation `gate run` and `ci run` share."""
+    return int(budget_s + 2 * max(0, suite_wait_s))
+
+
 def mark_started(
     repo: Path, item: str, gate: str, sha: str = "", expected_s: int = 0
 ) -> Marker | None:

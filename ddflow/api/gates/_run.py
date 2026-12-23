@@ -50,6 +50,7 @@ from ._execute import (  # noqa: F401  (the names this module's callers and test
 )
 from ._query import _order_gate, _recorded_since, _resolve
 from ._run_refuse import (  # noqa: F401 -- re-exported: callers keep importing these from `_run`
+    _expected_s,
     _mark_or_refuse_twin,
     _merged_tree_run,
     _refuse_before_start,
@@ -247,7 +248,7 @@ def run(
             return covered
         started_on = G.tree_identity(cwd)
         marker, start_refusal = _start_marker_and_record(
-            repo, item, gate, started_on, log, forced, gdef.timeout_s
+            repo, item, gate, started_on, log, forced, _expected_s(cfg, gdef)
         )
         if start_refusal is not None:
             return start_refusal
