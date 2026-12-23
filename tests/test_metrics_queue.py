@@ -196,3 +196,13 @@ def test_mcp_answers_the_same_figures(repo):
     cli = _queue(repo, "--full")
     for key in ("tasks", "bugs", "phases", "priority", "waves", "chain"):
         assert got["metrics"][key] == cli[key], key
+
+
+def test_a_padded_severity_sorts_where_it_is_counted(repo):
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    log.append("bug.found", "Z-low", {"summary": "one", "severity": "low"})
+    log.append("bug.found", "Z-padded", {"summary": "two", "severity": " High "})
+    bugs = _queue(repo, "--full")["bugs"]
+    assert bugs["open_by_severity"]["high"] == 1
+    assert bugs["without_fix_task"] == ["Z-padded", "Z-low"]

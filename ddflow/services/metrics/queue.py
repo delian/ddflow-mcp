@@ -41,6 +41,12 @@ def _phase_bugs(st: State, phase: str) -> list:
     return [b for b in bugs if phase in (PR.phase_of(st, b.item), PR.phase_of(st, b.fix_task))]
 
 
+def _severity(bug: Any) -> str:
+    """The bug's severity bucket: what it is counted under and sorted by."""
+    sev = (bug.severity or "").strip().lower()
+    return sev if sev in _SEVERITIES else "unspecified"
+
+
 def _bugs(st: State, cfg: Config, phase: str) -> dict[str, Any]:
     bugs = _phase_bugs(st, phase)
     # One pass over the items, not one search per bug: a bug is covered when a task that is
@@ -53,16 +59,10 @@ def _bugs(st: State, cfg: Config, phase: str) -> dict[str, Any]:
     for b in bugs:
         if not b.open:
             continue
-        sev = (b.severity or "").strip().lower()
-        severity[sev if sev in severity else "unspecified"] += 1
+        severity[_severity(b)] += 1
         if b.id not in covered and b.fix_task not in live_ids:
             without.append(b)
-    without.sort(
-        key=lambda b: (
-            _SEVERITIES.index(s) if (s := (b.severity or "").lower()) in _SEVERITIES else 4,
-            b.id,
-        )
-    )
+    without.sort(key=lambda b: (_SEVERITIES.index(_severity(b)), b.id))
     by_state = Counter(b.resolution or "open" for b in bugs)
     return {
         "total": len(bugs),
