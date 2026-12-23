@@ -64,6 +64,8 @@ from .writing import write_json
 
 FALLBACK_ENV = "DDFLOW_MCP_SHIM"  # "0": run the previous entry (`ddflow.surfaces.mcp`) instead
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
+#: Methods that may change something. The shim cannot tell which tools only read: all count.
+WRITES = ("tools/call",)
 
 
 def _no_constant(name: str) -> None:
@@ -321,7 +323,7 @@ class Shim:
                 self._cancelled.discard(rid)
             w.kill()
             if own_pending is not None:
-                commit_client_response(self, cid, rid, lost(cid, method), has_id)
+                commit_client_response(self, cid, rid, lost(cid, method in WRITES), has_id)
 
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
@@ -354,7 +356,7 @@ class Shim:
             self.cv.notify_all()
         w.ready.set()
         for rid, (cid, has_id, method, _w) in orphans:
-            commit_client_response(self, cid, rid, lost(cid, method), has_id)
+            commit_client_response(self, cid, rid, lost(cid, method in WRITES), has_id)
 
     def shutdown(self) -> None:
         RT.shutdown(self)

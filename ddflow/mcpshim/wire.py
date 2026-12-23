@@ -77,12 +77,11 @@ def fail(rid: Any, code: int, message: str, ddflow: str, **extra: Any) -> dict[s
     return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message, "data": data}}
 
 
-def lost(rid: Any, method: str = "") -> dict[str, Any]:
-    """The answer to a call whose worker is gone. `method` is given once the call was handed to
-    the worker: a tool may have done its work before the reply was lost (a merge lands, then the
-    reply goes missing), and the shim cannot tell which tools only read, so every tool call's
-    outcome is unknown. A call never handed over, or any other method (a read), is repeatable."""
-    if method == "tools/call":
+def lost(rid: Any, unknown: bool = False) -> dict[str, Any]:
+    """The answer to a call whose worker is gone. `unknown`: it was handed to the worker and may
+    have done its work before the reply was lost (a merge lands, then the reply goes missing), so
+    it must be checked, not repeated. Otherwise it never ran or only read: repeat it."""
+    if unknown:
         return fail(
             rid,
             WORKER_LOST,
