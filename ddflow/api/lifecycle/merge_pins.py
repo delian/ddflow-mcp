@@ -92,30 +92,46 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
+def _landed_tip(repo: Path, it: Any, v: Any) -> str:
+    """The branch, or the last commit of one the forge deleted after it merged; "" when neither
+    is here (said in ``v`` when something did land)."""
+    if W.branch_exists(repo, it.branch):
+        return it.branch
+    if not _by_forge(it):
+        return ""
+    if it.pr.head_sha and W.rev(repo, it.pr.head_sha):
+        return it.pr.head_sha
+    v.warnings.append(
+        f"whether the behavioural pins of {it.branch} were approved could not be checked: the "
+        "branch is gone and its last commit is not in this clone"
+    )
+    return ""
+
+
+def _by_forge(it: Any) -> bool:
+    return bool(it.pr and it.pr.state == "merged")
+
+
+def _landed_on(repo: Path, cfg: Any, it: Any, tip: str) -> str:
+    """What ``tip`` is judged against; "" when it has not landed (a blocker of its own)."""
+    base = it.base if it.base and W.rev(repo, it.base) else ""
+    base = base or cfg.worktree.base_ref or W.default_branch(repo)
+    if W.is_merged(repo, tip, base):
+        return base
+    if not _by_forge(it):
+        return ""
+    # a request the forge squashed or rebased: the base holds the pin now, so the branch is
+    # judged against what it last took from the base
+    fork = W.git(repo, "merge-base", base, tip)
+    return fork.out.strip() if fork.ok else base
+
+
 def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella: Any) -> None:
     """Add to the completion verdict ``v`` a branch that reached its base without `ddflow merge`
     (which checks this itself) and carries such a pin."""
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
-    base = it.base if it.base and W.rev(repo, it.base) else ""
-    base = base or cfg.worktree.base_ref or W.default_branch(repo)
-    by_forge = bool(it.pr and it.pr.state == "merged")
-    tip = it.branch
-    if not W.branch_exists(repo, tip):
-        tip = it.pr.head_sha if by_forge else ""  # the forge deletes a merged branch
-        if not (tip and W.rev(repo, tip)):
-            if by_forge:
-                v.warnings.append(
-                    f"whether the behavioural pins of {it.branch} were approved could not be "
-                    "checked: the branch is gone and its last commit is not in this clone"
-                )
-            return
-    if not W.is_merged(repo, tip, base):
-        if not by_forge:
-            return  # nothing landed: an unmerged branch is a blocker of its own
-        # a request the forge squashed or rebased: the base holds the pin now, so the branch is
-        # judged against what it last took from the base
-        fork = W.git(repo, "merge-base", base, tip)
-        base = fork.out.strip() if fork.ok else base
-    if why := _why(repo, cfg, log, base, tip):
+    tip = _landed_tip(repo, it, v)
+    base = _landed_on(repo, cfg, it, tip) if tip else ""
+    if base and (why := _why(repo, cfg, log, base, tip)):
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)
