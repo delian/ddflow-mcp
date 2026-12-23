@@ -92,7 +92,8 @@ def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str,
         return False
     # A different parametrization (including the former unparametrized id) is exact absence,
     # not an ambiguous parent listing. Non-parametrized child ids stay conservative.
-    return reader.needs_listing(test) or not any(reader.names(test, w) for w in listed)
+    exact_pytest_case = reader is TR.PYTEST and reader.needs_listing(test)
+    return exact_pytest_case or not any(reader.names(test, w) for w in listed)
 
 
 def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:

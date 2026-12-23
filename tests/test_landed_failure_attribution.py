@@ -21,6 +21,7 @@ from ddflow import api
 from ddflow.infra import proc as P
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.services.testrunner.declared import DeclaredRunner, Spec
 
 try:
     from ddflow.api.knowledge import bug_landed as BL
@@ -288,6 +289,19 @@ def test_xdist_a_new_case_of_an_inherited_node_keeps_the_ordinary_landing_check(
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_a_declared_parent_only_listing_does_not_prove_child_absence(repo, monkeypatch):
+    child = "tests/test_a.py::TestChild::test_pin"
+    reader = DeclaredRunner(Spec("custom", match=r"^run-tests$", collect="{command} --list {ids}"))
+
+    def parent_listing(_gate, _tree, **kwargs):
+        kwargs["keep_output"]("tests/test_a.py::TestChild\n")
+        return "passed", {}
+
+    monkeypatch.setattr(BL.G, "run_command_gate", parent_listing)
+
+    assert not BL._listing_proves_absent(repo, None, "run-tests", repo, child, reader)
 
 
 def test_xdist_a_filtered_existing_node_is_not_a_missing_test(repo):
