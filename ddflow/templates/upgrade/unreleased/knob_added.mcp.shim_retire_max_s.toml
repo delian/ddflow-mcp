@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.shim_retire_max_s"
+new = '21600.0'
+why = "The longest a replaced MCP worker is left to a running call before it is ended."
+impact = "additive"
