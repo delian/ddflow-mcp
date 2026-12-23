@@ -225,29 +225,46 @@ def test_the_renewal_fast_path_folds_identically_to_the_full_window_logic(any_lo
     assert ran
 
 
+def _renew_by_hand(displaced: bool):
+    """An item holding one claim (window ends at 150), renewed at 210 to 260; with
+    `displaced`, another claim over 200..250 is on its record."""
+    from ddflow.core.events import Event
+    from ddflow.core.handlers.leases import _h_lease_renewed
+    from ddflow.core.records import Item, State
+
+    item = Item("T1", "task")
+    item.lease = Lease("a", 100.0, 100.0, 50, event="mine")
+    if displaced:
+        other = _claim(Lease("b", 200.0, 200.0, 50, event="theirs"))
+        item.displaced = [{**other, "by": _claim(item.lease)}]
+    st = State()
+    st.items["T1"] = item
+    data = {"holder": "a", "at": 210.0, "event": "mine"}
+    _h_lease_renewed(st, Event(kind="lease.renewed", subject="T1", agent="a", data=data))
+    return item
+
+
+def test_an_uncontested_renewal_skips_the_window_pass(monkeypatch):
+    """The fast path is really taken: no claim window is widened or met for it."""
+    from ddflow.core.handlers import leases
+
+    built: list[str] = []
+    real = leases._widen
+    monkeypatch.setattr(leases, "_widen", lambda it, *a: built.append(it.id) or real(it, *a))
+    assert _renew_by_hand(displaced=False).lease.renewed_at == 210.0
+    assert built == []
+    _renew_by_hand(displaced=True)
+    assert built == ["T1"]
+
+
 def test_a_renewal_reaching_a_displaced_claim_is_not_skipped_by_the_fast_path(monkeypatch):
     """The displaced-only case, built by hand so no log has to happen to hold it: the
     renewal stretches the displayed window over a claim on the record, which is a contest."""
-    from ddflow.core.events import Event
-    from ddflow.core.handlers.leases import _h_lease_renewed
-    from ddflow.core.records import Item, State, _claim
-
-    def renewed() -> Item:
-        item = Item("T1", "task")
-        item.lease = Lease("a", 100.0, 100.0, 50, event="mine")
-        other = _claim(Lease("b", 200.0, 200.0, 50, event="theirs"))
-        item.displaced = [{**other, "by": _claim(item.lease)}]
-        st = State()
-        st.items["T1"] = item
-        data = {"holder": "a", "at": 210.0, "event": "mine"}
-        _h_lease_renewed(st, Event(kind="lease.renewed", subject="T1", agent="a", data=data))
-        return item
-
-    fast = renewed()
+    fast = _renew_by_hand(displaced=True)
     assert {c["event"] for c in fast.lease_contest} == {"mine", "theirs"}
     with monkeypatch.context() as m:
         ran = _always_run_the_window_pass(m)
-        assert repr(renewed()) == repr(fast)
+        assert repr(_renew_by_hand(displaced=True)) == repr(fast)
     assert ran == ["T1"]
 
 
