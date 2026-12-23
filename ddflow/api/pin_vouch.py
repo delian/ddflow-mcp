@@ -147,6 +147,12 @@ def _answered_for(
     return PW.snapshot(repo, [o.path]).get(o.path) == wrote.get(o.path)
 
 
+def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
+    left = ", ".join(o.path for o in seen if o not in found)
+    why = "not on record (changed while it was checked, or its check failed)"
+    return f"{left}: {why}" if left else ""
+
+
 def settle(
     primary: Path,
     repo: Path,
@@ -171,8 +177,7 @@ def settle(
         return "", False
     # asked after the content was read, so what changed since is left out
     found = [o for o in seen if _answered_for(repo, o, rep.pins, before)]
-    left = ", ".join(o.path for o in seen if o not in found)
-    said = f"{left}: not on record (changed while it was checked, or its check failed)" * bool(left)
+    said = _left_out(seen, found)
     if not found:
         return said, False
     redone = any(p.regenerated for p in ran)
@@ -185,7 +190,7 @@ def settle(
     proved = "approval" if approval else "person"
     record_event(primary, agent, [p.name for p in ran], [o.path for o in found], proved, **facts)
     done = f"already current; its content is now on record: {', '.join(o.path for o in found)}"
-    return "\n".join(filter(None, ["" if redone else done, said])), False
+    return said if redone else "\n".join(filter(None, [done, said])), False
 
 
 def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Outcome) -> O.Outcome:

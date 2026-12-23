@@ -135,10 +135,10 @@ def _landed_on(repo: Path, cfg: Any, it: Any, tip: str) -> str:
     base = base or cfg.worktree.base_ref or W.default_branch(repo)
     if W.is_merged(repo, tip, base):
         return base
-    if not _by_forge(it):
+    if not _by_forge(it) and W.branch_exists(repo, it.branch):
         return ""
-    # a request the forge squashed or rebased: the base holds the pin now, so the branch is
-    # judged against what it last took from the base
+    # a request the forge squashed or rebased, or a branch squashed by hand and deleted: the base
+    # may hold the pin now, so it is judged against what the branch last took from the base
     fork = W.git(repo, "merge-base", base, tip)
     return fork.out.strip() if fork.ok else base
 

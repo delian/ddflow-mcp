@@ -355,6 +355,35 @@ def test_a_deleted_pin_file_is_approved_by_the_same_command(proj, tree):
     assert out.exit == 0, out.reason
 
 
+@pytest.mark.parametrize("how", [("merge", "-q", "--ff-only"), ("reset", "-q", "--hard")])
+def test_commits_another_branch_made_count_when_landed_by_hand(proj, tree, how):
+    """B400d32c560: the item branch's own reflog does not name them; the base's says what it was."""
+    side = proj.parent / "side"
+    git(proj, "worktree", "add", "-q", "-b", "side", str(side))
+    _code(side, [*LINES, "new"])
+    _bypass(side)
+    _commit(side, "bypassed on the side")
+    git(tree, *how, "side")
+    assert "snap.txt" in _fast_forward(proj, tree)
+
+
+def test_a_branch_squashed_by_hand_and_deleted_is_judged(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    code, out, err = run_cli(
+        tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
+        agent="bot",
+    )  # fmt: skip
+    assert code == 0, out + err
+    branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+    git(proj, "merge", "-q", "--squash", branch)
+    git(proj, "commit", "-qm", "squashed")
+    git(tree, "checkout", "-q", "--detach")
+    git(proj, "branch", "-q", "-D", branch)
+    assert "snap.txt" in _blockers(proj)
+
+
 def test_a_hand_landing_nothing_can_date_is_not_passed(proj, tree):
     _code(tree, [*LINES, "new"])
     _bypass(tree)
