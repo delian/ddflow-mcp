@@ -227,9 +227,10 @@ def test_the_context_option_of_grep_is_no_directory(call):
 def test_a_plain_pathspec_is_the_file_and_everything_below_it():
     text = HEAD + 'def test_a():\n    git(ROOT, "grep", "x", "--", "Makefile", "dir.with.dot")\n'
     got = TR.reads_of(text, "tests/test_x.py")
-    assert TR.matches(got, "Makefile") == "Makefile"  # one file: the reads index selects the test
-    assert TR.scanned(got.scans, ["dir.with.dot/deep/file.py"])
-    assert not TR.scanned(got.scans, ["other/file.py"])
+    # not a whole top directory by its name, so the reads index selects the test
+    assert TR.matches(got, "Makefile") == "Makefile"
+    assert TR.matches(got, "dir.with.dot/deep/file.py")
+    assert not TR.matches(got, "other/file.py")
 
 
 def test_a_scan_of_a_temporary_tree_is_no_scan_of_the_repository():
