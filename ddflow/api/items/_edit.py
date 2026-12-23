@@ -17,6 +17,7 @@ from typing import Any
 import ddflow.api.item_moves as IM
 from ddflow.api import items as _items
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import globspec as GS
 from ...core import graph_needs as GN
 from ...core import outcome as O
@@ -438,6 +439,10 @@ def _record_update(
 
     ``written`` is the commit the edit was written against (`services.intent.written_at`): the
     event of a body or globs edit carries it; the answer names the caller's fields only.
+
+    Ports and adapters: this API orchestration reuses ``adapters.clock.CLOCK`` for wall time
+    and the injected event-log/lease services for persistence and overlap decisions. Response
+    formatting stays in this API layer; the diagnostics add no port or external dependency.
     """
     globs = fields.get("globs")
     resources = fields.get("resources")
@@ -446,11 +451,12 @@ def _record_update(
     it = copy.deepcopy(it)
     view = AfterState(log, state)
     with log.transaction():
+        now = CLOCK.wall()
         # Judged on the fold the caller took under this same lock: nothing is appended before
         # the decision, so a second fold of the whole log would only repeat it.
         with pinned_fold(log, state):
             lease, refusal, accepted = (
-                L.plan_retarget(log, cfg, it.id, globs, resources, keep_partial=True)
+                L.plan_retarget(log, cfg, it.id, globs, resources, now=now, keep_partial=True)
                 if globs is not None or resources is not None
                 else (None, "", None)
             )
@@ -463,6 +469,7 @@ def _record_update(
             if globs is not None and accepted is not None
             else []
         )
+        withheld_fields = _withheld_fields(log, cfg, it, lease, withheld, now)
         if withheld:
             # Widening that only partly overlaps another lease takes the rest
             # (B-ddflow-glob-widen-refused-broad): the clashing globs are held back, the
@@ -487,6 +494,7 @@ def _record_update(
         lease_retargeted=lease is not None,
         globs_dropped=_dropped(it, accepted),
         globs_withheld=withheld,
+        **withheld_fields,
         globs_overtook=overtook,
         **_expired_fields(log, cfg, it, lease, accepted, view),
         needs_dropped=[n for n in it.needs if n not in fields["needs"]]
@@ -494,6 +502,61 @@ def _record_update(
         else [],
         tags_dropped=[n for n in it.tags if n not in fields["tags"]] if "tags" in fields else [],
     )
+
+
+def _withheld_fields(log, cfg, it, lease, withheld: list[str], now: float) -> dict[str, Any]:
+    """Name every live holder responsible for a partial update's withheld globs (B218f553414).
+
+    This runs in the same append transaction and at the same instant as ``plan_retarget``:
+    the detailed answer describes the leases that actually caused the withholding, even if
+    a holder finishes before the caller reads the reply. The original string list stays for
+    compatibility; callers that need to act get one row per withheld glob. Further clashes
+    with that glob are counted, not repeated: a cartesian clash set cannot amplify the reply
+    quadratically or defer the remaining requested globs past a row cap.
+    """
+    if not withheld:
+        return {}
+    by_glob: dict[str, dict[str, Any]] = {}
+    additional: dict[str, int] = dict.fromkeys(withheld, 0)
+    clashes = L.glob_clashes(L._fold(log), cfg, it, lease.holder, withheld, now)
+    for other_id, other, (mine, theirs) in clashes:
+        if mine in by_glob:
+            additional[mine] += 1
+            continue
+        by_glob[mine] = {
+            "glob": mine,
+            "item": other_id,
+            "holder": other.holder,
+            "overlaps": theirs,
+            "reason": "live_lease_overlap",
+        }
+    rows = [
+        {**by_glob[glob], "additional_overlaps": additional[glob]}
+        if additional[glob]
+        else by_glob[glob]
+        for glob in withheld
+    ]
+    named = "; ".join(
+        f"{row['glob']!r} overlaps {row['overlaps']!r} held by {row['holder']} on {row['item']}"
+        + (
+            f" (+{row['additional_overlaps']} further overlapping lease globs)"
+            if row.get("additional_overlaps")
+            else ""
+        )
+        for row in rows
+    )
+    wait_commands = " and ".join(
+        f"`ddflow wait --lease {item}`" for item in dict.fromkeys(row["item"] for row in rows)
+    )
+    note = (
+        f"Withheld because another agent's live lease overlaps: {named}. "
+        "To proceed now, re-run `ddflow update` with every accepted/current glob plus "
+        "narrower, non-overlapping replacements for the withheld ones (`--globs` replaces "
+        "the whole list). Otherwise, re-run the original full `ddflow update` with `--queue` "
+        f"to join the FIFO queue, or wait for the holder item(s) with {wait_commands}, then "
+        "re-run the original full update. The waiting record does not retry automatically."
+    )
+    return {"globs_withheld_detail": rows, "globs_withheld_note": note}
 
 
 def _expired_fields(
