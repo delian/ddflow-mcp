@@ -27,6 +27,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import completion as CM
 from ddflow.services import gates as G
 from ddflow.services import leases as L
+from ddflow.services.swarm import projectplugin as PP
 
 PACKAGE = Path(__file__).resolve().parents[1] / "ddflow"
 
@@ -387,6 +388,14 @@ def test_every_command_printed_advice_names_exists():
     command that does not exist fails here, the way a help page does in `test_help`."""
     unknown, _ = _judge(_scan(), ALLOWED)
     assert not unknown, "printed advice names commands that do not exist:\n" + "\n".join(unknown)
+
+
+def test_the_joined_plugin_template_names_no_other_command():
+    """The project plugin's template is several literals joined, and the ratchet reads each
+    literal alone: a command split across a join would pass it. So the text that is installed
+    is read whole here, and only its three log prefixes may stand."""
+    unknown = unknown_mentions(mentions(PP.TEMPLATE), _cli_leaves())
+    assert unknown == ["project hook"] * len(PLUGIN_LOG_PREFIXES), unknown
 
 
 def test_the_allowlists_only_shrink():
