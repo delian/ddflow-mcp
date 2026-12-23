@@ -15,6 +15,7 @@ from ..services import items as IT
 from ..services import metrics as M
 from ..services.metrics.lockgit import GitProbes
 from ._base import _load
+from .reporting.queue_changes import queue_inputs
 
 
 def variants_text(metrics: dict) -> str:
@@ -22,7 +23,7 @@ def variants_text(metrics: dict) -> str:
     return importlib.import_module("ddflow.services.metrics.path_variants").text(metrics)
 
 
-def run_metrics(
+def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selectors
     repo: Path,
     *,
     view: str = "summary",
@@ -34,6 +35,7 @@ def run_metrics(
     now: float | None = None,
     agent: str = "",
     trigger: bool = False,
+    full: bool = False,
 ) -> O.Outcome:
     """One of the metrics views (`services.metrics.VIEWS`). Exit 2 when the
     log holds too little to compute a figure: never a zero standing in for one.
@@ -42,15 +44,19 @@ def run_metrics(
     task for each signature due (a deterministic id, so a re-run files nothing twice)."""
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
+    try:
+        queue, window, events = _queue_window(repo, log, cfg, st, view, since or "", at, agent)
+    except ValueError as exc:
+        return O.failed("metrics", str(exc))
     ans = M.run(
-        log.read_all(),
+        events,
         st,
         cfg,
         at,
         view=view or "summary",
         item=item or "",
         phase=phase or "",
-        since=since or "",
+        since=window,
         group_by=group_by or "",
         match=match or "",
         probes=(
@@ -64,6 +70,8 @@ def run_metrics(
             if view in ("locks", "suitewaste", "estimate")
             else None
         ),
+        queue=queue,
+        full=full,
     )
     data = {
         "view": view or "summary",
@@ -82,6 +90,15 @@ def run_metrics(
     if not ans.ok:
         return O.nothing("metrics", ans.reason, **data)
     return O.ok("metrics", **data)
+
+
+def _queue_window(repo, log, cfg, st, view: str, since: str, at: float, agent: str):
+    """``(queue inputs, the window M.run reads, the events)``. ``since`` is the queue view's
+    own, read with the delta parser (a ``ValueError`` when bad), so the run is given none."""
+    if view != "queue":
+        return None, since, log.read_all()
+    queue = queue_inputs(repo, log, cfg, st, since, at, agent)
+    return queue, "", queue["events"]
 
 
 def _file_research(log, cfg, st, due) -> list[dict]:
