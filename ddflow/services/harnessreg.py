@@ -306,10 +306,12 @@ def _validate_home_config(m: Mcp, where: str) -> None:
             f"{where}: mcp.config_file, config_format, config_key and home_env go together"
         )
     if not any(group):
-        if m.config_settings or m.config_route:
-            raise DescriptorError(
-                f"{where}: mcp.config_settings and config_route need mcp.config_file"
-            )
+        if knobs := [
+            k
+            for k in ("config_settings", "config_route", "server_settings", "user_home")
+            if getattr(m, k)
+        ]:
+            raise DescriptorError(f"{where}: mcp.{', '.join(knobs)}: needs mcp.config_file")
         return
     if m.config_format not in HOME_CONFIG_FORMATS:
         raise DescriptorError(

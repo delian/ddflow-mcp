@@ -27,6 +27,7 @@ from test_lane_launch_generic import _env, request, tpl, tree  # noqa: F401  (fi
 from ddflow.adapters import toml as TOML
 from ddflow.core.model import fold
 from ddflow.services import harnessreg as HR
+from ddflow.services.harnessv2 import DescriptorError
 from ddflow.services.lanes import auth as AU
 from ddflow.services.lanes import home_config as HC
 from ddflow.services.lanes import launch as LN
@@ -146,13 +147,25 @@ def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real
     assert not (tmp_path / "crecord.json").exists()
 
 
-@pytest.mark.parametrize("key", ["command", "args", "env"])
+@pytest.mark.parametrize(
+    "key", ["command", "args", "env", "tool_timeout_sec", "default_tools_approval_mode"]
+)
 def test_server_settings_may_not_name_ddflows_own_keys(tmp_path, key):
     """Neither replaced nor silently dropped: the launch says which key to remove."""
     mcp = replace(HR.get("codex").mcp, server_settings={key: "x"})
     req = SimpleNamespace(repo=tmp_path, agent="lane-7", worktree=tmp_path)
     with pytest.raises(HC.HomeConfigError, match=rf"server_settings.*{key}"):
         PR._home_config(req, mcp, tmp_path / "home")
+
+
+@pytest.mark.parametrize("extra", ['user_home = "~/.x"', 'server_settings = { required = "true" }'])
+def test_a_home_config_knob_without_a_home_config_is_refused_at_load(extra):
+    text = (
+        'id = "x"\nrank = 99\nfamily = "x"\ntitle = "X"\ndelta = "x.md"\n\n'
+        f'[mcp]\npath = ".mcp.json"\nshape = "mcpServers"\n{extra}\n'
+    )
+    with pytest.raises(DescriptorError, match="config_file"):
+        HR.parse(text, "x.toml")
 
 
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):

@@ -348,12 +348,13 @@ def _home_config(
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     own = {key: HC.scalar(value) for key, value in mcp.server_settings.items()}
     ours = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
-    if taken := sorted(set(own) & set(ours)):
+    written = MT.with_approval(mcp, MT.with_timeout(mcp, ours))  # every key ddflow writes
+    if taken := sorted(set(own) & set(written)):
         raise HC.HomeConfigError(
             f"[mcp].server_settings may not name {', '.join(taken)}: ddflow writes "
             f"{'them' if len(taken) > 1 else 'it'} itself"
         )
-    entry = MT.with_approval(mcp, MT.with_timeout(mcp, {**ours, **own}))
+    entry = {**written, **own}
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
 
