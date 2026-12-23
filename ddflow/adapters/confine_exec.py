@@ -69,7 +69,9 @@ _SOCKET, _SOCKETPAIR = 41, 53
 #: system calls refused outright, with the error they get
 _DENIED = {
     425: _ENOSYS,  # io_uring_setup
-    29: _EACCES, 64: _EACCES, 68: _EACCES,  # shmget, semget, msgget
+    29: _EACCES, 30: _EACCES, 31: _EACCES,  # shmget, shmat, shmctl
+    64: _EACCES, 65: _EACCES, 66: _EACCES, 220: _EACCES,  # semget, semop, semctl, semtimedop
+    68: _EACCES, 69: _EACCES, 70: _EACCES, 71: _EACCES,  # msgget, msgsnd, msgrcv, msgctl
     240: _EACCES,  # mq_open
     248: _EACCES, 249: _EACCES, 250: _EACCES,  # add_key, request_key, keyctl
     438: _EACCES,  # pidfd_getfd
@@ -101,6 +103,10 @@ def _open_flags(fd: int) -> int:
     raise Refused(f"the flags of descriptor {fd} cannot be read")
 
 
+def _is_null(fd: int) -> bool:
+    return os.fstat(fd).st_rdev == Path("/dev/null").stat().st_rdev
+
+
 def _close_inherited() -> None:
     for fd in (0, 1, 2):
         try:
@@ -109,8 +115,10 @@ def _close_inherited() -> None:
             continue
         if stat.S_ISSOCK(mode):
             raise Refused(f"standard descriptor {fd} is a socket")
-        if stat.S_ISREG(mode) and _open_flags(fd) & os.O_ACCMODE != os.O_RDONLY:
-            raise Refused(f"standard descriptor {fd} is a file open for writing")
+        if stat.S_ISFIFO(mode) or _is_null(fd):
+            continue
+        if _open_flags(fd) & os.O_ACCMODE != os.O_RDONLY:
+            raise Refused(f"standard descriptor {fd} is open for writing and is no pipe")
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
 
 
@@ -201,7 +209,9 @@ def _landlock(libc, policy: dict) -> None:
             for e in sorted(entries, key=lambda e: e.name):
                 if e.name not in excluded and not e.is_symlink() and not _linked(e.path):
                     rules.path(e.path, ALL_FS, required=False)
-    for path in _readable("/", {str(Path(p).absolute()) for p in policy["deny"]}):
+    deny = {str(Path(p).absolute()) for p in policy["deny"]}
+    deny |= {str(Path(p).resolve()) for p in deny}  # a hidden symlink hides its target too
+    for path in _readable("/", deny):
         rules.path(path, READ, required=False)
     for path in policy["allow"]:
         rules.path(str(Path(path).resolve()), READ, required=False)
@@ -325,8 +335,8 @@ def _verify(libc, canary: str) -> None:
         raise Refused("a Unix socket can still be made")
     try:
         os.close(os.open(canary, os.O_WRONLY | os.O_CREAT, 0o600))
-    except OSError:
-        return
+    except PermissionError:
+        return  # only a refusal is proof; any other error would leave the question open
     Path(canary).unlink()
     raise Refused(f"a file can still be written outside the allowed folders ({canary})")
 

@@ -510,7 +510,8 @@ def _mcp_door(
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
     file and no variable; one with a home config door gets the variable and no file."""
-    mcp_file = _mcp_file(r, h.mcp.shape, home, h.mcp) if has_mcp_flag(h.headless) else None
+    given = server and has_mcp_flag(h.headless)
+    mcp_file = _mcp_file(r, h.mcp.shape, home, h.mcp) if given else None
     try:
         agent_home = _home_config(r, h.mcp, home, route, server=server)
     except HC.HomeConfigError as e:

@@ -37,14 +37,15 @@ PROVIDER_PORTS = (443, 53)
 HIDDEN_ALLOWED = (".local/bin", ".local/lib", ".local/share/uv", ".nix-profile")
 #: What the confinement does NOT stop; shown wherever the template is approved.
 REMAINS = (
+    f"readable although hidden: ~/{', ~/'.join(HIDDEN_ALLOWED)} (programs and interpreters)",
     "chmod, chown, timestamps and extended attributes of your other files can still be changed",
     "everything not hidden stays readable: the repository (with .ddflow/local), the non-hidden "
     "files of your home, /tmp, /etc",
     "the network is open to any host on TCP 443, 53 and the route's port, and to UDP: the lane "
     "can send what it can read to the provider or elsewhere",
     "it can signal (stop) your other processes",
-    "what it writes runs unconfined when the trusted session runs the tests and gates: read the "
-    "diff first",
+    "what it writes runs unconfined when the trusted session commits (commit hooks) and runs the "
+    "tests and gates: read the diff first",
 )
 
 
@@ -160,6 +161,6 @@ def confine_lane(
             r.repo, r.worktree, private, agent_home, Path(real),
             urls=(ep.base_url,) if ep is not None else (), programs=(binary,),
         )  # fmt: skip
+        return confine(spec, rules, private)
     except OSError as e:
         return unavailable(f"the lane cannot be confined, so it is not started: {e}")
-    return confine(spec, rules, private)

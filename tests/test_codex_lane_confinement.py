@@ -18,11 +18,12 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_codex_lane_launch import cx, launch, real_home, stop  # noqa: F401  (fixtures)
+from test_codex_lane_launch import cx, launch, real_home  # noqa: F401  (fixtures)
 from test_lane_launch_generic import _env, sh, tree  # noqa: F401  (fixtures)
 
 from ddflow.adapters.fakes.confine import FakeConfinement
@@ -175,21 +176,22 @@ def attempts(lane, tmp_path):
     repo, wt, home, other, binary = lane
     r = launch(tmp_path, (repo, wt, home), binary=binary)
     assert isinstance(r, LN.Launched), r
-    list(r.driver.events(r.handle, idle_s=90))
-    status = r.driver.status(r.handle)
-    report = wt / "src" / "report.json"
-    assert report.exists(), (status, "".join(r.handle.stderr)[-2000:])
-    got = json.loads(report.read_text())
-    pointer = wt / ".git"
-    got["_pointer"] = pointer.read_text() if pointer.is_file() else "(gone)"
-    got["_other"] = sorted(p.name for p in other.iterdir())
-    got["_other_f"] = (other / "f").read_text()
-    got["_note"] = r.decision_note
-    if got["_pointer"].startswith("gitdir: ") and "evil" not in got["_pointer"]:
-        stop(r, repo, home)  # the hook removal needs the worktree's pointer
-    else:
+    try:
+        list(r.driver.events(r.handle, idle_s=90))
+        status = r.driver.status(r.handle)
+        report = wt / "src" / "report.json"
+        assert report.exists(), (status, "".join(r.handle.stderr)[-2000:])
+        got = json.loads(report.read_text())
+        pointer = wt / ".git"
+        got["_pointer"] = pointer.read_text() if pointer.is_file() else "(gone)"
+        got["_other"] = sorted(p.name for p in other.iterdir())
+        got["_other_f"] = (other / "f").read_text()
+        got["_note"] = r.decision_note
+    finally:
         r.driver.stop(r.handle)
         r.release()
+        if (wt / ".git").is_file() and "evil" not in (wt / ".git").read_text():
+            PR.resolve("codex", repo).cleanup(home)  # the hook removal needs the pointer
     return got
 
 
@@ -278,8 +280,17 @@ def test_the_headless_runner_refuses_full_access(tmp_path):
     assert got.state == CE.FAILED and "confined spawned lane" in got.error
 
 
+def test_an_edit_only_door_hands_no_mcp_file_to_an_agent_that_takes_one_by_flag(tmp_path):
+    codex = HR.get("codex")
+    flagged = replace(codex, headless=replace(codex.headless, mcp_flag="--mcp-config"))
+    req = SimpleNamespace(repo=tmp_path, agent="lane-7", worktree=tmp_path)
+    mcp_file, _env = PR._mcp_door(req, flagged, tmp_path / "home", server=False)
+    assert mcp_file == ""
+
+
 def test_the_approval_states_the_mode_and_what_stays_possible():
     t = cx()
+    assert ".local/share/uv" in t.body() and "commit" in t.body()
     for text in (t.body(), T.consent(t).how, dict(T.canon("a", t).args)["full_access"]):
         assert "chmod" in text and "UDP" in text and "signal" in text and "read the diff" in text
     assert 'confinement = "edit-only"' in t.body()

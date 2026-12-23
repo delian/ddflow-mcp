@@ -127,3 +127,46 @@ def test_a_socket_or_a_writable_file_as_standard_input_or_output_is_refused(tmp_
     with open(tmp_path / "out", "w") as out:
         got = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True, timeout=60)
     assert got.returncode == X.REFUSED and (tmp_path / "out").read_text() == ""
+
+
+@linux
+def test_a_canary_that_fails_for_another_reason_is_no_proof(tmp_path):
+    file = _policy(tmp_path, canary=str(tmp_path / "no-such-folder" / "canary"))
+    got = _run(tmp_path, file, "print('RAN')")
+    assert got.returncode == X.REFUSED and "RAN" not in got.stdout
+
+
+@linux
+def test_a_writable_device_as_standard_output_is_refused(tmp_path):
+    argv = C.DEFAULT.wrap(_policy(tmp_path), ("/bin/echo", "RAN"))
+    with open("/dev/zero", "w") as out:
+        got = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True, timeout=60)
+    assert got.returncode == X.REFUSED and "descriptor 1" in got.stderr
+
+
+@linux
+def test_existing_system_v_objects_cannot_be_used(tmp_path):
+    code = (
+        "import ctypes, errno\n"
+        "libc = ctypes.CDLL(None, use_errno=True)\n"
+        "for nr in (30, 31, 65, 66, 69, 70, 71, 220):\n"
+        "    ctypes.set_errno(0)\n"
+        "    libc.syscall(nr, -1, 0, 0, 0)\n"
+        "    print(nr, errno.errorcode.get(ctypes.get_errno()))\n"
+    )
+    got = _run(tmp_path, _policy(tmp_path), code)
+    assert got.returncode == 0, got.stderr
+    assert [line.split()[1] for line in got.stdout.splitlines()] == ["EACCES"] * 8, got.stdout
+
+
+@linux
+def test_a_denied_symlink_hides_its_target_too(tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "key").write_text("FAKE")
+    link = tmp_path / "home" / ".aws"
+    link.parent.mkdir()
+    link.symlink_to(vault)
+    file = _policy(tmp_path, deny=(str(link),))
+    got = _run(tmp_path, file, f"open({str(vault / 'key')!r}).read()")
+    assert got.returncode != 0 and "PermissionError" in got.stderr

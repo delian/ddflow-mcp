@@ -53,7 +53,7 @@ option A), through the `Confinement` port (`adapters/confine.md`), before `codex
   `~/.codex`, ...; `~/.local/bin`, `~/.local/lib`, `~/.local/share/uv` and `~/.nix-profile` stay)
   and `/run/user`. The lane's own login copy in `CODEX_HOME` is readable;
 * **network**: TCP connect to port 443, port 53 and the route's port only; no listening; no Unix
-  socket by path or abstract name, no MPTCP, no TCP Fast Open, no io_uring.
+  socket by path or abstract name, no MPTCP, no TCP Fast Open, no io_uring, no System V or POSIX queues or shared memory.
 
 A host that cannot apply all of it (not Linux x86_64, Landlock ABI below 4, seccomp refused)
 refuses the launch with the reason. There is no unconfined fallback. A descriptor autonomy
@@ -75,8 +75,8 @@ before committing.
 * the network is open to any host on TCP 443, 53 and the route's port, and to UDP: the lane can
   send what it can read to the provider or elsewhere;
 * it can signal (stop) your other processes;
-* what it writes runs unconfined when the trusted session runs the tests and gates: **read the
-  diff first**.
+* what it writes runs unconfined when the trusted session commits (commit hooks) and runs the
+  tests and gates: **read the diff first**.
 
 ## Guards besides the confinement
 
