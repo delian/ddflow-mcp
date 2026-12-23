@@ -30,10 +30,10 @@ def _commands(found: list[PC.Unapproved]) -> str:
     return " and ".join(runs) + more
 
 
-def _why(repo: Path, cfg: Any, log: Any, base: str, branch: str) -> str:
-    """What is wrong with ``branch``'s behavioural pins and the approved command, or ""."""
+def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> str:
+    """What is wrong with ``branch``'s (at ``tip``) behavioural pins and the approved command, or ""."""
     try:
-        found = PC.unapproved(repo, cfg, base, branch, log.read_all)
+        found = PC.unapproved(repo, cfg, base, tip, log.read_all, branch=branch)
     except (PC.CannotTell, OSError) as exc:
         return (
             f"could not verify that the behavioural pins of {branch} were approved: {exc}. Fix "
@@ -66,7 +66,7 @@ def _why(repo: Path, cfg: Any, log: Any, base: str, branch: str) -> str:
 
 def unapproved_pins(repo: Path, cfg: Any, log: Any, wt: Any, item: str, say: Any) -> Any:
     """The refusal of a landing (or of a request to land) that carries one, else None."""
-    why = _why(repo, cfg, log, wt.base, wt.branch)
+    why = _why(repo, cfg, log, wt.base, wt.branch, wt.branch)
     if not why:
         return None
     if cfg.merge.unapproved_pins == "warn":
@@ -95,31 +95,33 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
 
 
 def _landed_tip(repo: Path, it: Any) -> str:
-    """What landed: the head the forge merged, not where the branch has moved since; else the
-    branch; else (it was deleted) the last commit a gate ran on; "" when none is in this clone."""
-    if _by_forge(it) and it.pr.head_sha and W.rev(repo, it.pr.head_sha):
-        return it.pr.head_sha
+    """What landed: the head the forge merged, never what the branch became since; for a branch
+    landed by hand the branch, or (it was deleted) the last commit a gate ran on. "" when that
+    commit is not in this clone."""
+    if _by_forge(it) and it.pr.head_sha:
+        return it.pr.head_sha if W.rev(repo, it.pr.head_sha) else ""
     if W.branch_exists(repo, it.branch):
         return it.branch
     ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
     heads = [head_of(normal_fingerprint(r.evidence.get("tree_sha", "") or "")) for r in ran]
-    return next((h for h in reversed(heads) if h and W.rev(repo, h)), "")
+    last = next((h for h in reversed(heads) if h), "")
+    return last if last and W.rev(repo, last) else ""
 
 
 def _gone(repo: Path, cfg: Any, it: Any) -> str:
-    """Why a merged request whose commits are not here could not be judged, "" when the project
-    has no behavioural pin to ask about."""
+    """Why a branch whose commits are not here could not be judged, "" when the project has no
+    behavioural pin to ask about."""
     try:
         recipes = PC.behavioural(cfg, load_recipes(repo, cfg))
     except ValueError:
         recipes = [None]
     if not recipes:
         return ""
+    head = it.pr.head_sha if _by_forge(it) else ""
+    fetch = f"Fetch it (`git fetch {cfg.flow.remote} {head or it.branch}`) and run this again"
     return (
-        f"could not verify that the behavioural pins of {it.branch} were approved: the forge "
-        f"merged it and its last commit {it.pr.head_sha or '(none recorded)'} is not in this "
-        f"clone. Fetch it (`git fetch {cfg.flow.remote} {it.pr.head_sha or it.branch}`) and run "
-        "this again"
+        f"could not verify that the behavioural pins of {it.branch} were approved: "
+        f"{head or 'the branch'} is not in this clone. {fetch}"
     )
 
 
@@ -148,9 +150,9 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
         return
     tip = _landed_tip(repo, it)
     base = _landed_on(repo, cfg, it, tip) if tip else ""
-    if not tip:
-        why = _gone(repo, cfg, it) if _by_forge(it) else ""
+    if tip:
+        why = _why(repo, cfg, log, base, tip, it.branch) if base else ""
     else:
-        why = _why(repo, cfg, log, base, tip) if base else ""
+        why = _gone(repo, cfg, it)
     if why:
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)

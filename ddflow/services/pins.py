@@ -40,6 +40,7 @@ from ..core.globs import under_any
 from ..infra import git as G
 from ..infra import proc as P
 from ..infra.fsio import LockTimeout, atomic_write, file_lock, replace_text
+from . import pins_written as PW
 from .cmdrunner import TIMEOUT, CommandRunner, Declared
 from .gateenv import REPO_VARS, without_git_identity
 from .install_info import FOREIGN_LAUNCH_REFUSAL
@@ -73,6 +74,8 @@ class PinState:
     unavailable: str = ""
     output: str = ""
     seconds: float = 0.0
+    #: {file: digest} as the re-recording left the recipe's files, before its check ran again.
+    wrote: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -468,6 +471,8 @@ def _run_all(
         else:
             say(f"pins: {r.name}: re-recorded ({elapsed:.0f}s)")
             redone.append(r)
+    for r in redone:  # a recipe may write another's file: read once every one has run
+        states[r.name].wrote = PW.snapshot(repo, r.files)
     _pmap(again, redone, workers, say, every, "re-checks")
     if spend is not None:
         _spend_after(redone, say, spend)

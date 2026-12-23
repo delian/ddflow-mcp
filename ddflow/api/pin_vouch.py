@@ -135,17 +135,16 @@ def record_event(
     log.append(PC.EVENT, held[0] if len(held) == 1 else "pins", data)
 
 
-def _stands(repo: Path, p: PN.PinState, before: dict[str, str | None]) -> bool:
-    """Can the run answer for recipe ``p``: re-recorded now, or still what was approved?"""
-    was = {f: d for f, d in before.items() if under_any(f, p.files)}
-    return p.regenerated or PW.snapshot(repo, p.files) == was
-
-
-def _answered_for(seen: list[PC.Owed], good: list[PN.PinState], ran: list[PN.PinState]):
-    """The owed files the ``good`` recipes own, and no recipe that was left out."""
-    kept = [f for p in good for f in p.files]
-    lost = [f for p in ran if p not in good for f in p.files]
-    return [o for o in seen if under_any(o.path, kept) and not under_any(o.path, lost)]
+def _answered_for(
+    repo: Path, o: PC.Owed, pins: list[PN.PinState], before: dict[str, str | None]
+) -> bool:
+    """Does this run stand behind the content ``o``: every recipe that owns the file passed its
+    check, and the file still is what one of them wrote, or else what was approved?"""
+    owners = [p for p in pins if under_any(o.path, p.files)]
+    if any(p.error or p.unavailable for p in owners):
+        return False
+    wrote = next((p.wrote for p in owners if p.regenerated), before)
+    return PW.snapshot(repo, [o.path]).get(o.path) == wrote.get(o.path)
 
 
 def settle(
@@ -170,12 +169,12 @@ def settle(
         return f"what was re-recorded could not be put on record ({exc}): merge will ask", False
     if not seen:
         return "", False
-    good = [p for p in ran if _stands(repo, p, before)]  # after the content was read
-    found = _answered_for(seen, good, ran)
+    # asked after the content was read, so what changed since is left out
+    found = [o for o in seen if _answered_for(repo, o, rep.pins, before)]
     if not found:
         why = "changed while the pins were checked, so its content is not on record: run it again"
         return f"{', '.join(o.path for o in seen)}: {why}", False
-    redone = any(p.regenerated for p in good)
+    redone = any(p.regenerated for p in ran)
     if why := authorised(redone):
         return why, not redone
     facts = {
@@ -183,7 +182,7 @@ def settle(
         **({"approval": approval} if approval else {}),
     }
     proved = "approval" if approval else "person"
-    record_event(primary, agent, [p.name for p in good], [o.path for o in found], proved, **facts)
+    record_event(primary, agent, [p.name for p in ran], [o.path for o in found], proved, **facts)
     if redone:
         return "", False
     return (

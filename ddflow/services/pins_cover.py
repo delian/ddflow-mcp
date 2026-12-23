@@ -15,15 +15,16 @@ behavioural pin on a branch is traced back to such a record or to the target:
 Which pins are behavioural is the operator's configuration and the TARGET's recipes, joined with
 the branch's, so a branch cannot reclassify its way past. Read-only except for the git objects
 `git merge-tree` and `hash-object -w` write. A question git cannot answer is `CannotTell`, never
-"approved". Known limit: of a branch fast-forwarded onto the target by hand only the reflog says
-which commits were its own, and it does not say so of a commit that a `git reset` or a fast-forward to another
-branch brought."""
+"approved". A
+branch landed by hand is judged against what its base was before: a merge commit says so, and for
+a fast-forward the base's reflog does. Known limit: a base moved some other way (a push from
+elsewhere, or by another branch that holds these commits) names no landing of this branch."""
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from ..adapters import fs, fsio
@@ -38,9 +39,6 @@ EVENT = "pins.regenerated"
 ABSENT = ""
 #: How many side branches merged into side branches are followed before it is `CannotTell`.
 _DEPTH = 100
-#: How the reflog entry of a commit made on the branch begins (a `reset` or a pull makes none).
-_MAKES = ("commit", "merge", "cherry-pick", "revert", "am")
-_REPLAYS = ("rebase", "pull")
 #: path -> the (before, after) blobs an approval or a person vouched for.
 Vouched = dict[str, list[tuple[str, str]]]
 
@@ -89,47 +87,47 @@ def _is_ancestor(repo: Path, a: str, b: str) -> bool:
     return got
 
 
-def _own_commits(repo: Path, branch: str, tip: str) -> list[str]:
-    """The commits made on ``branch`` (its reflog's word) that ``tip`` still holds, oldest first.
-    A branch with no reflog is `CannotTell`: git writes an entry when it creates one."""
-    lines = _git(repo, "reflog", "show", "--format=%H %gs", branch, "--").out.splitlines()
-    if not lines:
-        raise CannotTell(f"{branch} is on its base and has no reflog to say which commits it made")
-    made: set[str] = set()
-    for ln in lines:
-        sha, _, what = ln.partition(" ")
-        onto = (
-            what.rpartition(" onto ")[2] if what.startswith(_REPLAYS) and " onto " in what else ""
-        )
-        if onto and G.commit_of(repo, onto):  # one entry for all that was replayed
-            made |= set(_git(repo, "rev-list", sha, f"^{onto}").out.split())
-        elif what.startswith("merge") and what.endswith("Fast-forward"):
-            continue  # the other side's commits
-        elif what.startswith(_MAKES):
-            made.add(sha)
-    if not made:
-        return []
-    return [c for c in _git(repo, "rev-list", "--reverse", tip).out.split() if c in made]
-
-
-def before_landing(repo: Path, target: str, branch: str) -> tuple[str, frozenset[str] | None]:
-    """``(target, None)``; for a branch the target already holds, what the target was before:
-    a branch landed by hand is judged against what it was landed on, not against itself. A
-    fast-forward leaves no merge commit to read that from, so the branch's own commits, the
-    second value, are the only ones judged and the rest is the target's."""
-    tip = _commit(repo, branch)
-    if not _is_ancestor(repo, tip, target):
-        return target, None
-    span = f"{tip}..{target}"
+def _bringer(repo: Path, target: str, commit: str) -> str:
+    """The first commit on ``target``'s own line that holds ``commit``, "" when it is on it."""
+    span = f"{commit}..{target}"
     held = set(_git(repo, "rev-list", "--ancestry-path", span).out.split())
     chain = _git(repo, "rev-list", "--first-parent", span).out.split()
-    brought = [c for c in chain if c in held]
-    earlier = G.commit_of(repo, f"{brought[-1]}^1") if brought else ""
-    if earlier and not _is_ancestor(repo, tip, earlier):
-        return earlier, None
-    own = _own_commits(repo, branch, tip)
-    first = G.commit_of(repo, f"{own[0]}^1") if own else ""
-    return (first, frozenset(own)) if first else (target, None)
+    return next((c for c in reversed(chain) if c in held), "")
+
+
+def _moved_onto(repo: Path, target: str, branch: str) -> tuple[str, str]:
+    """``(before, after)`` of the move that put the base ``target`` onto ``branch`` with no merge
+    commit, by the base's own reflog; ("", "") when it says of none."""
+    if not G.run(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}").ok:
+        return "", ""
+    lines = _git(repo, "reflog", "show", "--format=%H %gs", target, "--").out.splitlines()
+    if not lines:
+        raise CannotTell(f"{target} has no reflog to say whether {branch} was landed by hand")
+    moves = [ln.partition(" ")[::2] for ln in lines]
+    named = (
+        f"merge {branch}: Fast-forward",
+        f"reset: moving to {branch}",
+        f"branch: Reset to {branch}",
+    )
+    for (after, what), (before, _) in pairwise(moves):
+        if what in named:
+            return before, after
+    return "", ""
+
+
+def landing(repo: Path, target: str, tip: str, branch: str) -> tuple[str, str]:
+    """What ``tip`` is judged against, and the head to judge. A branch the target already holds
+    was landed by hand: it is judged against what the target was before, not against itself, and
+    up to the head that landed, which may be past ``tip``."""
+    tip, now = _commit(repo, tip), _commit(repo, target)
+    if not _is_ancestor(repo, tip, now):
+        return now, tip
+    if brought := _bringer(repo, now, tip):
+        before, head = G.commit_of(repo, f"{brought}^1"), G.commit_of(repo, f"{brought}^2")
+        if before and not _is_ancestor(repo, tip, before):
+            return before, head if head and _is_ancestor(repo, tip, head) else tip
+    before, after = _moved_onto(repo, target, branch)
+    return (before, after) if before and _is_ancestor(repo, tip, after) else (now, tip)
 
 
 def recipes_at(repo: Path, cfg: Config, rev: str) -> list[PN.Recipe]:
@@ -159,20 +157,12 @@ def _owner(path: str, recipes: Iterable[PN.Recipe]) -> str:
 class _History:
     """The blobs of the commits a branch has and its target lacks, and who vouches for them."""
 
-    def __init__(
-        self,
-        repo: Path,
-        target: str,
-        tip: str,
-        fork: str,
-        vouched: Vouched,
-        own: frozenset[str] | None = None,
-    ) -> None:
-        self.repo, self.target, self.tip, self.fork = repo, target, tip, fork
+    def __init__(self, repo: Path, target: str, tip: str, vouched: Vouched) -> None:
+        self.repo, self.target, self.tip = repo, target, tip
+        self.fork = _git(repo, "merge-base", target, tip).out.split()[0]
         self.vouched = vouched
         lines = _git(repo, "rev-list", "--parents", tip, f"^{target}").out.splitlines()
-        links = (ln.split() for ln in lines)
-        self.parents = {c: ps for c, *ps in links if own is None or c in own}
+        self.parents = {c: ps for c, *ps in (ln.split() for ln in lines)}
         self._blobs: dict[str, dict[str, str]] = {}
         self._seen: dict[tuple[str, str], str] = {}
         self._depth = 0
@@ -253,7 +243,7 @@ class _History:
         a, b = parents
         opts = ("--write-tree", "--no-messages", "--name-only")
         tree = G.run(self.repo, "merge-tree", *opts, "-z", a, b, binary=True)
-        said = [os.fsdecode(x) for x in (tree.out_bytes or b"").split(b"\0")]
+        said = [str(x, "utf-8", "surrogateescape") for x in (tree.out_bytes or b"").split(b"\0")]
         made, conflicted = said[0].strip(), said[1:]
         # exit 1 is a conflict somewhere: the tree is still named, then the files in conflict
         if made and tree.code in (0, 1) and path not in conflicted:
@@ -286,23 +276,20 @@ class _History:
         return made.ok and made.out_bytes == got[3].out_bytes
 
 
-def _fork(repo: Path, target: str, tip: str) -> str:
-    return _git(repo, "merge-base", target, tip).out.split()[0]
-
-
-def _history(repo: Path, target: str, tip: str, vouched: Vouched, own=None) -> _History:
-    return _History(repo, target, tip, _fork(repo, target, tip), vouched, own)
-
-
 def unapproved(
-    repo: Path, cfg: Config, target: str, branch: str, events: Callable[[], Iterable]
+    repo: Path,
+    cfg: Config,
+    target: str,
+    tip: str,
+    events: Callable[[], Iterable],
+    *,
+    branch: str = "",
 ) -> list[Unapproved]:
-    """The behavioural pin files whose content on ``branch`` differs from what it forked from
+    """The behavioural pin files whose content at ``tip`` differs from what it forked from
     ``target`` with and that nobody vouched for. ``events`` is read only when a pin changed.
     A file deleted together with its recipe is left to review: the recipes file is read there."""
-    tip = _commit(repo, branch)
-    target, own = before_landing(repo, _commit(repo, target), branch)
-    span = (_fork(repo, target, tip), tip)
+    target, tip = landing(repo, target, tip, branch or tip)
+    span = (_git(repo, "merge-base", target, tip).out.split()[0], tip)
     raw = _git(repo, "diff", "--name-only", "--no-renames", *span, z=True).paths() or []
     if not raw:
         return []
@@ -311,7 +298,7 @@ def unapproved(
     changed = [p for p in raw if _owner(p, guarded)]
     if not changed:
         return []
-    story = _history(repo, target, tip, vouched_of(events()), own)
+    story = _History(repo, target, tip, vouched_of(events()))
     forked = behavioural(cfg, recipes_at(repo, cfg, story.fork))
     out = []
     for path in changed:
@@ -385,8 +372,8 @@ def owed_in_tree(
     top = Path(_git(tree, "rev-parse", "--show-toplevel").out)
     tip = _commit(top, "HEAD")
     on = G.run(top, "symbolic-ref", "--quiet", "--short", "HEAD")
-    base, own = before_landing(top, _commit(top, target), on.out if on.ok else "HEAD")
-    story = _history(top, base, tip, vouched_of(events), own)
+    base, _head = landing(top, target, tip, on.out if on.ok else "HEAD")
+    story = _History(top, base, tip, vouched_of(events))
     now = _blobs_in(top, files)
     held: set[str] = set()  # at HEAD, and where the branch forked: a file it deleted is owed too
     for rev in (tip, story.fork):

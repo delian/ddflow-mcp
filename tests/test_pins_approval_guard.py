@@ -355,6 +355,15 @@ def test_a_deleted_pin_file_is_approved_by_the_same_command(proj, tree):
     assert out.exit == 0, out.reason
 
 
+def test_a_hand_landing_nothing_can_date_is_not_passed(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
+    git(proj, "reflog", "expire", "--expire=now", "--all")
+    assert "could not verify" in _blockers(proj)
+
+
 def test_a_branch_with_nothing_of_its_own_is_not_blamed_for_mains_pins(proj, tree):
     _main_moves(proj)
     git(tree, "merge", "-q", "--ff-only", "main")
@@ -409,6 +418,40 @@ def test_a_branch_landed_by_hand_and_deleted_is_judged_by_its_last_gated_commit(
     git(tree, "checkout", "-q", "--detach")
     git(proj, "branch", "-q", "-D", branch)
     assert "snap.txt" in _blockers(proj)
+
+
+def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree):
+    (tree / "other.txt").write_text("clean\n")
+    _commit(tree, "clean")
+    code, out, err = run_cli(
+        tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
+        agent="bot",
+    )  # fmt: skip
+    assert code == 0, out + err
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "after the gate")
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+    git(proj, "merge", "-q", "--no-ff", "--no-edit", branch)
+    git(tree, "checkout", "-q", "--detach")
+    git(proj, "branch", "-q", "-D", branch)
+    assert "snap.txt" in _blockers(proj)
+
+
+def test_a_merge_named_fast_forward_is_still_the_branchs_own(proj, tree):
+    """git's reflog says how a merge was made, whatever its message says."""
+    git(tree, "branch", "-q", "side")
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "work")
+    git(proj, "worktree", "add", "-q", str(proj.parent / "side"), "side")
+    side = proj.parent / "side"
+    _code(side, [*LINES, "new"])
+    _bypass(side)
+    _commit(side, "bypassed on the side")
+    git(tree, "merge", "-q", "--no-ff", "-m", "Fast-forward", "side")
+    assert "snap.txt" in _fast_forward(proj, tree)
 
 
 def test_a_committed_conflict_is_not_gits_clean_merge(proj, tree):
@@ -485,6 +528,9 @@ def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monke
     out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")
     assert out.exit == 0 and "not on record" in out.data["note"], out
     assert _events(proj) == []
+    out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")  # now it is re-recorded
+    assert out.data["pins"][0]["regenerated"] is True
+    assert "not on record" in out.data["note"] and _events(proj) == []
 
 
 def test_an_approval_covers_only_its_own_recipe(proj, tree):
