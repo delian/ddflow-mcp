@@ -12,6 +12,7 @@ from typing import Any
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import pins_cover as PC
+from ...services.pins import load_recipes
 from .merge_landing import _stranded_or_refusal
 
 #: Files named in one refusal; the rest are counted.
@@ -92,20 +93,29 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
-def _landed_tip(repo: Path, it: Any, v: Any) -> str:
-    """The branch, or the last commit of one the forge deleted after it merged; "" when neither
-    is here (said in ``v`` when something did land)."""
-    if W.branch_exists(repo, it.branch):
-        return it.branch
-    if not _by_forge(it):
-        return ""
-    if it.pr.head_sha and W.rev(repo, it.pr.head_sha):
+def _landed_tip(repo: Path, it: Any) -> str:
+    """What landed: the head the forge merged, not where the branch has moved since; else the
+    branch; "" when neither is in this clone."""
+    if _by_forge(it) and it.pr.head_sha and W.rev(repo, it.pr.head_sha):
         return it.pr.head_sha
-    v.warnings.append(
-        f"whether the behavioural pins of {it.branch} were approved could not be checked: the "
-        "branch is gone and its last commit is not in this clone"
+    return it.branch if W.branch_exists(repo, it.branch) else ""
+
+
+def _gone(repo: Path, cfg: Any, it: Any) -> str:
+    """Why a merged request whose commits are not here could not be judged, "" when the project
+    has no behavioural pin to ask about."""
+    try:
+        recipes = PC.behavioural(cfg, load_recipes(repo, cfg))
+    except ValueError:
+        recipes = [None]
+    if not recipes:
+        return ""
+    return (
+        f"could not verify that the behavioural pins of {it.branch} were approved: the forge "
+        f"merged it and its last commit {it.pr.head_sha or '(none recorded)'} is not in this "
+        f"clone. Fetch it (`git fetch {cfg.flow.remote} {it.pr.head_sha or it.branch}`) and run "
+        "this again"
     )
-    return ""
 
 
 def _by_forge(it: Any) -> bool:
@@ -131,7 +141,11 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
     (which checks this itself) and carries such a pin."""
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
-    tip = _landed_tip(repo, it, v)
+    tip = _landed_tip(repo, it)
     base = _landed_on(repo, cfg, it, tip) if tip else ""
-    if base and (why := _why(repo, cfg, log, base, tip)):
+    if not tip:
+        why = _gone(repo, cfg, it) if _by_forge(it) else ""
+    else:
+        why = _why(repo, cfg, log, base, tip) if base else ""
+    if why:
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)

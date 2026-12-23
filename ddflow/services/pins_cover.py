@@ -16,10 +16,11 @@ Which pins are behavioural is the operator's configuration and the TARGET's reci
 the branch's, so a branch cannot reclassify its way past. Read-only except for the git objects
 `git merge-tree` and `hash-object -w` write. A question git cannot answer is `CannotTell`, never
 "approved". Known limit: of a branch fast-forwarded onto the target by hand only the reflog says
-which commits were its own; where that is gone there is nothing left to compare."""
+which commits were its own, and it does not say so of a commit a `git reset` brought."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ ABSENT = ""
 _DEPTH = 100
 #: How the reflog entry of a commit made on the branch begins (a `reset` or a pull makes none).
 _MAKES = ("commit", "merge", "cherry-pick", "revert", "am")
+_REPLAYS = ("rebase", "pull")
 #: path -> the (before, after) blobs an approval or a person vouched for.
 Vouched = dict[str, list[tuple[str, str]]]
 
@@ -87,15 +89,22 @@ def _is_ancestor(repo: Path, a: str, b: str) -> bool:
 
 
 def _own_commits(repo: Path, branch: str, tip: str) -> list[str]:
-    """The commits made on ``branch`` (its reflog's word) that ``tip`` still holds, oldest first;
-    [] when it made none, or the reflog has expired."""
+    """The commits made on ``branch`` (its reflog's word) that ``tip`` still holds, oldest first.
+    A branch with no reflog is `CannotTell`: git writes an entry when it creates one."""
+    lines = _git(repo, "reflog", "show", "--format=%H %gs", branch, "--").out.splitlines()
+    if not lines:
+        raise CannotTell(f"{branch} is on its base and has no reflog to say which commits it made")
     made: set[str] = set()
-    for ln in _git(repo, "reflog", "show", "--format=%H %gs", branch, "--").out.splitlines():
+    for ln in lines:
         sha, _, what = ln.partition(" ")
-        if what.startswith("rebase"):  # one entry for all it replayed: "... onto <commit>"
-            onto = G.commit_of(repo, what.rpartition(" onto ")[2]) if " onto " in what else ""
-            made |= set(_git(repo, "rev-list", sha, f"^{onto}").out.split()) if onto else {sha}
-        elif what.startswith(_MAKES) and not what.endswith("Fast-forward"):
+        onto = (
+            what.rpartition(" onto ")[2] if what.startswith(_REPLAYS) and " onto " in what else ""
+        )
+        if onto and G.commit_of(repo, onto):  # one entry for all that was replayed
+            made |= set(_git(repo, "rev-list", sha, f"^{onto}").out.split())
+        elif what.startswith("merge") and what.endswith("Fast-forward"):
+            continue  # the other side's commits
+        elif what.startswith(_MAKES):
             made.add(sha)
     if not made:
         return []
@@ -242,8 +251,9 @@ class _History:
         """Is ``blob`` what git makes of the two parents by itself?"""
         a, b = parents
         opts = ("--write-tree", "--no-messages", "--name-only")
-        tree = G.run(self.repo, "-c", "core.quotepath=off", "merge-tree", *opts, a, b)
-        made, *conflicted = tree.out.splitlines() or [""]
+        tree = G.run(self.repo, "merge-tree", *opts, "-z", a, b, binary=True)
+        said = [os.fsdecode(x) for x in (tree.out_bytes or b"").split(b"\0")]
+        made, conflicted = said[0].strip(), said[1:]
         # exit 1 is a conflict somewhere: the tree is still named, then the files in conflict
         if made and tree.code in (0, 1) and path not in conflicted:
             got = G.run(self.repo, "rev-parse", "--verify", f"{made}:{path}")
@@ -349,7 +359,7 @@ def _blobs_in(tree: Path, files: tuple[str, ...]) -> dict[str, str]:
         raise CannotTell("a pin file name holds a newline")
     links = [p for p in there if (tree / p).is_symlink()]  # git stores where a link points
     out = {
-        p: _git(tree, "hash-object", "-w", "--stdin", input=str((tree / p).readlink())).out
+        p: _git(tree, "hash-object", "-w", "--stdin", input=os.fsencode(os.readlink(tree / p))).out
         for p in links
     }
     if found := [p for p in there if p not in out]:

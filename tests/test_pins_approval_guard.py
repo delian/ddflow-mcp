@@ -289,16 +289,21 @@ def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj
     late = _merge(proj)  # recording that landing now is refused for the same reason
     assert late.exit == 3 and "snap.txt" in late.reason, late.reason
     _approved(proj, tree)  # and the approved route, in the item's tree, settles both
-    code, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
-    assert "snap.txt" not in out + err, out + err
+    assert "snap.txt" not in _blockers(proj)
     late = _merge(proj)
     assert late.exit == 0, late.reason
 
 
 def _fast_forward(proj: Path, tree: Path) -> str:
     git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
-    _, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
-    return out + err
+    return _blockers(proj)
+
+
+def _blockers(proj: Path) -> str:
+    """What stops the completion (never a warning): other gates of the fixture are open too."""
+    out = api.complete(proj, "T1", check=True, agent="bot")
+    assert out.exit == 1, out
+    return " ".join(out.data["blockers"])
 
 
 def test_a_branch_fast_forwarded_by_hand_is_refused_at_complete(proj, tree):
@@ -382,8 +387,10 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     for name in (branch, "deleted-after-the-merge"):
         v = judged(name, head)
         assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
-    v = judged("deleted-after-the-merge", "0" * 40)
-    assert v.blockers == [] and "could not be checked" in v.warnings[0]
+    git(tree, "reset", "-q", "--hard", "main~1")  # the branch moved on: the merged head counts
+    assert "snap.txt" in judged(branch, head).blockers[0]
+    missing = judged("deleted-after-the-merge", "0" * 40)
+    assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
 
 
 def test_a_committed_conflict_is_not_gits_clean_merge(proj, tree):

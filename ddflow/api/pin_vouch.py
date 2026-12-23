@@ -170,7 +170,9 @@ def settle(
     if not seen:
         return "", False
     good = _good(repo, rep, before)  # after the content was read: what changed since is left out
-    found = [o for o in seen if under_any(o.path, [f for name in good for f in ran[name]])]
+    kept = [f for name in good for f in ran[name]]
+    lost = [f for name in ran if name not in good for f in ran[name]]
+    found = [o for o in seen if under_any(o.path, kept) and not under_any(o.path, lost)]
     if not found:
         why = "changed while the pins were checked, so its content is not on record: run it again"
         return f"{', '.join(o.path for o in seen)}: {why}", False
@@ -204,8 +206,8 @@ def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Ou
                     ""
                     if pending.spent == [""]
                     else (
-                        "the approval was spent elsewhere: the new content is not on record, and "
-                        "`ddflow merge` will ask for it"
+                        "the approval was spent elsewhere: the new content is not on record "
+                        "([merge].unapproved_pins applies to it)"
                     )
                 )
             return "" if out.exit == O.OK else "a recipe failed: re-run for the rest"
