@@ -51,12 +51,7 @@ def _bugs(st: State, cfg: Config, phase: str, unfiled: frozenset[str]) -> dict[s
     bugs = _phase_bugs(st, phase)
     # ``unfiled`` is `bug file_tasks`' answer (the link a bug carries). A task also covers a
     # bug by naming it (a hand-filed `fix-<bug>`), read in one pass over the items.
-    covered = {
-        b
-        for i in st.items.values()
-        if not i.removed and not i.terminal
-        for b in fixes_of(st, i.id, cfg)
-    }
+    covered = {b for i in st.live_items() if not i.terminal for b in fixes_of(st, i.id, cfg)}
     severity = dict.fromkeys(_SEVERITIES, 0)
     without = []
     for b in bugs:
@@ -95,7 +90,7 @@ def _phase_rows(st: State, phase: str) -> dict[str, Any]:
             }
         )
     closed = sorted((p for p in phases if p.state == DONE), key=lambda p: p.completed_at)
-    live = [r for r in rows if r["state"] not in (DONE, ABANDONED)]
+    live = [r for p, r in zip(phases, rows, strict=True) if not p.terminal]
     # Nearest to closing: work was done, the fewest tasks remain (0: only the close itself).
     near = sorted((r for r in live if r["done"]), key=lambda r: (r["open"], -r["done"], r["id"]))
     return {

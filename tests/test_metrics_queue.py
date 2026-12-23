@@ -17,66 +17,35 @@ def _ok(repo, *args):
     return out
 
 
-def _task(repo, ident, phase, *extra):
-    _ok(
-        repo,
-        "task",
-        "add",
+def _task(log, ident, phase="", **data):
+    log.append(
+        "task.added",
         ident,
-        "--title",
-        f"{ident} fixture",
-        "--phase",
-        phase,
-        "--globs",
-        f"{ident}.py",
-        *extra,
+        {"title": f"{ident} fixture", "parent": phase, "globs": [f"{ident}.py"], **data},
     )
 
 
 def _seed(repo):
     """P1: A <- B <- C (chain of 3), one done, one abandoned. P2: one done, one open.
-    P3: complete."""
+    P3: complete. Seeded as events, not one CLI process per record: a loaded host takes
+    seconds to start each."""
     _ok(repo, "init")
-    for p in ("P1", "P2", "P3"):
-        _ok(repo, "phase", "add", p, "--title", f"phase {p}")
-    _task(repo, "A", "P1", "--priority", "10", "--tags", "wave:1")
-    _task(repo, "B", "P1", "--needs", "A", "--priority", "10", "--tags", "wave1")
-    _task(repo, "C", "P1", "--needs", "B", "--priority", "50", "--tags", "wave:2")
-    _task(repo, "D", "P1", "--tags", "wave1")
-    _task(repo, "E", "P1")
-    _task(repo, "F", "P2")
-    _task(repo, "G", "P2")
-    _task(repo, "H", "P3")
     log = EventLog(repo, "seeder")
+    for p in ("P1", "P2", "P3"):
+        log.append("phase.added", p, {"title": f"phase {p}"})
+    _task(log, "A", "P1", priority=10, tags=["wave:1"])
+    _task(log, "B", "P1", needs=["A"], priority=10, tags=["wave1"])
+    _task(log, "C", "P1", needs=["B"], priority=50, tags=["wave:2"])
+    _task(log, "D", "P1", tags=["wave1"])
+    for ident, phase in (("E", "P1"), ("F", "P2"), ("G", "P2"), ("H", "P3")):
+        _task(log, ident, phase)
     for ident in ("D", "F", "H", "P3"):
         log.append("item.completed", ident, {})
-    _ok(repo, "abandon", "E", "--reason", "not needed")
-    _ok(
-        repo,
-        "bug",
-        "found",
-        "--id",
-        "K1",
-        "--summary",
-        "first crash",
-        "--severity",
-        "high",
-        "--no-task",
-    )
-    _ok(
-        repo,
-        "bug",
-        "found",
-        "--id",
-        "K2",
-        "--summary",
-        "second leak in the parser",
-        "--severity",
-        "low",
-        "--no-task",
-    )
+    log.append("item.abandoned", "E", {"reason": "not needed"})
+    log.append("bug.found", "K1", {"summary": "first crash", "severity": "high"})
+    log.append("bug.found", "K2", {"summary": "second leak", "severity": "low"})
     # named by the [ids].fix_task template, so it is K2's fix task
-    _ok(repo, "task", "add", "fix-K2", "--title", "fix the parser leak", "--globs", "k.py")
+    _task(log, "fix-K2")
 
 
 def _queue(repo, *extra):
@@ -212,8 +181,8 @@ def test_a_report_against_another_bugs_fix_task_has_no_fix_task(repo):
     """A bug linked to a live task that fixes a different bug stays open when that task
     completes, so it is listed as lacking a fix task."""
     _ok(repo, "init")
-    _ok(repo, "task", "add", "fix-K1", "--title", "fix one", "--globs", "a.py")
     log = EventLog(repo, "seeder")
+    _task(log, "fix-K1")
     log.append("bug.found", "K1", {"summary": "one", "fix_task": "fix-K1"})
     log.append("bug.found", "K2", {"summary": "two", "fix_task": "fix-K1"})
     assert _queue(repo, "--full")["bugs"]["without_fix_task"] == ["K2"]
@@ -221,13 +190,14 @@ def test_a_report_against_another_bugs_fix_task_has_no_fix_task(repo):
 
 def test_abandoned_work_is_not_in_the_open_chain(repo):
     _ok(repo, "init")
-    _ok(repo, "task", "add", "A", "--title", "first", "--globs", "a.py")
-    _ok(repo, "task", "add", "B", "--title", "second", "--needs", "A", "--globs", "b.py")
-    _ok(repo, "task", "add", "C", "--title", "alone", "--globs", "c.py")
-    _ok(repo, "abandon", "B", "--reason", "not needed", "--force")
-    _ok(repo, "abandon", "A", "--reason", "not needed", "--force")
+    log = EventLog(repo, "seeder")
+    _task(log, "A")
+    _task(log, "B", needs=["A"])
+    _task(log, "C")
+    for ident in ("B", "A"):
+        log.append("item.abandoned", ident, {"reason": "not needed"})
     assert _queue(repo, "--full")["chain"]["ids"] == ["C"]
-    _ok(repo, "abandon", "C", "--reason", "not needed")
+    log.append("item.abandoned", "C", {"reason": "not needed"})
     assert _queue(repo, "--full")["chain"] == {"length": 0, "ids": [], "reason": ""}
 
 
