@@ -162,17 +162,18 @@ def settle(
     ``authorised(redone)`` spends the approval when the run has not (nothing was re-recorded)
     and gives "" or why it does not stand; it is asked only when some content is owed a record.
     ``approval`` is the request's id, "" for a person."""
-    good = _good(repo, rep, before)
-    if not good:
-        moved = [p.name for p in rep.pins if not p.error and not p.unavailable]
-        why = "changed while the pins were checked, so its content is not on record: run it again"
-        return (f"{', '.join(moved)}: {why}" if moved else ""), False
+    ran = {p.name: p.files for p in rep.pins if not p.error and not p.unavailable}
     try:
-        found = owed(primary, repo, agent, good)
+        seen = owed(primary, repo, agent, ran) if ran else []
     except PC.CannotTell as exc:
         return f"what was re-recorded could not be put on record ({exc}): merge will ask", False
-    if not found:
+    if not seen:
         return "", False
+    good = _good(repo, rep, before)  # after the content was read: what changed since is left out
+    found = [o for o in seen if under_any(o.path, [f for name in good for f in ran[name]])]
+    if not found:
+        why = "changed while the pins were checked, so its content is not on record: run it again"
+        return f"{', '.join(o.path for o in seen)}: {why}", False
     redone = any(good.values())
     if why := authorised(redone):
         return why, not redone

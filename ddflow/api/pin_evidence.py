@@ -110,7 +110,8 @@ class Previews:
         }
         owed = self.owed()
         if owed.diffs and self.get().diffs:  # one budget for both
-            bounds["max_lines"] //= 2
+            bounds["max_lines"] = (bounds["max_lines"] + 1) // 2
+            bounds["max_files"] = (bounds["max_files"] + 1) // 2
         out = PE.evidence_lines(self.get(), items=items, **bounds)
         if owed.unavailable:
             out.append(

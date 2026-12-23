@@ -19,9 +19,13 @@ _SHOWN = 8
 
 
 def _commands(found: list[PC.Unapproved]) -> str:
-    names = dict.fromkeys(u.recipe for u in found if u.recipe)
-    runs = [f"`ddflow pins regenerate --only {shlex.quote(n)} --approval request`" for n in names]
-    return " and ".join(runs)
+    names = list(dict.fromkeys(u.recipe for u in found if u.recipe))
+    runs = [
+        f"`ddflow pins regenerate --only {shlex.quote(n)} --approval request`"
+        for n in names[:_SHOWN]
+    ]
+    more = f" (and for {len(names) - _SHOWN} more recipe(s))" if len(names) > _SHOWN else ""
+    return " and ".join(runs) + more
 
 
 def _why(repo: Path, cfg: Any, log: Any, base: str, branch: str) -> str:
@@ -95,14 +99,23 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
         return
     base = it.base if it.base and W.rev(repo, it.base) else ""
     base = base or cfg.worktree.base_ref or W.default_branch(repo)
-    if not W.branch_exists(repo, it.branch):
-        return
-    if not W.is_merged(repo, it.branch, base):
-        if not (it.pr and it.pr.state == "merged"):
+    by_forge = bool(it.pr and it.pr.state == "merged")
+    tip = it.branch
+    if not W.branch_exists(repo, tip):
+        tip = it.pr.head_sha if by_forge else ""  # the forge deletes a merged branch
+        if not (tip and W.rev(repo, tip)):
+            if by_forge:
+                v.warnings.append(
+                    f"whether the behavioural pins of {it.branch} were approved could not be "
+                    "checked: the branch is gone and its last commit is not in this clone"
+                )
+            return
+    if not W.is_merged(repo, tip, base):
+        if not by_forge:
             return  # nothing landed: an unmerged branch is a blocker of its own
         # a request the forge squashed or rebased: the base holds the pin now, so the branch is
         # judged against what it last took from the base
-        fork = W.git(repo, "merge-base", base, it.branch)
+        fork = W.git(repo, "merge-base", base, tip)
         base = fork.out.strip() if fork.ok else base
-    if why := _why(repo, cfg, log, base, it.branch):
+    if why := _why(repo, cfg, log, base, tip):
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)

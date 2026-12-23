@@ -436,7 +436,8 @@ def _hand_recorded(config: pytest.Config, files: set[str]) -> list[str]:
         return []
     out = []
     for pin in tomllib.loads(recipes.read_text("utf-8")).get("pin", []):
-        paths = [a.rstrip("/") for a in pin["regen"] if a.startswith("tests/")]
+        named = [a.partition("::")[0].rstrip("/") for a in pin["regen"]]
+        paths = [a for a in named if a == "tests" or a.startswith("tests/")]
         env = pin.get("env", {})
         writes = bool(env) and all(os.environ.get(k) for k in env)
         if "--snapshot-update" in pin["regen"]:

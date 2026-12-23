@@ -36,6 +36,8 @@ EVENT = "pins.regenerated"
 ABSENT = ""
 #: How many side branches merged into side branches are followed before it is `CannotTell`.
 _DEPTH = 100
+#: How the reflog entry of a commit made on the branch begins (a `reset` or a pull makes none).
+_MAKES = ("commit", "merge", "cherry-pick", "revert", "am")
 #: path -> the (before, after) blobs an approval or a person vouched for.
 Vouched = dict[str, list[tuple[str, str]]]
 
@@ -86,10 +88,16 @@ def _is_ancestor(repo: Path, a: str, b: str) -> bool:
 
 def _own_commits(repo: Path, branch: str, tip: str) -> list[str]:
     """The commits made on ``branch`` (its reflog's word) that ``tip`` still holds, oldest first;
-    [] when it made none, or the reflog is gone."""
-    said = G.run(repo, "reflog", "show", "--format=%H %gs", branch, "--")
-    made = {ln.split()[0] for ln in said.out.splitlines() if ln.partition(" ")[2][:6] == "commit"}
-    if not said.ok or not made:
+    [] when it made none, or the reflog has expired."""
+    made: set[str] = set()
+    for ln in _git(repo, "reflog", "show", "--format=%H %gs", branch, "--").out.splitlines():
+        sha, _, what = ln.partition(" ")
+        if what.startswith("rebase"):  # one entry for all it replayed: "... onto <commit>"
+            onto = G.commit_of(repo, what.rpartition(" onto ")[2]) if " onto " in what else ""
+            made |= set(_git(repo, "rev-list", sha, f"^{onto}").out.split()) if onto else {sha}
+        elif what.startswith(_MAKES) and not what.endswith("Fast-forward"):
+            made.add(sha)
+    if not made:
         return []
     return [c for c in _git(repo, "rev-list", "--reverse", tip).out.split() if c in made]
 
@@ -117,7 +125,7 @@ def before_landing(repo: Path, target: str, branch: str) -> tuple[str, frozenset
 def recipes_at(repo: Path, cfg: Config, rev: str) -> list[PN.Recipe]:
     """The recipes ``rev`` commits; [] when it has no recipes file."""
     name = cfg.pins.recipes_file
-    if not _git(repo, "ls-tree", rev, "--", f":(literal){name}").out:
+    if not _git(repo, "ls-tree", rev, "--", name).out:
         return []
     raw = _git(repo, "cat-file", "blob", f"{rev}:{name}", binary=True).out_bytes or b""
     with fsio.scratch_dir("ddflow-pins-") as d:
@@ -170,7 +178,7 @@ class _History:
         wanted = {self.target, self.fork, self.tip, *self.parents}
         commits = sorted(wanted.union(*self.parents.values()))
         feed = "".join(f"{c}:{path}\n" for c in commits)
-        said = _git(self.repo, "cat-file", "--batch-check", input=feed).out.splitlines()
+        said = _git(self.repo, "cat-file", "--batch-check", input=feed).out.split("\n")
         if len(said) != len(commits):
             raise CannotTell(f"git cat-file answered {len(said)} of {len(commits)} lookups")
         return {
@@ -304,6 +312,11 @@ def unapproved(
     return out
 
 
+def _plain(files: Iterable[str]) -> list[str]:
+    """`ls-tree` takes paths, not pathspecs."""
+    return [f.rstrip("/") for f in files]
+
+
 @dataclass(frozen=True)
 class Owed:
     """A pin file of the working tree whose content nobody vouched for."""
@@ -319,21 +332,35 @@ class Owed:
 def _blobs_in(tree: Path, files: tuple[str, ...]) -> dict[str, str]:
     """{path: blob} of the files under ``files`` as they stand in ``tree``, written to the object
     store with the filters a commit would apply."""
-    found = sorted({q for f in files for q in _files_under(tree, f)})
-    if not found:
-        return {}
-    if any("\n" in p for p in found):
+    listed = _git(
+        tree,
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        *_literal(files),
+        z=True,
+    )
+    there = sorted(
+        {p for p in listed.paths() or [] if (tree / p).is_symlink() or (tree / p).is_file()}
+    )
+    if any("\n" in p for p in there):
         raise CannotTell("a pin file name holds a newline")
-    feed = "".join(f"{p}\n" for p in found)
-    got = _git(tree, "hash-object", "-w", "--stdin-paths", input=feed).out.split()
-    return dict(zip(found, got, strict=True))
+    links = [p for p in there if (tree / p).is_symlink()]  # git stores where a link points
+    out = {
+        p: _git(tree, "hash-object", "-w", "--stdin", input=str((tree / p).readlink())).out
+        for p in links
+    }
+    if found := [p for p in there if p not in out]:
+        feed = "".join(f"{p}\n" for p in found)
+        got = _git(tree, "hash-object", "-w", "--stdin-paths", input=feed).out.split()
+        out.update(zip(found, got, strict=True))
+    return out
 
 
-def _files_under(tree: Path, name: str) -> list[str]:
-    top = tree / name.rstrip("/")
-    if top.is_dir():
-        return [str(q.relative_to(tree)) for q in top.rglob("*") if q.is_file()]
-    return [str(top.relative_to(tree))] if top.is_file() else []
+def _literal(files: Iterable[str]) -> list[str]:
+    return [f":(literal){f.rstrip('/')}" for f in files]
 
 
 def owed_in_tree(
@@ -350,8 +377,10 @@ def owed_in_tree(
     base, own = before_landing(top, _commit(top, target), on.out if on.ok else "HEAD")
     story = _history(top, base, tip, vouched_of(events), own)
     now = _blobs_in(top, files)
-    names = [f":(literal){f.rstrip('/')}" for f in files]
-    held = _git(top, "ls-tree", "-r", "--name-only", tip, "--", *names, z=True).paths() or []
+    held: set[str] = set()  # at HEAD, and where the branch forked: a file it deleted is owed too
+    for rev in (tip, story.fork):
+        there = _git(top, "ls-tree", "-r", "--name-only", rev, "--", *_plain(files), z=True)
+        held |= set(there.paths() or [])
     out = []
     for path in sorted({*now, *held}):
         head, here = story.blob(tip, path), now.get(path, ABSENT)

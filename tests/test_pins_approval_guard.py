@@ -313,6 +313,43 @@ def test_a_branch_fast_forwarded_by_hand_is_refused_at_complete(proj, tree):
     assert "snap.txt" not in _fast_forward(proj, tree)
 
 
+@pytest.mark.parametrize("how", ["rebase", "cherry-pick"])
+def test_a_fast_forward_of_replayed_commits_is_refused_too(proj, tree, how):
+    """The reflog names a rebase once, and a cherry-pick by its own word, not as `commit`."""
+    for line in ("one", "two"):  # the pin changes in the first commit only
+        _code(tree, [*LINES, line])
+        if line == "one":
+            _bypass(tree)
+        _commit(tree, line)
+    made = git(tree, "rev-list", "--reverse", "main..HEAD").split()
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    if how == "rebase":
+        git(tree, "rebase", "-q", "main")
+    else:
+        git(tree, "reset", "-q", "--hard", "main")
+        git(tree, "cherry-pick", *made)
+    assert "snap.txt" in _fast_forward(proj, tree)
+
+
+def test_a_deleted_pin_file_is_approved_by_the_same_command(proj, tree):
+    """A snapshot file its recipe no longer writes: the request shows the deletion."""
+    (proj / ".ddflow" / "pins.toml").write_text(
+        RECIPES.replace('["snap.txt"]', '["snap.txt", "old"]')
+    )
+    (proj / "old").mkdir()
+    (proj / "old" / "gone.txt").write_text("was pinned\n")
+    _commit(proj, "one more pin file")
+    git(tree, "merge", "-q", "--ff-only", "main")
+    git(tree, "rm", "-q", "old/gone.txt")
+    _commit(tree, "drop it")
+    out = _merge(proj)
+    assert out.exit == 3 and "old/gone.txt" in out.reason, out.reason
+    _approved(proj, tree)
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
 def test_a_branch_with_nothing_of_its_own_is_not_blamed_for_mains_pins(proj, tree):
     _main_moves(proj)
     git(tree, "merge", "-q", "--ff-only", "main")
@@ -331,13 +368,22 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
     git(proj, "merge", "-q", "--squash", branch)
     git(proj, "commit", "-qm", "squashed on the forge")
-    it = SimpleNamespace(
-        kind="task", branch=branch, merged_sha="", promote_to="", base="main",
-        pr=SimpleNamespace(state="merged"),
-    )  # fmt: skip
-    v = SimpleNamespace(blockers=[], warnings=[])
-    MP.landed_unapproved(proj, Config.load(proj), EventLog(proj, "bot"), it, v, [])
-    assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
+    head = git(tree, "rev-parse", "HEAD")
+
+    def judged(name: str, sha: str) -> SimpleNamespace:
+        it = SimpleNamespace(
+            kind="task", branch=name, merged_sha="", promote_to="", base="main",
+            pr=SimpleNamespace(state="merged", head_sha=sha),
+        )  # fmt: skip
+        v = SimpleNamespace(blockers=[], warnings=[])
+        MP.landed_unapproved(proj, Config.load(proj), EventLog(proj, "bot"), it, v, [])
+        return v
+
+    for name in (branch, "deleted-after-the-merge"):
+        v = judged(name, head)
+        assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
+    v = judged("deleted-after-the-merge", "0" * 40)
+    assert v.blockers == [] and "could not be checked" in v.warnings[0]
 
 
 def test_a_committed_conflict_is_not_gits_clean_merge(proj, tree):
