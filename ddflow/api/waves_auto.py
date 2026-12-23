@@ -64,7 +64,7 @@ def own_appends(root, who, counts=moves_waves, scope=_SCOPE):
     Counted by the append hook, not by shard size: a shard is keyed by agent name, so a
     second PROCESS using the same name grows it too, and that is not this command's write
     (Bc5d4aafb98, rule r-read-verbs-read-only). ``who`` may be a callable (`appender`), asked at
-    the first append. ``scope`` is the caller's own context
+    an append (its answer is the context's, resolved once). ``scope`` is the caller's own context
     variable: two counters nest only when each has one."""
     seen = [0]
     token = object()
@@ -98,7 +98,8 @@ def keep_stamped(repo: Path, cfg, log, agent: str = ""):
             # would write the feature's own events into the live shared log (Bf4eaec64a6).
             and not PATHS.running_from_linked_worktree_against(repo)
         )
-        # the identity derives lazily and may fail: resolved HERE, inside the guard
+        # the identity derives lazily and may fail: resolved HERE, inside the guard; a caller not
+        # named yet is asked at an append, whose hooks may fail without failing the append
         counter = own_appends(log.root, appender(log)) if on else None
     except Exception:  # stamping must never break the command it follows
         on, counter = False, None

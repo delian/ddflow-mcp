@@ -240,7 +240,7 @@ def first_load(repo: Path, cfg: Config) -> State | None:
     except OSError:
         return None
     _FIRST.set((Path(repo).resolve(), cfg.log, held))
-    return held.state
+    return held.as_read
 
 
 def _take_first(repo: Path, cfg: Config, log: EventLog) -> tuple[list, State, tuple | None] | None:

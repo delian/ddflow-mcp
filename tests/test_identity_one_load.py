@@ -16,9 +16,16 @@ from pathlib import Path
 import pytest
 from _cli_helpers import run_cli
 
+from ddflow.api import _base as B
+from ddflow.api.waves_auto import appender, own_appends
+from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra import log as L
 from ddflow.infra.log import EventLog
+from ddflow.services import identity as ID
+from ddflow.services.identity_alias import declare
+from ddflow.surfaces.cli import build_parser
+from ddflow.surfaces.context import Ctx
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -80,6 +87,13 @@ def _hook(repo: Path, cwd: Path, tool: str, args: dict, *named: str, env: dict |
         repo, cwd, *named, "hooks", "run", "pre_tool", "--harness", "claude",
         stdin=json.dumps(payload), env=env,
     )  # fmt: skip
+
+
+def _allowed(ran: tuple) -> bool:
+    """The hook DECIDED to allow the call: a hook that crashed also lets it through, with a note."""
+    code, out, err, *_ = ran
+    notes = [ln for ln in err.splitlines() if ln.strip() and not ln.startswith("COUNTS ")]
+    return code == 0 and not _denied(out) and not notes
 
 
 def _denied(stdout: str) -> str:
@@ -153,7 +167,8 @@ def test_an_allowed_bash_call_never_loads_the_log(proj, where):
 
 def test_the_holder_unnamed_in_its_tree_writes_inside_its_globs_only(proj):
     tree = _claim(proj, "L-1", "lane-a")
-    assert _denied(_hook(proj, tree, "Write", {"file_path": str(tree / "L-1/a")})[1]) == ""
+    ok = _hook(proj, tree, "Write", {"file_path": str(tree / "L-1/a")})
+    assert _allowed(ok), ok
     why = _denied(_hook(proj, tree, "Write", {"file_path": str(tree / "L-2/a")})[1])
     assert "lane lane-a" in why and "outside the item's lease globs" in why, why
 
@@ -174,12 +189,10 @@ def test_a_caller_with_no_identity_and_no_lease_is_refused(proj):
 
 def test_a_declared_alias_is_judged_as_its_holder(proj):
     tree = _claim(proj, "L-1", "lane-a")
-    from ddflow.services.identity_alias import declare
-
     assert declare(proj, "L-1", "nick", by="lane-a") == (True, "")
     named = ("--agent", "nick")
     ok = _hook(proj, tree, "Write", {"file_path": str(tree / "L-1/a")}, *named)
-    assert _denied(ok[1]) == "", ok
+    assert _allowed(ok), ok
     why = _denied(_hook(proj, tree, "Write", {"file_path": str(tree / "L-2/a")}, *named)[1])
     assert "lane lane-a" in why, why
 
@@ -199,21 +212,68 @@ def test_a_refused_command_is_recorded_under_the_callers_identity(proj, where):
     assert [e.agent for e in notes] == [want]
 
 
-def test_an_append_between_the_identity_and_the_command_is_seen(proj, monkeypatch):
-    """The load the identity made is handed on only while the log has not moved."""
-    from ddflow.api import _base as B
-    from ddflow.config import Config
-
-    B.first_load(proj, Config.load(proj))
-    EventLog(proj, "other").append("session.note", "s", {"text": "late", "item": "", "source": "t"})
+def test_a_lease_released_while_the_caller_was_named_is_seen_by_the_command(proj):
+    """What another lane appends after the identity's read reaches the command's State."""
+    _claim(proj, "L-1", "lane-a")
+    first = B.first_load(proj, Config.load(proj))
+    held = first.items["L-1"].lease
+    assert held.holder == "lane-a"
+    EventLog(proj, "lane-a").append(
+        "lease.released", "L-1", {"holder": "lane-a", "event": held.event}
+    )
     _log, _cfg, st = B._load(proj, "")
+    assert st is first, "the held load was brought forward, not loaded again"
+    assert st.items["L-1"].lease is None
     assert st.last_lamport == fold(EventLog(proj).read_all(), strict=False).last_lamport
 
 
 def test_a_load_handed_on_is_used_once(proj):
-    from ddflow.api import _base as B
-    from ddflow.config import Config
-
-    first = B.first_load(proj, Config.load(proj))
+    cfg = Config.load(proj)
+    first = B.first_load(proj, cfg)
+    kept = B._FIRST.get()  # what a copied context would still hold
     assert B._load(proj, "")[2] is first
+    B._FIRST.set(kept)
     assert B._load(proj, "")[2] is not first
+
+
+# -- the caller not named yet --------------------------------------------------------------
+
+
+def _pre_tool_ctx(repo: Path) -> Ctx:
+    words = ["--repo", str(repo), "hooks", "run", "pre_tool", "--harness", "claude"]
+    return Ctx(build_parser().parse_args(words))
+
+
+def test_the_context_agrees_with_the_first_identity_resolved(proj, monkeypatch):
+    monkeypatch.chdir(_claim(proj, "L-1", "lane-a"))
+    ctx = _pre_tool_ctx(proj)
+    assert ctx.unnamed
+    who = ID.resolve(proj, Config.load(proj))
+    assert not ctx.unnamed
+    assert ctx.identity == who == ("lane-a", "tree")
+    assert ctx.log.agent_id == "lane-a"
+
+
+def test_a_token_names_the_waiting_context_too(proj, monkeypatch):
+    monkeypatch.chdir(_claim(proj, "L-1", "lane-a"))
+    ctx = _pre_tool_ctx(proj)
+    with ID.with_credential(ID.Credential("tok", "agent", "t-1")):
+        ID.resolve(proj, Config.load(proj))
+    assert ctx.identity == ("tok", "token")
+
+
+def test_an_identity_that_cannot_be_resolved_does_not_fail_an_append(proj, monkeypatch):
+    """The stamping counter asks an unnamed caller's name inside the append hook."""
+    monkeypatch.chdir(proj)
+    ctx = _pre_tool_ctx(proj)
+
+    def broken(*_a, **_k):
+        raise ValueError("no identity")
+
+    monkeypatch.setattr(ID, "_aliased", broken)
+    with own_appends(ctx.log.root, appender(ctx.log), counts=lambda _e: True) as seen:
+        ev = EventLog(proj, "x").append(
+            "session.note", "s", {"text": "t", "item": "", "source": "t"}
+        )
+    assert ev.id in {e.id for e in EventLog(proj).read_all()}
+    assert seen == [0]

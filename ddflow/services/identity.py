@@ -172,8 +172,9 @@ def resolve(
     surface, is the fix.
     """
     if (proof := _CREDENTIAL.get()) is not None:
-        return AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
-    who = _aliased(root, cfg, _named(root, cfg, declared), state)
+        who = AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
+    else:
+        who = _aliased(root, cfg, _named(root, cfg, declared), state)
     waiting = _WAITING.get()
     if waiting is not None and not declared and Path(root).resolve() == waiting[0]:
         _WAITING.set(None)

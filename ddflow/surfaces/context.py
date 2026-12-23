@@ -67,8 +67,10 @@ def _may_need_no_name(args: argparse.Namespace) -> bool:
 class _UnnamedLog(EventLog):
     """The log of a caller not named yet: asked who writes, it resolves the caller first."""
 
-    def __init__(self, ctx: Ctx, **kw: Any) -> None:
-        super().__init__(ctx.repo, **kw)
+    def __init__(self, ctx: Ctx) -> None:
+        super().__init__(
+            ctx.repo, lock_timeout_s=ctx.cfg.lease.acquire_timeout_s, log_cfg=ctx.cfg.log
+        )
         self._ctx = ctx
 
     @property
@@ -141,12 +143,16 @@ class Ctx:
         ID.when_resolved(self.repo, None)
         self._harness = bool(harness)
         self._identity: ID.AgentId | None = None
-        log_kw = {"lock_timeout_s": self.cfg.lease.acquire_timeout_s, "log_cfg": self.cfg.log}
         if _may_need_no_name(args) and ID.reads_the_log(self.cfg, self.repo, self.requested_agent):
             ID.when_resolved(self.repo, self._named)
-            self.log: EventLog = _UnnamedLog(self, **log_kw)
+            self.log: EventLog = _UnnamedLog(self)
         else:
-            self.log = EventLog(self.repo, self.identity.id, **log_kw)
+            self.log = EventLog(
+                self.repo,
+                self.identity.id,
+                lock_timeout_s=self.cfg.lease.acquire_timeout_s,
+                log_cfg=self.cfg.log,
+            )
         self.store = Store(self.repo, self.cfg)
         self.gates = surf.load_gates(self.repo, self.cfg)
         self.json = bool(getattr(args, "json", False))
