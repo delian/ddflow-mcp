@@ -385,10 +385,16 @@ SCAN_SAMPLE = ("adapters/proc.py", "api/spawn_run.py")
 
 
 def test_scan_is_cheap_enough_for_the_suite(tmp_path, monkeypatch):
-    """In work, not seconds (B61774e119c): each file is parsed once, and a scan costs the same per
-    node in modules twice as long and in a tree of four times as many files."""
+    """In work, not seconds (B61774e119c): a scan costs the same per node in modules twice as long
+    and in a tree of four times as many files. The parser runs in C, where no line is counted: its
+    work is bounded by its input, the bytes of each file, once."""
     parsed, real = [], ast.parse
-    monkeypatch.setattr(ast, "parse", lambda *a, **kw: parsed.append(1) or real(*a, **kw))
+
+    def parse(source, *a, **kw):
+        parsed.append(len(source if isinstance(source, bytes) else source.encode()))
+        return real(source, *a, **kw)
+
+    monkeypatch.setattr(ast, "parse", parse)
     future = "from __future__ import annotations"
     texts = [(ROOT / "ddflow" / n).read_text().replace(future, "") + "\n" for n in SCAN_SAMPLE]
     small = {f"m{i}.py": text for i, text in enumerate(texts)}
@@ -403,7 +409,8 @@ def test_scan_is_cheap_enough_for_the_suite(tmp_path, monkeypatch):
         parsed.clear()
         lines, census = lines_run(lambda: I.scan(repo))
         assert census.families and census.unparsed == ()
-        assert len(parsed) == len(files), f"{label}: {len(parsed)} parses of {len(files)} files"
+        sizes = sorted(len(text.encode()) for text in files.values())
+        assert sorted(parsed) == sizes, f"{label}: {len(parsed)} parses of {len(files)} files"
         return lines / nodes
 
     short = cost("small", small)
