@@ -102,9 +102,30 @@ function guard(sessionID, tool, args, cwd) {
   if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
 }
 
-// The continuation prompts sent and not yet seen again. They come back through the prompt hook,
-// and reporting one as the operator's would restart ddflow's count of consecutive continuations.
-const sent = new Set();
+// The continuations sent and not yet seen again, per session. They come back through the prompt
+// hook, and reporting one as the operator's would restart ddflow's count of continuations.
+const sent = new Map();
+
+function echoed(session_id, text) {
+  const queue = sent.get(session_id) || [];
+  const at = queue.indexOf(text);
+  if (at < 0) return false;
+  queue.splice(at, 1);
+  if (!queue.length) sent.delete(session_id);
+  return true;
+}
+
+// Recorded before the send (the prompt hook can run inside it) and dropped when the send fails.
+async function deliver(session_id, text, send) {
+  const queue = sent.get(session_id) || [];
+  sent.set(session_id, [...queue, text].slice(-4));
+  try {
+    await send();
+  } catch (e) {
+    echoed(session_id, text);
+    console.error(`ddflow project hook: the continuation was not sent: ${e}`);
+  }
+}
 
 function nextPrompt(session_id, cwd) {
   try {
@@ -115,8 +136,7 @@ function nextPrompt(session_id, cwd) {
 }
 
 function prompted(session_id, prompt, cwd) {
-  if (sent.delete(session_id + "\\n" + prompt)) return;
-  run("prompt", { session_id, prompt, cwd });
+  if (!echoed(session_id, prompt)) run("prompt", { session_id, prompt, cwd });
 }
 
 export const DdflowProjectHook = async (ctx) => {
@@ -131,15 +151,15 @@ export const DdflowProjectHook = async (ctx) => {
     } else if (event.type === EVENTS.stop) {
       const next = nextPrompt(sid(p), cwd);
       if (next && ctx && ctx.client && ctx.client.session && ctx.client.session.promptAsync) {
-        try {
-          sent.add(sid(p) + "\\n" + next);
-          await ctx.client.session.promptAsync({
+        await deliver(sid(p), next, () =>
+          ctx.client.session.promptAsync({
             path: { id: sid(p) },
             body: { parts: [{ type: "text", text: next }] },
-          });
-        } catch (e) {}
+          }),
+        );
       }
     } else if (event.type === EVENTS.session_end) {
+      sent.delete(sid(p));
       run("session_end", { session_id: sid(p), cwd });
     }
   };
@@ -167,17 +187,20 @@ export const DdflowProjectHook = async (ctx) => {
 // opencode 2.x: only a default export {id, setup} loads, with other hook names and shapes.
 async function setup(ctx) {
   const cwd = (ctx && ctx.location && ctx.location.directory) || process.cwd();
-  if (EVENTS.pre_tool) {
-    await ctx.tool.hook("execute.before", async (e) => guard(e.sessionID, e.tool, e.input, cwd));
-  }
-  // each later hook stands alone: one this build lacks must not take the tool check with it
-  const hook = async (name, fn) => {
+  // each hook stands alone: one this build lacks must not take the others with it
+  const register = async (name, add) => {
     try {
-      await ctx.session.hook(name, fn);
+      await add();
     } catch (e) {
       console.error(`ddflow project hook: no ${name} hook in this opencode; it is not routed.`);
     }
   };
+  const hook = (name, fn) => register(name, () => ctx.session.hook(name, fn));
+  if (EVENTS.pre_tool) {
+    await register("execute.before", () =>
+      ctx.tool.hook("execute.before", async (e) => guard(e.sessionID, e.tool, e.input, cwd)),
+    );
+  }
   const started = new Set();
   const start = (session_id) => {
     if (!EVENTS.session_start || !session_id || started.has(session_id)) return;
@@ -199,10 +222,9 @@ async function setup(ctx) {
     await hook("experimental.idle", async (e) => {
       const next = nextPrompt(e.sessionID, cwd);
       if (!next) return;
-      try {
-        sent.add(e.sessionID + "\\n" + next);
-        await ctx.session.prompt({ sessionID: e.sessionID, text: next });
-      } catch (x) {}
+      await deliver(e.sessionID, next, () =>
+        ctx.session.prompt({ sessionID: e.sessionID, text: next }),
+      );
     });
   }
   if (ctx.event && (EVENTS.session_start || EVENTS.session_end)) {
@@ -211,11 +233,15 @@ async function setup(ctx) {
         for await (const ev of ctx.event.subscribe()) {
           const id = (ev && ev.data && ev.data.sessionID) || "";
           if (ev.type === "session.created") start(id);
-          else if (ev.type === "session.deleted" && EVENTS.session_end) {
-            run("session_end", { session_id: id, cwd });
+          else if (ev.type === "session.deleted") {
+            started.delete(id);
+            sent.delete(id);
+            if (EVENTS.session_end) run("session_end", { session_id: id, cwd });
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        console.error(`ddflow project hook: the event stream ended; session ends are lost: ${e}`);
+      }
     })();
   }
 }

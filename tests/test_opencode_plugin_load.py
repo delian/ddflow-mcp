@@ -52,10 +52,13 @@ const out = { id: plugin && plugin.id, setup: typeof (plugin && plugin.setup),
               server: typeof (plugin && plugin.server), errors: {}, prompts: [] };
 if (out.setup === "function") {
   const hooks = {};
-  const events = [
-    { type: "session.created", data: { sessionID: "s1" } },
-    { type: "session.deleted", data: { sessionID: "s1" } },
-  ];
+  let drop;
+  const dropped = new Promise((r) => (drop = r));
+  const events = async function* () {
+    yield { type: "session.created", data: { sessionID: "s1" } };
+    await dropped;
+    yield { type: "session.deleted", data: { sessionID: "s1" } };
+  };
   await plugin.setup({
     location: { directory: "/proj" },
     tool: { hook: async (n, f) => { hooks["tool." + n] = f; } },
@@ -63,7 +66,7 @@ if (out.setup === "function") {
       hook: async (n, f) => { hooks["session." + n] = f; },
       prompt: async (a) => out.prompts.push(a),
     },
-    event: { subscribe: async function* () { yield* events; } },
+    event: { subscribe: events },
   });
   const call = async (name, command) => {
     try {
@@ -81,21 +84,29 @@ if (out.setup === "function") {
     await hooks["session.compaction"](comp);
     out.system = comp.system;
   }
+  drop();
   await new Promise((r) => setTimeout(r, 50));
 }
 console.log(JSON.stringify(out));
 """
 
-#: The 1.x route: the continuation the plugin sends comes back through chat.message.
+#: The 1.x route: what the plugin sends comes back through chat.message, during the send. The
+#: second send fails; then the operator types the same words.
 _V1 = """
 import { pathToFileURL } from "node:url";
 const mod = await import(pathToFileURL(process.argv[2]).href);
-const client = { session: { promptAsync: async () => {} } };
-const h = await mod.default.server({ directory: "/proj", client });
+let h, sends = 0;
 const say = (text) => h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text }] });
-await h.event({ event: { type: "session.idle", properties: { sessionID: "s1" } } });
+const idle = () => h.event({ event: { type: "session.idle", properties: { sessionID: "s1" } } });
+const promptAsync = async ({ body }) => {
+  if (++sends === 2) throw new Error("gone");
+  await say(body.parts[0].text);
+};
+h = await mod.default.server({ directory: "/proj", client: { session: { promptAsync } } });
+await idle();
+await idle();
 await say("go on");
-await say("go on");
+console.log(JSON.stringify({ sends }));
 """
 
 
@@ -151,6 +162,7 @@ def test_project_plugin_loads_in_opencode_2_and_routes_every_event(tmp_path):
 
 @needs_node
 def test_project_plugin_1x_does_not_report_its_own_continuation_as_a_prompt(tmp_path):
-    _drive(tmp_path, PP.render([{"argv": _fake(tmp_path)}], "kilo", EVENTS), _V1)
-    # the first "go on" is the plugin's; a second one is someone typing it
+    out = _drive(tmp_path, PP.render([{"argv": _fake(tmp_path)}], "kilo", EVENTS), _V1)
+    assert out == {"sends": 2}
+    # the echo of the first send is not reported; after the failed send, the operator's is
     assert [p["prompt"] for e, p in _log(tmp_path) if e == "prompt"] == ["go on"]
