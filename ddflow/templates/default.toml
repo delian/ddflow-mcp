@@ -79,6 +79,7 @@ count_patterns = ["{count} offender", "{count} offenders", "{count} violation", 
 file_task = true
 phase = "bugs"
 lint_checks = ["ruff", "(CI: Lint)", "format", "bandit", "(CI: Static security scan)"]
+close_after_passes = 3
 named_scope_at = 20
 repro_capture = "full"
 repro_max_bytes = 65536
