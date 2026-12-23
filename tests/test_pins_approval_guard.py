@@ -438,7 +438,7 @@ def test_a_pin_the_hand_merge_itself_wrote_is_judged(proj, tree):
     assert "snap.txt" in _blockers(proj)
 
 
-@pytest.mark.parametrize("how", ["sha", "twice"])
+@pytest.mark.parametrize("how", ["sha", "twice", "through a side"])
 def test_a_fast_forward_is_found_whatever_its_words(proj, tree, how):
     _code(tree, [*LINES, "new"])
     _bypass(tree)
@@ -448,6 +448,12 @@ def test_a_fast_forward_is_found_whatever_its_words(proj, tree, how):
         (tree / "other.txt").write_text("x\n")
         _commit(tree, "more")
         git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "HEAD"))
+    if how == "through a side":  # the base left the tip for a commit with the same pin, and back
+        tip, blob = git(tree, "rev-parse", "HEAD"), (tree / "snap.txt").read_text()
+        git(proj, "reset", "-q", "--hard", "HEAD~1")
+        (proj / "snap.txt").write_text(blob)
+        _commit(proj, "the same pin elsewhere")
+        git(proj, "reset", "-q", "--hard", tip)
     assert "snap.txt" in _blockers(proj)
 
 
@@ -496,7 +502,8 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     assert "snap.txt" in judged(branch, head).blockers[0]
     for name, sha in (("deleted-after-the-merge", "0" * 40), (branch, "0" * 40), (branch, "")):
         missing = judged(name, sha)
-        assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
+        assert "could not verify" in missing.blockers[0]
+        assert ("git fetch" if sha else "ddflow pr sync") in missing.blockers[0]
 
 
 def test_a_branch_landed_by_hand_and_deleted_is_judged_by_its_last_gated_commit(proj, tree):

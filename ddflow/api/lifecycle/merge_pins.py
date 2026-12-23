@@ -143,10 +143,15 @@ def _gone(repo: Path, cfg: Any, it: Any) -> str:
         if head
         else ("nothing here shows which commits landed")
     )
-    fetch = f"git fetch {cfg.flow.remote} {head or it.branch}"
+    if head:
+        how = f"`git fetch {cfg.flow.remote} {head}`"
+    elif _by_forge(it):
+        how = "`ddflow pr sync` records the head the forge merged"
+    else:
+        how = f"`git branch {it.branch} <its last commit>` brings it back"
     return (
-        f"could not verify that the behavioural pins of {it.branch} were approved: {what}. Bring "
-        f"it back (`{fetch}`, or `git branch {it.branch} <its last commit>`) and run this again"
+        f"could not verify that the behavioural pins of {it.branch} were approved: {what}. {how}; "
+        "then run this again"
     )
 
 

@@ -17,7 +17,12 @@ the branch's, so a branch cannot reclassify its way past. Read-only except for t
 `git merge-tree` and `hash-object -w` write. A question git cannot answer is `CannotTell`, never
 "approved". A
 branch landed by hand is judged against what its base was before: the merge commit says so, else
-the base's own reflog (what it held before it first held the branch's tip, whatever moved it)."""
+the base's own reflog (what it held before it first held the branch's tip, whatever moved it).
+
+The boundary: `ddflow merge` judges the branch before anything lands, and that is the control.
+The completion of a hand landing reads what git still remembers, so it cannot answer for refs moved
+on purpose afterwards (a branch deleted and made again, or its pin reverted, after the landing),
+nor for a pin committed to the base directly, which is no branch's content (B400d32c560)."""
 
 from __future__ import annotations
 
@@ -140,7 +145,8 @@ def _before_it(repo: Path, target: str, now: str, tip: str, branch: str) -> str:
         return ""
     held = _descendants(repo, tip, now)
     own = {m.sha for m in mine if not _taken_from(base, m.sha, mine, target)}
-    past = next((m.sha for m in base if m.sha not in held and m.sha not in own), "")
+    first = max((i for i, m in enumerate(base) if m.sha in held), default=-1)  # newest first
+    past = next((m.sha for m in base[first + 1 :] if m.sha not in own), "")
     if not past:
         raise CannotTell(f"no reflog says what {target} was before it held {branch}'s commits")
     return past
