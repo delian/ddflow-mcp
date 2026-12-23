@@ -449,11 +449,10 @@ def test_a_fast_forward_is_found_whatever_its_words(proj, tree, how):
         _commit(tree, "more")
         git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "HEAD"))
     if how == "through a side":  # the base left the tip for a commit with the same pin, and back
-        tip, blob = git(tree, "rev-parse", "HEAD"), (tree / "snap.txt").read_text()
-        git(proj, "reset", "-q", "--hard", "HEAD~1")
-        (proj / "snap.txt").write_text(blob)
-        _commit(proj, "the same pin elsewhere")
-        git(proj, "reset", "-q", "--hard", tip)
+        tip = git(tree, "rev-parse", "HEAD")
+        side = git(proj, "commit-tree", f"{tip}^{{tree}}", "-p", f"{tip}~1", "-m", "the same pin")
+        for sha in (side, tip):  # the ref alone: the working tree holds the event log
+            git(proj, "update-ref", "-m", f"reset: moving to {sha}", "refs/heads/main", sha)
     assert "snap.txt" in _blockers(proj)
 
 
