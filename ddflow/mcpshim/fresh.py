@@ -43,7 +43,9 @@ def servable(shim: Shim, want: Any) -> dict[str, Any] | None:
 def freshen(shim: Shim) -> dict[str, Any] | None:
     """Before a forwarded request: swap a worker whose source changed since it started. None when the
     worker is current (or was just replaced); a `worker_stale` error when the source changed and
-    no worker on it could be brought up (the request is then NOT run on old code). The look is
+    no worker on it could be brought up (the request is then NOT run on old code). One exception:
+    with `retiring_max` old workers still serving calls, a busy worker stays current and serves
+    this request too, until one of them is gone (ending a running call loses work). The look is
     bounded: at most every `stale_check_every_s`, and the swap by the shim's hello timeout."""
     if not shim.lim["stale_swap"]:
         return None
@@ -60,7 +62,7 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
     end = time.monotonic() + shim.lim["hello_timeout_s"] * 2 + 5
 
     def run() -> None:
-        while True:  # an earlier swap may still be draining its old worker: wait for it, bounded
+        while True:  # another swap may still be starting its new worker: wait for it, bounded
             out.clear()
             out.update(SW.hot_swap(shim))
             if out.get("code") != "swap_in_progress" or time.monotonic() > end:
@@ -73,6 +75,8 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
     if shim.worker is not old and shim.worker is not None:
         return None
     why = out.get("code", "swap_pending")
+    if done.is_set() and why == SW.FULL:
+        return None
     if not done.is_set() or why == "swap_in_progress":
         shim.src_checked = float("-inf")  # another swap is still running: look again, no cache
     log(f"the stale worker could not be replaced ({why}): the call is refused")
