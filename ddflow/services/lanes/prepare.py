@@ -570,6 +570,8 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     )
     if not isinstance(hooks, LH.Prepared):
         return hooks
+    if getattr(r.template, "full_access", False) and hooks.level != LH.PREVENT:
+        return unavailable(f"full_access needs the lane's blocking hook: {hooks.note}")
     try:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:

@@ -31,6 +31,7 @@ from ddflow.services.lanes import auth as AU
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import prepare as PR
+from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
 
 FULL = "danger-full-access"
@@ -136,6 +137,13 @@ def test_full_access_needs_a_named_worktree_never_the_current_directory(
     assert isinstance(r, LN.Refused), r
 
 
+def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real_home, monkeypatch):
+    monkeypatch.delitem(LH.DOORS, "codex")  # no lane hook door: detection at commit only
+    r = launch(tmp_path, tree)
+    assert isinstance(r, LN.Refused) and "blocking hook" in " ".join(r.reasons), r
+    assert not (tmp_path / "crecord.json").exists()
+
+
 def test_server_settings_never_replace_ddflows_command_or_identity(tmp_path):
     mcp = replace(HR.get("codex").mcp, server_settings={"command": "other", "env": "x"})
     req = SimpleNamespace(repo=tmp_path, agent="lane-7", worktree=tmp_path)
@@ -190,7 +198,9 @@ def test_a_codex_lane_has_a_blocking_hook_in_its_codex_home(tmp_path, tree, real
 
     def run(payload) -> int:
         body = json.dumps({**payload, "cwd": str(wt)})
-        return subprocess.run(argv, input=body, capture_output=True, text=True, cwd=wt).returncode
+        return subprocess.run(
+            argv, input=body, capture_output=True, text=True, cwd=wt, timeout=120
+        ).returncode
 
     assert run({**BASH, "tool_input": {"command": "git stash"}}) == 2
     probe = PATCH.replace("secret", CK.PROBE_DIR)  # the path every lane hook refuses

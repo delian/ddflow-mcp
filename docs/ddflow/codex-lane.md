@@ -78,3 +78,11 @@ The lane's `config.toml` marks ddflow's server `required = true`. Without it Cod
 turn while the server is still starting (about 2 s), and a search for its tools then finds none.
 With it, the first `tool_search` returned the `mcp__ddflow` namespace (same probe setup, model
 metadata of `gpt-5.5`, which defers MCP tools behind `tool_search`).
+
+## Ports and adapters
+
+No new port. The launch is the service layer: the child process and its stream go through the
+`Lane` driver (`services/lane_headless`, over `infra.proc`), the linked-worktree check through
+`adapters.git`, the login copies through `adapters/fsio_beneath`, the config file through
+`services/lanes/home_config` (`adapters.toml`, `infra.fsio`), the consent through the `approval`
+primitive. The `codex-exec` backend (`api/lane_backend_codex_exec.py`) only calls the spawn API.

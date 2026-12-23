@@ -78,8 +78,9 @@ def test_a_routeless_login_template_is_not_refused_for_its_route(cx):
     wait_until(lambda: state() not in ("starting", "running"), scaled(30))
 
 
-def test_status_of_a_lane_that_is_not_a_codex_lane_is_refused(cx):
+def test_a_lane_that_is_not_a_codex_lane_is_refused(cx):
     started = B.call("spawn", "start", cx, template="cl", item="X-1")
     assert started.exit == 0, started.reason
-    out = B.call("codex-exec", "stop", cx, lane=started.data["lane"]["id"])
-    assert out.exit != 0 and "not a codex" in out.reason
+    for verb in ("status", "report", "stop"):
+        out = B.call("codex-exec", verb, cx, lane=started.data["lane"]["id"])
+        assert out.exit == 3 and "not a codex" in out.reason, verb
