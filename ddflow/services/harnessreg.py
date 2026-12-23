@@ -300,6 +300,12 @@ def _validate_home_vars(m: Mcp, where: str) -> None:
 
 
 def _validate_home_config(m: Mcp, where: str) -> None:
+    hook = (m.lane_hook_file, m.lane_hook_flag, m.lane_hook_matcher)
+    if any(hook) != all(hook) or "/" in m.lane_hook_file or m.lane_hook_file.startswith("."):
+        raise DescriptorError(
+            f"{where}: mcp.lane_hook_file (a plain file name), lane_hook_flag and "
+            "lane_hook_matcher go together"
+        )
     group = (m.config_file, m.config_format, m.config_key, m.home_env)
     if any(group) != all(group):
         raise DescriptorError(
@@ -308,7 +314,13 @@ def _validate_home_config(m: Mcp, where: str) -> None:
     if not any(group):
         if knobs := [
             k
-            for k in ("config_settings", "config_route", "server_settings", "user_home")
+            for k in (
+                "config_settings",
+                "config_route",
+                "server_settings",
+                "user_home",
+                "lane_hook_file",
+            )
             if getattr(m, k)
         ]:
             raise DescriptorError(f"{where}: mcp.{', '.join(knobs)}: needs mcp.config_file")

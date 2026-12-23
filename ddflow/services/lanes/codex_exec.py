@@ -186,6 +186,19 @@ def argv(
     return out
 
 
+def full_access_flags(harness: str, worktree: Path) -> str:
+    """The autonomy flags of a ``full_access`` lane of ``harness`` in ``worktree``; ExecRefused
+    for a harness with none, or a directory that is not an absolute linked git worktree."""
+    flags = FULL_ACCESS_FLAGS.get(harness)
+    if flags is None:
+        raise ExecRefused(f"full_access is not supported for harness {harness!r}")
+    if not Path(worktree).is_absolute():
+        raise ExecRefused(f"full_access needs an absolute worktree path, not {str(worktree)!r}")
+    if not is_linked_worktree(Path(worktree).resolve()):
+        raise ExecRefused(f"full_access is only allowed inside a git worktree, not {worktree}")
+    return flags
+
+
 def record(s: ExecSettings, cwd: Path) -> dict[str, Any]:
     """What a lane's record keeps of the settings: the sandbox and, when it is the wide one, that
     it was explicitly allowed and where. Never a secret."""

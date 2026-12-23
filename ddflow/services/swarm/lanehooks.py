@@ -60,14 +60,7 @@ DOORS: dict[str, tuple[str, str]] = {
     "claude": ("settings-arg", "documented"),
     "kilo": ("plugin-home", "verified"),
     "opencode": ("plugin-home", "verified"),
-    # codex-cli 0.172.0 runs `<CODEX_HOME>/hooks.json` with TRUST_FLAG, else skips it silently
-    "codex": ("agent-home", "verified"),
 }
-#: The file and the flag of the "agent-home" door: the hook config in the agent's own lane home.
-AGENT_HOOKS = "hooks.json"
-TRUST_FLAG = "--dangerously-bypass-hook-trust"
-#: The tool names codex's hook sees for a shell command and a file edit.
-AGENT_HOME_MATCHER = "^Bash$|^apply_patch$"
 #: Claude tools that write files (the matcher of the settings hook).
 CLAUDE_WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 _READABLE = ("verified", "documented")
@@ -97,7 +90,8 @@ def strength(harness: str, *, allow_unverified: bool = False) -> Strength:
         return git("its hooks are NOT VERIFIED in the descriptor")
     if "pre_tool" not in hk.events or hk.block == "none":
         return git("its descriptor has no blocking pre-tool hook")
-    door = DOORS.get(harness)
+    # an agent with a redirected home names its hook file in its descriptor ([mcp].lane_hook_*)
+    door = DOORS.get(harness) or (("agent-home", "verified") if h.mcp.lane_hook_file else None)
     if door is None:
         return git("no lane-private location for its hook config is verified")
     kind, known = door
@@ -299,19 +293,22 @@ def _plan(
         sub = Path(hk.file).name or "plugin"
         target = home / ".config" / s.harness / sub / PL.FILE_NAME
         return _Plan({target: PL.render(argv, agent)}, (), argv)
-    own = s.door == "agent-home"
-    settings = (
-        (agent_home or home) / AGENT_HOOKS if own else home / DIR_NAME / "claude-settings.json"
+    own = harnessreg.get(s.harness).mcp if s.door == "agent-home" else None  # type: ignore[union-attr]
+    where = (
+        (agent_home or home, own.lane_hook_file)
+        if own
+        else (home / DIR_NAME, "claude-settings.json")
     )
+    settings = where[0] / where[1]
     hook = {"type": "command", "command": shlex.join(argv)}
     hooks = getattr(harnessreg.get(s.harness), "hooks", None)
     denied = hooks.lane_denied_tools if hooks else ()  # the guard must see a call to refuse it
     matcher = write_tool_matcher(
-        AGENT_HOME_MATCHER if own else CLAUDE_WRITE_MATCHER,
+        own.lane_hook_matcher if own else CLAUDE_WRITE_MATCHER,
         (*Config.load(repo).locks.write_tools, *denied),
     )
     doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
-    args = (TRUST_FLAG,) if own else ("--settings", str(settings))
+    args = (own.lane_hook_flag,) if own else ("--settings", str(settings))
     return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, args, argv)
 
 

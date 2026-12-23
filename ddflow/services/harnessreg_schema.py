@@ -145,6 +145,12 @@ class Mcp:
     #: Keys added to ddflow's OWN server entry in a lane's home config (key -> scalar literal):
     #: codex ``required = "true"`` makes it wait for the server before the first turn.
     server_settings: dict[str, str] = field(default_factory=dict)
+    #: The blocking pre-tool hook an agent reads from its redirected home: the file in that home,
+    #: the flag that makes the agent run it unasked and the matcher of the tools to judge. All
+    #: empty = no such door (NOT VERIFIED). The three go together and need ``config_file``.
+    lane_hook_file: str = ""
+    lane_hook_flag: str = ""
+    lane_hook_matcher: str = ""
     #: The agent's MCP tool/request timeout, so a ddflow call that takes tens of seconds under load
     #: is not cut off (B-lane-mcp-timeout-under-load). ``tool_timeout_key`` is the key INSIDE the
     #: ddflow server entry (codex ``tool_timeout_sec``, opencode/kilo ``timeout``);

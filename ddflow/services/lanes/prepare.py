@@ -390,28 +390,16 @@ def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result
     return ep, key, login
 
 
-def _moved_home(mcp: HR.Mcp) -> dict[str, str]:
-    """{the user-home directory the agent's home variable moves: where it is in the lane's home}."""
-    if not (mcp.user_home and mcp.config_file):
-        return {}
-    return {mcp.user_home.removeprefix("~/"): f"{PRIVATE_DIR}/{HC.HOME_DIR}"}
-
-
 def _autonomy(r: PrepareRequest, h: HR.Harness) -> tuple[Any, str, str] | Result:
     """``(autonomy profiles, the profile to use, launch note)``. A ``full_access`` template
     replaces the profile with the harness's sandbox-off flags, only in a linked git worktree."""
-    profile = getattr(r.template, "autonomy", "") or h.headless.autonomy
     if not getattr(r.template, "full_access", False):
-        return h.autonomy, profile, ""
-    flags = CE.FULL_ACCESS_FLAGS.get(r.harness)
-    if flags is None:
-        return unavailable(f"full_access is not supported for harness {r.harness!r}")
-    where = Path(r.worktree).resolve()
-    if not Path(r.worktree).is_absolute():
-        return unavailable(f"full_access needs an absolute worktree path, not {str(r.worktree)!r}")
-    if not CE.is_linked_worktree(where):
-        return unavailable(f"full_access is only allowed inside a git worktree, not {where}")
-    note = f"full_access: {r.harness}'s own sandbox is OFF, in worktree {where}"
+        return h.autonomy, getattr(r.template, "autonomy", "") or h.headless.autonomy, ""
+    try:
+        flags = CE.full_access_flags(r.harness, r.worktree)
+    except CE.ExecRefused as e:
+        return unavailable(str(e))
+    note = f"full_access: {r.harness}'s own sandbox is OFF, in worktree {r.worktree}"
     return Autonomy(profiles={CE.FULL_ACCESS: flags}), CE.FULL_ACCESS, note
 
 
@@ -427,7 +415,9 @@ def _place_login(
             return unavailable(f"earlier login copies in the lane's home cannot be removed: {e}")
         return ""
     try:
-        placed = AU.place(home, home / PRIVATE_DIR, login, _real_home(), _moved_home(mcp))
+        placed = AU.place(
+            home, home / PRIVATE_DIR, login, _real_home(), HC.moved_home(mcp, PRIVATE_DIR)
+        )
     except AuthError as e:
         return unavailable(f"login pass-through for {r.harness}: {e}")
     return AU.note(r.harness, placed)

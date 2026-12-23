@@ -141,7 +141,8 @@ def test_full_access_needs_a_named_worktree_never_the_current_directory(
 
 
 def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real_home, monkeypatch):
-    monkeypatch.delitem(LH.DOORS, "codex")  # no lane hook door: detection at commit only
+    weak = LH.Strength("codex", LH.DETECT, "git-pre-commit", "", "no lane hook door")
+    monkeypatch.setattr(LH, "strength", lambda harness, **_: weak)  # detection at commit only
     r = launch(tmp_path, tree)
     assert isinstance(r, LN.Refused) and "blocking hook" in " ".join(r.reasons), r
     assert not (tmp_path / "crecord.json").exists()
