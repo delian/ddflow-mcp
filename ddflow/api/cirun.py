@@ -36,7 +36,8 @@ from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
 from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
-from .cirun_marker import in_flight, suite_class
+from .cirun_marker import in_flight
+from .cirun_marker import suite_class as _suite_class
 from .gates import Evidence, record
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
@@ -387,7 +388,7 @@ def run(
     try:
         with in_flight(repo, cfg, item, nested, log, timeout_s, records, held_item):
             res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
-                           klass=suite_class(st, item))  # fmt: skip
+                           klass=_suite_class(st, item))  # fmt: skip
     except KeyboardInterrupt:
         if not in_ci_gate:
             raise
