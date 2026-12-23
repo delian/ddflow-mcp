@@ -34,6 +34,7 @@ from .kinds import DiffPaths, kind_pipeline, not_applicable
 from .rounds import delta_rounds, full_rounds
 from .stale_why import StaleNote, _differing_note
 from .status_notes import _why_notes
+from .unanswered import is_round
 
 
 @dataclass
@@ -122,7 +123,8 @@ def _review_evidence(it, gate: str) -> dict[str, Any]:
     review stays authoritative, so it never resurrects an older round's findings."""
     rec = it.gates.get(gate)
     current = dict(LB.full(rec.evidence)) if rec and rec.evidence else {}
-    if "review_kind" in current or "chunk_findings" in current:
+    # A hand record's carried findings are not of its own tree or reviewer: read their round.
+    if is_round(current):
         return current
     for run in reversed(getattr(it, "gate_history", ())):
         evidence = dict(LB.full(run.evidence or {})) if run.gate == gate else {}

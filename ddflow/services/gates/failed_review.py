@@ -20,6 +20,7 @@ from .. import logblobs as LB
 from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
 from .rounds import rounds_used
+from .unanswered import why_unanswered
 
 #: How a blocker of `failed_review_blockers` begins; `complete` never lifts these with
 #: `--force` (decision D-failed-review-gate): only the operator's `gate skip --reason` does.
@@ -201,7 +202,9 @@ def unresolved_review_failure(
     D-failed-review-gate): a gate not failed, one whose findings were all refuted, or one
     whose every confirmed finding a later delta round did not raise again, is answered.
     Findings without a verdict, and a failure with no numbered findings (a hand record),
-    are not: nothing re-reviewed them. ``confirmed_only`` looks at the confirmed findings
+    are not: nothing re-reviewed them. Neither is a hand-recorded failure of another reviewer
+    whose verdict nothing answered, however the round's findings stand (`why_unanswered`).
+    ``confirmed_only`` looks at the confirmed findings
     alone: a hand PASS over findings nobody has triaged yet is an established way to settle
     them (B29667ba4b4), a hand PASS over a CONFIRMED defect nobody re-checked is not."""
     return _failure_and_counts(it, gate, confirmed_only=confirmed_only, known=known)[0]
@@ -228,6 +231,8 @@ def _failure_and_counts(
             return "failed with no triaged findings on record", counts
         if counts["untriaged"]:
             return f"{counts['untriaged']} finding(s) without a verdict", counts
+        if other := why_unanswered(it, gate):
+            return other, counts
     left = _confirmed_left(it, gate, known, is_triageable)
     if isinstance(left, str):  # findings that cannot be read back are no "none"
         return f"findings that cannot be read back ({left})", counts
@@ -307,7 +312,8 @@ def failed_review_blockers(
         if why:
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
-            if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), counts, used, cap):
+            settles = None if why_unanswered(it, g) else counts
+            if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), settles, used, cap):
                 notes.append(hint)
     if not rows:
         return _confirmed_blockers(state, cfg, it, defs)

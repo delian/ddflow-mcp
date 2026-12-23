@@ -19,6 +19,7 @@ from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.gates.unanswered import why_unanswered
 from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
@@ -554,6 +555,10 @@ def _pass_on_refutation(
             continue
         counts = GD.triage_counts(it, g) or {}
         if counts.get("untriaged", 1) or not counts.get("refuted"):
+            continue
+        if other := why_unanswered(it, g):  # triage answers its own round, no other verdict
+            if other not in text:
+                text = f"{text}\n{g} stays {rec.outcome}: {other}"
             continue
         # An all-refuted delta keeps its recorded outcome: `_unchanged_delta` releases a
         # clean delta's held pass, while a delta failed by its own findings stays failed.

@@ -33,6 +33,7 @@ from .. import logblobs as LB
 from .failed_review import _cleared_after_delta, _filed, _filing_ids, _findings_payload
 from .rounds import rounds_used
 from .stale_head import tested_head
+from .unanswered import why_unanswered
 
 UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed", "open"
 #: The explicit form a fix commit is named in, as `filed as <id>` names a filing: a clause
@@ -183,6 +184,8 @@ def _latest_round_problem(it, gate: str) -> str:
     runs = it.runs_of(gate)
     if runs and not _is_round(runs[-1]):
         return f"the latest {gate} failure is a hand record, not a review round"
+    if other := why_unanswered(it, gate):  # an older one, under a newer round
+        return other
     if _latest_findings(it, gate) == []:
         return f"{gate} failed with no numbered findings on record"
     return ""
