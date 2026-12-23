@@ -38,8 +38,8 @@ def in_flight(
     """Mark ``item``'s run while the block holds, for as long as it may take: the suite-slot
     wait and then the run's budget. With ``records`` the run records the item's `ci` gate, so a
     killed one is swept into `unavailable` for it. A run of no item marks the one item the
-    agent of ``log`` holds (``held_item``), whose lane is the one waiting; with neither there is no marker, and
-    none under a gate command (``nested``), whose gate already has one.
+    agent of ``log`` holds (``held_item``), whose lane is the one waiting. With neither there is no
+    marker, and none under a gate command (``nested``), whose gate already has one.
 
     Only a liveness mark: no tree identity, so it is never the twin that refuses a `gate run ci`."""
     marker = None
