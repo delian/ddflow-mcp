@@ -199,6 +199,19 @@ def test_a_fix_task_somebody_holds_keeps_the_bug_open(repo):
     assert task in out.data["held"][_bug(repo).id]
 
 
+def test_the_run_never_drops_the_task_its_own_agent_works_on(repo):
+    _run(repo, *RED)
+    task = _bug(repo).fix_task
+    log = _load(repo, "")[0]
+    held = {"holder": log.agent_id, "ttl_s": 10**9, "at": 4e9, "globs": []}
+    log.append("lease.acquired", task, held)
+    for _ in range(3):
+        _run(repo, *GREEN)
+    assert _bug(repo).open and not _state(repo).items[task].terminal
+    out = K.bug_stopped_failing(repo, _bug(repo).id)  # its holder may decide so itself
+    assert out.exit == 0 and _bug(repo).resolution == "stopped_failing"
+
+
 def test_a_hand_reopened_bug_counts_its_passes_from_zero(repo):
     _run(repo, *RED)
     for _ in range(3):

@@ -393,9 +393,10 @@ class PytestRunner:
         if broken or any(s == "failed" for _c, _n, s in held):
             return "failed"
         own = [s for c, n, s in held if not name or (c, n) == (owner, name)]
-        if PASSED in own:
-            return ""
-        return "skipped" if own else "not run"
+        if not own:
+            return "not run"
+        # a whole file named: which of its tests failed is not known, so a skipped one may be it
+        return "" if set(own) == {PASSED} else "skipped"
 
     def ran_nothing(self, text: str) -> bool:
         """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest

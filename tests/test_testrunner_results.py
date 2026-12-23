@@ -33,6 +33,7 @@ def ran(tmp_path):
     (tmp_path / "sub" / "test_b.py").write_text(
         "def test_bad(): assert 0\ndef test_good(): pass\n", "utf-8"
     )
+    (tmp_path / "sub" / "test_c.py").write_text("def test_one(): pass\n", "utf-8")
     runner = PytestRunner()
     report = tmp_path / "out dir" / "r.xml"
     env = runner.report_env({"PYTEST_ADDOPTS": "-p no:cacheprovider"}, report)
@@ -54,11 +55,13 @@ def test_pytest_names_what_passed(ran):
         "sub/test_a.py::test_par[a::b]",
         "sub/test_a.py::test_par[x<y>]",
         "sub/test_a.py::TestK::test_in",
-        "sub/test_a.py",
+        "sub/test_c.py",
     ]
     assert runner.unpassed(out, report, good) == {}
-    skipped, gone, unknown = "sub/test_a.py::test_skip", "sub/test_a.py::test_no", "sub/test_c.py"
-    assert runner.unpassed(out, report, [skipped, gone, unknown]) == {
+    skipped, gone, unknown = "sub/test_a.py::test_skip", "sub/test_a.py::test_no", "sub/test_d.py"
+    whole = "sub/test_a.py"  # one of its tests was skipped, and it may be the one that failed
+    assert runner.unpassed(out, report, [skipped, gone, unknown, whole]) == {
+        whole: "skipped",
         skipped: "skipped",
         gone: "not run",
         unknown: "not run",
