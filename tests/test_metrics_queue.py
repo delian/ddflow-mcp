@@ -238,3 +238,20 @@ def test_a_long_chain_is_bounded_in_json_and_counted(repo):
     full = _queue(repo, "--full")["chain"]
     assert full["ids"] == ["A", "B", "C"] and "ids_more" not in full
     assert "+1 more" in _ok(repo, "metrics", "queue")
+
+
+def test_phase_keeps_a_bug_known_only_by_its_fix_tasks_name(repo):
+    """No `item` and no `fix_task` link: the phase's `fix-<bug>` task still makes it the
+    phase's bug, open or finished."""
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    log.append("phase.added", "P1", {"title": "phase P1"})
+    log.append("bug.found", "K1", {"summary": "one"})
+    log.append("bug.found", "K2", {"summary": "two"})
+    _task(log, "fix-K1", "P1")
+    _task(log, "fix-K2", "P1")
+    log.append("item.completed", "fix-K2", {})
+    log.append("bug.fixed", "K2", {"regression_test": "t"})
+    bugs = _queue(repo, "--full", "--phase", "P1")["bugs"]
+    assert (bugs["total"], bugs["open"], bugs["fixed"]) == (2, 1, 1)
+    assert bugs["without_fix_task"] == []

@@ -33,15 +33,22 @@ def _tasks(st: State, plan: Any, phase: str) -> dict[str, int]:
     return {**tot.counts, "total": tot.total}
 
 
-def _phase_bugs(st: State, phase: str) -> list:
+def _phase_bugs(st: State, cfg: Config, phase: str) -> list:
+    """The phase's bugs (all of them without ``phase``): found on its items, linked to a fix
+    task under it, or named by one of its tasks (`fixes_of`, a hand-filed `fix-<bug>`)."""
     bugs = list(st.bugs.values())
     if not phase:
         return bugs
-    return [b for b in bugs if phase in (PR.phase_of(st, b.item), PR.phase_of(st, b.fix_task))]
+    named = {b for t in st.tasks(phase) for b in fixes_of(st, t.id, cfg)}
+    return [
+        b
+        for b in bugs
+        if b.id in named or phase in (PR.phase_of(st, b.item), PR.phase_of(st, b.fix_task))
+    ]
 
 
 def _bugs(st: State, cfg: Config, phase: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
-    bugs = _phase_bugs(st, phase)
+    bugs = _phase_bugs(st, cfg, phase)
     unfiled, order, bucket = inputs["unfiled"], inputs["severities"], inputs["severity"]
     # ``unfiled`` is `bug file_tasks`' answer (the link a bug carries). A task also covers a
     # bug by naming it (a hand-filed `fix-<bug>`), read in one pass over the items.
