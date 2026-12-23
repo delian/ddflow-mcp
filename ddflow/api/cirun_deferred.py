@@ -7,8 +7,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..adapters.entropy import DEFAULT as ENTROPY
+from ..core.records.content import STOPPED_FAILING
 from ..services import deferred as D
 from ..services import repro_facts as RF
+from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
 from ..services.ci.member_probe import FOUND, Culprit
 from ..services.gates.deferred_outcome import awaits_deferred_run
@@ -18,7 +21,7 @@ from ..services.redact_report import redactor
 from ._base import _load
 from ._dedupe import Answer
 from .gates import Evidence, record
-from .knowledge import bug_found
+from .knowledge import bug_file_tasks, bug_found, close_stopped
 
 
 @dataclass
@@ -35,6 +38,16 @@ class SuiteRun:
     search_why: str = ""
     #: The open bugs this run added a sighting to instead of filing anew.
     sighted: list[str] = field(default_factory=list)
+    #: What the run is called in the records of the bugs it saw fail or pass.
+    run_id: str = field(default_factory=lambda: f"deferred-{ENTROPY.uuid4()}")
+    #: The runner's per-test results file (`TestRunner.report_env`), "" when it wrote none.
+    report: str = ""
+    #: Bugs reopened, closed as stopped failing, ready but held by work on their fix task (why),
+    #: and those whose tests this run did not see pass (why).
+    reopened: list[str] = field(default_factory=list)
+    closed: list[str] = field(default_factory=list)
+    held: dict[str, str] = field(default_factory=dict)
+    uncredited: dict[str, str] = field(default_factory=dict)
 
     def keep(self, outcome: str, ev: dict, output: str) -> None:
         """Hold ``output`` and, per `[ci].keep_log`, write it to its durable log."""
@@ -62,14 +75,18 @@ class SuiteRun:
 
     def absorb(self, failing: Sequence[str], suspects: Sequence[str], agent: str) -> Sequence[str]:
         """Record a sighting on the open bug of each failing file that already has one
-        (B20cd96b7d1) and return the ids of the files that have none."""
+        (B20cd96b7d1), reopening the one closed as stopped failing (Bab89950626), and return the
+        ids of the files that have neither."""
         by_file: dict[str, list[str]] = {}
         for test_id in failing:
             by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
-        log, _cfg, st = _load(self.repo, agent)
+        log, cfg, st = _load(self.repo, agent)
         found: dict[str, list[str]] = {}
         for name, ids in by_file.items():
-            if bug := D.open_bug_of(name, st.bugs.values(), self.runner.file_of):
+            bugs = st.bugs.values()
+            if bug := D.open_bug_of(name, bugs, self.runner.file_of) or BP.stopped_bug_of(
+                name, bugs
+            ):
                 found.setdefault(bug.id, []).extend(ids)
         seen = f"seen again; suspects: {', '.join(suspects) or 'unknown'}\n"
         texts = {bid: seen + self._evidence(ids) for bid, ids in found.items()}
@@ -77,15 +94,60 @@ class SuiteRun:
         with transaction_state(log) as now:
             for bid, ids in found.items():
                 bug = now.bugs.get(bid)
-                if bug is None or not bug.open:
+                if bug is None or bug.resolution not in ("", STOPPED_FAILING):
                     continue  # closed while the run was reported: this failure is a new one
-                data: dict = {"found_evidence": texts[bid]}
+                data: dict = {"found_evidence": texts[bid], "suite_run": self.facts}
                 if bug.test_ids:
                     data["test_ids"] = list(dict.fromkeys([*bug.test_ids, *ids]))
-                log.append("bug.found", bid, data)
+                log.append("bug.found", bid, data)  # before the reopen, which forgets the passes
+                if not bug.open:
+                    why = f"its tests fail again at {self.head[:12]}"
+                    log.append(
+                        "bug.reopened", bid,
+                        {"reason": why, "was": STOPPED_FAILING, "fix_task": ""},
+                    )  # fmt: skip
+                    self.reopened.append(bid)
                 self.sighted.append(bid)
                 done.update(ids)
+        if cfg.bugs.file_task:
+            for bid in self.reopened:  # the closure dropped its fix task
+                bug_file_tasks(self.repo, bug_id=bid, agent=agent)
         return [i for i in failing if i not in done]
+
+    @property
+    def facts(self) -> dict[str, str]:
+        """This run as a bug's record names it."""
+        return {"sha": self.head, "run": self.run_id}
+
+    def credit(self, agent: str) -> None:
+        """Record a pass on every open bug a deferred run filed whose tests all passed in this
+        run (green or red), and close those with enough of them (`[bugs].close_after_passes`)."""
+        log, cfg, st = _load(self.repo, agent)
+        needed = BP.runs_needed(cfg.bugs.close_after_passes)
+        bugs = [b for b in st.bugs.values() if b.open and BP.filed_by_run(b)]
+        wanted = {b.id: BP.tests_of(b) for b in bugs if b.id not in self.sighted}
+        if not wanted:
+            return
+        every = list(dict.fromkeys(i for ids in wanted.values() for i in ids))
+        missed = self.runner.unpassed(self.output, self.report, every)
+        for bid, ids in wanted.items():
+            if not_passed := [i for i in ids if i in missed]:
+                more = f" (+{len(not_passed) - 1})" if len(not_passed) > 1 else ""
+                self.uncredited[bid] = f"{not_passed[0]}: {missed[not_passed[0]]}{more}"
+        passed = [bid for bid in wanted if bid not in self.uncredited]
+        with transaction_state(log) as now:
+            for bid in passed:
+                bug = now.bugs.get(bid)
+                if bug and bug.open and len(bug.passes) < needed:  # enough proves no more
+                    log.append("bug.run_passed", bid, self.facts)
+        if not cfg.bugs.close_after_passes:
+            return
+        for bid in passed:
+            out = close_stopped(log, cfg, bid)
+            if out.ok:
+                self.closed.append(bid)
+            elif out.data.get("held"):
+                self.held[bid] = out.data["held"]
 
     def file_bug(self, plan: D.BugPlan, agent: str) -> None:
         """File the bug of one failing test file, with what the output said about it."""
@@ -100,6 +162,7 @@ class SuiteRun:
             item=plan.suspects[0] if len(plan.suspects) == 1 else "",
             evidence=self._evidence(plan.ids),
             test_ids=list(plan.ids),
+            suite_run=self.facts,
             # a bundle would describe the filing process's last commands, never the failed suite
             repro_capture="off",
         )

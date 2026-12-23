@@ -30,9 +30,10 @@ STATE_COLUMNS = ("state", "status")
 #: State derived from timestamp columns, where a table has no state column at all.
 _DERIVED = (
     (
-        ("fixed_at", "invalid_at"),
+        ("fixed_at", "invalid_at", "stopped_at"),
         "case when invalid_at is not null then 'invalid' "
-        "when fixed_at is not null then 'fixed' else 'open' end",
+        "when fixed_at is not null then 'fixed' "
+        "when stopped_at is not null then 'stopped_failing' else 'open' end",
     ),
     (
         ("superseded_by",),

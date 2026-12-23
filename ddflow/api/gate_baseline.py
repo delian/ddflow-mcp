@@ -261,7 +261,7 @@ def _fix_globs(repo: Path, ids: list[str]) -> list[str]:
 def _unowned(repo: Path, agent: str, ids: list[str]) -> list[str]:
     """Only failing ids no open bug already names."""
     _log, _cfg, st = _load(repo, agent)
-    open_bugs = [b for b in st.bugs.values() if not (b.fixed_at or b.invalid_at)]
+    open_bugs = [b for b in st.bugs.values() if b.open]
     return [test_id for test_id in ids if not any(_owns(b, test_id) for b in open_bugs)]
 
 
@@ -273,7 +273,7 @@ def _linked(repo: Path, agent: str, ids: list[str]) -> str:
     bugs files nothing new. A bug naming the whole set is returned when there is one, else
     the open bug owning the first id; each id was already linked when its own bug was filed."""
     _log, _cfg, st = _load(repo, agent)
-    open_bugs = [b for b in st.bugs.values() if not (b.fixed_at or b.invalid_at)]
+    open_bugs = [b for b in st.bugs.values() if b.open]
     for i in ids:
         if not any(_owns(b, i) for b in open_bugs):
             return ""

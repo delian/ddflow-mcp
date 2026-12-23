@@ -14,6 +14,7 @@ from ._shared import (
     Param,
     _api,
     _bug_reopen,
+    _bug_stopped_render,
     _bug_tag,
     _regression_tests,
     _reopening,
@@ -192,6 +193,46 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
             ),
             Param("reopen", type="boolean", help="Reopen the closed bug instead.", mcp_only=True),
+        ),
+    ),
+    Command(
+        path=("bug", "stopped-failing"),
+        summary="close a bug whose tests stopped failing (no fix identified), on recorded full runs",
+        tool="ddflow_bug_stopped_failing",
+        family="ddflow_bug",
+        action="stopped_failing",
+        tier="standard",
+        description="Close the bug `id` as: failed at one commit, passes at another, no fix "
+        "identified. The evidence is the whole-suite runs ddflow recorded, never an argument: "
+        "refused (exit 3) without `[bugs].close_after_passes` of them, or for a flaky bug. "
+        "Without `id`: the bugs a deferred full run filed and what each still needs.",
+        call=lambda repo, a, agent: _api().bug_stopped_failing(
+            repo, a.get("id", "") or "", agent=agent
+        ),
+        payload=lambda a: (
+            (
+                "id",
+                "failed_sha",
+                "failed_run",
+                "passed_sha",
+                "runs",
+                "fix_task",
+                "fix_task_removed",
+                "fix_task_kept",
+            )
+            if a.get("id")
+            else ("rows", "needed")
+        ),
+        render=_bug_stopped_render,
+        params=(
+            Param(
+                "id",
+                help="Bug id; omit to list.",
+                cli_help="",
+                positional=True,
+                nargs="?",
+                default="",
+            ),
         ),
     ),
     Command(

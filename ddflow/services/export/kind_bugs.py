@@ -1,6 +1,6 @@
 """Bugs: Open (oldest first, with age), Fixed (newest first, with test and date), Invalid.
 
-Filters: ``status`` (open | fixed | invalid; default all three), ``since`` (an ISO date:
+Filters: ``status`` (open | fixed | invalid | stopped_failing; default all), ``since`` (an ISO date:
 open bugs found, fixed bugs fixed, invalid bugs closed on or after it), ``limit`` (at most
 N entries per section) and ``phase`` (only bugs raised against that item or the tasks below
 it: a phase id, or any task id, so a surface's ``--item`` maps onto it).
@@ -24,7 +24,7 @@ from . import registry
 from .frame import one_line
 from .query import ExportError, Query, _cutoff, by_id
 
-STATUSES = ("open", "fixed", "invalid")
+STATUSES = ("open", "fixed", "invalid", "stopped_failing")
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
 
@@ -66,6 +66,9 @@ def _row(b: Bug, until: str) -> dict[str, Any]:
         "more_tests": max(0, len(tests) - 1),
         "invalid": _day(b.invalid_at),
         "reason": one_line(b.invalid_reason, 100),
+        "stopped": _day(b.stopped_at),
+        "failed_at": b.failed_sha[:12],
+        "passes_at": b.passed_sha[:12],
     }
 
 
@@ -101,15 +104,21 @@ def _data(q: Query, f: registry.Filters) -> dict[str, Any]:
         key=lambda b: (b.invalid_at, by_id(b)),
         reverse=True,
     )
+    stopped = sorted(
+        (b for b in bugs if b.resolution == "stopped_failing" and since(b.stopped_at)),
+        key=lambda b: (b.stopped_at, by_id(b)),
+        reverse=True,
+    )
+    named = {"open": opened, "fixed": fixed, "invalid": invalid, "stopped_failing": stopped}
     sections = []
-    for name, rows in (("open", opened), ("fixed", fixed), ("invalid", invalid)):
-        if want not in ("all", name):
+    for name, rows in named.items():
+        if want not in ("all", name) or (name == "stopped_failing" and not rows and want == "all"):
             continue
         shown = rows[: f.limit] if f.limit else rows
         sections.append(
             {
                 "name": name,
-                "label": name.capitalize(),
+                "label": name.replace("_", " ").capitalize(),
                 "total": len(rows),
                 "hidden": len(rows) - len(shown),
                 "bugs": [_row(b, until) for b in shown],

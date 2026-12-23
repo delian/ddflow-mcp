@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
+from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.git import GitError
 from ..core import outcome as O
@@ -518,12 +520,17 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
             outputs: list[str] = []  # of this run of the command alone
-            outcome, ev = GR.run_command_gate(
-                gate,
-                tree,
-                cfg=cfg,
-                keep_output=lambda out: outputs.append(out) or "",
-            )
+            with fsio.TemporaryDirectory(prefix="ddflow-deferred-") as tmp:
+                report = Path(tmp) / "report"  # outside the tree: the suite must not see it
+                extra = runner.report_env(env, report) if runner is not None else {}
+                outcome, ev = GR.run_command_gate(
+                    replace(gate, env={**env, **extra}),
+                    tree,
+                    cfg=cfg,
+                    keep_output=lambda out: outputs.append(out) or "",
+                )
+                if report.is_file():
+                    suite_run.report = report.read_text(encoding="utf-8", errors="replace")
             suite_run.keep(outcome, ev, "".join(outputs))
             return outcome, ev, suite_run.output
 
@@ -566,6 +573,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         force=run,
         backoff_s=cfg.ci.full_suite_backoff_s,
         clock=CLOCK.wall,
+        credit=lambda: suite_run.credit(agent),
     )
     state = result.verdict.state if result.verdict else ""
     after = store.requests()  # what still awaits a run now, not before this one
@@ -582,6 +590,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
         "sighted": suite_run.sighted,
+        "reopened": suite_run.reopened,
+        "closed": suite_run.closed,
+        "held": suite_run.held,
+        "uncredited": suite_run.uncredited,
         "output_log": suite_run.log,
         "blocked_probes": MR.rows(result.verdict.probes_run, cfg.ci.tail_chars)
         if result.verdict

@@ -17,8 +17,9 @@ import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from ...adapters.test_runner import Caps
+from ...adapters.test_runner import NO_RESULTS, Caps
 from .counts import counts_of, last_count_line
+from .formats import PASSED, junit_cases
 from .pyproject import declares_xdist, runs_pytest_serially, uses_pytest
 from .pytest_failures import pytest_failures
 from .shell import _segments, single_invocation
@@ -304,6 +305,16 @@ def _without_deselect(command: str) -> str:
     return shlex.join(kept)
 
 
+def _junit_name(test_id: str) -> tuple[str, str, str]:
+    """``(module, classname, name)`` as pytest's junit report spells a node id: the file's dotted
+    path, that plus the test classes, and the function with its parameters."""
+    head, bracket, params = test_id.partition("[")
+    path, *inner = head.split("::")
+    module = path.removesuffix(".py").replace("/", ".")
+    name = inner.pop() + bracket + params if inner else ""
+    return module, ".".join([module, *inner]), name
+
+
 class PytestRunner:
     """pytest, read through the project's own command."""
 
@@ -363,6 +374,28 @@ class PytestRunner:
 
     def failures(self, text: str) -> list[dict[str, str]]:
         return pytest_failures(text)
+
+    def report_env(self, env: Mapping[str, str], path: Path) -> dict[str, str]:
+        added = f"{env.get('PYTEST_ADDOPTS', '')} --junitxml={shlex.quote(str(path))}"
+        return {"PYTEST_ADDOPTS": added.strip()}
+
+    def unpassed(self, text: str, report: str, ids: Sequence[str]) -> dict[str, str]:
+        cases = junit_cases(report)
+        return {i: why for i in ids if (why := self._why_not(cases, i))}
+
+    def _why_not(self, cases: list[tuple[str, str, str]], test_id: str) -> str:
+        if not cases:
+            return NO_RESULTS
+        module, owner, name = _junit_name(test_id)
+        held = [c for c in cases if c[0] == module or c[0].startswith(f"{module}.")]
+        # a file that does not load is a case with no class, named by its module
+        broken = any(not c and n == module and s == "failed" for c, n, s in cases)
+        if broken or any(s == "failed" for _c, _n, s in held):
+            return "failed"
+        own = [s for c, n, s in held if not name or (c, n) == (owner, name)]
+        if PASSED in own:
+            return ""
+        return "skipped" if own else "not run"
 
     def ran_nothing(self, text: str) -> bool:
         """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest

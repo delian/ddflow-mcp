@@ -1,0 +1,266 @@
+"""A bug the deferred whole-suite run filed ends when later runs pass its tests (Bab89950626).
+
+Nothing closed such a bug: 42 were open while their tests passed. One pass is no proof either
+(B-invalid-on-one-pass-flaky), so the closure needs repeated runs, names both commits and the
+runs, claims no fix, and is undone by the next failure. The suite here is a shell script that
+prints TAP: nothing is Python.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import cirun
+from ddflow.api import knowledge as K
+from ddflow.api._base import _load
+from ddflow.api.bug_reopen import bug_reopen
+from ddflow.core.events import Event
+from ddflow.core.model import fold
+from ddflow.services import deferred as D
+
+
+def _git(repo, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _run(repo, *lines: str, knob: str = ""):
+    """Commit a suite printing ``lines`` (red when one is `not ok`) and run it as the deferred
+    run of a fresh merge; the outcome and the commit tested."""
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[gate.unit_tests]\ncommand = "sh suite.sh"\n\n'
+        '[test_runner]\nkind = "custom"\nmatch = "suite.sh"\nresult_format = "tap"\n'
+        'narrow_command = "{command} {ids}"\nunlimited_failures = "--all"\n\n'
+        "[ci]\nfull_suite_interval_s = 60\n" + knob,
+        "utf-8",
+    )
+    red = any(ln.startswith("not ok") for ln in lines)
+    body = "".join(f"echo '{ln}'\n" for ln in lines) + f"exit {int(red)}\n"
+    (repo / "suite.sh").write_text(body, "utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "suite", "--allow-empty")
+    sha = _git(repo, "rev-parse", "HEAD")
+    D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
+    return cirun.deferred(repo, run=True), sha
+
+
+RED = ("not ok 1 - broken", "ok 2 - fine")
+GREEN = ("ok 1 - broken", "ok 2 - fine")
+
+
+def _state(repo):
+    return _load(repo, "")[2]
+
+
+def _bug(repo):
+    (bug,) = _state(repo).bugs.values()
+    return bug
+
+
+def _closures(repo):
+    return [e for e in _load(repo, "")[0].read_all() if e.kind == "bug.stopped_failing"]
+
+
+def test_repeated_passes_close_the_bug_naming_both_commits_and_the_runs(repo):
+    _, failed_at = _run(repo, *RED)
+    task = _bug(repo).fix_task
+    for _ in range(2):
+        out, _sha = _run(repo, *GREEN)
+        assert _bug(repo).open and out.data["closed"] == []
+    out, passed_at = _run(repo, *GREEN)
+
+    bug = _bug(repo)
+    assert bug.resolution == "stopped_failing" and not bug.fixed_at and not bug.invalid_at
+    assert (bug.failed_sha, bug.passed_sha) == (failed_at, passed_at)
+    assert len({r["run"] for r in bug.passes}) == 3
+    assert out.data["closed"] == [bug.id]
+    assert _state(repo).items[task].removed
+    (event,) = _closures(repo)
+    assert event.data["failed_sha"] == failed_at and event.data["passed_sha"] == passed_at
+    assert len(event.data["runs"]) == 3
+
+
+def test_a_red_run_credits_the_files_that_passed_in_it(repo):
+    _run(repo, *RED)
+    old = _bug(repo).id
+    _run(repo, "ok 1 - broken", "not ok 2 - fine")
+    held = _state(repo).bugs[old]
+    assert held.open and len(held.passes) == 1
+
+
+@pytest.mark.parametrize("line", ["ok 1 - broken # SKIP no shell", "ok 7 - another"])
+def test_a_skipped_or_missing_test_is_no_pass(repo, line):
+    _run(repo, *RED)
+    for _ in range(4):
+        out, _ = _run(repo, line, "ok 2 - fine")
+    bug = _bug(repo)
+    assert bug.open and bug.passes == []
+    assert bug.id in out.data["uncredited"]
+
+
+def test_a_bug_that_fails_again_after_a_pass_is_flaky_and_stays_open(repo):
+    _run(repo, *RED)
+    _run(repo, *GREEN)
+    _run(repo, *RED)
+    for _ in range(5):
+        _run(repo, *GREEN)
+    bug = _bug(repo)
+    assert bug.open and bug.flaky and not _closures(repo)
+    refused = K.bug_stopped_failing(repo, bug.id)
+    assert refused.exit == 3 and "flaky" in refused.reason
+    assert "flaky" in run_cli(repo, "show", bug.id)[1]
+
+
+def test_a_pass_on_the_very_commit_that_failed_is_flaky_not_progress(repo):
+    _, sha = _run(repo, *RED)
+    _load(repo, "")[0].append("bug.run_passed", _bug(repo).id, {"sha": sha[:12], "run": "r1"})
+    assert _bug(repo).flaky and _bug(repo).open
+
+
+def test_a_later_failure_reopens_the_same_bug_with_a_task(repo):
+    _run(repo, *RED)
+    first = _bug(repo).id
+    for _ in range(3):
+        _run(repo, *GREEN)
+    assert not _bug(repo).open
+    out, _ = _run(repo, *RED)
+
+    bug = _bug(repo)  # one bug still
+    assert bug.id == first and bug.open and bug.flaky and bug.sightings >= 2
+    assert out.data["bugs"] == [] and out.data["sighted"] == [first]
+    assert out.data["reopened"] == [first]
+    task = _state(repo).items[bug.fix_task]
+    assert not task.removed and not task.terminal
+
+
+def test_a_file_whose_bug_was_closed_as_false_is_still_a_new_bug(repo):
+    _run(repo, *RED)
+    _load(repo, "")[0].append("bug.invalid", _bug(repo).id, {"reason": "closed for the test"})
+    _run(repo, *RED)
+    assert len(_state(repo).bugs) == 2
+
+
+def test_the_number_of_runs_is_a_knob_and_zero_never_closes(repo):
+    _run(repo, *RED)
+    for _ in range(4):
+        _run(repo, *GREEN, knob="\n[bugs]\nclose_after_passes = 0\n")
+    assert _bug(repo).open
+    _run(repo, *GREEN, knob="\n[bugs]\nclose_after_passes = 2\n")
+    assert not _bug(repo).open
+
+
+def test_the_knob_defaults_to_three_and_refuses_one(repo):
+    assert _load(repo, "")[1].bugs.close_after_passes == 3
+    code, _out, err = run_cli(repo, "config", "--set", "bugs.close_after_passes", "1")
+    assert code != 0 and "close_after_passes" in err
+
+
+def test_the_verb_refuses_without_the_recorded_evidence(repo):
+    _run(repo, *RED)
+    bug = _bug(repo).id
+    _run(repo, *GREEN)
+    out = K.bug_stopped_failing(repo, bug)
+    assert out.exit == 3 and "1 of 3" in out.reason and _bug(repo).open
+
+    hand = K.bug_found(repo, summary="something a person saw by hand", no_task=True).data["id"]
+    out = K.bug_stopped_failing(repo, hand)
+    assert out.exit == 3 and "commit" in out.reason
+    assert K.bug_stopped_failing(repo, "Bnope").exit == 3
+
+
+def test_the_verb_closes_what_the_knob_left_open_and_lists_the_rest(repo):
+    _run(repo, *RED)
+    bug = _bug(repo).id
+    for _ in range(3):
+        _run(repo, *GREEN, knob="\n[bugs]\nclose_after_passes = 0\n")
+    code, text, _ = run_cli(repo, "bug", "stopped-failing")
+    assert code == 0 and bug in text and "3 of 3" in text
+    code, text, err = run_cli(repo, "bug", "stopped-failing", bug)
+    assert code == 0, err
+    assert "no fix identified" in text
+    assert _bug(repo).resolution == "stopped_failing"
+    assert "stopped failing" in run_cli(repo, "show", bug)[1]
+    assert K.bug_stopped_failing(repo, bug).exit == 3  # closed already
+
+
+def test_a_fix_task_somebody_holds_keeps_the_bug_open(repo):
+    _run(repo, *RED)
+    task = _bug(repo).fix_task
+    held = {"holder": "other", "ttl_s": 10**9, "at": 4e9, "globs": []}
+    _load(repo, "other")[0].append("lease.acquired", task, held)
+    for _ in range(4):
+        out, _ = _run(repo, *GREEN)
+    assert _bug(repo).open and out.data["closed"] == []
+    assert task in out.data["held"][_bug(repo).id]
+
+
+def test_a_hand_reopened_bug_counts_its_passes_from_zero(repo):
+    _run(repo, *RED)
+    for _ in range(3):
+        _run(repo, *GREEN)
+    bug = _bug(repo).id
+    assert bug_reopen(repo, bug, reason="seen again by hand").exit == 0
+    K.bug_file_tasks(repo, bug_id=bug)
+    _run(repo, *GREEN)
+    assert _bug(repo).open and len(_bug(repo).passes) == 1
+
+
+def _ev(n: int, kind: str, data: dict) -> Event:
+    return Event(
+        kind=kind,
+        subject="B1",
+        ts=f"2026-01-01T00:00:0{n}Z",
+        agent="a",
+        lamport=n,
+        id=f"e{n}",
+        data=data,
+    )
+
+
+def test_old_logs_replay_and_a_closure_without_evidence_closes_nothing():
+    old = [_ev(1, "bug.found", {"summary": "s"})]
+    bug = fold(old).bugs["B1"]
+    assert bug.open and bug.passes == [] and not bug.flaky
+    bare = fold([*old, _ev(2, "bug.stopped_failing", {"failed_sha": "a" * 40})]).bugs["B1"]
+    assert bare.open
+    # the same run delivered twice is one run
+    passed = {"sha": "b" * 40, "run": "r1"}
+    twice = [*old, _ev(2, "bug.run_passed", passed), _ev(3, "bug.run_passed", passed)]
+    assert len(fold(twice).bugs["B1"].passes) == 1
+
+
+def test_a_bug_filed_before_the_commit_was_a_field_reads_it_from_its_evidence():
+    from ddflow.services.ci import bug_passes as BP
+
+    said = "deferred whole-suite run (CI-main-deferred-full) on c6b0ff8155a3; full output: x"
+    named = {"title": f"{D.BUG_TITLE}t.sh fails (1 test(s)); suspects: x", "summary": "s"}
+    old = fold([_ev(1, "bug.found", {**named, "found_evidence": said})]).bugs["B1"]
+    assert old.failed_sha == "c6b0ff8155a3"
+    # and with no commit on record nothing can be claimed
+    bare = fold([_ev(1, "bug.found", named)]).bugs["B1"]
+    bare.passes = [{"sha": "b" * 40, "run": f"r{n}"} for n in range(5)]
+    assert not BP.standing(bare, 3).ready and "commit" in BP.standing(bare, 3).why
+
+
+def test_no_reader_counts_it_open_fixed_or_invalid(repo):
+    from ddflow.core.progress.totals import queue_totals
+
+    _run(repo, *RED)
+    for _ in range(3):
+        _run(repo, *GREEN)
+    counts = queue_totals(_state(repo)).bugs
+    assert counts["open"] == counts["fixed"] == counts["invalid"] == 0
+    assert "[stopped failing]" in run_cli(repo, "recall", "deferred full run broken")[1]
+
+
+def test_it_is_served_over_mcp():
+    from ddflow.surfaces.tools import TOOLS
+    from ddflow.surfaces.tools.families import FAMILIES
+
+    assert "stopped_failing" in FAMILIES["ddflow_bug"].actions()
+    assert "ddflow_bug_stopped_failing" in TOOLS

@@ -173,6 +173,65 @@ def junit(text: str) -> list[Row]:
     return out
 
 
+def junit_cases(text: str) -> list[tuple[str, str, str]]:
+    """``(classname, name, status)`` of every ``<testcase>``: passed, failed or skipped."""
+    out: list[tuple[str, str, str]] = []
+    for case in _CASE.finditer(text):
+        body = _OUTPUT.sub("", case["body"] or "")
+        status = "failed" if _BAD.search(body) else "skipped" if "<skipped" in body else PASSED
+        attrs = _attrs(case["attrs"])
+        out.append((attrs.get("classname", ""), attrs.get("name", ""), status))
+    return out
+
+
+def _junit_passed(text: str) -> list[str]:
+    return [f"{c}.{n}" if c else n for c, n, status in junit_cases(text) if status == PASSED]
+
+
+def _go_passed(text: str) -> list[str]:
+    said = re.findall(r"^\s*--- PASS: (\S+)", text, re.M)
+    records = (json_record(ln.strip()) for ln in text.splitlines())
+    return said + [
+        str(r["Test"]) for r in records if r and r.get("Action") == "pass" and r.get("Test")
+    ]
+
+
+_CARGO_PASSED = re.compile(r"^test (?P<id>.+?) \.\.\. ok\b")
+_NEXTEST_PASSED = re.compile(r"^\s*PASS\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
+_CTEST_PASSED = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: (?P<id>.+?) \.*\s+Passed\b")
+_TAP_PASSED = re.compile(r"^\s*ok\s+\d+\s*-?\s*(?P<id>.*?)\s*$")
+_TAP_DIRECTIVE = re.compile(r"#\s*(?:SKIP|TODO)", re.I)
+
+
+def _passed_lines(*patterns: re.Pattern[str]) -> Callable[[str], list[str]]:
+    def read(text: str) -> list[str]:
+        return [
+            m["id"]
+            for line in text.splitlines()
+            if (m := next(filter(None, (rx.match(line) for rx in patterns)), None))
+        ]
+
+    return read
+
+
+def _tap_passed(text: str) -> list[str]:
+    ran = "\n".join(ln for ln in text.splitlines() if not _TAP_DIRECTIVE.search(ln))
+    return _passed_lines(_TAP_PASSED)(ran)
+
+
+#: The status of a test that ran and did not fail.
+PASSED = "passed"
+#: The ids a run's output shows PASSED, by format; a format whose runner prints no such line (or
+#: declares none) has no entry, and then nothing is known to have passed.
+PASSED_READERS: dict[str, Callable[[str], list[str]]] = {
+    "go": _go_passed,
+    "cargo": _passed_lines(_CARGO_PASSED, _NEXTEST_PASSED),
+    "ctest": _passed_lines(_CTEST_PASSED),
+    "tap": _tap_passed,
+    "junit-xml": _junit_passed,
+}
+
+
 def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[[str], list[Row]]:
     """A reader for one JSON object per line (`go test -json`, many harnesses): a line whose
     ``status_field`` is ``fail_value`` and that names a test in ``test_field`` is a failure."""
