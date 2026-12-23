@@ -47,7 +47,13 @@ def cmd_item_update(a, c: Ctx) -> int:
         print(out.reason, file=sys.stderr)
         return out.exit
     msg = update_message(a.id, out.data)
-    c.out(msg, out.body(("id", "changed", "globs_dropped", "globs_withheld", "needs_dropped")))
+    optional = tuple(
+        key for key in ("globs_withheld_detail", "globs_withheld_note") if key in out.data
+    )
+    c.out(
+        msg,
+        out.body(("id", "changed", "globs_dropped", "globs_withheld", "needs_dropped", *optional)),
+    )
     return OK
 
 

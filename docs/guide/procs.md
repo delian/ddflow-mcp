@@ -99,3 +99,21 @@ in-process code can do after its own death.
 What it will never stop: a unit name the plan did not hand to a stage, and any name that does not
 start with `ddflow-ci-` or `ddflow-job-` (the port refuses it, and so does the watcher script).
 Nothing is matched by process name. The gate evidence lists the stopped scopes (`stopped`).
+
+## Containment tiers
+
+`ddflow procs` (MCP: `ddflow_view action=procs`) ends with the containment this
+host can give and what each lifetime class would get:
+
+| tier | what | when |
+| --- | --- | --- |
+| 3 | transient systemd user scope | `systemd-run` and a user bus |
+| 2 | delegated cgroup (`cgroup.kill`) | the process's cgroup is writable |
+| 1 | subreaper supervisor | Linux |
+| 0 | process group and owner watcher | POSIX |
+
+An ephemeral process takes the best tier and is torn down with its owner; a shared daemon takes
+the best tier but is not torn down with a caller; a durable process is never contained.
+`[procs].containment_floor` (default 0) is the least tier a spawn accepts: a host below it
+refuses with the tier it has, never a silent fallback. The tiers are decided in one place,
+`ddflow/adapters/contain.py` ([the contain adapter](../ddflow/adapters/contain.md)).

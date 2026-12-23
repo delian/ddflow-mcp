@@ -127,6 +127,10 @@ class Mcp:
     config_format: str = ""  #: one of HOME_CONFIG_FORMATS
     config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
     home_env: str = ""  #: the variable that points the agent at its home directory
+    #: The directory under the user's home that ``home_env`` moves (``~/.<agent>``): a lane's
+    #: consented login copies of files in it go into the lane's redirected home, where the agent
+    #: looks. "" = nothing moves (the copies keep their path under the lane's HOME).
+    user_home: str = ""
     #: Other variables that move this agent's config, data or session store away from HOME
     #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them, nor ``home_env``.
     home_vars: tuple[str, ...] = ()
@@ -138,6 +142,15 @@ class Mcp:
     #: ``[headless].key_env`` variable, never a key value). codex: model_providers.<id>.base_url
     #: and env_key. Same allowlist rule as config_settings.
     config_route: dict[str, str] = field(default_factory=dict)
+    #: Keys added to ddflow's OWN server entry in a lane's home config (key -> scalar literal):
+    #: codex ``required = "true"`` makes it wait for the server before the first turn.
+    server_settings: dict[str, str] = field(default_factory=dict)
+    #: The blocking pre-tool hook an agent reads from its redirected home: the file in that home,
+    #: the flag that makes the agent run it unasked and the matcher of the tools to judge. All
+    #: empty = no such door (NOT VERIFIED). The three go together and need ``config_file``.
+    lane_hook_file: str = ""
+    lane_hook_flag: str = ""
+    lane_hook_matcher: str = ""
     #: The agent's MCP tool/request timeout, so a ddflow call that takes tens of seconds under load
     #: is not cut off (B-lane-mcp-timeout-under-load). ``tool_timeout_key`` is the key INSIDE the
     #: ddflow server entry (codex ``tool_timeout_sec``, opencode/kilo ``timeout``);
