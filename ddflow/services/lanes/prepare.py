@@ -391,8 +391,8 @@ def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result
 
 
 def _autonomy(r: PrepareRequest, h: HR.Harness) -> tuple[Any, str, str] | Result:
-    """``(autonomy profiles, the profile to use, launch note)``. A ``full_access`` template
-    replaces the profile with the harness's sandbox-off flags, only in a linked git worktree."""
+    """``(autonomy profiles, profile, launch note)``; a ``full_access`` template replaces the
+    profile with the sandbox-off flags, only in a linked git worktree."""
     if not getattr(r.template, "full_access", False):
         return h.autonomy, getattr(r.template, "autonomy", "") or h.headless.autonomy, ""
     try:
