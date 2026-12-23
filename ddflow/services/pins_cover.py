@@ -6,7 +6,7 @@ never asked for one. An approved (or a person's) re-recording leaves a `pins.reg
 whose ``vouched`` field names each file's git blob before and after. Here every blob of a
 behavioural pin on a branch is traced back to such a record or to the target:
 
-* a commit the target holds, and a blob the target or the fork point holds, are the target's;
+* a commit the target holds, and a blob of the fork point, are the target's;
 * a commit that did not touch the file is judged by its parent;
 * a merge commit (a sync) must hold one parent's blob, or git's own clean merge of the two;
 * any other commit must hold a vouched blob, or its parent's with a vouched change applied (what
@@ -215,7 +215,7 @@ class _History:
     def _read_blobs(self, path: str) -> dict[str, str]:
         if "\n" in path:
             raise CannotTell(f"a pin file name holds a newline: {path!r}")
-        wanted = {self.target, self.fork, self.tip, *self.parents}
+        wanted = {self.fork, self.tip, *self.parents}
         commits = sorted(wanted.union(*self.parents.values()))
         feed = "".join(f"{c}:{path}\n" for c in commits)
         said = _git(self.repo, "cat-file", "--batch-check", input=feed).out.split("\n")
@@ -227,9 +227,11 @@ class _History:
         }
 
     def settled(self, path: str, blob: str) -> bool:
-        """Is ``blob`` the target's own content of ``path``, or vouched for?"""
-        theirs = (self.blob(self.target, path), self.blob(self.fork, path))
-        return blob in theirs or any(blob == after for _b, after in self.vouched.get(path, ()))
+        """Is ``blob`` what the branch took from the target, or vouched for? Not what the target
+        holds NOW: that may be this very change, squashed onto it by hand."""
+        return blob == self.blob(self.fork, path) or any(
+            blob == after for _b, after in self.vouched.get(path, ())
+        )
 
     def unapproved_at(self, commit: str, path: str) -> str:
         """The commit that gave ``path`` content nobody vouched for, "" when there is none."""

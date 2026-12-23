@@ -146,28 +146,25 @@ def _base_of(repo: Path, cfg: Any, it: Any) -> str:
     return base or cfg.worktree.base_ref or W.default_branch(repo)
 
 
-def _landed_on(repo: Path, it: Any, tip: str, base: str) -> str:
-    """What ``tip`` is judged against; "" when it has not landed (a blocker of its own)."""
+def _landed_on(repo: Path, tip: str, base: str) -> str:
+    """What ``tip`` is judged against. One that is no ancestor of its base was squashed or
+    picked onto it (by the forge or by hand) or has not landed: it is judged against what it last
+    took from the base, which may hold its pins already."""
     if W.is_merged(repo, tip, base):
         return base
-    if not _by_forge(it):
-        return ""
-    # a request the forge squashed or rebased: the base holds the pin now, so the branch is
-    # judged against what it last took from the base
     fork = W.git(repo, "merge-base", base, tip)
     return fork.out.strip() if fork.ok else base
 
 
 def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella: Any) -> None:
-    """Add to the completion verdict ``v`` a branch that reached its base without `ddflow merge`
-    (which checks this itself) and carries such a pin."""
+    """Add to the completion verdict ``v`` what is wrong with the pins of a branch that did not
+    go through `ddflow merge` (which checks this itself)."""
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
     base = _base_of(repo, cfg, it)
     tip = _landed_tip(repo, it, base)
-    on = _landed_on(repo, it, tip, base) if tip else ""
     if tip:
-        why = _why(repo, cfg, log, on, tip, it.branch) if on else ""
+        why = _why(repo, cfg, log, _landed_on(repo, tip, base), tip, it.branch)
     else:
         why = _gone(repo, cfg, it)
     if why:

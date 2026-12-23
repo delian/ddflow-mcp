@@ -387,6 +387,18 @@ def test_a_branch_squashed_by_hand_and_deleted_is_not_passed(proj, tree):
     assert "could not verify" in _blockers(proj)
 
 
+def test_a_pin_squashed_onto_main_by_hand_is_refused_by_the_merge_too(proj, tree):
+    """main holds the new content already; the branch did not take it from there."""
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    git(proj, "merge", "-q", "--squash", git(tree, "rev-parse", "HEAD"))
+    git(proj, "commit", "-qm", "squashed")
+    assert "snap.txt" in _blockers(proj)
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
 def test_a_pin_the_hand_merge_itself_wrote_is_judged(proj, tree):
     (tree / "other.txt").write_text("x\n")
     _commit(tree, "work")

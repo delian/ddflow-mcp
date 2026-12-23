@@ -154,6 +154,17 @@ def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
     return f"{left}: {why}" if left else ""
 
 
+def _record_vouched(
+    primary: Path, agent: str, ran: list[PN.PinState], found: list[PC.Owed], approval: str
+) -> None:
+    facts: dict = {"vouched": {o.path: [o.head, o.now] for o in found}}
+    if approval:
+        facts["approval"] = approval
+    names = [p.name for p in ran if any(under_any(o.path, p.files) for o in found)]
+    proved = "approval" if approval else "person"
+    record_event(primary, agent, names, [o.path for o in found], proved, **facts)
+
+
 def settle(
     primary: Path,
     repo: Path,
@@ -184,13 +195,7 @@ def settle(
     redone = any(p.regenerated for p in ran)
     if why := authorised(redone):
         return why, not redone
-    facts = {
-        "vouched": {o.path: [o.head, o.now] for o in found},
-        **({"approval": approval} if approval else {}),
-    }
-    proved = "approval" if approval else "person"
-    names = [p.name for p in ran if any(under_any(o.path, p.files) for o in found)]
-    record_event(primary, agent, names, [o.path for o in found], proved, **facts)
+    _record_vouched(primary, agent, ran, found, approval)
     done = f"already current; its content is now on record: {', '.join(o.path for o in found)}"
     return said if redone else "\n".join(filter(None, [done, said])), False
 
