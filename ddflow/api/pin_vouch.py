@@ -135,16 +135,17 @@ def record_event(
     log.append(PC.EVENT, held[0] if len(held) == 1 else "pins", data)
 
 
-def _good(repo: Path, rep: PN.Report, before: dict[str, str | None]) -> dict[str, bool]:
-    """{recipe: was it re-recorded} of the recipes this run can stand behind: its own check
-    accepts what is there now, and what it did not re-record is still what was approved."""
+def _stands(repo: Path, p: PN.PinState, before: dict[str, str | None]) -> bool:
+    """Can the run answer for recipe ``p``: re-recorded now, or still what was approved?"""
+    was = {f: d for f, d in before.items() if under_any(f, p.files)}
+    return p.regenerated or PW.snapshot(repo, p.files) == was
 
-    def same(files: tuple[str, ...]) -> bool:
-        was = {f: d for f, d in before.items() if under_any(f, files)}
-        return PW.snapshot(repo, files) == was
 
-    fine = [p for p in rep.pins if not p.error and not p.unavailable]
-    return {p.name: p.regenerated for p in fine if p.regenerated or same(p.files)}
+def _answered_for(seen: list[PC.Owed], good: list[PN.PinState], ran: list[PN.PinState]):
+    """The owed files the ``good`` recipes own, and no recipe that was left out."""
+    kept = [f for p in good for f in p.files]
+    lost = [f for p in ran if p not in good for f in p.files]
+    return [o for o in seen if under_any(o.path, kept) and not under_any(o.path, lost)]
 
 
 def settle(
@@ -162,21 +163,19 @@ def settle(
     ``authorised(redone)`` spends the approval when the run has not (nothing was re-recorded)
     and gives "" or why it does not stand; it is asked only when some content is owed a record.
     ``approval`` is the request's id, "" for a person."""
-    ran = {p.name: p.files for p in rep.pins if not p.error and not p.unavailable}
+    ran = [p for p in rep.pins if not p.error and not p.unavailable]
     try:
-        seen = owed(primary, repo, agent, ran) if ran else []
+        seen = owed(primary, repo, agent, [p.name for p in ran])
     except PC.CannotTell as exc:
         return f"what was re-recorded could not be put on record ({exc}): merge will ask", False
     if not seen:
         return "", False
-    good = _good(repo, rep, before)  # after the content was read: what changed since is left out
-    kept = [f for name in good for f in ran[name]]
-    lost = [f for name in ran if name not in good for f in ran[name]]
-    found = [o for o in seen if under_any(o.path, kept) and not under_any(o.path, lost)]
+    good = [p for p in ran if _stands(repo, p, before)]  # after the content was read
+    found = _answered_for(seen, good, ran)
     if not found:
         why = "changed while the pins were checked, so its content is not on record: run it again"
         return f"{', '.join(o.path for o in seen)}: {why}", False
-    redone = any(good.values())
+    redone = any(p.regenerated for p in good)
     if why := authorised(redone):
         return why, not redone
     facts = {
@@ -184,7 +183,7 @@ def settle(
         **({"approval": approval} if approval else {}),
     }
     proved = "approval" if approval else "person"
-    record_event(primary, agent, list(good), [o.path for o in found], proved, **facts)
+    record_event(primary, agent, [p.name for p in good], [o.path for o in found], proved, **facts)
     if redone:
         return "", False
     return (
