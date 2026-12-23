@@ -34,6 +34,7 @@ from ...core.digest import content_digest
 from ...infra.tomlcfg import atomic_write
 from ..testreach import read_text_or_empty
 from ..testrunner.testfiles import is_test_file
+from . import git_scans as GS
 
 #: How many values a name may take (a parametrize list) before it is a data table, not a path.
 _VALUES = 64
@@ -44,9 +45,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-#: The git commands that list or search a whole tree, as a test spells them in an argument list.
-_GIT_LISTS = frozenset({"ls-files", "grep"})
-_CACHE_LAYOUT = 5
+_CACHE_LAYOUT = 6
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -306,21 +305,13 @@ class _Eval:
             return []
         if called == "os.walk":
             return [(base / "**/*", False) for base, _ in self._roots(node.args[0])]
-        return self._path_of(node.args[0]) if called in ("glob.glob", "glob.iglob") else []
+        return self._roots(node.args[0]) if called in ("glob.glob", "glob.iglob") else []
 
     def _git_listing(self, node: ast.Call) -> list[_Val]:
-        """What ``run(["git", "-C", ROOT, "ls-files"])`` or ``git(ROOT, "grep", ...)`` lists: the
-        pathspecs after ``--``, else the whole tree."""
-        argv = node.args[0].elts if node.args and isinstance(node.args[0], ast.List) else node.args
-        words = [a.value if isinstance(a, ast.Constant) else None for a in argv]
-        if not _GIT_LISTS.intersection(w for w in words if isinstance(w, str)):
-            return []
-        where = _git_directory(node, argv, words)
+        """What a git command that lists or searches a tree reads (`git_scans`)."""
+        where, tails = GS.listing(node)
         if where is None:
             return []
-        after = words[words.index("--") + 1 :] if "--" in words else []
-        specs = [w for w in after if isinstance(w, str)]
-        tails = [w if PurePosixPath(w).suffix else f"{w}/**/*" for w in specs] or ["**/*"]
         return [(base / tail, False) for base, _ in self._roots(where) for tail in tails]
 
     def _path_of(self, arg: ast.expr) -> list[_Val]:
@@ -366,7 +357,7 @@ class _Eval:
         """The directories a scan starts from: the roots a name is handed count too."""
         outer, self._root = self._root, True
         try:
-            return self.paths(expr)
+            return self.paths(expr) or self._path_of(expr)
         finally:
             self._root = outer
 
@@ -386,16 +377,6 @@ class _Eval:
                 prefix = "**/" if func.attr == "rglob" and not pat.startswith("**") else ""
                 out.append((base / (prefix + pat), "*" not in pat and got is None))
         return out
-
-
-def _git_directory(node: ast.Call, argv: list[ast.expr], words: list) -> ast.expr | None:
-    """Where the git command ``argv`` runs: its ``-C``, the call's ``cwd=``, or the first argument
-    of a helper (``git(ROOT, "ls-files")``). None when the call does not say."""
-    if "-C" in words[:-1]:
-        return argv[words.index("-C") + 1]
-    if words[0] == "git":
-        return next((k.value for k in node.keywords if k.arg == "cwd"), None)
-    return argv[0] if words[0] is None else None
 
 
 def _is_os_path(node: ast.expr) -> bool:

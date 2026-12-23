@@ -114,11 +114,13 @@ def test_the_reads_index_switch_turns_the_scans_off_and_the_evidence_says_so(mon
 
 
 def test_a_scanner_that_declares_itself_slow_is_named_with_its_reason(monkeypatch, project):
-    _write(project, "tests/test_scan.py", SCAN + 'SLOW_SCAN = "an hour long"\n')
+    _write(
+        project, "tests/test_scan.py", SCAN + 'SLOW_SCAN = (\n    "it\'s an hour "\n    "long"\n)\n'
+    )
     scope = _planned(monkeypatch, project, ["pkg/mod.py"])
     assert scope.always == ["tests/test_guard.py"]
     [(path, why)] = scope.evidence()["guard_tier"]["scans_left_out"]
-    assert path == "tests/test_scan.py" and "an hour long" in why
+    assert path == "tests/test_scan.py" and "it's an hour long (scans" in why
 
 
 def test_an_unmeasured_scanner_runs_a_missing_time_is_no_reason_to_drop_it(monkeypatch, project):
@@ -164,6 +166,12 @@ FORMS = {
     "the glob function by itself": (
         'from glob import glob\ndef test_a():\n    glob("pkg/**/*.py", recursive=True)\n'
     ),
+    "a computed pattern for the glob module": (
+        'import glob\ndef test_a():\n    glob.glob(str(ROOT / "pkg" / "**" / "*.py"))\n'
+    ),
+    "git grep over a directory wildcard": (
+        'def test_a():\n    git(ROOT, "grep", "needle", "--", "pkg/*.py")\n'
+    ),
     "os by another name": 'import os as o\ndef test_a():\n    list(o.walk(ROOT / "pkg"))\n',
     "git ls-files": (
         "import subprocess\ndef _all(repo):\n"
@@ -194,6 +202,13 @@ def test_each_way_to_scan_a_package_is_seen(form):
     got = TR.reads_of((HEAD + FORMS[form]).replace("EVERY", EVERY), "tests/test_x.py")
     assert TR.scanned(got.scans, ["pkg/deep/mod.py"]) == "pkg/deep/mod.py", got
     assert TR.scanned(got.scans, ["other/mod.py"]) == "", got
+
+
+def test_a_git_wildcard_without_a_slash_matches_at_any_depth():
+    text = HEAD + 'def test_a():\n    git(ROOT, "grep", "needle", "--", "*.py")\n'
+    scans = TR.reads_of(text, "tests/test_x.py").scans
+    assert TR.scanned(scans, ["pkg/deep/mod.py"]) and TR.scanned(scans, ["top.py"])
+    assert not TR.scanned(scans, ["pkg/data.toml"])
 
 
 def test_a_scan_of_a_temporary_tree_is_no_scan_of_the_repository():

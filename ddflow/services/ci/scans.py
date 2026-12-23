@@ -10,7 +10,6 @@ function it calls. `ci.guards` runs the ones a change wakes. Nothing here runs a
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path, PurePosixPath
 
 from ..testreach import read_text_or_empty
@@ -19,9 +18,7 @@ from . import testscope_reads as READS
 
 #: A scanner no selected run takes, with why: ``SLOW_SCAN = "reason"`` at module level. The gate
 #: evidence names it whenever a change would have woken it.
-SLOW_DECLARATION = re.compile(
-    r"""^SLOW_SCAN\s*(?::[^=\n]*)?=\s*\(?\s*["'](?P<why>[^"'\n]+)""", re.M
-)
+SLOW_DECLARATION = "SLOW_SCAN"
 #: A module holding none of these words scans nothing; what does scan is for `READS` to say.
 _SCAN_WORDS = ("glob", "walk", "ls-files", "grep")
 #: Shared module (repository path) -> its scanning names -> what each scans.
@@ -30,8 +27,20 @@ Helpers = dict[str, dict[str, tuple[str, ...]]]
 
 def slow_reason(tree: Path, test: str) -> str:
     """Why ``test`` declares itself out of the selected runs ("" when it does not)."""
-    found = SLOW_DECLARATION.search(read_text_or_empty(Path(tree) / test))
-    return found["why"] if found else ""
+    source = read_text_or_empty(Path(tree) / test)
+    if SLOW_DECLARATION not in source:
+        return ""
+    try:
+        body = ast.parse(source).body
+    except (SyntaxError, ValueError):
+        return ""
+    for node in body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if any(isinstance(t, ast.Name) and t.id == SLOW_DECLARATION for t in targets):
+            value = getattr(node, "value", None)
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                return value.value
+    return ""
 
 
 def scanners(
