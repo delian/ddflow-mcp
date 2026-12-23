@@ -90,10 +90,11 @@ def _hook(repo: Path, cwd: Path, tool: str, args: dict, *named: str, env: dict |
 
 
 def _allowed(ran: tuple) -> bool:
-    """The hook DECIDED to allow the call: a hook that crashed also lets it through, with a note."""
+    """The hook DECIDED to allow the call: an allowed call gets an empty
+    reply, and a hook that crashed also lets it through, with a note."""
     code, out, err, *_ = ran
     notes = [ln for ln in err.splitlines() if ln.strip() and not ln.startswith("COUNTS ")]
-    return code == 0 and not _denied(out) and not notes
+    return code == 0 and not out.strip() and not notes
 
 
 def _denied(stdout: str) -> str:
