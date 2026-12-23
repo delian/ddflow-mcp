@@ -378,7 +378,7 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     def judged(name: str, sha: str) -> SimpleNamespace:
         it = SimpleNamespace(
             kind="task", branch=name, merged_sha="", promote_to="", base="main",
-            pr=SimpleNamespace(state="merged", head_sha=sha),
+            pr=SimpleNamespace(state="merged", head_sha=sha), gates={},
         )  # fmt: skip
         v = SimpleNamespace(blockers=[], warnings=[])
         MP.landed_unapproved(proj, Config.load(proj), EventLog(proj, "bot"), it, v, [])
@@ -391,6 +391,24 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     assert "snap.txt" in judged(branch, head).blockers[0]
     missing = judged("deleted-after-the-merge", "0" * 40)
     assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
+
+
+def test_a_branch_landed_by_hand_and_deleted_is_judged_by_its_last_gated_commit(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    code, out, err = run_cli(
+        tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
+        agent="bot",
+    )  # fmt: skip
+    assert code == 0, out + err
+    branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    git(proj, "merge", "-q", "--no-ff", "--no-edit", branch)
+    git(tree, "checkout", "-q", "--detach")
+    git(proj, "branch", "-q", "-D", branch)
+    assert "snap.txt" in _blockers(proj)
 
 
 def test_a_committed_conflict_is_not_gits_clean_merge(proj, tree):

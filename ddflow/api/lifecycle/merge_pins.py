@@ -12,6 +12,7 @@ from typing import Any
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import pins_cover as PC
+from ...services.gates.evidence import head_of, normal_fingerprint
 from ...services.pins import load_recipes
 from .merge_landing import _stranded_or_refusal
 
@@ -95,10 +96,14 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
 
 def _landed_tip(repo: Path, it: Any) -> str:
     """What landed: the head the forge merged, not where the branch has moved since; else the
-    branch; "" when neither is in this clone."""
+    branch; else (it was deleted) the last commit a gate ran on; "" when none is in this clone."""
     if _by_forge(it) and it.pr.head_sha and W.rev(repo, it.pr.head_sha):
         return it.pr.head_sha
-    return it.branch if W.branch_exists(repo, it.branch) else ""
+    if W.branch_exists(repo, it.branch):
+        return it.branch
+    ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
+    heads = [head_of(normal_fingerprint(r.evidence.get("tree_sha", "") or "")) for r in ran]
+    return next((h for h in reversed(heads) if h and W.rev(repo, h)), "")
 
 
 def _gone(repo: Path, cfg: Any, it: Any) -> str:
