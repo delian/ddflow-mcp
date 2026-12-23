@@ -69,11 +69,12 @@ def _scanners() -> list[str]:
 def test_every_test_that_scans_the_package_source_runs_in_a_selected_ci():
     # a tree guard runs in every selected ci too, in a stage of its own; any other scanner runs when
     # a file it scans changed, or says why not where the gate evidence repeats it (B0653773d7c)
-    from ddflow.services.ci import guards as GD
+    from ddflow.services.ci import scans, testscope_reads
 
     ran = set(ci_scope.always_tests(Config(), ROOT)) | set(tree_guards.files(Config(), ROOT))
-    ran |= set(GD.tier(Config(), ROOT).scanners)
-    missing = [t for t in _scanners() if t not in ran]
+    rest = [t for t in _scanners() if t not in ran]
+    seen = scans.scanners(ROOT, rest, testscope_reads.build(ROOT, rest))
+    missing = [t for t in rest if t not in seen]
     assert not missing, (
         f"these tests read the whole package source and `ci.scans` does not see what they scan, so "
         f"no selected ci runs them: add `ALWAYS = True` at module level: {missing}"

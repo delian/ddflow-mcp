@@ -175,6 +175,14 @@ FORMS = {
         '    subprocess.run(["git", "grep", "-l", "x", "--", "pkg"], cwd=ROOT)\n'
     ),
     "a git helper": 'def test_a():\n    git(ROOT / "pkg", "ls-files")\n',
+    "a comprehension over roots": (
+        'def test_a():\n    [p for d in (ROOT / "pkg", ROOT / "lib") for p in d.EVERY]\n'
+    ),
+    "a root handed to a method": (
+        "class A:\n    def bare(self=None, *, x=1):\n        pass\n"
+        "    def _all(self, root):\n        return list(root.EVERY)\n"
+        '    def go(self):\n        self._all(ROOT / "pkg")\n'
+    ),
     "the package's own file": (
         "import pkg\ndef test_a():\n    list(Path(pkg.__file__).parent.EVERY)\n"
     ),
@@ -255,6 +263,16 @@ def test_two_helpers_of_one_name_keep_their_own_scans(project):
     lib = GD.tier(Config(), project, changed=["lib/mod.py"]).paths
     assert "tests/a/test_a.py" in pkg and "tests/b/test_b.py" not in pkg
     assert "tests/b/test_b.py" in lib and "tests/a/test_a.py" not in lib
+
+
+def test_a_single_file_module_at_the_root_is_no_package(project):
+    _write(project, "rootmod.py", "")
+    for name in ("rootmod", "pkg"):
+        text = f"from pathlib import Path\nimport {name}\ndef test_a():\n"
+        text += f"    list(Path({name}.__file__).parent.EVERY)\n"
+        _write(project, f"tests/test_of_{name}.py", text)
+    got = GD.tier(Config(), project, changed=["other/mod.py"]).paths
+    assert "tests/test_of_rootmod.py" in got and "tests/test_of_pkg.py" not in got
 
 
 def test_a_guard_left_out_is_named_in_the_evidence_not_only_counted(project):

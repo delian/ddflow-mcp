@@ -33,6 +33,7 @@ from ...core import globs
 from ...core.digest import content_digest
 from ...infra.tomlcfg import atomic_write
 from ..testreach import read_text_or_empty
+from ..testrunner.testfiles import is_test_file
 
 #: How many values a name may take (a parametrize list) before it is a data table, not a path.
 _VALUES = 64
@@ -45,7 +46,7 @@ _PATH_STEPS = frozenset(
 )
 #: The git commands that list or search a whole tree, as a test spells them in an argument list.
 _GIT_LISTS = frozenset({"ls-files", "grep"})
-_CACHE_LAYOUT = 4
+_CACHE_LAYOUT = 5
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -102,6 +103,9 @@ class _Names:
             elif isinstance(node, ast.AnnAssign) and node.value is not None:
                 if isinstance(node.target, ast.Name):
                     self.assigns.setdefault(node.target.id, []).append(node.value)
+            elif isinstance(node, ast.comprehension) and isinstance(node.target, ast.Name):
+                if isinstance(node.iter, ast.Tuple | ast.List):
+                    self.roots.setdefault(node.target.id, []).extend(node.iter.elts)
             elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
                 found = _literal_strings(node.iter)
                 if found:
@@ -128,7 +132,7 @@ class _Names:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 spec = node.args
                 names = [a.arg for a in (*spec.posonlyargs, *spec.args)]
-                takes[node.name] = names
+                takes[node.name] = names[1:] if names[:1] in (["self"], ["cls"]) else names
                 late = names[len(names) - len(spec.defaults) :] if spec.defaults else []
                 pairs = [*zip(late, spec.defaults, strict=True)]
                 pairs += [
@@ -139,11 +143,12 @@ class _Names:
                 for name, default in pairs:
                     self.roots.setdefault(name, []).append(default)
         for node in nodes:
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            if not isinstance(node, ast.Call):
                 continue
-            if node.func.id not in takes:
+            called = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
+            if called not in takes:  # `f(...)`, or a method: `self.f(...)`
                 continue
-            handed = [*zip(takes[node.func.id], node.args, strict=False)]
+            handed = [*zip(takes[called], node.args, strict=False)]
             handed += [(k.arg, k.value) for k in node.keywords if k.arg]
             for name, value in handed:
                 self.roots.setdefault(name, []).append(value)
@@ -181,7 +186,8 @@ def _literal_strings(node: ast.expr, *, first_only: bool = False) -> list[str]:
 class _Eval:
     """Evaluates the path expressions of one test file to repository-relative paths."""
 
-    def __init__(self, test: str, names: _Names) -> None:
+    def __init__(self, test: str, names: _Names, tops: Iterable[str] = ()) -> None:
+        self.tops = frozenset(tops)  # the single-file modules an undotted import may name
         self.test = PurePosixPath(test)
         self.names = names
         self._active: set[str] = set()  # names being resolved: a cycle reads as unknown
@@ -328,13 +334,18 @@ class _Eval:
         return self.paths(arg)
 
     def _module_file(self, module: ast.expr) -> list[_Val]:
-        """Where an imported module may lie: a package or a module, which the name cannot say."""
+        """Where an imported module may lie: a package or a module, which a dotted name cannot say
+        (an undotted one is a file of ``tops``, else a package)."""
         dotted = self.names.modules.get(module.id, "") if isinstance(module, ast.Name) else ""
         if not dotted:
             return []
         home = PurePosixPath(*dotted.split("."))
         package = (home / "__init__.py", False)
-        return [package] if len(home.parts) == 1 else [package, (home.with_suffix(".py"), False)]
+        if len(home.parts) > 1:
+            return [package, (home.with_suffix(".py"), False)]
+        beside = [self.test.parent / f"{dotted}.py", PurePosixPath(f"{dotted}.py")]
+        found = next((m for m in beside if m.as_posix() in self.tops), None)
+        return [(found, False)] if found else [package]
 
     def _method(self, node: ast.Call, func: ast.Attribute) -> list[_Val]:
         attr = func.attr
@@ -461,14 +472,15 @@ def _expression_read(
     return found, patterns, scans
 
 
-def reads_of(source: str, test: str) -> TestReads:
-    """The paths ``source`` (the test file at repository path ``test``) reads, statically."""
+def reads_of(source: str, test: str, tops: Iterable[str] = ()) -> TestReads:
+    """The paths ``source`` (the test file at repository path ``test``) reads, statically.
+    ``tops`` are the single-file modules at the root of the tree and beside the test."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return TestReads()
     nodes = list(ast.walk(tree))
-    ev = _Eval(test, _Names(nodes))
+    ev = _Eval(test, _Names(nodes), tops)
     owner = PurePosixPath(test)
     inner, skip = _inner_nodes(nodes), _docstrings(nodes)
     found: set[str] = set()
@@ -588,12 +600,14 @@ def build(tree: Path, tests: Iterable[str], *, cache: Path | None = None) -> dic
     held = _load(cache)
     fresh: dict[str, list[list[list[str]]]] = {}
     out: dict[str, TestReads] = {}
+    singles: dict[Path, list[str]] = {}
     for test in tests:
         text = read_text_or_empty(Path(tree) / test)
-        key = content_digest(test + "\0" + text)
+        tops = _single_modules(Path(tree), test, singles) if "__file__" in text else []
+        key = content_digest("\0".join((test, text, *tops)))
         reads = TestReads.from_json(held.get(key))
         if reads is None:
-            reads = reads_of(text, test)
+            reads = reads_of(text, test, tops)
         fresh[key] = reads.as_json()  # type: ignore[assignment]
         out[test] = reads
     if cache is not None and fresh != held:
@@ -602,6 +616,18 @@ def build(tree: Path, tests: Iterable[str], *, cache: Path | None = None) -> dic
             atomic_write(cache, json.dumps({"version": _CACHE_LAYOUT, "entries": fresh}))
         except OSError:
             pass  # a cache that cannot be written costs one parse next time
+    return out
+
+
+def _single_modules(tree: Path, test: str, seen: dict[Path, list[str]]) -> list[str]:
+    """The non-test ``*.py`` files at the root of ``tree`` and beside ``test`` (``seen``: per
+    directory), part of the cache key of a test that asks a module for its file."""
+    out: list[str] = []
+    for home in dict.fromkeys((tree, (tree / test).parent)):
+        if home not in seen:
+            found = (p.relative_to(tree).as_posix() for p in home.glob("*.py"))
+            seen[home] = sorted(p for p in found if not is_test_file(p))
+        out += seen[home]
     return out
 
 
