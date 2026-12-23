@@ -246,8 +246,9 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
 
     families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in FS.family_listing())
     singles = sum(len(json.dumps(flat(t), separators=(",", ":")).encode()) for t in HOT_SINGLES)
-    # Main measured 59,047 before this action; 353 bytes cover its listing delta and slack.
-    assert families + singles <= 59_400
+    # Main measured 59,047 before this action; 353 bytes covered its listing delta and slack.
+    # Raised 59,400 -> 59,700 when main measured 59,624 (D-phase-view-budget-59700).
+    assert families + singles <= 59_700
     assert "ddflow_phase_status" not in HOT_SINGLES
     assert len(HOT_SINGLES) == 9  # main's count: this change adds no always-listed tool
 

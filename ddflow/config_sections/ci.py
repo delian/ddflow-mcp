@@ -195,6 +195,10 @@ class CiConfig:
             "systemd scope when available, never an unavailable run for its absence",
         ),
     )
+    suite_scope_gates: list[str] = knob(
+        factory=lambda: ["unit_tests", "ci", "regression_check"],
+        doc="The command gates whose run is contained like a `ddflow ci run` suite (`suite_scope`): each takes a transient systemd user scope that is stopped when the run ends, so a child that left the process group (`setsid`, a forkserver worker) does not outlive it (Bgate-suite-no-scope). Default `unit_tests`, `ci` and `regression_check`; add the id of a project's own gate that runs its test suite (`ddflow config ci.suite_scope_gates ...`, `--local`, `DDFLOW_CI_SUITE_SCOPE_GATES`, or `ddflow_configure`). A gate whose command is a no-op or itself `ddflow ci run` is never wrapped; with `suite_scope = required` a listed gate is refused (unavailable) when no scope can be made. Empty: no command gate is scoped.",
+    )
     full_suite_interval_s: int = knob(
         14400,
         doc="Seconds between deferred whole-suite runs (default 14400; 0 = off: nothing is deferred). Where an item's ci / unit_tests would take the whole suite, the project's test command runs through the `[test_runner]` adapter only as a deferred batch: one run at the first idle moment once this long has passed since the last, for every merge awaiting it. Per stack: any runner `[test_runner]` reads.",
