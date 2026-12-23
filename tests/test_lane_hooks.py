@@ -64,7 +64,9 @@ def test_strength_table_from_descriptors():
     assert LH.strength("claude").door == "settings-arg"
     k = LH.strength("kilo")
     assert (k.level, k.door, k.consent) == (LH.PREVENT, "plugin-home", True)
-    for h in ("grok", "gemini", "codex", "no-such-agent"):  # no descriptor or no verified door
+    cx = LH.strength("codex")
+    assert (cx.level, cx.door) == (LH.PREVENT, "agent-home")  # probed on codex-cli 0.172.0
+    for h in ("grok", "gemini", "no-such-agent"):  # no descriptor or no verified door
         s = LH.strength(h)
         assert (s.level, s.door) == (LH.DETECT, "git-pre-commit") and s.reason
 
