@@ -55,9 +55,12 @@ option A), through the `Confinement` port (`adapters/confine.md`), before `codex
 * **network**: TCP connect to port 443, port 53 and the route's port only; no listening; no Unix
   socket by path or abstract name, no MPTCP, no TCP Fast Open, no io_uring, no System V or POSIX queues or shared memory.
 
+Standard input, output and error must be pipes or `/dev/null`; every other inherited
+descriptor is closed.
+
 A host that cannot apply all of it (not Linux x86_64, Landlock ABI below 4, seccomp refused)
-refuses the launch with the reason. There is no unconfined fallback. A descriptor autonomy
-profile that turns the sandbox off without `full_access` is refused, and so is full access in
+refuses the launch with the reason. There is no unconfined fallback. A launch whose argv turns
+the sandbox off without `full_access` is refused, and so is full access in
 the headless runner `services/lanes/codex_exec.run`.
 
 ### What an edit-only lane does not do
@@ -113,7 +116,7 @@ metadata of `gpt-5.5`, which defers MCP tools behind `tool_search`).
 
 ## Ports and adapters
 
-No new port. The launch is the service layer: the child process and its stream go through the
+One new port, `Confinement` (`adapters/confine.md`). The launch is the service layer: the child process and its stream go through the
 `Lane` driver (`services/lane_headless`, over `infra.proc`), the linked-worktree check through
 `adapters.git`, the login copies through `adapters/fsio_beneath`, the config file through
 `services/lanes/home_config` (`adapters.toml`, `infra.fsio`), the consent through the `approval`

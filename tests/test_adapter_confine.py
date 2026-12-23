@@ -18,7 +18,10 @@ from ddflow.adapters.confine import Confinement, Policy
 from ddflow.adapters.fakes import FAKES
 from ddflow.adapters.fakes.confine import FakeConfinement
 
-linux = pytest.mark.skipif(sys.platform != "linux" or X.abi() < X.MIN_ABI, reason="no Landlock")
+linux = pytest.mark.skipif(
+    sys.platform != "linux" or os.uname().machine != "x86_64" or X.abi() < X.MIN_ABI,
+    reason="confinement needs Linux x86_64 with Landlock",
+)
 
 
 def confinement_conformance(t: Confinement) -> None:
@@ -64,8 +67,8 @@ def test_a_policy_that_applies_has_no_problem_and_leaves_no_canary(tmp_path):
 @pytest.mark.parametrize(
     "broken",
     [
-        {"write": ("/nonexistent-folder",)},
-        {"write_except": (("/nonexistent-folder", ()),)},
+        {"write": ("/proc/self/no-such-folder",)},
+        {"write_except": (("/proc/self/no-such-folder", ()),)},
         {"ports": (10**9,)},
     ],
 )
@@ -117,7 +120,7 @@ def test_an_inherited_descriptor_is_closed(tmp_path):
 
 
 @linux
-def test_a_socket_or_a_writable_file_as_standard_input_or_output_is_refused(tmp_path):
+def test_a_socket_or_a_file_as_standard_input_or_output_is_refused(tmp_path):
     file = _policy(tmp_path)
     a, b = socket.socketpair()
     with a, b:
@@ -170,3 +173,55 @@ def test_a_denied_symlink_hides_its_target_too(tmp_path):
     file = _policy(tmp_path, deny=(str(link),))
     got = _run(tmp_path, file, f"open({str(vault / 'key')!r}).read()")
     assert got.returncode != 0 and "PermissionError" in got.stderr
+
+
+@linux
+def test_an_allowed_port_connects_and_another_does_not(tmp_path):
+    with socket.socket() as a, socket.socket() as b:
+        for s in (a, b):
+            s.bind(("127.0.0.1", 0))
+            s.listen(2)
+        ok, no = a.getsockname()[1], b.getsockname()[1]
+        code = (
+            "import socket\n"
+            f"socket.create_connection(('127.0.0.1', {ok}), 5).close(); print('OK')\n"
+            f"socket.create_connection(('127.0.0.1', {no}), 5)\n"
+        )
+        got = _run(tmp_path, _policy(tmp_path, ports=(ok,)), code)
+    assert got.stdout == "OK\n" and "PermissionError" in got.stderr, got.stderr
+
+
+@linux
+def test_standard_input_must_be_a_pipe_or_null_even_for_reading(tmp_path):
+    secret = tmp_path / "secret"
+    secret.write_text("FAKE")
+    argv = C.DEFAULT.wrap(_policy(tmp_path, deny=(str(secret),)), ("/bin/cat",))
+    with open(secret) as handle:
+        got = subprocess.run(argv, stdin=handle, capture_output=True, text=True, timeout=60)
+    assert got.returncode == X.REFUSED and "FAKE" not in got.stdout
+
+
+@linux
+def test_no_other_route_to_sockets_or_processes_is_left(tmp_path):
+    target = tmp_path / "u"
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(target))
+        server.listen(1)
+        code = (
+            "import ctypes, errno, os, socket\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "def call(*a):\n"
+            "    ctypes.set_errno(0)\n"
+            "    libc.syscall(*a)\n"
+            "    print(errno.errorcode.get(ctypes.get_errno()))\n"
+            "call(426, -1, 0, 0, 0, 0, 0)\n"
+            "call(427, -1, 0, 0, 0)\n"
+            "call(101, 16, os.getppid(), 0, 0)\n"
+            "a, b = socket.socketpair()\n"
+            "try:\n"
+            f"    a.connect({str(target)!r})\n"
+            "except OSError as e:\n"
+            "    print(errno.errorcode[e.errno])\n"
+        )
+        got = _run(tmp_path, _policy(tmp_path), code)
+    assert got.stdout.split() == ["ENOSYS", "ENOSYS", "EPERM", "EISCONN"], (got.stdout, got.stderr)

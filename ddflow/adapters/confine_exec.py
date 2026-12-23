@@ -8,8 +8,8 @@ the command less confined than asked.
 
 What is applied, in order, all of it inherited by every child and impossible to lift:
 
-* standard input, output and error may not be sockets or files open for writing (an open
-  descriptor bypasses the file rules); every other inherited descriptor is closed;
+* standard input, output and error must be pipes or ``/dev/null`` (an open descriptor is
+  judged by no rule); every other inherited descriptor is closed;
 * **Landlock** (ABI 4 or newer): files are written only under the policy's ``write`` folders;
   in each ``write_except`` folder only the entries that exist now, are no symlink, are not named
   and hold no file with a second hard link are writable, and nothing can be created or removed
@@ -68,7 +68,7 @@ _STREAM, _DGRAM, _SEQPACKET, _TCP, _UDP = 1, 2, 5, 6, 17
 _SOCKET, _SOCKETPAIR = 41, 53
 #: system calls refused outright, with the error they get
 _DENIED = {
-    425: _ENOSYS,  # io_uring_setup
+    425: _ENOSYS, 426: _ENOSYS, 427: _ENOSYS,  # io_uring_setup, _enter, _register
     29: _EACCES, 30: _EACCES, 31: _EACCES,  # shmget, shmat, shmctl
     64: _EACCES, 65: _EACCES, 66: _EACCES, 220: _EACCES,  # semget, semop, semctl, semtimedop
     68: _EACCES, 69: _EACCES, 70: _EACCES, 71: _EACCES,  # msgget, msgsnd, msgrcv, msgctl
@@ -95,14 +95,6 @@ def _why() -> str:
 # -- descriptors ---------------------------------------------------------------------------
 
 
-def _open_flags(fd: int) -> int:
-    """The flags ``fd`` was opened with, as the kernel says them (octal, in ``fdinfo``)."""
-    for line in Path(f"/proc/self/fdinfo/{fd}").read_text(encoding="ascii").splitlines():
-        if line.startswith("flags:"):
-            return int(line.split()[1], 8)
-    raise Refused(f"the flags of descriptor {fd} cannot be read")
-
-
 def _is_null(fd: int) -> bool:
     return os.fstat(fd).st_rdev == Path("/dev/null").stat().st_rdev
 
@@ -115,10 +107,10 @@ def _close_inherited() -> None:
             continue
         if stat.S_ISSOCK(mode):
             raise Refused(f"standard descriptor {fd} is a socket")
-        if stat.S_ISFIFO(mode) or _is_null(fd):
-            continue
-        if _open_flags(fd) & os.O_ACCMODE != os.O_RDONLY:
-            raise Refused(f"standard descriptor {fd} is open for writing and is no pipe")
+        # an open descriptor is not judged by any rule below: a file, even read only, or a
+        # device would reach past them
+        if not (stat.S_ISFIFO(mode) or _is_null(fd)):
+            raise Refused(f"standard descriptor {fd} is neither a pipe nor /dev/null")
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
 
 
@@ -333,6 +325,8 @@ def _verify(libc, canary: str) -> None:
     if fd >= 0:
         os.close(fd)
         raise Refused("a Unix socket can still be made")
+    if ctypes.get_errno() != _EACCES:  # some other failure proves nothing
+        raise Refused(f"whether a Unix socket is refused cannot be told: {_why()}")
     try:
         os.close(os.open(canary, os.O_WRONLY | os.O_CREAT, 0o600))
     except PermissionError:
@@ -344,7 +338,7 @@ def _verify(libc, canary: str) -> None:
 def apply(policy: dict) -> None:
     """Confine this process to ``policy``; ``Refused`` when any part of it cannot be done."""
     if sys.platform != "linux" or os.uname().machine != "x86_64":
-        raise Refused(f"confinement needs Linux on x86_64, not {sys.platform}")
+        raise Refused(f"confinement needs Linux on x86_64, not {sys.platform} {os.uname().machine}")
     libc = _libc()
     _close_inherited()
     _landlock(libc, policy)

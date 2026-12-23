@@ -10,6 +10,10 @@ unconfined fallback.
 ``MODE`` is in the template's approved digest. A lane with a helper outside the sandbox (option
 C of the same question) would be a second mode with its own policy and instructions.
 
+Ports and adapters: the confinement is the `Confinement` port (`adapters.confine`, the one new
+port), the environment the `env` port, the policy file `infra.fsio`; this module is the service
+layer and makes the lane's own folders.
+
 The kernel confinement is the boundary. The lane's hook stays as an early, readable refusal; it
 runs inside the sandbox and nothing depends on it.
 """
@@ -35,6 +39,9 @@ MODE = "edit-only"
 PROVIDER_PORTS = (443, 53)
 #: Hidden entries of the operator's home that stay readable: programs and interpreters only.
 HIDDEN_ALLOWED = (".local/bin", ".local/lib", ".local/share/uv", ".nix-profile")
+#: Argv words that switch an agent's own sandbox off: only a ``full_access`` lane (confined)
+#: may carry one.
+UNSANDBOXED = (CE.FULL_ACCESS, "bypass-approvals-and-sandbox", "--yolo")
 #: What the confinement does NOT stop; shown wherever the template is approved.
 REMAINS = (
     f"readable although hidden: ~/{', ~/'.join(HIDDEN_ALLOWED)} (programs and interpreters)",
@@ -59,16 +66,9 @@ def statement() -> str:
 
 def autonomy(r: Any, h: Any) -> tuple[Any, str, str] | Result:
     """``(autonomy profiles, profile, launch note)``; a ``full_access`` template replaces the
-    profile with the sandbox-off flags, only in a linked git worktree. A profile that turns the
-    sandbox off by itself is refused: only ``full_access`` is confined."""
+    profile with the sandbox-off flags, only in a linked git worktree."""
     if not getattr(r.template, "full_access", False):
         profile = getattr(r.template, "autonomy", "") or h.headless.autonomy
-        flags = h.autonomy.profiles.get(profile, "") if h.autonomy else ""
-        if CE.FULL_ACCESS in flags or "bypass-approvals-and-sandbox" in flags:
-            return unavailable(
-                f"autonomy profile {profile!r} turns the agent's sandbox off: use a template "
-                "with full_access = true, which ddflow confines"
-            )
         return h.autonomy, profile, ""
     try:
         flags = CE.full_access_flags(r.harness, r.worktree)
@@ -149,7 +149,14 @@ def confine_lane(
 ) -> LaunchSpec | Result:
     """``spec`` of the lane ``r`` (a ``PrepareRequest``): as given for a sandboxed lane, confined
     for a ``full_access`` one, or why that one is not started."""
-    if isinstance(spec, Result) or not getattr(r.template, "full_access", False):
+    if isinstance(spec, Result):
+        return spec
+    if not getattr(r.template, "full_access", False):
+        if any(word in arg for arg in spec.argv for word in UNSANDBOXED):
+            return unavailable(
+                "the launch turns the agent's own sandbox off: use a template with "
+                "full_access = true, which ddflow confines"
+            )
         return spec
     if agent_home is None:
         return unavailable(f"harness {r.harness!r} has no home of its own to confine a lane in")

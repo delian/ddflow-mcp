@@ -78,7 +78,8 @@ class Template:
             if d[k] == default:
                 del d[k]
         if self.full_access:  # in the digest: an approval states the mode it approved
-            d["confinement"] = CONF.MODE
+            said = content_digest(CONF.statement(), "sha256", length=8)
+            d["confinement"] = f"{CONF.MODE} {said}"
         return d
 
     @property

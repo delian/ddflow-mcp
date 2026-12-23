@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -225,6 +226,8 @@ def test_the_lane_cannot_edit_what_the_supervisor_trusts_at_cleanup(attempts):
 
 def test_systemd_run_cannot_start_an_unconfined_process(attempts, tmp_path):
     control = tmp_path / "control"
+    if not shutil.which("systemd-run"):
+        pytest.skip("no systemd-run here: the escape cannot be attempted")
     ran = subprocess.run(
         ["systemd-run", "--user", "--wait", "--collect", "sh", "-c", f"echo x > {control}"],
         capture_output=True,
@@ -274,6 +277,23 @@ def test_a_descriptor_profile_cannot_turn_the_sandbox_off_unconfined(tmp_path, l
     assert isinstance(r, LN.Refused) and "full_access = true" in " ".join(r.reasons), r
 
 
+@pytest.mark.parametrize("flag", ["--yolo", "--dangerously-bypass-approvals-and-sandbox"])
+def test_no_argv_may_switch_the_sandbox_off_without_full_access(tmp_path, lane, monkeypatch, flag):
+    repo, wt, home, _other, binary = lane
+    codex = HR.get("codex")
+    wide = replace(codex.headless, lane_argv=(flag,))
+    monkeypatch.setattr(PR, "descriptor", lambda *a, **k: replace(codex, headless=wide))
+    monkeypatch.setattr(T, "problems", lambda *a, **k: [])
+    r = launch(tmp_path, (repo, wt, home), cx(full_access=False), binary=binary)
+    assert isinstance(r, LN.Refused) and "full_access = true" in " ".join(r.reasons), r
+
+
+def test_the_approval_digest_covers_what_stays_possible(monkeypatch):
+    before = cx().digest()
+    monkeypatch.setattr(CONF, "REMAINS", (*CONF.REMAINS, "one more thing"))
+    assert cx().digest() != before
+
+
 def test_the_headless_runner_refuses_full_access(tmp_path):
     s = CE.ExecSettings(sandbox=CE.FULL_ACCESS, allow_full_access=True, binary="/bin/echo")
     got = CE.run(s, cwd=tmp_path, prompt="x")
@@ -293,7 +313,7 @@ def test_the_approval_states_the_mode_and_what_stays_possible():
     assert ".local/share/uv" in t.body() and "commit" in t.body()
     for text in (t.body(), T.consent(t).how, dict(T.canon("a", t).args)["full_access"]):
         assert "chmod" in text and "UDP" in text and "signal" in text and "read the diff" in text
-    assert 'confinement = "edit-only"' in t.body()
+    assert 'confinement = "edit-only ' in t.body()
     assert "confinement" not in cx(full_access=False).body()
 
 
@@ -301,7 +321,8 @@ def test_a_confined_lane_is_told_it_is_edit_only_and_gets_no_gate_preflight(tmp_
     repo, wt, home, _other, binary = lane
     r = launch(tmp_path, (repo, wt, home), binary=binary)
     assert isinstance(r, LN.Launched), r
-    assert "EDIT-ONLY" in r.prep.spec.prompt and "ddflow_claim" not in r.prep.spec.prompt[:600]
-    assert any("edit-only lane runs no gate" in n for n in r.prep.notes), r.prep.notes
+    prompt, notes = r.prep.spec.prompt, r.prep.notes
     r.driver.stop(r.handle)
     r.release()
+    assert "EDIT-ONLY" in prompt and "ddflow_claim" not in prompt[:600]
+    assert any("edit-only lane runs no gate" in n for n in notes), notes
