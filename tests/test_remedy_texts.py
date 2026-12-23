@@ -10,6 +10,8 @@ that `test_help` never read.
 from __future__ import annotations
 
 import ast
+import functools
+import re
 import subprocess
 import sys
 import time
@@ -323,6 +325,10 @@ def _strings(source: str) -> list[tuple[int, str]]:
     return out
 
 
+#: What a source must hold for any of its strings, joined ones included, to name a command: a third
+#: of the package has none and is not parsed (B0653773d7c: this scan runs on every package change).
+MAY_MENTION = re.compile(r"""ddflow[ _"'{]""")
+
 #: One unresolved mention: (path under ddflow/, mention, where, the text holding it).
 Occurrence = tuple[str, str, str, str]
 
@@ -331,6 +337,8 @@ def _occurrences(rel: str, source: str, leaves: set[str]) -> list[Occurrence]:
     """Unresolved mentions in one file, each with the string or line that holds it."""
     out: list[Occurrence] = []
     if rel.endswith(".py"):
+        if not MAY_MENTION.search(source):
+            return out
         for lineno, text in _strings(source):
             for m in unknown_mentions(mentions(text), leaves):
                 out.append((rel, m, f"{rel}:{lineno}", text))
@@ -343,6 +351,7 @@ def _occurrences(rel: str, source: str, leaves: set[str]) -> list[Occurrence]:
     return out
 
 
+@functools.cache
 def _scan() -> list[Occurrence]:
     """Every unresolved mention in printed strings and shipped templates."""
     leaves = _cli_leaves()
@@ -451,6 +460,9 @@ def test_the_ratchet_catches_a_fake_command():
     joined = 'y = "then `ddflow " + "nosuchcmd` and " + f"`ddflow_nosuchtool {z}`"\n'
     [(_, text)] = _strings(joined)
     assert unknown_mentions(mentions(text)) == ["ddflow_nosuchtool", "nosuchcmd"]
+    # however the name is cut, the file is read: skipping it is only for one that names nothing
+    for cut in ('"`ddflow" + " nosuchcmd`"', "'`ddflow' + ' nosuchcmd`'", 'f"`ddflow nosuchcmd`"'):
+        assert [o[1] for o in _occurrences("x.py", f"x = {cut}\n", _cli_leaves())] == ["nosuchcmd"]
 
 
 def test_a_refused_registration_carries_the_entry_to_paste(repo):
