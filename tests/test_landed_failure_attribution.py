@@ -84,10 +84,13 @@ def _history(
     traceback: bool = True,
     long_failure: bool = False,
     new_node: bool = False,
+    xdist: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
-    options = "-q" if traceback else "-q --tb=no"
+    options = "-q -n 2" if xdist else "-q"
+    if not traceback:
+        options += " --tb=no"
     _cli(
         repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest {options}"
     )
@@ -134,6 +137,15 @@ def test_a_test_helper_repair_is_an_eligible_landing(repo):
 
 def test_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
     repair = _history(repo, re_record=False, new_node=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node=True, xdist=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 

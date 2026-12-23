@@ -284,7 +284,8 @@ _CONFIG_FILES = ("pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml")
 #: pytest's exit code for "the command line is wrong": a node id the tree does not have.
 #: What `--collect-only -q` prints besides ids: `2 tests collected in 0.01s`, `no tests collected`.
 _COLLECT_NOISE = re.compile(r"\s*(?:\d+|no) tests? (?:collected|deselected)")
-_USAGE_ERROR = "4"
+#: Under pytest-xdist the same missing node instead exits 5 with "no tests ran".
+_NOT_FOUND_EXITS = {"4", "5"}
 #: and for "tests ran and some failed".
 _TESTS_FAILED = 1
 
@@ -446,4 +447,4 @@ class PytestRunner:
         return list(dict.fromkeys(a.split("[", 1)[0] for a in asked))
 
     def not_found(self, evidence: Mapping[str, object]) -> bool:
-        return str(evidence.get("exit")) == _USAGE_ERROR
+        return str(evidence.get("exit")) in _NOT_FOUND_EXITS
