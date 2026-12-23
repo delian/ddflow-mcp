@@ -1,0 +1,198 @@
+"""`ddflow metrics queue`: the controller's statistics in one bounded read (AA-queue-stats)."""
+
+from __future__ import annotations
+
+import json
+
+from conftest import run_cli
+from helpers import tool_json
+
+from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
+
+
+def _ok(repo, *args):
+    code, out, err = run_cli(repo, *args)
+    assert code == 0, (args, out, err)
+    return out
+
+
+def _task(repo, ident, phase, *extra):
+    _ok(
+        repo,
+        "task",
+        "add",
+        ident,
+        "--title",
+        f"{ident} fixture",
+        "--phase",
+        phase,
+        "--globs",
+        f"{ident}.py",
+        *extra,
+    )
+
+
+def _seed(repo):
+    """P1: A <- B <- C (chain of 3), one done, one abandoned. P2: one done, one open.
+    P3: complete."""
+    _ok(repo, "init")
+    for p in ("P1", "P2", "P3"):
+        _ok(repo, "phase", "add", p, "--title", f"phase {p}")
+    _task(repo, "A", "P1", "--priority", "10", "--tags", "wave:1")
+    _task(repo, "B", "P1", "--needs", "A", "--priority", "10", "--tags", "wave1")
+    _task(repo, "C", "P1", "--needs", "B", "--priority", "50", "--tags", "wave:2")
+    _task(repo, "D", "P1", "--tags", "wave1")
+    _task(repo, "E", "P1")
+    _task(repo, "F", "P2")
+    _task(repo, "G", "P2")
+    _task(repo, "H", "P3")
+    log = EventLog(repo, "seeder")
+    for ident in ("D", "F", "H", "P3"):
+        log.append("item.completed", ident, {})
+    _ok(repo, "abandon", "E", "--reason", "not needed")
+    _ok(
+        repo,
+        "bug",
+        "found",
+        "--id",
+        "K1",
+        "--summary",
+        "first crash",
+        "--severity",
+        "high",
+        "--no-task",
+    )
+    _ok(
+        repo,
+        "bug",
+        "found",
+        "--id",
+        "K2",
+        "--summary",
+        "second leak in the parser",
+        "--severity",
+        "low",
+        "--no-task",
+    )
+    # named by the [ids].fix_task template, so it is K2's fix task
+    _ok(repo, "task", "add", "fix-K2", "--title", "fix the parser leak", "--globs", "k.py")
+
+
+def _queue(repo, *extra):
+    out = _ok(repo, "--json", "metrics", "queue", *extra)
+    return json.loads(out)["metrics"]
+
+
+def test_tasks_and_bugs_by_state(repo):
+    _seed(repo)
+    m = _queue(repo, "--full")
+    # fix-K2 covers K2, so only K1 has no fix task
+    assert m["tasks"]["done"] == 3
+    assert m["tasks"]["abandoned"] == 1
+    assert m["tasks"]["total"] == sum(v for k, v in m["tasks"].items() if k != "total")
+    assert m["bugs"]["open"] == 2 and m["bugs"]["total"] == 2
+    assert m["bugs"]["open_by_severity"]["high"] == 1
+    assert m["bugs"]["open_by_severity"]["low"] == 1
+    assert m["bugs"]["open_without_fix_task"] == 1
+    assert m["bugs"]["without_fix_task"] == ["K1"]
+
+
+def test_phases_most_open_first_and_nearest(repo):
+    _seed(repo)
+    p = _queue(repo, "--full")["phases"]
+    assert p["total"] == 3 and p["done"] == 1
+    rows = [r for r in p["rows"] if r["id"] in ("P1", "P2")]
+    assert [(r["id"], r["open"], r["done"], r["abandoned"]) for r in rows] == [
+        ("P1", 3, 1, 1),
+        ("P2", 1, 1, 0),
+    ]
+    assert p["closed"] == ["P3"]
+    assert [r["id"] for r in p["nearest"]] == ["P2", "P1"]
+
+
+def test_priority_waves_and_chain(repo):
+    _seed(repo)
+    m = _queue(repo, "--full", "--phase", "P1")
+    by_priority = {r["priority"]: r["open"] for r in m["priority"]}
+    assert by_priority == {10: 2, 50: 1}
+    waves = {r["wave"]: r for r in m["waves"]}
+    assert (waves[1]["open"], waves[1]["done"]) == (2, 1)
+    assert waves[1]["spellings"] == ["wave1", "wave:1"]
+    assert waves[2]["open"] == 1
+    assert m["chain"]["ids"] == ["A", "B", "C"] and m["chain"]["length"] == 3
+
+
+def test_phase_narrows_tasks(repo):
+    _seed(repo)
+    m = _queue(repo, "--phase", "P2")
+    assert m["tasks"]["total"] == 2
+    assert [r["id"] for r in m["phases"]["rows"]] == ["P2"]
+
+
+def test_changes_since(repo):
+    _seed(repo)
+    m = _queue(repo, "--full")
+    c = m["changes"]
+    assert set(c["completed"]) == {"D", "F", "H", "P3"}
+    assert set(c["bugs_filed"]) == {"K1", "K2"}
+    assert c["counts"]["completed"] == 4 and c["counts"]["bugs_filed"] == 2
+    assert c["counts"]["added"] == 9
+    code, _out, err = run_cli(repo, "metrics", "queue", "--since", "2099-01-01")
+    assert code != 0 and "future" in (_out + err)
+
+
+def test_an_empty_queue_answers(repo):
+    _ok(repo, "init")
+    m = _queue(repo)
+    assert m["tasks"]["total"] == 0 and m["chain"]["length"] == 0
+    assert "Tasks: 0" in _ok(repo, "metrics", "queue")
+
+
+def test_bounded_by_default_and_full_lifts(repo):
+    _seed(repo)
+    _ok(repo, "config", "delta.rows", "1")
+    _ok(repo, "config", "delta.data_rows", "1")
+    short = _ok(repo, "metrics", "queue")
+    full = _ok(repo, "metrics", "queue", "--full")
+    assert "--full" in short and len(short.splitlines()) < len(full.splitlines())
+    m = _queue(repo)
+    assert (
+        len(m["phases"]["rows"]) == 1 and m["phases"]["rows_more"] == 1
+    )  # P3 is closed, not a row
+    assert m["changes"]["counts"]["completed"] == 4  # counts are never cut
+
+
+def test_text_names_every_part(repo):
+    _seed(repo)
+    text = _ok(repo, "metrics", "queue")
+    for head in (
+        "Tasks:",
+        "Bugs:",
+        "Phases:",
+        "Open by priority:",
+        "Waves:",
+        "Longest open chain:",
+        "Since ",
+    ):
+        assert head in text, text
+
+
+def test_mcp_answers_the_same_figures(repo):
+    _seed(repo)
+    server = Server(repo, called_from=repo)
+    reply = server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_view",
+                "arguments": {"action": "metrics", "view": "queue", "full": True},
+            },
+        }
+    )
+    got = tool_json(reply["result"])
+    cli = _queue(repo, "--full")
+    for key in ("tasks", "bugs", "phases", "priority", "waves", "chain"):
+        assert got["metrics"][key] == cli[key], key

@@ -69,3 +69,21 @@ and many worktrees the fold and the lane ledger dominate and the call takes tens
 
 The exit code is 2 (could not run) when every requested section is unavailable, and 0
 when at least one answered.
+
+## The queue as it stands: `ddflow metrics queue`
+
+`delta` says what changed; `ddflow metrics queue` (MCP: `ddflow_view action=metrics
+view=queue`, or `ddflow_metrics view=queue`) says where the queue is, so a controller needs no
+script and no run of several commands:
+
+- tasks by state (the buckets `status` counts) and bugs by state;
+- open bugs by severity, and those no open task was filed to fix;
+- open, done and abandoned tasks per phase (most open first), the phases nearest to closing and
+  the ones closed;
+- open tasks by priority, and open, done and abandoned per wave (`wave:3` and `wave3` are one);
+- the longest open dependency chain;
+- what changed since `--since` (default `[delta].coordinator_since`).
+
+`--phase P` narrows the tasks, bugs and chain to one phase. Each list shows `[delta].rows`
+lines (`[delta].data_rows` rows in `--json`, the rest counted in `<key>_more`); `--full` shows
+everything where `[output].allow_full` lets it. It is read-only.

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -43,6 +43,8 @@ from .paths import build as paths_build
 from .paths import has_figures as paths_ok
 from .paths import text as paths_text
 from .providers import Context, register
+from .queue import build as queue_build
+from .queue import text as queue_text
 from .render import forecast as text_forecast
 from .render import lanes as text_lanes
 from .render import retro as text_retro
@@ -214,6 +216,18 @@ def _lanes(events: Sequence[Event], cfg: Config, now: float, floor: float | None
     return Answer(not reason, reason, metrics={**g, **u}, text=text_lanes(g, u))
 
 
+def _queue(
+    state: State, cfg: Config, inputs: Mapping[str, Any] | None, phase: str, full: bool
+) -> Answer:
+    """The ``queue`` view: always an answer (zero is a count here, not a missing sample)."""
+    if inputs is None:
+        return Answer(
+            False, "queue needs the plan and the changes (the API builds them)", failed=True
+        )
+    data = queue_build(state, cfg, inputs, phase, full)
+    return Answer(True, metrics=data, text=queue_text(data, cfg, full))
+
+
 def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional selectors
     events: Sequence[Event],
     state: State,
@@ -227,6 +241,8 @@ def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional s
     group_by: str = "",
     match: str = "",
     probes: Probes | None = None,
+    queue: Mapping[str, Any] | None = None,
+    full: bool = False,
 ) -> Answer:
     """``now`` is an argument, not a read of the clock: a test freezes it."""
     if view not in VIEWS:
@@ -237,6 +253,8 @@ def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional s
         return Answer(False, str(exc), failed=True)
     if phase and phase not in state.items:
         return Answer(False, f"no phase {phase!r}", failed=True)
+    if view == "queue":
+        return _queue(state, cfg, queue, phase, full)
     if view in ("swarm", "suitewaste", "killed", "contention", "estimate"):
         return _own_fold(view, events, state, cfg, now, phase, floor, probes)
     facts = collect(events, state, now, cfg)

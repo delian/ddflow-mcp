@@ -15,6 +15,7 @@ from ..services import items as IT
 from ..services import metrics as M
 from ..services.metrics.lockgit import GitProbes
 from ._base import _load
+from .reporting.queue_changes import queue_inputs
 
 
 def variants_text(metrics: dict) -> str:
@@ -22,7 +23,7 @@ def variants_text(metrics: dict) -> str:
     return importlib.import_module("ddflow.services.metrics.path_variants").text(metrics)
 
 
-def run_metrics(
+def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selectors
     repo: Path,
     *,
     view: str = "summary",
@@ -34,6 +35,7 @@ def run_metrics(
     now: float | None = None,
     agent: str = "",
     trigger: bool = False,
+    full: bool = False,
 ) -> O.Outcome:
     """One of the metrics views (`services.metrics.VIEWS`). Exit 2 when the
     log holds too little to compute a figure: never a zero standing in for one.
@@ -42,6 +44,12 @@ def run_metrics(
     task for each signature due (a deterministic id, so a re-run files nothing twice)."""
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
+    queue = None
+    if view == "queue":  # `since` is its own window there, read with the delta parser
+        try:
+            queue = queue_inputs(repo, log, cfg, st, since or "", at, agent)
+        except ValueError as exc:
+            return O.failed("metrics", str(exc))
     ans = M.run(
         log.read_all(),
         st,
@@ -50,7 +58,7 @@ def run_metrics(
         view=view or "summary",
         item=item or "",
         phase=phase or "",
-        since=since or "",
+        since="" if view == "queue" else since or "",
         group_by=group_by or "",
         match=match or "",
         probes=(
@@ -64,6 +72,8 @@ def run_metrics(
             if view in ("locks", "suitewaste", "estimate")
             else None
         ),
+        queue=queue,
+        full=full,
     )
     data = {
         "view": view or "summary",
