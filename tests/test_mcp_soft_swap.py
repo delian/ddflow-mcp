@@ -27,12 +27,16 @@ FAST = {"restart_max": 2, "restart_window_s": 60.0, "hello_timeout_s": 3.0, "dra
 
 
 class Conn:
-    def __init__(self, tmp_path, mode="", *, limits=None, env=None):
+    def __init__(self, tmp_path, mode="", *, limits=None, env=None, src=None):
         repo = tmp_path / "proj"
         repo.mkdir(exist_ok=True)
         wenv = {**os.environ, "FAKE_MODE": mode, **(env or {})}
         self.shim = SH.Shim(
-            repo, [sys.executable, FAKE], limits={**FAST, **(limits or {})}, env=wenv
+            repo,
+            [sys.executable, FAKE],
+            limits={**FAST, **(limits or {})},
+            env=wenv,
+            src_root=src,
         )
         self.wenv = wenv
         in_r, in_w = os.pipe()
@@ -159,17 +163,122 @@ def test_a_new_worker_that_fails_leaves_the_old_one_serving(conn):
     assert c.pid(3) == old_pid and c.shim.fatal is None, "a refused swap is not a hard failure"
 
 
-def test_a_worker_that_will_not_drain_is_killed_and_its_calls_answered_with_worker_lost(conn):
-    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "30"}, limits={"drain_timeout_s": 0.5})
-    old_pid = c.pid(1)
-    c.rpc("x/slow", 2)
-    until(in_flight(c))
-    res = SW.hot_swap(c.shim)
-    assert res["ok"] is True and res["killed"] is True
-    r = c.recv()
+class Held:
+    """A connection whose `x/hold` calls run until `release()`, on a source tree the test edits."""
+
+    def __init__(self, conn, tmp_path, **limits):
+        self.src, self.gate, self.n = tmp_path / "pkg", tmp_path / "release", 0
+        self.src.mkdir()
+        self.edit()
+        lim = {"drain_timeout_s": 0.3, "stale_check_every_s": 0, **limits}
+        self.c = conn("hold:x/hold", env={"FAKE_HOLD": str(self.gate)}, limits=lim, src=self.src)
+
+    def edit(self):
+        self.n += 1
+        (self.src / f"m{self.n}.py").write_text("X = 1\n")
+
+    def hold(self, id):
+        """Start a call that will not end by itself; the worker now serving it."""
+        self.c.rpc("x/hold", id)
+        until(lambda: any(e[0] == id for e in list(self.c.shim.pending.values())))
+        return self.c.shim.worker
+
+    def release(self):
+        self.gate.write_text("")
+
+
+def test_a_call_past_the_drain_time_survives_two_source_changes_and_returns_its_result(
+    conn, tmp_path
+):
+    h = Held(conn, tmp_path)
+    first = h.c.pid(1)
+    old = h.hold(2)
+    pids = [first]
+    for id in (3, 4):  # two changes land while the call runs; the next call swaps each time
+        h.edit()
+        pids.append(h.c.pid(id))
+        time.sleep(0.8)  # well past drain_timeout_s (0.3): this duration is what is under test
+        assert not old.dead, "the worker was stopped while it still served a call"
+    assert len(set(pids)) == 3, "each change got its own worker, none was refused"
+    h.release()
+    r = h.c.recv()
+    assert r["id"] == 2 and r["result"]["pid"] == first, r
+    assert wait_dead(first), "the retired worker exits once its last call is answered"
+    until(lambda: not h.c.shim.retiring)
+
+
+def test_a_change_during_the_drain_wait_is_not_blocked_by_it(conn, tmp_path):
+    h = Held(conn, tmp_path, drain_timeout_s=30.0, hello_timeout_s=30.0)
+    first = h.c.pid(1)
+    h.hold(2)
+    h.edit()
+    second = h.c.pid(3)
+    h.edit()
+    t0 = time.monotonic()
+    third = h.c.pid(4)
+    assert len({first, second, third}) == 3
+    assert time.monotonic() - t0 < 25, "the second swap waited for the first one's drain"
+    h.release()
+    assert h.c.recv()["result"]["pid"] == first
+
+
+def test_retiring_workers_are_capped_and_the_current_one_keeps_serving(conn, tmp_path):
+    h = Held(conn, tmp_path, retiring_max=1)
+    first = h.c.pid(1)
+    h.hold(2)
+    h.edit()
+    second = h.c.pid(3)
+    h.hold(4)  # now the current worker is busy as well, and the one retiring slot is taken
+    h.edit()
+    assert h.c.pid(5) == second, "no third worker, no refusal and no call lost at the cap"
+    assert [w.proc.pid for w in h.c.shim.retiring] == [first]
+    h.release()
+    assert {h.c.recv()["id"], h.c.recv()["id"]} == {2, 4}
+    until(lambda: not h.c.shim.retiring)
+    assert h.c.pid(6) not in (first, second), "the swap put off at the cap happens afterwards"
+
+
+def test_an_idle_current_worker_is_replaced_even_at_the_cap(conn, tmp_path):
+    h = Held(conn, tmp_path, retiring_max=1)
+    h.hold(1)
+    h.edit()
+    second = h.c.pid(2)
+    h.edit()
+    assert h.c.pid(3) != second, "an idle worker holds no slot: it exits at once"
+    h.release()
+    assert "result" in h.c.recv()
+
+
+def test_a_call_that_never_ends_is_ended_at_the_retiring_age_limit(conn, tmp_path):
+    h = Held(conn, tmp_path, retire_max_s=1.0)
+    first = h.c.pid(1)
+    h.hold(2)
+    res = SW.hot_swap(h.c.shim)
+    assert res["ok"] is True and res["retiring"] is True
+    assert res["killed"] is False and res["drained"] is False
+    r = h.c.recv()
     assert r["id"] == 2 and r["error"]["data"]["ddflow"]["code"] == "worker_lost"
-    assert wait_dead(old_pid)
-    assert c.pid(3) != old_pid
+    assert wait_dead(first)
+
+
+def test_a_worker_that_serves_nothing_and_does_not_exit_is_killed_at_the_drain_time(conn):
+    c = conn("deaf", limits={"drain_timeout_s": 0.3})
+    assert SW.hot_swap(c.shim)["ok"] is True
+    old = c.shim.worker.proc.pid
+    res = SW.hot_swap(c.shim)
+    assert res["killed"] is True and res["retiring"] is False
+    assert wait_dead(old)
+
+
+def test_a_disconnect_ends_the_retiring_workers_too(conn, tmp_path):
+    h = Held(conn, tmp_path)
+    first = h.c.pid(1)
+    h.hold(2)
+    h.edit()
+    second = h.c.pid(3)
+    h.c.close()
+    assert not h.c.t.is_alive()
+    assert wait_dead(first) and wait_dead(second)
 
 
 def test_a_swap_with_no_worker_running_just_starts_one(conn):

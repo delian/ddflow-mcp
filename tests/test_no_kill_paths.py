@@ -56,8 +56,9 @@ OWN_CHILD_SITES = {
     ("mcpshim/child.py", "reap"),  # the Worker's own process, then waited for
     ("mcpshim/shim.py", "ensure_worker"),  # a worker it spawned that failed its hello
     ("mcpshim/shim.py", "forward"),  # the current worker, on a send that cannot be answered
-    ("mcpshim/shim.py", "shutdown"),  # the current worker, at exit
-    ("mcpshim/swap.py", "_swap"),  # the new worker if the swap fails, the old one once replaced
+    ("mcpshim/retire.py", "_let_go"),  # a replaced worker that did not exit in time
+    ("mcpshim/retire.py", "shutdown"),  # the shim's own workers, at exit
+    ("mcpshim/swap.py", "_switch"),  # the new worker, if the swap fails
 }
 
 WATCHDOG = (
