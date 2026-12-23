@@ -26,7 +26,6 @@ from ..completion.rules import fixes_of
 
 #: ``wave:3`` and the older hand-written ``wave3``: the same wave, and both are in the log.
 _WAVE = re.compile(r"wave:?(\d+)")
-_SEVERITIES = ("critical", "high", "medium", "low", "unspecified")
 
 
 def _tasks(st: State, plan: Any, phase: str) -> dict[str, int]:
@@ -41,26 +40,21 @@ def _phase_bugs(st: State, phase: str) -> list:
     return [b for b in bugs if phase in (PR.phase_of(st, b.item), PR.phase_of(st, b.fix_task))]
 
 
-def _severity(bug: Any) -> str:
-    """The bug's severity bucket: what it is counted under and sorted by."""
-    sev = (bug.severity or "").strip().lower()
-    return sev if sev in _SEVERITIES else "unspecified"
-
-
-def _bugs(st: State, cfg: Config, phase: str, unfiled: frozenset[str]) -> dict[str, Any]:
+def _bugs(st: State, cfg: Config, phase: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
     bugs = _phase_bugs(st, phase)
+    unfiled, order, bucket = inputs["unfiled"], inputs["severities"], inputs["severity"]
     # ``unfiled`` is `bug file_tasks`' answer (the link a bug carries). A task also covers a
     # bug by naming it (a hand-filed `fix-<bug>`), read in one pass over the items.
     covered = {b for i in st.live_items() if not i.terminal for b in fixes_of(st, i.id, cfg)}
-    severity = dict.fromkeys(_SEVERITIES, 0)
+    severity = dict.fromkeys(order, 0)
     without = []
     for b in bugs:
         if not b.open:
             continue
-        severity[_severity(b)] += 1
+        severity[bucket(b)] += 1
         if b.id in unfiled and b.id not in covered:
             without.append(b)
-    without.sort(key=lambda b: (_SEVERITIES.index(_severity(b)), b.id))
+    without.sort(key=lambda b: (order.index(bucket(b)), b.id))
     by_state = Counter(b.resolution or "open" for b in bugs)
     return {
         "total": len(bugs),
@@ -144,7 +138,8 @@ def build(
     st: State, cfg: Config, inputs: Mapping[str, Any], phase: str = "", full: bool = False
 ) -> dict[str, Any]:
     """The figures. ``inputs``: ``plan`` (a scheduler plan, splitting the open tasks),
-    ``unfiled`` (the open bugs `bug file_tasks` would file a task for) and ``changes`` (``since`` and the ids per kind of change). Lists are cut at
+    ``unfiled`` (the open bugs `bug file_tasks` would file a task for), ``severity`` with its
+    ``severities`` order and ``changes`` (``since`` and the ids per kind of change). Lists are cut at
     ``[delta].data_rows`` (``full`` lifts it where ``[output].allow_full`` lets it) and the
     cut is counted as ``<key>_more``; the counts are never cut."""
     tasks = st.tasks(phase)
@@ -152,7 +147,7 @@ def build(
     since = changes.pop("since")
     data: dict[str, Any] = {
         "tasks": _tasks(st, inputs["plan"], phase),
-        "bugs": _bugs(st, cfg, phase, inputs["unfiled"]),
+        "bugs": _bugs(st, cfg, phase, inputs),
         "phases": _phase_rows(st, phase),
         "priority": _priorities(tasks),
         "waves": _waves(tasks),

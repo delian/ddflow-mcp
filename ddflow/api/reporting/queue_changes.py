@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from .._base import events_or_read
+from ..knowledge.bug_list import BUG_SEVERITIES
 from ..knowledge.bug_tasks import _needs_fix_task
 from .delta import _OneRead, _parse_since
-from .delta_sections import DeltaContext, _bugs, _ids, _progress
+from .delta_sections import DeltaContext, _bugs, _ids, _progress, _severity
 
 
 def queue_inputs(
@@ -32,6 +33,9 @@ def queue_inputs(
     return {
         "events": ctx.events,
         "plan": ctx.plan,
+        # worst first, the delta report's order and bucket for a bug
+        "severities": (*reversed(BUG_SEVERITIES), "unspecified"),
+        "severity": _severity,
         "unfiled": frozenset(
             b.id for b in st.bugs.values() if b.open and _needs_fix_task(st, b, cfg)
         ),
