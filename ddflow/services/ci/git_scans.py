@@ -6,7 +6,6 @@ without a glob. Nothing here runs git."""
 from __future__ import annotations
 
 import ast
-from pathlib import PurePosixPath
 
 #: The git commands that list or search a whole tree, as a test spells them in an argument list.
 _GIT_LISTS = frozenset({"ls-files", "grep"})
@@ -21,25 +20,28 @@ def listing(node: ast.Call) -> tuple[ast.expr | None, list[str]]:
         return None, []
     after = words[words.index("--") + 1 :] if "--" in words else []
     specs = [w for w in after if isinstance(w, str)]
-    return _git_directory(node, argv, words), [_pathspec(w) for w in specs] or ["**/*"]
+    return _git_directory(node, argv, words), [g for w in specs for g in _pathspec(w)] or ["**/*"]
 
 
-def _pathspec(spec: str) -> str:
-    """A git pathspec as a glob of ours: git's ``*`` crosses directories (``*.py`` is every Python
-    file at any depth), a plain name is a file or a whole directory, magic (``:(glob)``) is all."""
+def _pathspec(spec: str) -> list[str]:
+    """A git pathspec as globs of ours: git's ``*`` crosses directories (``*.py`` is every Python
+    file at any depth), a plain name is that file or all below that directory, magic (``:(glob)``)
+    is taken as everything."""
     if spec.startswith(":"):
-        return "**/*"
+        return ["**/*"]
     if any(c in spec for c in "*?["):
         head, _, tail = spec.rpartition("/")
-        return f"{head}/**/{tail}" if head else f"**/{tail}"
-    return spec if PurePosixPath(spec).suffix else f"{spec}/**/*"
+        return [f"{head}/**/{tail}" if head else f"**/{tail}"]
+    return [spec, f"{spec}/**/*"]
 
 
 def _git_directory(node: ast.Call, argv: list[ast.expr], words: list) -> ast.expr | None:
-    """Where the git command ``argv`` runs: its ``-C``, the call's ``cwd=``, or the first argument
-    of a helper (``git(ROOT, "ls-files")``). None when the call does not say."""
-    if "-C" in words[:-1]:
-        return argv[words.index("-C") + 1]
+    """Where the git command ``argv`` runs: its global ``-C`` (before the subcommand: `grep -C` is
+    lines of context), the call's ``cwd=``, or the first argument of a helper
+    (``git(ROOT, "ls-files")``). None when the call does not say."""
+    before = words[: next(i for i, w in enumerate(words) if w in _GIT_LISTS)]
+    if "-C" in before[:-1]:
+        return argv[before.index("-C") + 1]
     if words[0] == "git":
         return next((k.value for k in node.keywords if k.arg == "cwd"), None)
     return argv[0] if words[0] is None else None

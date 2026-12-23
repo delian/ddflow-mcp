@@ -45,7 +45,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_LAYOUT = 6
+_CACHE_LAYOUT = 7
 SNAPSHOT_DIR = "__snapshots__"
 
 

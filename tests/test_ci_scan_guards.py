@@ -211,6 +211,27 @@ def test_a_git_wildcard_without_a_slash_matches_at_any_depth():
     assert not TR.scanned(scans, ["pkg/data.toml"])
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        'run(["git", "grep", "-C", "2", "needle"], cwd=ROOT / "pkg")',
+        'git(ROOT / "pkg", "grep", "-C", "2", "needle")',
+        'run(["git", "-C", ROOT / "pkg", "grep", "-C", "2", "needle"])',
+    ],
+)
+def test_the_context_option_of_grep_is_no_directory(call):
+    scans = TR.reads_of(HEAD + f"def test_a():\n    {call}\n", "tests/test_x.py").scans
+    assert scans == ("pkg/**/*",)
+
+
+def test_a_plain_pathspec_is_the_file_and_everything_below_it():
+    text = HEAD + 'def test_a():\n    git(ROOT, "grep", "x", "--", "Makefile", "dir.with.dot")\n'
+    got = TR.reads_of(text, "tests/test_x.py")
+    assert TR.matches(got, "Makefile") == "Makefile"  # one file: the reads index selects the test
+    assert TR.scanned(got.scans, ["dir.with.dot/deep/file.py"])
+    assert not TR.scanned(got.scans, ["other/file.py"])
+
+
 def test_a_scan_of_a_temporary_tree_is_no_scan_of_the_repository():
     text = HEAD + (
         "def _all(root):\n    return list(root.EVERY)\n"
