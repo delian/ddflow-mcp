@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.suite_scope_gates"
+new = '["unit_tests", "ci", "regression_check"]'
+why = "The command gates run in a suite scope, stopped afterwards, are named by a knob; the default is the three suite gates (Bgate-suite-no-scope)."
+impact = "additive"

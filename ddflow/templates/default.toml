@@ -148,6 +148,7 @@ keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+suite_scope_gates = ["unit_tests", "ci", "regression_check"]
 full_suite_interval_s = 14400
 full_suite_max_wait_s = 86400
 full_suite_backoff_s = 0

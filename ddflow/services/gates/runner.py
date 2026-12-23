@@ -36,6 +36,7 @@ from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
 from .regression_env import isolate_regression_code_roots
+from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
@@ -208,14 +209,10 @@ def _run_holding_the_suite_lock(
             # negative waits clamp to zero (B4f35548c0a, B2efda94671, B83c7a5eb50).
             timeout_s += max(0, int(cfg.ci.suite_wait_s))
         command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
-        p = cmdrunner.CommandRunner().run(
-            cmdrunner.Declared(command, f"gates.toml [gate.{gdef.id}]"),
-            cwd=cwd,
-            env=env,
-            timeout_s=timeout_s,
-            on_tick=on_tick if ticking else None,
-            tick_s=tick_s if ticking else 0,
-        )
+        p = run_contained(
+            cfg, gdef, cwd, command, env=env, timeout_s=timeout_s,
+            on_tick=on_tick if ticking else None, tick_s=tick_s if ticking else 0,
+        )  # fmt: skip
         verdict = classify_exit(gdef, p.code, p.output) if sample is not None and p.ran else None
         if sample is not None:
             sample.completed = verdict is not None and verdict.outcome != GateOutcome.UNAVAILABLE
@@ -434,7 +431,7 @@ def _run_command_gate_uncached(
                 {**(env or {}), **gdef.env},
                 nested_caller,
             )
-        except SL.SuiteBusy as busy:
+        except (SL.SuiteBusy, ScopeRefused) as busy:
             return "unavailable", {
                 "reason": str(busy),
                 "command": gdef.command,
