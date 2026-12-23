@@ -44,6 +44,7 @@ from .paths import has_figures as paths_ok
 from .paths import text as paths_text
 from .providers import Context, register
 from .queue import build as queue_build
+from .queue import cut as queue_cut
 from .queue import text as queue_text
 from .render import forecast as text_forecast
 from .render import lanes as text_lanes
@@ -224,8 +225,12 @@ def _queue(
         return Answer(
             False, "queue needs the plan and the changes (the API builds them)", failed=True
         )
-    data = queue_build(state, cfg, inputs, phase, full)
-    return Answer(True, metrics=data, text=queue_text(data, cfg, full))
+    if phase and (state.items[phase].kind != "phase" or state.items[phase].removed):
+        return Answer(False, f"{phase!r} is not a phase", failed=True)
+    data = queue_build(state, cfg, inputs, phase)
+    text = queue_text(data, cfg, full)  # from the uncut figures: its limit is [delta].rows
+    queue_cut(data, cfg, full)
+    return Answer(True, metrics=data, text=text)
 
 
 def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional selectors

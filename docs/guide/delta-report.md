@@ -84,6 +84,7 @@ script and no run of several commands:
 - the longest open dependency chain;
 - what changed since `--since` (default `[delta].coordinator_since`).
 
-`--phase P` narrows the tasks, bugs and chain to one phase. Each list shows `[delta].rows`
-lines (`[delta].data_rows` rows in `--json`, the rest counted in `<key>_more`); `--full` shows
+`--phase P` narrows every figure, the changes too, to one phase. The text shows `[delta].rows`
+lines of each list; `--json` carries `[delta].data_rows` rows of it, the rest counted in
+`<key>_more`. The two limits are independent. `--full` shows
 everything where `[output].allow_full` lets it. It is read-only.

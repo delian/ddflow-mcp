@@ -33,18 +33,20 @@ def _tasks(st: State, plan: Any, phase: str) -> dict[str, int]:
     return {**tot.counts, "total": tot.total}
 
 
+def _under(st: State, phase: str) -> set[str]:
+    """The phase and every task under it."""
+    return {phase, *(t.id for t in st.tasks(phase))}
+
+
 def _phase_bugs(st: State, cfg: Config, phase: str) -> list:
     """The phase's bugs (all of them without ``phase``): found on its items, linked to a fix
     task under it, or named by one of its tasks (`fixes_of`, a hand-filed `fix-<bug>`)."""
     bugs = list(st.bugs.values())
     if not phase:
         return bugs
-    named = {b for t in st.tasks(phase) for b in fixes_of(st, t.id, cfg)}
-    return [
-        b
-        for b in bugs
-        if b.id in named or phase in (PR.phase_of(st, b.item), PR.phase_of(st, b.fix_task))
-    ]
+    under = _under(st, phase)
+    named = {b for t in under for b in fixes_of(st, t, cfg)}
+    return [b for b in bugs if b.id in named or b.item in under or b.fix_task in under]
 
 
 def _bugs(st: State, cfg: Config, phase: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
@@ -141,39 +143,44 @@ def _chain(st: State, cfg: Config, phase: str) -> dict[str, Any]:
     return {"length": len(ids), "ids": ids, "reason": ""}
 
 
-def build(
-    st: State, cfg: Config, inputs: Mapping[str, Any], phase: str = "", full: bool = False
-) -> dict[str, Any]:
-    """The figures. ``inputs``: ``plan`` (a scheduler plan, splitting the open tasks),
-    ``unfiled`` (the open bugs `bug file_tasks` would file a task for), ``severity`` with its
-    ``severities`` order and ``changes`` (``since`` and the ids per kind of change). Lists are cut at
-    ``[delta].data_rows`` (``full`` lifts it where ``[output].allow_full`` lets it) and the
-    cut is counted as ``<key>_more``; the counts are never cut."""
-    tasks = st.tasks(phase)
+def _changes(st: State, cfg: Config, inputs: Mapping[str, Any], phase: str) -> dict[str, Any]:
+    """What changed since the window's start: the ids per kind of change, and their counts."""
     changes = dict(inputs["changes"])
     since = changes.pop("since")
-    data: dict[str, Any] = {
+    if phase:
+        items = _under(st, phase)
+        bugs = {b.id for b in _phase_bugs(st, cfg, phase)}
+        changes = {
+            k: [i for i in v if i in (bugs if k.startswith("bugs_") else items)]
+            for k, v in changes.items()
+        }
+    return {"since": since, "counts": {k: len(v) for k, v in changes.items()}, **changes}
+
+
+def build(st: State, cfg: Config, inputs: Mapping[str, Any], phase: str = "") -> dict[str, Any]:
+    """The figures, uncut (see `cut`). ``inputs``: ``plan`` (a scheduler plan, splitting the
+    open tasks), ``unfiled`` (the open bugs `bug file_tasks` would file a task for),
+    ``severity`` with its ``severities`` order and ``changes`` (``since`` and the ids per kind
+    of change)."""
+    tasks = st.tasks(phase)
+    return {
         "tasks": _tasks(st, inputs["plan"], phase),
         "bugs": _bugs(st, cfg, phase, inputs),
         "phases": _phase_rows(st, phase),
         "priority": _priorities(tasks),
         "waves": _waves(tasks),
         "chain": _chain(st, cfg, phase),
-        "changes": {
-            "since": since,
-            "counts": {k: len(v) for k, v in changes.items()},
-            **changes,
-        },
+        "changes": _changes(st, cfg, inputs, phase),
     }
-    if not (full and cfg.output.allow_full):
-        _cut(data, cfg.delta.data_rows)
-    return data
 
 
-def _cut(data: dict[str, Any], cap: int) -> None:
-    """Cut every list of the nested figures to ``cap`` rows (0: no cut), counting the rest.
-    The chain keeps its whole ``length``; only the ids listed are cut."""
-    if cap <= 0:
+def cut(data: dict[str, Any], cfg: Config, full: bool = False) -> None:
+    """Cut every list of the nested figures to ``[delta].data_rows`` rows (0: no cut; ``full``
+    lifts it where ``[output].allow_full`` lets it), counting the rest as ``<key>_more``.
+    The chain keeps its whole ``length``; only the ids listed are cut. The counts are never
+    cut. Call it after `text`, which has its own limit."""
+    cap = cfg.delta.data_rows
+    if cap <= 0 or (full and cfg.output.allow_full):
         return
     for name in ("bugs", "phases", "changes", "chain"):
         part = data[name]
@@ -187,10 +194,10 @@ def _cut(data: dict[str, Any], cap: int) -> None:
             data[name] = data[name][:cap]
 
 
-def _listing(rows: list[str], more: int, cap: int, lift: str) -> list[str]:
-    """``rows`` cut to ``cap`` text lines, the rest (and ``more`` cut before) counted."""
+def _listing(rows: list[str], cap: int, lift: str) -> list[str]:
+    """``rows`` cut to ``cap`` text lines (-1: all), the rest counted."""
     shown = rows[:cap] if cap >= 0 else rows
-    left = len(rows) - len(shown) + more
+    left = len(rows) - len(shown)
     return [f"  {r}" for r in shown] + ([f"  +{left} more ({lift})"] if left else [])
 
 
@@ -207,15 +214,15 @@ class _View:
         self.cap = -1 if full and cfg.output.allow_full else cfg.delta.rows
         self.lift = "--full" if cfg.output.allow_full else "[delta].rows"
 
-    def rows(self, items: list[str], more: int = 0) -> list[str]:
+    def rows(self, items: list[str]) -> list[str]:
         """Detail lines; none at all when ``[delta].rows`` is 0 (headlines only)."""
         if not self.cap:
             return []
-        return _listing(items, more, self.cap, self.lift)
+        return _listing(items, self.cap, self.lift)
 
     def ids(self, part: Mapping[str, Any], key: str) -> str:
         shown = part[key] if self.cap < 0 else part[key][: self.cap]
-        return _named(shown, len(part[key]) - len(shown) + part.get(f"{key}_more", 0))
+        return _named(shown, len(part[key]) - len(shown))
 
 
 def _counted(counts: Mapping[str, int], skip: str = "") -> str:
@@ -240,12 +247,10 @@ def _phase_lines(phases: Mapping[str, Any], v: _View) -> list[str]:
         f"{phases['abandoned']} abandoned); open/done/abandoned, most open first:",
         *v.rows(
             [f"{r['id']}: {r['open']}/{r['done']}/{r['abandoned']}" for r in phases["rows"]],
-            phases.get("rows_more", 0),
         ),
         "Nearest to closed (open tasks left):",
         *v.rows(
             [f"{r['id']}: {r['open']} left, {r['done']} done" for r in phases["nearest"]],
-            phases.get("nearest_more", 0),
         ),
         *([f"Closed, newest first: {v.ids(phases, 'closed')}"] if v.cap else []),
     ]
@@ -256,7 +261,6 @@ def _table_lines(data: Mapping[str, Any], v: _View) -> list[str]:
         "Open by priority:",
         *v.rows(
             [f"priority {r['priority']}: {r['open']}" for r in data["priority"]],
-            data.get("priority_more", 0),
         ),
         "Waves: open/done/abandoned",
         *v.rows(
@@ -265,7 +269,6 @@ def _table_lines(data: Mapping[str, Any], v: _View) -> list[str]:
                 f" ({', '.join(r['spellings'])})"
                 for r in data["waves"]
             ],
-            data.get("waves_more", 0),
         ),
     ]
 

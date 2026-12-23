@@ -237,7 +237,7 @@ def test_a_long_chain_is_bounded_in_json_and_counted(repo):
     assert (chain["length"], chain["ids"], chain["ids_more"]) == (3, ["A", "B"], 1)
     full = _queue(repo, "--full")["chain"]
     assert full["ids"] == ["A", "B", "C"] and "ids_more" not in full
-    assert "+1 more" in _ok(repo, "metrics", "queue")
+    assert "A -> B -> C" in _ok(repo, "metrics", "queue")  # the text has its own limit
 
 
 def test_phase_keeps_a_bug_known_only_by_its_fix_tasks_name(repo):
@@ -255,3 +255,23 @@ def test_phase_keeps_a_bug_known_only_by_its_fix_tasks_name(repo):
     bugs = _queue(repo, "--full", "--phase", "P1")["bugs"]
     assert (bugs["total"], bugs["open"], bugs["fixed"]) == (2, 1, 1)
     assert bugs["without_fix_task"] == []
+
+
+def test_text_and_json_limits_are_independent(repo):
+    _seed(repo)
+    _ok(repo, "config", "delta.rows", "5")
+    _ok(repo, "config", "delta.data_rows", "1")
+    text = _ok(repo, "metrics", "queue")
+    assert "  P1: 3/1/1" in text and "  P2: 1/1/0" in text, text
+    assert len(_queue(repo)["phases"]["rows"]) == 1
+
+
+def test_phase_narrows_the_changes_and_refuses_a_task(repo):
+    _seed(repo)
+    m = _queue(repo, "--full", "--phase", "P2")
+    assert m["changes"]["completed"] == ["F"]
+    assert m["changes"]["added"] == ["F", "G"]
+    assert m["changes"]["bugs_filed"] == []
+    assert m["changes"]["since"].startswith("20") and m["changes"]["since"].endswith("Z")
+    code, out, err = run_cli(repo, "metrics", "queue", "--phase", "A")
+    assert code != 0 and "not a phase" in out + err

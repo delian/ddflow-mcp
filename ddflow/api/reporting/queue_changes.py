@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...core import clock
 from .._base import events_or_read
 from ..knowledge.bug_list import BUG_SEVERITIES
 from ..knowledge.bug_tasks import _needs_fix_task
@@ -40,7 +41,7 @@ def queue_inputs(
             b.id for b in st.bugs.values() if b.open and _needs_fix_task(st, b, cfg)
         ),
         "changes": {
-            "since": since or cfg.delta.coordinator_since,
+            "since": clock.iso_at(start, timespec="seconds"),
             "added": _ids(ctx.recent, ("task.added",)),
             "claimed": progress["claimed"],
             "merged": progress["merged"],
