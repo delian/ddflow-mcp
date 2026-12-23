@@ -562,6 +562,34 @@ def test_a_crash_mid_call_answers_that_call_with_a_typed_error_and_the_next_call
     c.close()
 
 
+def test_a_lost_tool_call_says_its_outcome_is_unknown_and_never_asks_for_a_retry(tmp_path, conn):
+    """Bworker-stopped-landed: a merge that landed was answered "not completed: retry the call"."""
+    c = conn("crash:tools/call")
+    err = c.call("tools/call", 1)["error"]
+    assert err["code"] == SH.WORKER_LOST
+    assert "outcome is unknown" in err["message"] and "check the item" in err["message"]
+    assert "not completed" not in err["message"] and "retry the call" not in err["message"]
+    assert err["data"]["ddflow"] == {"code": "worker_lost", "retry": False, "outcome": "unknown"}
+    c.close()
+
+
+def test_a_lost_read_may_simply_be_repeated(tmp_path, conn):
+    c = conn("crash:resources/list")
+    err = c.call("resources/list", 1)["error"]
+    assert "retry the call" in err["message"]
+    assert err["data"]["ddflow"] == {"code": "worker_lost", "retry": True}
+    c.close()
+
+
+def test_a_tool_call_whose_send_failed_part_way_is_unknown_too(tmp_path, conn):
+    c = conn()
+    c.call("x/ok", 1)
+    c.shim.worker.send = lambda frame: False  # the pipe broke: how much was read is not known
+    err = c.call("tools/call", 2)["error"]
+    assert err["data"]["ddflow"]["outcome"] == "unknown"
+    c.close()
+
+
 def test_every_call_in_flight_when_the_worker_dies_is_answered(tmp_path, conn):
     c = conn("crash:x/die,slow:x/slow", env={"FAKE_SLOW_S": "5"})
     for i in (1, 2, 3):

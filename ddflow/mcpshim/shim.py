@@ -321,7 +321,7 @@ class Shim:
                 self._cancelled.discard(rid)
             w.kill()
             if own_pending is not None:
-                commit_client_response(self, cid, rid, lost(cid), has_id)
+                commit_client_response(self, cid, rid, lost(cid, method), has_id)
 
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
@@ -353,8 +353,8 @@ class Shim:
                 del self.pending[rid]
             self.cv.notify_all()
         w.ready.set()
-        for rid, (cid, has_id, _m, _w) in orphans:
-            commit_client_response(self, cid, rid, lost(cid), has_id)
+        for rid, (cid, has_id, method, _w) in orphans:
+            commit_client_response(self, cid, rid, lost(cid, method), has_id)
 
     def shutdown(self) -> None:
         RT.shutdown(self)
