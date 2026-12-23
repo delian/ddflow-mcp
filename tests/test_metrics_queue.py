@@ -207,3 +207,20 @@ def test_zero_rows_prints_headlines_only(repo):
     text = _ok(repo, "metrics", "queue")
     assert not [ln for ln in text.splitlines() if ln.startswith("  +")], text
     assert "  completed:" not in text and "  P1:" not in text
+
+
+def test_phase_keeps_its_own_bugs_by_item_or_fix_task(repo):
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    for p in ("P1", "P2"):
+        log.append("phase.added", p, {"title": f"phase {p}"})
+    _task(log, "A", "P1")
+    _task(log, "B", "P2")
+    _task(log, "fix-K3", "P1")
+    log.append("bug.found", "K1", {"summary": "found in P1", "severity": "high", "item": "A"})
+    log.append("bug.found", "K2", {"summary": "found in P2", "severity": "low", "item": "B"})
+    log.append("bug.found", "K3", {"summary": "fixed in P1", "fix_task": "fix-K3"})
+    bugs = _queue(repo, "--full", "--phase", "P1")["bugs"]
+    assert (bugs["total"], bugs["open"]) == (2, 2)
+    assert bugs["open_by_severity"]["high"] == 1 and bugs["open_by_severity"]["low"] == 0
+    assert bugs["without_fix_task"] == ["K1"]
