@@ -19,6 +19,7 @@ what each tier does when it is applied is theirs, and a lower tier is always nam
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
@@ -121,6 +122,12 @@ class Containment(Protocol):
         """What the host offers now. Read-only; never raises (an unreadable fact is False)."""
 
 
+def _unescape(field: str) -> str:
+    """`/proc/self/mounts` writes a space, tab, newline and backslash in a path as `\\040`,
+    `\\011`, `\\012` and `\\134`."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
+
+
 def _cgroup_mounted_read_only(here: Path, table: str | None = None) -> bool:
     """Is the cgroup directory ``here`` on a read-only mount, or not on a cgroup2 mount at all?
     The effective mount is the deepest mount point that is ``here`` or above it (the last such
@@ -132,7 +139,7 @@ def _cgroup_mounted_read_only(here: Path, table: str | None = None) -> bool:
     best_depth, state = -1, True
     for line in text.splitlines():
         _dev, point, fstype, options, *_ = [*line.split(), "", "", "", ""]
-        mount = Path(point)
+        mount = Path(_unescape(point))
         if point and (mount == here or mount in here.parents):
             if len(mount.parts) >= best_depth:
                 best_depth = len(mount.parts)

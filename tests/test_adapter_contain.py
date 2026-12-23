@@ -105,6 +105,7 @@ MOUNTS = (
     "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid 0 0\n"
     "cgroup2 /sys/fs/cgroup/ro-bind cgroup2 ro,nosuid 0 0\n"
     "tmpfs /sys/fs/cgroup/plain tmpfs rw 0 0\n"
+    "cgroup2 /sys/fs/cgroup/my\\040unit cgroup2 ro 0 0\n"
 )
 
 
@@ -115,6 +116,7 @@ MOUNTS = (
         ("/sys/fs/cgroup/ro-bind/x", True),  # a read-only bind on an ancestor
         ("/sys/fs/cgroup/ro-bind", True),  # on the directory itself
         ("/sys/fs/cgroup/plain/y", True),  # not a cgroup2 mount at all
+        ("/sys/fs/cgroup/my unit", True),  # an escaped mount point is read as the path it is
         ("/elsewhere", True),  # no mount found
     ],
 )
