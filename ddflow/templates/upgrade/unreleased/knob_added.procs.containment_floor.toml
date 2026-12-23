@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "procs.containment_floor"
+new = "0"
+why = "The least containment tier (3 scope, 2 cgroup, 1 subreaper, 0 group) a spawn accepts; a host below it refuses instead of silently falling back (PC-containment-port)."
+impact = "additive"

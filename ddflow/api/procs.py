@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..adapters import clock as CLK
+from ..adapters import contain as CT
 from ..adapters import proccontrol as PC
 from ..adapters import procscan as PS
 from ..core import outcome as O
@@ -94,6 +95,25 @@ def _reaping(log, cfg, table, clock, open_, data, lines) -> O.Outcome | None:
     return None
 
 
+def _tiers(cfg, host, data, lines) -> None:
+    """What the host offers and what each lifetime would get under `[procs].containment_floor`."""
+    facts = host.facts()
+    floor = cfg.procs.containment_floor
+    rows = {}
+    for life in CT.Lifetime:
+        d = CT.decide(facts, life, floor)
+        rows[life.value] = {"tier": int(d.tier), "teardown": d.teardown, "refused": d.refused}
+    data["tiers"] = {"floor": floor, "best": int(facts.best()), "lifetimes": rows,
+                     "host": {k: getattr(facts, k) for k in facts.__dataclass_fields__}}  # fmt: skip
+    lines += [
+        f"containment floor {floor}; this host offers tier {int(facts.best())} ({facts.best().name.lower()})"
+    ]
+    lines += [
+        f"  {name:<13} -> tier {r['tier']}{'  REFUSED: ' + r['refused'] if r['refused'] else ''}"
+        for name, r in rows.items()
+    ]
+
+
 def procs(  # noqa: PLR0913 -- one keyword per field of the record/command
     repo: Path,
     *,
@@ -108,6 +128,7 @@ def procs(  # noqa: PLR0913 -- one keyword per field of the record/command
     agent: str = "",
     table: PC.ProcControl | None = None,
     clock: CLK.Clock | None = None,
+    host: CT.Containment | None = None,
 ) -> O.Outcome:
     """Record a process (``record``), or show the ledger's open entries (``orphans``: only the
     orphans), the unrecorded lookalikes (``lookalikes``), or ``reap`` the orphans. ``table`` and
@@ -128,6 +149,7 @@ def procs(  # noqa: PLR0913 -- one keyword per field of the record/command
     data, lines = _listing(found, len(open_), orphans or reap)
     if lookalikes:
         _lookalikes(cfg, entries, data, lines)
+    _tiers(cfg, host or CT.DEFAULT, data, lines)
     if reap:
         stop = _reaping(log, cfg, table, clock, open_, data, lines)
         if stop is not None:

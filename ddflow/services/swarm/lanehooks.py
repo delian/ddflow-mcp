@@ -90,7 +90,8 @@ def strength(harness: str, *, allow_unverified: bool = False) -> Strength:
         return git("its hooks are NOT VERIFIED in the descriptor")
     if "pre_tool" not in hk.events or hk.block == "none":
         return git("its descriptor has no blocking pre-tool hook")
-    door = DOORS.get(harness)
+    # an agent with a redirected home names its hook file in its descriptor ([mcp].lane_hook_*)
+    door = DOORS.get(harness) or (("agent-home", "verified") if h.mcp.lane_hook_file else None)
     if door is None:
         return git("no lane-private location for its hook config is verified")
     kind, known = door
@@ -283,22 +284,32 @@ def check_argv(
             *([f"--harness={harness}"] if harness else [])]  # fmt: skip
 
 
-def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _Plan:
+def _plan(
+    s: Strength, home: Path, repo: Path, agent: str, worktree: Path, agent_home: Path | None = None
+) -> _Plan:
     argv = check_argv(repo, agent, worktree, s.harness)
     if s.door == "plugin-home":
         hk = harnessreg.get(s.harness).hooks  # type: ignore[union-attr]
         sub = Path(hk.file).name or "plugin"
         target = home / ".config" / s.harness / sub / PL.FILE_NAME
         return _Plan({target: PL.render(argv, agent)}, (), argv)
-    settings = home / DIR_NAME / "claude-settings.json"
+    own = harnessreg.get(s.harness).mcp if s.door == "agent-home" else None  # type: ignore[union-attr]
+    where = (
+        (agent_home or home, own.lane_hook_file)
+        if own
+        else (home / DIR_NAME, "claude-settings.json")
+    )
+    settings = where[0] / where[1]
     hook = {"type": "command", "command": shlex.join(argv)}
     hooks = getattr(harnessreg.get(s.harness), "hooks", None)
     denied = hooks.lane_denied_tools if hooks else ()  # the guard must see a call to refuse it
     matcher = write_tool_matcher(
-        CLAUDE_WRITE_MATCHER, (*Config.load(repo).locks.write_tools, *denied)
+        own.lane_hook_matcher if own else CLAUDE_WRITE_MATCHER,
+        (*Config.load(repo).locks.write_tools, *denied),
     )
     doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
-    return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, ("--settings", str(settings)), argv)
+    args = (own.lane_hook_flag,) if own else ("--settings", str(settings))
+    return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, args, argv)
 
 
 def _refuse_location(home: Path, repo: Path, worktree: Path) -> str:
@@ -356,6 +367,7 @@ def prepare(
     state: Any = None,
     allow_unverified: bool = False,
     git_fallback: bool = True,
+    agent_home: Path | None = None,
 ) -> Prepared | Consent | Result:
     """Write the lane's hook config under ``home`` and report what it gives.
 
@@ -369,6 +381,9 @@ def prepare(
     if bad := _refuse_location(home, repo, worktree):
         return unavailable(bad)
     s = strength(harness, allow_unverified=allow_unverified)
+    if s.door == "agent-home" and (agent_home is None or home not in Path(agent_home).parents):
+        reason = "its lane has no home directory of its own for the hook"
+        s = Strength(harness, DETECT, "git-pre-commit", "", reason)
     env = {"DDFLOW_AGENT": agent}
     files: list[Path] = []
     args: tuple[str, ...] = ()
@@ -376,7 +391,7 @@ def prepare(
     if s.level == PREVENT:
         if s.consent and (need := _need_consent(harness, state)) is not None:
             return need
-        plan = _plan(s, home, repo, agent, worktree)
+        plan = _plan(s, home, repo, agent, worktree, agent_home)
         if _tracked(repo, list(plan.files)):
             return unavailable("a lane hook path is tracked by the project: refusing to write it")
         for path, text in plan.files.items():
