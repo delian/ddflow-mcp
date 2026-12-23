@@ -42,6 +42,6 @@ def _git_directory(node: ast.Call, argv: list[ast.expr], words: list) -> ast.exp
     before = words[: next(i for i, w in enumerate(words) if w in _GIT_LISTS)]
     if "-C" in before[:-1]:
         return argv[before.index("-C") + 1]
-    if words[0] == "git":
+    if words[0] == "git" or argv is not node.args:  # an argument list, whatever names the program
         return next((k.value for k in node.keywords if k.arg == "cwd"), None)
-    return argv[0] if words[0] is None else None
+    return argv[0] if before else None  # `git("ls-files")` does not say

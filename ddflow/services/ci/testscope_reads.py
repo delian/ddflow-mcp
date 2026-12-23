@@ -45,7 +45,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_LAYOUT = 7
+_CACHE_LAYOUT = 8
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -126,12 +126,13 @@ class _Names:
 
     def _parameters(self, nodes: list[ast.AST]) -> None:
         """Each parameter of the module's own functions: its default, and what calls hand it."""
-        takes: dict[str, list[str]] = {}
+        takes: dict[str, list[list[str]]] = {}  # every definition of a name
         for node in nodes:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 spec = node.args
                 names = [a.arg for a in (*spec.posonlyargs, *spec.args)]
-                takes[node.name] = names[1:] if names[:1] in (["self"], ["cls"]) else names
+                mine = names[1:] if names[:1] in (["self"], ["cls"]) else names
+                takes.setdefault(node.name, []).append(mine)
                 late = names[len(names) - len(spec.defaults) :] if spec.defaults else []
                 pairs = [*zip(late, spec.defaults, strict=True)]
                 pairs += [
@@ -147,7 +148,7 @@ class _Names:
             called = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
             if called not in takes:  # `f(...)`, or a method: `self.f(...)`
                 continue
-            handed = [*zip(takes[called], node.args, strict=False)]
+            handed = [pair for mine in takes[called] for pair in zip(mine, node.args, strict=False)]
             handed += [(k.arg, k.value) for k in node.keywords if k.arg]
             for name, value in handed:
                 self.roots.setdefault(name, []).append(value)

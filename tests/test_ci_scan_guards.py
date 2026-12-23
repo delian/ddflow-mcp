@@ -191,6 +191,12 @@ FORMS = {
         "    def _all(self, root):\n        return list(root.EVERY)\n"
         '    def go(self):\n        self._all(ROOT / "pkg")\n'
     ),
+    "a git helper given a literal directory": 'def test_a():\n    git("pkg", "grep", "x")\n',
+    "two methods of one name": (
+        "class A:\n    def _all(self, root):\n        return list(root.EVERY)\n"
+        "class B:\n    def _all(self, base):\n        return base\n"
+        'def test_a():\n    A()._all(ROOT / "pkg")\n'
+    ),
     "the package's own file": (
         "import pkg\ndef test_a():\n    list(Path(pkg.__file__).parent.EVERY)\n"
     ),
