@@ -3690,6 +3690,7 @@
    "lookalikes",
    "reaped",
    "recorded",
+   "tiers",
    "text"
   ],
   "output_schema": {
@@ -3703,6 +3704,7 @@
     "lookalikes": {},
     "reaped": {},
     "recorded": {},
+    "tiers": {},
     "text": {},
     "export_refresh": {},
     "ci": {},
