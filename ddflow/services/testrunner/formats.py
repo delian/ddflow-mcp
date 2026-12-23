@@ -73,7 +73,9 @@ def go(text: str) -> list[Row]:
 
 
 _CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")
-_NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
+#: cargo-nextest: `PASS [   0.004s] (1/9) crate test` (newer versions print the counter).
+_NEXTEST_HEAD = r"\s+\[[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(?P<id>.+?)\s*$"
+_NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)" + _NEXTEST_HEAD)
 
 
 def cargo(text: str) -> list[Row]:
@@ -198,15 +200,19 @@ def _junit_passed(text: str) -> list[str]:
 
 
 def _go_passed(text: str) -> list[str]:
-    said = re.findall(r"^\s*--- PASS: (\S+)", text, re.M)
+    """The tests that passed. go names a test without its package, so a name skipped in one
+    package is not vouched for by another, nor is any while a package did not build."""
+    if any(row["kind"] == "ERROR" for row in go(text)):
+        return []
+    said = re.findall(r"^\s*--- (PASS|SKIP): (\S+)", text, re.M)
     records = (json_record(ln.strip()) for ln in text.splitlines())
-    return said + [
-        str(r["Test"]) for r in records if r and r.get("Action") == "pass" and r.get("Test")
-    ]
+    said += [(str(r.get("Action")).upper(), str(r["Test"])) for r in records if r and r.get("Test")]
+    skipped = {name for word, name in said if word == "SKIP"}
+    return [name for word, name in said if word == "PASS" and name not in skipped]
 
 
 _CARGO_PASSED = re.compile(r"^test (?P<id>.+?) \.\.\. ok\b")
-_NEXTEST_PASSED = re.compile(r"^\s*PASS\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
+_NEXTEST_PASSED = re.compile(r"^\s*PASS" + _NEXTEST_HEAD)
 _CTEST_PASSED = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: (?P<id>.+?) \.*\s+Passed\b")
 _TAP_PASSED = re.compile(r"^\s*ok\s+\d+\s*-?\s*(?P<id>.*?)\s*$")
 _TAP_DIRECTIVE = re.compile(r"#\s*(?:SKIP|TODO)", re.I)

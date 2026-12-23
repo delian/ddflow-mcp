@@ -166,6 +166,8 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
         run = {"sha": said[1]}
     if not isinstance(run, dict) or not run.get("sha"):
         return
+    if run.get("run") and run["run"] == bug.failed_run:
+        return  # the same failing run again, not another failure
     bug.flaky = bug.flaky or bool(bug.passes)
     bug.passes = []
     bug.stopped_at = bug.passed_sha = ""

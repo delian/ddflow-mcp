@@ -263,6 +263,38 @@ def test_a_failure_another_clone_recorded_undoes_or_prevents_the_closure():
     assert fold([found, same]).bugs["B1"].open
 
 
+def test_a_failure_recorded_while_the_run_was_going_is_not_answered_by_its_pass(repo, monkeypatch):
+    _run(repo, *RED)
+    keep = cirun.SuiteRun.keep
+
+    def meanwhile(self, *args):
+        keep(self, *args)
+        _load(repo, "")[0].append(
+            "bug.found", _bug(repo).id, {"suite_run": {"sha": "d" * 40, "run": "other"}}
+        )
+
+    monkeypatch.setattr(cirun.SuiteRun, "keep", meanwhile)
+    out, _ = _run(repo, *GREEN)
+    assert _bug(repo).passes == [] and "during the run" in out.data["uncredited"][_bug(repo).id]
+
+
+def test_the_same_failing_run_told_twice_is_one_failure():
+    red = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": "a" * 40, "run": "r0"}})
+    green = _ev(2, "bug.run_passed", {"sha": "b" * 40, "run": "r1"})
+    bug = fold([red, green, _ev(3, "bug.found", red.data)]).bugs["B1"]
+    assert len(bug.passes) == 1 and not bug.flaky
+
+
+def test_a_bug_without_recorded_ids_waits_for_those_its_summary_lists():
+    from ddflow.services.ci import bug_passes as BP
+
+    title = f"{D.BUG_TITLE}t/a.py fails (2 test(s)); suspects: x"
+    listed = {"title": title, "summary": f"{title}. Failing ids: t/a.py::x, t/a.py::y"}
+    assert BP.tests_of(fold([_ev(1, "bug.found", listed)]).bugs["B1"]) == ["t/a.py::x", "t/a.py::y"]
+    bare = fold([_ev(1, "bug.found", {"title": title, "summary": "s"})]).bugs["B1"]
+    assert BP.tests_of(bare) == ["t/a.py"]
+
+
 def test_a_reopened_bug_left_without_a_task_gets_one_at_the_next_failure(repo):
     _run(repo, *RED)
     bug = _bug(repo)

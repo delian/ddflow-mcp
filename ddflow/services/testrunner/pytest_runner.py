@@ -381,9 +381,10 @@ class PytestRunner:
 
     def unpassed(self, text: str, report: str, ids: Sequence[str]) -> dict[str, str]:
         cases = junit_cases(report)
-        return {i: why for i in ids if (why := self._why_not(cases, i))}
+        cut = bool(self.counts(text).get("deselected"))
+        return {i: why for i in ids if (why := self._why_not(cases, cut, i))}
 
-    def _why_not(self, cases: list[tuple[str, str, str]], test_id: str) -> str:
+    def _why_not(self, cases: list[tuple[str, str, str]], deselected: bool, test_id: str) -> str:
         if not cases:
             return NO_RESULTS
         module, owner, name = _junit_name(test_id)
@@ -395,7 +396,10 @@ class PytestRunner:
         own = [s for c, n, s in held if not name or (c, n) == (owner, name)]
         if not own:
             return "not run"
-        # a whole file named: which of its tests failed is not known, so a skipped one may be it
+        # a whole file named: which of its tests failed is not known, so one that was skipped, or
+        # deselected (the report does not name those), may be it
+        if not name and deselected:
+            return "not run"
         return "" if set(own) == {PASSED} else "skipped"
 
     def ran_nothing(self, text: str) -> bool:

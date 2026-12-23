@@ -25,6 +25,11 @@ from .gates import Evidence, record
 from .knowledge import bug_file_tasks, bug_found, close_stopped
 
 
+def failure_of(bug: Any) -> tuple[str, str]:
+    """Which recorded failure is ``bug``'s last."""
+    return bug.failed_sha, bug.failed_run
+
+
 @dataclass
 class SuiteRun:
     """What the one suite run of a tick printed, for everything it records afterwards."""
@@ -41,6 +46,9 @@ class SuiteRun:
     sighted: list[str] = field(default_factory=list)
     #: What the run is called in the records of the bugs it saw fail or pass.
     run_id: str = field(default_factory=lambda: f"deferred-{ENTROPY.uuid4()}")
+    #: The last failure of each open bug as the run began (`failure_of`): a bug that failed
+    #: again meanwhile is not credited with a pass that began before that failure.
+    before: dict[str, tuple[str, str]] = field(default_factory=dict)
     #: The runner's per-test results file (`TestRunner.report_env`), "" when it wrote none.
     report: str = ""
     #: Bugs reopened, closed as stopped failing, ready but held by work on their fix task (why),
@@ -149,8 +157,11 @@ class SuiteRun:
         with transaction_state(log) as now:
             for bid in passed:
                 bug = now.bugs.get(bid)
-                if bug and bug.open and len(bug.passes) < needed:  # enough proves no more
+                if bug is None or not bug.open or failure_of(bug) != self.before.get(bid):
+                    self.uncredited[bid] = "it was filed, closed or failed again during the run"
+                elif len(bug.passes) < needed:  # enough proves no more
                     log.append("bug.run_passed", bid, self.facts)
+        passed = [bid for bid in passed if bid not in self.uncredited]
         for bid in passed if cfg.bugs.close_after_passes else ():
             out = close_stopped(log, cfg, bid)
             if out.ok:

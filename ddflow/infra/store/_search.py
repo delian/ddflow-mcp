@@ -232,7 +232,7 @@ def _summarise_bug(row: dict[str, Any], width: int) -> tuple[str, str]:
             why += f" (evidence: {row['evidence']})"
         return f"{row.get('summary', '')}  [invalid]", _fit(why, width)
     if row.get("stopped_at"):
-        why = f"failed at {row['failed_sha'][:12]}, passes at {row['passed_sha'][:12]}, no fix identified"
+        why = f"failed at {(row.get('failed_sha') or '')[:12]}, passes at {(row.get('passed_sha') or '')[:12]}, no fix identified"
         return f"{row.get('summary', '')}  [stopped failing]", _fit(why, width)
     return f"{row.get('summary', '')}  [OPEN]", _fit(row.get("lesson") or "", width)
 

@@ -31,8 +31,9 @@ class Standing:
 
 
 def runs_needed(configured: int) -> int:
-    """How many passing runs a closure needs: the knob, or its default while it is 0 (off:
-    then only a closure asked for by hand)."""
+    """How many passing runs a closure needs: the knob, or its default when that is 0. Zero is no
+    threshold but the switch that turns the AUTOMATIC closure off, which the run reads itself
+    (`SuiteRun.credit`); a closure asked for by hand still needs its evidence."""
     return configured or BugsConfig().close_after_passes
 
 
@@ -48,8 +49,11 @@ def file_named(bug: Any) -> str:
 
 def tests_of(bug: Any) -> list[str]:
     """What must pass: every failing id the bug recorded, else (filed before they were a field)
-    the file its title names."""
-    return list(bug.test_ids) or [file_named(bug)]
+    those its summary lists, else the file its title names; never nothing."""
+    if bug.test_ids:
+        return list(bug.test_ids)
+    listed = bug.summary.partition("Failing ids: ")[2].split(", ")
+    return [i for i in listed if i] or [file_named(bug)]
 
 
 def standing(bug: Any, needed: int) -> Standing:

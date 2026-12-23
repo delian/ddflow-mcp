@@ -127,6 +127,26 @@ def test_junit_attributes_say_a_test_did_not_run():
     assert list(_declared("junit-xml").unpassed(text, "", ["a", "b", "c", "d"])) == ["b", "c", "d"]
 
 
+def test_nextest_counters_are_not_part_of_the_id():
+    text = "    PASS [   0.004s] (1/2) crate a\n    FAIL [   0.004s] (2/2) crate b\n"
+    assert _declared("cargo").unpassed(text, "", ["crate a", "crate b"]) == {"crate b": "failed"}
+
+
+def test_go_vouches_for_no_name_that_was_skipped_or_may_not_have_been_built():
+    both = "--- PASS: a (0.00s)\n--- SKIP: a (0.00s)\n--- PASS: b (0.00s)\n"
+    assert list(_declared("go").unpassed(both, "", ["a", "b"])) == ["a"]
+    broken = "--- PASS: b (0.00s)\nFAIL\tpkg/x [build failed]\n"
+    assert _declared("go").unpassed(broken, "", ["b"]) == {"b": "not run"}
+
+
+def test_a_whole_file_is_not_vouched_for_when_tests_were_deselected():
+    report = '<testcase classname="t.test_a" name="test_x"/>'
+    named = ["t/test_a.py", "t/test_a.py::test_x"]
+    assert PytestRunner().unpassed("1 passed in 0.1s", report, named) == {}
+    cut = PytestRunner().unpassed("1 passed, 1 deselected in 0.1s", report, named)
+    assert cut == {"t/test_a.py": "not run"}
+
+
 def test_a_test_that_passes_in_one_place_and_fails_in_another_did_not_pass():
     text = "--- PASS: a (0.00s)\n--- FAIL: a (0.00s)\n"
     assert _declared("go").unpassed(text, "", ["a"]) == {"a": "failed"}
