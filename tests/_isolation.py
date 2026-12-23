@@ -440,7 +440,7 @@ def _hand_recorded(config: pytest.Config, files: set[str]) -> list[str]:
         env = pin.get("env", {})
         writes = bool(env) and all(os.environ.get(k) for k in env)
         if "--snapshot-update" in pin["regen"]:
-            writes = bool(config.getoption("update_snapshots", False))
+            writes = writes or bool(config.getoption("update_snapshots", False))
         if writes and any(f == p or f.startswith(f"{p}/") for f in files for p in paths):
             out.append(pin["name"])
     return out

@@ -291,6 +291,61 @@ def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj
     _approved(proj, tree)  # and the approved route, in the item's tree, settles both
     code, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
     assert "snap.txt" not in out + err, out + err
+    late = _merge(proj)
+    assert late.exit == 0, late.reason
+
+
+def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
+    """Its branch never becomes an ancestor of main, and main holds the pin's new blob."""
+    from types import SimpleNamespace
+
+    from ddflow.api.lifecycle import merge_pins as MP
+
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+    git(proj, "merge", "-q", "--squash", branch)
+    git(proj, "commit", "-qm", "squashed on the forge")
+    it = SimpleNamespace(
+        kind="task", branch=branch, merged_sha="", promote_to="", base="main",
+        pr=SimpleNamespace(state="merged"),
+    )  # fmt: skip
+    v = SimpleNamespace(blockers=[], warnings=[])
+    MP.landed_unapproved(proj, Config.load(proj), EventLog(proj, "bot"), it, v, [])
+    assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
+
+
+def test_a_committed_conflict_is_not_gits_clean_merge(proj, tree):
+    # a clone without ddflow's merge driver, which would keep one side
+    (proj / ".git" / "info" / "attributes").write_text("snap.txt merge=text\n")
+    _code(tree, [LINES[0], "mine", *LINES[2:]])
+    _approved(proj, tree)
+    _commit(tree, "approved")
+    _code(proj, [LINES[0], "theirs", *LINES[2:]])
+    _bypass(proj)
+    _commit(proj, "main's pin")
+    subprocess.run(["git", "-C", str(tree), "merge", "-q", "main"], capture_output=True)
+    assert "<<<<<<<" in (tree / "snap.txt").read_text()
+    _commit(tree, "markers and all")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
+def test_a_pin_only_the_target_guards_is_not_deleted_unseen(proj, tree):
+    """The target gave the file a behavioural recipe after the fork; the branch deletes it."""
+    (tree / "gen.py").unlink()  # gone with the file on the branch, so nothing re-creates it
+    _commit(tree, "x")
+    (proj / "late.txt").write_text("pinned\n")
+    _commit(proj, "a plain file")
+    git(tree, "merge", "-q", "--no-edit", "main")
+    more = RECIPES.replace("golden-snapshots", "late").replace("snap.txt", "late.txt")
+    (proj / ".ddflow" / "pins.toml").write_text(RECIPES + more)
+    _commit(proj, "and now it is a pin")
+    (tree / "late.txt").unlink()
+    _commit(tree, "delete it")
+    out = _merge(proj)
+    assert out.exit == 3 and "late.txt" in out.reason, out.reason
 
 
 def _facts(proj: Path, tree: Path) -> dict | None:

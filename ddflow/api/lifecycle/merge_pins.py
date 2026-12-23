@@ -93,11 +93,16 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
     (which checks this itself) and carries such a pin."""
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
-    if it.pr and it.pr.state == "merged":
-        return
     base = it.base if it.base and W.rev(repo, it.base) else ""
     base = base or cfg.worktree.base_ref or W.default_branch(repo)
-    if not W.branch_exists(repo, it.branch) or not W.is_merged(repo, it.branch, base):
-        return  # nothing landed: an unmerged branch is a blocker of its own
+    if not W.branch_exists(repo, it.branch):
+        return
+    if not W.is_merged(repo, it.branch, base):
+        if not (it.pr and it.pr.state == "merged"):
+            return  # nothing landed: an unmerged branch is a blocker of its own
+        # a request the forge squashed or rebased: the base holds the pin now, so the branch is
+        # judged against what it last took from the base
+        fork = W.git(repo, "merge-base", base, it.branch)
+        base = fork.out.strip() if fork.ok else base
     if why := _why(repo, cfg, log, base, it.branch):
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)

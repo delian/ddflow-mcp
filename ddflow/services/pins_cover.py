@@ -34,6 +34,8 @@ from . import pins_derived as PD
 EVENT = "pins.regenerated"
 #: The blob of a file that is not there.
 ABSENT = ""
+#: How many side branches merged into side branches are followed before it is `CannotTell`.
+_DEPTH = 100
 #: path -> the (before, after) blobs an approval or a person vouched for.
 Vouched = dict[str, list[tuple[str, str]]]
 
@@ -131,6 +133,7 @@ class _History:
         self.parents = {c: ps for c, *ps in (ln.split() for ln in lines)}
         self._blobs: dict[str, dict[str, str]] = {}
         self._seen: dict[tuple[str, str], str] = {}
+        self._depth = 0
 
     def blob(self, commit: str, path: str) -> str:
         if path not in self._blobs:
@@ -158,6 +161,9 @@ class _History:
 
     def unapproved_at(self, commit: str, path: str) -> str:
         """The commit that gave ``path`` content nobody vouched for, "" when there is none."""
+        self._depth += 1
+        if self._depth > _DEPTH:
+            raise CannotTell(f"merges nested more than {_DEPTH} deep around {commit[:12]}")
         walked = []
         while (commit, path) not in self._seen:
             step = self._step(commit, path)
@@ -166,6 +172,7 @@ class _History:
             else:
                 walked.append(commit)
                 commit = step
+        self._depth -= 1
         verdict = self._seen[commit, path]
         self._seen.update({(c, path): verdict for c in walked})
         return verdict
@@ -202,10 +209,13 @@ class _History:
     def _merged(self, parents: list[str], path: str, blob: str) -> bool:
         """Is ``blob`` what git makes of the two parents by itself?"""
         a, b = parents
-        tree = G.run(self.repo, "merge-tree", "--write-tree", "--no-messages", a, b)
-        if tree.out and tree.code in (0, 1):  # 1: a conflict somewhere, its tree is still named
-            made = G.run(self.repo, "rev-parse", "--verify", f"{tree.out.split()[0]}:{path}")
-            if made.ok and made.out == blob:
+        opts = ("--write-tree", "--no-messages", "--name-only")
+        tree = G.run(self.repo, "-c", "core.quotepath=off", "merge-tree", *opts, a, b)
+        made, *conflicted = tree.out.splitlines() or [""]
+        # exit 1 is a conflict somewhere: the tree is still named, then the files in conflict
+        if made and tree.code in (0, 1) and path not in conflicted:
+            got = G.run(self.repo, "rev-parse", "--verify", f"{made}:{path}")
+            if got.ok and got.out == blob:
                 return True
         # a clone with other merge drivers installed than the one that made the merge
         base = G.run(self.repo, "merge-base", a, b)
@@ -259,11 +269,12 @@ def unapproved(
     if not changed:
         return []
     story = _history(repo, target, tip, vouched_of(events()))
+    forked = behavioural(cfg, recipes_at(repo, cfg, story.fork))
     out = []
     for path in changed:
         recipe = _owner(path, mine)
-        if not recipe and story.blob(tip, path) == ABSENT:
-            continue
+        if not recipe and story.blob(tip, path) == ABSENT and _owner(path, forked):
+            continue  # the branch dropped the recipe with its file
         if commit := story.unapproved_at(tip, path):
             out.append(Unapproved(path, recipe, commit))
     return out

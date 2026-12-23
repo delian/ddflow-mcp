@@ -89,7 +89,8 @@ def owed(primary: Path, repo: Path, agent: str, names: Iterable[str] | None) -> 
         known = PN.load_recipes(repo, Config.load(repo))
     except ValueError as exc:
         raise PC.CannotTell(str(exc)) from exc
-    chosen = [r for r in known if names is None or r.name in set(names)]
+    wanted = {r.name for r in known} if names is None else set(names)
+    chosen = [r for r in known if r.name in wanted]
     if not PC.behavioural(cfg, chosen):
         return []
     return PC.owed_in_tree(repo, cfg, DR.base_of(primary, repo, cfg), chosen, log.read_all())
@@ -183,7 +184,14 @@ def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Ou
             return ""
         if redone:
             if pending.spend:
-                return "" if pending.spent == [""] else "the approval was spent elsewhere"
+                return (
+                    ""
+                    if pending.spent == [""]
+                    else (
+                        "the approval was spent elsewhere: the new content is not on record, and "
+                        "`ddflow merge` will ask for it"
+                    )
+                )
             return "" if out.exit == O.OK else "a recipe failed: re-run for the rest"
         # `.gitattributes` is watched with the pins, and this run may have added a line to it
         pins = {f: d for f, d in before.items() if f != ".gitattributes"}

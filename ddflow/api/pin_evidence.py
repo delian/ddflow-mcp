@@ -108,9 +108,16 @@ class Previews:
             "chars": cfg.approvals.reason_chars,
             "max_files": cfg.pins.evidence_files,
         }
-        out = PE.evidence_lines(self.get(), items=items, **bounds)
         owed = self.owed()
-        if owed.diffs or owed.unavailable:
+        if owed.diffs and self.get().diffs:  # one budget for both
+            bounds["max_lines"] //= 2
+        out = PE.evidence_lines(self.get(), items=items, **bounds)
+        if owed.unavailable:
+            out.append(
+                "  whether the tree already holds content re-recorded with no approval could not be "
+                f"checked: {PE.flat(owed.unavailable, cfg.approvals.reason_chars)}"
+            )
+        elif owed.diffs:
             out.append(
                 "  ALSO COVERED: this content is already in the tree, re-recorded with no approval "
                 "on record (compared with where the branch forked)"
