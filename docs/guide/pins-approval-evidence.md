@@ -60,8 +60,8 @@ The way out is the command the refusal names, `ddflow pins regenerate --only NAM
 request`, run in the item's worktree. It works on a pin that is already current: the request lists
 that content under `ALSO COVERED`, compared with where the branch forked, and the approval puts it
 on record. A person runs the same command without `--approval`. A branch re-recorded by an older
-ddflow has no such record and is asked once more. One case is not seen: a branch fast-forwarded
-onto its target by hand leaves no sign of where it began.
+ddflow has no such record and is asked once more. One case can be missed: when a branch
+was fast-forwarded onto its target by hand, only its reflog says which commits were its own.
 
 In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
 command. That only helps an honest author; the merge is the control.

@@ -295,6 +295,30 @@ def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj
     assert late.exit == 0, late.reason
 
 
+def _fast_forward(proj: Path, tree: Path) -> str:
+    git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
+    _, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
+    return out + err
+
+
+def test_a_branch_fast_forwarded_by_hand_is_refused_at_complete(proj, tree):
+    _main_moves(proj)
+    git(tree, "merge", "-q", "--ff-only", "main")  # what main wrote is not the item's
+    _code(tree, ["changed on main", *LINES[1:], "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    said = _fast_forward(proj, tree)
+    assert "snap.txt" in said and "--approval request" in said, said
+    _approved(proj, tree)
+    assert "snap.txt" not in _fast_forward(proj, tree)
+
+
+def test_a_branch_with_nothing_of_its_own_is_not_blamed_for_mains_pins(proj, tree):
+    _main_moves(proj)
+    git(tree, "merge", "-q", "--ff-only", "main")
+    assert "snap.txt" not in _fast_forward(proj, tree)
+
+
 def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
     """Its branch never becomes an ancestor of main, and main holds the pin's new blob."""
     from types import SimpleNamespace
@@ -369,6 +393,26 @@ def test_a_current_pin_with_nothing_owed_spends_and_records_nothing(proj, tree):
     assert code == 3 and "ALSO COVERED" not in out + err
     code, _o, err = _regenerate(tree, agent="")
     assert code == 0, err
+    assert _events(proj) == []
+
+
+def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monkeypatch):
+    """The approval is of the content the request showed, not of what is there at the end."""
+    from ddflow.api import pin_files as PF
+    from ddflow.services import pins as PN
+
+    _code(tree, [*LINES, "shown"])
+    _bypass(tree)
+    real = PN.regenerate
+
+    def slow(*a, **k):
+        rep = real(*a, **k)
+        (tree / "snap.txt").write_text("written meanwhile\n")
+        return rep
+
+    monkeypatch.setattr(PN, "regenerate", slow)
+    out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")
+    assert out.exit == 0 and "not on record" in out.data["note"], out
     assert _events(proj) == []
 
 

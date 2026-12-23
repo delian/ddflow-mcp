@@ -15,6 +15,7 @@ from ..adapters import git as G
 from ..config import Config
 from ..core import clock
 from ..core import outcome as O
+from ..core.globs import under_any
 from ..services import drift as DR
 from ..services import pins as PN
 from ..services import pins_cover as PC
@@ -117,9 +118,16 @@ def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | N
     return PE.Preview(tuple(d for d in diffs if d is not None))
 
 
-def _good(rep: PN.Report) -> dict[str, bool]:
-    """{recipe: was it re-recorded} of the recipes whose own check accepts what is there now."""
-    return {p.name: p.regenerated for p in rep.pins if not p.error and not p.unavailable}
+def _good(repo: Path, rep: PN.Report, before: dict[str, str | None]) -> dict[str, bool]:
+    """{recipe: was it re-recorded} of the recipes this run can stand behind: its own check
+    accepts what is there now, and what it did not re-record is still what was approved."""
+
+    def same(files: tuple[str, ...]) -> bool:
+        was = {f: d for f, d in before.items() if under_any(f, files)}
+        return PW.snapshot(repo, files) == was
+
+    fine = [p for p in rep.pins if not p.error and not p.unavailable]
+    return {p.name: p.regenerated for p in fine if p.regenerated or same(p.files)}
 
 
 def settle(
@@ -127,6 +135,7 @@ def settle(
     repo: Path,
     agent: str,
     rep: PN.Report,
+    before: dict[str, str | None],
     *,
     approval: str,
     authorised: Callable[[bool], str],
@@ -136,9 +145,11 @@ def settle(
     ``authorised(redone)`` spends the approval when the run has not (nothing was re-recorded)
     and gives "" or why it does not stand; it is asked only when some content is owed a record.
     ``approval`` is the request's id, "" for a person."""
-    good = _good(rep)
+    good = _good(repo, rep, before)
     if not good:
-        return "", False
+        moved = [p.name for p in rep.pins if not p.error and not p.unavailable]
+        why = "changed while the pins were checked, so its content is not on record: run it again"
+        return (f"{', '.join(moved)}: {why}" if moved else ""), False
     try:
         found = owed(primary, repo, agent, good)
     except PC.CannotTell as exc:
@@ -193,10 +204,6 @@ def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Ou
                     )
                 )
             return "" if out.exit == O.OK else "a recipe failed: re-run for the rest"
-        # `.gitattributes` is watched with the pins, and this run may have added a line to it
-        pins = {f: d for f, d in before.items() if f != ".gitattributes"}
-        if PW.snapshot(repo, PN.pin_files(repo, Config.load(repo))) != pins:
-            return "the pin files changed while they were checked: nothing was approved for them"
         if pending.spend:
             return spend_under_lock(primary, agent, pending)()
         _consume_standing(primary, agent, pending)
@@ -207,6 +214,7 @@ def vouch(primary: Path, repo: Path, agent: str, rep, pending, before, out: O.Ou
         repo,
         agent,
         rep,
+        before,
         approval=str(pending.stamp.get("ask", "")) if pending is not None else "",
         authorised=authorised,
     )
