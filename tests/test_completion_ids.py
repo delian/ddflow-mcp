@@ -6,12 +6,11 @@ import os
 import sqlite3
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from _wait import scaled  # noqa: E402
+from _work import child_work, lines_run, read_work, slow_clock  # noqa: E402
 
 from ddflow import completion_fast as CF  # noqa: E402
 from ddflow.services import completion_ids as CI  # noqa: E402
@@ -108,10 +107,18 @@ def test_locked_database_gives_nothing_fast(tmp_path, monkeypatch):
     con = sqlite3.connect(p, isolation_level=None)
     con.execute("pragma journal_mode=delete")
     con.execute("begin exclusive")
-    t = time.monotonic()
+    waits = []
+
+    class Lookup(sqlite3.Connection):
+        def close(self):  # what sqlite would wait for the lock, asked of the lookup's connection
+            waits.append(self.execute("pragma busy_timeout").fetchone()[0])
+            super().close()
+
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: real(*a, **kw, factory=Lookup))
     assert CI.complete_ids("", index=str(p)) == []
-    # a 200 ms wait (the old, ignored-knob behaviour) would fail this; a 10 ms one does not
-    assert time.monotonic() - t < 0.1
+    # 200 ms (the old, ignored-knob behaviour) would fail this, and so would a second attempt
+    assert waits == [10]
     con.execute("rollback")
     con.close()
 
@@ -195,20 +202,18 @@ def test_planted_slow_import_fails_the_budget(tmp_path):
 
 
 def test_lookup_latency_budget(tmp_path):
-    """Import + lookup inside a fresh interpreter fit the budget (startup excluded); the
-    budget scales with the machine's load through `scaled` so a loaded full-suite run does
-    not flake it (B92ee11db89)."""
+    """Import + lookup inside a fresh interpreter fit the budget (startup excluded), counted in
+    lines executed (measured 2026-12-23: 7305) so a loaded full-suite run does not flake it
+    (B92ee11db89, Bf9c6a254ee), and nothing in it waits."""
     _index(tmp_path)
-    # runpy executes the module as `python -m` would, `__main__` block included
-    code = (
-        "import runpy, sys, time, io; t = time.perf_counter(); sys.argv = ['x', 'ids', 'COMP']; "
-        "buf = io.StringIO(); sys.stdout = buf; "
-        "\ntry:\n runpy.run_module('ddflow.completion_fast', run_name='__main__')"
-        "\nexcept SystemExit:\n pass\n"
-        "sys.stdout = sys.__stdout__; print(len(buf.getvalue().split()), time.perf_counter() - t)"
+    out = tmp_path / "work.json"
+    cmd, env = child_work("ddflow.completion_fast", ["x", "ids", "COMP"], out)
+    r = subprocess.run(
+        cmd, cwd=tmp_path, env={**os.environ, **env}, capture_output=True, text=True, check=True
     )
-    n, took = _imports(code, tmp_path).split()
-    assert n == "2" and float(took) < scaled(0.1)
+    work = read_work(out)
+    assert r.stdout.split() == ["COMP-a", "COMP-b"]
+    assert work.lines < 15_000 and work.waits == []
 
 
 def test_bad_arguments_print_nothing(tmp_path, monkeypatch):
@@ -240,17 +245,24 @@ def test_irregular_plurals_and_lock_knob(tmp_path, monkeypatch):
     assert CI._lock_ms() == CI.LOCK_MS_DEFAULT
 
 
-def test_in_process_lookup_meets_the_100ms_budget(tmp_path):
+def test_in_process_lookup_meets_its_budget(tmp_path):
     p = str(_index(tmp_path))
-    best = 1.0
-    for _ in range(5):  # best of five: scheduling noise must not read as a budget miss
-        t = time.perf_counter()
-        assert CI.complete_ids("COMP", index=p) == ["COMP-a", "COMP-b"]
-        best = min(best, time.perf_counter() - t)
-    assert best < 0.1
+    lines, got = lines_run(lambda: CI.complete_ids("COMP", index=p))
+    assert got == ["COMP-a", "COMP-b"]
+    assert lines < 400  # measured 2026-12-23: 181, far below a millisecond
 
 
 def test_directory_named_like_an_index_is_not_chosen(tmp_path):
     good = _index(tmp_path, "index.db-aaaaaaaa", 1_000_000)
     (tmp_path / ".ddflow" / "index.db-ffffffff").mkdir()
     assert CI.newest_index(str(tmp_path / ".ddflow")) == str(good)
+
+
+def test_a_slow_host_does_not_fail_the_lookup_budgets(tmp_path, monkeypatch):
+    """Bf9c6a254ee: the budgets hold however long the host takes."""
+    slow_clock(monkeypatch)
+    for i, check in enumerate(
+        (test_lookup_latency_budget, test_in_process_lookup_meets_its_budget)
+    ):
+        check(tmp_path / str(i))
+    test_locked_database_gives_nothing_fast(tmp_path / "locked", monkeypatch)
