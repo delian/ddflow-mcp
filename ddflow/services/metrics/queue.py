@@ -165,10 +165,10 @@ def build(
 
 def _cut(data: dict[str, Any], cap: int) -> None:
     """Cut every list of the nested figures to ``cap`` rows (0: no cut), counting the rest.
-    The chain stays whole: its length is the figure and a cut chain is not a chain."""
+    The chain keeps its whole ``length``; only the ids listed are cut."""
     if cap <= 0:
         return
-    for name in ("bugs", "phases", "changes"):
+    for name in ("bugs", "phases", "changes", "chain"):
         part = data[name]
         for key, value in list(part.items()):
             if isinstance(value, list) and len(value) > cap:

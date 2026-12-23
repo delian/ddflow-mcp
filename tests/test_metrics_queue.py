@@ -224,3 +224,17 @@ def test_phase_keeps_its_own_bugs_by_item_or_fix_task(repo):
     assert (bugs["total"], bugs["open"]) == (2, 2)
     assert bugs["open_by_severity"]["high"] == 1 and bugs["open_by_severity"]["low"] == 0
     assert bugs["without_fix_task"] == ["K1"]
+
+
+def test_a_long_chain_is_bounded_in_json_and_counted(repo):
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    _task(log, "A")
+    _task(log, "B", needs=["A"])
+    _task(log, "C", needs=["B"])
+    _ok(repo, "config", "delta.data_rows", "2")
+    chain = _queue(repo)["chain"]
+    assert (chain["length"], chain["ids"], chain["ids_more"]) == (3, ["A", "B"], 1)
+    full = _queue(repo, "--full")["chain"]
+    assert full["ids"] == ["A", "B", "C"] and "ids_more" not in full
+    assert "+1 more" in _ok(repo, "metrics", "queue")
