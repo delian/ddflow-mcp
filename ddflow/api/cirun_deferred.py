@@ -30,6 +30,11 @@ def failure_of(bug: Any) -> tuple[str, str]:
     return bug.failed_sha, bug.failed_run
 
 
+def open_failures(st: Any) -> dict[str, tuple[str, str]]:
+    """Each open bug's last failure, by bug id (`SuiteRun.before`)."""
+    return {b.id: failure_of(b) for b in st.bugs.values() if b.open}
+
+
 @dataclass
 class SuiteRun:
     """What the one suite run of a tick printed, for everything it records afterwards."""
@@ -46,7 +51,7 @@ class SuiteRun:
     sighted: list[str] = field(default_factory=list)
     #: What the run is called in the records of the bugs it saw fail or pass.
     run_id: str = field(default_factory=lambda: f"deferred-{ENTROPY.uuid4()}")
-    #: The last failure of each open bug as the run began (`failure_of`): a bug that failed
+    #: The last failure of each open bug as the run began (`open_failures`): a bug that failed
     #: again meanwhile is not credited with a pass that began before that failure.
     before: dict[str, tuple[str, str]] = field(default_factory=dict)
     #: The runner's per-test results file (`TestRunner.report_env`), "" when it wrote none.

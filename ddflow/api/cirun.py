@@ -37,7 +37,7 @@ from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
-from .cirun_deferred import SuiteRun, failure_of, record_deferred_outcome, record_unavailable
+from .cirun_deferred import SuiteRun, open_failures, record_deferred_outcome, record_unavailable
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
 from .gates import Evidence, record
@@ -507,8 +507,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    suite_run = SuiteRun(repo, cfg, head, runner)
-    suite_run.before = {b.id: failure_of(b) for b in _st.bugs.values() if b.open}
+    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st))
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
