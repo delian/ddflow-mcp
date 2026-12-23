@@ -166,3 +166,25 @@ def test_project_plugin_1x_does_not_report_its_own_continuation_as_a_prompt(tmp_
     assert out == {"sends": 2}
     # the echo of the first send is not reported; after the failed send, the operator's is
     assert [p["prompt"] for e, p in _log(tmp_path) if e == "prompt"] == ["go on"]
+
+
+#: Kilo 7.8.40 also calls ``setup``, with a context that has no tool, session or event.
+_KILO_SETUP = """
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const said = [];
+console.error = (line) => said.push(String(line));
+await mod.default.setup({ options: {}, agent: {}, catalog: {}, plugin: {} });
+console.log(JSON.stringify({ said }));
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("which", ["lane", "project"])
+def test_setup_stays_out_of_the_way_in_kilo(tmp_path, which):
+    text = (
+        LP.render(_fake(tmp_path), "lane-1")
+        if which == "lane"
+        else PP.render([{"argv": _fake(tmp_path)}], "kilo", EVENTS)
+    )
+    assert _drive(tmp_path, text, _KILO_SETUP) == {"said": []}

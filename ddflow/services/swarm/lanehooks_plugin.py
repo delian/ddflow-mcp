@@ -54,6 +54,7 @@ export default {
   id: "ddflow-lane-hook",
   server: DdflowLaneHook,
   setup: async (ctx) => {
+    if (!ctx.tool && !ctx.session) return; // kilo calls this too; there `server` does the work
     const cwd = (ctx && ctx.location && ctx.location.directory) || process.cwd();
     await ctx.tool.hook("execute.before", async (e) => check(e.tool, e.input, cwd));
   },

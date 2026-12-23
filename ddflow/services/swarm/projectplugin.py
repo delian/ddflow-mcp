@@ -186,6 +186,8 @@ export const DdflowProjectHook = async (ctx) => {
 
 // opencode 2.x: only a default export {id, setup} loads, with other hook names and shapes.
 async function setup(ctx) {
+  // kilo calls this too, with none of these: there `server` does the work
+  if (!ctx.tool && !ctx.session && !ctx.event) return;
   const cwd = (ctx && ctx.location && ctx.location.directory) || process.cwd();
   // each hook stands alone: one this build lacks must not take the others with it
   const register = async (name, add) => {
