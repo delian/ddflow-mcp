@@ -328,11 +328,26 @@ def _write_copy(home: Path, rel: Path, dst: Path, src: Path, data: bytes) -> Non
         raise AuthError(f"{rel}: the copy cannot be written ({e.strerror or e})") from None
 
 
-def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) -> tuple[str, ...]:
+def _moved(rel: Path, moved: Mapping[str, str] | None) -> Path:
+    """``rel`` under its new directory when it is inside one the agent's home variable moves."""
+    for old, new in (moved or {}).items():
+        if rel.is_relative_to(old):
+            return Path(new) / rel.relative_to(old)
+    return rel
+
+
+def place(
+    home: Path,
+    private_dir: Path,
+    files: Iterable[str],
+    real_home: Path,
+    moved: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
     """Copy each file READ-ONLY (0400) from ``real_home`` to the same relative path under the
     lane's ``home``. The copies of an earlier launch go first (a shrunk list leaves none behind),
     and each copy is in the manifest BEFORE it is written, so a failure half-way leaves nothing
-    ``remove`` cannot find. Reads the real home only; raises ``AuthError`` naming the file, never
+    ``remove`` cannot find. ``moved`` maps a directory of the real home to the one in the lane's
+    home where the agent looks for it (a redirected agent home). Reads the real home only; raises ``AuthError`` naming the file, never
     its contents."""
     home, real_home = Path(home), Path(real_home)
     _check_home(home, real_home)
@@ -341,6 +356,7 @@ def place(home: Path, private_dir: Path, files: Iterable[str], real_home: Path) 
     placed: list[str] = []
     for path in files:
         src, rel = _source(path, real_home)
+        rel = _moved(rel, moved)
         if not src.is_file():
             raise AuthError(f"{path}: no such file")
         try:
