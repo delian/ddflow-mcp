@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -22,9 +23,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli
-from _wait import scaled, slow_factor, wait_until
+from _wait import scaled, wait_until
 from test_lane_launch_generic import CLAUDE, RECORDING, STREAM_RULES
 
+from ddflow.api import spawn_run as SR
 from ddflow.config import Config
 from ddflow.infra import paths
 from ddflow.infra.log import EventLog
@@ -44,9 +46,12 @@ TEMPLATE = (
     "budget_usd = 1.0\ntrust = 1\nprice_in = 1.0\nprice_out = 2.0\n"
 )
 WRAPPER = """#!{py}
-import os, sys
+import os, sys, time
 if "--version" in sys.argv:
     print("2.1.0"); sys.exit(0)
+hold = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hold")
+while os.path.exists(hold):  # silent until the test lets it speak (teardown removes the file)
+    time.sleep(0.05)
 os.execv({py!r}, [{py!r}, {fake!r}, {recording!r}, "--read-stdin"{hang}])
 """
 
@@ -107,6 +112,7 @@ def proj(repo, monkeypatch, tmp_path):
     run_cli(repo, "task", "add", "X-1", "--title", "work", "--globs", "src/x/*.py")
     approve(repo)
     yield repo
+    (tmp_path / "hold").unlink(missing_ok=True)
     _stop_all(repo)
 
 
@@ -148,12 +154,13 @@ def run(repo: Path, item: str = "X-1", **kw):
 # --- the falsifier ----------------------------------------------------------------------------
 
 
-def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj):
-    t0 = time.monotonic()
+def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj, tmp_path):
+    """The agent says nothing until the verb has returned, so a verb that waited for the lane would
+    never return (`run_cli`'s ceiling ends it): the ORDER is the proof, not the seconds, which
+    measure the host (Bad16157498). A wait with a bound of its own is the next test's."""
+    (tmp_path / "hold").touch()
     code, got, raw = run(proj)
-    took = time.monotonic() - t0
     assert code == 0, raw
-    assert took < 2.0 * slow_factor() + 8, f"the run verb blocked for {took:.1f}s"  # python start
     got = got["lane"]  # the run's lane object (id, pid, log, worktree, holder, ...)
     for key in ("id", "pid", "log", "worktree", "holder"):
         assert got.get(key), f"{key} missing from {got}"
@@ -165,6 +172,8 @@ def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj):
         _c, st, _r = spawn(proj, "status", lane)
         return [e["event"] for e in st["lane"].get("events", [])]
 
+    assert events_seen() == []  # the verb returned before the agent said a word
+    (tmp_path / "hold").unlink()
     wait_until(lambda: events_seen() == ["started", "usage"], scaled(30))
     assert events_seen() == ["started", "usage"]
     _c, st, _r = spawn(proj, "status", lane)
@@ -174,6 +183,42 @@ def test_the_lane_outlives_the_parent_and_status_reads_its_events(proj):
     # the lease is the lane's, taken before the start
     assert lane_holder(proj, "X-1") == lane
     assert lane in run_cli(proj, "lanes")[1]
+
+
+def test_the_run_verb_does_not_sleep_once_the_supervisor_is_launched(proj, monkeypatch):
+    """ "Returns at once", counted: after the launch nothing is left to wait for, so any sleep (a
+    bounded watch of the job, say) fails here, however fast or slow the host is."""
+    launched, real_sleep, me = [], time.sleep, threading.get_ident()
+
+    def launch(command, *_a, **_kw):
+        launched.append(command)
+        return os.getpid()  # a live process with an empty log: a watch would have to poll
+
+    def sleep(seconds):
+        if launched and threading.get_ident() == me:
+            raise AssertionError(f"the run verb slept {seconds}s after launching the supervisor")
+        real_sleep(seconds)
+
+    monkeypatch.setattr(J, "launch", launch)
+    monkeypatch.setattr(time, "sleep", sleep)
+    got = SR.run(proj, template="cl", item="X-1", agent="boss")
+    assert got.exit == 0, got.reason
+    assert len(launched) == 1 and SR.SUPERVISOR in launched[0]
+
+
+def test_a_slow_host_does_not_fail_the_falsifier(proj, monkeypatch, tmp_path):
+    """Bad16157498: at load 90-125 a healthy `spawn --run` took 10 to 28 s of wall time, over the
+    falsifier's fixed bound. Here the clock says it took two minutes; the verdict must not change."""
+    real_run, real_clock, late = run, time.monotonic, [0.0]
+
+    def slow_run(*a, **kw):
+        got = real_run(*a, **kw)
+        late[0] += 120.0
+        return got
+
+    monkeypatch.setattr(time, "monotonic", lambda: real_clock() + late[0])
+    monkeypatch.setitem(globals(), "run", slow_run)
+    test_the_lane_outlives_the_parent_and_status_reads_its_events(proj, tmp_path)
 
 
 # --- refusals: each starts nothing and claims nothing ----------------------------------------

@@ -147,11 +147,13 @@ def queue_totals(
     *,
     fix_in_headline: bool = False,
     plan: Any = None,
+    phase: str = "",
 ) -> Totals:
     """The totals of ``st``'s queue. ``plan`` (a ``schedule.Plan``) splits the open tasks into
     running / ready / held by cap / blocked / review; without one they are ``not_started``
-    (plus the RUNNING and REVIEW the log itself records)."""
-    tasks: list[Item] = st.tasks()
+    (plus the RUNNING and REVIEW the log itself records). ``phase`` narrows the task
+    buckets to that phase's tasks."""
+    tasks: list[Item] = st.tasks(phase)
     if plan is not None:
         placed = [
             ("running", _ids(plan.running)),

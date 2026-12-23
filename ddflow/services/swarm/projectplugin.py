@@ -57,7 +57,11 @@ ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
 
-TEMPLATE = """// ddflow project hook v4 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+# The template is written in three parts joined at the end, so that each of its log lines is in a
+# string of its own: tests/test_remedy_texts.py reads a JS template literal as a command in
+# backticks, and approves such a line (it is a log prefix, not advice) only one per string. The
+# joined text is what a person consents to (`digest`): moving a split point changes nothing.
+_SHARED_AND_1X = """// ddflow project hook v4 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
@@ -184,7 +188,9 @@ export const DdflowProjectHook = async (ctx) => {
   return handlers;
 };
 
-// opencode 2.x: only a default export {id, setup} loads, with other hook names and shapes.
+"""
+
+_SETUP_2X = """// opencode 2.x: only a default export {id, setup} loads, with other hook names and shapes.
 async function setup(ctx) {
   // kilo calls this too, with none of these: there `server` does the work
   if (!ctx.tool && !ctx.session && !ctx.event) return;
@@ -229,7 +235,9 @@ async function setup(ctx) {
       );
     });
   }
-  if (EVENTS.session_start || EVENTS.session_end) {
+"""
+
+_EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
     (async () => {
       try {
         for await (const ev of ctx.event.subscribe()) {
@@ -250,6 +258,8 @@ async function setup(ctx) {
 
 export default { id: "ddflow-project-hook", server: DdflowProjectHook, setup };
 """
+
+TEMPLATE = _SHARED_AND_1X + _SETUP_2X + _EVENTS_2X
 
 
 def digest() -> str:

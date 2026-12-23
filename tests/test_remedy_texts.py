@@ -27,6 +27,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import completion as CM
 from ddflow.services import gates as G
 from ddflow.services import leases as L
+from ddflow.services.swarm import projectplugin as PP
 
 PACKAGE = Path(__file__).resolve().parents[1] / "ddflow"
 
@@ -76,7 +77,22 @@ PROSE = {
     ),
 }
 
-ALLOWED = {**dict.fromkeys(PROSE, "prose"), **KNOWN_OPEN}
+#: Log prefixes inside the project plugin's JavaScript: ``console.error(`ddflow project hook: ...`)``
+#: names no command; the JS template literal's backticks only look like a code span.
+PLUGIN_LOG_PREFIXES = {
+    ("services/swarm/projectplugin.py", "project hook", line)
+    for line in (
+        "the continuation was not sent",
+        "hook in this opencode; it is not routed",
+        "the event stream ended; session ends are lost",
+    )
+}
+
+ALLOWED = {
+    **dict.fromkeys(PROSE, "prose"),
+    **dict.fromkeys(PLUGIN_LOG_PREFIXES, "log prefix"),
+    **KNOWN_OPEN,
+}
 
 
 def _unresolved(text: str) -> list[str]:
@@ -372,6 +388,14 @@ def test_every_command_printed_advice_names_exists():
     command that does not exist fails here, the way a help page does in `test_help`."""
     unknown, _ = _judge(_scan(), ALLOWED)
     assert not unknown, "printed advice names commands that do not exist:\n" + "\n".join(unknown)
+
+
+def test_the_joined_plugin_template_names_no_other_command():
+    """The project plugin's template is several literals joined, and the ratchet reads each
+    literal alone: a command split across a join would pass it. So the text that is installed
+    is read whole here, and only its three log prefixes may stand."""
+    unknown = unknown_mentions(mentions(PP.TEMPLATE), _cli_leaves())
+    assert unknown == ["project hook"] * len(PLUGIN_LOG_PREFIXES), unknown
 
 
 def test_the_allowlists_only_shrink():

@@ -1556,6 +1556,7 @@
            "parked",
            "paths",
            "pty",
+           "queue",
            "resume",
            "retire",
            "retro",
