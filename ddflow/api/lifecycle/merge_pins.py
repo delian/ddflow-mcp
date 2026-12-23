@@ -109,15 +109,15 @@ def before_landing(repo, cfg, log, st, it, item, wt, head, say) -> tuple[Any, An
 
 def _landed_tip(repo: Path, it: Any, base: str) -> str:
     """What landed: the head the forge merged, never what the branch became since; for a branch
-    landed by hand the branch, or (it was deleted) the last commit a gate ran on, when a merge
-    commit of ``base`` shows what came with it. "" when that cannot be told in this clone."""
+    landed by hand the branch, or (it was deleted, or moved back past the last commit a gate ran
+    on) that commit, when a merge commit of ``base`` shows what came with it. "" when that cannot be told in this clone."""
     if _by_forge(it):
         return it.pr.head_sha if it.pr.head_sha and W.rev(repo, it.pr.head_sha) else ""
-    if W.branch_exists(repo, it.branch):
-        return it.branch
     ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
     heads = [head_of(normal_fingerprint(r.evidence.get("tree_sha", "") or "")) for r in ran]
     last = next((h for h in reversed(heads) if h), "")
+    if W.branch_exists(repo, it.branch) and (not last or W.is_merged(repo, last, it.branch)):
+        return it.branch
     return last if last and _brought(repo, base, last) else ""
 
 

@@ -110,8 +110,8 @@ def _moves(repo: Path, ref: str) -> list[_Move]:
     out = []
     for ln in lines:
         sha, _, rest = ln.partition(" ")
-        when, _, what = rest.partition("}")
-        out.append(_Move(sha, int(when.rpartition("{")[2] or 0), what.strip()))
+        when, _, what = rest.partition("@{")[2].partition("}")  # no ref name holds "@{"
+        out.append(_Move(sha, int(when or 0), what.strip()))
     return out
 
 
@@ -126,13 +126,16 @@ def _taken_from(base: list[_Move], tip: str, branch: list[_Move], target: str) -
     first = mine[-1]
     if min(theirs) != first.at:
         return min(theirs) < first.at
-    return first.what.startswith("branch: Created") or f" {target}:" in first.what
+    created = first.what.startswith("branch: Created")
+    return created or first.what == f"merge {target}: Fast-forward"
 
 
 def _before_it(repo: Path, target: str, now: str, tip: str, branch: str) -> str:
     """What the base was before it first held ``tip``, by its own reflog; "" when the branch took
     the commit from the base. No reflog that goes back so far is `CannotTell`."""
     base, mine = _moves(repo, target), _moves(repo, branch)
+    if not mine:
+        raise CannotTell(f"{branch} has no reflog to say which commits it made")
     if _taken_from(base, tip, mine, target):
         return ""
     held = _descendants(repo, tip, now)

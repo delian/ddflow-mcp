@@ -311,9 +311,9 @@ def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj
     (proj / "elsewhere.txt").write_text("main moves\n")
     _commit(proj, "main moves")
     git(proj, "merge", "-q", "--no-ff", "--no-edit", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
-    code, out, err = run_cli(proj, "complete", "T1", "--check", agent="bot")
-    assert code == 1 and "snap.txt" in out + err, out + err
-    assert "ddflow pins regenerate --only golden-snapshots --approval request" in out + err
+    said = _blockers(proj)
+    assert "snap.txt" in said, said
+    assert "ddflow pins regenerate --only golden-snapshots --approval request" in said, said
     late = _merge(proj)  # recording that landing now is refused for the same reason
     assert late.exit == 3 and "snap.txt" in late.reason, late.reason
     _approved(proj, tree)  # and the approved route, in the item's tree, settles both
@@ -494,7 +494,7 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
         assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
     git(tree, "reset", "-q", "--hard", "main~1")  # the branch moved on: the merged head counts
     assert "snap.txt" in judged(branch, head).blockers[0]
-    for name, sha in (("deleted-after-the-merge", "0" * 40), (branch, "")):
+    for name, sha in (("deleted-after-the-merge", "0" * 40), (branch, "0" * 40), (branch, "")):
         missing = judged(name, sha)
         assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
 
@@ -535,6 +535,29 @@ def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree):
     git(tree, "checkout", "-q", "--detach")
     git(proj, "branch", "-q", "-D", branch)
     assert "snap.txt" in _blockers(proj)
+
+
+def test_a_branch_moved_back_after_its_landing_is_not_believed(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    code, out, err = run_cli(
+        tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
+        agent="bot",
+    )  # fmt: skip
+    assert code == 0, out + err
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    git(proj, "merge", "-q", "--no-ff", "--no-edit", git(tree, "rev-parse", "HEAD"))
+    git(tree, "reset", "-q", "--hard", "main~1")
+    assert "snap.txt" in _blockers(proj)
+
+
+def test_a_commit_message_does_not_pass_for_a_sync(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "re-record main: golden")
+    assert "snap.txt" in _fast_forward(proj, tree)
 
 
 def test_a_merge_named_fast_forward_is_still_the_branchs_own(proj, tree):

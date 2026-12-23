@@ -186,7 +186,10 @@ def settle(
     try:
         seen = owed(primary, repo, agent, [p.name for p in ran])
     except PC.CannotTell as exc:
-        return f"what was re-recorded could not be put on record ({exc}): merge will ask", False
+        return (
+            f"what was re-recorded could not be put on record ({exc}); [merge].unapproved_pins applies",
+            False,
+        )
     if not seen:
         return "", False
     # asked after the content was read, so what changed since is left out
