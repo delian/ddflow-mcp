@@ -24,14 +24,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-#: Audit events of calls that wait on something else: seconds that no line count shows.
-WAITS = ("time.sleep", "subprocess.Popen", "os.posix_spawn", "os.fork", "socket.connect")
+#: Audit events of calls that wait on something else: seconds that no line count shows. A sleep has
+#: no event before Python 3.13, so `run_module` wraps ``time.sleep`` and records it by this name.
+SLEEP = "time.sleep"
+WAITS = ("subprocess.Popen", "os.posix_spawn", "os.fork", "socket.connect")
 OUT_ENV = "DDFLOW_TEST_WORK_OUT"
 
 
 class Work(NamedTuple):
     lines: int
-    waits: list[str]  #: the WAITS events, in order
+    waits: list[str]  #: SLEEP and the WAITS events, in order
     opened: list[str]  #: every path opened
 
 
@@ -58,7 +60,7 @@ def run_module(name: str, argv: list[str]) -> None:
     """In a child: run module ``name`` as ``python -m`` would, then write its `Work` to the file
     ``OUT_ENV`` names, also when the module ends the process with ``os._exit`` (argcomplete)."""
     count, waits, opened = 0, [], []
-    real_exit = os._exit
+    real_exit, real_sleep = os._exit, time.sleep
 
     def trace(_frame, event, _arg):
         nonlocal count
@@ -72,6 +74,10 @@ def run_module(name: str, argv: list[str]) -> None:
         elif event == "open":
             opened.append(str(args[0]))
 
+    def sleep(seconds: float) -> None:
+        waits.append(SLEEP)
+        real_sleep(seconds)
+
     def report() -> None:
         sys.settrace(None)
         seen = [count, list(waits), list(opened)]
@@ -82,6 +88,7 @@ def run_module(name: str, argv: list[str]) -> None:
         real_exit(code)
 
     os._exit = leave  # type: ignore[assignment]
+    time.sleep = sleep
     sys.argv = list(argv)
     sys.orig_argv = [sys.executable, "-m", name, *argv[1:]]  # what a real `-m` run shows
     sys.addaudithook(audit)
