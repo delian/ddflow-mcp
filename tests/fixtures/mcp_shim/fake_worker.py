@@ -7,6 +7,7 @@
 id, `evilnote:<method>` sends a note that is an answer, `evilid:<method>` answers with another
 JSON-RPC id inside the message, `shapes` writes frames of the right kind and the wrong shape before every answer, `deaf` says hello and then never reads stdin again.
 `swap:<method>` sends the shim a swap-request note while serving that method.
+`hold:<method>` keeps that call running until the file FAKE_HOLD exists (at most 60 s).
 `FAKE_LOG` names a file that gets one line per started worker and per request (method only).
 """
 
@@ -52,6 +53,10 @@ def serve(frame):
         os._exit(7)
     if mode_for("slow", method):
         time.sleep(float(os.environ.get("FAKE_SLOW_S", "0.5")))
+    if mode_for("hold", method):
+        end = time.monotonic() + 60
+        while not os.path.exists(os.environ["FAKE_HOLD"]) and time.monotonic() < end:
+            time.sleep(0.02)
     if method == "progress":
         send(
             WP.note(
