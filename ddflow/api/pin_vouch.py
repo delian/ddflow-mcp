@@ -157,7 +157,9 @@ def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
 def _record_vouched(
     primary: Path, agent: str, ran: list[PN.PinState], found: list[PC.Owed], approval: str
 ) -> None:
-    facts: dict = {"vouched": {o.path: [o.head, o.now] for o in found}}
+    # what was committed before anybody approved it is a change from where the branch forked
+    pairs = {o.path: [o.base if o.head == o.now else o.head, o.now] for o in found}
+    facts: dict = {"vouched": pairs}
     if approval:
         facts["approval"] = approval
     names = [p.name for p in ran if any(under_any(o.path, p.files) for o in found)]

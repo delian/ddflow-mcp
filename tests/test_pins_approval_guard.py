@@ -218,6 +218,34 @@ def test_an_approved_pin_rebased_onto_main_is_covered(proj, tree):
     assert out.exit == 0, out.reason
 
 
+def test_a_pin_approved_after_it_was_committed_survives_a_rebase(proj, tree):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "bypassed")
+    _approved(proj, tree)
+    _main_moves(proj)
+    git(tree, "rebase", "-q", "main")
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
+
+
+def test_a_pin_the_merge_itself_refreshes_is_judged(proj, tree, monkeypatch):
+    """`[export].refresh = merge` commits documents on the branch just before it lands."""
+    from ddflow.api.lifecycle import merge_landing as ML
+
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "work")
+
+    def refresh(_repo, _cfg, wt):
+        (wt.path / "snap.txt").write_text("refreshed at the merge\n")
+        _commit(wt.path, "refresh documents")
+        return {"snap.txt": "updated"}
+
+    monkeypatch.setattr(ML, "_refresh_documents", refresh)
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
 def test_a_merge_commit_that_rewrites_the_pin_itself_is_refused(proj, tree):
     _code(tree, [*LINES, "new"])
     _approved(proj, tree)

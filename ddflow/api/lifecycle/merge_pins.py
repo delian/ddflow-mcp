@@ -15,6 +15,7 @@ from ...services import pins_cover as PC
 from ...services.gates.evidence import head_of, normal_fingerprint
 from ...services.pins import load_recipes
 from .merge_landing import _stranded_or_refusal
+from .merge_tree_guards import _before_landing
 
 #: Files named in one refusal; the rest are counted.
 _SHOWN = 8
@@ -64,9 +65,12 @@ def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> st
     )
 
 
-def unapproved_pins(repo: Path, cfg: Any, log: Any, wt: Any, item: str, say: Any) -> Any:
-    """The refusal of a landing (or of a request to land) that carries one, else None."""
-    why = _why(repo, cfg, log, wt.base, wt.branch, wt.branch)
+def unapproved_pins(
+    repo: Path, cfg: Any, log: Any, wt: Any, item: str, say: Any, head: str = ""
+) -> Any:
+    """The refusal of a landing (or of a request to land) that carries one, else None: of the
+    commit ``head``, else of the branch."""
+    why = _why(repo, cfg, log, wt.base, head or wt.branch, wt.branch)
     if not why:
         return None
     if cfg.merge.unapproved_pins == "warn":
@@ -92,6 +96,15 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     if refusal is None:  # never `or`: a refused Outcome is falsy
         refusal = unapproved_pins(repo, cfg, log, wt, item, say)
     return stranded, refusal
+
+
+def before_landing(repo, cfg, log, st, it, item, wt, head, say) -> tuple[Any, Any]:
+    """`_before_landing` of the commit ``head`` that will land, once its pins were judged again:
+    a document the merge itself refreshed may be one."""
+    refusal = unapproved_pins(repo, cfg, log, wt, item, None, head)  # `warn` was said already
+    if refusal is not None:
+        return None, refusal
+    return _before_landing(repo, cfg, log, st, it, item, wt.base, head, say)
 
 
 def _landed_tip(repo: Path, it: Any, base: str) -> str:

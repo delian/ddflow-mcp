@@ -4,5 +4,5 @@
 name = "pins.regenerated"
 doc = "Pin files were re-recorded by `ddflow pins regenerate`: derived ones (README tables, the knob table, default.toml) without an approval, the recipe's own check proving the output; behavioural ones by an approval or a person, naming the content vouched for, which `ddflow merge` compares with the branch."
 fields = { "agent" = ["str"], "approval" = ["str"], "files" = ["list"], "proved" = ["str"], "recipes" = ["list"], "vouched" = ["dict"] }
-lookup = { "agent" = "who re-recorded them", "approval" = "the approval that covers the content (behavioural pins)", "files" = "the pin files whose bytes changed", "proved" = "what stands behind the output: check, approval or person", "recipes" = "the recipes concerned", "vouched" = "behavioural pin file -> its git blob at HEAD and as vouched for" }
+lookup = { "agent" = "who re-recorded them", "approval" = "the approval that covers the content (behavioural pins)", "files" = "the pin files whose bytes changed", "proved" = "what stands behind the output: check, approval or person", "recipes" = "the recipes concerned", "vouched" = "behavioural pin file -> its git blob before the change and as vouched for" }
 exempt = "a record of generated output re-recorded; it adds no authored text to compare"
