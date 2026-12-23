@@ -138,6 +138,8 @@ def _write_initial_node(
         source = _param_pin_source(["old-case"])
     elif new_node:
         source = "def test_existing_cover():\n    assert True\n"
+        if new_node == "comment":
+            source += "\n# test_the_transcript_pin is planned here\n"
     else:
         source = _pin_source(kind, long_failure)
     (tests / "test_setup_pin.py").write_text(source)
@@ -239,6 +241,16 @@ def test_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo)
 
 def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
     repair = _history(repo, re_record=False, new_node="function", xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+@pytest.mark.parametrize("xdist", [False, True], ids=["pytest", "xdist"])
+def test_a_comment_only_mention_keeps_the_ordinary_landing_check(repo, xdist):
+    repair = _history(repo, re_record=False, new_node="comment", xdist=xdist)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 

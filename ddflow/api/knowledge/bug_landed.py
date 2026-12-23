@@ -96,6 +96,14 @@ def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str,
     return exact_pytest_case or not any(reader.names(test, w) for w in listed)
 
 
+def _run_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader, ev) -> bool:
+    """A pytest not-found/no-tests result is absence only when exact collection agrees."""
+    pytest_missed = reader is TR.PYTEST and (
+        reader.not_found(ev) or reader.ran_nothing(str(ev.get("tail", "")))
+    )
+    return pytest_missed and _listing_proves_absent(repo, cfg, command, tree, test, reader)
+
+
 def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
     """The whole failure evidence for ``test`` on ``sha``; None when its node is absent.
 
@@ -129,6 +137,8 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
             cfg=cfg,
             code_root=repo,
         )
+        if _run_proves_absent(repo, cfg, command, tree, test, reader, ev):
+            return None  # Static text matched, but exact collection found no such node.
     if outcome == "passed":
         return _Observation(passed=True)
     if outcome != "failed":
