@@ -36,6 +36,14 @@ class HomeConfigError(ValueError):
     """The descriptor's home config cannot be built; the message names the key to change."""
 
 
+def moved_home(mcp: Any, private: str) -> dict[str, str]:
+    """{the user-home directory the agent's home variable moves: where it is under the lane's home,
+    with ``private`` the lane's private directory}; ``{}`` when the descriptor moves none."""
+    if not (mcp.user_home and mcp.config_file):
+        return {}
+    return {mcp.user_home.removeprefix("~/"): f"{private}/{HOME_DIR}"}
+
+
 def scalar(literal: str) -> bool | int | str:
     """A ``config_settings`` value typed by one rule: ``true`` and ``false`` are booleans, plain
     decimal digits an integer, anything else the text as given."""
