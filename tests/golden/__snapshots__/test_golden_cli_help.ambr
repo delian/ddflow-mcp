@@ -2428,13 +2428,13 @@
 # ---
 # name: test_help[ddflow metrics]
   '''
-  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}] [item]
+  usage: ddflow metrics [-h] [--phase PHASE] [--since SINCE] [--group-by GROUP_BY] [--trigger] [--full] [{summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate,queue}] [item]
   
   positional arguments:
-    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate}
-                          summary (default), forecast, retro <id>, skips, lanes, stages, locks,
-                          tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention
-                          or estimate
+    {summary,forecast,retro,skips,lanes,stages,locks,tiny,paths,variants,swarm,slo,batch,suitewaste,killed,contention,estimate,queue}
+                          summary (default), queue, forecast, retro <id>, skips, lanes, stages,
+                          locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed,
+                          contention or estimate
     item                  with retro: the item id
   
   options:
@@ -2444,6 +2444,7 @@
     --group-by GROUP_BY   group outcome rates by gate (default), reviewer, agent, kind or phase;
                           stages: phase, kind, size, agent
     --trigger             with contention: file the research task for each due signature
+    --full                with queue: every row, not [delta].rows of each
   
   '''
 # ---
