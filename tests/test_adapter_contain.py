@@ -89,3 +89,25 @@ def test_a_floor_out_of_range_is_clamped_and_the_message_says_the_enforced_tier(
 def test_an_unknown_lifetime_is_an_error_not_a_guess():
     with pytest.raises(ValueError):
         decide(Facts(process_group=True), "forever")
+
+
+def test_a_session_bus_without_the_user_manager_socket_is_not_a_scope_tier(tmp_path, monkeypatch):
+    import socket
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(C._fs, "which", lambda name: "/usr/bin/" + name)
+    (tmp_path / "systemd").mkdir()
+    # AF_UNIX paths are short: bind through a relative chdir
+    monkeypatch.chdir(tmp_path)
+    bus = socket.socket(socket.AF_UNIX)
+    bus.bind("bus")
+    try:
+        assert C.SystemContainment._systemd_user() is False
+        manager = socket.socket(socket.AF_UNIX)
+        manager.bind("systemd/private")
+        try:
+            assert C.SystemContainment._systemd_user() is True
+        finally:
+            manager.close()
+    finally:
+        bus.close()

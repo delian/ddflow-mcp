@@ -122,17 +122,25 @@ class Containment(Protocol):
 
 
 def _cgroup_mounted_read_only() -> bool:
-    """Is the cgroup2 mount at /sys/fs/cgroup read-only (so no cgroup can be made or killed)?"""
-    for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines():
-        _dev, point, _fstype, options, *_ = [*line.split(), "", "", "", ""]
+    """Is the cgroup2 mount at /sys/fs/cgroup absent or read-only? The LAST entry for the mount
+    point is the effective one (a later mount covers an earlier); anything but a cgroup2
+    mount counts as unusable."""
+    state = True
+    for line in (
+        Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace").splitlines()
+    ):
+        _dev, point, fstype, options, *_ = [*line.split(), "", "", "", ""]
         if point == "/sys/fs/cgroup":
-            return "ro" in options.split(",")
-    return False
+            state = fstype != "cgroup2" or "ro" in options.split(",")
+    return state
 
 
 class SystemContainment:
-    """The default adapter: reads `PATH`, the user runtime dir, `/proc/self/cgroup` and
-    `/sys/fs/cgroup`, and starts nothing."""
+    """The default adapter: reads `PATH`, the user manager's socket in the runtime dir,
+    `/proc/self/cgroup`, `/proc/self/mounts` and `/sys/fs/cgroup`, and starts nothing. The probes
+    are read-only, so they say a tier is offered, not that applying it will succeed (a seccomp
+    filter can allow reading the subreaper flag and deny setting it): the spawn site that applies
+    a tier reports a failure to, and the operator's floor then refuses the run."""
 
     def facts(self) -> Facts:
         return Facts(
@@ -146,7 +154,11 @@ class SystemContainment:
     def _systemd_user() -> bool:
         runtime = _env.DEFAULT.get("XDG_RUNTIME_DIR", "") or ""
         try:
-            return bool(_fs.which("systemd-run") and runtime and Path(runtime, "bus").is_socket())
+            return bool(
+                _fs.which("systemd-run")
+                and runtime
+                and Path(runtime, "systemd", "private").is_socket()
+            )
         except OSError:
             return False
 
@@ -161,7 +173,7 @@ class SystemContainment:
             got = ctypes.c_int(0)
             libc = ctypes.CDLL(None, use_errno=True)
             return libc.prctl(37, ctypes.byref(got), 0, 0, 0) == 0
-        except (OSError, AttributeError):
+        except (OSError, AttributeError, ImportError):
             return False
 
     @staticmethod
@@ -175,7 +187,12 @@ class SystemContainment:
             here = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
             mine = Path("/proc/self").stat().st_uid  # delegation hands the cgroup to our user
             read_only = _cgroup_mounted_read_only()
-            return not read_only and (here / "cgroup.kill").exists() and here.stat().st_uid == mine
+            return (
+                not read_only
+                and (here / "cgroup.kill").exists()
+                and here.stat().st_uid == mine
+                and bool(here.stat().st_mode & 0o200)
+            )
         except (OSError, StopIteration):
             return False
 

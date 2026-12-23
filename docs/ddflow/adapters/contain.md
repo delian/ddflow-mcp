@@ -10,7 +10,7 @@ for a lifetime (`ephemeral`, `durable`, `shared-daemon`) it names the tier, whet
 torn down with its owner, whether it gets a unit of its own and, when `[procs].containment_floor`
 cannot be met, a refusal that names the tier the host has. A durable process is never contained.
 
-- **Default adapter:** `SystemContainment` (`PATH`, `$XDG_RUNTIME_DIR/bus`, `/proc/self/cgroup`,
+- **Default adapter:** `SystemContainment` (`PATH`, `$XDG_RUNTIME_DIR/systemd/private`, `/proc/self/cgroup`,
   `/sys/fs/cgroup`); `DEFAULT` is the shared instance. An unreadable fact is False.
 - **Fake:** `FakeContainment` in `ddflow/adapters/fakes/contain.py`: the facts it is given.
 - **Conformance cases:** tests/test_adapter_contain.py.
