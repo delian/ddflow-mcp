@@ -139,11 +139,12 @@ def _answered_for(
     repo: Path, o: PC.Owed, pins: list[PN.PinState], before: dict[str, str | None]
 ) -> bool:
     """Does this run stand behind the content ``o``: every recipe that owns the file passed its
-    check, and the file still is what one of them wrote, or else what was approved?"""
+    check on it, and the file still is what they wrote, or else what was approved?"""
     owners = [p for p in pins if under_any(o.path, p.files)]
-    if any(p.error or p.unavailable for p in owners):
-        return False
-    wrote = next((p.wrote for p in owners if p.regenerated), before)
+    redone = [p for p in owners if p.regenerated]
+    if any(p.error or p.unavailable for p in owners) or len(redone) not in (0, len(owners)):
+        return False  # an owner that wrote nothing checked what was there before
+    wrote = redone[0].wrote if redone else before
     return PW.snapshot(repo, [o.path]).get(o.path) == wrote.get(o.path)
 
 
