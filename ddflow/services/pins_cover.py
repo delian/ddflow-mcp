@@ -16,7 +16,8 @@ Which pins are behavioural is the operator's configuration and the TARGET's reci
 the branch's, so a branch cannot reclassify its way past. Read-only except for the git objects
 `git merge-tree` and `hash-object -w` write. A question git cannot answer is `CannotTell`, never
 "approved". Known limit: of a branch fast-forwarded onto the target by hand only the reflog says
-which commits were its own, and it does not say so of a commit a `git reset` brought."""
+which commits were its own, and it does not say so of a commit that a `git reset` or a fast-forward to another
+branch brought."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..adapters import fsio
+from ..adapters import fs, fsio
 from ..adapters import git as G
 from ..config import Config
 from ..core.globs import under_any
@@ -359,7 +360,7 @@ def _blobs_in(tree: Path, files: tuple[str, ...]) -> dict[str, str]:
         raise CannotTell("a pin file name holds a newline")
     links = [p for p in there if (tree / p).is_symlink()]  # git stores where a link points
     out = {
-        p: _git(tree, "hash-object", "-w", "--stdin", input=os.fsencode(os.readlink(tree / p))).out
+        p: _git(tree, "hash-object", "-w", "--stdin", input=fs.read_link_bytes(tree / p)).out
         for p in links
     }
     if found := [p for p in there if p not in out]:

@@ -110,8 +110,10 @@ class Previews:
         }
         owed = self.owed()
         if owed.diffs and self.get().diffs:  # one budget for both
-            bounds["max_lines"] = (bounds["max_lines"] + 1) // 2
-            bounds["max_files"] = (bounds["max_files"] + 1) // 2
+            rest = {k: bounds[k] - bounds[k] // 2 for k in ("max_lines", "max_files")}
+            bounds |= {k: bounds[k] // 2 for k in rest}
+        else:
+            rest = {}
         out = PE.evidence_lines(self.get(), items=items, **bounds)
         if owed.unavailable:
             out.append(
@@ -123,7 +125,7 @@ class Previews:
                 "  ALSO COVERED: this content is already in the tree, re-recorded with no approval "
                 "on record (compared with where the branch forked)"
             )
-            out += PE.diff_lines(owed, **bounds)
+            out += PE.diff_lines(owed, **(bounds | rest))
         return out
 
 

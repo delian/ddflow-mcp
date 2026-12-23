@@ -62,7 +62,7 @@ that content under `ALSO COVERED`, compared with where the branch forked, and th
 on record. A person runs the same command without `--approval`. A branch re-recorded by an older
 ddflow has no such record and is asked once more. One case can be missed: when a branch
 was fast-forwarded onto its target by hand, only its reflog says which commits were its own, and a commit a
-`git reset` brought there is not among them.
+`git reset` or a fast-forward to another branch brought there is not among them.
 
 In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
 command. That only helps an honest author; the merge is the control.
