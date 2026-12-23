@@ -89,14 +89,17 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         command = TS.run_command(defn.command if defn else "", [test], tree)
         if not command:
             return _Observation(unavailable="no runnable pytest command")
+        reader = TR.reader_for(command, cfg)
+        if reader.locate(tree, test) != test:
+            return None  # The module existed; this particular regression node did not.
         outcome, ev = G.run_command_gate(
             G.GateDef(id="regression_check", title="regression test", command=command),
             tree,
             cfg=cfg,
             code_root=repo,
         )
-    if TR.reader_for(command, cfg).not_found(ev):
-        return None  # The module existed; this particular regression node did not.
+    if reader.not_found(ev):
+        return None  # A parametrised case can be absent even when its function is present.
     if outcome == "passed":
         return _Observation(passed=True)
     if outcome != "failed":

@@ -85,10 +85,13 @@ def _history(
     long_failure: bool = False,
     new_node: bool = False,
     xdist: bool = False,
+    filtered: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
     options = "-q -n 2" if xdist else "-q"
+    if filtered:
+        options += " -k does_not_match"
     if not traceback:
         options += " --tb=no"
     _cli(
@@ -151,6 +154,15 @@ def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_filtered_existing_node_is_not_a_missing_test(repo):
+    repair = _history(repo, re_record=False, xdist=True, filtered=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
 
 
 def test_a_long_matching_failure_still_allows_the_actual_repair(repo):
