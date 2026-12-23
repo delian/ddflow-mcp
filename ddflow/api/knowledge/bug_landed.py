@@ -16,6 +16,7 @@ from ...infra import worktree as W
 from ...services import ci as CI
 from ...services import gates as G
 from ...services import reprobundle as RB
+from ...services import testrunner as TR
 from ...services import testselect as TS
 from ...services.ci.member_probe import command_present
 from ...services.gates.baseline_red_match import _same_failure
@@ -73,8 +74,25 @@ class _Observation:
     unavailable: str = ""
 
 
+def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader) -> bool:
+    """Only a completed, non-empty collection can settle an inheritance-ambiguous class node."""
+    listing = reader.collect_command(command, [reader.file_of(test)], tree)
+    if not listing:
+        return False
+    seen: list[str] = []
+    outcome, _ = G.run_command_gate(
+        G.GateDef(id="regression_collection", title="regression test collection", command=listing),
+        tree,
+        cfg=cfg,
+        code_root=repo,
+        keep_output=lambda out: seen.append(out) or "",
+    )
+    listed = reader.listed_ids("".join(seen)) if outcome == "passed" else set()
+    return bool(listed) and test not in listed and not any(reader.names(test, w) for w in listed)
+
+
 def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
-    """The whole failure evidence for ``test`` on ``sha``; None when its file is absent.
+    """The whole failure evidence for ``test`` on ``sha``; None when its node is absent.
 
     Read the runner's full parsed reasons/details, not its short presentation tail. Anything
     missing or deliberately suppressed is NOT silently interpreted as a newly introduced test.
@@ -90,7 +108,13 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         if not command:
             return _Observation(unavailable="no runnable pytest command")
         if command_present(command, cfg)(tree, [test]) is False:
-            return None  # The module existed; this particular regression node or case did not.
+            reader = TR.reader_for(command, cfg)
+            scoped = test.partition("::")[2].split("[", 1)[0]
+            inheritance_ambiguous = "::" in scoped and reader.locate(tree, test) != test
+            if not inheritance_ambiguous or _listing_proves_absent(
+                repo, cfg, command, tree, test, reader
+            ):
+                return None  # The module existed; this regression node or case did not.
         outcome, ev = G.run_command_gate(
             G.GateDef(id="regression_check", title="regression test", command=command),
             tree,

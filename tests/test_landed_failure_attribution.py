@@ -30,6 +30,7 @@ except ImportError:
 
 TEST = "tests/test_setup_pin.py::test_the_transcript_pin"
 PARAM_TEST = f"{TEST}[new-case]"
+INHERITED_TEST = "tests/test_setup_pin.py::TestChild::test_the_transcript_pin"
 HELPER = "def transcript():\n    return {value!r}\n"
 
 
@@ -69,6 +70,23 @@ def _param_pin_source(cases: list[str]) -> str:
     )
 
 
+def _inherited_pin_source() -> str:
+    return "from shared_checks import SharedChecks\n\n\nclass TestChild(SharedChecks):\n    pass\n"
+
+
+def _inherited_base_source(*, pin: bool, cover: bool = False) -> str:
+    source = "from pathlib import Path\n\nfrom helpers import transcript\n\n\nclass SharedChecks:\n"
+    if cover:
+        source += "    def test_existing_cover(self):\n        assert True\n\n"
+    if pin:
+        source += (
+            "    def test_the_transcript_pin(self):\n"
+            "        expected = (Path(__file__).parent / 'test_setup_pin.txt').read_text()\n"
+            "        assert transcript() == expected\n"
+        )
+    return source
+
+
 def _set_expectation(repo: Path, kind: str, value: str, long_failure: bool = False) -> None:
     if kind == "literal":
         (repo / "tests" / "test_setup_pin.py").write_text(
@@ -93,11 +111,11 @@ def _history(
     kind: str = "sidecar",
     traceback: bool = True,
     long_failure: bool = False,
-    new_node: bool = False,
+    new_node: str = "",
     xdist: bool = False,
     filtered: bool = False,
-    new_param: bool = False,
     usage_error: bool = False,
+    inherited: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
@@ -113,7 +131,12 @@ def _history(
     )
     tests = repo / "tests"
     tests.mkdir()
-    if new_param:
+    if inherited or new_node == "inherited":
+        (tests / "shared_checks.py").write_text(
+            _inherited_base_source(pin=inherited, cover=new_node == "inherited")
+        )
+        (tests / "test_setup_pin.py").write_text(_inherited_pin_source())
+    elif new_node == "case":
         (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case"]))
     elif new_node:
         (tests / "test_setup_pin.py").write_text("def test_existing_cover():\n    assert True\n")
@@ -124,7 +147,10 @@ def _history(
     _commit(repo, "the original failing transcript pin")
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "the transcript behaviour is wrong")
 
-    if new_param:
+    if new_node == "inherited":
+        (tests / "shared_checks.py").write_text(_inherited_base_source(pin=True, cover=True))
+        _commit(repo, "add the inherited regression node")
+    elif new_node == "case":
         (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case", "new-case"]))
         _commit(repo, "add the regression case to an existing parametrisation")
     elif new_node:
@@ -158,7 +184,7 @@ def test_a_test_helper_repair_is_an_eligible_landing(repo):
 
 
 def test_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
-    repair = _history(repo, re_record=False, new_node=True)
+    repair = _history(repo, re_record=False, new_node="function")
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
@@ -167,7 +193,7 @@ def test_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo)
 
 
 def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
-    repair = _history(repo, re_record=False, new_node=True, xdist=True)
+    repair = _history(repo, re_record=False, new_node="function", xdist=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
@@ -176,9 +202,18 @@ def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check
 
 
 def test_xdist_a_new_parametrised_case_keeps_the_ordinary_landing_check(repo):
-    repair = _history(repo, re_record=False, new_param=True, xdist=True)
+    repair = _history(repo, re_record=False, new_node="case", xdist=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=PARAM_TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_new_inherited_node_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node="inherited", xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=INHERITED_TEST, landed=repair)
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
@@ -191,6 +226,24 @@ def test_xdist_a_filtered_existing_node_is_not_a_missing_test(repo):
 
     assert out.exit == REFUSED, out
     assert "different failure" in out.reason, out.reason
+
+
+def test_an_inherited_existing_node_is_not_a_missing_test(repo, monkeypatch):
+    compared = []
+
+    def different_failure(candidate, reported):
+        compared.append((candidate, reported))
+        return False
+
+    monkeypatch.setattr(BL, "_same_failure", different_failure)
+    re_record = _history(repo, re_record=True, inherited=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=INHERITED_TEST, landed=re_record)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+    assert compared, "the inherited node's reported and pre-landing failures were not compared"
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 
 def test_an_existing_node_with_a_pytest_usage_error_is_not_a_missing_test(repo):
