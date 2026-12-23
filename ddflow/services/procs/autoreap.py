@@ -4,8 +4,13 @@
 ledger-only, the identity re-read right before every signal, `[procs].max_per_pass` stops per
 pass, each stop recorded as `proc.reaped`) run without being asked, but only when the operator
 has chosen `auto`. In any other mode (`request`, the default, and `off`) it does nothing and does
-not even read the ledger. When it stopped or closed something it TELLS (`tell`) in one line per
+not even read the ledger. When it stopped, closed or could not stop something it TELLS (`tell`) in one line per
 process, so an unattended stop is never silent. Nothing here looks at a process by its name.
+
+Ports and adapters: no new port. It reuses `ProcControl` (`adapters/proccontrol.py`, fake
+`FakeProcControl`), `Clock` (`adapters/clock.py`) and the event log through `ledger.Appender`.
+This module is the service layer (when to run, what to say); the reaping is `reaper.reap`, and
+`api/cleanup_procs.py` is the surface layer that picks the host adapters and delivers the message.
 """
 
 from __future__ import annotations
@@ -54,16 +59,20 @@ def run_pass(
         return PassResult()
     open_ = [e for e in L.entries(log.read_all()).values() if e.state == M.RUNNING]
     outs = R.reap(log, table, clock, policy_of(cfg), open_, now=clock.wall())
-    acted = [o for o in outs if o.result in (R.TERMINATED, R.KILLED, R.SURVIVED, R.REFUSED)]
-    closed = [o for o in outs if o.result in (R.GONE, R.RECYCLED)]
     if not outs:
         return PassResult(ran=True)
+    n = {k: sum(o.result == k for o in outs) for k in {o.result for o in outs}}
+    stopped = n.get(R.TERMINATED, 0) + n.get(R.KILLED, 0)
+    closed = n.get(R.GONE, 0) + n.get(R.RECYCLED, 0)
+    left = n.get(R.SURVIVED, 0) + n.get(R.REFUSED, 0) + n.get(R.MISMATCH, 0)
     head = (
-        f"ddflow reaped {len(acted)} orphaned process(es) of its own ledger"
-        f" and closed {len(closed)} entr{'y' if len(closed) == 1 else 'ies'}"
-        f" ([procs].reap = auto, at most {cfg.procs.max_per_pass} per pass)"
+        f"ddflow's automatic reap pass ([procs].reap = auto, at most {cfg.procs.max_per_pass} "
+        f"stops per pass): {stopped} stopped, {closed} ledger entr{'y' if closed == 1 else 'ies'} "
+        f"closed, {left} left running"
     )
     text = "\n".join([head, *map(_line, outs)])
-    if acted:
+    try:
         tell(text)
+    except (OSError, ValueError):  # advisory: a stop that already happened is never undone by this
+        pass
     return PassResult(ran=True, outcomes=outs, text=text)

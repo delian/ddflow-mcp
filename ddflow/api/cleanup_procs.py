@@ -3,6 +3,10 @@
 Runs only with `[procs].reap = auto`: the service (`services.procs.autoreap`) does the bounded,
 ledger-only, identity-checked pass; this tells the caller what it did, in the output and in the
 caller's inbox, so a stop nobody asked for in this call is never silent.
+
+Ports and adapters: no new port. This is the surface layer: it picks the host adapters
+(`proccontrol.DEFAULT`, `clock.DEFAULT`; a test passes the fakes) and delivers the message through
+the inbox service; the decision and the reaping are in `services/procs/autoreap.py`.
 """
 
 from __future__ import annotations
