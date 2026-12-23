@@ -213,12 +213,12 @@ def test_a_list_without_the_word_checks_only_the_gates_it_names(repo):
     assert code == 0, text
 
 
-def _ask_for_pins(rp, agent):
+def _ask_for_pins(top, agent):
     """``agent`` files a pin request: only a behavioural pin needs one, and the fixture's is
     derived, so it is behavioural for this call alone."""
-    assert run_cli(rp, "config", "pins.derived", "[]", "--local")[0] == 0
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent=agent)
-    assert run_cli(rp, "config", "pins.derived", '["demo"]', "--local")[0] == 0
+    assert run_cli(top, "config", "pins.derived", "[]", "--local")[0] == 0
+    run_cli(top, "pins", "regenerate", "--approval", "request", agent=agent)
+    assert run_cli(top, "config", "pins.derived", '["demo"]', "--local")[0] == 0
 
 
 def test_a_released_queue_entry_waits_for_its_filers_pin_request(rp):  # noqa: F811
