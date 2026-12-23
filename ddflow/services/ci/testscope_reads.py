@@ -93,6 +93,7 @@ class _Names:
         self.roots: dict[str, list[ast.expr]] = {}
         self.modules: dict[str, str] = {}
         self._parameters(nodes)
+        self._imports(nodes)
         for node in nodes:
             if isinstance(node, ast.Assign):
                 for target in node.targets:
@@ -107,15 +108,18 @@ class _Names:
                     self.values.setdefault(node.target.id, []).extend(found)
                 elif isinstance(node.iter, ast.Tuple | ast.List):
                     self.roots.setdefault(node.target.id, []).extend(node.iter.elts)
-            elif isinstance(node, ast.Import):
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                for deco in node.decorator_list:
+                    self._parametrize(deco)
+
+    def _imports(self, nodes: list[ast.AST]) -> None:
+        for node in nodes:
+            if isinstance(node, ast.Import):
                 self.modules.update({a.asname or a.name: a.name for a in node.names})
             elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
                 self.modules.update(
                     {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
                 )
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                for deco in node.decorator_list:
-                    self._parametrize(deco)
 
     def _parameters(self, nodes: list[ast.AST]) -> None:
         """Each parameter of the module's own functions: its default, and what calls hand it."""
@@ -289,14 +293,8 @@ class _Eval:
         words = [a.value if isinstance(a, ast.Constant) else None for a in argv]
         if not _GIT_LISTS.intersection(w for w in words if isinstance(w, str)):
             return []
-        cwd = [k.value for k in node.keywords if k.arg == "cwd"]
-        if "-C" in words[:-1]:
-            where = argv[words.index("-C") + 1]
-        elif words[0] == "git" and cwd:
-            where = cwd[0]
-        elif words[0] is None:
-            where = argv[0]
-        else:
+        where = _git_directory(node, argv, words)
+        if where is None:
             return []
         after = words[words.index("--") + 1 :] if "--" in words else []
         specs = [w for w in after if isinstance(w, str)]
@@ -371,6 +369,16 @@ class _Eval:
                 prefix = "**/" if func.attr == "rglob" and not pat.startswith("**") else ""
                 out.append((base / (prefix + pat), "*" not in pat and got is None))
         return out
+
+
+def _git_directory(node: ast.Call, argv: list[ast.expr], words: list) -> ast.expr | None:
+    """Where the git command ``argv`` runs: its ``-C``, the call's ``cwd=``, or the first argument
+    of a helper (``git(ROOT, "ls-files")``). None when the call does not say."""
+    if "-C" in words[:-1]:
+        return argv[words.index("-C") + 1]
+    if words[0] == "git":
+        return next((k.value for k in node.keywords if k.arg == "cwd"), None)
+    return argv[0] if words[0] is None else None
 
 
 def _is_os_path(node: ast.expr) -> bool:

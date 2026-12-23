@@ -90,19 +90,12 @@ def _calls(source: str, helper: str, names: set[str]) -> bool:
         nodes = list(ast.walk(ast.parse(source)))
     except (SyntaxError, ValueError):
         return False
-    aliases: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.ImportFrom):
-            if (node.module or "").rpartition(".")[2] == helper:
-                if any(a.name in names or a.name == "*" for a in node.names):
-                    return True
-            aliases |= {a.asname or a.name for a in node.names if a.name == helper}
-        elif isinstance(node, ast.Import):
-            aliases |= {a.asname or a.name for a in node.names if a.name == helper}
-    return any(
-        isinstance(n, ast.Attribute)
-        and n.attr in names
-        and isinstance(n.value, ast.Name)
-        and n.value.id in aliases
-        for n in nodes
-    )
+    froms = [n for n in nodes if isinstance(n, ast.ImportFrom)]
+    for node in froms:
+        if (node.module or "").rpartition(".")[2] == helper:
+            if any(a.name in names or a.name == "*" for a in node.names):
+                return True
+    imports = [*froms, *(n for n in nodes if isinstance(n, ast.Import))]
+    aliases = {a.asname or a.name for n in imports for a in n.names if a.name == helper}
+    used = (n for n in nodes if isinstance(n, ast.Attribute) and n.attr in names)
+    return any(isinstance(n.value, ast.Name) and n.value.id in aliases for n in used)
