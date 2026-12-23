@@ -275,3 +275,28 @@ def test_phase_narrows_the_changes_and_refuses_a_task(repo):
     assert m["changes"]["since"].startswith("20") and m["changes"]["since"].endswith("Z")
     code, out, err = run_cli(repo, "metrics", "queue", "--phase", "A")
     assert code != 0 and "not a phase" in out + err
+
+
+def test_locked_output_stays_bounded_when_data_rows_is_zero(repo):
+    """[output].allow_full = false: neither `data_rows = 0` nor --full lifts the cut."""
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    ids = [f"T{n:02d}" for n in range(14)]
+    for ident in ids:
+        _task(log, ident)
+    _ok(repo, "config", "delta.data_rows", "0")
+    assert len(_queue(repo)["changes"]["added"]) == 14  # 0 lifts while full output is allowed
+    _ok(repo, "config", "output.allow_full", "false")
+    changes = _queue(repo, "--full")["changes"]
+    assert (len(changes["added"]), changes["added_more"]) == (10, 4)
+
+
+def test_an_open_bug_whose_fix_task_is_done_has_no_open_fix_task(repo):
+    """A reopened bug keeps its link to the finished task; nothing queued will fix it."""
+    _ok(repo, "init")
+    log = EventLog(repo, "seeder")
+    _task(log, "fix-K1")
+    log.append("bug.found", "K1", {"summary": "one", "fix_task": "fix-K1"})
+    assert _queue(repo)["bugs"]["without_fix_task"] == []
+    log.append("item.completed", "fix-K1", {})
+    assert _queue(repo)["bugs"]["without_fix_task"] == ["K1"]

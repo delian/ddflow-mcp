@@ -61,7 +61,9 @@ def _bugs(st: State, cfg: Config, phase: str, inputs: Mapping[str, Any]) -> dict
         if not b.open:
             continue
         severity[bucket(b)] += 1
-        if b.id in unfiled and b.id not in covered:
+        # a DONE fix task (the bug was reopened) is not an open one, whatever the link says
+        linked = st.items.get(b.fix_task)
+        if b.id not in covered and (b.id in unfiled or (linked is not None and linked.terminal)):
             without.append(b)
     without.sort(key=lambda b: (order.index(bucket(b)), b.id))
     by_state = Counter(b.resolution or "open" for b in bugs)
@@ -180,8 +182,11 @@ def cut(data: dict[str, Any], cfg: Config, full: bool = False) -> None:
     The chain keeps its whole ``length``; only the ids listed are cut. The counts are never
     cut. Call it after `text`, which has its own limit."""
     cap = cfg.delta.data_rows
-    if cap <= 0 or (full and cfg.output.allow_full):
-        return
+    if cfg.output.allow_full:
+        if cap <= 0 or full:
+            return
+    elif cap <= 0:  # locked: 0 does not lift the cut, the shipped limit applies
+        cap = type(cfg.delta)().data_rows
     for name in ("bugs", "phases", "changes", "chain"):
         part = data[name]
         for key, value in list(part.items()):
