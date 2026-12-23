@@ -327,6 +327,7 @@ def test_no_reader_counts_it_open_fixed_or_invalid(repo):
         _run(repo, *GREEN)
     counts = queue_totals(_state(repo)).bugs
     assert counts["open"] == counts["fixed"] == counts["invalid"] == 0
+    assert counts["stopped_failing"] == counts["total"] == 1
     assert "[stopped failing]" in run_cli(repo, "recall", "deferred full run broken")[1]
 
 
