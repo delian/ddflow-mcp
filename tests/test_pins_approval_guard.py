@@ -367,20 +367,47 @@ def test_commits_another_branch_made_count_when_landed_by_hand(proj, tree, how):
     assert "snap.txt" in _fast_forward(proj, tree)
 
 
-def test_a_branch_squashed_by_hand_and_deleted_is_judged(proj, tree):
-    _code(tree, [*LINES, "new"])
-    _bypass(tree)
-    _commit(tree, "work")
+def test_a_branch_squashed_by_hand_and_deleted_is_not_passed(proj, tree):
+    """No gate need have seen its last commit: nothing left here says what landed."""
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "clean")
     code, out, err = run_cli(
         tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
         agent="bot",
     )  # fmt: skip
     assert code == 0, out + err
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
     branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
     git(proj, "merge", "-q", "--squash", branch)
     git(proj, "commit", "-qm", "squashed")
     git(tree, "checkout", "-q", "--detach")
     git(proj, "branch", "-q", "-D", branch)
+    assert "could not verify" in _blockers(proj)
+
+
+def test_a_pin_the_hand_merge_itself_wrote_is_judged(proj, tree):
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "work")
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    git(proj, "merge", "-q", "--no-ff", "--no-commit", git(tree, "rev-parse", "HEAD"))
+    (proj / "snap.txt").write_text("written in the merge\n")
+    _commit(proj, "merge it")
+    assert "snap.txt" in _blockers(proj)
+
+
+@pytest.mark.parametrize("how", ["sha", "twice"])
+def test_a_fast_forward_is_found_whatever_its_words(proj, tree, how):
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "work")
+    git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "HEAD"))
+    if how == "twice":
+        (tree / "other.txt").write_text("x\n")
+        _commit(tree, "more")
+        git(proj, "merge", "-q", "--ff-only", git(tree, "rev-parse", "HEAD"))
     assert "snap.txt" in _blockers(proj)
 
 

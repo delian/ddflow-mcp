@@ -16,15 +16,13 @@ Which pins are behavioural is the operator's configuration and the TARGET's reci
 the branch's, so a branch cannot reclassify its way past. Read-only except for the git objects
 `git merge-tree` and `hash-object -w` write. A question git cannot answer is `CannotTell`, never
 "approved". A
-branch landed by hand is judged against what its base was before: a merge commit says so, and for
-a fast-forward the base's reflog does. Known limit: a base moved some other way (a push from
-elsewhere, or by another branch that holds these commits) names no landing of this branch."""
+branch landed by hand is judged against what its base was before: the merge commit says so, else
+the base's own reflog (what it held before it first held the branch's tip, whatever moved it)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from itertools import pairwise
 from pathlib import Path
 
 from ..adapters import fs, fsio
@@ -87,47 +85,89 @@ def _is_ancestor(repo: Path, a: str, b: str) -> bool:
     return got
 
 
-def _bringer(repo: Path, target: str, commit: str) -> str:
-    """The first commit on ``target``'s own line that holds ``commit``, "" when it is on it."""
+def _descendants(repo: Path, commit: str, target: str) -> set[str]:
+    """``commit`` and every commit up to ``target`` that holds it."""
     span = f"{commit}..{target}"
-    held = set(_git(repo, "rev-list", "--ancestry-path", span).out.split())
-    chain = _git(repo, "rev-list", "--first-parent", span).out.split()
-    return next((c for c in reversed(chain) if c in held), "")
+    return {commit, *_git(repo, "rev-list", "--ancestry-path", span).out.split()}
 
 
-def _moved_onto(repo: Path, target: str, branch: str) -> tuple[str, str]:
-    """``(before, after)`` of the move that put the base ``target`` onto ``branch`` with no merge
-    commit, by the base's own reflog; ("", "") when it says of none."""
-    if not G.run(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}").ok:
+@dataclass(frozen=True)
+class _Move:
+    """One reflog entry: what the ref became, when, and the words of what moved it."""
+
+    sha: str
+    at: int
+    what: str
+
+
+def _moves(repo: Path, ref: str) -> list[_Move]:
+    """The reflog of the branch ``ref``, newest first; [] when it is no branch or has none."""
+    name = G.run(repo, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", ref)
+    if not name.out.startswith("refs/"):
+        return []
+    fmt = ("--date=unix", "--format=%H %gd %gs")
+    lines = _git(repo, "reflog", "show", *fmt, ref, "--").out.splitlines()
+    out = []
+    for ln in lines:
+        sha, _, rest = ln.partition(" ")
+        when, _, what = rest.partition("}")
+        out.append(_Move(sha, int(when.rpartition("{")[2] or 0), what.strip()))
+    return out
+
+
+def _taken_from(base: list[_Move], tip: str, branch: list[_Move], target: str) -> bool:
+    """Did the branch get ``tip`` from its base (it was created there, or brought up to it) and
+    not the other way round? The one that held the commit first had it; within the same second
+    the words decide."""
+    theirs = [m.at for m in base if m.sha == tip]
+    mine = [m for m in branch if m.sha == tip]
+    if not theirs or not mine:
+        return False
+    first = mine[-1]
+    if min(theirs) != first.at:
+        return min(theirs) < first.at
+    return first.what.startswith("branch: Created") or f" {target}:" in first.what
+
+
+def _before_it(repo: Path, target: str, now: str, tip: str, branch: str) -> str:
+    """What the base was before it first held ``tip``, by its own reflog; "" when the branch took
+    the commit from the base. No reflog that goes back so far is `CannotTell`."""
+    base, mine = _moves(repo, target), _moves(repo, branch)
+    if _taken_from(base, tip, mine, target):
+        return ""
+    held = _descendants(repo, tip, now)
+    own = {m.sha for m in mine if not _taken_from(base, m.sha, mine, target)}
+    past = next((m.sha for m in base if m.sha not in held and m.sha not in own), "")
+    if not past:
+        raise CannotTell(f"no reflog says what {target} was before it held {branch}'s commits")
+    return past
+
+
+def merged_with(repo: Path, target: str, commit: str) -> tuple[str, str]:
+    """``(before, the merge commit)`` of the merge that brought ``commit`` into ``target``;
+    ("", "") when none did: it is not there, or on the target's own line."""
+    commit, now = _commit(repo, commit), _commit(repo, target)
+    if not _is_ancestor(repo, commit, now):
         return "", ""
-    lines = _git(repo, "reflog", "show", "--format=%H %gs", target, "--").out.splitlines()
-    if not lines:
-        raise CannotTell(f"{target} has no reflog to say whether {branch} was landed by hand")
-    moves = [ln.partition(" ")[::2] for ln in lines]
-    named = (
-        f"merge {branch}: Fast-forward",
-        f"reset: moving to {branch}",
-        f"branch: Reset to {branch}",
-    )
-    for (after, what), (before, _) in pairwise(moves):
-        if what in named:
-            return before, after
-    return "", ""
+    held = _descendants(repo, commit, now)
+    chain = _git(repo, "rev-list", "--first-parent", f"{commit}..{now}").out.split()
+    brought = next((c for c in reversed(chain) if c in held), "")
+    before = G.commit_of(repo, f"{brought}^1") if brought else ""
+    return (before, brought) if before and before not in held else ("", "")
 
 
 def landing(repo: Path, target: str, tip: str, branch: str) -> tuple[str, str]:
-    """What ``tip`` is judged against, and the head to judge. A branch the target already holds
-    was landed by hand: it is judged against what the target was before, not against itself, and
-    up to the head that landed, which may be past ``tip``."""
+    """What ``tip`` is judged against, and the commit to judge. A ``branch`` the target already
+    holds was landed by hand: it is judged against what the target was before, not against
+    itself; when a merge commit brought it, up to that commit (it may have written a file).
+    ``branch`` "" (a detached HEAD) is nobody's landing."""
     tip, now = _commit(repo, tip), _commit(repo, target)
-    if not _is_ancestor(repo, tip, now):
+    if branch in ("", target) or not _is_ancestor(repo, tip, now):
         return now, tip
-    if brought := _bringer(repo, now, tip):
-        before, head = G.commit_of(repo, f"{brought}^1"), G.commit_of(repo, f"{brought}^2")
-        if before and not _is_ancestor(repo, tip, before):
-            return before, head if head and _is_ancestor(repo, tip, head) else tip
-    before, after = _moved_onto(repo, target, branch)
-    return (before, after) if before and _is_ancestor(repo, tip, after) else (now, tip)
+    before, brought = merged_with(repo, target, tip)
+    if brought:
+        return before, brought
+    return _before_it(repo, target, now, tip, branch) or now, tip
 
 
 def recipes_at(repo: Path, cfg: Config, rev: str) -> list[PN.Recipe]:
@@ -372,7 +412,7 @@ def owed_in_tree(
     top = Path(_git(tree, "rev-parse", "--show-toplevel").out)
     tip = _commit(top, "HEAD")
     on = G.run(top, "symbolic-ref", "--quiet", "--short", "HEAD")
-    base, _head = landing(top, target, tip, on.out if on.ok else "HEAD")
+    base, _head = landing(top, target, tip, on.out if on.ok else "")
     story = _History(top, base, tip, vouched_of(events))
     now = _blobs_in(top, files)
     held: set[str] = set()  # at HEAD, and where the branch forked: a file it deleted is owed too

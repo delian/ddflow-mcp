@@ -94,10 +94,10 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
-def _landed_tip(repo: Path, it: Any) -> str:
+def _landed_tip(repo: Path, it: Any, base: str) -> str:
     """What landed: the head the forge merged, never what the branch became since; for a branch
-    landed by hand the branch, or (it was deleted) the last commit a gate ran on. "" when that
-    commit is not in this clone."""
+    landed by hand the branch, or (it was deleted) the last commit a gate ran on, when a merge
+    commit of ``base`` shows what came with it. "" when that cannot be told in this clone."""
     if _by_forge(it) and it.pr.head_sha:
         return it.pr.head_sha if W.rev(repo, it.pr.head_sha) else ""
     if W.branch_exists(repo, it.branch):
@@ -105,7 +105,14 @@ def _landed_tip(repo: Path, it: Any) -> str:
     ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
     heads = [head_of(normal_fingerprint(r.evidence.get("tree_sha", "") or "")) for r in ran]
     last = next((h for h in reversed(heads) if h), "")
-    return last if last and W.rev(repo, last) else ""
+    return last if last and _brought(repo, base, last) else ""
+
+
+def _brought(repo: Path, base: str, commit: str) -> bool:
+    try:
+        return bool(PC.merged_with(repo, base, commit)[1])
+    except PC.CannotTell:
+        return False
 
 
 def _gone(repo: Path, cfg: Any, it: Any) -> str:
@@ -118,10 +125,15 @@ def _gone(repo: Path, cfg: Any, it: Any) -> str:
     if not recipes:
         return ""
     head = it.pr.head_sha if _by_forge(it) else ""
-    fetch = f"Fetch it (`git fetch {cfg.flow.remote} {head or it.branch}`) and run this again"
+    what = (
+        f"the merged head {head} is not in this clone"
+        if head
+        else ("the branch is gone and no merge commit shows what it landed")
+    )
+    fetch = f"git fetch {cfg.flow.remote} {head or it.branch}"
     return (
-        f"could not verify that the behavioural pins of {it.branch} were approved: "
-        f"{head or 'the branch'} is not in this clone. {fetch}"
+        f"could not verify that the behavioural pins of {it.branch} were approved: {what}. Bring "
+        f"it back (`{fetch}`, or `git branch {it.branch} <its last commit>`) and run this again"
     )
 
 
@@ -129,16 +141,19 @@ def _by_forge(it: Any) -> bool:
     return bool(it.pr and it.pr.state == "merged")
 
 
-def _landed_on(repo: Path, cfg: Any, it: Any, tip: str) -> str:
-    """What ``tip`` is judged against; "" when it has not landed (a blocker of its own)."""
+def _base_of(repo: Path, cfg: Any, it: Any) -> str:
     base = it.base if it.base and W.rev(repo, it.base) else ""
-    base = base or cfg.worktree.base_ref or W.default_branch(repo)
+    return base or cfg.worktree.base_ref or W.default_branch(repo)
+
+
+def _landed_on(repo: Path, it: Any, tip: str, base: str) -> str:
+    """What ``tip`` is judged against; "" when it has not landed (a blocker of its own)."""
     if W.is_merged(repo, tip, base):
         return base
-    if not _by_forge(it) and W.branch_exists(repo, it.branch):
+    if not _by_forge(it):
         return ""
-    # a request the forge squashed or rebased, or a branch squashed by hand and deleted: the base
-    # may hold the pin now, so it is judged against what the branch last took from the base
+    # a request the forge squashed or rebased: the base holds the pin now, so the branch is
+    # judged against what it last took from the base
     fork = W.git(repo, "merge-base", base, tip)
     return fork.out.strip() if fork.ok else base
 
@@ -148,10 +163,11 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
     (which checks this itself) and carries such a pin."""
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
-    tip = _landed_tip(repo, it)
-    base = _landed_on(repo, cfg, it, tip) if tip else ""
+    base = _base_of(repo, cfg, it)
+    tip = _landed_tip(repo, it, base)
+    on = _landed_on(repo, it, tip, base) if tip else ""
     if tip:
-        why = _why(repo, cfg, log, base, tip, it.branch) if base else ""
+        why = _why(repo, cfg, log, on, tip, it.branch) if on else ""
     else:
         why = _gone(repo, cfg, it)
     if why:

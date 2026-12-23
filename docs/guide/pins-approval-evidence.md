@@ -61,8 +61,8 @@ request`, run in the item's worktree. It works on a pin that is already current:
 that content under `ALSO COVERED`, compared with where the branch forked, and the approval puts it
 on record. A person runs the same command without `--approval`. A branch re-recorded by an older
 ddflow has no such record and is asked once more. A branch landed by hand is judged
-against what its base was before: the merge commit says so, and for a fast-forward the base's
-reflog. A base moved some other way (a push from another clone) names no landing and is not seen.
+against what its base was before: the merge commit says so, else the base's reflog. When neither
+does, or the branch is gone, the completion is refused as unverified.
 
 In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
 command. That only helps an honest author; the merge is the control.
