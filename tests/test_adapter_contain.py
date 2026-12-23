@@ -6,6 +6,8 @@ signalled here.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from ddflow.adapters import contain as C
@@ -36,6 +38,7 @@ def test_the_adapter_and_the_fake_satisfy_the_port():
     assert FAKES["Containment"] is FakeContainment
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the process-group tier is POSIX")
 def test_the_real_probe_reads_only_and_names_the_group_tier_on_posix():
     assert C.SystemContainment().facts().process_group is True
 
@@ -71,8 +74,16 @@ def test_a_floor_the_host_cannot_meet_refuses_and_names_what_it_has():
     assert decide(Facts(subreaper=True, process_group=True), "ephemeral", floor=1).refused == ""
 
 
-def test_a_host_with_no_tier_at_all_refuses_even_at_floor_zero():
-    assert decide(Facts(), "ephemeral", floor=0).refused
+def test_a_host_with_no_tier_is_accepted_at_floor_zero_and_refused_above():
+    none = decide(Facts(), "ephemeral", floor=0)
+    assert (none.tier, none.refused, none.teardown) == (Tier.NONE, "", False)
+    assert decide(Facts(), "ephemeral", floor=1).refused
+
+
+def test_a_floor_out_of_range_is_clamped_and_the_message_says_the_enforced_tier():
+    d = decide(Facts(cgroup_delegated=True, process_group=True), "ephemeral", floor=10)
+    assert "needs tier 3" in d.refused and "10" not in d.refused
+    assert decide(Facts(process_group=True), "ephemeral", floor=-5).refused == ""
 
 
 def test_an_unknown_lifetime_is_an_error_not_a_guess():

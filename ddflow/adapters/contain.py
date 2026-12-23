@@ -81,23 +81,26 @@ class Decision:
 
 def decide(facts: Facts, lifetime: Lifetime | str, floor: int = 0) -> Decision:
     """Pick the tier for ``lifetime`` on a host with ``facts``. ``floor`` is the least tier the
-    operator accepts (0..3; `[procs].containment_floor`): a host that offers less refuses.
-    A durable process is never contained or torn down, whatever the floor."""
+    operator accepts (0..3; `[procs].containment_floor`; 0 accepts any host, even one with no
+    tier): a host that offers less than a floor above 0 refuses. A durable process is never contained or torn down, whatever the floor."""
     life = Lifetime(lifetime)
     if life is Lifetime.DURABLE:
         return Decision(life.value, Tier.NONE, False, False, why="durable: left to run on purpose")
     best = facts.best()
-    if best < max(0, min(int(floor), int(Tier.SCOPE))) or best is Tier.NONE:
+    need = max(0, min(int(floor), int(Tier.SCOPE)))
+    if need > 0 and best < need:
         return Decision(
             life.value,
             best,
             False,
             False,
             refused=(
-                f"containment floor {int(floor)} needs tier {int(floor)} but this host offers "
+                f"containment floor {need} needs tier {need} but this host offers "
                 f"{best.name.lower()} ({int(best)}); not falling back"
             ),
         )
+    if best is Tier.NONE:  # floor 0 accepts it: nothing to apply, said plainly
+        return Decision(life.value, best, False, False, why="no containment tier on this host")
     own_unit = best >= Tier.CGROUP
     return Decision(
         life.value,
@@ -118,6 +121,15 @@ class Containment(Protocol):
         """What the host offers now. Read-only; never raises (an unreadable fact is False)."""
 
 
+def _cgroup_mounted_read_only() -> bool:
+    """Is the cgroup2 mount at /sys/fs/cgroup read-only (so no cgroup can be made or killed)?"""
+    for line in Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines():
+        _dev, point, _fstype, options, *_ = [*line.split(), "", "", "", ""]
+        if point == "/sys/fs/cgroup":
+            return "ro" in options.split(",")
+    return False
+
+
 class SystemContainment:
     """The default adapter: reads `PATH`, the user runtime dir, `/proc/self/cgroup` and
     `/sys/fs/cgroup`, and starts nothing."""
@@ -126,14 +138,31 @@ class SystemContainment:
         return Facts(
             systemd_user=self._systemd_user(),
             cgroup_delegated=self._cgroup_delegated(),
-            subreaper=sys.platform.startswith("linux"),
+            subreaper=self._subreaper(),
             process_group=sys.platform != "win32",
         )
 
     @staticmethod
     def _systemd_user() -> bool:
         runtime = _env.DEFAULT.get("XDG_RUNTIME_DIR", "") or ""
-        return bool(_fs.which("systemd-run") and runtime and Path(runtime, "bus").exists())
+        try:
+            return bool(_fs.which("systemd-run") and runtime and Path(runtime, "bus").is_socket())
+        except OSError:
+            return False
+
+    @staticmethod
+    def _subreaper() -> bool:
+        """Linux AND the kernel answers the read-only `PR_GET_CHILD_SUBREAPER` (nothing is set)."""
+        if not sys.platform.startswith("linux"):
+            return False
+        try:
+            import ctypes
+
+            got = ctypes.c_int(0)
+            libc = ctypes.CDLL(None, use_errno=True)
+            return libc.prctl(37, ctypes.byref(got), 0, 0, 0) == 0
+        except (OSError, AttributeError):
+            return False
 
     @staticmethod
     def _cgroup_delegated() -> bool:
@@ -145,7 +174,8 @@ class SystemContainment:
             )
             here = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
             mine = Path("/proc/self").stat().st_uid  # delegation hands the cgroup to our user
-            return (here / "cgroup.kill").exists() and here.stat().st_uid == mine
+            read_only = _cgroup_mounted_read_only()
+            return not read_only and (here / "cgroup.kill").exists() and here.stat().st_uid == mine
         except (OSError, StopIteration):
             return False
 

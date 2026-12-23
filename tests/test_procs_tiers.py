@@ -11,7 +11,8 @@ def _run(repo, host, **kw):
     return P.procs(repo, host=host, **kw)
 
 
-def test_it_names_the_best_tier_and_each_lifetimes_outcome(tmp_path):
+def test_it_names_the_best_tier_and_each_lifetimes_outcome(tmp_path, monkeypatch):
+    monkeypatch.delenv("DDFLOW_PROCS_CONTAINMENT_FLOOR", raising=False)
     out = _run(tmp_path, FakeContainment(Facts(True, True, True, True)))
     t = out.data["tiers"]
     assert t["best"] == 3 and t["floor"] == 0
