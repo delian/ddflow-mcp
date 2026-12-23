@@ -221,6 +221,22 @@ def _fit(text: str, width: int) -> str:
     return clip(text, width, rstrip=False)
 
 
+def _summarise_bug(row: dict[str, Any], width: int) -> tuple[str, str]:
+    # Each closure by its own name: a false finding labelled "fixed" would tell the next
+    # agent a repair exists, and one labelled "OPEN" would send it to fix nothing.
+    if row.get("fixed_at"):
+        return f"{row.get('summary', '')}  [fixed]", _fit(row.get("lesson") or "", width)
+    if row.get("invalid_at"):
+        why = f"invalid: {row.get('invalid_reason') or ''}"
+        if row.get("evidence"):
+            why += f" (evidence: {row['evidence']})"
+        return f"{row.get('summary', '')}  [invalid]", _fit(why, width)
+    if row.get("stopped_at"):
+        why = f"failed at {row['failed_sha'][:12]}, passes at {row['passed_sha'][:12]}, no fix identified"
+        return f"{row.get('summary', '')}  [stopped failing]", _fit(why, width)
+    return f"{row.get('summary', '')}  [OPEN]", _fit(row.get("lesson") or "", width)
+
+
 def summarise_row(table: str, row: dict[str, Any], width: int = 240) -> tuple[str, str]:
     """(headline, body) for one hit, per source table."""
     if table == "decisions":
@@ -237,19 +253,7 @@ def summarise_row(table: str, row: dict[str, Any], width: int = 240) -> tuple[st
             _fit(row.get("claim") or "", width),
         )
     if table == "bugs":
-        # Each closure by its own name: a false finding labelled "fixed" would tell the next
-        # agent a repair exists, and one labelled "OPEN" would send it to fix nothing.
-        if row.get("fixed_at"):
-            return f"{row.get('summary', '')}  [fixed]", _fit(row.get("lesson") or "", width)
-        if row.get("invalid_at"):
-            why = f"invalid: {row.get('invalid_reason') or ''}"
-            if row.get("evidence"):
-                why += f" (evidence: {row['evidence']})"
-            return f"{row.get('summary', '')}  [invalid]", _fit(why, width)
-        if row.get("stopped_at"):
-            why = f"failed at {row['failed_sha'][:12]}, passes at {row['passed_sha'][:12]}, no fix identified"
-            return f"{row.get('summary', '')}  [stopped failing]", _fit(why, width)
-        return f"{row.get('summary', '')}  [OPEN]", _fit(row.get("lesson") or "", width)
+        return _summarise_bug(row, width)
     if table == "items":
         return f"{row.get('id', '')} — {row.get('title', '')}", _fit(row.get("body") or "", width)
     if table == "memories":

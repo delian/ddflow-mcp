@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/core/records/content.py:_SHA_MIN" = "git's own shortest default abbreviation of a commit: a fact about recorded shas, not a tuning choice"

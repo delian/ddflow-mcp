@@ -25,6 +25,8 @@ from .frame import one_line
 from .query import ExportError, Query, _cutoff, by_id
 
 STATUSES = ("open", "fixed", "invalid", "stopped_failing")
+#: The sections an unfiltered document has even when empty.
+_ALWAYS = ("open", "fixed", "invalid")
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
 
@@ -91,29 +93,18 @@ def _data(q: Query, f: registry.Filters) -> dict[str, Any]:
     def since(ts: str) -> bool:  # an unreadable date cannot be shown to be in range
         return cut is None or bool(ts and cut(ts))
 
-    opened = sorted(
+    def closed(resolution: str) -> list[Bug]:
+        held = [b for b in bugs if b.resolution == resolution and since(b.closed_at)]
+        return sorted(held, key=lambda b: (b.closed_at, by_id(b)), reverse=True)
+
+    named = {name: closed(name) for name in STATUSES[1:]}
+    named["open"] = sorted(
         (b for b in bugs if b.open and since(b.found_at)), key=lambda b: (b.found_at, b.id)
     )
-    fixed = sorted(
-        (b for b in bugs if b.resolution == "fixed" and since(b.fixed_at)),
-        key=lambda b: (b.fixed_at, by_id(b)),
-        reverse=True,
-    )
-    invalid = sorted(
-        (b for b in bugs if b.resolution == "invalid" and since(b.invalid_at)),
-        key=lambda b: (b.invalid_at, by_id(b)),
-        reverse=True,
-    )
-    stopped = sorted(
-        (b for b in bugs if b.resolution == "stopped_failing" and since(b.stopped_at)),
-        key=lambda b: (b.stopped_at, by_id(b)),
-        reverse=True,
-    )
-    named = {"open": opened, "fixed": fixed, "invalid": invalid, "stopped_failing": stopped}
+    shown_names = [want] if want != "all" else [n for n in STATUSES if named[n] or n in _ALWAYS]
     sections = []
-    for name, rows in named.items():
-        if want not in ("all", name) or (name == "stopped_failing" and not rows and want == "all"):
-            continue
+    for name in shown_names:
+        rows = named[name]
         shown = rows[: f.limit] if f.limit else rows
         sections.append(
             {

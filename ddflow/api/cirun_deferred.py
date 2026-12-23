@@ -3,9 +3,10 @@ tell, and the bug of each failing test file (split from `api.cirun`, which runs 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..core.records.content import STOPPED_FAILING
@@ -119,30 +120,34 @@ class SuiteRun:
         """This run as a bug's record names it."""
         return {"sha": self.head, "run": self.run_id}
 
+    def _passed(self, bugs: Iterable[Any]) -> list[str]:
+        """The ids of ``bugs`` whose tests all passed in this run; why each other's did not is
+        kept in ``uncredited``."""
+        wanted = {b.id: BP.tests_of(b) for b in bugs}
+        every = list(dict.fromkeys(i for ids in wanted.values() for i in ids))
+        missed = self.runner.unpassed(self.output, self.report, every) if every else {}
+        for bid, ids in wanted.items():
+            if not_passed := [i for i in ids if i in missed]:
+                more = f" (+{len(not_passed) - 1})" if len(not_passed) > 1 else ""
+                self.uncredited[bid] = f"{not_passed[0]}: {missed[not_passed[0]]}{more}"
+        return [bid for bid in wanted if bid not in self.uncredited]
+
     def credit(self, agent: str) -> None:
         """Record a pass on every open bug a deferred run filed whose tests all passed in this
         run (green or red), and close those with enough of them (`[bugs].close_after_passes`)."""
         log, cfg, st = _load(self.repo, agent)
         needed = BP.runs_needed(cfg.bugs.close_after_passes)
-        bugs = [b for b in st.bugs.values() if b.open and BP.filed_by_run(b)]
-        wanted = {b.id: BP.tests_of(b) for b in bugs if b.id not in self.sighted}
-        if not wanted:
-            return
-        every = list(dict.fromkeys(i for ids in wanted.values() for i in ids))
-        missed = self.runner.unpassed(self.output, self.report, every)
-        for bid, ids in wanted.items():
-            if not_passed := [i for i in ids if i in missed]:
-                more = f" (+{len(not_passed) - 1})" if len(not_passed) > 1 else ""
-                self.uncredited[bid] = f"{not_passed[0]}: {missed[not_passed[0]]}{more}"
-        passed = [bid for bid in wanted if bid not in self.uncredited]
+        passed = self._passed(
+            b
+            for b in st.bugs.values()
+            if b.open and BP.filed_by_run(b) and b.id not in self.sighted
+        )
         with transaction_state(log) as now:
             for bid in passed:
                 bug = now.bugs.get(bid)
                 if bug and bug.open and len(bug.passes) < needed:  # enough proves no more
                     log.append("bug.run_passed", bid, self.facts)
-        if not cfg.bugs.close_after_passes:
-            return
-        for bid in passed:
+        for bid in passed if cfg.bugs.close_after_passes else ():
             out = close_stopped(log, cfg, bid)
             if out.ok:
                 self.closed.append(bid)

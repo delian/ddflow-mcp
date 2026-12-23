@@ -31,9 +31,14 @@ STATE_COLUMNS = ("state", "status")
 _DERIVED = (
     (
         ("fixed_at", "invalid_at", "stopped_at"),
-        "case when invalid_at is not null then 'invalid' "
-        "when fixed_at is not null then 'fixed' "
-        "when stopped_at is not null then 'stopped_failing' else 'open' end",
+        "case when coalesce(invalid_at, '') != '' then 'invalid' "
+        "when coalesce(fixed_at, '') != '' then 'fixed' "
+        "when coalesce(stopped_at, '') != '' then 'stopped_failing' else 'open' end",
+    ),
+    (  # an index written before `stopped_at`
+        ("fixed_at", "invalid_at"),
+        "case when coalesce(invalid_at, '') != '' then 'invalid' "
+        "when coalesce(fixed_at, '') != '' then 'fixed' else 'open' end",
     ),
     (
         ("superseded_by",),

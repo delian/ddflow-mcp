@@ -15,11 +15,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from ...config_sections.bugs import BugsConfig
 from ...core.records.content import STOPPED_FAILING
 from ..deferred import BUG_TITLE
-
-#: The passing runs a closure asked for by hand needs while the automatic one is off (0).
-DEFAULT_PASSES = 3
 
 
 @dataclass(frozen=True)
@@ -33,8 +31,9 @@ class Standing:
 
 
 def runs_needed(configured: int) -> int:
-    """How many passing runs a closure needs: the knob, or the default while it is 0 (off)."""
-    return configured or DEFAULT_PASSES
+    """How many passing runs a closure needs: the knob, or its default while it is 0 (off:
+    then only a closure asked for by hand)."""
+    return configured or BugsConfig().close_after_passes
 
 
 def filed_by_run(bug: Any) -> bool:
