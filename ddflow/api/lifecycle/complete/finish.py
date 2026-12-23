@@ -210,8 +210,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     )
     v.warnings += [sha_warning] if sha_warning else []
     v.blockers += [b for b in (_phase_suite(repo, cfg, log, st, it, agent),) if b]
-    if not umbrella:
-        landed_unapproved(repo, cfg, log, it, v)
+    landed_unapproved(repo, cfg, log, it, v, umbrella)
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:

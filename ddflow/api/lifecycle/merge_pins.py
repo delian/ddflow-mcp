@@ -88,10 +88,10 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
-def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any) -> None:
+def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella: Any) -> None:
     """Add to the completion verdict ``v`` a branch that reached its base without `ddflow merge`
     (which checks this itself) and carries such a pin."""
-    if it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
+    if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
     if it.pr and it.pr.state == "merged":
         return
