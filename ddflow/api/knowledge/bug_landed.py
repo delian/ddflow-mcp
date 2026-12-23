@@ -16,7 +16,6 @@ from ...infra import worktree as W
 from ...services import ci as CI
 from ...services import gates as G
 from ...services import reprobundle as RB
-from ...services import testrunner as TR
 from ...services import testselect as TS
 from ...services.ci.member_probe import command_present
 from ...services.gates.baseline_red_match import _same_failure
@@ -90,7 +89,6 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         command = TS.run_command(defn.command if defn else "", [test], tree)
         if not command:
             return _Observation(unavailable="no runnable pytest command")
-        reader = TR.reader_for(command, cfg)
         if command_present(command, cfg)(tree, [test]) is False:
             return None  # The module existed; this particular regression node or case did not.
         outcome, ev = G.run_command_gate(
@@ -99,8 +97,6 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
             cfg=cfg,
             code_root=repo,
         )
-    if reader.not_found(ev):
-        return None  # A parametrised case can be absent even when its function is present.
     if outcome == "passed":
         return _Observation(passed=True)
     if outcome != "failed":

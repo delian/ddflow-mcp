@@ -97,12 +97,15 @@ def _history(
     xdist: bool = False,
     filtered: bool = False,
     new_param: bool = False,
+    usage_error: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
     options = "-q -n 2" if xdist else "-q"
     if filtered:
         options += " -k does_not_match"
+    if usage_error:
+        options += " --definitely-not-a-pytest-option"
     if not traceback:
         options += " --tb=no"
     _cli(
@@ -183,6 +186,15 @@ def test_xdist_a_new_parametrised_case_keeps_the_ordinary_landing_check(repo):
 
 def test_xdist_a_filtered_existing_node_is_not_a_missing_test(repo):
     repair = _history(repo, re_record=False, xdist=True, filtered=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+
+
+def test_an_existing_node_with_a_pytest_usage_error_is_not_a_missing_test(repo):
+    repair = _history(repo, re_record=False, usage_error=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
