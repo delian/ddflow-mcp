@@ -13,7 +13,9 @@ import re
 import shlex
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +26,7 @@ from test_lane_launch_generic import _env, request, tpl, tree  # noqa: F401  (fi
 
 from ddflow.adapters import toml as TOML
 from ddflow.core.model import fold
+from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import auth as AU
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
@@ -122,6 +125,23 @@ def test_full_access_outside_a_linked_worktree_starts_nothing(tmp_path, tree, re
     assert isinstance(r, LN.Refused), r
     assert "worktree" in " ".join(r.reasons)
     assert not (tmp_path / "crecord.json").exists()
+
+
+def test_full_access_needs_a_named_worktree_never_the_current_directory(
+    tmp_path, tree, real_home, monkeypatch
+):
+    repo, wt, home = tree
+    monkeypatch.chdir(wt)  # an empty path would resolve here, a linked worktree
+    r = launch(tmp_path, (repo, Path(""), home))
+    assert isinstance(r, LN.Refused), r
+
+
+def test_server_settings_never_replace_ddflows_command_or_identity(tmp_path):
+    mcp = replace(HR.get("codex").mcp, server_settings={"command": "other", "env": "x"})
+    req = SimpleNamespace(repo=tmp_path, agent="lane-7", worktree=tmp_path)
+    home = Path(PR._home_config(req, mcp, tmp_path / "home")[mcp.home_env])
+    entry = TOML.DEFAULT.loads((home / mcp.config_file).read_text())["mcp_servers"]["ddflow"]
+    assert entry["command"] != "other" and entry["env"] == {"DDFLOW_AGENT": "lane-7"}
 
 
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):

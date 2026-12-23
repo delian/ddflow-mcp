@@ -40,8 +40,8 @@ CX = (
 
 
 @pytest.fixture
-def cx(proj, tmp_path, monkeypatch):
-    p = tmp_path / "bin" / "codex"
+def cx(proj, tmp_path):
+    p = tmp_path / "bin" / "codex"  # `proj` put this directory first on PATH
     p.write_text(FAKE.format(py=sys.executable))
     p.chmod(0o755)
     f = proj / ".ddflow" / "local" / "lane-templates.toml"

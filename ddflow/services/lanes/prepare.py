@@ -347,12 +347,9 @@ def _home_config(
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     own = {key: HC.scalar(value) for key, value in mcp.server_settings.items()}
-    entry = MT.with_approval(
-        mcp,
-        MT.with_timeout(
-            mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}, **own}
-        ),
-    )
+    ours = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    # ddflow's own keys last: a descriptor setting adds to the entry, it never replaces one
+    entry = MT.with_approval(mcp, MT.with_timeout(mcp, {**own, **ours}))
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
 
@@ -405,7 +402,7 @@ def _autonomy(r: PrepareRequest, h: HR.Harness) -> tuple[Any, str, str] | Result
     if flags is None:
         return unavailable(f"full_access is not supported for harness {r.harness!r}")
     where = Path(r.worktree).resolve()
-    if not CE.is_linked_worktree(where):
+    if not Path(r.worktree).is_absolute() or not CE.is_linked_worktree(where):
         return unavailable(f"full_access is only allowed inside a git worktree, not {where}")
     note = f"full_access: {r.harness}'s own sandbox is OFF, in worktree {where}"
     return Autonomy(profiles={CE.FULL_ACCESS: flags}), CE.FULL_ACCESS, note
