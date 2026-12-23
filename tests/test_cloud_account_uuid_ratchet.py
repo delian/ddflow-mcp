@@ -23,6 +23,8 @@ from _gitleaks import find as _gitleaks
 from _gitleaks import skip_reason
 
 ROOT = Path(__file__).resolve().parents[1]
+#: A selected ci names this file and does not run it (`ci.scans`).
+SLOW_SCAN = "40 s over every tracked file; the gitleaks hook holds each item's diff to the same rules"
 BASELINE = ROOT / "tests" / "published_account_uuids_baseline.txt"
 _ACCT_KEY = "CLAUDE_CODE_BRIDGE_OWNER_" + "ACCOUNT_" + "UUID"
 _ORG_KEY = "CLAUDE_CODE_BRIDGE_OWNER_" + "ORG_" + "UUID"

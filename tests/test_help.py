@@ -99,6 +99,8 @@ def unknown_cli_mentions(mentions: list[str], leaves: set[str] | None = None) ->
     Shared with the remedy-text ratchet, so help pages and printed advice are held to
     one definition of "names a real command" rather than two that can drift.
     """
+    if not mentions:  # most strings name no command: build no table for them
+        return []
     leaves = _cli_leaves() if leaves is None else leaves
     tops = {leaf.split()[0] for leaf in leaves}
     #: A top-level command that HAS subcommands. Naming one without a valid subcommand
@@ -127,6 +129,8 @@ def unknown_mentions(mentions: list[tuple[str, str]], leaves: set[str] | None = 
     `ddflow_cleanup with apply=true` names `ddflow_cleanup`. ` ` is a CLI path, looked
     up in argparse.
     """
+    if not mentions:
+        return []
     # a family tool (`ddflow_gate action=record`) is a tool a client sees, though not a `TOOLS` key
     tools = {t.removeprefix("ddflow_") for t in (*TOOLS, *FAMILIES)}
     names = [m.split()[0] for sep, m in mentions if sep == "_"]

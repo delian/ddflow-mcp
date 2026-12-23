@@ -10,6 +10,10 @@ of 2026-11-21/22 added one test to a hand-kept list afterwards. The tier is deri
   measured at most `[ci].guard_test_max_s` (`durations`), cheapest first, while the tier fits
   `[ci].guard_budget_s` serial seconds. A module no run measured never joins.
 
+* the SCANNERS (`ci.scans`): a test that globs a whole top directory and is in neither tier runs
+  when a file it scans changed, whatever it costs and outside the tier's budget. One that declares
+  ``SLOW_SCAN = "why"`` does not, and the evidence names it.
+
 A declared module that alone costs more than the whole budget is left out with the message (the
 slow tier); nothing is dropped silently: `left_out` carries every message, the evidence of the
 run carries the counts and `ddflow ci run --list-guards` prints all of it.
@@ -21,9 +25,12 @@ import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...core.bookkeeping import is_state
 from .. import ci_scope as CS
 from .. import durations as DU
+from ..testscope import limits
 from ..testselect import READS_CACHE, is_test_file
+from . import scans as SC
 from . import testscope_reads as READS
 from . import tree_guards as TG
 
@@ -43,6 +50,8 @@ SHARED_PREFIXES = (
 
 #: Names a message lists before it says "...": the dearest modules, the first unmeasured ones.
 MOVE_SHOWN = 5
+#: Left-out modules the evidence names; the count beside them is complete.
+LEFT_OUT_SHOWN = 20
 
 
 @dataclass(frozen=True)
@@ -62,14 +71,21 @@ class Tier:
     measured: bool = False
     #: guards no run has measured: the budget cannot vouch for them (a missing time is not a zero)
     unmeasured: list[str] = field(default_factory=list)
+    #: the scanners the change woke, run beside the guards and charged to no budget
+    scans: list[Guard] = field(default_factory=list)
+    #: ``(path, why)`` of the scanners the change would have woken that do not run
+    scans_left_out: list[tuple[str, str]] = field(default_factory=list)
+    #: every scanner outside both tiers -> what it scans
+    scanners: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def paths(self) -> list[str]:
-        return [g.path for g in self.guards]
+        return [g.path for g in (*self.guards, *self.scans)]
 
     def evidence(self) -> dict:
-        """The small recorded form: counts always complete, the lists bounded by the caller."""
-        return {
+        """The small recorded form: counts always complete, the left-out list bounded. The lists
+        are there only when they name something."""
+        ev: dict = {
             "guards": len(self.guards),
             "auto": sum(1 for g in self.guards if g.why.startswith("reads ")),
             "left_out": len(self.left_out),
@@ -77,6 +93,14 @@ class Tier:
             "serial_s": round(self.serial_s, 1),
             "budget_s": self.budget_s,
         }
+        if self.left_out:
+            ev["left_out_tests"] = [list(entry) for entry in self.left_out[:LEFT_OUT_SHOWN]]
+        if self.scans:
+            ev["scans"] = [g.path for g in self.scans]
+            ev["scans_s"] = round(sum(g.seconds or 0.0 for g in self.scans), 1)
+        if self.scans_left_out:
+            ev["scans_left_out"] = [list(entry) for entry in self.scans_left_out]
+        return ev
 
 
 def _seconds(data: dict, path: str) -> float | None:
@@ -143,20 +167,12 @@ def _declared(
 
 
 def _automatic(
-    cfg, tree: Path, data: dict, taken: set[str], budget: int, spent: float
+    cfg, data: dict, index: dict[str, READS.TestReads], taken: set[str], budget: int, spent: float
 ) -> tuple[list[Guard], list[tuple[str, str]]]:
     cap = float(cfg.ci.guard_test_max_s)
-    tests = sorted(
-        p.relative_to(tree).as_posix()
-        for p in (tree / "tests").rglob("*.py")
-        if is_test_file(p.relative_to(tree).as_posix())
-    )
-    tests = [t for t in tests if t not in taken]
-    local = tree / READS_CACHE.parts[0] / READS_CACHE.parts[1]
-    index = READS.build(tree, tests, cache=tree / READS_CACHE if local.is_dir() else None)
     candidates: list[tuple[float, str, str]] = []
     out: list[tuple[str, str]] = []
-    for path in tests:
+    for path in sorted(set(index) - taken):
         why = _shared_read(index[path])
         sec, worst = _seconds(data, path), _worst_test(data, path)
         if not why or sec is None or worst is None:
@@ -182,11 +198,51 @@ def _automatic(
     return kept, out
 
 
-def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | None = None) -> Tier:
+def _index(tree: Path, repo: Path) -> dict[str, READS.TestReads]:
+    """What each test file of ``tree`` reads. The cache is ``repo``'s: a ci run's tree is a scratch
+    checkout with no local layer, and would parse every test again."""
+    tests = sorted(
+        p.relative_to(tree).as_posix()
+        for p in (tree / "tests").rglob("*.py")
+        if is_test_file(p.relative_to(tree).as_posix())
+    )
+    local = repo / READS_CACHE.parts[0] / READS_CACHE.parts[1]
+    return READS.build(tree, tests, cache=repo / READS_CACHE if local.is_dir() else None)
+
+
+def _scanning(cfg, tree: Path, data: dict, got: Tier, changed: list[str]) -> None:
+    """Fill ``got`` with the scanners ``changed`` wakes: run, or left out with why."""
+    on = limits(cfg)["reads"]
+    paths = [c for c in changed if not is_state(c)]
+    for path, patterns in got.scanners.items():
+        hit = READS.scanned(patterns, paths)
+        if not hit:
+            continue
+        if slow := SC.slow_reason(tree, path):
+            got.scans_left_out.append((path, f"declares SLOW_SCAN: {slow} (scans {hit})"))
+        elif not on:
+            got.scans_left_out.append(
+                (path, f"[gates].unit_tests_reads_index is off (scans {hit})")
+            )
+        else:
+            got.scans.append(Guard(path, f"scans {hit}", _seconds(data, path)))
+
+
+def tier(
+    cfg,
+    tree: Path,
+    *,
+    repo: Path | None = None,
+    tree_files: list[str] | None = None,
+    changed: list[str] | None = None,
+) -> Tier:
     """The guard tier of ``tree``: declared guards plus the cheap contract tests that joined,
-    with what each cost (the durations store of ``repo``, default ``tree``) and what was left out."""
+    with what each cost (the durations store of ``repo``, default ``tree``) and what was left out.
+    ``changed`` is the item's diff, which wakes the scanners; None (a listing) wakes none."""
     tree = Path(tree)
-    data = DU.load(repo if repo is not None else tree)
+    home = Path(repo) if repo is not None else tree
+    data = DU.load(home)
+    index = _index(tree, home)
     budget = int(cfg.ci.guard_budget_s)
     whole = TG.files(cfg, tree) if tree_files is None else tree_files
     declared, out = _declared(cfg, tree, data, budget, set(whole))
@@ -202,17 +258,21 @@ def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | N
     elif budget > 0:
         # a tree guard runs in its own stage, outside this budget and the per-test cap
         taken = {g.path for g in declared} | {p for p, _ in out} | set(whole)
-        auto, more = _automatic(cfg, tree, data, taken, budget, spent)
+        auto, more = _automatic(cfg, data, index, taken, budget, spent)
         out += more
     guards = [*declared, *auto]
-    return Tier(
+    held = {g.path for g in guards} | set(whole)
+    got = Tier(
         guards=guards,
         left_out=out,
         budget_s=budget,
         serial_s=sum(g.seconds or 0.0 for g in guards),
         measured=any(g.seconds is not None for g in guards),
         unmeasured=[g.path for g in guards if g.seconds is None],
+        scanners=SC.scanners(tree, sorted(set(index) - held), index),
     )
+    _scanning(cfg, tree, data, got, changed or [])
+    return got
 
 
 def move_advice(got: Tier, *, timings: bool = True) -> str:
@@ -260,4 +320,7 @@ def listing(got: Tier) -> list[str]:
     if got.left_out:
         lines.append(f"left out ({len(got.left_out)}):")
         lines += [f"  {p}: {msg}" for p, msg in got.left_out]
+    if got.scanners:
+        lines.append(f"scanners ({len(got.scanners)}): each runs when a file it scans changed")
+        lines += [f"  {p}: {', '.join(what)}" for p, what in sorted(got.scanners.items())]
     return lines

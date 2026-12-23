@@ -20,6 +20,10 @@ from ddflow.services.ci import testscope_reads as TR
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: It reads every test source to replay past incidents of the selector, so any test edit would wake
+#: it; what it checks changes with the selector, which its imports reach (B0653773d7c).
+SLOW_SCAN = "indexes every test to replay past incidents; about two minutes, and a test edit rarely changes it"
+
 
 def _write(tmp: Path, rel: str, text: str) -> str:
     path = tmp / rel
