@@ -45,11 +45,11 @@ def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selector
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
     try:
-        queue, window = _queue_window(repo, log, cfg, st, view, since or "", at, agent)
+        queue, window, events = _queue_window(repo, log, cfg, st, view, since or "", at, agent)
     except ValueError as exc:
         return O.failed("metrics", str(exc))
     ans = M.run(
-        log.read_all(),
+        events,
         st,
         cfg,
         at,
@@ -93,11 +93,12 @@ def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selector
 
 
 def _queue_window(repo, log, cfg, st, view: str, since: str, at: float, agent: str):
-    """``(queue inputs, the window M.run reads)``. ``since`` is the queue view's own, read
-    with the delta parser (a ``ValueError`` when bad), so the run is given none."""
+    """``(queue inputs, the window M.run reads, the events)``. ``since`` is the queue view's
+    own, read with the delta parser (a ``ValueError`` when bad), so the run is given none."""
     if view != "queue":
-        return None, since
-    return queue_inputs(repo, log, cfg, st, since, at, agent), ""
+        return None, since, log.read_all()
+    queue = queue_inputs(repo, log, cfg, st, since, at, agent)
+    return queue, "", queue["events"]
 
 
 def _file_research(log, cfg, st, due) -> list[dict]:

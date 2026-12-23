@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .._base import events_or_read
 from .delta import _OneRead, _parse_since
 from .delta_sections import DeltaContext, _bugs, _ids, _progress
 
@@ -18,15 +19,17 @@ from .delta_sections import DeltaContext, _bugs, _ids, _progress
 def queue_inputs(
     repo: Path, log: Any, cfg: Any, st: Any, since: str, now: float, agent: str
 ) -> dict[str, Any]:
-    """``plan`` and ``changes`` for the queue view. ``since``: a duration back or a date or
-    time, default ``[delta].coordinator_since``; ``ValueError`` when it is neither or in the
-    future."""
+    """``events``, ``plan`` and ``changes`` for the queue view. The events are the ones the
+    state was folded from: the log is not parsed again for each of them.
+    ``since``: a duration back or a date or time, default ``[delta].coordinator_since``;
+    ``ValueError`` when it is neither or in the future."""
     start = _parse_since(since or cfg.delta.coordinator_since, now)
-    ctx = DeltaContext(
-        repo=repo, log=_OneRead(log), cfg=cfg, st=st, now=now, since=start, agent=agent
-    )
+    one = _OneRead(log)
+    one._events = events_or_read(log, st)
+    ctx = DeltaContext(repo=repo, log=one, cfg=cfg, st=st, now=now, since=start, agent=agent)
     progress, bugs = _progress(ctx).data, _bugs(ctx).data
     return {
+        "events": ctx.events,
         "plan": ctx.plan,
         "changes": {
             "since": since or cfg.delta.coordinator_since,
