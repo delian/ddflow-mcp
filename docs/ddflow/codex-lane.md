@@ -49,20 +49,32 @@ confine what the lane writes.
 It has:
 
 * the item's claim in its own worktree and branch;
-* the git pre-commit lease check in that worktree (detection at commit time);
+* a blocking `PreToolUse` hook in the lane's `CODEX_HOME/hooks.json`: shell commands are judged
+  against `[hooks].forbidden_commands`, `apply_patch` edits against the lease globs, and the
+  question tool is filed as a ddflow question;
+* the git pre-commit lease check in that worktree;
 * ddflow's merge and complete gates, and the supervisor's idle stop (`[lanes].run_idle_s`).
 
 It has NOT:
 
-* a blocking pre-tool hook: `[hooks].forbidden_commands` (kill, git stash/push/reset and the
-  rest) is not enforced on its shell commands, and a write outside the lease globs is not refused
-  when it is made;
-* any sandbox, under `full_access`;
+* a lease check on a file written by a shell command (redirect, `sed -i`, a script): only the
+  commit check sees it, and it sees nothing outside the worktree;
+* a check on `write_stdin`: text typed into a shell that is already running is not judged;
+* a guard that fails closed: the hook allows the call when its own check crashes;
+* any sandbox, under `full_access`. The hook matches command text; it is not containment;
 * the final message in `spawn status --result` (bug B87e0cab8a5);
 * steering, resume, `max_turns`, `effort`, or a cost figure (codex reports tokens only).
 
-Codex itself supports the hook. Probed offline on 0.172.0 with a canned local endpoint: a
-`PreToolUse` hook in `$CODEX_HOME/hooks.json` fires for shell commands (`tool_name` `Bash`) and
-for `apply_patch` (the patch text in `tool_input.command`), and exit 2 blocks the call, but only
-with `--dangerously-bypass-hook-trust`; without that flag the hook is silently not run. ddflow
-does not write this hook for a lane yet.
+## What was probed
+
+Offline, codex-cli 0.172.0 against a canned endpoint on 127.0.0.1, no login, no model
+(2026-12-23): the hook in `$CODEX_HOME/hooks.json` fires for shell commands (`tool_name` `Bash`,
+`tool_input.command`) and for `apply_patch` (`tool_name` `apply_patch`, the patch text in
+`tool_input.command`); exit 2 blocks the call. It runs only with
+`--dangerously-bypass-hook-trust`; without that flag it is silently not run. A hook file inside
+the untrusted worktree (`.codex/hooks.json`) did not run even with the flag.
+
+The lane's `config.toml` marks ddflow's server `required = true`. Without it Codex starts the first
+turn while the server is still starting (about 2 s), and a search for its tools then finds none.
+With it, the first `tool_search` returned the `mcp__ddflow` namespace (same probe setup, model
+metadata of `gpt-5.5`, which defers MCP tools behind `tool_search`).

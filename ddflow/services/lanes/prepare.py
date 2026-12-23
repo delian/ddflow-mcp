@@ -346,10 +346,11 @@ def _home_config(
     if not mcp.config_file:
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
+    own = {key: HC.scalar(value) for key, value in mcp.server_settings.items()}
     entry = MT.with_approval(
         mcp,
         MT.with_timeout(
-            mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+            mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}, **own}
         ),
     )
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
@@ -566,7 +567,10 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     login_note = _place_login(r, home, login, h.mcp)
     if isinstance(login_note, Result):
         return login_note
-    hooks = LH.prepare(r.repo, r.worktree, home, r.harness, r.agent, state=r.state)
+    own_home = home / PRIVATE_DIR / HC.HOME_DIR if h.mcp.config_file else None
+    hooks = LH.prepare(
+        r.repo, r.worktree, home, r.harness, r.agent, state=r.state, agent_home=own_home
+    )
     if not isinstance(hooks, LH.Prepared):
         return hooks
     try:

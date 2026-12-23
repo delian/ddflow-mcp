@@ -3,6 +3,7 @@
 Nothing real runs: the only codex is a fake script on PATH.
 """
 
+# ruff: noqa: F811  (pytest fixtures imported from a sibling test)
 from __future__ import annotations
 
 import sys
@@ -33,7 +34,7 @@ for e in ({{"type": "thread.started", "thread_id": "t-1"}},
 """
 CX = (
     '\n[template.cx]\nharness = "codex"\nfamily = "openai"\nauth = "harness_login"\n'
-    'full_access = true\nbudget_usd = 1.0\nprice_in = 0.0\nprice_out = 0.0\n'
+    "full_access = true\nbudget_usd = 1.0\nprice_in = 0.0\nprice_out = 0.0\n"
     "trust = 1\n"
 )
 

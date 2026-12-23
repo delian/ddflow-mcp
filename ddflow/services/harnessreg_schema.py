@@ -142,6 +142,9 @@ class Mcp:
     #: ``[headless].key_env`` variable, never a key value). codex: model_providers.<id>.base_url
     #: and env_key. Same allowlist rule as config_settings.
     config_route: dict[str, str] = field(default_factory=dict)
+    #: Keys added to ddflow's OWN server entry in a lane's home config (key -> scalar literal):
+    #: codex ``required = "true"`` makes it wait for the server before the first turn.
+    server_settings: dict[str, str] = field(default_factory=dict)
     #: The agent's MCP tool/request timeout, so a ddflow call that takes tens of seconds under load
     #: is not cut off (B-lane-mcp-timeout-under-load). ``tool_timeout_key`` is the key INSIDE the
     #: ddflow server entry (codex ``tool_timeout_sec``, opencode/kilo ``timeout``);

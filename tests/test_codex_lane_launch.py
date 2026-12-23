@@ -5,9 +5,13 @@ sandbox off ONLY inside a linked git worktree, and only when its template says s
 codex of tests/test_descriptor_codex_headless.py runs: no real agent, no login, no network.
 """
 
+# ruff: noqa: F811  (pytest fixtures imported from a sibling test)
 from __future__ import annotations
 
 import json
+import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,11 +22,13 @@ from lanes_fixture import T0, Log
 from test_descriptor_codex_headless import fake_codex
 from test_lane_launch_generic import _env, request, tpl, tree  # noqa: F401  (fixtures)
 
+from ddflow.adapters import toml as TOML
 from ddflow.core.model import fold
 from ddflow.services.lanes import auth as AU
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import prepare as PR
+from ddflow.services.swarm import lanehooks_check as CK
 
 FULL = "danger-full-access"
 LOGIN = "FAKE-CODEX-LOGIN"
@@ -76,7 +82,9 @@ def stop(r, repo, home) -> None:
 
 def test_full_access_is_off_by_default_and_in_the_approved_digest():
     off, on = cx(full_access=False), cx()
-    assert "full_access" not in off.body() and T.Template("a", "codex", "r", "f").full_access is False
+    assert (
+        "full_access" not in off.body() and T.Template("a", "codex", "r", "f").full_access is False
+    )
     assert "full_access = true" in on.body() and on.digest() != off.digest()
 
 
@@ -126,3 +134,47 @@ def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tr
     stop(r, repo, home)
     assert not copy.exists()
     assert (real_home / ".codex" / "auth.json").read_text() == LOGIN
+
+
+# --- the lane's blocking hook ------------------------------------------------------------------
+# Payload shapes recorded from codex-cli 0.172.0 against a canned local endpoint (2026-12-23):
+# docs/ddflow/codex-lane.md.
+
+BASH = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+PATCH = "*** Begin Patch\n*** Add File: secret/x.txt\n+hello\n*** End Patch\n"
+APPLY = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch",
+         "tool_input": {"command": PATCH}}  # fmt: skip
+
+
+def test_a_codex_apply_patch_call_names_the_files_it_writes():
+    """B-codex-apply-patch-unjudged: without paths the lease check lets the write through."""
+    assert CK.paths_of(APPLY) == ["secret/x.txt"]
+    assert CK.paths_of(BASH) == []
+
+
+def test_a_codex_lane_has_a_blocking_hook_in_its_codex_home(tmp_path, tree, real_home):
+    repo, wt, home = tree
+    r = launch(tmp_path, tree)
+    assert isinstance(r, LN.Launched), r
+    got = seen(tmp_path, r)
+    assert "--dangerously-bypass-hook-trust" in got["argv"]  # without it codex skips the hook
+    doc = json.loads((Path(got["codex_home"]) / "hooks.json").read_text())
+    entry = doc["hooks"]["PreToolUse"][0]
+    config = TOML.DEFAULT.loads((Path(got["codex_home"]) / "config.toml").read_text())
+    # without it the first turn starts before the server is up and finds no ddflow tool
+    assert config["mcp_servers"]["ddflow"]["required"] is True
+    for tool in ("Bash", "apply_patch", "request_user_input"):
+        assert re.search(entry["matcher"], tool), tool
+    assert r.prep.level == "prevent"
+    argv = shlex.split(entry["hooks"][0]["command"])
+
+    def run(payload) -> int:
+        body = json.dumps({**payload, "cwd": str(wt)})
+        return subprocess.run(argv, input=body, capture_output=True, text=True, cwd=wt).returncode
+
+    assert run({**BASH, "tool_input": {"command": "git stash"}}) == 2
+    probe = PATCH.replace("secret", CK.PROBE_DIR)  # the path every lane hook refuses
+    assert run({**APPLY, "tool_input": {"command": probe}}) == 2
+    assert run(BASH) == 0
+    stop(r, repo, home)
+    assert not (Path(got["codex_home"]) / "hooks.json").exists()

@@ -154,6 +154,11 @@ def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
     return "|".join((built_in, *configured))
 
 
+def _patch_files(texts: Collection[Any]) -> list[str]:
+    """The files the ``apply_patch`` patch texts among ``texts`` write."""
+    return [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
+
+
 def _copilot_paths(
     payload: dict[str, Any], inp: dict[str, Any], tool_name: str, write_tools: Collection[str]
 ) -> list[str] | None:
@@ -164,9 +169,7 @@ def _copilot_paths(
     if not is_writer or is_editor_view:
         return []
     if tool_name == "apply_patch":
-        texts = inp.values() if inp else (payload["toolArgs"],)
-        named = [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
-        if named:
+        if named := _patch_files(inp.values() if inp else (payload["toolArgs"],)):
             return named
     return None
 
@@ -193,6 +196,8 @@ def paths_of(
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
             return named
+    if tool_name == "apply_patch" and (named := _patch_files(inp.values())):
+        return named  # codex: the patch text is in `command`, and names its files in headers
     by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
     keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
     return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
