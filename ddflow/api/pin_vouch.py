@@ -118,6 +118,23 @@ def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | N
     return PE.Preview(tuple(d for d in diffs if d is not None))
 
 
+def record_event(
+    primary: Path, agent: str, recipes: list[str], files: list[str], proved: str, **facts
+) -> None:
+    """The `pins.regenerated` event, on the agent's one claimed item (else `pins`)."""
+    log, cfg, st = _load(primary, agent)
+    now = clock.now_utc().timestamp()
+    held = [
+        i.id
+        for i in st.items.values()
+        if i.lease is not None
+        and i.lease.holder == log.agent_id
+        and i.lease.live(now, cfg.lease.grace_s)
+    ]
+    data = {"recipes": recipes, "files": files, "proved": proved, "agent": log.agent_id, **facts}
+    log.append(PC.EVENT, held[0] if len(held) == 1 else "pins", data)
+
+
 def _good(repo: Path, rep: PN.Report, before: dict[str, str | None]) -> dict[str, bool]:
     """{recipe: was it re-recorded} of the recipes this run can stand behind: its own check
     accepts what is there now, and what it did not re-record is still what was approved."""
@@ -159,25 +176,12 @@ def settle(
     redone = any(good.values())
     if why := authorised(redone):
         return why, not redone
-    log, cfg, st = _load(primary, agent)
-    now = clock.now_utc().timestamp()
-    held = [
-        i.id
-        for i in st.items.values()
-        if i.lease and i.lease.holder == log.agent_id and i.lease.live(now, cfg.lease.grace_s)
-    ]
-    log.append(
-        PC.EVENT,
-        held[0] if len(held) == 1 else "pins",
-        {
-            "recipes": list(good),
-            "files": [o.path for o in found],
-            "proved": "approval" if approval else "person",
-            "agent": log.agent_id,
-            "vouched": {o.path: [o.head, o.now] for o in found},
-            **({"approval": approval} if approval else {}),
-        },
-    )
+    facts = {
+        "vouched": {o.path: [o.head, o.now] for o in found},
+        **({"approval": approval} if approval else {}),
+    }
+    proved = "approval" if approval else "person"
+    record_event(primary, agent, list(good), [o.path for o in found], proved, **facts)
     if redone:
         return "", False
     return (
