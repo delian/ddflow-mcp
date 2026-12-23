@@ -386,25 +386,30 @@ SCAN_SAMPLE = ("adapters/proc.py", "api/spawn_run.py")
 
 def test_scan_is_cheap_enough_for_the_suite(tmp_path, monkeypatch):
     """In work, not seconds (B61774e119c): each file is parsed once, and a scan costs the same per
-    node in a tree of four times the code, in modules twice as long and twice as many."""
+    node in modules twice as long and in a tree of four times as many files."""
     parsed, real = [], ast.parse
     monkeypatch.setattr(ast, "parse", lambda *a, **kw: parsed.append(1) or real(*a, **kw))
     future = "from __future__ import annotations"
     texts = [(ROOT / "ddflow" / n).read_text().replace(future, "") + "\n" for n in SCAN_SAMPLE]
     small = {f"m{i}.py": text for i, text in enumerate(texts)}
-    large = {f"{d}/{name}": text * 2 for d in "ab" for name, text in small.items()}
+    long = {name: text * 2 for name, text in small.items()}
+    one_site = "import os\n\nx = os.environ.get('HOME')\n"
+    few, many = ({f"f{i}.py": one_site for i in range(n)} for n in (100, 400))
     I.scan(_tree(tmp_path / "warm", {"m.py": ""}))  # the harness tables are read once a process
-    per_node = []
-    for label, files in (("small", small), ("large", large)):
+
+    def cost(label: str, files: dict[str, str]) -> float:
         nodes = sum(sum(1 for _ in ast.walk(real(text))) for text in files.values())
         repo = _tree(tmp_path / label, files)
         parsed.clear()
-        lines, census = lines_run(lambda repo=repo: I.scan(repo))
+        lines, census = lines_run(lambda: I.scan(repo))
         assert census.families and census.unparsed == ()
         assert len(parsed) == len(files), f"{label}: {len(parsed)} parses of {len(files)} files"
-        per_node.append(lines / nodes)
-    assert max(per_node) < SCAN_LINES_PER_NODE, per_node
-    assert per_node[1] < 1.1 * per_node[0], f"the cost per node grows with the tree: {per_node}"
+        return lines / nodes
+
+    short = cost("small", small)
+    assert short < SCAN_LINES_PER_NODE
+    assert cost("long", long) < 1.1 * short, "the cost per node grows with the module"
+    assert cost("many", many) < 1.1 * cost("few", few), "the cost per node grows with the tree"
 
 
 def test_a_slow_host_does_not_fail_the_scan_budget(tmp_path, monkeypatch):
