@@ -454,8 +454,9 @@ def test_a_request_the_forge_squashed_is_judged_at_complete(proj, tree):
         assert len(v.blockers) == 1 and "snap.txt" in v.blockers[0]
     git(tree, "reset", "-q", "--hard", "main~1")  # the branch moved on: the merged head counts
     assert "snap.txt" in judged(branch, head).blockers[0]
-    missing = judged("deleted-after-the-merge", "0" * 40)
-    assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
+    for name, sha in (("deleted-after-the-merge", "0" * 40), (branch, "")):
+        missing = judged(name, sha)
+        assert "could not verify" in missing.blockers[0] and "git fetch" in missing.blockers[0]
 
 
 def test_a_branch_landed_by_hand_and_deleted_is_judged_by_its_last_gated_commit(proj, tree):

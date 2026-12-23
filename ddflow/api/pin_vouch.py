@@ -189,7 +189,8 @@ def settle(
         **({"approval": approval} if approval else {}),
     }
     proved = "approval" if approval else "person"
-    record_event(primary, agent, [p.name for p in ran], [o.path for o in found], proved, **facts)
+    names = [p.name for p in ran if any(under_any(o.path, p.files) for o in found)]
+    record_event(primary, agent, names, [o.path for o in found], proved, **facts)
     done = f"already current; its content is now on record: {', '.join(o.path for o in found)}"
     return said if redone else "\n".join(filter(None, [done, said])), False
 

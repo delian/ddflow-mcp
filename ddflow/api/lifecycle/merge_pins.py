@@ -98,8 +98,8 @@ def _landed_tip(repo: Path, it: Any, base: str) -> str:
     """What landed: the head the forge merged, never what the branch became since; for a branch
     landed by hand the branch, or (it was deleted) the last commit a gate ran on, when a merge
     commit of ``base`` shows what came with it. "" when that cannot be told in this clone."""
-    if _by_forge(it) and it.pr.head_sha:
-        return it.pr.head_sha if W.rev(repo, it.pr.head_sha) else ""
+    if _by_forge(it):
+        return it.pr.head_sha if it.pr.head_sha and W.rev(repo, it.pr.head_sha) else ""
     if W.branch_exists(repo, it.branch):
         return it.branch
     ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
@@ -128,7 +128,7 @@ def _gone(repo: Path, cfg: Any, it: Any) -> str:
     what = (
         f"the merged head {head} is not in this clone"
         if head
-        else ("the branch is gone and no merge commit shows what it landed")
+        else ("nothing here shows which commits landed")
     )
     fetch = f"git fetch {cfg.flow.remote} {head or it.branch}"
     return (
