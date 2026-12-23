@@ -543,6 +543,7 @@ def cmd_hooks(a, c: Ctx) -> int:
             harness=harness,
             stdin=_hook_stdin(),
             dry_run=bool(getattr(a, "dry_run", False)),
+            who=lambda: c.identity,
         )
         if c.json:
             # The MCP twin's declared payload for `run` (`_HARNESS_PAYLOAD["run"]`), so the

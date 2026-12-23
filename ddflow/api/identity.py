@@ -17,7 +17,6 @@ from ..services.identity import (
     resolve,
     token_presented,
     via_mcp,
-    when_resolved,
 )
 from ..services.identity_alias import declare as declare_alias
 
@@ -34,5 +33,4 @@ __all__ = [
     "resolve_actor",
     "token_presented",
     "via_mcp",
-    "when_resolved",
 ]

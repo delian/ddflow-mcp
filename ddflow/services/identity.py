@@ -119,20 +119,6 @@ def with_credential(proof: Credential) -> Iterator[None]:
         _PROOF_REQUIRED.reset(demand)
 
 
-#: The caller of this process whose identity is not resolved yet, as (root, what to tell it): the
-#: CLI context of a command that may never need a name (`Ctx`, the pre-tool hook).
-_WAITING: ContextVar[tuple[Path, Callable[[AgentId], None]] | None] = ContextVar(
-    "ddflow_identity_waiting", default=None
-)
-
-
-def when_resolved(root: Path | str, tell: Callable[[AgentId], None] | None) -> None:
-    """Hand ``tell`` the first identity resolved for ``root`` with nobody declared, so a caller that
-    put its own resolution off agrees with the operation it called and reads no lease again.
-    None forgets an earlier command's."""
-    _WAITING.set((Path(root).resolve(), tell) if tell else None)
-
-
 def reads_the_log(cfg: Config, root: Path | str, declared: str = "") -> bool:
     """Whether naming this caller needs the leases: only a tree-derived name under the lane-tree
     rule does. Every other layer answers from the environment, the config or the token."""
@@ -172,14 +158,8 @@ def resolve(
     surface, is the fix.
     """
     if (proof := _CREDENTIAL.get()) is not None:
-        who = AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
-    else:
-        who = _aliased(root, cfg, _named(root, cfg, declared), state)
-    waiting = _WAITING.get()
-    if waiting is not None and not declared and Path(root).resolve() == waiting[0]:
-        _WAITING.set(None)
-        waiting[1](who)
-    return who
+        return AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
+    return _aliased(root, cfg, _named(root, cfg, declared), state)
 
 
 def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:

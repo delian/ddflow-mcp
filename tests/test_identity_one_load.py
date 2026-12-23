@@ -203,13 +203,15 @@ def test_a_refused_command_is_recorded_under_the_callers_identity(proj, where):
     me = json.loads(_run(proj, proj, "--json", "identify")[1])
     mine = me.get("agent") or me.get("id")
     cwd, want = (tree, "lane-a") if where == "lane" else (proj, mine)
-    code, out, err, _r, _f = _hook(proj, cwd, "Bash", {"command": "rm -rf x"})
+    code, out, err, reads, _f = _hook(proj, cwd, "Bash", {"command": "rm -rf x"})
     assert code == 0 and _denied(out), out + err
     notes = [
         e for e in EventLog(proj).read_all()
         if e.kind == "session.note" and "Refused" in str(e.data.get("text"))
     ]  # fmt: skip
     assert [e.agent for e in notes] == [want]
+    # one load names the caller, `forbidden.record` reads the log for the session: never a third
+    assert reads <= 2, reads
 
 
 def test_a_lease_released_while_the_caller_was_named_is_seen_by_the_command(proj):
@@ -244,22 +246,19 @@ def _pre_tool_ctx(repo: Path) -> Ctx:
     return Ctx(build_parser().parse_args(words))
 
 
-def test_the_context_agrees_with_the_first_identity_resolved(proj, monkeypatch):
-    monkeypatch.chdir(_claim(proj, "L-1", "lane-a"))
-    ctx = _pre_tool_ctx(proj)
-    assert ctx.unnamed
-    who = ID.resolve(proj, Config.load(proj))
-    assert not ctx.unnamed
-    assert ctx.identity == who == ("lane-a", "tree")
-    assert ctx.log.agent_id == "lane-a"
-
-
-def test_a_token_names_the_waiting_context_too(proj, monkeypatch):
-    monkeypatch.chdir(_claim(proj, "L-1", "lane-a"))
-    ctx = _pre_tool_ctx(proj)
-    with ID.with_credential(ID.Credential("tok", "agent", "t-1")):
-        ID.resolve(proj, Config.load(proj))
-    assert ctx.identity == ("tok", "token")
+def test_two_unnamed_contexts_of_one_process_never_share_a_name(proj, monkeypatch):
+    """Two pre-tool callers in two lanes, resolved in either order: each is its own lane."""
+    trees = {
+        lane: _claim(proj, item, lane) for item, lane in (("L-1", "lane-a"), ("L-2", "lane-b"))
+    }
+    a, b = _pre_tool_ctx(proj), _pre_tool_ctx(proj)
+    assert a.unnamed and b.unnamed
+    monkeypatch.chdir(trees["lane-a"])
+    assert a.identity == ("lane-a", "tree")
+    assert b.unnamed
+    monkeypatch.chdir(trees["lane-b"])
+    assert b.identity == ("lane-b", "tree") and b.log.agent_id == "lane-b"
+    assert a.log.agent_id == "lane-a"
 
 
 def test_an_identity_that_cannot_be_resolved_does_not_fail_an_append(proj, monkeypatch):

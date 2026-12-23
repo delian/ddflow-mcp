@@ -420,7 +420,14 @@ def refusal_exit(harness: str, data: dict[str, Any]) -> int:
 
 
 def _run_hook(
-    repo: Path, event: str, harness: str, agent: str, stdin: str, *, dry_run: bool = False
+    repo: Path,
+    event: str,
+    harness: str,
+    agent: str,
+    stdin: str,
+    *,
+    dry_run: bool = False,
+    who: Callable[[], ID.AgentId] | None = None,
 ) -> O.Outcome:
     """`ddflow hooks run <event> --harness <id>`: normalize the agent's JSON, run the event's
     handler, shape the reply. ALWAYS exit 0 and never raise: a failing hook blocks, in some
@@ -456,7 +463,8 @@ def _run_hook(
         # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
         # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
         # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
-        who = lru_cache(maxsize=1)(lambda: ID.resolve(repo, Config.load(repo), agent))
+        # ``who`` is the CLI context's own resolver, so the two agree and one load names both.
+        who = who or lru_cache(maxsize=1)(lambda: ID.resolve(repo, Config.load(repo), agent))
         if event == "pre_tool":
             res = _on_pre_tool(repo, who, payload, plan, dry_run=dry_run)
         else:
@@ -514,6 +522,7 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     harness: str = "",
     dry_run: bool = False,
     where: Path | None = None,
+    who: Callable[[], ID.AgentId] | None = None,
 ) -> O.Outcome:
     """The commit hook: install, uninstall, status, or run the check itself.
 
@@ -523,11 +532,12 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     `claude=True` installs or removes the Claude Code SessionStart and UserPromptSubmit
     hooks instead (`services.claudehooks`). `session-start` is what the first runs; `prompt` records the operator's prompt
     from the hook's JSON on `stdin`. `run`'s `dry_run` computes and shapes the reply
-    and writes no event.
+    and writes no event. ``who`` names the caller of `run` when a handler needs it; without it
+    ``agent`` is resolved here.
     """
 
     if action == "run":
-        return _run_hook(repo, event, harness, agent, stdin, dry_run=dry_run)
+        return _run_hook(repo, event, harness, agent, stdin, dry_run=dry_run, who=who)
     if action == "session-start":
         return _session_start(repo, agent, stdin)
     if action == "pre-compact":

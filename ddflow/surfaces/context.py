@@ -140,11 +140,9 @@ class Ctx:
         # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
         ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
         forget_first_load()
-        ID.when_resolved(self.repo, None)
         self._harness = bool(harness)
         self._identity: ID.AgentId | None = None
         if _may_need_no_name(args) and ID.reads_the_log(self.cfg, self.repo, self.requested_agent):
-            ID.when_resolved(self.repo, self._named)
             self.log: EventLog = _UnnamedLog(self)
         else:
             self.log = EventLog(
@@ -168,23 +166,17 @@ class Ctx:
         `cfg.agent.id`, so resolving again would report the config layer for every identity."""
         if self._identity is None:
             root = self.cfg.root or self.repo
-            self._named(
-                ID.resolve(
-                    self.repo, self.cfg, self.requested_agent,
-                    state=lambda: first_load(root, self.cfg),
-                )
-            )  # fmt: skip
-        assert self._identity is not None
+            who = ID.resolve(
+                self.repo,
+                self.cfg,
+                self.requested_agent,
+                state=lambda: first_load(root, self.cfg),
+            )
+            self._identity = ID.AgentId(who.id, "ddflow_identify" if self._harness else who.source)
+            # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
+            # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
+            ID.bind(self.cfg, self._identity, cli_asked=self.requested_agent)
         return self._identity
-
-    def _named(self, who: ID.AgentId) -> None:
-        """Record the answer, once: the first one stands for the whole invocation."""
-        if self._identity is not None:
-            return
-        self._identity = ID.AgentId(who.id, "ddflow_identify" if self._harness else who.source)
-        # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
-        # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
-        ID.bind(self.cfg, self._identity, cli_asked=self.requested_agent)
 
     @property
     def called_from(self) -> Path:
