@@ -33,6 +33,7 @@ from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
+from . import cirun_marker as CIM
 from ._base import _load
 from .ci import lease_tick, status
 from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
@@ -311,14 +312,6 @@ def _should_record_item_gate(
     return bool(item and not command and not in_ci_gate and (not full or record_full))
 
 
-def _suite_class(st, item: str) -> str | None:
-    """The priority class a ci run of ``item`` names explicitly, or None for the default: the
-    holder label by `[suites].class_patterns`, or a surrounding `suite_class("integrator")`
-    block, which must still win for an item's run (DX-suite-queue-callers-pass-class)."""
-    it = st.items.get(item) if item else None
-    return "phase" if it is not None and it.kind == "phase" else None
-
-
 def _checked(  # noqa: PLR0913, PLR0917 -- `CI.run`'s keyword list, threaded as-is
     repo: Path,
     cfg,
@@ -388,11 +381,13 @@ def run(
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
-    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    in_ci_gate = (nested := os.environ.get(IN_GATE_ENV, "")) == "ci"
     held = _branch_tip(repo, st, item)  # before the run: a later commit is another run's
+    records = _should_record_item_gate(item, command, in_ci_gate, full, record_full)
     try:
-        res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
-                       klass=_suite_class(st, item))  # fmt: skip
+        with CIM.in_flight(repo, cfg, item, nested, log, timeout_s, records, held_item):
+            res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
+                           klass=CIM.suite_class(st, item))  # fmt: skip
     except KeyboardInterrupt:
         if not in_ci_gate:
             raise
@@ -409,7 +404,7 @@ def run(
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
     _marker_lines(data, res, cfg)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
-    if _should_record_item_gate(item, command, in_ci_gate, full, record_full):
+    if records:
         why = _record_gate(repo, item, res, agent, called_from, data)
         data["recorded"] = {
             "item": item,
