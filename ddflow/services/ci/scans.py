@@ -90,12 +90,16 @@ def _calls(source: str, helper: str, names: set[str]) -> bool:
         nodes = list(ast.walk(ast.parse(source)))
     except (SyntaxError, ValueError):
         return False
-    froms = [n for n in nodes if isinstance(n, ast.ImportFrom)]
-    for node in froms:
-        if (node.module or "").rpartition(".")[2] == helper:
-            if any(a.name in names or a.name == "*" for a in node.names):
-                return True
-    imports = [*froms, *(n for n in nodes if isinstance(n, ast.Import))]
+    if any(isinstance(n, ast.ImportFrom) and _takes(n, helper, names) for n in nodes):
+        return True
+    imports = [n for n in nodes if isinstance(n, ast.Import | ast.ImportFrom)]
     aliases = {a.asname or a.name for n in imports for a in n.names if a.name == helper}
-    used = (n for n in nodes if isinstance(n, ast.Attribute) and n.attr in names)
-    return any(isinstance(n.value, ast.Name) and n.value.id in aliases for n in used)
+    used = {n.value for n in nodes if isinstance(n, ast.Attribute) and n.attr in names}
+    return any(isinstance(base, ast.Name) and base.id in aliases for base in used)
+
+
+def _takes(node: ast.ImportFrom, helper: str, names: set[str]) -> bool:
+    """``from helper import name`` of one of ``names``, or of everything."""
+    if (node.module or "").rpartition(".")[2] != helper:
+        return False
+    return any(a.name in names or a.name == "*" for a in node.names)
