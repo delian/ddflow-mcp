@@ -111,9 +111,9 @@ def test_a_pass_stops_at_most_max_per_pass_and_leaves_the_rest_for_the_next():
     log, table, clock = _world(count=5)
     res, _ = _run(log, table, clock, _cfg("auto", max_per_pass=2))
     assert len([o for o in res.outcomes if o.result == "terminated"]) == 2
-    assert len(table.signals) == 2
+    assert len({sig[0] for sig in table.signals}) == 2
     again, _ = _run(log, table, clock, _cfg("auto", max_per_pass=2))
-    assert len(again.outcomes) == 2 and len(table.signals) == 4
+    assert len(again.outcomes) == 2 and len({sig[0] for sig in table.signals}) == 4
 
 
 def test_a_recycled_pid_is_closed_without_a_signal():

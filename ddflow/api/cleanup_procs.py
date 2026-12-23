@@ -37,5 +37,11 @@ def reap_pass(
         if agent:  # advisory: a full inbox never undoes a stop that already happened
             IB.send(repo, agent, text, reason="message", sender="ddflow-reaper")
 
-    res = AR.run_pass(log, cfg, table or PC.DEFAULT, clock or CLK.DEFAULT, tell)
+    res = AR.run_pass(
+        log,
+        cfg,
+        PC.DEFAULT if table is None else table,
+        CLK.DEFAULT if clock is None else clock,
+        tell,
+    )
     return res.text.splitlines() if res.outcomes else []
