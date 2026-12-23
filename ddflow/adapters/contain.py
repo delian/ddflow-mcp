@@ -121,17 +121,22 @@ class Containment(Protocol):
         """What the host offers now. Read-only; never raises (an unreadable fact is False)."""
 
 
-def _cgroup_mounted_read_only() -> bool:
-    """Is the cgroup2 mount at /sys/fs/cgroup absent or read-only? The LAST entry for the mount
-    point is the effective one (a later mount covers an earlier); anything but a cgroup2
-    mount counts as unusable."""
-    state = True
-    for line in (
-        Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace").splitlines()
-    ):
+def _cgroup_mounted_read_only(here: Path, table: str | None = None) -> bool:
+    """Is the cgroup directory ``here`` on a read-only mount, or not on a cgroup2 mount at all?
+    The effective mount is the deepest mount point that is ``here`` or above it (the last such
+    entry wins among equals, a later mount covers an earlier), so a read-only bind placed on
+    ``here`` itself counts. ``table`` is `/proc/self/mounts` text (a test passes its own)."""
+    text = table
+    if text is None:
+        text = Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace")
+    best_depth, state = -1, True
+    for line in text.splitlines():
         _dev, point, fstype, options, *_ = [*line.split(), "", "", "", ""]
-        if point == "/sys/fs/cgroup":
-            state = fstype != "cgroup2" or "ro" in options.split(",")
+        mount = Path(point)
+        if point and (mount == here or mount in here.parents):
+            if len(mount.parts) >= best_depth:
+                best_depth = len(mount.parts)
+                state = fstype != "cgroup2" or "ro" in options.split(",")
     return state
 
 
@@ -186,7 +191,7 @@ class SystemContainment:
             )
             here = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
             mine = Path("/proc/self").stat().st_uid  # delegation hands the cgroup to our user
-            read_only = _cgroup_mounted_read_only()
+            read_only = _cgroup_mounted_read_only(here)
             return (
                 not read_only
                 and (here / "cgroup.kill").exists()

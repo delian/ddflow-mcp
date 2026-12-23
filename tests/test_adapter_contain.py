@@ -92,22 +92,31 @@ def test_an_unknown_lifetime_is_an_error_not_a_guess():
 
 
 def test_a_session_bus_without_the_user_manager_socket_is_not_a_scope_tier(tmp_path, monkeypatch):
-    import socket
-
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setattr(C._fs, "which", lambda name: "/usr/bin/" + name)
-    (tmp_path / "systemd").mkdir()
-    # AF_UNIX paths are short: bind through a relative chdir
-    monkeypatch.chdir(tmp_path)
-    bus = socket.socket(socket.AF_UNIX)
-    bus.bind("bus")
-    try:
-        assert C.SystemContainment._systemd_user() is False
-        manager = socket.socket(socket.AF_UNIX)
-        manager.bind("systemd/private")
-        try:
-            assert C.SystemContainment._systemd_user() is True
-        finally:
-            manager.close()
-    finally:
-        bus.close()
+    sockets = {str(tmp_path / "bus")}  # the session bus only
+    monkeypatch.setattr(C.Path, "is_socket", lambda self: str(self) in sockets)
+    assert C.SystemContainment._systemd_user() is False
+    sockets.add(str(tmp_path / "systemd" / "private"))
+    assert C.SystemContainment._systemd_user() is True
+
+
+MOUNTS = (
+    "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid 0 0\n"
+    "cgroup2 /sys/fs/cgroup/ro-bind cgroup2 ro,nosuid 0 0\n"
+    "tmpfs /sys/fs/cgroup/plain tmpfs rw 0 0\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("where", "read_only"),
+    [
+        ("/sys/fs/cgroup/delegated", False),  # the rw cgroup2 mount above it
+        ("/sys/fs/cgroup/ro-bind/x", True),  # a read-only bind on an ancestor
+        ("/sys/fs/cgroup/ro-bind", True),  # on the directory itself
+        ("/sys/fs/cgroup/plain/y", True),  # not a cgroup2 mount at all
+        ("/elsewhere", True),  # no mount found
+    ],
+)
+def test_the_effective_mount_of_a_cgroup_directory_decides_read_only(where, read_only):
+    assert C._cgroup_mounted_read_only(C.Path(where), MOUNTS) is read_only
