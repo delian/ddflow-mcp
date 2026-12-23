@@ -18,6 +18,7 @@ from ...services import gates as G
 from ...services import reprobundle as RB
 from ...services import testrunner as TR
 from ...services import testselect as TS
+from ...services.ci.member_probe import command_present
 from ...services.gates.baseline_red_match import _same_failure
 from ...services.gates.baseline_sig import failure_sig
 from .bug_lint import _is_node_id
@@ -90,8 +91,8 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         if not command:
             return _Observation(unavailable="no runnable pytest command")
         reader = TR.reader_for(command, cfg)
-        if reader.locate(tree, test) != test:
-            return None  # The module existed; this particular regression node did not.
+        if command_present(command, cfg)(tree, [test]) is False:
+            return None  # The module existed; this particular regression node or case did not.
         outcome, ev = G.run_command_gate(
             G.GateDef(id="regression_check", title="regression test", command=command),
             tree,

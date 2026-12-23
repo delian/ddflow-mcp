@@ -29,6 +29,7 @@ except ImportError:
     BL = None
 
 TEST = "tests/test_setup_pin.py::test_the_transcript_pin"
+PARAM_TEST = f"{TEST}[new-case]"
 HELPER = "def transcript():\n    return {value!r}\n"
 
 
@@ -59,6 +60,15 @@ def _pin_source(kind: str, long_failure: bool = False) -> str:
     return header + f"    assert transcript() == {expected}\n"
 
 
+def _param_pin_source(cases: list[str]) -> str:
+    return (
+        "import pytest\n\nfrom helpers import transcript\n\n\n"
+        f"@pytest.mark.parametrize('case', {cases!r})\n"
+        "def test_the_transcript_pin(case):\n"
+        "    assert transcript() == 'new transcript\\n', case\n"
+    )
+
+
 def _set_expectation(repo: Path, kind: str, value: str, long_failure: bool = False) -> None:
     if kind == "literal":
         (repo / "tests" / "test_setup_pin.py").write_text(
@@ -86,6 +96,7 @@ def _history(
     new_node: bool = False,
     xdist: bool = False,
     filtered: bool = False,
+    new_param: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
@@ -99,7 +110,9 @@ def _history(
     )
     tests = repo / "tests"
     tests.mkdir()
-    if new_node:
+    if new_param:
+        (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case"]))
+    elif new_node:
         (tests / "test_setup_pin.py").write_text("def test_existing_cover():\n    assert True\n")
     else:
         (tests / "test_setup_pin.py").write_text(_pin_source(kind, long_failure))
@@ -108,7 +121,10 @@ def _history(
     _commit(repo, "the original failing transcript pin")
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "the transcript behaviour is wrong")
 
-    if new_node:
+    if new_param:
+        (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case", "new-case"]))
+        _commit(repo, "add the regression case to an existing parametrisation")
+    elif new_node:
         (tests / "test_setup_pin.py").write_text(_pin_source(kind))
         _commit(repo, "add the regression node to an existing module")
     (tests / "helpers.py").write_text(HELPER.format(value="new transcript\n"))
@@ -151,6 +167,15 @@ def test_xdist_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check
     repair = _history(repo, re_record=False, new_node=True, xdist=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_new_parametrised_case_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_param=True, xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=PARAM_TEST, landed=repair)
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
