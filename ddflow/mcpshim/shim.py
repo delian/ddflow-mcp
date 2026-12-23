@@ -36,6 +36,7 @@ from .. import __version__
 from . import announce as A
 from . import fresh as F
 from . import proto as WP
+from . import retire as RT
 from . import snapshot as S
 from . import stale as ST
 from . import swap as SW
@@ -90,6 +91,7 @@ class Shim:
         self.out: Any = None
         self.gone = False
         self.worker: Worker | None = None
+        self.retiring: list[Worker] = []  # replaced, still finishing calls (mcpshim.retire)
         self.starts: deque[float] = deque()
         self.fatal: dict[str, Any] | None = None  # sticky: the worker's protocol is not ours
         self.pending: dict[int, tuple[Any, bool, str, Worker]] = {}
@@ -355,16 +357,7 @@ class Shim:
             commit_client_response(self, cid, rid, lost(cid), has_id)
 
     def shutdown(self) -> None:
-        w = self.worker
-        if w is None:
-            return
-        if not w.dead and w.send(WP.drain()):
-            with self.cv:
-                self.cv.wait_for(lambda: w.dead, timeout=self.lim["drain_timeout_s"])
-        if not w.dead:
-            w.kill()
-            w.reader.join(5)
-        w.reap()
+        RT.shutdown(self)
 
 
 def main(argv: list[str] | None = None) -> int:
