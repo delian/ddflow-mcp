@@ -76,7 +76,22 @@ PROSE = {
     ),
 }
 
-ALLOWED = {**dict.fromkeys(PROSE, "prose"), **KNOWN_OPEN}
+#: Log prefixes inside the project plugin's JavaScript: ``console.error(`ddflow project hook: ...`)``
+#: names no command; the JS template literal's backticks only look like a code span.
+PLUGIN_LOG_PREFIXES = {
+    ("services/swarm/projectplugin.py", "project hook", line)
+    for line in (
+        "the continuation was not sent",
+        "hook in this opencode; it is not routed",
+        "the event stream ended; session ends are lost",
+    )
+}
+
+ALLOWED = {
+    **dict.fromkeys(PROSE, "prose"),
+    **dict.fromkeys(PLUGIN_LOG_PREFIXES, "log prefix"),
+    **KNOWN_OPEN,
+}
 
 
 def _unresolved(text: str) -> list[str]:
