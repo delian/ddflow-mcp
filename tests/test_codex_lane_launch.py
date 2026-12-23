@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lanes_fixture import T0, Log
-from test_descriptor_codex_headless import fake_codex
+from test_descriptor_codex_headless import FAKE
 from test_lane_launch_generic import _env, request, tpl, tree  # noqa: F401  (fixtures)
 
 from ddflow.adapters import toml as TOML
@@ -32,6 +32,7 @@ from ddflow.services.lanes import auth as AU
 from ddflow.services.lanes import home_config as HC
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
+from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import prepare as PR
 from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
@@ -67,6 +68,18 @@ def consented(t: T.Template):
     return fold(list(log.events), strict=False)
 
 
+def fake_codex(tmp_path) -> OC.Binary:
+    """The fake of the descriptor test, recording into its CODEX_HOME: a confined lane can write
+    nowhere else a test can predict."""
+    d = tmp_path / "cbin"
+    d.mkdir(exist_ok=True)
+    p = d / "codex"
+    text = FAKE.replace('open({rec!r}, "w")', 'open(os.path.join(home, "crecord.json"), "w")')
+    p.write_text(text.format(py=sys.executable))
+    p.chmod(0o755)
+    return OC.Binary("codex", str(p), "0.172.0", True)
+
+
 def launch(tmp_path, tree, t=None, **kw):
     t = t or cx()
     args = {"t": t, "binary": fake_codex(tmp_path), "state": consented(t), **kw}
@@ -76,8 +89,9 @@ def launch(tmp_path, tree, t=None, **kw):
 
 
 def seen(tmp_path, r) -> dict:
-    list(r.driver.events(r.handle, idle_s=10))
-    return json.loads((tmp_path / "crecord.json").read_text())
+    list(r.driver.events(r.handle, idle_s=30))
+    record = Path(r.prep.home) / PR.PRIVATE_DIR / "home" / "crecord.json"
+    return json.loads(record.read_text())
 
 
 def stop(r, repo, home) -> None:
@@ -127,7 +141,7 @@ def test_full_access_outside_a_linked_worktree_starts_nothing(tmp_path, tree, re
     r = launch(tmp_path, (repo, repo, home))  # the primary checkout is no linked worktree
     assert isinstance(r, LN.Refused), r
     assert "worktree" in " ".join(r.reasons)
-    assert not (tmp_path / "crecord.json").exists()
+    assert not list(tmp_path.rglob("crecord.json"))
 
 
 def test_full_access_needs_a_named_worktree_never_the_current_directory(
@@ -145,7 +159,7 @@ def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real
     monkeypatch.setattr(LH, "strength", lambda harness, **_: weak)  # detection at commit only
     r = launch(tmp_path, tree)
     assert isinstance(r, LN.Refused) and "blocking hook" in " ".join(r.reasons), r
-    assert not (tmp_path / "crecord.json").exists()
+    assert not list(tmp_path.rglob("crecord.json"))
 
 
 @pytest.mark.parametrize(
@@ -168,6 +182,16 @@ def test_a_home_config_knob_without_a_home_config_is_refused_at_load(extra):
     )
     with pytest.raises(DescriptorError, match="config_file"):
         HR.parse(text, "x")
+
+
+def test_a_sandboxed_lane_waits_for_ddflows_server(tmp_path, tree, real_home):
+    repo, _wt, home = tree
+    r = launch(tmp_path, tree, cx(full_access=False))
+    assert isinstance(r, LN.Launched), r
+    config = TOML.DEFAULT.loads(seen(tmp_path, r)["config"])
+    # without it the first turn starts before the server is up and finds no ddflow tool
+    assert config["mcp_servers"]["ddflow"]["required"] is True
+    stop(r, repo, home)
 
 
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):
@@ -207,8 +231,7 @@ def test_a_codex_lane_has_a_blocking_hook_in_its_codex_home(tmp_path, tree, real
     doc = json.loads((Path(got["codex_home"]) / "hooks.json").read_text())
     entry = doc["hooks"]["PreToolUse"][0]
     config = TOML.DEFAULT.loads((Path(got["codex_home"]) / "config.toml").read_text())
-    # without it the first turn starts before the server is up and finds no ddflow tool
-    assert config["mcp_servers"]["ddflow"]["required"] is True
+    assert "mcp_servers" not in config  # edit-only: nothing in the lane can record in ddflow
     for tool in ("Bash", "apply_patch", "request_user_input"):
         assert re.search(entry["matcher"], tool), tool
     assert r.prep.level == "prevent"
