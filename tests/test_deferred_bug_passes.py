@@ -9,6 +9,7 @@ prints TAP: nothing is Python.
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 from conftest import run_cli
@@ -91,6 +92,32 @@ def test_a_red_run_credits_the_files_that_passed_in_it(repo):
     _run(repo, "ok 1 - broken", "not ok 2 - fine")
     held = _state(repo).bugs[old]
     assert held.open and len(held.passes) == 1
+
+
+def test_a_pytest_suite_is_read_through_the_report_it_is_asked_for(repo):
+    """The whole way with pytest, whose -q output names no passed test: red, then green once."""
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(
+        f'[gate.unit_tests]\ncommand = "{sys.executable} -m pytest -q -p no:cacheprovider"\n\n'
+        "[ci]\nfull_suite_interval_s = 60\n",
+        "utf-8",
+    )
+    (repo / "test_other.py").write_text("def test_fine():\n    pass\n", "utf-8")
+
+    def run(body: str):
+        (repo / "test_a.py").write_text(body, "utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "suite")
+        sha = _git(repo, "rev-parse", "HEAD")
+        D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
+        return cirun.deferred(repo, run=True)
+
+    run("def test_x():\n    assert 0\n")
+    assert _bug(repo).test_ids == ["test_a.py::test_x"]
+    out = run("def test_x():\n    pass\n")
+    assert out.data["uncredited"] == {} and len(_bug(repo).passes) == 1
+    out = run("def test_renamed():\n    pass\n")
+    assert "not run" in out.data["uncredited"][_bug(repo).id] and len(_bug(repo).passes) == 1
 
 
 @pytest.mark.parametrize("line", ["ok 1 - broken # SKIP no shell", "ok 7 - another"])
