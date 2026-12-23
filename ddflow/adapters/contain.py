@@ -132,7 +132,9 @@ def _cgroup_mounted_read_only(here: Path, table: str | None = None) -> bool:
     """Is the cgroup directory ``here`` on a read-only mount, or not on a cgroup2 mount at all?
     The effective mount is the deepest VISIBLE mount point that is ``here`` or above it: a later
     mount at or above an earlier one's point hides it, and the last entry wins among equals, so a read-only bind placed on
-    ``here`` itself counts. ``table`` is `/proc/self/mounts` text (a test passes its own)."""
+    ``here`` itself counts. Table order stands for mount order: a `mount --move` that reorders
+    the tree without reordering the table is beyond what this read-only probe can see (a mount id
+    walk of `mountinfo` would be the exact answer). ``table`` is `/proc/self/mounts` text."""
     text = table
     if text is None:
         text = Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace")
