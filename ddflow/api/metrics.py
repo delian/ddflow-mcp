@@ -44,12 +44,10 @@ def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selector
     task for each signature due (a deterministic id, so a re-run files nothing twice)."""
     log, cfg, st = _load(repo, agent)
     at = time.time() if now is None else now
-    queue = None
-    if view == "queue":  # `since` is its own window there, read with the delta parser
-        try:
-            queue = queue_inputs(repo, log, cfg, st, since or "", at, agent)
-        except ValueError as exc:
-            return O.failed("metrics", str(exc))
+    try:
+        queue, window = _queue_window(repo, log, cfg, st, view, since or "", at, agent)
+    except ValueError as exc:
+        return O.failed("metrics", str(exc))
     ans = M.run(
         log.read_all(),
         st,
@@ -58,7 +56,7 @@ def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selector
         view=view or "summary",
         item=item or "",
         phase=phase or "",
-        since="" if view == "queue" else since or "",
+        since=window,
         group_by=group_by or "",
         match=match or "",
         probes=(
@@ -92,6 +90,14 @@ def run_metrics(  # noqa: PLR0913 -- one view dispatch and its optional selector
     if not ans.ok:
         return O.nothing("metrics", ans.reason, **data)
     return O.ok("metrics", **data)
+
+
+def _queue_window(repo, log, cfg, st, view: str, since: str, at: float, agent: str):
+    """``(queue inputs, the window M.run reads)``. ``since`` is the queue view's own, read
+    with the delta parser (a ``ValueError`` when bad), so the run is given none."""
+    if view != "queue":
+        return None, since
+    return queue_inputs(repo, log, cfg, st, since, at, agent), ""
 
 
 def _file_research(log, cfg, st, due) -> list[dict]:

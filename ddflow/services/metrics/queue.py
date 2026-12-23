@@ -200,47 +200,63 @@ def _named(ids: list[str], more: int) -> str:
     return ", ".join(ids) + (f" +{more} more" if more else "")
 
 
-def text(data: Mapping[str, Any], cfg: Config, full: bool = False) -> str:
-    """The human form: one headline per figure and ``[delta].rows`` lines under it."""
-    lifted = full and cfg.output.allow_full
-    cap = -1 if lifted else cfg.delta.rows
-    lift = "--full" if cfg.output.allow_full else "[delta].rows"
+class _View:
+    """How much of each list the text shows: ``[delta].rows`` lines, all of them when ``full``."""
 
-    def rows(items: list[str], more: int = 0) -> list[str]:
-        return _listing(items, more, cap, lift)
+    def __init__(self, cfg: Config, full: bool) -> None:
+        self.cap = -1 if full and cfg.output.allow_full else cfg.delta.rows
+        self.lift = "--full" if cfg.output.allow_full else "[delta].rows"
 
-    def ids(part: Mapping[str, Any], key: str) -> str:
-        shown = part[key] if cap < 0 else part[key][:cap]
+    def rows(self, items: list[str], more: int = 0) -> list[str]:
+        return _listing(items, more, self.cap, self.lift)
+
+    def ids(self, part: Mapping[str, Any], key: str) -> str:
+        shown = part[key] if self.cap < 0 else part[key][: self.cap]
         return _named(shown, len(part[key]) - len(shown) + part.get(f"{key}_more", 0))
 
-    tasks, bugs, phases = data["tasks"], data["bugs"], data["phases"]
-    chain, changes = data["chain"], data["changes"]
-    states = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in tasks.items() if k != "total" and n)
-    severity = ", ".join(f"{n} {k}" for k, n in bugs["open_by_severity"].items() if n)
-    out = [
-        f"Tasks: {tasks['total']} ({states or 'none'})",
+
+def _counted(counts: Mapping[str, int], skip: str = "") -> str:
+    return ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in counts.items() if n and k != skip)
+
+
+def _head_lines(data: Mapping[str, Any], v: _View) -> list[str]:
+    tasks, bugs = data["tasks"], data["bugs"]
+    severity = _counted(bugs["open_by_severity"])
+    return [
+        f"Tasks: {tasks['total']} ({_counted(tasks, 'total') or 'none'})",
         f"Bugs: {bugs['total']} ({bugs['open']} open, {bugs['fixed']} fixed, "
         f"{bugs['invalid']} invalid); open by severity: {severity or 'none'}",
-        f"  {bugs['open_without_fix_task']} open without a fix task: {ids(bugs, 'without_fix_task')}",
+        f"  {bugs['open_without_fix_task']} open without a fix task: "
+        f"{v.ids(bugs, 'without_fix_task')}",
+    ]
+
+
+def _phase_lines(phases: Mapping[str, Any], v: _View) -> list[str]:
+    return [
         f"Phases: {phases['total']} ({phases['done']} closed, {phases['open']} open, "
         f"{phases['abandoned']} abandoned); open/done/abandoned, most open first:",
-        *rows(
+        *v.rows(
             [f"{r['id']}: {r['open']}/{r['done']}/{r['abandoned']}" for r in phases["rows"]],
             phases.get("rows_more", 0),
         ),
         "Nearest to closed (open tasks left):",
-        *rows(
+        *v.rows(
             [f"{r['id']}: {r['open']} left, {r['done']} done" for r in phases["nearest"]],
             phases.get("nearest_more", 0),
         ),
-        f"Closed, newest first: {ids(phases, 'closed')}",
+        f"Closed, newest first: {v.ids(phases, 'closed')}",
+    ]
+
+
+def _table_lines(data: Mapping[str, Any], v: _View) -> list[str]:
+    return [
         "Open by priority:",
-        *rows(
+        *v.rows(
             [f"priority {r['priority']}: {r['open']}" for r in data["priority"]],
             data.get("priority_more", 0),
         ),
         "Waves: open/done/abandoned",
-        *rows(
+        *v.rows(
             [
                 f"wave {r['wave']}: {r['open']}/{r['done']}/{r['abandoned']}"
                 f" ({', '.join(r['spellings'])})"
@@ -249,18 +265,33 @@ def text(data: Mapping[str, Any], cfg: Config, full: bool = False) -> str:
             data.get("waves_more", 0),
         ),
     ]
-    links = chain["ids"] if cap < 0 else chain["ids"][:cap]
-    tail = (
-        f" -> +{chain['length'] - len(links)} more ({lift})" if len(links) < chain["length"] else ""
-    )
-    out.append(
-        f"Longest open chain: {chain['reason'] or chain['length']}"
-        + (f": {' -> '.join(links)}{tail}" if links else "")
-    )
+
+
+def _chain_line(chain: Mapping[str, Any], v: _View) -> str:
+    links = chain["ids"] if v.cap < 0 else chain["ids"][: v.cap]
+    left = chain["length"] - len(links)
+    tail = f" -> +{left} more ({v.lift})" if left else ""
+    path = f": {' -> '.join(links)}{tail}" if links else ""
+    return f"Longest open chain: {chain['reason'] or chain['length']}{path}"
+
+
+def _change_lines(changes: Mapping[str, Any], v: _View) -> list[str]:
     counts = changes["counts"]
-    out.append(
-        f"Since {changes['since']}: "
-        + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in counts.items())
-    )
-    out.extend(f"  {k.replace('_', ' ')}: {ids(changes, k)}" for k, n in counts.items() if n)
+    head = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in counts.items())
+    return [
+        f"Since {changes['since']}: {head}",
+        *(f"  {k.replace('_', ' ')}: {v.ids(changes, k)}" for k, n in counts.items() if n),
+    ]
+
+
+def text(data: Mapping[str, Any], cfg: Config, full: bool = False) -> str:
+    """The human form: one headline per figure and ``[delta].rows`` lines under it."""
+    v = _View(cfg, full)
+    out = [
+        *_head_lines(data, v),
+        *_phase_lines(data["phases"], v),
+        *_table_lines(data, v),
+        _chain_line(data["chain"], v),
+        *_change_lines(data["changes"], v),
+    ]
     return "\n".join(out) + "\n"
