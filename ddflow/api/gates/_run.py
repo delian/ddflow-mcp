@@ -31,6 +31,7 @@ from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
+from ...services.gates import suite_shape as SS
 from ...services.identity import agent_marker
 from .._base import _load
 from ..gate_guard import guard_record
@@ -120,6 +121,14 @@ def _record_gate_started(log, item, gate, forced) -> str | None:
             CLOCK.sleep(min(5.0, remaining))
             if CLOCK.monotonic() >= deadline:
                 return "the events.lock stayed held past the retry bound"
+
+
+def _expected_s(cfg, gdef) -> int:
+    """How long this gate run may take, for its started-marker: the gate's timeout, plus the
+    suite-slot wait when the command queues for one, itself or in the `ci run` it nests
+    (B-gate-run-marker-omits-suite-wait). An unlimited timeout stays 0, "unknown"."""
+    queues = gdef.timeout_s > 0 and (SS._runs_whole_suite(gdef) or SS._runs_nested_ci(gdef.command))
+    return RUN.span_s(gdef.timeout_s, cfg.ci.suite_wait_s if queues else 0)
 
 
 def _start_marker_and_record(repo, item, gate, started_on, log, forced, expected_s):
@@ -247,7 +256,7 @@ def run(
             return covered
         started_on = G.tree_identity(cwd)
         marker, start_refusal = _start_marker_and_record(
-            repo, item, gate, started_on, log, forced, gdef.timeout_s
+            repo, item, gate, started_on, log, forced, _expected_s(cfg, gdef)
         )
         if start_refusal is not None:
             return start_refusal
