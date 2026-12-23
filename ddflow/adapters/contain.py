@@ -19,6 +19,7 @@ what each tier does when it is applied is theirs, and a lower tier is always nam
 
 from __future__ import annotations
 
+import ctypes
 import re
 import sys
 from dataclasses import dataclass
@@ -187,12 +188,10 @@ class SystemContainment:
         if not sys.platform.startswith("linux"):
             return False
         try:
-            import ctypes
-
             got = ctypes.c_int(0)
             libc = ctypes.CDLL(None, use_errno=True)
             return libc.prctl(37, ctypes.byref(got), 0, 0, 0) == 0
-        except (OSError, AttributeError, ImportError):
+        except (OSError, AttributeError):
             return False
 
     @staticmethod
