@@ -92,6 +92,7 @@ class SuiteRun:
         seen = f"seen again; suspects: {', '.join(suspects) or 'unknown'}\n"
         texts = {bid: seen + self._evidence(ids) for bid, ids in found.items()}
         done: set[str] = set()
+        taskless: list[str] = []
         with transaction_state(log) as now:
             for bid, ids in found.items():
                 bug = now.bugs.get(bid)
@@ -100,8 +101,11 @@ class SuiteRun:
                 data: dict = {"found_evidence": texts[bid], "suite_run": self.facts}
                 if bug.test_ids:
                     data["test_ids"] = list(dict.fromkeys([*bug.test_ids, *ids]))
+                was_open = bug.open
+                if BP.filed_by_run(bug) and not (was_open and bug.fix_task):
+                    taskless.append(bid)  # the closure dropped it, or a run died before filing it
                 log.append("bug.found", bid, data)  # before the reopen, which forgets the passes
-                if not bug.open:
+                if not was_open:
                     why = f"its tests fail again at {self.head[:12]}"
                     log.append(
                         "bug.reopened", bid,
@@ -111,7 +115,7 @@ class SuiteRun:
                 self.sighted.append(bid)
                 done.update(ids)
         if cfg.bugs.file_task:
-            for bid in self.reopened:  # the closure dropped its fix task
+            for bid in taskless:
                 bug_file_tasks(self.repo, bug_id=bid, agent=agent)
         return [i for i in failing if i not in done]
 

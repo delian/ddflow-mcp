@@ -173,13 +173,22 @@ def junit(text: str) -> list[Row]:
     return out
 
 
+#: What some writers say in an attribute instead of a child element (ctest, googletest).
+_JUNIT_FAILED = {"fail", "failed", "error"}
+_JUNIT_NOT_RUN = {"notrun", "skipped", "disabled", "suppressed"}
+
+
 def junit_cases(text: str) -> list[tuple[str, str, str]]:
     """``(classname, name, status)`` of every ``<testcase>``: passed, failed or skipped."""
     out: list[tuple[str, str, str]] = []
     for case in _CASE.finditer(text):
         body = _OUTPUT.sub("", case["body"] or "")
-        status = "failed" if _BAD.search(body) else "skipped" if "<skipped" in body else PASSED
         attrs = _attrs(case["attrs"])
+        said = {attrs.get("status", "").lower(), attrs.get("result", "").lower()}
+        if _BAD.search(body) or said & _JUNIT_FAILED:
+            status = "failed"
+        else:
+            status = "skipped" if "<skipped" in body or said & _JUNIT_NOT_RUN else PASSED
         out.append((attrs.get("classname", ""), attrs.get("name", ""), status))
     return out
 

@@ -159,7 +159,8 @@ _FAILED_ON = re.compile(r"^deferred whole-suite run \([^)]*\) on ([0-9a-f]{7,64}
 
 def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
     """The whole-suite run that saw the bug's tests fail (`suite_run` {sha, run}). A failure
-    after a pass means the bug alternates: `flaky` sticks, and the passes count from zero."""
+    after a pass means the bug alternates: `flaky` sticks, and the passes count from zero. One
+    after the bug was closed as stopped failing (another clone's run) contradicts the closure."""
     run = data.get("suite_run")
     if run is None and (said := _FAILED_ON.search(str(data.get("found_evidence") or ""))):
         run = {"sha": said[1]}
@@ -167,6 +168,7 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
         return
     bug.flaky = bug.flaky or bool(bug.passes)
     bug.passes = []
+    bug.stopped_at = bug.passed_sha = ""
     bug.failed_sha, bug.failed_run = str(run["sha"]), str(run.get("run") or "")
 
 
@@ -183,13 +185,16 @@ def _h_bug_run_passed(st: State, ev: Event) -> None:
 
 def _h_bug_stopped_failing(st: State, ev: Event) -> None:
     """Closed as no longer failing, fix not identified. An event without both commits and the
-    runs closes nothing: the claim is exactly that evidence."""
+    runs closes nothing: the claim is exactly that evidence. Nor does one for a bug that is flaky
+    by now (a failure another clone recorded), or whose two commits are one."""
     d = ev.data
     bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
     if bug.stopped_at or not (d.get("failed_sha") and d.get("passed_sha") and d.get("runs")):
         return
-    bug.stopped_at = ev.ts
-    bug.failed_sha, bug.passed_sha = str(d["failed_sha"]), str(d["passed_sha"])
+    failed, passed = str(d["failed_sha"]), str(d["passed_sha"])
+    if bug.flaky or same_commit(failed, passed):
+        return
+    bug.stopped_at, bug.failed_sha, bug.passed_sha = ev.ts, failed, passed
 
 
 def _h_bug_tagged(st: State, ev: Event) -> None:

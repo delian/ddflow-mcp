@@ -114,6 +114,19 @@ def test_go_json_records_are_read_too():
     assert list(_declared("go").unpassed(text, "", ["a", "s"])) == ["s"]
 
 
+def test_junit_attributes_say_a_test_did_not_run():
+    text = "".join(
+        f'<testcase name="{name}" {said}/>'
+        for name, said in [
+            ("a", 'status="run"'),
+            ("b", 'status="notrun"'),
+            ("c", 'status="run" result="skipped"'),
+            ("d", 'status="fail"'),
+        ]
+    )
+    assert list(_declared("junit-xml").unpassed(text, "", ["a", "b", "c", "d"])) == ["b", "c", "d"]
+
+
 def test_a_test_that_passes_in_one_place_and_fails_in_another_did_not_pass():
     text = "--- PASS: a (0.00s)\n--- FAIL: a (0.00s)\n"
     assert _declared("go").unpassed(text, "", ["a"]) == {"a": "failed"}

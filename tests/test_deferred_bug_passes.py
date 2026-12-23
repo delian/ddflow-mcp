@@ -247,6 +247,33 @@ def test_old_logs_replay_and_a_closure_without_evidence_closes_nothing():
     assert len(fold(twice).bugs["B1"].passes) == 1
 
 
+def test_a_failure_another_clone_recorded_undoes_or_prevents_the_closure():
+    a, b = "a" * 40, "b" * 40
+    found = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": a, "run": "r0"}})
+    passed = _ev(2, "bug.run_passed", {"sha": b, "run": "r1"})
+    closed = {"failed_sha": a, "passed_sha": b, "runs": [{"sha": b, "run": "r1"}]}
+    again = {"suite_run": {"sha": b, "run": "r2"}}
+    late = [found, passed, _ev(3, "bug.stopped_failing", closed), _ev(4, "bug.found", again)]
+    early = [found, passed, _ev(3, "bug.found", again), _ev(4, "bug.stopped_failing", closed)]
+    for events in (late, early):
+        bug = fold(events).bugs["B1"]
+        assert bug.open and bug.flaky
+    assert fold(late[:3]).bugs["B1"].resolution == "stopped_failing"
+    same = _ev(2, "bug.stopped_failing", {**closed, "passed_sha": a})
+    assert fold([found, same]).bugs["B1"].open
+
+
+def test_a_reopened_bug_left_without_a_task_gets_one_at_the_next_failure(repo):
+    _run(repo, *RED)
+    bug = _bug(repo)
+    log = _load(repo, "")[0]  # a run that died between the reopen and the filing of the task
+    log.append("task.removed", bug.fix_task, {"reason": "closed"})
+    log.append("bug.reopened", bug.id, {"reason": "x", "fix_task": ""})
+    _run(repo, *RED)
+    task = _state(repo).items[_bug(repo).fix_task]
+    assert not task.removed and not task.terminal
+
+
 def test_a_bug_filed_before_the_commit_was_a_field_reads_it_from_its_evidence():
     from ddflow.services.ci import bug_passes as BP
 
