@@ -30,7 +30,9 @@ except ImportError:
     BL = None
 
 TEST = "tests/test_setup_pin.py::test_the_transcript_pin"
+DYNAMIC_TEST = "tests/test_setup_pin.py::test_generated"
 PARAM_TEST = f"{TEST}[new-case]"
+OLD_PARAM_TEST = f"{TEST}[old-case]"
 INHERITED_TEST = "tests/test_setup_pin.py::TestChild::test_the_transcript_pin"
 CLASS_PARAM_TEST = f"{INHERITED_TEST}[new-case]"
 INHERITED_PARAM_TEST = CLASS_PARAM_TEST
@@ -69,7 +71,18 @@ def _param_pin_source(cases: list[str]) -> str:
         "import pytest\n\nfrom helpers import transcript\n\n\n"
         f"@pytest.mark.parametrize('case', {cases!r})\n"
         "def test_the_transcript_pin(case):\n"
-        "    assert transcript() == 'new transcript\\n', case\n"
+        "    assert transcript() == 'new transcript\\n', case\n\n\n"
+        "def test_existing_cover():\n    assert True\n"
+    )
+
+
+def _dynamic_pin_source() -> str:
+    return (
+        "from pathlib import Path\n\nfrom helpers import transcript\n\n\n"
+        "def _pin():\n"
+        "    expected = Path(__file__).with_suffix('.txt').read_text()\n"
+        "    assert transcript() == expected\n\n\n"
+        "globals()['test_' + 'generated'] = _pin\n"
     )
 
 
@@ -120,19 +133,23 @@ def _assert_green(repo: Path) -> None:
 
 
 def _write_initial_node(
-    tests: Path, kind: str, long_failure: bool, new_node: str, inherited: bool
+    tests: Path, kind: str, long_failure: bool, new_node: str, existing: str
 ) -> None:
-    if inherited or new_node.startswith("inherited"):
+    inherited = existing == "inherited" or new_node.startswith("inherited")
+    if inherited:
         (tests / "shared_checks.py").write_text(
             _inherited_base_source(
-                pin=inherited or new_node == "inherited-case", cover=new_node == "inherited"
+                pin=existing == "inherited" or new_node == "inherited-case",
+                cover=new_node == "inherited",
             )
         )
-    if new_node == "class-case":
+    if existing == "dynamic":
+        source = _dynamic_pin_source()
+    elif new_node == "class-case":
         source = _class_pin_source(parametrized=False)
     elif new_node == "case-transition":
         source = _pin_source(kind)
-    elif inherited or new_node.startswith("inherited"):
+    elif inherited:
         source = _inherited_pin_source()
     elif new_node == "case":
         source = _param_pin_source(["old-case"])
@@ -178,15 +195,15 @@ def _history(
     long_failure: bool = False,
     new_node: str = "",
     xdist: bool = False,
-    filtered: bool = False,
+    filtered: str = "",
     usage_error: bool = False,
-    inherited: bool = False,
+    existing: str = "",
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
     options = "-q -n 2" if xdist else "-q"
     if filtered:
-        options += " -k does_not_match"
+        options += f" {filtered}"
     if usage_error:
         options += " --definitely-not-a-pytest-option"
     if not traceback:
@@ -196,7 +213,7 @@ def _history(
     )
     tests = repo / "tests"
     tests.mkdir()
-    _write_initial_node(tests, kind, long_failure, new_node, inherited)
+    _write_initial_node(tests, kind, long_failure, new_node, existing)
     _set_expectation(repo, kind, "new transcript\n", long_failure)
     (tests / "helpers.py").write_text(HELPER.format(value="old transcript\n"))
     _commit(repo, "the original failing transcript pin")
@@ -316,13 +333,60 @@ def test_a_declared_parent_only_listing_does_not_prove_child_absence(repo, monke
     assert not BL._listing_proves_absent(repo, None, "run-tests", repo, child, reader)
 
 
+def test_collection_uses_the_isolated_regression_gate(repo, monkeypatch):
+    gate_ids = []
+
+    def collected(gate, _tree, **kwargs):
+        gate_ids.append(gate.id)
+        kwargs["keep_output"](f"{TEST}\n")
+        return "passed", {}
+
+    monkeypatch.setattr(BL.G, "run_command_gate", collected)
+
+    assert not BL._listing_proves_absent(repo, None, "pytest", repo, TEST, BL.TR.PYTEST)
+    assert gate_ids == ["regression_check"]
+
+
 def test_xdist_a_filtered_existing_node_is_not_a_missing_test(repo):
-    repair = _history(repo, re_record=False, xdist=True, filtered=True)
+    repair = _history(repo, re_record=False, xdist=True, filtered="-k does_not_match")
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
     assert out.exit == REFUSED, out
     assert "different failure" in out.reason, out.reason
+
+
+def test_a_dynamic_existing_node_is_not_a_missing_test(repo, monkeypatch):
+    compared = []
+
+    def different_failure(candidate, reported):
+        compared.append((candidate, reported))
+        return False
+
+    monkeypatch.setattr(BL, "_same_failure", different_failure)
+    repair = _history(repo, re_record=False, existing="dynamic")
+
+    out = api.bug_fixed(repo, "B1", regression_test=DYNAMIC_TEST, landed=repair)
+
+    assert out.exit == REFUSED, out
+    assert compared, "a dynamically defined existing test was not compared"
+
+
+def test_a_filtered_existing_parametrized_case_is_not_a_missing_test(repo):
+    repair = _history(repo, re_record=False, new_node="case", xdist=True)
+    _cli(
+        repo,
+        "config",
+        "--set",
+        "gate.unit_tests.command",
+        f"{sys.executable} -m pytest -q -n 2 -k test_existing_cover",
+    )
+
+    out = api.bug_fixed(repo, "B1", regression_test=OLD_PARAM_TEST, landed=repair)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 
 def test_an_inherited_existing_node_is_not_a_missing_test(repo, monkeypatch):
@@ -333,7 +397,7 @@ def test_an_inherited_existing_node_is_not_a_missing_test(repo, monkeypatch):
         return False
 
     monkeypatch.setattr(BL, "_same_failure", different_failure)
-    re_record = _history(repo, re_record=True, inherited=True)
+    re_record = _history(repo, re_record=True, existing="inherited")
 
     out = api.bug_fixed(repo, "B1", regression_test=INHERITED_TEST, landed=re_record)
 
