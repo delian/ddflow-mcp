@@ -26,6 +26,7 @@ from ..infra import hostinfo as H
 from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
+from ..services.lanes import auth as AU
 from ..services.lanes import capacity as CAP
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
@@ -60,7 +61,10 @@ def _depth_of(caller: str, given: int, entries: list[REG.Entry]) -> int:
 
 def _route_facts(repo: Path, cfg: Any, t: T.Template) -> tuple[str, tuple[str, ...], str]:
     """(the key variable NAME the route needs and this process lacks, the endpoint headroom
-    refusals, why the route could not be read)."""
+    refusals, why the route could not be read). A harness login may name no route: it has no
+    key and no endpoint to judge."""
+    if t.auth == AU.HARNESS_LOGIN and not t.route:
+        return "", (), ""
     cat = modelreg.load(local_dir=Path(repo) / LOCAL)
     ep = E.resolve(cat, t.route, t.model, require_tools=False)
     if not isinstance(ep, E.Endpoint):

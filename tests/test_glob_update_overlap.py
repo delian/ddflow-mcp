@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import contextmanager
 
 from conftest import run_cli
 from helpers import items_of as _items
@@ -56,6 +57,113 @@ def test_partial_widening_accepts_the_non_overlapping_subset(repo):
     item = _items(repo)["M1"]
     assert item.globs == ["mine.py", "docs/r.md"], item.globs
     assert item.lease.globs == ["mine.py", "docs/r.md"], item.lease.globs
+
+
+def test_each_withheld_glob_names_the_holder_reason_and_way_forward(repo):
+    """B218f553414: a partial widening explains every withheld glob on the wire and CLI."""
+    _setup(repo)
+    run_cli(repo, "task", "add", "H2", "--title", "H2 fixture", "--globs", "docs/**")
+    assert A.claim(repo, "H2", no_worktree=True, agent="agent-docs").ok
+
+    ok = AI.update(
+        repo,
+        "M1",
+        AI.ItemEdit(globs=["mine.py", "docs/**", "pkg/gates/x.py", "free.py"]),
+        agent=ME,
+    )
+
+    assert ok.ok, ok.reason
+    assert ok.data["globs_withheld"] == ["docs/**", "pkg/gates/x.py"], ok.data
+    assert ok.data["globs_withheld_detail"] == [
+        {
+            "glob": "docs/**",
+            "item": "H2",
+            "holder": "agent-docs",
+            "overlaps": "docs/**",
+            "reason": "live_lease_overlap",
+        },
+        {
+            "glob": "pkg/gates/x.py",
+            "item": "H1",
+            "holder": HOLDER,
+            "overlaps": "pkg/gates/**",
+            "reason": "live_lease_overlap",
+        },
+    ], ok.data
+    note = ok.data["globs_withheld_note"]
+    for expected in ("docs/**", "H2", "agent-docs", "pkg/gates/x.py", "H1", HOLDER):
+        assert expected in note, note
+    assert "every accepted/current glob" in note and "narrow" in note, note
+    assert "`--globs` replaces the whole list" in note and "`--queue`" in note, note
+    assert "ddflow wait --lease H2" in note and "ddflow wait --lease H1" in note, note
+    assert "<item>" not in note and "does not retry automatically" in note, note
+
+    from ddflow.surfaces.update_message import update_message
+
+    cli = update_message("M1", ok.data)
+    assert note in cli, cli
+
+
+def test_many_holders_stay_one_row_per_withheld_glob(repo):
+    """A cartesian overlap set cannot multiply update's JSON and CLI output (bounded reply)."""
+    _setup(repo)
+    for n in (2, 3):
+        run_cli(repo, "task", "add", f"H{n}", "--title", "holder", "--globs", f"h{n}/**")
+        assert A.claim(repo, f"H{n}", no_worktree=True, agent=f"agent-h{n}").ok
+    requested = [f"**/f{n}.py" for n in range(6)]
+
+    ok = AI.update(repo, "M1", AI.ItemEdit(globs=["mine.py", "free.py", *requested]), agent=ME)
+
+    assert ok.ok, ok.reason
+    assert ok.data["globs_withheld"] == requested
+    rows = ok.data["globs_withheld_detail"]
+    assert [row["glob"] for row in rows] == requested
+    assert len(rows) == len(requested)
+    assert all(row["additional_overlaps"] == 2 for row in rows), rows
+    assert all(row["item"] == "H1" and row["holder"] == HOLDER for row in rows), rows
+    assert len(ok.data["globs_withheld_note"]) < 10000
+
+
+def test_withheld_details_sample_lease_liveness_inside_the_append_lock(repo, monkeypatch):
+    """The diagnostics must not use a stale clock sample from before lock contention."""
+    _setup(repo)
+    from ddflow.api.items import _edit
+
+    class Clock:
+        now = 1000.0
+
+        def wall(self):
+            return self.now
+
+    clock = Clock()
+    real_transaction = EventLog.transaction
+
+    @contextmanager
+    def contended_transaction(self, *args, **kwargs):
+        with real_transaction(self, *args, **kwargs):
+            clock.now += 25.0  # another writer made us wait after acquiring the lock
+            yield
+
+    seen = []
+    real_plan = L.plan_retarget
+
+    def plan_retarget(*args, **kwargs):
+        seen.append(kwargs["now"])
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(_edit, "CLOCK", clock)
+    monkeypatch.setattr(EventLog, "transaction", contended_transaction)
+    monkeypatch.setattr(L, "plan_retarget", plan_retarget)
+
+    ok = AI.update(
+        repo,
+        "M1",
+        AI.ItemEdit(globs=["mine.py", "docs/free.md", "pkg/gates/x.py"]),
+        agent=ME,
+    )
+
+    assert ok.ok, ok.reason
+    assert seen == [clock.now], (seen, clock.now)
 
 
 def test_refusal_names_holder_age_pairs_and_a_narrower_glob(repo):

@@ -34,7 +34,7 @@ COMMANDS: tuple[Command, ...] = (
             owner_pid=int(a.get("owner_pid") or 0),
             agent=agent,
         ),
-        payload=("open", "entries", "lookalikes", "reaped", "recorded", "text"),
+        payload=("open", "entries", "lookalikes", "reaped", "recorded", "tiers", "text"),
         render=lambda out, a: out.data["text"],
         params=(
             Param(

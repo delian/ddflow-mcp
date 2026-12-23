@@ -4841,6 +4841,19 @@
           disconnects, before it kills the worker and answers what was in flight with
           a typed `worker_lost` error (ceiling 600). Read by the shim from the
           interface snapshot.
+      mcp.shim_retiring_max = 3   [default]
+          How many replaced workers may keep serving their running calls at the same
+          time, per connection; each holds its own memory, up to a few GB on a large
+          log. At the cap a busy worker is not replaced after a source change: it
+          stays current, on the code it started with, until one of the others is gone
+          (ceiling 16). Read by the shim from the interface snapshot.
+      mcp.shim_retire_max_s = 21600.0   [default]
+          The longest, in seconds, a replaced worker is left to the calls it still
+          serves before the shim kills it and answers them with a typed `worker_lost`
+          error, so a call that hangs cannot keep a worker forever. A replaced worker
+          that serves nothing gets `shim_drain_timeout_s` to exit. The default is that
+          of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling
+          86400, floor 1). Read by the shim from the interface snapshot.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
@@ -5792,6 +5805,18 @@
           the project (`ddflow config procs.lookalike ...`), for this machine (add
           --local), per run (DDFLOW_PROCS_LOOKALIKE), or over MCP with
           `ddflow_configure`.
+      procs.containment_floor = 0   [default]
+          The least containment tier ddflow accepts for a process it starts that dies
+          with its owner (0..3): 3 a transient systemd user scope, 2 a delegated
+          cgroup, 1 a subreaper supervisor, 0 the process group with an owner watcher.
+          A host that offers less than a floor above 0 is REFUSED by the decision
+          (`ddflow.adapters.contain.decide`, with the tier it has) instead of falling
+          back silently; a spawn site refuses once it consults that decision, and
+          `ddflow procs` shows the decision per lifetime today. 0 (default) accepts
+          any tier, even none; `ddflow procs` shows what this host offers. A durable
+          process is never contained. Change it for the project (`ddflow config
+          procs.containment_floor ...`), for this machine (add --local), per run
+          (DDFLOW_PROCS_CONTAINMENT_FLOOR), or over MCP with `ddflow_configure`.
       prompts.review_system = ''   [default]
           Path to the reviewer's system prompt template, replacing the shipped one.
           `ddflow prompts eject` writes an editable copy into .ddflow/prompts/ to
