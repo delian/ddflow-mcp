@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "procs.reap"
+old = '"request"'
+new = '"request"'
+why = "[procs].reap gains the value 'auto': an opt-in bounded reap pass inside `ddflow cleanup --apply` (PC-reap-pass). The default stays 'request'."
+effect = "a project that set no value is unchanged; only a project that sets reap = auto gets the automatic pass"

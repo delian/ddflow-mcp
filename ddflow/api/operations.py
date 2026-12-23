@@ -51,6 +51,7 @@ from ._base import _load
 from .cleanup_force import annotate as _force_annotate
 from .cleanup_force import item as _force_item
 from .cleanup_force import sweep as _force_sweep
+from .cleanup_procs import reap_pass
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_document, pins_no_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
@@ -129,6 +130,7 @@ def _cleanup_all(
     """`cleanup` with no item: the report of every tree, branch and salvage folder, and with
     `apply` or `force` what that does."""
     log, cfg, _ = _load(repo, agent)
+    reaped = reap_pass(repo, cfg, log, agent=agent) if apply else []  # `[procs].reap = auto` only
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)
     if not force:
@@ -144,7 +146,7 @@ def _cleanup_all(
         "needs_human": len(plan.needs_human),
         "actionable": len(plan.actionable),
         "applied": apply,
-        "performed": [],
+        "performed": list(reaped),
         "_render": {"plan": plan, "salvage": kept},
     }
     if not plan.trees and not plan.stale_branches and not kept:
@@ -153,7 +155,7 @@ def _cleanup_all(
         )
     if apply:
         # The log, so each removal re-checks for a claim under the append lock.
-        data["performed"] = CL.apply(repo, cfg, plan, log=log)
+        data["performed"] += CL.apply(repo, cfg, plan, log=log)
         # Re-plained: a tree claimed mid-sweep changed kind, and the rows must say so.
         data["trees"] = [plain(t) for t in plan.trees]
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]

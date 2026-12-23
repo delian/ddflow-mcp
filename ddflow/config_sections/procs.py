@@ -26,8 +26,8 @@ class ProcsConfig:
 
     reap: str = knob(
         "request",
-        doc="May ddflow stop an orphaned process of its own ledger: 'request' (default) when someone runs `ddflow procs --reap` (CLI) or `ddflow_view action=procs reap=true` (MCP); 'off' never. Only a process the ledger shows ddflow started (boot id + pid + kernel start time re-checked at the moment of the signal, with its owner gone) is ever signalled: SIGTERM, the grace, then SIGKILL. A recycled pid, a changed command line, a live owner, this process and its own group are never signalled, and a process of unknown origin is only LISTED, never stopped. No automatic pass runs: nothing reaps unless asked. Change it for the project (`ddflow config procs.reap ...`), for this machine (add --local), per run (DDFLOW_PROCS_REAP), or over MCP with `ddflow_configure`; an organisation locks it in its shared config.",
-        choices=("request", "off"),
+        doc="May ddflow stop an orphaned process of its own ledger: 'request' (default) when someone runs `ddflow procs --reap` (CLI) or `ddflow_view action=procs reap=true` (MCP); 'auto' also lets `ddflow cleanup --apply` run one bounded pass without being asked (opt-in; it tells what it stopped, in its output and the caller's inbox); 'off' never. Only a process the ledger shows ddflow started (boot id + pid + kernel start time re-checked at the moment of the signal, with its owner gone) is ever signalled: SIGTERM, the grace, then SIGKILL. A recycled pid, a changed command line, a live owner, this process and its own group are never signalled, and a process of unknown origin is only LISTED, never stopped. No automatic pass runs: nothing reaps unless asked. Change it for the project (`ddflow config procs.reap ...`), for this machine (add --local), per run (DDFLOW_PROCS_REAP), or over MCP with `ddflow_configure`; an organisation locks it in its shared config.",
+        choices=("request", "auto", "off"),
         strictest=("off", "no process is ever stopped by ddflow's reaper"),
     )
     grace_s: int = knob(
