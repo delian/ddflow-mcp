@@ -263,6 +263,15 @@ def _fold_claiming_session_windows(it: Item, key: tuple[str, float], d: dict[str
         _fold_claiming_session(it.lease, d)
 
 
+def _window_pass_needed(it: Item) -> bool:
+    """The renewal's fast path (B-gap-log-scale). The displayed claim may be contested or on
+    the record too: its window widens there as well, and whatever it now overlapped joins
+    it. With neither a contest nor a displaced claim on the item there is nothing to widen
+    and nothing to meet (the displayed claim never clashes with itself), which is nearly
+    every renewal: skip building the claim windows for it."""
+    return bool(it.lease_contest or it.displaced)
+
+
 def _h_lease_renewed(st: State, ev: Event) -> None:
     it = st.items.get(ev.subject)
     if not it:
@@ -292,12 +301,7 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
     if at < it.lease.renewed_at:
         return
     it.lease.renewed_at = at
-    # The displayed claim may be contested or on the record too: its window widens
-    # there as well, and whatever it now overlapped joins it. With neither a contest nor
-    # a displaced claim on the item there is nothing to widen and nothing to meet (the
-    # displayed claim never clashes with itself), which is nearly every renewal: skip
-    # building the claim windows for it (B-gap-log-scale).
-    if it.lease_contest or it.displaced:
+    if _window_pass_needed(it):
         _widen(it, _key(_claim(it.lease)), at)
         rivals = _clashing(_known(it), _claim(it.lease))
         if rivals:

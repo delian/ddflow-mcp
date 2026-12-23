@@ -204,56 +204,51 @@ def test_the_window_is_never_wider_than_the_heartbeat():
     assert renew_window(c) == 120
 
 
+def _always_run_the_window_pass(monkeypatch) -> list[str]:
+    """The oracle: the real renewal handler with the fast path's skip switched off, so it
+    can never fall behind the handler. Returns the ids the pass ran for."""
+    from ddflow.core.handlers import leases
+
+    ran: list[str] = []
+    monkeypatch.setattr(leases, "_window_pass_needed", lambda it: ran.append(it.id) or True)
+    return ran
+
+
 def test_the_renewal_fast_path_folds_identically_to_the_full_window_logic(any_log, monkeypatch):  # noqa: F811
     """A renewal on an item with no contest and nothing displaced skips the claim-window
     pass; the fold is the same as when the pass always runs (a contested log included)."""
-
-    # simplest faithful oracle: the original handler body, kept here verbatim
-    def original(st, ev):
-        from ddflow.core.handlers.leases import (
-            _clashing,
-            _join,
-            _key,
-            _known,
-            _late_renewal,
-            _widen,
-        )
-        from ddflow.core.records import _claim
-
-        it = st.items.get(ev.subject)
-        if not it:
-            return
-        d = ev.data
-        stale = it.lease is not None and "at" in d and float(d["at"]) < it.lease.acquired_at
-        if "holder" in d and (it.lease is None or d["holder"] != it.lease.holder or stale):
-            _late_renewal(it, d)
-            return
-        if not it.lease:
-            return
-        at = float(d.get("at", it.lease.renewed_at))
-        if at < it.lease.renewed_at:
-            return
-        it.lease.renewed_at = at
-        _widen(it, _key(_claim(it.lease)), at)
-        rivals = _clashing(_known(it), _claim(it.lease))
-        if rivals:
-            _join(it, [_claim(it.lease), *rivals])
-        for k in ("worktree", "branch"):
-            if k in d:
-                setattr(it.lease, k, d[k])
-                setattr(it, k, d[k] or getattr(it, k))
-        if "globs" in d:
-            it.lease.globs = list(d["globs"])
-        if "resources" in d:
-            it.lease.resources = list(d["resources"])
-
-    from ddflow.core import model
-
     events = any_log.read_all()
     fast = repr(fold(events, strict=False).items)
     with monkeypatch.context() as m:
-        m.setitem(model.HANDLERS, "lease.renewed", original)
+        ran = _always_run_the_window_pass(m)
         assert repr(fold(events, strict=False).items) == fast
+    assert ran
+
+
+def test_a_renewal_reaching_a_displaced_claim_is_not_skipped_by_the_fast_path(monkeypatch):
+    """The displaced-only case, built by hand so no log has to happen to hold it: the
+    renewal stretches the displayed window over a claim on the record, which is a contest."""
+    from ddflow.core.events import Event
+    from ddflow.core.handlers.leases import _h_lease_renewed
+    from ddflow.core.records import Item, State, _claim
+
+    def renewed() -> Item:
+        item = Item("T1", "task")
+        item.lease = Lease("a", 100.0, 100.0, 50, event="mine")
+        other = _claim(Lease("b", 200.0, 200.0, 50, event="theirs"))
+        item.displaced = [{**other, "by": _claim(item.lease)}]
+        st = State()
+        st.items["T1"] = item
+        data = {"holder": "a", "at": 210.0, "event": "mine"}
+        _h_lease_renewed(st, Event(kind="lease.renewed", subject="T1", agent="a", data=data))
+        return item
+
+    fast = renewed()
+    assert {c["event"] for c in fast.lease_contest} == {"mine", "theirs"}
+    with monkeypatch.context() as m:
+        ran = _always_run_the_window_pass(m)
+        assert repr(renewed()) == repr(fast)
+    assert ran == ["T1"]
 
 
 def test_tasks_below_a_phase_equal_the_full_scan_in_the_same_order(any_log):  # noqa: F811
@@ -326,30 +321,7 @@ def _random_lease_log(seed: int) -> list[Event]:
 
 def test_the_renewal_fast_path_is_the_old_fold_on_random_contested_logs(monkeypatch):
     """Late renewals, rival holders, releases and expiries in random order: the guarded
-    handler and the original (always run the window pass) fold to the same items."""
-    from ddflow.core import model, records
-    from ddflow.core.handlers import leases as H
-
-    def original(st, ev):
-        it = st.items.get(ev.subject)
-        if not it:
-            return
-        d = ev.data
-        stale = it.lease is not None and "at" in d and float(d["at"]) < it.lease.acquired_at
-        if "holder" in d and (it.lease is None or d["holder"] != it.lease.holder or stale):
-            H._late_renewal(it, d)
-            return
-        if not it.lease:
-            return
-        at = float(d.get("at", it.lease.renewed_at))
-        if at < it.lease.renewed_at:
-            return
-        it.lease.renewed_at = at
-        H._widen(it, H._key(records._claim(it.lease)), at)
-        rivals = H._clashing(H._known(it), records._claim(it.lease))
-        if rivals:
-            H._join(it, [records._claim(it.lease), *rivals])
-
+    handler and the same handler forced to run the window pass fold to the same items."""
     contested = 0
     for seed in range(300):
         evs = _random_lease_log(seed)
@@ -357,7 +329,7 @@ def test_the_renewal_fast_path_is_the_old_fold_on_random_contested_logs(monkeypa
         contested += any(i.lease_contest or i.displaced for i in fast.values())
         fast_repr = repr(fast)  # before the second fold: folds may share event payload objects
         with monkeypatch.context() as m:
-            m.setitem(model.HANDLERS, "lease.renewed", original)
+            _always_run_the_window_pass(m)
             assert repr(fold(evs, strict=False).items) == fast_repr, seed
     assert contested > 30  # the generator does exercise contests
 
