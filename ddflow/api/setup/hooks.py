@@ -7,7 +7,9 @@ dispatches to, one per harness-registered event.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -240,12 +242,15 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
 
 
 def _on_pre_tool(
-    repo: Path, agent: str, p, plan, *, dry_run: bool = False, derived_identity: bool = False
+    repo: Path, who: Callable[[], ID.AgentId], p, plan, *, dry_run: bool = False
 ) -> _HookResult:
     """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
     `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
     command, any problem) is allowed: a guard that fails closed on its own bug would stop
-    every command the agent runs."""
+    every command the agent runs.
+
+    ``who`` names the caller. It is asked only for a lease check and before a refusal is recorded:
+    a tree-derived name folds the whole log, and an allowed command needs none."""
     # The lease-glob check for a tool call that names a file path (reuses the lane check,
     # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
     # holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
@@ -261,13 +266,16 @@ def _on_pre_tool(
     )
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":
+        me = who()
         code, denial = CK.verdict(
             repo,
-            agent,
+            me.id,
             paths,
             Path(p.cwd or Path.cwd()),
             root=repo,
-            derived_identity=derived_identity,
+            # Provenance, not comparison with a name, distinguishes an actually derived
+            # identity from an explicit/ambient name that merely has the same string.
+            derived_identity=me.source == "derived",
         )
         if code == CK.REFUSE:
             if cfg.locks.mode == "log":
@@ -285,6 +293,7 @@ def _on_pre_tool(
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
+    agent = who().id
     if not dry_run:
         # Only a refusal that holds is recorded: a reply merely documented, or marked
         # unverified by its descriptor, was never shown to block.
@@ -447,23 +456,13 @@ def _run_hook(
         # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
         # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
         # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
-        resolved = ID.resolve(repo, Config.load(repo), agent)
-        agent = resolved.id
+        who = lru_cache(maxsize=1)(lambda: ID.resolve(repo, Config.load(repo), agent))
         if event == "pre_tool":
-            # Provenance, not comparison with a name, distinguishes an actually derived
-            # identity from an explicit/ambient name that merely has the same string.
-            res = _on_pre_tool(
-                repo,
-                agent,
-                payload,
-                plan,
-                dry_run=dry_run,
-                derived_identity=resolved.source == "derived",
-            )
+            res = _on_pre_tool(repo, who, payload, plan, dry_run=dry_run)
         else:
-            res = handler(repo, agent, payload, plan, dry_run=dry_run)
-        if event in _PUSH_EVENTS:
-            res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
+            res = handler(repo, who().id, payload, plan, dry_run=dry_run)
+        if event in _PUSH_EVENTS and event in plan.inject:  # asked for a name only when used
+            res = _with_changes(repo, who().id, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
         if res.proceed:  # the continuation's reply replaces the (empty) stop reply
             h = HR.get(harness)

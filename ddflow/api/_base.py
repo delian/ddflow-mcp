@@ -13,15 +13,16 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
-from ..config import Config
+from ..config import Config, LogConfig
 from ..core.model import State, extend, fold
 from ..infra.log import APPEND_HOOKS, EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..infra.log._memo import seed_read
 from ..infra.store import seed_fold
 from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
 from ..services.leaseclock import localize
-from ..services.logview import in_log_view, view_events, view_state
+from ..services.logview import HeldLoad, in_log_view, view_events, view_state
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
 #: The fourth tuple element is the shard signature that State was folded from.
@@ -218,6 +219,47 @@ def _read_state(log: EventLog) -> tuple[list, State]:
     return events, fold(events, strict=False)
 
 
+#: The load that named this command's caller, kept for the command's own first `_load`:
+#: (project, log settings, the load).
+_FIRST: ContextVar[tuple[Path, LogConfig, HeldLoad] | None] = ContextVar(
+    "ddflow_first_load", default=None
+)
+
+
+def forget_first_load() -> None:
+    """Drop what an earlier command of this process left unused."""
+    _FIRST.set(None)
+
+
+def first_load(repo: Path, cfg: Config) -> State | None:
+    """Read and fold the log to name the caller, and hand the same load to the command's first
+    `_load` instead of a second one (PP-identity-one-load). None when a shard cannot be read:
+    that is the command's own finding to report, naming the caller must not crash before it."""
+    try:
+        held = HeldLoad(EventLog(repo, "tree-identity", log_cfg=cfg.log))
+    except OSError:
+        return None
+    _FIRST.set((Path(repo).resolve(), cfg.log, held))
+    return held.state
+
+
+def _take_first(repo: Path, cfg: Config, log: EventLog) -> tuple[list, State, tuple | None] | None:
+    """(events, state, shard signature) of the load `first_load` made, brought up to now: a load
+    takes seconds on a shared project, and another lane appends meanwhile. Taken once: the
+    command changes its State (`localize`), so it is never handed out twice."""
+    held = _FIRST.get()
+    _FIRST.set(None)
+    if held is None or in_log_view() or held[:2] != (Path(repo).resolve(), cfg.log):
+        return None
+    signature = log.read_signature()  # before the catch-up, as before any read
+    now = held[2].as_of_now(log)
+    if now is None:
+        return None
+    events, st, skipped = now
+    seed_read(log.dir, signature, events, skipped)
+    return events, st, signature
+
+
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """Config FIRST, then the log — because the identity depends on the config.
 
@@ -240,8 +282,11 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     scoped = _SCOPE.get() is not None
     if cfg.root is None or Path(cfg.root).resolve() == Path(repo).resolve():
         tlog = EventLog(repo, "tree-identity", log_cfg=cfg.log)
-        signature = tlog.read_signature() if scoped else None
-        events, st = _read_state(tlog)
+        if (first := _take_first(repo, cfg, tlog)) is not None:
+            events, st, signature = first
+        else:
+            signature = tlog.read_signature() if scoped else None
+            events, st = _read_state(tlog)
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
     else:
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)

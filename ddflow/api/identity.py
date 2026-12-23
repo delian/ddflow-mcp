@@ -13,9 +13,11 @@ from ..services.identity import (
     agent_marker,
     allow_tree_identity,
     bind,
+    reads_the_log,
     resolve,
     token_presented,
     via_mcp,
+    when_resolved,
 )
 from ..services.identity_alias import declare as declare_alias
 
@@ -26,9 +28,11 @@ __all__ = [
     "allow_tree_identity",
     "bind",
     "declare_alias",
+    "reads_the_log",
     "require",
     "resolve",
     "resolve_actor",
     "token_presented",
     "via_mcp",
+    "when_resolved",
 ]

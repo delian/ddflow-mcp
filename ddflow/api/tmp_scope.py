@@ -49,7 +49,8 @@ def scope_of(ctx):
     """The scope for a CLI context (its repo, config and log), or nothing without one."""
     try:
         try:
-            lane = str(ctx.log.agent_id)
+            # A caller whose name would cost a log load it may never need has none yet.
+            lane = "" if getattr(ctx, "unnamed", False) else str(ctx.log.agent_id)
         except _SOFT:  # the identity derives lazily and may fail: the lane is then unnamed
             lane = ""
         return _scope(ctx.repo, ctx.cfg, lane)
