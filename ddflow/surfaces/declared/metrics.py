@@ -27,6 +27,7 @@ COMMANDS: tuple[Command, ...] = (
             "gate, reviewer, agent, kind or phase), queue and glob-conflict wait, rework. "
             "view=forecast: the critical-path ETA of a phase as a P50..P90 estimate. "
             "view=retro + item: that item's timeline and its biggest gap (why it was slow). "
+            "view=queue: tasks, bugs, phases, waves, priority, longest chain, changes since. "
             "view=skips: the gate-skip audit. view=lanes: lane utilisation on an hourly grid. "
             "view=stages: the cycle-time split (queue wait, lease wait, implement, per-gate run and "
             "host-lock wait, review wait, merge wait, claim to merge, rework rounds, gate re-runs), "
@@ -69,6 +70,7 @@ COMMANDS: tuple[Command, ...] = (
             since=a.get("since") or "",
             group_by=a.get("group_by") or "",
             trigger=a.get("trigger") or False,
+            full=a.get("full") or False,
             agent=agent,
         ),
         payload=("view", "now", "phase", "since", "metrics", "text"),
@@ -76,8 +78,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate.",
-                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate",
+                help="summary (default), queue, forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate.",
+                cli_help="summary (default), queue, forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate",
                 positional=True,
                 nargs="?",
                 choices=VIEWS,
@@ -114,6 +116,13 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="With view=contention: file the DX-split-hot-file research task for each signature due, instead of only naming it (deterministic ids file nothing twice).",
                 cli_help="with contention: file the research task for each due signature",
+                default=None,
+            ),
+            Param(
+                "full",
+                type="boolean",
+                help="With view=queue: every row.",
+                cli_help="with queue: every row, not [delta].rows of each",
                 default=None,
             ),
         ),
