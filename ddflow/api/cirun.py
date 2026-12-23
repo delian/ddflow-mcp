@@ -33,10 +33,10 @@ from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
-from . import cirun_marker as CIM
 from ._base import _load
 from .ci import lease_tick, status
 from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
+from .cirun_marker import in_flight, suite_class
 from .gates import Evidence, record
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
@@ -385,9 +385,9 @@ def run(
     held = _branch_tip(repo, st, item)  # before the run: a later commit is another run's
     records = _should_record_item_gate(item, command, in_ci_gate, full, record_full)
     try:
-        with CIM.in_flight(repo, cfg, item, nested, log, timeout_s, records, held_item):
+        with in_flight(repo, cfg, item, nested, log, timeout_s, records, held_item):
             res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
-                           klass=CIM.suite_class(st, item))  # fmt: skip
+                           klass=suite_class(st, item))  # fmt: skip
     except KeyboardInterrupt:
         if not in_ci_gate:
             raise
