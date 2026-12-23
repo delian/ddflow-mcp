@@ -1,0 +1,154 @@
+"""The `Containment` port: which containment tiers this host can give, and the choice among them
+(PC-containment-port).
+
+A process ddflow starts has a lifetime class (`ephemeral`: dies with its owner; `durable`:
+survives it; `shared-daemon`: serves many owners and is stopped on purpose) and the host offers
+up to four tiers of containment, best first:
+
+    3  a transient systemd user scope (a cgroup the manager can stop, `setsid` children included)
+    2  a delegated cgroup of our own (`cgroup.kill`)
+    1  a subreaper supervisor (orphans are re-parented to us and reaped)
+    0  the process group plus an owner watcher
+
+This port is the ONE place that probes the host for them (`facts()`, read-only: nothing is
+started, signalled or written). `decide()` is pure: from the facts, a lifetime and the operator's
+floor it names the tier, whether the run is torn down with its owner, and, when the floor cannot
+be met, a refusal instead of a silent fallback. Callers (the spawn sites) act on the decision;
+what each tier does when it is applied is theirs, and a lower tier is always named, never hidden.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from enum import IntEnum, StrEnum
+from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+from . import env as _env
+from . import fs as _fs
+from .ports import port
+
+
+class Lifetime(StrEnum):
+    EPHEMERAL = "ephemeral"
+    DURABLE = "durable"
+    SHARED_DAEMON = "shared-daemon"
+
+
+class Tier(IntEnum):
+    NONE = -1  #: no containment: a durable process is left alone on purpose
+    GROUP = 0
+    SUBREAPER = 1
+    CGROUP = 2
+    SCOPE = 3
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What this host can do, as observed (never assumed)."""
+
+    systemd_user: bool = False
+    cgroup_delegated: bool = False
+    subreaper: bool = False
+    process_group: bool = False
+
+    def best(self) -> Tier:
+        for tier, have in (
+            (Tier.SCOPE, self.systemd_user),
+            (Tier.CGROUP, self.cgroup_delegated),
+            (Tier.SUBREAPER, self.subreaper),
+            (Tier.GROUP, self.process_group),
+        ):
+            if have:
+                return tier
+        return Tier.NONE
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The outcome for one spawn: ``tier`` to apply, whether it is ``teardown`` with its owner,
+    and ``refused`` (non-empty text) when the operator's floor cannot be met: then nothing is
+    spawned uncontained."""
+
+    lifetime: str
+    tier: Tier
+    teardown: bool
+    own_unit: bool
+    refused: str = ""
+    why: str = ""
+
+
+def decide(facts: Facts, lifetime: Lifetime | str, floor: int = 0) -> Decision:
+    """Pick the tier for ``lifetime`` on a host with ``facts``. ``floor`` is the least tier the
+    operator accepts (0..3; `[procs].containment_floor`): a host that offers less refuses.
+    A durable process is never contained or torn down, whatever the floor."""
+    life = Lifetime(lifetime)
+    if life is Lifetime.DURABLE:
+        return Decision(life.value, Tier.NONE, False, False, why="durable: left to run on purpose")
+    best = facts.best()
+    if best < max(0, min(int(floor), int(Tier.SCOPE))) or best is Tier.NONE:
+        return Decision(
+            life.value,
+            best,
+            False,
+            False,
+            refused=(
+                f"containment floor {int(floor)} needs tier {int(floor)} but this host offers "
+                f"{best.name.lower()} ({int(best)}); not falling back"
+            ),
+        )
+    own_unit = best >= Tier.CGROUP
+    return Decision(
+        life.value,
+        best,
+        teardown=life is Lifetime.EPHEMERAL,
+        own_unit=own_unit,
+        why=f"tier {int(best)} ({best.name.lower()})",
+    )
+
+
+@port
+@runtime_checkable
+class Containment(Protocol):
+    """Probe the host's containment tiers. Home: `ddflow.adapters.contain` (`SystemContainment`);
+    fake `FakeContainment`. Single adapter; a second is a bug."""
+
+    def facts(self) -> Facts:
+        """What the host offers now. Read-only; never raises (an unreadable fact is False)."""
+
+
+class SystemContainment:
+    """The default adapter: reads `PATH`, the user runtime dir, `/proc/self/cgroup` and
+    `/sys/fs/cgroup`, and starts nothing."""
+
+    def facts(self) -> Facts:
+        return Facts(
+            systemd_user=self._systemd_user(),
+            cgroup_delegated=self._cgroup_delegated(),
+            subreaper=sys.platform.startswith("linux"),
+            process_group=sys.platform != "win32",
+        )
+
+    @staticmethod
+    def _systemd_user() -> bool:
+        runtime = _env.DEFAULT.get("XDG_RUNTIME_DIR", "") or ""
+        return bool(_fs.which("systemd-run") and runtime and Path(runtime, "bus").exists())
+
+    @staticmethod
+    def _cgroup_delegated() -> bool:
+        try:
+            line = next(
+                x
+                for x in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
+                if x.startswith("0::")
+            )
+            here = Path("/sys/fs/cgroup") / line[3:].lstrip("/")
+            mine = Path("/proc/self").stat().st_uid  # delegation hands the cgroup to our user
+            return (here / "cgroup.kill").exists() and here.stat().st_uid == mine
+        except (OSError, StopIteration):
+            return False
+
+
+#: The one stateless instance callers default to; a test passes `FakeContainment` instead.
+DEFAULT = SystemContainment()
