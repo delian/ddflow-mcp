@@ -17,9 +17,16 @@ host's ``session.promptAsync`` (the continuation mechanism of P-agent-parity.con
 reason on stderr when the call breaks ``[hooks].forbidden_commands`` or the agent's lease
 (the descriptor's ``deny = "exit2"``), and the plugin throws that reason, which the host
 (``block = "throw"``) turns into a refused tool call. Any other exit, or a ddflow that cannot
-start, allows the call. That a live kilo/opencode refuses on the throw is documented
-(docs/ddflow/research) and NOT observed by ddflow: the descriptors mark it unverified.
+start, allows the call. That opencode 2.4.1 and kilo 7.8.40 load this file and refuse on the
+throw was observed against a stand-in model on localhost (B50054d14aa); it is not re-checked for
+later client versions, and the descriptors still mark the deny unverified.
 ``post_tool`` is not routed.
+
+One file serves both plugin APIs (B50054d14aa): kilo and opencode 1.x take the default export's
+``server`` (the function whose hooks use the descriptor's event names); opencode 2.x takes its
+``setup``, which registers ``tool.hook("execute.before")``, the session hooks ``prompt``,
+``compaction`` and ``experimental.idle`` and the event stream. Those 2.x names are the client's
+API, not ddflow settings; the descriptor still decides which canonical events are routed.
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ from .. import approval, harnessreg
 from ..approvals.canon import Canon
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 3
+VERSION = 4
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
@@ -50,7 +57,7 @@ ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
 
-TEMPLATE = """// ddflow project hook v3 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+TEMPLATE = """// ddflow project hook v4 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
@@ -84,6 +91,54 @@ function run(event, payload) {
   return r && r.status === 0 ? (r.stdout || "").trim() : "";
 }
 
+// Throws when the pre_tool check refuses (exit 2); anything else, or no ddflow, allows the call.
+function guard(sessionID, tool, args, cwd) {
+  const r = launch("pre_tool", {
+    session_id: sessionID || "",
+    tool_name: tool || "",
+    tool_input: args || {},
+    cwd,
+  });
+  if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
+}
+
+// The continuations sent and not yet seen again, per session. They come back through the prompt
+// hook, and reporting one as the operator's would restart ddflow's count of continuations.
+const sent = new Map();
+
+function echoed(session_id, text) {
+  const queue = sent.get(session_id) || [];
+  const at = queue.indexOf(text);
+  if (at < 0) return false;
+  queue.splice(at, 1);
+  if (!queue.length) sent.delete(session_id);
+  return true;
+}
+
+// Recorded before the send (the prompt hook can run inside it) and dropped when the send fails.
+async function deliver(session_id, text, send) {
+  const queue = sent.get(session_id) || [];
+  sent.set(session_id, [...queue, text].slice(-4));
+  try {
+    await send();
+  } catch (e) {
+    echoed(session_id, text);
+    console.error(`ddflow project hook: the continuation was not sent: ${e}`);
+  }
+}
+
+function nextPrompt(session_id, cwd) {
+  try {
+    const parsed = JSON.parse(run("stop", { session_id, cwd }));
+    if (parsed && typeof parsed.continue === "string") return parsed.continue;
+  } catch (e) {}
+  return "";
+}
+
+function prompted(session_id, prompt, cwd) {
+  if (!echoed(session_id, prompt)) run("prompt", { session_id, prompt, cwd });
+}
+
 export const DdflowProjectHook = async (ctx) => {
   const cwd = (ctx && (ctx.worktree || ctx.directory)) || process.cwd();
   const sid = (p) => (p && ((p.info && p.info.id) || p.sessionID)) || "";
@@ -94,21 +149,17 @@ export const DdflowProjectHook = async (ctx) => {
     if (event.type === EVENTS.session_start) {
       run("session_start", { session_id: sid(p), cwd, source: "startup" });
     } else if (event.type === EVENTS.stop) {
-      const reply = run("stop", { session_id: sid(p), cwd });
-      let next = "";
-      try {
-        const parsed = JSON.parse(reply);
-        if (parsed && typeof parsed.continue === "string") next = parsed.continue;
-      } catch (e) {}
+      const next = nextPrompt(sid(p), cwd);
       if (next && ctx && ctx.client && ctx.client.session && ctx.client.session.promptAsync) {
-        try {
-          await ctx.client.session.promptAsync({
+        await deliver(sid(p), next, () =>
+          ctx.client.session.promptAsync({
             path: { id: sid(p) },
             body: { parts: [{ type: "text", text: next }] },
-          });
-        } catch (e) {}
+          }),
+        );
       }
     } else if (event.type === EVENTS.session_end) {
+      sent.delete(sid(p));
       run("session_end", { session_id: sid(p), cwd });
     }
   };
@@ -116,19 +167,12 @@ export const DdflowProjectHook = async (ctx) => {
     handlers[EVENTS.prompt] = async (input, output) => {
       const parts = (output && output.parts) || [];
       const prompt = parts.filter((x) => x && x.type === "text").map((x) => x.text).join("\\n");
-      run("prompt", { session_id: (input && input.sessionID) || "", prompt, cwd });
+      prompted((input && input.sessionID) || "", prompt, cwd);
     };
   }
   if (EVENTS.pre_tool) {
     handlers[EVENTS.pre_tool] = async (input, output) => {
-      const r = launch("pre_tool", {
-        session_id: (input && input.sessionID) || "",
-        tool_name: (input && input.tool) || "",
-        tool_input: (output && output.args) || {},
-        cwd,
-      });
-      // only a refusal (exit 2) acts; anything else, or no ddflow, allows the call
-      if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
+      guard(input && input.sessionID, input && input.tool, output && output.args, cwd);
     };
   }
   if (EVENTS.pre_compact) {
@@ -139,6 +183,72 @@ export const DdflowProjectHook = async (ctx) => {
   }
   return handlers;
 };
+
+// opencode 2.x: only a default export {id, setup} loads, with other hook names and shapes.
+async function setup(ctx) {
+  // kilo calls this too, with none of these: there `server` does the work
+  if (!ctx.tool && !ctx.session && !ctx.event) return;
+  const cwd = (ctx && ctx.location && ctx.location.directory) || process.cwd();
+  // each hook stands alone: one this build lacks must not take the others with it
+  const register = async (name, add) => {
+    try {
+      await add();
+    } catch (e) {
+      console.error(`ddflow project hook: no ${name} hook in this opencode; it is not routed.`);
+    }
+  };
+  const hook = (name, fn) => register(name, () => ctx.session.hook(name, fn));
+  if (EVENTS.pre_tool) {
+    await register("execute.before", () =>
+      ctx.tool.hook("execute.before", async (e) => guard(e.sessionID, e.tool, e.input, cwd)),
+    );
+  }
+  const started = new Set();
+  const start = (session_id) => {
+    if (!EVENTS.session_start || !session_id || started.has(session_id)) return;
+    started.add(session_id);
+    run("session_start", { session_id, cwd, source: "startup" });
+  };
+  // session.created can precede the plugin's load, so the first prompt starts the session too
+  await hook("prompt", async (e) => {
+    start(e.sessionID);
+    if (EVENTS.prompt) prompted(e.sessionID, (e.prompt && e.prompt.text) || "", cwd);
+  });
+  if (EVENTS.pre_compact) {
+    await hook("compaction", async (e) => {
+      const out = run("pre_compact", { session_id: e.sessionID, cwd });
+      if (out && Array.isArray(e.system)) e.system.push({ type: "text", text: out });
+    });
+  }
+  if (EVENTS.stop) {
+    await hook("experimental.idle", async (e) => {
+      const next = nextPrompt(e.sessionID, cwd);
+      if (!next) return;
+      await deliver(e.sessionID, next, () =>
+        ctx.session.prompt({ sessionID: e.sessionID, text: next }),
+      );
+    });
+  }
+  if (EVENTS.session_start || EVENTS.session_end) {
+    (async () => {
+      try {
+        for await (const ev of ctx.event.subscribe()) {
+          const id = (ev && ev.data && ev.data.sessionID) || "";
+          if (ev.type === "session.created") start(id);
+          else if (ev.type === "session.deleted") {
+            started.delete(id);
+            sent.delete(id);
+            if (EVENTS.session_end) run("session_end", { session_id: id, cwd });
+          }
+        }
+      } catch (e) {
+        console.error(`ddflow project hook: the event stream ended; session ends are lost: ${e}`);
+      }
+    })();
+  }
+}
+
+export default { id: "ddflow-project-hook", server: DdflowProjectHook, setup };
 """
 
 
