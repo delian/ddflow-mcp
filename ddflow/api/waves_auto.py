@@ -71,7 +71,7 @@ def own_appends(root, who, counts=moves_waves, scope=_SCOPE):
     name = who if callable(who) else lambda: who
 
     def hook(wlog, ev, _start, _end):
-        if scope.get() is token and wlog.root == root and ev.agent == name() and counts(ev):
+        if scope.get() is token and wlog.root == root and counts(ev) and ev.agent == name():
             seen[0] += 1
 
     APPEND_HOOKS.append(hook)
