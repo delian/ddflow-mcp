@@ -13,7 +13,7 @@ from ..services.gates import running as RUN
 
 #: The marker's gate for a run that records no `ci` gate (`--command`, an implicit full run, a
 #: run of a commit that is no item). It names no gate, so a killed run is swept away silently.
-UNRECORDED = "ci-run"
+UNRECORDED = "ci-run-unrecorded"
 
 
 def suite_class(st, item: str) -> str | None:
@@ -35,17 +35,20 @@ def in_flight(
     records: bool,
     held_item: Callable[[Path, str, None], str],
 ) -> Iterator[None]:
-    """Mark ``item``'s run while the block holds, for as long as it may take: the suite-slot
-    wait and then the run's budget. With ``records`` the run records the item's `ci` gate, so a
-    killed one is swept into `unavailable` for it. A run of no item marks the one item the
-    agent of ``log`` holds (``held_item``), whose lane is the one waiting. With neither there is no
-    marker, and none under a gate command (``nested``), whose gate already has one.
+    """Mark ``item``'s run while the block holds, for as long as it may take: the run's budget
+    and the suite-slot wait, twice (`suitelock.hold` starts it afresh at the head of the line).
+
+    With ``records`` the run records the item's `ci` gate, so a killed one is swept into
+    `unavailable` for it. A run of no item marks the one item the agent of ``log`` holds
+    (``held_item``), whose lane is the one waiting. With neither there is no marker, and none
+    under a gate command (``nested``), whose gate already has one.
 
     Only a liveness mark: no tree identity, so it is never the twin that refuses a `gate run ci`."""
     marker = None
     item = "" if nested else item or held_item(repo, getattr(log, "agent_id", ""), None)
     if item:
-        expected = int((timeout_s or DR.budget_s(cfg)) + cfg.ci.suite_wait_s)
+        wait = 2 * max(0, cfg.ci.suite_wait_s)
+        expected = int((timeout_s or DR.budget_s(cfg)) + wait)
         marker = RUN.mark_started(repo, item, "ci" if records else UNRECORDED, expected_s=expected)
     try:
         yield
