@@ -204,15 +204,16 @@ def test_a_refused_command_is_recorded_under_the_callers_identity(proj, where):
     me = json.loads(_run(proj, proj, "--json", "identify")[1])
     mine = me.get("agent") or me.get("id")
     cwd, want = (tree, "lane-a") if where == "lane" else (proj, mine)
-    code, out, err, reads, _f = _hook(proj, cwd, "Bash", {"command": "rm -rf x"})
+    code, out, err, reads, folds = _hook(proj, cwd, "Bash", {"command": "rm -rf x"})
     assert code == 0 and _denied(out), out + err
     notes = [
         e for e in EventLog(proj).read_all()
         if e.kind == "session.note" and "Refused" in str(e.data.get("text"))
     ]  # fmt: skip
     assert [e.agent for e in notes] == [want]
-    # one load names the caller, `forbidden.record` reads the log for the session: never a third
-    assert reads <= 2, reads
+    # One read and the ONLY fold name the caller; `forbidden.record` reads, never folds, the log
+    # to find the session. A second identity load would be a second fold.
+    assert (reads, folds) == (2, 1)
 
 
 def test_a_lease_released_while_the_caller_was_named_is_seen_by_the_command(proj):
