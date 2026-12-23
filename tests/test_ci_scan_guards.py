@@ -158,6 +158,13 @@ FORMS = {
     ),
     "os.walk": 'import os\ndef test_a():\n    list(os.walk(str(ROOT / "pkg")))\n',
     "the glob module": 'import glob\ndef test_a():\n    glob.glob("pkg/**/*.py", recursive=True)\n',
+    "the glob module by another name": (
+        'import glob as g\ndef test_a():\n    g.iglob("pkg/**/*.py", recursive=True)\n'
+    ),
+    "the glob function by itself": (
+        'from glob import glob\ndef test_a():\n    glob("pkg/**/*.py", recursive=True)\n'
+    ),
+    "os by another name": 'import os as o\ndef test_a():\n    list(o.walk(ROOT / "pkg"))\n',
     "git ls-files": (
         "import subprocess\ndef _all(repo):\n"
         '    return subprocess.run(["git", "-C", str(repo), "ls-files", "-z"])\n'
@@ -215,6 +222,39 @@ def test_a_scan_made_by_a_shared_helper_belongs_to_the_test_that_calls_it(projec
     got = GD.tier(Config(), project, changed=["pkg/mod.py"]).paths
     assert "tests/test_calls.py" in got and "tests/test_module.py" in got
     assert "tests/test_other.py" not in got
+
+
+def test_a_shared_helper_that_lists_the_tree_with_git_is_seen_too(project):
+    _write(
+        project,
+        "tests/git_support.py",
+        HEAD + "import subprocess\nimport glob as g\n"
+        'def tracked():\n    return subprocess.run(["git", "ls-files", "--", "pkg"], cwd=ROOT)\n'
+        'def globbed():\n    return list(g.iglob("lib/**/*.py", recursive=True))\n',
+    )
+    for name in ("tracked", "globbed"):
+        text = f"from git_support import {name}\ndef test_a():\n    assert {name}()\n"
+        _write(project, f"tests/test_{name}.py", text)
+    pkg = GD.tier(Config(), project, changed=["pkg/mod.py"]).paths
+    lib = GD.tier(Config(), project, changed=["lib/mod.py"]).paths
+    assert "tests/test_tracked.py" in pkg and "tests/test_globbed.py" not in pkg
+    assert "tests/test_globbed.py" in lib and "tests/test_tracked.py" not in lib
+
+
+def test_two_helpers_of_one_name_keep_their_own_scans(project):
+    for home, top in (("a", "pkg"), ("b", "lib")):
+        _write(
+            project,
+            f"tests/{home}/common.py",
+            "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\n"
+            f'def files_{home}():\n    return list((ROOT / "{top}").EVERY)\n',
+        )
+        text = f"from common import files_{home}\ndef test_a():\n    assert files_{home}()\n"
+        _write(project, f"tests/{home}/test_{home}.py", text)
+    pkg = GD.tier(Config(), project, changed=["pkg/mod.py"]).paths
+    lib = GD.tier(Config(), project, changed=["lib/mod.py"]).paths
+    assert "tests/a/test_a.py" in pkg and "tests/b/test_b.py" not in pkg
+    assert "tests/b/test_b.py" in lib and "tests/a/test_a.py" not in lib
 
 
 def test_a_guard_left_out_is_named_in_the_evidence_not_only_counted(project):

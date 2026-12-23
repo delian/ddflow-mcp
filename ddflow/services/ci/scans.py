@@ -22,7 +22,10 @@ from . import testscope_reads as READS
 SLOW_DECLARATION = re.compile(
     r"""^SLOW_SCAN\s*(?::[^=\n]*)?=\s*\(?\s*["'](?P<why>[^"'\n]+)""", re.M
 )
-_SCAN_CALLS = frozenset({"glob", "rglob", "walk"})
+#: A module holding none of these words scans nothing; what does scan is for `READS` to say.
+_SCAN_WORDS = ("glob", "walk", "ls-files", "grep")
+#: Shared module (repository path) -> its scanning names -> what each scans.
+Helpers = dict[str, dict[str, tuple[str, ...]]]
 
 
 def slow_reason(tree: Path, test: str) -> str:
@@ -36,70 +39,62 @@ def scanners(
 ) -> dict[str, tuple[str, ...]]:
     """Each of ``tests`` that scans, with the patterns it scans (``index``: `READS.build`)."""
     out = {t: index[t].scans for t in tests if index[t].scans}
-    for helper, (names, patterns) in _helpers(Path(tree), tests).items():
-        for test in tests:
-            if _calls(read_text_or_empty(Path(tree) / test), helper, names):
-                out[test] = tuple(sorted({*out.get(test, ()), *patterns}))
+    helpers = _helpers(Path(tree), tests)
+    for test in tests:
+        source = read_text_or_empty(Path(tree) / test)
+        near = [h for h in helpers if PurePosixPath(h).stem in source]
+        if near and (found := _through(source, test, {h: helpers[h] for h in near})):
+            out[test] = tuple(sorted({*out.get(test, ()), *found}))
     return out
 
 
-def _helpers(tree: Path, tests: list[str]) -> dict[str, tuple[set[str], tuple[str, ...]]]:
-    """Module name -> (the names that scan when used, the patterns) of each shared test module that
-    is no test itself. The whole file's patterns stand for each of its scanning names."""
-    out: dict[str, tuple[set[str], tuple[str, ...]]] = {}
+def _helpers(tree: Path, tests: list[str]) -> Helpers:
+    """The shared test modules, no tests themselves, that define a scanning name."""
+    out: Helpers = {}
     homes = sorted({str(PurePosixPath(t).parent) for t in tests})
     for path in sorted({p for home in homes for p in (tree / home).glob("*.py")}):
         rel = path.relative_to(tree).as_posix()
-        if is_test_file(rel):
-            continue
         source = read_text_or_empty(path)
-        if not any(f"{call}(" in source for call in _SCAN_CALLS):
+        if is_test_file(rel) or not any(word in source for word in _SCAN_WORDS):
             continue
-        if patterns := READS.reads_of(source, rel).scans:
-            out[path.stem] = (_scanning_names(ast.parse(source)), patterns)
+        if names := READS.scans_by_name(source, rel):
+            out[rel] = names
     return out
 
 
-def _scanning_names(module: ast.Module) -> set[str]:
-    """The top-level names whose definition scans, itself or through another of them."""
-    uses: dict[str, set[str]] = {}
-    found: set[str] = set()
-    for node in module.body:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            names = {node.name}
-        elif isinstance(node, ast.Assign):
-            names = {t.id for t in node.targets if isinstance(t, ast.Name)}
-        else:
-            continue
-        inside = list(ast.walk(node))
-        for name in names:
-            uses[name] = {n.id for n in inside if isinstance(n, ast.Name)}
-        if any(isinstance(n, ast.Attribute) and n.attr in _SCAN_CALLS for n in inside):
-            found |= names
-    while more := {name for name, used in uses.items() if name not in found and used & found}:
-        found |= more
-    return found
-
-
-def _calls(source: str, helper: str, names: set[str]) -> bool:
-    """Whether ``source`` imports one of ``names`` from the module ``helper``, or the module and
-    uses one of them."""
-    if helper not in source:
-        return False
+def _through(source: str, test: str, helpers: Helpers) -> set[str]:
+    """The patterns ``test`` scans through the names it takes from ``helpers``: imported by name,
+    or read from the imported module."""
     try:
         nodes = list(ast.walk(ast.parse(source)))
     except (SyntaxError, ValueError):
-        return False
-    if any(isinstance(n, ast.ImportFrom) and _takes(n, helper, names) for n in nodes):
-        return True
-    imports = [n for n in nodes if isinstance(n, ast.Import | ast.ImportFrom)]
-    aliases = {a.asname or a.name for n in imports for a in n.names if a.name == helper}
-    used = {n.value for n in nodes if isinstance(n, ast.Attribute) and n.attr in names}
-    return any(isinstance(base, ast.Name) and base.id in aliases for base in used)
+        return set()
+    found: set[str] = set()
+    modules: dict[str, list[str]] = {}  # the name a helper module has here -> the helpers it may be
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                modules[a.asname or a.name] = _named(a.name, test, helpers)
+        elif isinstance(node, ast.ImportFrom):
+            for helper in _named(node.module or "", test, helpers):
+                found |= _taken(helpers[helper], {a.name for a in node.names})
+            for a in node.names:
+                modules[a.asname or a.name] = _named(f"{node.module or ''}.{a.name}", test, helpers)
+    for node in nodes:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            for helper in modules.get(node.value.id, ()):
+                found |= _taken(helpers[helper], {node.attr})
+    return found
 
 
-def _takes(node: ast.ImportFrom, helper: str, names: set[str]) -> bool:
-    """``from helper import name`` of one of ``names``, or of everything."""
-    if (node.module or "").rpartition(".")[2] != helper:
-        return False
-    return any(a.name in names or a.name == "*" for a in node.names)
+def _taken(names: dict[str, tuple[str, ...]], wanted: set[str]) -> set[str]:
+    return {p for name, ps in names.items() if name in wanted or "*" in wanted for p in ps}
+
+
+def _named(dotted: str, test: str, helpers: Helpers) -> list[str]:
+    """The helpers the import ``dotted`` in ``test`` may mean: the one beside the test, as pytest
+    puts its directory first, else every one the name fits (one test too many is the safe side)."""
+    tail = dotted.strip(".").replace(".", "/") + ".py"
+    fits = [h for h in helpers if h == tail or h.endswith("/" + tail)]
+    beside = (PurePosixPath(test).parent / tail).as_posix()
+    return [beside] if beside in fits else fits

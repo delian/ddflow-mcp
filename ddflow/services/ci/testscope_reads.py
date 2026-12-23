@@ -45,7 +45,7 @@ _PATH_STEPS = frozenset(
 )
 #: The git commands that list or search a whole tree, as a test spells them in an argument list.
 _GIT_LISTS = frozenset({"ls-files", "grep"})
-_CACHE_LAYOUT = 3
+_CACHE_LAYOUT = 4
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -280,11 +280,27 @@ class _Eval:
             return self._path_of(node.args[0])
         if (name == "open" and node.args) or (name == "str" and self._root and node.args):
             return self._path_of(node.args[0])
-        if listed := self._git_listing(node):
+        if listed := self._module_scan(node) or self._git_listing(node):
             return listed
         if isinstance(func, ast.Attribute):
             return self._method(node, func)
         return []
+
+    def _module_scan(self, node: ast.Call) -> list[_Val]:
+        """What `os.walk` or `glob.glob` reads, under whatever name the module or the function was
+        imported."""
+        func, modules = node.func, self.names.modules
+        if isinstance(func, ast.Name):
+            called = modules.get(func.id, "")
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            called = f"{modules.get(func.value.id, '')}.{func.attr}"
+        else:
+            return []
+        if not node.args:
+            return []
+        if called == "os.walk":
+            return [(base / "**/*", False) for base, _ in self._roots(node.args[0])]
+        return self._path_of(node.args[0]) if called in ("glob.glob", "glob.iglob") else []
 
     def _git_listing(self, node: ast.Call) -> list[_Val]:
         """What ``run(["git", "-C", ROOT, "ls-files"])`` or ``git(ROOT, "grep", ...)`` lists: the
@@ -331,18 +347,8 @@ class _Eval:
             return out
         if attr == "join" and _is_os_path(func.value):
             return self._os_join(node.args)
-        if attr in ("glob", "iglob") and isinstance(func.value, ast.Name):
-            if func.value.id == "glob" and node.args:  # the module: `glob.glob("a/**/*.py")`
-                return self._path_of(node.args[0])
         if attr in ("glob", "rglob") and node.args:
             return self._glob(func, node.args[0])
-        if (
-            attr == "walk"
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "os"
-            and node.args
-        ):
-            return [(base / "**/*", False) for base, _ in self._roots(node.args[0])]
         return []
 
     def _roots(self, expr: ast.expr) -> list[_Val]:
@@ -485,6 +491,46 @@ def reads_of(source: str, test: str) -> TestReads:
     if owner.parent.name != SNAPSHOT_DIR and owner.suffix == ".py":
         literals.add((owner.parent / SNAPSHOT_DIR / (owner.stem + ".ambr")).as_posix())
     return TestReads(*(tuple(sorted(part)) for part in (found, patterns, literals, scans)))
+
+
+def scans_by_name(source: str, module: str) -> dict[str, tuple[str, ...]]:
+    """Each top-level name of a shared test module (repository path ``module``) whose definition
+    scans, itself or through another of them, with the patterns it scans."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return {}
+    nodes = list(ast.walk(tree))
+    ev, inner, owner = _Eval(module, _Names(nodes)), _inner_nodes(nodes), PurePosixPath(module)
+    scans: dict[str, set[str]] = {}
+    uses: dict[str, set[str]] = {}
+    for top in tree.body:
+        inside = list(ast.walk(top))
+        wide = {
+            pattern
+            for node in inside
+            if isinstance(node, ast.BinOp | ast.Call) and id(node) not in inner
+            for pattern in _expression_read(ev, node, owner, module)[2]
+        }
+        for name in _defined(top):
+            scans.setdefault(name, set()).update(wide)
+            uses.setdefault(name, set()).update(n.id for n in inside if isinstance(n, ast.Name))
+    grew = True
+    while grew:  # each pass adds a pattern to a name or ends: bounded by names times patterns
+        grew = False
+        for name, used in uses.items():
+            more = set().union(*(scans[u] for u in used if u in scans)) - scans[name]
+            scans[name] |= more
+            grew = grew or bool(more)
+    return {name: tuple(sorted(found)) for name, found in scans.items() if found}
+
+
+def _defined(top: ast.stmt) -> list[str]:
+    """The names a top-level statement defines."""
+    if isinstance(top, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return [top.name]
+    targets = top.targets if isinstance(top, ast.Assign) else [getattr(top, "target", None)]
+    return [t.id for t in targets if isinstance(t, ast.Name)]
 
 
 def _too_wide(pattern: str) -> bool:
