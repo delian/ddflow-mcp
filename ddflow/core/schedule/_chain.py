@@ -42,35 +42,46 @@ def chain_cycles(
     phase: str = "",
     scope: tuple[dict[str, Item], Callable[[Item], list[str]]] | None = None,
     cfg: Config | None = None,
+    skip_abandoned: bool = False,
 ) -> list[list[str]]:
     """Cycles among the NOT-DONE items of a critical path's scope, by the edges it walks.
 
     Finished work cannot be waited on, so a loop that runs through it is no cycle
     (Bbbcbfc4bbb: a whole-project forecast refused over one, while `next` found none)."""
     live, before = scope or _chain_scope(state, phase, cfg)
-    open_items = {k: v for k, v in live.items() if v.state != DONE}
+    open_items = {k: v for k, v in live.items() if _pending(v, skip_abandoned)}
     return find_cycles(open_items, edges=lambda it: [d for d in before(it) if d in open_items])
 
 
-def critical_path(state: State, phase: str = "", cfg: Config | None = None) -> list[str]:
+def _pending(it: Item, skip_abandoned: bool) -> bool:
+    """Not done; with ``skip_abandoned``, not abandoned either."""
+    return not it.terminal if skip_abandoned else it.state != DONE
+
+
+def critical_path(
+    state: State, phase: str = "", cfg: Config | None = None, *, skip_abandoned: bool = False
+) -> list[str]:
     """Longest dependency chain among not-done items — the true wall-clock floor.
 
     Reporting it is what stops an operator adding a fifth parallel agent to a phase
     whose runtime is set by a four-deep chain: total time equals the longest path, not
     the sum of the work.
+
+    ``skip_abandoned`` leaves abandoned items out of the chain and the cycle check
+    (B-critical-path-counts-abandoned).
     """
     items, before = _chain_scope(state, phase, cfg)
 
     # The longest chain is only defined on an acyclic graph: on a cyclic one a chain
     # computed for one node is reused where it is wrong. Cycles are reachable via `cycle_policy = "warn"`, so refuse rather
     # than return a confidently wrong number.
-    if chain_cycles(state, phase, (items, before), cfg):
+    if chain_cycles(state, phase, (items, before), cfg, skip_abandoned):
         return []
     # INHERITED dependencies, like readiness uses. The path used to walk `it.needs`
     # alone, so a phase-level dependency did not lengthen the reported floor at all --
     # and the number exists precisely to stop someone adding a fifth agent to a phase
     # whose runtime is set by a chain.
-    open_ids = [i for i, it in items.items() if it.state != DONE]
+    open_ids = [i for i, it in items.items() if _pending(it, skip_abandoned)]
     longest = longest_chains(open_ids, lambda n: before(items[n]))
 
     def trimmed(chain: list[str]) -> list[str]:
