@@ -139,9 +139,9 @@ def _waves(tasks: list[Item]) -> list[dict[str, Any]]:
 
 
 def _chain(st: State, cfg: Config, phase: str) -> dict[str, Any]:
-    if chain_cycles(st, phase, cfg=cfg):
+    if chain_cycles(st, phase, cfg=cfg, skip_abandoned=True):
         return {"length": 0, "ids": [], "reason": "dependency cycle: see `ddflow loops`"}
-    ids = critical_path(st, phase, cfg)
+    ids = critical_path(st, phase, cfg, skip_abandoned=True)
     return {"length": len(ids), "ids": ids, "reason": ""}
 
 
@@ -211,6 +211,9 @@ class _View:
         self.lift = "--full" if cfg.output.allow_full else "[delta].rows"
 
     def rows(self, items: list[str], more: int = 0) -> list[str]:
+        """Detail lines; none at all when ``[delta].rows`` is 0 (headlines only)."""
+        if not self.cap:
+            return []
         return _listing(items, more, self.cap, self.lift)
 
     def ids(self, part: Mapping[str, Any], key: str) -> str:
@@ -229,8 +232,8 @@ def _head_lines(data: Mapping[str, Any], v: _View) -> list[str]:
         f"Tasks: {tasks['total']} ({_counted(tasks, 'total') or 'none'})",
         f"Bugs: {bugs['total']} ({bugs['open']} open, {bugs['fixed']} fixed, "
         f"{bugs['invalid']} invalid); open by severity: {severity or 'none'}",
-        f"  {bugs['open_without_fix_task']} open without a fix task: "
-        f"{v.ids(bugs, 'without_fix_task')}",
+        f"  {bugs['open_without_fix_task']} open without a fix task"
+        + (f": {v.ids(bugs, 'without_fix_task')}" if v.cap else ""),
     ]
 
 
@@ -247,7 +250,7 @@ def _phase_lines(phases: Mapping[str, Any], v: _View) -> list[str]:
             [f"{r['id']}: {r['open']} left, {r['done']} done" for r in phases["nearest"]],
             phases.get("nearest_more", 0),
         ),
-        f"Closed, newest first: {v.ids(phases, 'closed')}",
+        *([f"Closed, newest first: {v.ids(phases, 'closed')}"] if v.cap else []),
     ]
 
 
@@ -271,6 +274,8 @@ def _table_lines(data: Mapping[str, Any], v: _View) -> list[str]:
 
 
 def _chain_line(chain: Mapping[str, Any], v: _View) -> str:
+    if not v.cap:
+        return f"Longest open chain: {chain['reason'] or chain['length']}"
     links = chain["ids"] if v.cap < 0 else chain["ids"][: v.cap]
     left = chain["length"] - len(links)
     tail = f" -> +{left} more ({v.lift})" if left else ""
@@ -283,7 +288,11 @@ def _change_lines(changes: Mapping[str, Any], v: _View) -> list[str]:
     head = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in counts.items())
     return [
         f"Since {changes['since']}: {head}",
-        *(f"  {k.replace('_', ' ')}: {v.ids(changes, k)}" for k, n in counts.items() if n),
+        *(
+            f"  {k.replace('_', ' ')}: {v.ids(changes, k)}"
+            for k, n in counts.items()
+            if n and v.cap
+        ),
     ]
 
 

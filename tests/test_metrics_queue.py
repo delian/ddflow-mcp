@@ -217,3 +217,23 @@ def test_a_report_against_another_bugs_fix_task_has_no_fix_task(repo):
     log.append("bug.found", "K1", {"summary": "one", "fix_task": "fix-K1"})
     log.append("bug.found", "K2", {"summary": "two", "fix_task": "fix-K1"})
     assert _queue(repo, "--full")["bugs"]["without_fix_task"] == ["K2"]
+
+
+def test_abandoned_work_is_not_in_the_open_chain(repo):
+    _ok(repo, "init")
+    _ok(repo, "task", "add", "A", "--title", "first", "--globs", "a.py")
+    _ok(repo, "task", "add", "B", "--title", "second", "--needs", "A", "--globs", "b.py")
+    _ok(repo, "task", "add", "C", "--title", "alone", "--globs", "c.py")
+    _ok(repo, "abandon", "B", "--reason", "not needed", "--force")
+    _ok(repo, "abandon", "A", "--reason", "not needed", "--force")
+    assert _queue(repo, "--full")["chain"]["ids"] == ["C"]
+    _ok(repo, "abandon", "C", "--reason", "not needed")
+    assert _queue(repo, "--full")["chain"] == {"length": 0, "ids": [], "reason": ""}
+
+
+def test_zero_rows_prints_headlines_only(repo):
+    _seed(repo)
+    _ok(repo, "config", "delta.rows", "0")
+    text = _ok(repo, "metrics", "queue")
+    assert not [ln for ln in text.splitlines() if ln.startswith("  +")], text
+    assert "  completed:" not in text and "  P1:" not in text
