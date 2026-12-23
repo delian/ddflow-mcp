@@ -35,8 +35,7 @@ def in_flight(
     records: bool,
     held_item: Callable[[Path, str, None], str],
 ) -> Iterator[None]:
-    """Mark ``item``'s run while the block holds, for as long as it may take: the run's budget
-    and the suite-slot wait, twice (`suitelock.hold` starts it afresh at the head of the line).
+    """Mark ``item``'s run while the block holds, for as long as it may take (`running.span_s`).
 
     With ``records`` the run records the item's `ci` gate, so a killed one is swept into
     `unavailable` for it. A run of no item marks the one item the agent of ``log`` holds
@@ -47,8 +46,7 @@ def in_flight(
     marker = None
     item = "" if nested else item or held_item(repo, getattr(log, "agent_id", ""), None)
     if item:
-        wait = 2 * max(0, cfg.ci.suite_wait_s)
-        expected = int((timeout_s or DR.budget_s(cfg)) + wait)
+        expected = RUN.span_s(timeout_s or DR.budget_s(cfg), cfg.ci.suite_wait_s)
         marker = RUN.mark_started(repo, item, "ci" if records else UNRECORDED, expected_s=expected)
     try:
         yield
