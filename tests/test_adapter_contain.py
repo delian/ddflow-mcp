@@ -133,6 +133,8 @@ def test_a_later_overmount_of_an_ancestor_hides_an_earlier_submount():
     assert C._cgroup_mounted_read_only(C.Path("/sys/fs/cgroup/delegated"), table) is True
 
 
-def test_a_python_without_ctypes_still_loads_and_reports_no_subreaper(monkeypatch):
+def test_without_ctypes_the_subreaper_probe_is_false(monkeypatch):
+    # the adapter package needs ctypes elsewhere (adapters/fsio_beneath), so the guard is only
+    # for this probe; loading the module with ctypes blocked is not possible in ddflow at all
     monkeypatch.setattr(C, "ctypes", None)
     assert C.SystemContainment._subreaper() is False
