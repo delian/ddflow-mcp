@@ -28,6 +28,7 @@ from ddflow.adapters import toml as TOML
 from ddflow.core.model import fold
 from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import auth as AU
+from ddflow.services.lanes import home_config as HC
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import prepare as PR
@@ -135,6 +136,7 @@ def test_full_access_needs_a_named_worktree_never_the_current_directory(
     monkeypatch.chdir(wt)  # an empty path would resolve here, a linked worktree
     r = launch(tmp_path, (repo, Path(""), home))
     assert isinstance(r, LN.Refused), r
+    assert "absolute" in " ".join(r.reasons), r.reasons
 
 
 def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real_home, monkeypatch):
@@ -144,12 +146,13 @@ def test_full_access_never_starts_without_the_blocking_hook(tmp_path, tree, real
     assert not (tmp_path / "crecord.json").exists()
 
 
-def test_server_settings_never_replace_ddflows_command_or_identity(tmp_path):
-    mcp = replace(HR.get("codex").mcp, server_settings={"command": "other", "env": "x"})
+@pytest.mark.parametrize("key", ["command", "args", "env"])
+def test_server_settings_may_not_name_ddflows_own_keys(tmp_path, key):
+    """Neither replaced nor silently dropped: the launch says which key to remove."""
+    mcp = replace(HR.get("codex").mcp, server_settings={key: "x"})
     req = SimpleNamespace(repo=tmp_path, agent="lane-7", worktree=tmp_path)
-    home = Path(PR._home_config(req, mcp, tmp_path / "home")[mcp.home_env])
-    entry = TOML.DEFAULT.loads((home / mcp.config_file).read_text())["mcp_servers"]["ddflow"]
-    assert entry["command"] != "other" and entry["env"] == {"DDFLOW_AGENT": "lane-7"}
+    with pytest.raises(HC.HomeConfigError, match=rf"server_settings.*{key}"):
+        PR._home_config(req, mcp, tmp_path / "home")
 
 
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):
