@@ -75,7 +75,7 @@ class _Observation:
 
 
 def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader) -> bool:
-    """Only a completed, non-empty collection can settle an inheritance-ambiguous class node."""
+    """Only a completed, non-empty collection can settle a parametrized or inherited node."""
     listing = reader.collect_command(command, [reader.file_of(test)], tree)
     if not listing:
         return False
@@ -88,7 +88,11 @@ def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str,
         keep_output=lambda out: seen.append(out) or "",
     )
     listed = reader.listed_ids("".join(seen)) if outcome == "passed" else set()
-    return bool(listed) and test not in listed and not any(reader.names(test, w) for w in listed)
+    if not listed or test in listed:
+        return False
+    # A different parametrization (including the former unparametrized id) is exact absence,
+    # not an ambiguous parent listing. Non-parametrized child ids stay conservative.
+    return reader.needs_listing(test) or not any(reader.names(test, w) for w in listed)
 
 
 def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
@@ -107,14 +111,17 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         command = TS.run_command(defn.command if defn else "", [test], tree)
         if not command:
             return _Observation(unavailable="no runnable pytest command")
-        if command_present(command, cfg)(tree, [test]) is False:
-            reader = TR.reader_for(command, cfg)
+        reader = TR.reader_for(command, cfg)
+        if reader.needs_listing(test):
+            if _listing_proves_absent(repo, cfg, command, tree, test, reader):
+                return None  # This exact parametrized regression case did not exist.
+        elif command_present(command, cfg)(tree, [test]) is False:
             scoped = test.partition("::")[2].split("[", 1)[0]
             inheritance_ambiguous = "::" in scoped and reader.locate(tree, test) != test
             if not inheritance_ambiguous or _listing_proves_absent(
                 repo, cfg, command, tree, test, reader
             ):
-                return None  # The module existed; this regression node or case did not.
+                return None  # The module existed; this regression node did not.
         outcome, ev = G.run_command_gate(
             G.GateDef(id="regression_check", title="regression test", command=command),
             tree,

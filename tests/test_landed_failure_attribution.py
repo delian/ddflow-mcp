@@ -31,6 +31,8 @@ except ImportError:
 TEST = "tests/test_setup_pin.py::test_the_transcript_pin"
 PARAM_TEST = f"{TEST}[new-case]"
 INHERITED_TEST = "tests/test_setup_pin.py::TestChild::test_the_transcript_pin"
+CLASS_PARAM_TEST = f"{INHERITED_TEST}[new-case]"
+INHERITED_PARAM_TEST = CLASS_PARAM_TEST
 HELPER = "def transcript():\n    return {value!r}\n"
 
 
@@ -74,17 +76,29 @@ def _inherited_pin_source() -> str:
     return "from shared_checks import SharedChecks\n\n\nclass TestChild(SharedChecks):\n    pass\n"
 
 
-def _inherited_base_source(*, pin: bool, cover: bool = False) -> str:
+def _inherited_base_source(*, pin: bool, cover: bool = False, parametrized: bool = False) -> str:
     source = "from pathlib import Path\n\nfrom helpers import transcript\n\n\nclass SharedChecks:\n"
     if cover:
         source += "    def test_existing_cover(self):\n        assert True\n\n"
     if pin:
+        arguments = "self, case" if parametrized else "self"
+        decorator = (
+            "    import pytest\n\n    @pytest.mark.parametrize('case', ['new-case'])\n"
+            if parametrized
+            else ""
+        )
         source += (
-            "    def test_the_transcript_pin(self):\n"
+            f"{decorator}    def test_the_transcript_pin({arguments}):\n"
             "        expected = (Path(__file__).parent / 'test_setup_pin.txt').read_text()\n"
             "        assert transcript() == expected\n"
         )
     return source
+
+
+def _class_pin_source(*, parametrized: bool) -> str:
+    return _inherited_base_source(pin=True, parametrized=parametrized).replace(
+        "SharedChecks", "TestChild"
+    )
 
 
 def _set_expectation(repo: Path, kind: str, value: str, long_failure: bool = False) -> None:
@@ -102,6 +116,54 @@ def _set_expectation(repo: Path, kind: str, value: str, long_failure: bool = Fal
 def _assert_green(repo: Path) -> None:
     run = P.capture([sys.executable, "-m", "pytest", "-q", TEST], cwd=repo, timeout=60)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def _write_initial_node(
+    tests: Path, kind: str, long_failure: bool, new_node: str, inherited: bool
+) -> None:
+    if inherited or new_node.startswith("inherited"):
+        (tests / "shared_checks.py").write_text(
+            _inherited_base_source(
+                pin=inherited or new_node == "inherited-case", cover=new_node == "inherited"
+            )
+        )
+    if new_node == "class-case":
+        source = _class_pin_source(parametrized=False)
+    elif new_node == "case-transition":
+        source = _pin_source(kind)
+    elif inherited or new_node.startswith("inherited"):
+        source = _inherited_pin_source()
+    elif new_node == "case":
+        source = _param_pin_source(["old-case"])
+    elif new_node:
+        source = "def test_existing_cover():\n    assert True\n"
+    else:
+        source = _pin_source(kind, long_failure)
+    (tests / "test_setup_pin.py").write_text(source)
+
+
+def _introduce_node(tests: Path, kind: str, new_node: str) -> None:
+    if not new_node:
+        return
+    if new_node == "case-transition":
+        (tests / "test_setup_pin.py").write_text(_param_pin_source(["new-case"]))
+        message = "parametrize the regression node"
+    elif new_node == "class-case":
+        (tests / "test_setup_pin.py").write_text(_class_pin_source(parametrized=True))
+        message = "parametrize the class regression node"
+    elif new_node == "inherited":
+        (tests / "shared_checks.py").write_text(_inherited_base_source(pin=True, cover=True))
+        message = "add the inherited regression node"
+    elif new_node == "inherited-case":
+        (tests / "shared_checks.py").write_text(_inherited_base_source(pin=True, parametrized=True))
+        message = "parametrize the inherited regression node"
+    elif new_node == "case":
+        (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case", "new-case"]))
+        message = "add the regression case to an existing parametrisation"
+    else:
+        (tests / "test_setup_pin.py").write_text(_pin_source(kind))
+        message = "add the regression node to an existing module"
+    _commit(tests.parent, message)
 
 
 def _history(
@@ -131,31 +193,13 @@ def _history(
     )
     tests = repo / "tests"
     tests.mkdir()
-    if inherited or new_node == "inherited":
-        (tests / "shared_checks.py").write_text(
-            _inherited_base_source(pin=inherited, cover=new_node == "inherited")
-        )
-        (tests / "test_setup_pin.py").write_text(_inherited_pin_source())
-    elif new_node == "case":
-        (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case"]))
-    elif new_node:
-        (tests / "test_setup_pin.py").write_text("def test_existing_cover():\n    assert True\n")
-    else:
-        (tests / "test_setup_pin.py").write_text(_pin_source(kind, long_failure))
+    _write_initial_node(tests, kind, long_failure, new_node, inherited)
     _set_expectation(repo, kind, "new transcript\n", long_failure)
     (tests / "helpers.py").write_text(HELPER.format(value="old transcript\n"))
     _commit(repo, "the original failing transcript pin")
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "the transcript behaviour is wrong")
 
-    if new_node == "inherited":
-        (tests / "shared_checks.py").write_text(_inherited_base_source(pin=True, cover=True))
-        _commit(repo, "add the inherited regression node")
-    elif new_node == "case":
-        (tests / "test_setup_pin.py").write_text(_param_pin_source(["old-case", "new-case"]))
-        _commit(repo, "add the regression case to an existing parametrisation")
-    elif new_node:
-        (tests / "test_setup_pin.py").write_text(_pin_source(kind))
-        _commit(repo, "add the regression node to an existing module")
+    _introduce_node(tests, kind, new_node)
     (tests / "helpers.py").write_text(HELPER.format(value="new transcript\n"))
     _commit(repo, "repair the transcript behaviour")
     repair = W.rev(repo, "HEAD")
@@ -210,10 +254,37 @@ def test_xdist_a_new_parametrised_case_keeps_the_ordinary_landing_check(repo):
     assert out.data["regression_verified"] == "verified", out.data
 
 
+def test_xdist_a_new_case_of_a_formerly_plain_node_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node="case-transition", xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=PARAM_TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_new_case_of_a_class_node_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node="class-case", xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=CLASS_PARAM_TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
 def test_xdist_a_new_inherited_node_keeps_the_ordinary_landing_check(repo):
     repair = _history(repo, re_record=False, new_node="inherited", xdist=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=INHERITED_TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_xdist_a_new_case_of_an_inherited_node_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node="inherited-case", xdist=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=INHERITED_PARAM_TEST, landed=repair)
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
