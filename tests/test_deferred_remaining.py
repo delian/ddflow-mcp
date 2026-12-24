@@ -9,6 +9,7 @@ state of main. Nothing here names a language: the suite is whatever `[test_runne
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -152,18 +153,19 @@ def test_a_whole_suite_unit_tests_scope_is_left_to_the_run_after_a_deferred_ci(m
     monkeypatch.setattr(TSC, "_unit_tests_scope", lambda *a: TSC.Scope("full", "a hub"))
     monkeypatch.setattr(TSC, "_ci_partial_here", lambda it, tree: True)
     it = Item(id="T1", kind="task", title="t")
+    it.branch = "ddflow/T1"  # its merge requests the run
     it.gates["ci"] = GateRecord(
         gate="ci", outcome="partial", evidence={"ci_scope": {"scope": "selected", "deferred": True}}
     )
     on = NS(ci=NS(full_suite_interval_s=60), gates=NS(unit_tests_scope="selected"))
-    got = TSC.unit_tests_scope(on, None, it, "pytest", None)
+    got = TSC.unit_tests_scope(on, None, it, "pytest", Path("."))
     assert got.scope == "deferred" and "scheduled run" in got.why
     off = NS(ci=NS(full_suite_interval_s=0), gates=NS(unit_tests_scope="selected"))
-    assert TSC.unit_tests_scope(off, None, it, "pytest", None).scope == "full"
+    assert TSC.unit_tests_scope(off, None, it, "pytest", Path(".")).scope == "full"
     forced = NS(ci=NS(full_suite_interval_s=60), gates=NS(unit_tests_scope="full"))
-    assert TSC.unit_tests_scope(forced, None, it, "pytest", None).scope == "full"
+    assert TSC.unit_tests_scope(forced, None, it, "pytest", Path(".")).scope == "full"
     it.kind = "phase"
-    assert TSC.unit_tests_scope(on, None, it, "pytest", None).scope == "full"
+    assert TSC.unit_tests_scope(on, None, it, "pytest", Path(".")).scope == "full"
 
 
 def test_a_lost_request_after_a_merge_is_said_not_silent(repo, monkeypatch):
