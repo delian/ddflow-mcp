@@ -157,6 +157,18 @@ def test_a_setting_nobody_classified_is_protected():
     assert "newsection.knob" in AG.agent_problem({}, {"newsection": {"knob": 1}})
 
 
+def test_the_high_risk_files_need_a_person():
+    """Which files always get two reviews is the operator's (Q168f14431a): shorter, longer or gone.
+    The setting is on no list: not being free is what protects it."""
+    from ddflow.services.approvals import config_guard as AG
+
+    was = {"review": {"risk_globs": ["*guard*", "*merge*"]}}
+    for globs in ([], ["*guard*", "*merge*", "x"]):
+        assert "review.risk_globs" in AG.agent_problem(was, {"review": {"risk_globs": globs}})
+    assert "review.risk_globs" in AG.agent_problem(was, {})
+    assert AG.agent_problem(was, was) == ""
+
+
 def test_the_free_list_names_only_declared_settings():
     from ddflow.services.approvals import config_free as CF
 
