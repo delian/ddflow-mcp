@@ -1056,6 +1056,7 @@
     "files": ["list"],
     "proved": ["str"],
     "recipes": ["list"],
+    "shown": ["dict"],
     "vouched": ["dict"]
    },
    "v": 1

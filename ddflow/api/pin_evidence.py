@@ -61,6 +61,13 @@ class Previews:
             self._owed = PV.owed_preview(primary, repo, self._agent, [only] if only else names)
         return self._owed
 
+    def shown(self) -> dict[str, str | None] | None:
+        """{file: digest} of the content the request showed; None when none was computed or it
+        could not be, which the request said."""
+        if self._got is None or self._got.unavailable or self.owed().unavailable:
+            return None
+        return {**self.owed().after, **self._got.after}
+
     def _compute(self) -> PE.Preview:
         primary, repo, cfg, only, previewer, tick_of, names = self._args
         if not cfg.pins.evidence_preview:

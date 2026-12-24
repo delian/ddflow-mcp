@@ -13,7 +13,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,6 +21,7 @@ from ..adapters import fs, fsio
 from ..adapters import git as G
 from ..config import Config
 from . import pins as PN
+from . import pins_written as PW
 
 #: The parts of `.ddflow/` that are the log, its blobs and the machine's own state: not copied.
 #: The rest (config, recipes, includes) is, so a recipe sees the configuration it will really see.
@@ -46,6 +47,8 @@ class Preview:
     diffs: tuple[FileDiff, ...] = ()
     #: Why the diff could not be computed ("" = it was).
     unavailable: str = ""
+    #: {path: SHA-256} of each changed file as the regeneration would leave it (None: deleted).
+    after: dict[str, str | None] = field(default_factory=dict)
 
 
 class Previewer(Protocol):
@@ -252,6 +255,8 @@ class ScratchPreviewer:
             rep = PN.regenerate(scratch, cfg, only=only, recipes=chosen, tick=tick)
             if why := _trouble(rep):
                 return Preview(unavailable=why)
-            return Preview(diff_trees(repo, scratch, [f for r in chosen for f in r.files]))
+            files = [f for r in chosen for f in r.files]
+            diffs = diff_trees(repo, scratch, files)
+            return Preview(diffs, after=PW.snapshot(scratch, [d.path for d in diffs]))
         except OSError as exc:
             return Preview(unavailable=str(exc))

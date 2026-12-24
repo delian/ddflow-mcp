@@ -13,7 +13,9 @@ The request shows:
 - the agent's reason, given with `--why` (the top-level version-skew reason never reaches the
   request); it is quoted, untrusted, and not part of the approval's digest.
 
-The approval stays bound to the state of the pin files, never to this text.
+The approval stays bound to the state of the pin files, never to this text. It puts only the content
+the request showed on record (a `pins.regenerated` event with `proved = shown` keeps it): when the code changed in between, the new output
+is written but not vouched for, and the merge asks again.
 
 ## Ports and adapters
 

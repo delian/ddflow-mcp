@@ -508,6 +508,7 @@ def _regenerate_approval(
         facts=previews.facts() if PEV.snapshot_rule_on(cfg, approval) else None,
     )
     if not decision.ok:
+        PV.record_shown(log, decision.ask_id, previews.shown())
         return O.refused("pins", decision.message)
     return PV.PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
 

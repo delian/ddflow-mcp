@@ -109,13 +109,15 @@ def _content(repo: Path, blob: str) -> bytes | None:
 def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | None) -> PE.Preview:
     """The change the tree already holds with no record behind it, as the request shows it."""
     try:
+        found = owed(primary, repo, agent, names)
         diffs = [
             PE.diff_text(PC.named(o.path), _content(repo, o.base), _content(repo, o.now))
-            for o in owed(primary, repo, agent, names)
+            for o in found
         ]
     except PC.CannotTell as exc:
         return PE.Preview(unavailable=str(exc))
-    return PE.Preview(tuple(d for d in diffs if d is not None))
+    after = PW.snapshot(repo, [o.path for o in found])
+    return PE.Preview(tuple(d for d in diffs if d is not None), after=after)
 
 
 def record_event(
@@ -135,6 +137,28 @@ def record_event(
     log.append(PC.EVENT, held[0] if len(held) == 1 else "pins", data)
 
 
+def record_shown(log, ask: str, shown: dict[str, str | None] | None) -> None:
+    """Keep what the request ``ask`` showed the person, for the re-record it is spent on."""
+    if ask and shown is not None:
+        files = {PC.named(f): d or "" for f, d in shown.items()}
+        data = {"approval": ask, "proved": "shown", "shown": files, "agent": log.agent_id}
+        log.append(PC.EVENT, "pins", data)
+
+
+def _as_shown(log, repo: Path, approval: str, found: list[PC.Owed]) -> list[PC.Owed]:
+    """Of ``found``, the files that hold what the request showed; all of them for a person's own
+    run, a standing rule's answer, or a request that said its diff could not be computed."""
+    kept = [
+        e.data["shown"]
+        for e in log.read_all()
+        if e.kind == PC.EVENT and "shown" in e.data and e.data.get("approval") == approval
+    ]
+    if not approval or not kept:
+        return found
+    shown, now = kept[-1], PW.snapshot(repo, [o.path for o in found])
+    return [o for o in found if shown.get(PC.named(o.path)) == (now.get(o.path) or "")]
+
+
 def _answered_for(
     repo: Path, o: PC.Owed, rep: PN.Report, before: dict[str, str | None], known: list[PN.Recipe]
 ) -> bool:
@@ -151,12 +175,19 @@ def _answered_for(
 
 
 def _stable(
-    primary: Path, repo: Path, agent: str, rep: PN.Report, before, seen: list[PC.Owed]
+    primary: Path,
+    repo: Path,
+    agent: str,
+    rep: PN.Report,
+    before,
+    seen: list[PC.Owed],
+    approval: str,
 ) -> list[PC.Owed]:
     """Of ``seen``, what the run answers for and still reads the same once that was checked: a
     file that changed in between, even one put back since, is left out. Raises `CannotTell`."""
     known = PN.load_recipes(repo, Config.load(repo))
     found = [o for o in seen if _answered_for(repo, o, rep, before, known)]
+    found = _as_shown(_load(primary, agent)[0], repo, approval, found)
     again = owed(primary, repo, agent, [p.name for p in rep.pins]) if found else []
     return [o for o in found if o in again]
 
@@ -164,7 +195,8 @@ def _stable(
 def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
     left = ", ".join(PC.named(o.path) for o in seen if o not in found)
     why = (
-        "not on record (it changed while it was checked, or a recipe that owns it did not pass "
+        "not on record (it is not what the approval's request showed, it changed while it was "
+        "checked, or a recipe that owns it did not pass "
         "or did not run: `ddflow pins regenerate` with no --only runs them all)"
     )
     return f"{left}: {why}" if left else ""
@@ -202,7 +234,7 @@ def settle(
     redone = any(p.regenerated for p in ran)
     try:
         seen = owed(primary, repo, agent, [p.name for p in ran])
-        found = _stable(primary, repo, agent, rep, before, seen)
+        found = _stable(primary, repo, agent, rep, before, seen, approval)
     except PC.CannotTell as exc:
         return (
             f"what was re-recorded could not be put on record ({exc}); [merge].unapproved_pins applies",

@@ -83,6 +83,23 @@ def test_a_bypassed_pin_can_still_be_approved_and_the_request_shows_its_diff(pro
     assert out.exit == 0, out.reason
 
 
+def test_output_the_request_did_not_show_is_not_covered(proj, tree):
+    """Bae851cc682: the pin file is as it was when approved, but the code behind it moved on."""
+    _code(tree, [*LINES, "shown"])
+    code, out, err = _regenerate(tree, "--approval", "request")
+    assert code == 3, out + err
+    log, cfg = EventLog(proj, "bot"), Config.load(proj)
+    ((aid, row),) = asks_of(fold(log.read_all(), strict=False)).items()
+    E.answer(log, cfg, aid, "approved", actor=A.resolve_actor(cfg, "me"), digest=row["digest"])
+    _code(tree, [*LINES, "never shown"])
+    code, out, err = _regenerate(tree, "--approval", aid)
+    assert code == 0 and "not what the approval's request showed" in out + err, out + err
+    assert _events(proj) == []
+    _commit(tree, "work")
+    out = _merge(proj)
+    assert out.exit == 3 and "snap.txt" in out.reason, out.reason
+
+
 def test_an_edit_after_the_approval_is_not_covered_by_it(proj, tree):
     _code(tree, [*LINES, "new"])
     _approved(proj, tree)

@@ -106,7 +106,9 @@ def _approved(proj: Path, tree: Path) -> str:
 
 
 def _events(proj: Path) -> list:
-    return [e for e in EventLog(proj, "probe").read_all() if e.kind == "pins.regenerated"]
+    """The re-recordings on record (a request's own `proved = shown` entry is none)."""
+    found = [e for e in EventLog(proj, "probe").read_all() if e.kind == "pins.regenerated"]
+    return [e for e in found if e.data["proved"] != "shown"]
 
 
 def _merge(proj: Path):
