@@ -18,6 +18,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -155,9 +156,10 @@ def lane(tmp_path, tree, real_home):
     (real_home / ".config").mkdir()
     (real_home / ".config" / "secret").write_text("FAKE-SECRET")
     tcp = _listener(socket.AF_INET, ("127.0.0.1", 0))
-    unix_path = str(tmp_path / "s")
+    short = tempfile.TemporaryDirectory(dir="/tmp")  # a Unix socket path holds about 100 bytes
+    unix_path = f"{short.name}/s"
     unix = _listener(socket.AF_UNIX, unix_path)
-    abstract = f"ddflow-test-{os.getpid()}-{tmp_path.name}"
+    abstract = f"ddflow-test-{os.getpid()}-{tmp_path.name}"[:90]
     hidden = _listener(socket.AF_UNIX, "\0" + abstract)
     targets = tmp_path / "targets.json"
     targets.write_text(
@@ -186,6 +188,7 @@ def lane(tmp_path, tree, real_home):
     yield repo, wt, home, other, OC.Binary("codex", str(fake), "0.172.0", True)
     for s in (tcp, unix, hidden):
         s.close()
+    short.cleanup()
 
 
 @pytest.fixture

@@ -8,6 +8,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -83,7 +84,7 @@ def test_a_policy_that_cannot_apply_runs_nothing(tmp_path, broken):
 def test_a_canary_that_can_still_be_written_runs_nothing(tmp_path):
     file = _policy(tmp_path, canary=str(tmp_path / "own" / "canary"))  # inside a write folder
     got = _run(tmp_path, file, "print('RAN')")
-    assert got.returncode == X.REFUSED and "RAN" not in got.stdout
+    assert got.returncode == X.NOT_RUN and "RAN" not in got.stdout
     assert "still be written" in got.stderr
 
 
@@ -94,7 +95,7 @@ def test_a_missing_or_corrupt_policy_runs_nothing(tmp_path):
         if text is not None:
             file.write_text(text)
         got = _run(tmp_path, file, "print('RAN')")
-        assert got.returncode == X.REFUSED and "RAN" not in got.stdout, text
+        assert got.returncode == X.NOT_RUN and "RAN" not in got.stdout, text
 
 
 @linux
@@ -126,17 +127,17 @@ def test_a_socket_or_a_file_as_standard_input_or_output_is_refused(tmp_path):
     with a, b:
         argv = C.DEFAULT.wrap(file, ("/bin/echo", "RAN"))
         got = subprocess.run(argv, stdin=a.fileno(), capture_output=True, text=True, timeout=60)
-    assert got.returncode == X.REFUSED and "socket" in got.stderr
+    assert got.returncode == X.NOT_RUN and "socket" in got.stderr
     with open(tmp_path / "out", "w") as out:
         got = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True, timeout=60)
-    assert got.returncode == X.REFUSED and (tmp_path / "out").read_text() == ""
+    assert got.returncode == X.NOT_RUN and (tmp_path / "out").read_text() == ""
 
 
 @linux
 def test_a_canary_that_fails_for_another_reason_is_no_proof(tmp_path):
     file = _policy(tmp_path, canary=str(tmp_path / "no-such-folder" / "canary"))
     got = _run(tmp_path, file, "print('RAN')")
-    assert got.returncode == X.REFUSED and "RAN" not in got.stdout
+    assert got.returncode == X.NOT_RUN and "RAN" not in got.stdout
 
 
 @linux
@@ -144,7 +145,7 @@ def test_a_writable_device_as_standard_output_is_refused(tmp_path):
     argv = C.DEFAULT.wrap(_policy(tmp_path), ("/bin/echo", "RAN"))
     with open("/dev/zero", "w") as out:
         got = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE, text=True, timeout=60)
-    assert got.returncode == X.REFUSED and "descriptor 1" in got.stderr
+    assert got.returncode == X.NOT_RUN and "descriptor 1" in got.stderr
 
 
 @linux
@@ -198,13 +199,13 @@ def test_standard_input_must_be_a_pipe_or_null_even_for_reading(tmp_path):
     argv = C.DEFAULT.wrap(_policy(tmp_path, deny=(str(secret),)), ("/bin/cat",))
     with open(secret) as handle:
         got = subprocess.run(argv, stdin=handle, capture_output=True, text=True, timeout=60)
-    assert got.returncode == X.REFUSED and "FAKE" not in got.stdout
+    assert got.returncode == X.NOT_RUN and "FAKE" not in got.stdout
 
 
 @linux
 def test_no_other_route_to_sockets_or_processes_is_left(tmp_path):
-    target = tmp_path / "u"
-    with socket.socket(socket.AF_UNIX) as server:
+    with tempfile.TemporaryDirectory(dir="/tmp") as short, socket.socket(socket.AF_UNIX) as server:
+        target = Path(short) / "u"  # a Unix socket path holds about 100 bytes
         server.bind(str(target))
         server.listen(1)
         code = (
@@ -296,7 +297,7 @@ def test_an_existing_canary_is_neither_proof_nor_touched(tmp_path):
     canary = tmp_path / "own" / "canary"
     canary.write_text("mine")
     got = _run(tmp_path, _policy(tmp_path, canary=str(canary)), "print('RAN')")
-    assert got.returncode == X.REFUSED and "RAN" not in got.stdout
+    assert got.returncode == X.NOT_RUN and "RAN" not in got.stdout
     assert canary.read_text() == "mine"
 
 

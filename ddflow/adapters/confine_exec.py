@@ -3,7 +3,7 @@
 ``python -I -c <boot> <policy.json> -- <command> [args...]`` (`adapters.confine` builds it). The
 boot puts the launcher's own ddflow tree first and runs this module, so nothing of the confined
 tree is imported. Linux x86_64; ``command`` is an absolute path. EVERY step must succeed before the
-command is executed; any failure prints one line to stderr and exits ``REFUSED``, never running
+command is executed; any failure prints one line to stderr and exits ``NOT_RUN``, never running
 the command less confined than asked.
 
 What is applied, in order, all of it inherited by every child and impossible to lift:
@@ -43,7 +43,7 @@ from pathlib import Path
 from . import env as ENV
 from . import proc as P
 
-REFUSED = 126
+NOT_RUN = 126  #: the wrapper's status when it ran nothing (the shell's "cannot execute")
 _MIN_ARGS = 3  #: the policy file, "--" and the command
 _LAST_STANDARD = 2  #: standard error, the highest descriptor the command keeps
 MIN_ABI = 4  #: the first ABI with TCP port rules
@@ -386,7 +386,7 @@ def main(argv: list[str]) -> int:
         P.replace_process(argv[2], argv[2:], ENV.DEFAULT.snapshot())
     except (Refused, OSError, ValueError, KeyError, TypeError) as e:
         sys.stderr.write(f"ddflow confinement refused, nothing was run: {e}\n")
-    return REFUSED
+    return NOT_RUN
 
 
 if __name__ == "__main__":
