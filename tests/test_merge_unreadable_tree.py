@@ -8,6 +8,7 @@ advice, and a non-path in the JSON `dirty` list.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,8 +28,11 @@ def _broken_tree(repo: Path) -> Path:
     code, out, _ = run_cli(repo, "--json", "show", "T1")
     tree = Path(json.loads(out)["worktree"])
     tree = tree if tree.is_absolute() else repo / tree
+    (tree / "a.py").write_text("x = 1\n")
+    for argv in (("add", "a.py"), ("commit", "-qm", "work")):
+        subprocess.run(["git", "-C", str(tree), *argv], check=True)
+    pass_pipeline(repo, "T1")  # before the break: a gate over a tree nobody can read is refused
     (tree / ".git").write_text("gitdir: /nonexistent/broken\n")  # git cannot read it now
-    pass_pipeline(repo, "T1")
     return tree
 
 

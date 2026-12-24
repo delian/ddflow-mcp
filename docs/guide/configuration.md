@@ -84,6 +84,13 @@ and `ddflow doctor` notes them; `on` removes them from every gate and CI child; 
 `_PASSWORD`, `_PASSWD`; a variable whose name contains one, compared case-blind), and
 `[gates].keep_env` (`[ci].keep_env` for CI) preserves one a gate needs (a gate that runs `ddflow review` lists its reviewer key variable there; `[ci].keep_env` applies to a bare `ddflow ci run`, while the `ci` gate's command is built from `[gates].keep_env` and its evidence names what that command saw). Names in `keep_env` and `scrub_env` are exact (environment variables are case-sensitive; only the patterns match case-blind), and a variable a gate declares itself (`env` in its definition, or a one-off `--env`) is the project's own choice: it is neither scrubbed nor named, and the evidence names the AMBIENT variables the command inherited; the environment variable of a knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES`) never matches. Four ways to set it:
 
+**An agent's environment cannot loosen a person-only setting** (B7307befedc). `DDFLOW_<SECTION>_<KNOB>`
+is read last, so it is the caller's own word. In an agent's command a value the config guard would
+refuse in a file ([security](security.md)) is dropped, and one line on stderr says so; every other
+variable works as before. Who is an agent: a call over MCP, a typed `--agent`, `DDFLOW_AGENT`, or a
+harness marker such as `CLAUDECODE` in the environment. A person's own shell has none of these and
+keeps the override. To give one agent session such a value, set it in `.ddflow/local/config.toml`.
+
 A knob's own environment override (`DDFLOW_CI_TESTS_SCOPE=full ddflow gate run <item> ci`, the way to a
 whole-suite ci gate) is read by the run it was given to and is NOT passed on to the stages of that run (the
 hooks, the selected and the always tests): the project's own tests that assert a default would otherwise fail
@@ -184,7 +191,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f4d1ed37fd6f -->
+<!-- ddflow:begin README/knobs sha=83212b45ea63 -->
 <details><summary>All 1269 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
@@ -245,7 +252,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `autodrive.window_s` | `21600` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
-| `baseline.measure` | `"auto"` | `auto` \| `off` |
+| `baseline.measure` | `"off"` | `auto` \| `off` |
 | `baseline.single_flight` | `"on"` | `on` \| `off` |
 | `baseline.max_behind` | `150` |  |
 | `baseline.count_patterns` | (long: see `ddflow config --explain`) |  |
@@ -970,7 +977,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `premerge.test_command` | `"python -m pytest -q -x"` |  |
 | `prices.limit` | `{}` |  |
 | `prices.reset` | `{}` |  |
-| `procs.reap` | `"request"` | `request` \| `off` |
+| `procs.reap` | `"request"` | `request` \| `auto` \| `off` |
 | `procs.grace_s` | `5` |  |
 | `procs.max_per_pass` | `20` |  |
 | `procs.max_age_s` | `0` |  |

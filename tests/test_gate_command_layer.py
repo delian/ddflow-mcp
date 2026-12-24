@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_quiet as _git
 from helpers import make_event as _ev
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.config import Config
 from ddflow.core.model import fold

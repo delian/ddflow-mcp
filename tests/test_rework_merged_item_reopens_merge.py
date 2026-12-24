@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 from helpers import git as _git
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog

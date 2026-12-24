@@ -1,7 +1,8 @@
 """D-gate-economy 1: once the ci gate has passed the whole suite on an item's tree, the
 unit_tests gate of a bug fix or a small task runs only the tests its change reaches, and
-says which and why. Anything else -- no passing ci on this tree, a larger task, any
-selection that cannot be made -- runs the whole suite, and says why (B-gate-econ-tests).
+says which and why (B-gate-econ-tests). A larger task and a selection that cannot be made run
+what can be named and are partial: no gate starts a whole suite unasked
+(B-unit-tests-gate-defaults-to-whole-suite).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ def _a_person_records_by_hand(monkeypatch):
 # The unrelated red test is red on the base as well, so the gate that runs it is recorded
 # `partial` as baseline-red (exit 2) -- still the proof that it ran (DX-gate-baseline-red).
 OK, FAIL = 0, 2
+PARTIAL = 2  #: the tests it could name passed; the scheduled whole-suite run settles it
 
 #: A test of `src.f` that passes once the fix makes it return 2.
 REACHES_F = (
@@ -206,18 +208,19 @@ def test_a_small_task_runs_the_selection(repo):
     assert ev["changed_lines"] < 150
 
 
-def test_a_larger_task_runs_the_whole_suite(repo):
+def test_a_larger_task_runs_its_selection_and_is_partial(repo):
     _project(repo)
     _cli(repo, "config", "--set", "gates.unit_tests_small_lines", "20")
     _task(repo, "T1", lines=40)
     _ci(repo, "T1")
     code, ev = _run_unit_tests(repo, "T1")
-    assert code == FAIL, ev
-    assert ev["scope"] == "full" and "not a bug fix" in ev["scope_why"], ev
-    assert ev["changed_lines"] >= 20
+    assert code == PARTIAL, ev
+    assert ev["scope"] == "selected" and "not a bug fix" in ev["scope_why"], ev
+    assert ev["deferred"] is True and ev["changed_lines"] >= 20
+    assert [t["path"] for t in ev["selected_tests"]] == ["tests/test_f.py"], ev
 
 
-def test_a_change_no_test_reaches_runs_the_whole_suite_rather_than_nothing(repo):
+def test_a_change_no_test_reaches_runs_nothing_and_never_passes(repo):
     _project(repo)
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "docs are wrong")
     _cli(repo, "claim", "fix-B1")
@@ -226,8 +229,8 @@ def test_a_change_no_test_reaches_runs_the_whole_suite_rather_than_nothing(repo)
     _commit(wt, "a change no test reaches")
     _ci(repo, "fix-B1")
     code, ev = _run_unit_tests(repo, "fix-B1")
-    assert code == FAIL, ev  # running nothing would have passed
-    assert ev["scope"] == "full" and "no test reaches" in ev["scope_why"], ev
+    assert code == PARTIAL, ev
+    assert ev["scope"] == "deferred" and "no test reaches" in ev["scope_why"], ev
 
 
 def test_the_knobs_are_declared_with_a_strict_fallback():

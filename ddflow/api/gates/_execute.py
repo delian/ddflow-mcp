@@ -14,6 +14,7 @@ from ...services import flakes as FK
 from ...services import gates as G
 from ...services import leasekeep as LK
 from ...services import testselect as TS
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.branch_held import off_branch
@@ -366,7 +367,8 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     result, red = baseline_apply(
         repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
-    reason = red or _failure_reason(gdef, result, ev)
+    result, left = DO.settle_unit_tests(result, scope, ev)
+    reason = red or left or _failure_reason(gdef, result, ev)
     if gate == "ci" and result == "unavailable":
         cancelled = _record_interrupted_ci(
             log, cfg, repo, it, ev, reason, gates=gates, forced=forced

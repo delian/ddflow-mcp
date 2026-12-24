@@ -28,6 +28,8 @@ from ddflow.views import parity as P
 
 ITEM = "X-1"
 MASTER = "claude-lead"
+SETTLED = ("ended", "failed", "gone")
+QUOTA_WAIT_S = 10.0  # a ceiling for a stop that never comes (scaled twice: 160 s on a quiet host)
 Outcome = tuple[str, str]
 
 
@@ -42,7 +44,7 @@ def _prompt(seen: dict) -> str:
     return "\n".join(t for t in seen["files"].values() if ITEM in t)
 
 
-def _run(proj, worker: str, mode: str = "ok", settle=("ended", "failed", "gone"), s: float = 60):
+def _run(proj, worker: str, mode: str = "ok", settle=SETTLED, s: float = 60):
     FA.set_mode(proj.rec, worker, mode)
     proj.templates((worker, worker))
     lane = proj.start(worker, MASTER)
@@ -109,18 +111,28 @@ def step_stop(proj, worker):
     return P.FAKE_RUN, ""
 
 
+def _tokens_only(st: dict) -> bool:
+    """The stream reported a token count and no USD with it, so no budget stop can come: the stream's
+    own answer, where the time that has passed only measures the host (Bae094e6ff3). Prose settles
+    too (kilo, opencode) and says nothing about usage: an event without tokens is not an answer."""
+    usage = [e for e in st.get("events", []) if "tokens" in e["fields"]]
+    return bool(usage) and not any("cost" in e["fields"] for e in usage)
+
+
 def step_quota(proj, worker):
     FA.set_mode(proj.rec, worker, "budget")
     proj.templates((worker, worker))
     lane = proj.start(worker, MASTER)
-    try:
-        proj.wait_state(lane, "ended", "failed", "gone", s=1)  # scaled: ~24 s
-    except AssertionError:  # still running: the stream's usage never crossed the USD cap
-        usage = [e for e in proj.status(lane)["events"] if e["event"] in ("usage", "settled")]
+    last: dict = {}
+
+    def answered() -> bool:
+        last.update(proj.status(lane))
+        return last.get("state") in SETTLED or _tokens_only(last)
+
+    wait_until(answered, scaled(QUOTA_WAIT_S), what="the budget stop")
+    if last["state"] not in SETTLED:
         proj.spawn("stop", lane)
-        if usage and not any("cost" in e["fields"] for e in usage):
-            return P.NOT_RUN, "the stream reports tokens only, no USD: no budget stop to play"
-        raise
+        return P.NOT_RUN, "the stream reports tokens only, no USD: no budget stop to play"
     classes = [e["class"] for e in proj.ended(lane)]
     assert classes == ["budget_stopped"], classes
     FA.set_mode(proj.rec, worker, "ok")  # BEFORE resume: the resumed fake reads its mode at start
@@ -129,7 +141,7 @@ def step_quota(proj, worker):
         # a descriptor that names no resume flag cannot resume headless: documented, not a failure
         assert "no_resume_flag" in raw, f"resume refused unexpectedly: {raw[:200]}"
         return P.NOT_RUN, "budget stop played; the descriptor names no resume flag"
-    st = proj.wait_state(lane, "ended", "failed", "gone", s=60)
+    st = proj.wait_state(lane, *SETTLED, s=60)
     assert st["state"] == "ended" and st["resumes"] >= 1, st
     return P.FAKE_RUN, ""
 

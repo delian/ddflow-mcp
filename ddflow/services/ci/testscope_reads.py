@@ -13,8 +13,10 @@ path, never by an import, so the path is what this reads back out of the test's 
   test when exactly that path, or a path below it, changes;
 * the golden snapshot a test of ``tests/**/test_x.py`` owns: ``__snapshots__/test_x.ambr``.
 
-What it leaves out, by choice: a bare top directory (``ddflow``, ``tests``) read by a scanner is
-the guard tier's business, not a change's; a path built entirely at run time names nothing.
+A glob over a bare top directory (``ddflow/**/*.py``) is a SCAN, kept apart in ``scans``: no single
+change is the reason to select such a test, so it has no place in the selection's budget, and the
+guard tier runs it when a file it scans changed (`ci.scans`). A path built entirely at run time
+names nothing.
 Nothing is run and nothing is guessed from a test's NAME. An index entry is cached by the digest
 of the test's source, so a warm build parses nothing.
 """
@@ -31,35 +33,41 @@ from ...core import globs
 from ...core.digest import content_digest
 from ...infra.tomlcfg import atomic_write
 from ..testreach import read_text_or_empty
+from ..testrunner.testfiles import is_test_file
+from . import git_scans as GS
 
 #: How many values a name may take (a parametrize list) before it is a data table, not a path.
 _VALUES = 64
+#: How many expressions a scan's root is followed through (a helper called from many tests).
+_ROOTS = 32
 _GLOB_CHARS = "*?["
 #: Methods that make a path from a path (a step of a longer expression, not a read of its own).
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_LAYOUT = 1
+_CACHE_LAYOUT = 10
 SNAPSHOT_DIR = "__snapshots__"
 
 
 @dataclass(frozen=True)
 class TestReads:
     """What one test source reads: ``paths`` (a file, or a directory with anything below it),
-    ``globs`` (patterns), ``literals`` (path-shaped strings: exact path or a directory)."""
+    ``globs`` (patterns), ``literals`` (path-shaped strings: exact path or a directory), ``scans``
+    (patterns over a whole top directory, which `matches` does not read)."""
 
     __test__ = False  # not a pytest class, whatever its name
 
     paths: tuple[str, ...] = ()
     globs: tuple[str, ...] = ()
     literals: tuple[str, ...] = ()
+    scans: tuple[str, ...] = ()
 
     def as_json(self) -> list[list[str]]:
-        return [list(self.paths), list(self.globs), list(self.literals)]
+        return [list(self.paths), list(self.globs), list(self.literals), list(self.scans)]
 
     @classmethod
     def from_json(cls, raw: object) -> TestReads | None:
-        if not (isinstance(raw, list) and len(raw) == 3 and all(isinstance(x, list) for x in raw)):  # noqa: PLR2004 -- paths, globs, literals
+        if not (isinstance(raw, list) and len(raw) == 4 and all(isinstance(x, list) for x in raw)):  # noqa: PLR2004 -- the four fields
             return None
         return cls(*(tuple(str(i) for i in part) for part in raw))
 
@@ -75,11 +83,17 @@ def _is_dir_name(path: PurePosixPath) -> bool:
 
 class _Names:
     """Every ``name = expr`` of the module (any scope), a literal loop's and a parametrize's
-    values, kept as the expressions or constants the evaluator reads."""
+    values, kept as the expressions or constants the evaluator reads. ``roots`` is what only a
+    scan's root is followed through: the arguments and defaults of a function's parameters, the
+    items a loop runs over; ``modules`` the dotted name behind each imported module."""
 
-    def __init__(self, nodes: list[ast.AST]) -> None:
+    def __init__(self, nodes: list[ast.AST], handed: Handed = ()) -> None:  # type: ignore[assignment]
         self.assigns: dict[str, list[ast.expr]] = {}
         self.values: dict[str, list[str]] = {}
+        self.roots: dict[str, list[ast.expr]] = {}
+        self.modules: dict[str, str] = {}
+        self._parameters(nodes, handed)
+        self._imports(nodes)
         for node in nodes:
             if isinstance(node, ast.Assign):
                 for target in node.targets:
@@ -88,13 +102,67 @@ class _Names:
             elif isinstance(node, ast.AnnAssign) and node.value is not None:
                 if isinstance(node.target, ast.Name):
                     self.assigns.setdefault(node.target.id, []).append(node.value)
+            elif isinstance(node, ast.comprehension) and isinstance(node.target, ast.Name):
+                if isinstance(node.iter, ast.Tuple | ast.List):
+                    self.roots.setdefault(node.target.id, []).extend(node.iter.elts)
             elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
                 found = _literal_strings(node.iter)
                 if found:
                     self.values.setdefault(node.target.id, []).extend(found)
+                elif isinstance(node.iter, ast.Tuple | ast.List):
+                    self.roots.setdefault(node.target.id, []).extend(node.iter.elts)
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 for deco in node.decorator_list:
                     self._parametrize(deco)
+
+    def _imports(self, nodes: list[ast.AST]) -> None:
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                self.modules.update({a.asname or a.name: a.name for a in node.names})
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                self.modules.update(
+                    {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+                )
+
+    def _parameters(self, nodes: list[ast.AST], outside: Handed) -> None:
+        """Each parameter of the module's own functions: its default, and what calls hand it."""
+        takes: dict[str, list[list[str]]] = {}  # every definition of a name
+        for node in nodes:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                spec = node.args
+                names = [a.arg for a in (*spec.posonlyargs, *spec.args)]
+                mine = names[1:] if names[:1] in (["self"], ["cls"]) else names
+                takes.setdefault(node.name, []).append(mine)
+                late = names[len(names) - len(spec.defaults) :] if spec.defaults else []
+                pairs = [*zip(late, spec.defaults, strict=True)]
+                pairs += [
+                    (a.arg, d)
+                    for a, d in zip(spec.kwonlyargs, spec.kw_defaults, strict=True)
+                    if d is not None
+                ]
+                for name, default in pairs:
+                    self.roots.setdefault(name, []).append(default)
+        for node in nodes:
+            if not isinstance(node, ast.Call):
+                continue
+            called = _bare(node.func)
+            if called not in takes:  # `f(...)`, or a method: `self.f(...)`
+                continue
+            handed = [pair for mine in takes[called] for pair in zip(mine, node.args, strict=False)]
+            handed += [(k.arg, k.value) for k in node.keywords if k.arg]
+            for name, value in handed:
+                self.roots.setdefault(name, []).append(value)
+
+        for called, args in outside:
+            for mine in takes.get(called, ()):
+                self._bind(mine, args)
+
+    def _bind(self, params: list[str], args: list[tuple[int | str, str]]) -> None:
+        """Hand the directories ``args`` of another file's call to ``params``."""
+        for at, where in args:
+            name = at if isinstance(at, str) else params[at] if at < len(params) else ""
+            path = ast.Call(ast.Name("Path"), [ast.Constant(where)], [])
+            self.roots.setdefault(name, []).append(path)
 
     def _parametrize(self, deco: ast.expr) -> None:
         if not (
@@ -129,10 +197,12 @@ def _literal_strings(node: ast.expr, *, first_only: bool = False) -> list[str]:
 class _Eval:
     """Evaluates the path expressions of one test file to repository-relative paths."""
 
-    def __init__(self, test: str, names: _Names) -> None:
+    def __init__(self, test: str, names: _Names, tops: Iterable[str] = ()) -> None:
+        self.tops = frozenset(tops)  # the single-file modules an undotted import may name
         self.test = PurePosixPath(test)
         self.names = names
         self._active: set[str] = set()  # names being resolved: a cycle reads as unknown
+        self._root = False  # a scan's root is being resolved: `_Names.roots` counts too
 
     # -- strings
 
@@ -170,7 +240,7 @@ class _Eval:
             out: list[_Val] = []
             if node.id not in self._active:
                 self._active.add(node.id)
-                for expr in self.names.assigns.get(node.id, ())[:4]:
+                for expr in self._bound(node.id):
                     out += self.paths(expr)
                 self._active.discard(node.id)
             return out[:_VALUES]
@@ -183,6 +253,13 @@ class _Eval:
         if isinstance(node, ast.Call):
             return self._call(node)
         return []
+
+    def _bound(self, name: str) -> list[ast.expr]:
+        """The expressions ``name`` may stand for."""
+        assigned = self.names.assigns.get(name, [])
+        if not self._root:
+            return assigned[:4]
+        return [*assigned, *self.names.roots.get(name, ())][:_ROOTS]
 
     def _attribute(self, node: ast.Attribute) -> list[_Val]:
         if node.attr == "parent":
@@ -218,19 +295,69 @@ class _Eval:
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
         if name in ("Path", "PurePath", "PurePosixPath") and node.args:
             return self._path_of(node.args[0])
-        if name == "open" and node.args:
+        if (name == "open" and node.args) or (name == "str" and self._root and node.args):
             return self._path_of(node.args[0])
+        if listed := self._module_scan(node) or self._git_listing(node):
+            return listed
         if isinstance(func, ast.Attribute):
             return self._method(node, func)
         return []
 
+    def _module_scan(self, node: ast.Call) -> list[_Val]:
+        """What `os.walk` or `glob.glob` reads, under whatever name the module or the function was
+        imported."""
+        called = self._called(node.func)
+        if not node.args:
+            return []
+        if called == "os.walk":
+            return [(base / "**/*", False) for base, _ in self.roots(node.args[0])]
+        if called not in ("glob.glob", "glob.iglob"):
+            return []
+        found = self.roots(node.args[0])
+        root = next((k.value for k in node.keywords if k.arg == "root_dir"), None)
+        if root is None:
+            return found
+        return [(base / pattern, False) for base, _ in self.roots(root) for pattern, _ in found]
+
+    def _called(self, func: ast.expr) -> str:
+        """The dotted name of a called function, by the module it was imported from."""
+        modules = self.names.modules
+        if isinstance(func, ast.Name):
+            return modules.get(func.id, func.id)
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            return f"{modules.get(func.value.id, func.value.id)}.{func.attr}"
+        return getattr(func, "attr", "")
+
+    def _git_listing(self, node: ast.Call) -> list[_Val]:
+        """What a git command that lists or searches a tree reads (`git_scans`)."""
+        where, tails = GS.listing(node, self._called(node.func))
+        if where is None:
+            return []
+        return [(base / tail, False) for base, _ in self.roots(where) for tail in tails]
+
     def _path_of(self, arg: ast.expr) -> list[_Val]:
         if isinstance(arg, ast.Name) and arg.id == "__file__":
             return [(self.test, False)]
+        if self._root and isinstance(arg, ast.Attribute) and arg.attr == "__file__":
+            return self._module_file(arg.value)
         got = self.strings(arg)
         if got is not None:
             return [(PurePosixPath(s), False) for s in got if s]
         return self.paths(arg)
+
+    def _module_file(self, module: ast.expr) -> list[_Val]:
+        """Where an imported module may lie: a package or a module, which a dotted name cannot say
+        (an undotted one is a file of ``tops``, else a package)."""
+        dotted = self.names.modules.get(module.id, "") if isinstance(module, ast.Name) else ""
+        if not dotted:
+            return []
+        home = PurePosixPath(*dotted.split("."))
+        package = (home / "__init__.py", False)
+        if len(home.parts) > 1:
+            return [package, (home.with_suffix(".py"), False)]
+        beside = [self.test.parent / f"{dotted}.py", PurePosixPath(f"{dotted}.py")]
+        found = next((m for m in beside if m.as_posix() in self.tops), None)
+        return [(found, False)] if found else [package]
 
     def _method(self, node: ast.Call, func: ast.Attribute) -> list[_Val]:
         attr = func.attr
@@ -247,6 +374,14 @@ class _Eval:
             return self._glob(func, node.args[0])
         return []
 
+    def roots(self, expr: ast.expr) -> list[_Val]:
+        """The directories a scan starts from: the roots a name is handed count too."""
+        outer, self._root = self._root, True
+        try:
+            return self.paths(expr) or self._path_of(expr)
+        finally:
+            self._root = outer
+
     def _os_join(self, args: list[ast.expr]) -> list[_Val]:
         if not args:
             return []
@@ -258,7 +393,7 @@ class _Eval:
     def _glob(self, func: ast.Attribute, pattern: ast.expr) -> list[_Val]:
         got = self.strings(pattern)
         out: list[_Val] = []
-        for base, _partial in self.paths(func.value):
+        for base, _partial in self.roots(func.value):
             for pat in got or ["**"]:
                 prefix = "**/" if func.attr == "rglob" and not pat.startswith("**") else ""
                 out.append((base / (prefix + pat), "*" not in pat and got is None))
@@ -322,42 +457,45 @@ def _inner_nodes(nodes: list[ast.AST]) -> set[int]:
 
 def _expression_read(
     ev: _Eval, node: ast.AST, owner: PurePosixPath, test: str
-) -> tuple[list[tuple[str, bool]], list[str]]:
-    """``(paths, patterns)`` one outermost path expression reads (see `reads_of`)."""
+) -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+    """``(paths, patterns, scans)`` one outermost path expression reads (see `reads_of`)."""
     found: list[tuple[str, bool]] = []
     patterns: list[str] = []
+    scans: list[str] = []
     for path, partial in ev.paths(node):  # type: ignore[arg-type]
         text = path.as_posix()
         if text in (".", "", test):
             continue
         if any(c in text for c in _GLOB_CHARS):
-            if not _too_wide(text):
-                patterns.append(text)
+            (scans if _too_wide(text) else patterns).append(text)
         elif not (partial and _is_dir_name(path) and path.name == owner.parts[0]):
             # the tests' own directory read with a run-time tail is a scanner's business
             found.append((text + "/" if partial else text, partial))  # `dir/`: read below it
-    return found, patterns
+    return found, patterns, scans
 
 
-def reads_of(source: str, test: str) -> TestReads:
-    """The paths ``source`` (the test file at repository path ``test``) reads, statically."""
+def reads_of(source: str, test: str, tops: Iterable[str] = ()) -> TestReads:
+    """The paths ``source`` (the test file at repository path ``test``) reads, statically.
+    ``tops`` are the single-file modules at the root of the tree and beside the test."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return TestReads()
     nodes = list(ast.walk(tree))
-    ev = _Eval(test, _Names(nodes))
+    ev = _Eval(test, _Names(nodes), tops)
     owner = PurePosixPath(test)
     inner, skip = _inner_nodes(nodes), _docstrings(nodes)
     found: set[str] = set()
     patterns: set[str] = set()
     literals: set[str] = set()
+    scans: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.BinOp | ast.Call) and id(node) not in inner:
             # a step of a longer expression is skipped: the longest one counts
-            got, pats = _expression_read(ev, node, owner, test)
+            got, pats, wide = _expression_read(ev, node, owner, test)
             found.update(p for p, _ in got)
             patterns.update(pats)
+            scans.update(wide)
         elif (
             isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip
         ):
@@ -366,7 +504,45 @@ def reads_of(source: str, test: str) -> TestReads:
                 literals.add(lit)
     if owner.parent.name != SNAPSHOT_DIR and owner.suffix == ".py":
         literals.add((owner.parent / SNAPSHOT_DIR / (owner.stem + ".ambr")).as_posix())
-    return TestReads(tuple(sorted(found)), tuple(sorted(patterns)), tuple(sorted(literals)))
+    return TestReads(*(tuple(sorted(part)) for part in (found, patterns, literals, scans)))
+
+
+#: One call as `Source.calls` reads it: the function's bare name, then each argument (its position
+#: or its keyword) with a directory it may be.
+Handed = list[tuple[str, list[tuple[int | str, str]]]]
+
+
+class Source:
+    """One parsed test source, for a reader that asks it in parts (`helper_scans`). ``handed`` are
+    the calls another file makes of its functions."""
+
+    def __init__(self, nodes: list[ast.AST], path: str, handed: Handed = ()) -> None:  # type: ignore[assignment]
+        self._nodes, self._path = nodes, path
+        self._ev, self._inner = _Eval(path, _Names(nodes, handed)), _inner_nodes(nodes)
+
+    def wide(self, nodes: Iterable[ast.AST]) -> set[str]:
+        """The whole top directories the expressions among ``nodes`` scan."""
+        owner, out = PurePosixPath(self._path), set()
+        for node in nodes:
+            if isinstance(node, ast.BinOp | ast.Call) and id(node) not in self._inner:
+                out.update(_expression_read(self._ev, node, owner, self._path)[2])
+        return out
+
+    def calls(self) -> Handed:
+        """Every call of the source that hands a directory it can name."""
+        out: Handed = []
+        for node in self._nodes:
+            if not isinstance(node, ast.Call):
+                continue
+            args = [*enumerate(node.args), *((k.arg, k.value) for k in node.keywords if k.arg)]
+            named = [(at, p.as_posix()) for at, a in args for p, _ in self._ev.roots(a)]
+            if named:
+                out.append((_bare(node.func), named))
+        return out
+
+
+def _bare(func: ast.expr) -> str:
+    return getattr(func, "id", "") or getattr(func, "attr", "")
 
 
 def _too_wide(pattern: str) -> bool:
@@ -395,6 +571,12 @@ def matches(reads: TestReads, changed: str) -> str | None:
     return next((p for p in reads.globs if globs.match(changed, p)), None)
 
 
+def scanned(patterns: Iterable[str], changed: Iterable[str]) -> str:
+    """The first path of ``changed`` that a scan over ``patterns`` reads ("" for none)."""
+    held = list(patterns)
+    return next((c for c in changed if any(globs.match(c, p) for p in held)), "")
+
+
 # ---- the index, cached by the digest of each test's source ---------------------------------
 
 
@@ -418,12 +600,14 @@ def build(tree: Path, tests: Iterable[str], *, cache: Path | None = None) -> dic
     held = _load(cache)
     fresh: dict[str, list[list[list[str]]]] = {}
     out: dict[str, TestReads] = {}
+    singles: dict[Path, list[str]] = {}
     for test in tests:
         text = read_text_or_empty(Path(tree) / test)
-        key = content_digest(test + "\0" + text)
+        tops = _single_modules(Path(tree), test, singles) if "__file__" in text else []
+        key = content_digest("\0".join((test, text, *tops)))
         reads = TestReads.from_json(held.get(key))
         if reads is None:
-            reads = reads_of(text, test)
+            reads = reads_of(text, test, tops)
         fresh[key] = reads.as_json()  # type: ignore[assignment]
         out[test] = reads
     if cache is not None and fresh != held:
@@ -432,6 +616,18 @@ def build(tree: Path, tests: Iterable[str], *, cache: Path | None = None) -> dic
             atomic_write(cache, json.dumps({"version": _CACHE_LAYOUT, "entries": fresh}))
         except OSError:
             pass  # a cache that cannot be written costs one parse next time
+    return out
+
+
+def _single_modules(tree: Path, test: str, seen: dict[Path, list[str]]) -> list[str]:
+    """The non-test ``*.py`` files at the root of ``tree`` and beside ``test`` (``seen``: per
+    directory), part of the cache key of a test that asks a module for its file."""
+    out: list[str] = []
+    for home in dict.fromkeys((tree, (tree / test).parent)):
+        if home not in seen:
+            found = (p.relative_to(tree).as_posix() for p in home.glob("*.py"))
+            seen[home] = sorted(p for p in found if not is_test_file(p))
+        out += seen[home]
     return out
 
 
