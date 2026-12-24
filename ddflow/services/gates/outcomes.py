@@ -119,17 +119,15 @@ def is_triageable(found) -> bool:
 
 
 def _review_evidence(it, gate: str) -> dict[str, Any]:
-    """Latest actual review evidence: a reset/hand record falls back to gate history; a clean
+    """Latest actual review ROUND: a reset/hand record falls back to gate history; a clean
     review stays authoritative, so it never resurrects an older round's findings."""
     rec = it.gates.get(gate)
     current = dict(LB.full(rec.evidence)) if rec and rec.evidence else {}
-    # A hand record's carried findings are not of its own tree or reviewer: read their round.
     if is_round(current):
         return current
     for run in reversed(getattr(it, "gate_history", ())):
-        evidence = dict(LB.full(run.evidence or {})) if run.gate == gate else {}
-        if "review_kind" in evidence or "chunk_findings" in evidence:
-            return evidence
+        if run.gate == gate and is_round(run.evidence):
+            return dict(LB.full(run.evidence))
     return current
 
 

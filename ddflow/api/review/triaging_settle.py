@@ -62,6 +62,11 @@ def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
     )
 
 
+def _record_settled(log, cfg, it, gate: str, evidence: dict[str, Any], by: str) -> None:
+    """Record ``gate`` passed on its settled triage, credited to ``by``, the round's reviewer."""
+    GD.record(log, cfg, it.id, gate, "passed", reason="", evidence=evidence, by=by)
+
+
 def _release_settled(
     log,
     cfg,
@@ -85,16 +90,8 @@ def _release_settled(
             "reviewed_head": recorded.get("reviewed_head"),
             "digests": resolved,
         }
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**recorded, **mark},
-        by=rec.by if rec is not None else "",
-    )
+    by = rec.by if rec is not None else ""
+    _record_settled(log, cfg, it, gate, {**recorded, **mark}, by)
     flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
     tag = f"{it.id}.{gate}" if it is not None else gate
     text = (
@@ -166,16 +163,7 @@ def _settle_after_cap(
     # Credited to the reviewer of the settled round: a later hand record names somebody else.
     hand = rec is None or not is_round(rec.evidence)
     by = str(evidence.get("model") or "") if hand else rec.by
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        by=by,
-        reason="",
-        evidence={**evidence, **mark},
-    )
+    _record_settled(log, cfg, it, gate, {**evidence, **mark}, by)
     verdicts = (
         f"every one of the {counts['findings']} finding(s) has a verdict with its probe "
         f"({refuted} refuted, {counts['confirmed']} confirmed) after {used} of {cap} review rounds"

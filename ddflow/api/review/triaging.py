@@ -53,6 +53,7 @@ from .triaging_settle import (  # noqa: F401  (the names this module's callers a
     _held_and_settled,
     _hold_shape,
     _movement_is_confirmed_fix,
+    _record_settled,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -561,16 +562,7 @@ def _record_refutation_pass(log, cfg, it, gate: str, rec, counts: dict[str, int]
             "refutations": refutations,
         }
     }
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**(rec.evidence or {}), **mark},
-        by=rec.by,
-    )
+    _record_settled(log, cfg, it, gate, {**(rec.evidence or {}), **mark}, rec.by)
 
 
 def _pass_on_refutation(
