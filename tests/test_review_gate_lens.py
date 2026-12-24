@@ -210,6 +210,37 @@ def test_another_reviewer_is_asked_when_the_first_only_repeats_itself(repo, endp
     assert critic.evidence["reviewer"] == "other"
 
 
+def test_a_retry_on_another_reviewer_is_kept_under_its_own_name(repo, endpoint, monkeypatch):
+    """The first reviewer loses one chunk, the second one reviews it (roborev 8003)."""
+    first = _reviewer("fake", '"critic"') + "max_chunk_chars = 1200\n"
+    second = first.replace('"fake"', '"other"').replace("gemini-2.5-pro", "gemini-3")
+    _setup(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[worktree]\nenabled = false\n[review]\npriority_default = ["fake", "other"]\n'
+        + first
+        + second
+    )
+    for name in ("y.py", "z.py"):
+        (repo / name).write_text("".join(f"v{n} = {n}  # a line of {name}\n" for n in range(40)))
+    _git(repo, "add", "y.py", "z.py")
+    _git(repo, "commit", "-qm", "more work")
+
+    def loses_one(url, payload, headers, timeout_s):
+        diff = payload["messages"][-1]["content"].partition("## Diff")[2]
+        if payload["model"] == "gemini-2.5-pro" and "a line of z.py" in diff:
+            return None, "HTTP 500: lost"
+        body, err = endpoint(url, payload, headers, timeout_s)
+        return {**body, "id": f"{payload['model']}-{body['id']}"}, err
+
+    monkeypatch.setattr(RV, "_post_json", loses_one)
+    api.review(repo, gate="critic", item="T1", branch="feat")
+
+    kept = _gates(repo)["critic"].evidence["review_sources"]
+    assert [s["reviewer"] for s in kept] == ["fake", "other"], kept
+    assert all(r.startswith("gemini-2.5-pro-") for r in kept[0]["replies"]) and kept[0]["replies"]
+    assert all(r.startswith("gemini-3-") for r in kept[1]["replies"]) and kept[1]["replies"]
+
+
 def test_a_gates_own_earlier_answer_stays_its_answer_and_is_named(repo, endpoint):
     """Asked the same again about the same code it got the same reply: no other gate's, so it holds."""
     _setup(repo)

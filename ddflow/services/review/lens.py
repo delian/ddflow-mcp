@@ -54,7 +54,12 @@ def question(model: str, system: str, user: str) -> str:
 def sources(results: list[ReviewResult]) -> list[dict[str, Any]]:
     """What the record keeps of each reviewer's exchange: the digest of each question it was asked and
     the id of each reply, never their text."""
-    return [{"reviewer": r.reviewer, **r.origin} for r in results if r.origin]
+    kept = []
+    for r in results:
+        mine = {k: v for k, v in r.origin.items() if k != "retries"}
+        kept += [{"reviewer": r.reviewer, **mine}] if mine else []
+        kept += r.origin.get("retries") or []  # another reviewer's, for the chunks this one lost
+    return kept
 
 
 def _earlier(it, gate: str, *, own: bool) -> list[tuple[str, Any]]:
