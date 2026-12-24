@@ -229,6 +229,22 @@ def _premerge(tree: Path, expected_start: str = "") -> tuple[G.GitResult | None,
     return None, False
 
 
+def _lost(r: G.GitResult) -> bool:
+    """Did git fail because another process moved HEAD or deleted the merge's state under it?"""
+    return not r.ok and (_lost_race(r.err or r.out) or _state_deleted(r))
+
+
+def _not_clear(
+    tree: Path, source: str, start: str, r: G.GitResult, provenance: object
+) -> G.GitResult | None:
+    """Put a lost attempt back; why the merge cannot be tried again, or None when it can."""
+    return (
+        _put_back_refusal(tree, source, start, r, provenance=provenance)
+        or _merge_open_refusal(tree, r)
+        or _recorded_without_files(tree, source, start)
+    )
+
+
 def _after_lost_race(
     tree: Path,
     args: list[str],
@@ -243,17 +259,10 @@ def _after_lost_race(
 ) -> tuple[G.GitResult, str, bool, object]:
     """One bounded retry, unless a standalone proof pinned the first target."""
     squash = False  # staged as no-ff --no-commit even for squash
-    lost = not r.ok and (_lost_race(r.err or r.out) or _state_deleted(r))
-    if not may_retry or was_merging is not False or not lost:
+    if not may_retry or was_merging is not False or not _lost(r):
         return r, start, False, provenance
-    refusal = _put_back_refusal(tree, source, start, r, provenance=provenance)
-    if refusal is not None:
+    if (refusal := _not_clear(tree, source, start, r, provenance)) is not None:
         return refusal, start, True, provenance
-    refusal = _merge_open_refusal(tree, r)
-    if refusal is not None:
-        return refusal, start, True, provenance
-    if (swallowed := _recorded_without_files(tree, source, start)) is not None:
-        return swallowed, start, True, provenance
     settled = _rollback_state(tree)
     again = head_sha(tree)
     before_retry = _merge_open_refusal(
@@ -270,7 +279,7 @@ def _after_lost_race(
     if before_retry is not None:
         return before_retry, again, True, provenance
     retry, retry_provenance = _attempt(tree, args, cfg, source, again, squash)
-    if not retry.ok and not _lost_race(retry.err or retry.out) and not _state_deleted(retry):
+    if not retry.ok and not _lost(retry):
         return (
             G.GitResult(
                 GIT_REFUSED,
