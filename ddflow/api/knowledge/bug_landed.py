@@ -209,24 +209,45 @@ def _failure_attribution_why(
     return ""
 
 
-def _later_tests_from(repo: Path, cfg, landed: str, tests: list[str]) -> str:
-    """The base's head when the commit ``landed`` is without one of ``tests``, which then landed after it
-    (Bebd0a49eab); "" when it holds them all, or cannot be asked: the ordinary check then says why. A
-    new case of an old test counts, as does a new test of an old class."""
+def _landed_after(repo: Path, cfg, landed: str, tests: list[str]) -> list[str]:
+    """Those of ``tests`` the commit ``landed`` does not hold, which then landed after it (Bebd0a49eab): a
+    new case of an old test counts, as does a new test of an old class. A commit that cannot be asked
+    holds them all: the ordinary check then says why it cannot run."""
     defn = G.load_gates(repo, cfg).get("unit_tests")
+    later = []
     with CI.merge_tree(repo, landed, "") as (tree, _why):
-        if tree is None:
-            return ""
-        for test in tests:
+        for test in tests if tree is not None else ():
             command = TS.run_command(defn.command if defn else "", [test], tree)
             reader = TR.reader_for(command, cfg) if command else None
-            absent = not (tree / test.split("::", 1)[0]).is_file() or (
+            if not (tree / test.split("::", 1)[0]).is_file() or (
                 reader is not None
                 and _listing_proves_absent(repo, cfg, command, tree, test, reader)
-            )
-            if absent:
-                return W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) or ""
-    return ""
+            ):
+                later.append(test)
+    return later
+
+
+def _verify_on_landing(
+    repo: Path, cfg, landing: tuple[str, str], tests: list[str], mutation: dict[str, str] | None
+) -> tuple[str, dict[str, Any]]:
+    """`verify_regression_test` on the landing and its first parent. Each test comes from where it landed:
+    one the landing holds, from the landing; a later one, from the base's head. Every one must hold up."""
+    after, before = landing
+    later = _landed_after(repo, cfg, after, tests)
+    head = W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) if later else ""
+    held = [t for t in tests if t not in later]
+    status, ev = "", {}
+    for named, tests_from in ((held, ""), (later, head or "")):
+        if not named:
+            continue
+        status, found = G.verify_regression_test(
+            repo, cfg, tree=repo, base=before, tests=named, after=after,
+            mutation=mutation, tests_from=tests_from,
+        )  # fmt: skip
+        ev = {**ev, "later_tests": found} if ev else found
+        if status not in (G.REGRESSION_VERIFIED, G.VERIFIED_BY_MUTATION):
+            return status, found
+    return status, ev
 
 
 def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:

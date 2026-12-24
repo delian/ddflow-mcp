@@ -16,7 +16,7 @@ from ...services import gates as G
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
-from .bug_landed import _landing, _landing_for, _later_tests_from
+from .bug_landed import _landing, _landing_for, _verify_on_landing
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -470,16 +470,7 @@ def _verify_regression(
     if landing is not None:
         # The caller named the commit that holds the fix: its first parent is the pre-fix
         # source, whatever the fix task did or did not do (B256be593f0).
-        status, ev = G.verify_regression_test(
-            repo,
-            cfg,
-            tree=repo,
-            base=landing[1],
-            tests=module_tests,
-            after=landing[0],
-            mutation=mutation,
-            tests_from=_later_tests_from(repo, cfg, landing[0], module_tests),
-        )
+        status, ev = _verify_on_landing(repo, cfg, landing, module_tests, mutation)
         return _regression_status(status, ev, G)
     if _has_landing_pair(fx):
         # Merged already: the landing's own before and after, never the base by NAME,

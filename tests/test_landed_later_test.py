@@ -295,6 +295,40 @@ def test_a_test_the_landing_holds_still_comes_from_the_landing(repo):
     assert "tests_from" not in out.data["regression_verify"]
 
 
+def test_each_test_comes_from_where_it_landed(repo):
+    """One came with the fix and was changed later to need newer code; one came later (roborev 7979)."""
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    _write(repo, {"src.py": "def f():\n    return 1\n"})
+    _commit(repo, "f, unrepaired")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    _write(repo, {"src.py": "def f():\n    return 2\n", "tests/test_f.py": FAILS_FIRST})
+    _commit(repo, "repair f, with its test")
+    repair = W.rev(repo, "HEAD")
+    needs_more = FAILS_FIRST.replace("import f\n", "import f, g\n").replace("== 2", "== g() == 2")
+    _write(repo, {"src.py": "def f():\n    return 2\n\n\ndef g():\n    return 2\n"})
+    _write(repo, {"tests/test_f.py": needs_more})
+    _write(repo, {"tests/test_h.py": FAILS_FIRST.replace("test_f", "test_h")})
+    _commit(repo, "more code, and one more test")
+    named = [TEST, "tests/test_h.py::test_h"]
+
+    out = api.bug_fixed(repo, "B1", regression_test=named, landed=repair)
+
+    assert out.exit == OK, out.reason
+    proof = out.data["regression_verify"]
+    assert "tests_from" not in proof and proof["later_tests"]["tests_placed"] == ["tests/test_h.py"]
+
+
+def test_one_later_test_that_fails_refuses_the_close(repo):
+    never = "def test_n():\n    assert False\n"
+    repair = _fix_then(repo, {"tests/test_f.py": FAILS_FIRST, "tests/test_n.py": never})
+    named = [TEST, "tests/test_n.py::test_n"]
+    out = api.bug_fixed(repo, "B1", regression_test=named, landed=repair)
+    assert out.exit == REFUSED, out.data
+    assert not _fixed_events(repo)
+
+
 def test_breaking_the_later_test_is_no_proof_of_a_fix_in_the_test_files(repo):
     """The fix changed a test helper; the mutation breaks the later test instead (roborev 7977)."""
     code, out, err = run_cli(repo, "init")

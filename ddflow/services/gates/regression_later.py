@@ -17,11 +17,11 @@ A run in which no test ran settles nothing: it is `could-not-run`, never a pass 
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ...infra import fsio
 from ..testreach import imports
 from .regression_run import not_a_failure
 from .regression_testfix import (
@@ -37,7 +37,7 @@ def place_tests(source: Path, target: Path, files: list[str]) -> None:
     for rel in files:
         dst = target / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / rel, dst)
+        fsio.copy_file(source / rel, dst)
 
 
 def _imported(tree: Path, rel: str) -> Iterator[str]:
