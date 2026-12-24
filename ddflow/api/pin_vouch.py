@@ -150,7 +150,7 @@ def _answered_for(
     return PW.snapshot(repo, [o.path]).get(o.path) == wrote.get(o.path)
 
 
-def _stable(  # noqa: PLR0913, PLR0917 -- what `settle` was given
+def _stable(
     primary: Path, repo: Path, agent: str, rep: PN.Report, before, seen: list[PC.Owed]
 ) -> list[PC.Owed]:
     """Of ``seen``, what the run answers for and still reads the same once that was checked: a
