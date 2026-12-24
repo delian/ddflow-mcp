@@ -83,8 +83,9 @@ def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
     sources = [o for o in operands if o not in into] if into else operands[:-1]
     into = into or operands[-1:]
     there = [f"{d}/{posixpath.basename(src)}" for d in into for src in sources]
-    # `DIR/` (rsync) and `DIR/.` copy what is in the directory, a config file of that name included
-    if any(src.endswith(("/", "/.")) for src in sources):
+    # `DIR/.`, and rsync's `DIR/`, copy what is in the directory, a config file included
+    contents = ("/", "/.") if name == "rsync" else ("/.",)
+    if any(src.endswith(contents) for src in sources):
         there += [f"{d}/{name}" for d in into for name in _CONTENTS]
     return [*(sources if name == "mv" else []), *into, *there]
 
