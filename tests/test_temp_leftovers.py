@@ -1,0 +1,183 @@
+"""A write killed part-way leaves its temporary file behind; ddflow collects its own ones, and
+only those no process has open (bug B-IDX-temp-leftovers).
+
+Four such files, one of 195 MB, sat in `.ddflow/local` for twelve days: the snapshot cleanup
+matched finished snapshot names only. Deleting by age alone would be wrong the other way: a
+writer that is merely stopped still holds its file, so the kernel is asked, not the clock.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import fsio
+from ddflow.config import LogConfig
+from ddflow.infra.log import EventLog
+from ddflow.infra.log import _read as read
+from ddflow.services import leaseclock, shardmarks
+
+ROOT = Path(__file__).resolve().parents[1]
+DAY = 86400.0
+STALE = (LogConfig().snapshot_stale_days + 1) * DAY
+
+#: Starts an atomic write of argv[1] and either dies in the middle of it or waits, file open,
+#: for a line on stdin and then finishes.
+WRITER = """
+import os, sys
+from ddflow.adapters import fsio
+with fsio.atomic_file(sys.argv[1], fsync=False) as fh:
+    fh.write(b"half")
+    fh.flush()
+    if sys.argv[2] == "die":
+        os._exit(9)
+    print("open", flush=True)
+    sys.stdin.readline()
+"""
+
+
+@pytest.fixture
+def log(repo) -> EventLog:
+    out = EventLog(repo, "agent-test")
+    out.append("task.added", "T1", {"title": "one"})
+    out._snapshot_path().parent.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _writer(target: Path, how: str) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-c", WRITER, str(target), how],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+    )
+
+
+def _temps(directory: Path) -> list[Path]:
+    return sorted(directory.glob(".*.tmp"))
+
+
+def _age(path: Path, seconds: float) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+def _killed_write(target: Path) -> Path:
+    before = set(_temps(target.parent))
+    with _writer(target, "die") as p:
+        p.communicate(timeout=120)
+    (left,) = set(_temps(target.parent)) - before
+    return left
+
+
+def _sweep(log: EventLog) -> None:
+    """What every snapshot write ends with."""
+    mine = log._snapshot_path()
+    mine.write_bytes(b"x")
+    log._collect_stale_snapshots(mine)
+
+
+def test_the_temp_file_of_a_killed_snapshot_write_is_collected(log):
+    left = _killed_write(log._snapshot_path())
+    _sweep(log)
+    assert left.exists(), "too young: the age is [log].snapshot_stale_days"
+    _age(left, STALE)
+    _sweep(log)
+    assert not left.exists()
+
+
+@pytest.mark.parametrize("name", [shardmarks.NAME, leaseclock.LIVE, leaseclock.LEDGER])
+def test_the_temp_file_of_a_local_document_is_collected_too(log, name):
+    left = _killed_write(log._snapshot_path().with_name(name))
+    _age(left, STALE)
+    _sweep(log)
+    assert not left.exists()
+
+
+def test_a_file_another_process_is_still_writing_is_never_removed(log):
+    """However old it looks: the writer may be stopped, not dead. It then publishes as usual."""
+    target = log._snapshot_path().with_name(shardmarks.NAME)
+    with _writer(target, "wait") as p:
+        assert p.stdout.readline() == "open\n"
+        (temp,) = _temps(target.parent)
+        _age(temp, STALE)
+        _sweep(log)
+        assert temp.exists()
+        p.communicate("go\n", timeout=120)
+    assert p.returncode == 0 and target.read_bytes() == b"half"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "notes.tmp",
+        ".notes.0123456789ab.tmp",  # the shape is ours, the name is not one we write here
+        ".shard-marks.tmp",
+        ".shard-marks.0123456789AB.tmp",
+        ".shard-marks.0123456789ab.tmp.bak",
+        "shard-marks",
+        ".shard-marks.lock",
+    ],
+)
+def test_a_file_that_is_not_provably_ours_is_left_alone(log, name):
+    f = log._snapshot_path().with_name(name)
+    f.write_bytes(b"x")
+    _age(f, 400 * DAY)
+    _sweep(log)
+    assert f.exists()
+
+
+def test_a_link_with_our_name_is_not_followed_or_removed(log, tmp_path):
+    precious = tmp_path / "precious"
+    precious.write_bytes(b"x")
+    _age(precious, 400 * DAY)
+    link = log._snapshot_path().with_name(".shard-marks.0123456789ab.tmp")
+    link.symlink_to(precious)
+    _sweep(log)
+    assert precious.exists() and link.is_symlink()
+
+
+def test_the_sweep_also_runs_with_snapshots_turned_off(repo):
+    """`[log].snapshot = false` never writes a snapshot, so it never came to the cleanup."""
+    log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot=False))
+    log.append("task.added", "T1", {"title": "one"})
+    (repo / ".ddflow" / "local").mkdir(parents=True, exist_ok=True)
+    left = _killed_write(log._snapshot_path())
+    _age(left, STALE)
+    read._SNAP_SWEPT.discard(log.dir)
+    log.read_all()
+    assert not left.exists()
+
+
+def test_an_age_of_zero_days_still_spares_a_write_of_this_hour(repo):
+    log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot_stale_days=0))
+    log._snapshot_path().parent.mkdir(parents=True, exist_ok=True)
+    left = _killed_write(log._snapshot_path())
+    _age(left, 60)
+    _sweep(log)
+    assert left.exists()
+    _age(left, 2 * 3600)
+    _sweep(log)
+    assert not left.exists()
+
+
+def test_where_the_kernel_cannot_tell_the_file_stays(tmp_path, monkeypatch):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    monkeypatch.delattr(fsio.fcntl, "F_SETLEASE")
+    assert fsio.unlink_unopened(f) is False and f.exists()
+
+
+def test_an_open_file_in_this_very_process_counts_as_open(tmp_path):
+    f = tmp_path / "f"
+    f.write_bytes(b"x")
+    with f.open("rb"):
+        assert fsio.unlink_unopened(f) is False and f.exists()
+    assert fsio.unlink_unopened(f) is True and not f.exists()
+    assert fsio.unlink_unopened(f) is False, "already gone"

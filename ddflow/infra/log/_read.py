@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from ...adapters.fsio import unlink_unopened
 from ...core import digest as D
 from ...core.events import Event
 from ...core.gcpause import paused
@@ -58,6 +59,13 @@ from ._parse import (
 from ._read_verified import hand_over, read_verified
 from ._skew import running_version
 from ._tail import _last_line, _last_of, _window  # noqa: F401  (_last_line: re-exported)
+
+#: The temporary file of an unfinished write (`fsio.atomic_write`: the target's name between
+#: dots, twelve hex digits) of a document ddflow alone writes in `.ddflow/local`: a snapshot, the
+#: shard marks, the lease clocks. Each is derived, and half of one is of use to nobody.
+_LOCAL_TEMP = re.compile(
+    r"\.(read-snapshot(-[0-9a-f]{16})?\.bin|shard-marks|lease-live|lease-seen)\.[0-9a-f]{12}\.tmp"
+)
 
 
 class _ReadMixin:
@@ -188,7 +196,8 @@ class _ReadMixin:
         """Remove the snapshots of other code untouched for `[log].snapshot_stale_days`, and the
         pre-fingerprint `read-snapshot.bin` once it is that old; then, while all snapshots
         together exceed `max_bytes` (default `[log].snapshot_max_mb`), the oldest of the
-        others. Best effort."""
+        others; and what killed writes left (`_collect_dead_temps`). Best effort."""
+        self._collect_dead_temps()
         stem = SNAPSHOT_FILE.removesuffix(".bin")
         cutoff = time.time() - self.log_cfg.snapshot_stale_days * 86400
         if max_bytes is None:
@@ -224,6 +233,22 @@ class _ReadMixin:
                 )  # gone already (a sibling collected it): still not counted
                 total -= size
 
+    def _collect_dead_temps(self) -> None:
+        """Remove the temporary files that killed writes of the documents named in `_LOCAL_TEMP`
+        left in `.ddflow/local`, once untouched for `[log].snapshot_stale_days` (an hour at the
+        least) and only when no process has them open. Best effort.
+
+        Age alone would take the file of a writer that is stopped, and a lock would say nothing
+        about an older ddflow, which takes none: `unlink_unopened` asks the kernel. Where it
+        cannot tell (not Linux, some network filesystems) the file stays. It does not see a
+        writer on another machine, or one between closing its file and renaming it; for those
+        there is the age, and what they would lose is one refresh of a derived file."""
+        cutoff = time.time() - max(self.log_cfg.snapshot_stale_days * 86400, 3600)
+        for f in (self.dir.parent / "local").glob(".*.tmp"):
+            with contextlib.suppress(OSError):
+                if _LOCAL_TEMP.fullmatch(f.name) and f.lstat().st_mtime < cutoff:
+                    unlink_unopened(f)
+
     def _discard_disabled_snapshots(self) -> None:
         """`[log].snapshot = false` neither reads nor writes a snapshot, so the files an
         earlier setting left (~113 MB per fingerprint at 137k events) are dead weight: delete
@@ -235,6 +260,7 @@ class _ReadMixin:
         ):  # bounded: a sweep repeated for a forgotten dir is harmless
             _SNAP_SWEPT.clear()
         _SNAP_SWEPT.add(self.dir)
+        self._collect_dead_temps()
         stem = SNAPSHOT_FILE.removesuffix(".bin")
         for f in (self.dir.parent / "local").glob(f"{stem}*.bin"):
             if re.fullmatch(rf"{re.escape(stem)}(-[0-9a-f]{{16}})?\.bin", f.name):

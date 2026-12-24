@@ -13,6 +13,7 @@ import errno
 import fcntl
 import os
 import secrets
+import signal
 import stat
 import tempfile
 import time
@@ -330,6 +331,29 @@ def append_line(path: Path | str, line: str) -> None:
             written += n
     finally:
         os.close(fd)
+
+
+def unlink_unopened(path: Path) -> bool:
+    """Remove the file `path` if no process of this machine has it open; True if removed.
+    Linux grants a write lease only then; without one (or without leases) the file stays."""
+    if not hasattr(fcntl, "F_SETLEASE"):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        # Told of an open meanwhile by SIGIO, this process would end.
+        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+        if not os.path.samestat(os.fstat(fd), path.lstat()):
+            return False  # another file took the name since the open
+        path.unlink()
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)  # ends the lease
 
 
 def lock_path_for(path: Path | str) -> Path:
