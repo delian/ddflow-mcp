@@ -11,11 +11,13 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_any2any_acceptance import WORKERS, _clean_env, proj  # noqa: F401
+import _wait
+from test_any2any_acceptance import WORKERS, Proj, _clean_env, proj  # noqa: F401
 
 from agent_parity import scenario as S
 from ddflow.views import parity as P
@@ -49,3 +51,64 @@ def test_a_failed_assertion_is_a_failed_cell_not_a_pass(proj):  # noqa: F811
         assert S.play(proj, "claude", "__never__")[0] == P.FAILED
     finally:
         del S._STEPS["__never__"]
+
+
+# --- the quota step waits for what the stream says, never for a time (Bae094e6ff3) ----------------
+
+
+class LateLane(Proj):
+    """A lane on a loaded host, with no process: the clock is virtual, one status call costs 4 s,
+    ``events`` are visible from the start and the budget stop lands at ``ends_at``."""
+
+    def __init__(self, tmp_path, monkeypatch, events, ends_at=float("inf")):
+        super().__init__(tmp_path, tmp_path)
+        self.clock, self.events, self.ends_at, self.resumed = 0.0, events, ends_at, 0
+        monkeypatch.setattr(
+            _wait, "time", SimpleNamespace(monotonic=lambda: self.clock, sleep=self._pass)
+        )
+        monkeypatch.setattr(_wait, "slow_factor", lambda: 1.0)
+
+    def _pass(self, seconds):
+        self.clock += seconds
+
+    def templates(self, *pairs):
+        pass
+
+    def start(self, worker, master_agent="", item="X-1"):
+        return "lane-1"
+
+    def spawn(self, *argv, agent=""):
+        if argv[0] == "resume":
+            self.resumed += 1
+        return 0, {}, ""
+
+    def status(self, lane):
+        self._pass(4.0)
+        state = "ended" if self.clock >= self.ends_at else "running"
+        return {"state": state, "events": self.events, "resumes": self.resumed}
+
+    def ended(self, lane):
+        return [{"class": "budget_stopped"}] if self.clock >= self.ends_at else []
+
+
+def _event(name, **fields):
+    return {"event": name, "fields": fields}
+
+
+def test_a_budget_stop_that_lands_late_is_still_played(tmp_path, monkeypatch):
+    late = LateLane(tmp_path, monkeypatch, [_event("usage", cost=5.0)], ends_at=100.0)
+    assert S.play(late, "kilo", "quota-pause-resume") == (P.FAKE_RUN, "")
+    assert late.resumed == 1
+
+
+@pytest.mark.parametrize("name", ["usage", "settled"])
+def test_a_token_only_stream_is_not_run_as_soon_as_it_says_so(tmp_path, monkeypatch, name):
+    lane = LateLane(tmp_path, monkeypatch, [_event(name, tokens=50_000_000)])
+    assert S.play(lane, "hermes", "quota-pause-resume")[0] == P.NOT_RUN
+    assert lane.clock < 16, "waited for a time although the stream had already answered"
+
+
+def test_a_budget_stop_that_never_comes_is_a_failed_cell(tmp_path, monkeypatch):
+    lane = LateLane(tmp_path, monkeypatch, [_event("usage", cost=5.0)])
+    state, note = S.play(lane, "kilo", "quota-pause-resume")
+    assert state == P.FAILED and "budget stop" in note, note
