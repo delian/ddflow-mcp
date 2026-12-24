@@ -22,7 +22,7 @@ from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
 from ..services.leaseclock import localize
-from ..services.logview import HeldLoad, in_log_view, view_events, view_state
+from ..services.logview import HeldLoad, follow, in_log_view, view_events, view_state
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
 #: The fourth tuple element is the shard signature that State was folded from.
@@ -249,7 +249,10 @@ def _take_first(repo: Path, cfg: Config, log: EventLog) -> tuple[list, State, tu
     command changes its State (`localize`), so it is never handed out twice."""
     held = _FIRST.get()
     _FIRST.set(None)
-    if held is None or in_log_view() or held[:2] != (Path(repo).resolve(), cfg.log):
+    if held is None or held[:2] != (Path(repo).resolve(), cfg.log):
+        return None
+    if in_log_view():  # a write command (PP-write-carry-state): the view goes on with it
+        follow(log, held[2])
         return None
     signature = log.read_signature()  # before the catch-up, as before any read
     now = held[2].as_of_now(log)
