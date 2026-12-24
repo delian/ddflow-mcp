@@ -10,6 +10,11 @@ Only for a process that IS one command: `ddflow.surfaces.startup.main` called wi
 the installed script and `python -m ddflow` do. A caller inside a longer process (the MCP server,
 an embedding program, the suite) passes its words and gets neither. A command joins `SHORT` when
 its peak memory with the collector off was measured on a real log and it runs nothing for long.
+What the command does and prints is the same either way.
+
+Ports and adapters: a surface module, since only the entry point knows what the process is. It
+reuses `adapters.proc.hard_exit` and the index port's adapter (`adapters.indexdb.close_all`, new,
+which closes what `connect` opened); no new port.
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ class _Run:
     single = False
     #: That command is a short one (`begin`).
     short = False
+    #: The collector was on before `begin` turned it off.
+    collector = False
 
 
 def own_process() -> None:
@@ -59,20 +66,28 @@ def begin(path: Sequence[str], hook_event: str = "") -> None:
     """The command of this process is known: a short one runs with the collector off."""
     words = tuple(path)
     if _Run.single and (words in SHORT or (words[:1] == ("hooks",) and hook_event in SHORT_HOOKS)):
-        _Run.short = True
+        _Run.short, _Run.collector = True, gc.isenabled()
         gc.disable()
+
+
+def _unfinished() -> bool:
+    """Is a thread running that the interpreter would wait for?"""
+    return any(t is not threading.main_thread() and not t.daemon for t in threading.enumerate())
 
 
 def leave(code: int) -> None:
     """End the process with ``code`` when that loses nothing; return, for the ordinary
-    shutdown, when the command is not a short one or anything stands in the way."""
+    shutdown and with the collector as it was, when the command is not a short one or anything
+    stands in the way. A failure below ends nothing: the shutdown meets it again and reports it."""
     if not _Run.short:
         return
-    if any(t is not threading.main_thread() and not t.daemon for t in threading.enumerate()):
-        return  # the interpreter waits for these
     with contextlib.suppress(Exception):
-        atexit._run_exitfuncs()  # temporary directories, logging: once, they do not run again
-        indexdb.close_all()  # the last connection to close folds the write-ahead log in
-        sys.stdout.flush()
-        sys.stderr.flush()
-        hard_exit(int(code or 0) & 0xFF)
+        if not _unfinished():
+            atexit._run_exitfuncs()  # temporary directories, logging: once, not run again
+            indexdb.close_all()  # the last connection to close folds the write-ahead log in
+            sys.stdout.flush()
+            sys.stderr.flush()
+            if not _unfinished():  # none that a handler started
+                hard_exit(int(code or 0) & 0xFF)
+    if _Run.collector:
+        gc.enable()

@@ -181,6 +181,17 @@ def test_a_closed_reader_still_ends_it_quietly(proj):
     assert (p.returncode, p.stderr) == (141, "")
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="no /dev/full on this host")
+def test_an_answer_that_could_not_be_written_is_not_a_success(proj):
+    """The disk is full: the same failing exit as with the shutdown it had."""
+    usual = "from ddflow.surfaces import oneshot; oneshot.begin = lambda *a: None"
+    codes = []
+    for before in ("", usual):
+        with open("/dev/full", "w") as full:
+            codes.append(_run(proj, "next", before=before, stdout=full)[0].returncode)
+    assert codes[0] == codes[1] != 0
+
+
 def test_a_bug_in_the_command_is_reported_as_before(proj):
     crash = (
         "from ddflow.surfaces import cli\n"
@@ -197,6 +208,10 @@ DOUBTS = {
         "threading.Thread(target=lambda: (time.sleep(3), pathlib.Path('done').write_text('x')))"
         ".start()"
     ),
+    "a thread an exit handler starts": (
+        "import atexit, threading, time\n"
+        "atexit.register(lambda: threading.Thread(target=time.sleep, args=(2,)).start())"
+    ),
     "output that cannot be flushed": (
         "import sys\n"
         "class Bad:\n"
@@ -210,8 +225,8 @@ DOUBTS = {
 @pytest.mark.parametrize("doubt", DOUBTS)
 def test_any_doubt_leaves_the_shutdown_to_the_interpreter(proj, doubt):
     _p, said = _run(proj, "next", before=DOUBTS[doubt])
-    assert said["how"] == "shutdown"
-    if "thread" in doubt:
+    assert said["how"] == "shutdown" and said["on"] is True, "the collector stayed off"
+    if "must finish" in doubt:
         assert (proj / "done").read_text() == "x"
 
 
