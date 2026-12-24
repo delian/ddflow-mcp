@@ -43,7 +43,13 @@ JUDGING = {
     "gates.rate_max_fail": 1.0,
     "perf_metrics.budget_gate_p90_s": 99999.0,
     "cadence.mutation_tests_every_phases": 999,
+    "cadence.integration_tests_every_tasks": 999,
+    "cadence.max_missed": 99,
+    "perf_metrics.detect_creep_threshold": 99.0,
+    "perf_metrics.detect_relative_threshold": 99.0,
+    "perf_metrics.detect_min_samples": 999,
     "swarm.conformance_min_calls": 1,
+    "swarm.conformance_min_accuracy": 0.01,
     "loops.max_gate_flaps": 999,
 }
 FREE = {
