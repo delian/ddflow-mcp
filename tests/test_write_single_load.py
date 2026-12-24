@@ -14,6 +14,7 @@ import dataclasses
 import json
 import pickle
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from ddflow.core.events import Event
 from ddflow.core.handlers.asks import asks_of
 from ddflow.infra.log import EventLog, _read
 from ddflow.infra.log._lock import _HELD, _held_key
+from ddflow.services import ticks
 from ddflow.services.approvals import harness as H
 from ddflow.services.logview import log_view, view_events, view_state
 
@@ -269,3 +271,20 @@ def test_the_same_words_again_are_still_not_recorded_twice(proj):
     before = len(log.read_all())
     assert KS.session_prompt(proj, sid, "do it", agent=ME).ok
     assert len(log.read_all()) == before
+
+
+def test_a_tick_in_its_own_thread_gets_the_loaded_events(proj, monkeypatch):
+    """The periodic work of a load runs in a thread, which has no view of its own: asking for
+    the events there read the whole log again."""
+    got = []
+
+    def due(ctx):
+        t = threading.Thread(target=lambda: got.append(len(ctx.log_events())))
+        t.start()
+        t.join()
+
+    monkeypatch.setattr(ticks, "run_due", due)
+    cost = Cost(proj, monkeypatch)
+    assert KS.session_prompt(proj, "", "do it", agent=ME).ok
+    assert got and got[0] > 0
+    assert (cost.reads, cost.folds) == (1, 1)

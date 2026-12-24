@@ -334,7 +334,10 @@ def _run_ticks(repo: Path, log: EventLog, cfg: Config, st: State) -> None:
         # events, so a due tick asks about that same version rather than reading again.
         events = events_of(st)
         if in_log_view():
-            read_events = lambda: view_events(log)  # noqa: E731 -- what was appended, not a re-read
+            # Taken here: a tick runs in a thread, which does not see this scope's view and
+            # would read the whole log.
+            held = view_events(log)
+            read_events = lambda: held  # noqa: E731
         else:
             read_events = log.read_all if events is None else lambda: events
         TK.run_due(TK.TickCtx(Path(repo), cfg, st, read_events))
