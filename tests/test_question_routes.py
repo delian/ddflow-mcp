@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.surfaces import cli
-from ddflow.surfaces.mcp import TOOLS
+from ddflow.surfaces.mcp import TOOLS, Server
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXTS = (
@@ -79,14 +79,26 @@ def test_a_wrong_command_word_or_flag_is_seen(gone):
     assert not _parses(_argv(f"`{gone}`"))
 
 
-def test_every_mcp_route_names_a_tool_and_arguments_it_takes():
-    for question, _cmd, route in _table():
-        if route == "shell only":
-            continue
-        name, *args = route.strip("`").split()
-        assert name in TOOLS, (question, name)
-        known = set(TOOLS[name]["properties"])
-        assert {a.split("=")[0] for a in args} <= known, (question, args)
+def _refused(route: str) -> str:
+    """Why the server would refuse this route's arguments ("" when it takes them)."""
+    name, *args = route.strip("`").split()
+    given = dict.fromkeys((a.split("=")[0] for a in args), "x")
+    return Server._check_call(name, TOOLS.get(name), given, None)
+
+
+def test_the_server_takes_every_mcp_route():
+    routes = [m for _q, _c, m in _table() if m != "shell only"]
+    assert routes
+    assert not {r: why for r in routes if (why := _refused(r))}
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["`ddflow_show ids= compact=true`", "`ddflow_shows id=`", "`ddflow_next phases=`"],
+)
+def test_a_wrong_mcp_route_is_seen(route):
+    """A missing required argument, an unknown tool, an unknown argument."""
+    assert _refused(route)
 
 
 def test_the_listed_question_shapes_each_have_a_row():
