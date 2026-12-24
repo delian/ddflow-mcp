@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
 from _cli_helpers import run_cli_each
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
@@ -80,12 +81,35 @@ def landed_template(tmp_path_factory) -> Path:
 def done(repo, landed_template):
     """The landed repository, made once per worker and copied for each later test, which still
     gets a tree of its own (B62467afd47: every test made its own, about 90 s of CPU each)."""
-    if landed_template.is_dir():
+    return _landed_copy(repo, landed_template)
+
+
+#: The most CLI processes `_land` may start: three of its own, and `pass_pipeline`'s one for the
+#: gate list and one for each of the ten gates. A start for each command made it 16.
+LAND_STARTS = 14
+
+
+def _starts_file(template: Path) -> Path:
+    return template.with_name("starts.json")
+
+
+def _landed_copy(repo: Path, template: Path) -> Path:
+    if template.is_dir():
         shutil.rmtree(repo)
-        shutil.copytree(landed_template, repo, symlinks=True)
-    else:
+        shutil.copytree(template, repo, symlinks=True)
+        return repo
+    starts: list[str] = []
+    real = _cli_helpers._python
+
+    def counted(root, args, said, stdin=None):
+        starts.append(said)
+        return real(root, args, said, stdin)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_cli_helpers, "_python", counted)
         _land(repo)
-        shutil.copytree(repo, landed_template, symlinks=True)
+    shutil.copytree(repo, template, symlinks=True)
+    _starts_file(template).write_text(json.dumps(starts))
     return repo
 
 
@@ -102,6 +126,30 @@ def test_the_report_names_the_item_the_landing_and_every_gate(done):
     assert "merged " in out and "commits " in out
     for gate in ("research", "implement", "rubber_duck", "critic", "merge"):
         assert f"- {gate}: passed" in out, gate
+
+
+def test_landing_the_project_starts_few_processes(done, landed_template):
+    """B62467afd47: the setup's CLI starts were most of the 420 s it passed on a busy host."""
+    starts = json.loads(_starts_file(landed_template).read_text())
+    assert 0 < len(starts) <= LAND_STARTS, starts
+
+
+def test_the_project_is_landed_once_and_each_test_gets_its_own_copy(tmp_path, monkeypatch):
+    """B62467afd47: every test landed a project of its own."""
+    landed: list[Path] = []
+
+    def land(repo):
+        landed.append(repo)
+        (repo / "a.py").write_text("landed\n")
+
+    monkeypatch.setitem(globals(), "_land", land)
+    repos = [tmp_path / name for name in ("one", "two", "three")]
+    for repo in repos:
+        repo.mkdir()
+        _landed_copy(repo, tmp_path / "template")
+        assert (repo / "a.py").read_text() == "landed\n"
+        (repo / "a.py").write_text("changed by its test\n")  # must not reach the next copy
+    assert landed == repos[:1]
 
 
 def test_a_reviewer_gate_carries_its_model_and_family(done):

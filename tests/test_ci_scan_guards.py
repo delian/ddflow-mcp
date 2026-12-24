@@ -148,6 +148,15 @@ def test_a_scanner_that_declares_itself_slow_is_named_with_its_reason(monkeypatc
     assert path == "tests/test_scan.py" and "it's an hour long (scans" in why
 
 
+def test_the_whole_slow_scan_reason_reaches_the_evidence_past_an_apostrophe(monkeypatch, project):
+    """Bceda447ba5: the reason was cut at the first quote of either kind."""
+    reason = "it's an hour; the hook holds each item's diff"
+    _write(project, "tests/test_scan.py", SCAN + f'SLOW_SCAN = "{reason}"\n')
+    scope = _planned(monkeypatch, project, ["pkg/mod.py"])
+    [(_path, why)] = scope.evidence()["guard_tier"]["scans_left_out"]
+    assert why == f"declares SLOW_SCAN: {reason} (scans pkg/mod.py)"
+
+
 def test_an_unmeasured_scanner_runs_a_missing_time_is_no_reason_to_drop_it(monkeypatch, project):
     _times(project, {"tests/test_guard.py": 0.1})
     scope = _planned(monkeypatch, project, ["pkg/mod.py"])
