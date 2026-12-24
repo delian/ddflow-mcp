@@ -173,8 +173,12 @@ def test_two_servers_that_hand_out_the_same_id_gave_two_replies(repo, endpoint, 
     ].reason
 
 
-def test_one_chunk_the_other_gate_already_asked_is_no_review_of_it(repo, endpoint, monkeypatch):
-    """A re-run of one chunk repeats one question of the other gate's longer review (roborev 8000)."""
+@pytest.mark.parametrize("again", [False, True], ids=["once", "after-a-chunk-re-run"])
+def test_one_chunk_the_other_gate_already_asked_is_no_review_of_it(
+    repo, endpoint, monkeypatch, again
+):
+    """A re-run of one chunk repeats one question of the other gate's longer review (roborev 8000).
+    Every recorded round counts, not only the other gate's last one (roborev 8006)."""
     small = _reviewer("fake", '"critic", "rubber_duck"') + "max_chunk_chars = 1200\n"
     _setup(repo)
     config = repo / ".ddflow" / "config.toml"
@@ -193,9 +197,13 @@ def test_one_chunk_the_other_gate_already_asked_is_no_review_of_it(repo, endpoin
     assert _gates(repo)["critic"].evidence["chunks_total"] > 1, "not the case this test is about"
     _same_question(monkeypatch)
     api.review(repo, gate="rubber_duck", item="T1", branch="feat")
+    if again:
+        api.review(repo, gate="rubber_duck", item="T1", branch="feat", chunks=[1])
+        (kept,) = _gates(repo)["rubber_duck"].evidence["review_sources"]
+        assert len(kept["questions"]) == 1, "the last record holds the re-run chunk's exchange only"
     before = _gates(repo)["critic"]
 
-    out = api.review(repo, gate="critic", item="T1", branch="feat", chunks=[1])
+    out = api.review(repo, gate="critic", item="T1", branch="feat", chunks=[2 if again else 1])
 
     assert out.exit == 3 and "no second review for critic" in out.reason, out.reason
     assert _gates(repo)["critic"].at == before.at, "the record it would have merged into changed"
