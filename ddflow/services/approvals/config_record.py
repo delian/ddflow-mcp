@@ -244,15 +244,12 @@ def note(repo: Path) -> str:
         )
     found = drift(repo)
     if not found:
-        made = _read(repo) != {} or not (Path(repo) / ".ddflow").is_dir() or state(repo) is None
+        if _read(repo) or not (Path(repo) / ".ddflow").is_dir() or state(repo) is None:
+            return ""
         return (
-            ""
-            if made
-            else (
-                "may change outside ddflow unseen: no record of the config files could be made in "
-                ".ddflow/local/config-record.json, so nothing can be compared. Check that the "
-                "directory can be written and has space; the next look tries again."
-            )
+            "may change outside ddflow unseen: no record of the config files could be made in "
+            ".ddflow/local/config-record.json, so nothing can be compared. Check that the "
+            "directory can be written and has space; the next look tries again."
         )
     was, now = (_read(repo) or {}).get("said", {}), state(repo) or {}
     more = f"; and {len(found) - NAMED} more" if len(found) > NAMED else ""

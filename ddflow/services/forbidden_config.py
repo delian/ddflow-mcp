@@ -77,16 +77,18 @@ def _targets(words: list[str]) -> tuple[list[str], list[str]]:
     return found + [a[3:] for a in args if name == "dd" and a.startswith("of=")], []
 
 
+def _into(args: list[str]) -> list[str]:
+    """The directories `-t DIR` names, in any of its spellings."""
+    found = ((i, _INTO.fullmatch(a)) for i, a in enumerate(args))
+    return [got[1] or got[2] or "".join(args[i + 1 : i + 2]) for i, got in found if got]
+
+
 def _copied(name: str, args: list[str], operands: list[str]) -> tuple[list[str], list[str]]:
     """What a copy writes: its destination and, where that is a directory, the file it gets there;
     for `mv` also the source, which is gone afterwards. Then those a directory copied under the
     same name replaces: all but a destination that only receives it. `-t DIR` names the directory
     first, in any of its spellings; every other operand is then a source."""
-    into: list[str] = []
-    for i, a in enumerate(args):
-        if name == "rsync" or (got := _INTO.fullmatch(a)) is None:
-            continue  # rsync's `-t` keeps times and names no directory
-        into.append(got[1] or got[2] or "".join(args[i + 1 : i + 2]))
+    into = [] if name == "rsync" else _into(args)  # rsync's `-t` keeps times
     sources = [o for o in operands if o not in into] if into else operands[:-1]
     into = into or operands[-1:]
     named = [src for src in sources if not (name == "rsync" and src.endswith("/"))]
