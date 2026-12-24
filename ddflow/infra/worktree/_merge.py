@@ -21,13 +21,16 @@ from ._merge_provenance import (
 from ._mergeattempt import (
     _NAMED,
     _attempt,
+    _clear_own_throwaway,
     _markers_gone,
+    _merge_open_refusal,
     _observe,
     _put_back,
     _put_back_failed,
     _recorded_without_files,
     _settle_unmarked,
     _squash_put_back,
+    _throwaway_prefix,
 )
 from ._mergecore import GIT_REFUSED, _state_deleted
 from ._mergelock import busy, merge_lock
@@ -120,7 +123,10 @@ def _merge_into(
             f"`git branch {target} <production>`), or set [flow] / [worktree].base_ref.",
             attempted=False,
         )
+    wt_root = (root / cfg.worktree.root).resolve()
     where = checked_out_at(root, target)
+    if where is not None and _clear_own_throwaway(root, wt_root, where, target):
+        where = checked_out_at(root, target)
     if where is not None and where.resolve() != root.resolve():
         return G.GitResult(
             GIT_REFUSED,
@@ -134,10 +140,9 @@ def _merge_into(
         )
     if where is not None:
         return _merge_at(root, cfg, source, message, base_sha)
-    wt_root = (root / cfg.worktree.root).resolve()
     wt_root.mkdir(parents=True, exist_ok=True)
     _ignore_inside(root, wt_root)
-    with scratch_tree(root, target, prefix=f".merge-{_W.safe_name(target)}-", under=wt_root) as s:
+    with scratch_tree(root, target, prefix=_throwaway_prefix(target), under=wt_root) as s:
         if s.path is None:
             return G.GitResult(
                 s.add.code,
@@ -325,21 +330,6 @@ def _rollback_state(tree: Path) -> str | None:
         timeout=G.LISTING_TIMEOUT,
     )
     return result.out if result.ok else None
-
-
-def _merge_open_refusal(tree: Path, r: G.GitResult) -> G.GitResult | None:
-    """Do not report a clean put-back when another merge is open or ownership is unknown."""
-    now = merging(tree)
-    if now is False:
-        return None
-    state = "another merge is open" if now else "git could not prove no other merge is open"
-    return G.GitResult(
-        GIT_REFUSED,
-        r.out,
-        f"{r.err or r.out}\n\nAfter put-back, {state}. Whole-tree abort was NOT run: "
-        f"it could discard that other merge's index, resolutions, or paths. "
-        f"Leave {tree} to its owner; inspect `git -C {tree} status`.",
-    )
 
 
 def _finish_failed_merge(
@@ -546,7 +536,8 @@ def _merge_recorded(
         # `remove_on_merge` then refusing to delete a tree it believed unmerged.
         # Nothing to commit means the branch was already contained; that is success.
         if _W.git(tree, "diff", "--cached", "--quiet").ok:
-            return r
+            _, problems = _put_back(tree, source, start, provenance=provenance)
+            return _put_back_failed(tree, r, problems) if problems else r
         if provenance.error:
             return G.GitResult(
                 GIT_REFUSED,

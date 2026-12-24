@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ...config import Config
+from .. import fsio
 from .. import git as G
 from .. import worktree as _W
 from . import _mergeleft as LEFT
@@ -22,7 +23,17 @@ def _attempt(
 ) -> tuple[G.GitResult, object]:
     """One recorded run of git's merge: its result, and how to recognise what it leaves."""
     token = _new_merge_attempt()
-    begun = LEFT.begin(tree, token, source, start)
+    try:
+        begun = LEFT.begin(tree, token, source, start)
+    except LEFT.CannotRecord as exc:
+        refused = G.GitResult(
+            GIT_REFUSED,
+            "",
+            f"the merge was not started in {tree}: {exc}, so a failure could not be undone. "
+            "Nothing was merged. Run the merge again.",
+            attempted=False,
+        )
+        return refused, _observe_merge_attempt(tree, token, source, squash=squash)
     r = _merge_retrying_stash(tree, _merge_attempt_args(args, token), cfg)
     return r, replace(_observe_merge_attempt(tree, token, source, squash=squash), begun=begun)
 
@@ -123,3 +134,36 @@ def _squash_put_back(tree: Path, source: str, why: str, start: str, provenance: 
         f"{tree} still holds them. Inspect `git -C {tree} status`; no automatic reset or "
         "commit is authorized until the actual owner concludes or abandons its merge."
     )
+
+
+def _merge_open_refusal(tree: Path, r: G.GitResult) -> G.GitResult | None:
+    """Do not report a clean put-back when another merge is open or ownership is unknown."""
+    now = _W.merging(tree)
+    if now is False:
+        return None
+    state = "another merge is open" if now else "git could not prove no other merge is open"
+    return G.GitResult(
+        GIT_REFUSED,
+        r.out,
+        f"{r.err or r.out}\n\nAfter put-back, {state}. Whole-tree abort was NOT run: "
+        f"it could discard that other merge's index, resolutions, or paths. "
+        f"Leave {tree} to its owner; inspect `git -C {tree} status`.",
+    )
+
+
+def _throwaway_prefix(target: str) -> str:
+    """How the temporary worktree is named in which a branch no checkout holds is merged into."""
+    return f".merge-{_W.safe_name(target)}-"
+
+
+def _clear_own_throwaway(root: Path, wt_root: Path, where: Path, target: str) -> bool:
+    """Remove the temporary worktree a killed merge into ``target`` left: it keeps the branch
+    checked out, so every later merge into it would be refused. Only ddflow makes one of that
+    name, only while it holds this repository's merge lock, and the lock is ours now. True when
+    there was one; its directory holds nothing but the checkout of ``target``."""
+    if where.parent.resolve() != wt_root or not where.name.startswith(_throwaway_prefix(target)):
+        return False
+    _W.git(root, "worktree", "remove", "--force", "--force", str(where))
+    fsio.rmtree(where)  # before the prune, which drops only what has no directory any more
+    _W.git(root, "worktree", "prune")
+    return True

@@ -21,6 +21,7 @@ from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
 from ._mergecore import GIT_REFUSED
+from ._mergeroll_git import OWN_LOCK
 
 #: In the checkout's git directory. Not the swarm pilot's `ddflow-target-merge.lock`
 #: (`services.merge`): that one is held around a whole `ddflow merge` command, which takes this.
@@ -57,6 +58,16 @@ def busy(checkout: Path, wait_s: float, why: RFS.LockTimeout | None = None) -> G
     )
 
 
+def _clear_own_git_locks(git_dir: Path) -> None:
+    """Remove the git locks a killed put-back left. ddflow takes them only while it holds the merge
+    lock, and that is ours now: whoever wrote `OWN_LOCK` is gone. Any other lock is git's."""
+    for name in ("index.lock", "MERGE_HEAD.lock"):
+        lock = git_dir / name
+        with contextlib.suppress(OSError):
+            if RFS.read_regular_file_nofollow(lock) == OWN_LOCK:
+                lock.unlink()
+
+
 @contextlib.contextmanager
 def merge_lock(
     checkout: Path, wait_s: float, *, on_wait: Callable[[float], None] | None = None
@@ -78,6 +89,7 @@ def merge_lock(
         yield
         return
     with RFS.file_lock(lock, wait_s, on_wait=on_wait, notice_s=NOTICE_S):
+        _clear_own_git_locks(Path(located.out))
         mine.add(lock)
         try:
             yield

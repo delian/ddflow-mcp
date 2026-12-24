@@ -43,6 +43,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._mergeroll_git import (
     _OID,  # noqa: F401 -- re-exported
+    OWN_LOCK,
     _blob,
     _core_symlinks_disabled,
     _literal,
@@ -342,7 +343,7 @@ def _restore_owned_index(
     except OSError as exc:
         return f"could not choose a private index for protected put-back ({exc})"
     try:
-        RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
+        RFS.atomic_write(lock, OWN_LOCK, mode=0o600, exclusive=True, fsync=False)
     except OSError as exc:
         return f"could not lock the index for protected put-back ({exc})"
     problem = ""

@@ -13,14 +13,17 @@ The callers hold the merge lock (`_mergelock`), so no other ddflow merge or comm
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
 from dataclasses import asdict, dataclass
+from itertools import islice
 from pathlib import Path
 
 from ddflow.adapters import procscan
 from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.adapters.fs import scan_capture_entries
 
 from .. import fsio as RFS
 from .. import git as G
@@ -53,12 +56,33 @@ def _record_path(tree: Path) -> Path | None:
     return MP._git_path(tree, RECORD)
 
 
+class CannotRecord(Exception):
+    """What the checkout holds could not be written down, so the merge must not start: a failure
+    could not be undone."""
+
+
+def _own_beforehand(tree: Path, start: str, oid: str) -> list[str] | None:
+    """The paths the merge will write; None only for a git too old to work a merge out (its
+    leftovers can then not be told from other work, and are never put back)."""
+    made = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, oid)
+    if made.unavailable:
+        raise CannotRecord("git could not work the merge out beforehand")
+    if made.code not in (0, 1) or not made.out:
+        return None
+    own = RB._own_paths(tree, start, made.out.splitlines()[0].strip())
+    if own is None:
+        raise CannotRecord("git could not list what the merge changes")
+    return own
+
+
 def begin(tree: Path, token: str, source: str, start: str) -> Attempt:
     """Record the attempt that is about to run; the record outlives a killed process."""
-    oid = MP._commit_oid(tree, source) or ""
-    own = _own(tree, start, oid)
+    oid = MP._commit_oid(tree, source)
     listed = _W.git(tree, "status", "--porcelain", "--untracked-files=all", z=True)
     changed = G.parse_status(listed)
+    if oid is None or changed is None or not start:
+        raise CannotRecord("git could not say what it holds")
+    own = _own_beforehand(tree, start, oid) if oid else None
     before = None
     if own is not None and changed is not None:
         dirty = {p for entry in changed for p in entry.paths}
@@ -66,8 +90,12 @@ def begin(tree: Path, token: str, source: str, start: str) -> Attempt:
     squash = MP._path_identity(MP._git_path(tree, "SQUASH_MSG"))
     attempt = Attempt(token, start, oid, source, before, squash)
     where = _record_path(tree)
-    if where is not None:
+    if where is None:
+        raise CannotRecord("git could not say where its state is kept")
+    try:
         RFS.atomic_write(where, json.dumps(asdict(attempt)), mode=0o600)
+    except OSError as exc:
+        raise CannotRecord(f"the merge record could not be written ({exc})") from exc
     return attempt
 
 
@@ -78,16 +106,16 @@ def end(tree: Path) -> None:
         where.unlink(missing_ok=True)
 
 
-def recorded(tree: Path) -> Attempt | None:
-    """The attempt whose process died before it settled, or None (an unreadable record too:
-    nothing is ever put back on a guess)."""
+def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
+    """The record's place and the attempt in it. No place: git could not say, which is not "there
+    is none". A place without an attempt: none, or one nobody can read."""
     where = _record_path(tree)
     held = MP._path_identity(where)
     if where is None or held is None or held[3] > MP._MERGE_MSG_MAX_BYTES:
-        return None
+        return where, None
     body = RFS.read_regular_file_nofollow(where)
     if not body:
-        return None
+        return where, None
     try:
         raw = json.loads(body)
         before = raw["before"]
@@ -101,13 +129,19 @@ def recorded(tree: Path) -> Attempt | None:
             None if squash is None else tuple(map(int, squash)),
         )
     except (ValueError, KeyError, TypeError):
-        return None
+        return where, None
     sound = (
         _TOKEN.fullmatch(found.token)
         and RB._OID.fullmatch(found.start)
         and RB._OID.fullmatch(found.source)
     )
-    return found if sound else None
+    return where, found if sound else None
+
+
+def recorded(tree: Path) -> Attempt | None:
+    """The attempt whose process died before it settled, or None (an unreadable record too:
+    nothing is ever put back on a guess)."""
+    return _load(tree)[1]
 
 
 def _own(tree: Path, start: str, source: str) -> list[str] | None:
@@ -143,43 +177,106 @@ def _undisturbed(tree: Path, attempt: Attempt) -> bool:
     return all(MP._commit_oid(tree, name) == "" for name in ("CHERRY_PICK_HEAD", "REVERT_HEAD"))
 
 
-def put_back(tree: Path, attempt: Attempt) -> tuple[list[str], list[str]]:
-    """``(paths put back, problems)`` for an attempt that did not land."""
+@dataclass(frozen=True)
+class _Found:
+    """What an attempt left: its result tree and the paths to put back."""
+
+    result: str
+    todo: tuple[str, ...]
+    touched: frozenset[str]
+    unmerged: frozenset[str]
+    head: str
+
+
+def _survey(tree: Path, attempt: Attempt) -> _Found | str:
+    """What of ``attempt`` is still here, or why git could not say (then nothing is touched)."""
     named = attempt.name if MP._commit_oid(tree, attempt.name) == attempt.source else ""
     result = RB._merge_result(tree, attempt.start, named or attempt.source)
     own = RB._own_paths(tree, attempt.start, result) if result else None
     staged = _listed(tree, "--cached", "--no-renames")
     unmerged = _listed(tree, "--diff-filter=U")
-    if result is None or own is None or staged is None or unmerged is None:
-        return [], ["git could not list what the merge wrote; nothing was put back"]
+    head = MP._commit_oid(tree, "MERGE_HEAD")
+    if None in (result, own, staged, unmerged, head):
+        return "git could not list what the merge wrote; nothing was put back"
     touched = staged | unmerged
-    todo = [p for p in own if p in touched or _written(tree, p, result)]
-    if not todo and not MP._commit_oid(tree, "MERGE_HEAD"):
-        return [], _finish_markers(tree, attempt)
-    if attempt.before is None:
-        return [], ["what the checkout held before the merge is not known; nothing was put back"]
-    if not _undisturbed(tree, attempt):
-        return [], ["another merge or squash is open in this checkout; nothing was put back"]
+    wrote = {p: _written(tree, p, result) for p in own if p not in touched}
+    if None in wrote.values():
+        return "git could not say what the merge left; nothing was put back"
+    todo = tuple(p for p in own if p in touched or wrote[p])
+    return _Found(result, todo, frozenset(touched), frozenset(unmerged), head)
 
+
+def put_back(tree: Path, attempt: Attempt) -> tuple[list[str], list[str]]:
+    """``(paths put back, problems)`` for an attempt that did not land. A put-back that was itself
+    cut short is taken up again: a file it had captured returns to its place first."""
+    _settle_captures(tree, attempt)
+    kept = RB._recover_captures(tree)
+    found = _survey(tree, attempt)
+    if isinstance(found, str):
+        return [], [*kept, found]
+    if not found.todo and not found.head:
+        return [], [*kept, *_finish_markers(tree, attempt)]
+    if attempt.before is None:
+        return [], [
+            *kept, "what the checkout held before the merge is not known; nothing was put back",
+        ]  # fmt: skip
+    if not _undisturbed(tree, attempt):
+        return [], [
+            *kept, "another merge or squash is open in this checkout; nothing was put back",
+        ]  # fmt: skip
     done, problems = [], []
-    for path in todo:
-        if path in attempt.before:
-            problems.append(f"{path}: was already changed before the merge; left as found")
-            continue
-        problem = RB._put_back_one(
-            tree,
-            path,
-            result,
-            path in unmerged,
-            attempt.start,
-            before_mutate=lambda: _undisturbed(tree, attempt),
-            disk_only=path not in touched,
-        )
+    for path in found.todo:
+        problem = _one_back(tree, attempt, found, path)
         problems += [problem] if problem else []
         done += [] if problem else [path]
     if not problems:
         problems += _drop_markers(tree, attempt)
-    return done, problems
+    return done, [*kept, *problems]
+
+
+def _settle_captures(tree: Path, attempt: Attempt) -> None:
+    """Make the captures of a put-back that was cut short ready for `_recover_captures`.
+
+    One whose process died around the single move it makes says "pending". Whoever made it held the
+    merge lock, which is ours now, so nobody is still moving: the file is in it, or never left.
+    Marked complete, its file is returned to its place (never over another one), or the empty
+    folder goes. One whose place is taken again had finished its work, and is removed when it
+    holds exactly what the merge wrote; anything else is kept for a person."""
+    result = ""
+    for scratch in islice(tree.glob(".ddflow-put-back-*"), RB._RECOVERY_DIRS):
+        payload = scratch / RB._CAPTURE_PAYLOAD
+        marker = scratch / RB._CAPTURE_MARKER
+        if scratch.is_symlink() or not payload.is_dir():
+            continue
+        with contextlib.suppress(OSError):
+            if RFS.read_regular_file_nofollow(marker) == RB._CAPTURE_PENDING_FORMAT:
+                RFS.atomic_write(marker, RB._CAPTURE_FORMAT, mode=0o600)
+            entries, _seen = scan_capture_entries(payload, RB._RECOVERY_ENTRIES)
+            if len(entries) != 1:
+                continue
+            path = entries[0].relative_to(payload).as_posix()
+            if not (tree / path).exists() and not (tree / path).is_symlink():
+                continue
+            result = result or RB._merge_result(tree, attempt.start, attempt.source) or ""
+            same = result and RB._capture_matches(
+                tree, path, result, False, attempt.start, entries[0]
+            )
+            if same and same[0]:
+                RFS.rmtree_owned(scratch)
+
+
+def _one_back(tree: Path, attempt: Attempt, found: _Found, path: str) -> str:
+    if path in (attempt.before or ()):
+        return f"{path}: was already changed before the merge; left as found"
+    return RB._put_back_one(
+        tree,
+        path,
+        found.result,
+        path in found.unmerged,
+        attempt.start,
+        before_mutate=lambda: _undisturbed(tree, attempt),
+        disk_only=path not in found.touched,
+    )
 
 
 def _listed(tree: Path, *how: str) -> set[str] | None:
@@ -187,10 +284,13 @@ def _listed(tree: Path, *how: str) -> set[str] | None:
     return None if r is None else set(r)
 
 
-def _written(tree: Path, path: str, result: str) -> bool:
-    """Did the merge write ``path`` to disk without staging it (git was stopped in between)?"""
+def _written(tree: Path, path: str, result: str) -> bool | None:
+    """Did the merge write ``path`` to disk without staging it (git was stopped in between)?
+    None when git cannot say."""
     entry, head = RB._result_entry(tree, result, path), RB._result_entry(tree, "HEAD", path)
-    if entry is None or head is None or entry == head:
+    if entry is None or head is None:
+        return None
+    if entry == head:
         return False
     on_disk = tree / path
     if not on_disk.exists() and not on_disk.is_symlink():
@@ -208,26 +308,28 @@ def _finish_markers(tree: Path, attempt: Attempt) -> list[str]:
 def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
     """Remove this attempt's own merge markers, under git's index lock."""
     index = MP._git_path(tree, "index")
-    if index is None:
-        return ["could not locate git's index lock; the merge markers were left"]
+    # never another's SQUASH_MSG; the message names the attempt, so it goes last
+    names = ("MERGE_HEAD", "MERGE_MODE", "AUTO_MERGE", "MERGE_MSG")
+    markers = [MP._git_path(tree, name) for name in names]
+    if index is None or None in markers:
+        return ["git could not say where the merge markers are; they were left"]
     lock = index.with_name(f"{index.name}.lock")
     if (busy := MP._acquire_index_lock_for_drop(lock)) is not None:
         return [f"could not hold {lock} ({busy}); the merge markers were left"]
+    problems = []
     try:
         if not _undisturbed(tree, attempt):
-            return ["another merge opened during the put-back; its markers were left"]
-        head = MP._git_path(tree, "MERGE_HEAD")
-        if head is not None:
-            head.unlink(missing_ok=True)
-        # never another's SQUASH_MSG; the message names the attempt, so it goes last
-        for name in ("MERGE_MODE", "AUTO_MERGE", "MERGE_MSG"):
-            if (marker := MP._git_path(tree, name)) is not None:
+            problems = ["another merge opened during the put-back; its markers were left"]
+        else:
+            for marker in markers:
                 marker.unlink(missing_ok=True)
-        return []
     except OSError as exc:
-        return [f"could not remove the merge markers ({exc})"]
-    finally:
+        problems = [f"could not remove the merge markers ({exc})"]
+    try:
         MP._release_lock_file(lock)
+    except OSError as exc:
+        problems.append(f"could not release {lock} ({exc}); the next merge removes it")
+    return problems
 
 
 def _still_running(tree: Path, attempt: Attempt) -> str:
@@ -260,9 +362,14 @@ def _still_running(tree: Path, attempt: Attempt) -> str:
 def recover(tree: Path) -> str:
     """Put back what a killed merge left in ``tree``: "" when the next merge may start, else
     why not. Its record goes once nothing of it is staged any more."""
-    attempt = recorded(tree)
+    where, attempt = _load(tree)
+    if where is None:
+        return (
+            f"git could not say whether an earlier merge was interrupted in {tree}; nothing was "
+            "merged. Run the merge again."
+        )
     if attempt is None:
-        end(tree)
+        where.unlink(missing_ok=True)
         return ""
     if busy := _still_running(tree, attempt):
         return f"{busy}; nothing was touched. Run the merge again once it has ended."
@@ -317,13 +424,14 @@ def _named(items: list[str], sep: str) -> str:
 
 
 def unsettled(tree: Path) -> bool:
-    """Does the recorded attempt still have staged files here (its put-back was refused)? Then
-    the record stays, and the next merge tries the put-back again."""
-    attempt = recorded(tree)
+    """Is anything of the recorded attempt still here, staged or only on disk, or could git not
+    say? Then the record stays, and the next merge takes the put-back up again. A path that was
+    changed before the merge is its owner's, so it keeps nothing open."""
+    where, attempt = _load(tree)
     if attempt is None:
-        return False
-    staged = _listed(tree, "--cached", "--no-renames")
-    if staged == set():
-        return bool(MP._commit_oid(tree, "MERGE_HEAD"))
-    own = _own(tree, attempt.start, attempt.source)
-    return staged is None or own is None or bool(set(own) & staged - set(attempt.before or ()))
+        return where is None
+    found = _survey(tree, attempt)
+    if isinstance(found, str):
+        return True
+    ours = MP._message_attempt(tree)[0] == attempt.token  # a cleanup that was cut short
+    return bool(set(found.todo) - set(attempt.before or ()) or found.head or ours)

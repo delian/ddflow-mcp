@@ -1,0 +1,254 @@
+"""A merge is killed, or git gives no answer, at any step: the next merge takes it up by itself.
+
+Found by ending the process and by timing git out at EVERY git call and file write of a merge, of
+its put-back and of the recovery (about 4,400 faults; the three strategies, a deleted merge state,
+leftovers with and without markers, a target no checkout holds). Here: one test per class of
+failure that sweep found, and a sample of the sweep itself. Scratch repositories only.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import os
+from pathlib import Path
+
+import pytest
+from test_merge_leaves_nothing import DELETES, dirty_repo, killed, merge, snapshot
+from test_merge_two_at_once import hook, landed, run
+
+from ddflow.config import Config
+from ddflow.infra import fsio as RFS
+from ddflow.infra import git as G
+from ddflow.infra import worktree as W
+from ddflow.infra.worktree import _merge_provenance as MP
+from ddflow.infra.worktree import _mergeleft as LEFT
+from ddflow.infra.worktree import _mergeroll as RB
+from ddflow.infra.worktree._mergeroll_git import OWN_LOCK
+
+TIMED_OUT = G.GitResult(-1, "", "git timed out after 300s", unavailable=True, timed_out=True)
+#: The file operations that change the checkout or git's own files.
+WRITES = [
+    (RFS, "atomic_write"),
+    (RFS, "replace_path"),
+    (RFS, "rmtree_owned"),
+    (RB, "move_path_nofollow"),
+    (RB, "new_private_dir"),
+    (RB, "write_file_exclusive"),
+    (MP, "_release_lock_file"),
+]
+
+
+def fault(step: int, how: str) -> list[int]:
+    """Make the ``step``-th git call or file write fail: the process ends there (``killed``), or
+    git gives no answer (``no answer``). The count of steps so far is returned, live."""
+    seen = [0]
+
+    def wrap(real, is_git):
+        def call(*a, **kw):
+            seen[0] += 1
+            if seen[0] == step and how == "killed":
+                os._exit(9)
+            if seen[0] == step and is_git:
+                return TIMED_OUT
+            return real(*a, **kw)
+
+        return call
+
+    W.git = wrap(W.git, True)
+    for module, name in WRITES:
+        setattr(module, name, wrap(getattr(module, name), False))
+    return seen
+
+
+def _merge_with_fault(repo: str, step: int, how: str, out) -> None:
+    seen = fault(step, how)
+    cfg = Config()
+    cfg.worktree.stash_retry_pause_s = 0.0
+    try:
+        W.merge_into(Path(repo), cfg, "main", "a", message="merge a")
+    except G.GitError:
+        pass  # the repository itself could not be found: nothing was begun
+    out.put(seen[0])
+
+
+def in_child(repo: Path, step: int, how: str) -> int:
+    ctx = mp.get_context("spawn")
+    out = ctx.SimpleQueue()
+    p = ctx.Process(target=_merge_with_fault, args=(str(repo), step, how, out))
+    p.start()
+    p.join(120)
+    assert p.exitcode in (0, 9)
+    return 0 if p.exitcode else out.get()
+
+
+def deletes_state_once(repo: Path) -> None:
+    """Another process deletes the merge's state, so the merge goes through its put-back."""
+    once = repo / ".git" / "once"
+    body = DELETES["head and message"]
+    hook(
+        repo, "commit-msg", f'G="{repo}/.git"\n[ -f "{once}" ] && exit 0\ntouch "{once}"\n{body}\n'
+    )
+
+
+def taken_up(repo: Path) -> None:
+    """Both items land with no cleaning by hand, and nothing of anybody's is lost or left."""
+    for name in ("b", "a"):
+        r = merge(repo, name)
+        if not r.ok:  # once is allowed: what was left is named, and then out of the way
+            r = merge(repo, name)
+        assert r.ok, r.err
+        assert landed(repo, name)
+    assert (repo / "notes.md").read_text() == "somebody is writing here\n"
+    assert (repo / "draft.txt").read_text() == "untracked draft\n"
+    assert not (repo / "gone.py").exists()
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+    left = [n for n in ("index.lock", "MERGE_HEAD", "MERGE_MSG") if (repo / ".git" / n).exists()]
+    assert not left
+    assert not [p for p in repo.glob(".ddflow-put-back-*") if (p / "CAPTURE").exists()]
+
+
+@pytest.mark.parametrize("how", ["killed", "no answer"])
+@pytest.mark.parametrize("part", range(10))
+def test_a_fault_at_any_step_is_taken_up_by_the_next_merge(tmp_path, part, how):
+    whole = dirty_repo(tmp_path)
+    deletes_state_once(whole)
+    steps = in_child(whole, -1, how)
+    assert steps > 100, "the put-back never ran"
+    (tmp_path / "again").mkdir()
+    repo = dirty_repo(tmp_path / "again")
+    deletes_state_once(repo)
+    in_child(repo, 1 + part * steps // 10 + part, how)
+    taken_up(repo)
+
+
+# ---- one test per class of failure -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["index.lock", "MERGE_HEAD.lock"])
+def test_a_git_lock_a_killed_put_back_left_is_removed_by_the_next_merge(tmp_path, name):
+    repo = dirty_repo(tmp_path)
+    (repo / ".git" / name).write_bytes(OWN_LOCK)
+    assert merge(repo).ok
+    assert not (repo / ".git" / name).exists()
+
+
+def test_a_git_lock_that_is_not_ddflows_is_never_removed(tmp_path):
+    repo = dirty_repo(tmp_path)
+    (repo / ".git" / "index.lock").write_bytes(b"")
+    assert not merge(repo).ok
+    assert (repo / ".git" / "index.lock").exists()
+
+
+def test_a_record_git_could_not_locate_is_not_thrown_away(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    real = W.git
+    monkeypatch.setattr(
+        W, "git", lambda t, *a, **k: TIMED_OUT if LEFT.RECORD in a else real(t, *a, **k)
+    )
+    before = snapshot(repo)
+    r = merge(repo, "b")
+    assert not r.ok and "could not say whether an earlier merge" in r.err
+    assert snapshot(repo) == before
+    monkeypatch.setattr(W, "git", real)
+    taken_up(repo)
+
+
+def test_a_merge_that_cannot_be_recorded_does_not_start(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    before = snapshot(repo)
+    real = RFS.atomic_write
+
+    def full(path, *a, **kw):
+        if Path(path).name == LEFT.RECORD:
+            raise OSError(28, "No space left on device")
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(RFS, "atomic_write", full)
+    r = merge(repo)
+    assert not r.ok and not r.attempted and "No space left" in r.err
+    assert snapshot(repo) == before
+
+
+def test_a_squash_with_nothing_new_leaves_no_merge_open(tmp_path):
+    """The branch's content is on the target already: the staged merge has nothing to commit, and
+    its MERGE_HEAD used to stay, so every later merge was refused as somebody else's."""
+    repo = dirty_repo(tmp_path)
+    assert merge(repo, merge_strategy="squash").ok
+    assert merge(repo, merge_strategy="squash").ok
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+    assert merge(repo, "b", merge_strategy="squash").ok
+
+
+def capture(repo: Path, path: str, body: str | None, marker: bytes) -> Path:
+    """A put-back's private folder as a killed process leaves it."""
+    scratch = repo / ".ddflow-put-back-x1"
+    (scratch / "payload").mkdir(parents=True)
+    (scratch / ".gitignore").write_text("*\n")
+    (scratch / "CAPTURE").write_bytes(marker)
+    if body is not None:
+        (scratch / "payload" / path).write_text(body)
+    return scratch
+
+
+@pytest.mark.parametrize("marker", ["_CAPTURE_PENDING_FORMAT", "_CAPTURE_FORMAT"])
+def test_a_file_a_killed_put_back_had_captured_returns_to_its_place(tmp_path, marker):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    (repo / "code.py").unlink()
+    scratch = capture(repo, "code.py", "changed by the item\n", getattr(RB, marker))
+    taken_up(repo)
+    assert not scratch.exists()
+
+
+def test_a_put_back_killed_between_the_index_and_the_file_is_finished(tmp_path):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    (repo / "code.py").unlink()
+    run(repo, "restore", "--staged", "--", "code.py")  # its index entry was already back
+    capture(repo, "code.py", "changed by the item\n", RB._CAPTURE_FORMAT)
+    taken_up(repo)
+
+
+def test_a_capture_that_holds_somebodys_edit_is_kept(tmp_path):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    scratch = capture(repo, "code.py", "somebody's edit\n", RB._CAPTURE_FORMAT)
+    merge(repo, "b")
+    assert (scratch / "payload" / "code.py").read_text() == "somebody's edit\n"
+
+
+def _killed_into_develop(repo: str) -> None:
+    fault_at_merge = W.git
+
+    def git(tree, *a, **kw):
+        if a[:1] == ("merge",):
+            os._exit(9)
+        return fault_at_merge(tree, *a, **kw)
+
+    W.git = git
+    W.merge_into(Path(repo), Config(), "develop", "a", message="merge a")
+
+
+def test_the_temporary_worktree_of_a_killed_merge_blocks_no_later_one(tmp_path):
+    repo = dirty_repo(tmp_path)
+    run(repo, "branch", "develop", "main")
+    p = mp.get_context("spawn").Process(target=_killed_into_develop, args=(str(repo),))
+    p.start()
+    p.join(120)
+    assert p.exitcode == 9
+    assert "[develop]" in run(repo, "worktree", "list"), "the killed merge left its worktree"
+    r = W.merge_into(repo, Config(), "develop", "a", message="merge a")
+    assert r.ok, r.err
+    assert run(repo, "show", "develop:a_0.py") == "a 0"
+    assert "[develop]" not in run(repo, "worktree", "list")
+
+
+def test_a_worktree_somebody_works_in_is_never_cleared_for_a_merge(tmp_path):
+    repo = dirty_repo(tmp_path)
+    run(repo, "branch", "develop", "main")
+    theirs = tmp_path / "theirs"
+    run(repo, "worktree", "add", "-q", str(theirs), "develop")
+    r = W.merge_into(repo, Config(), "develop", "a", message="merge a")
+    assert not r.ok and "is checked out in the worktree" in r.err
+    assert theirs.is_dir()
