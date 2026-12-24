@@ -25,11 +25,12 @@ from ..adapters import indexdb
 from ..adapters.proc import hard_exit
 
 #: Command paths as `registry.parsed_path` gives them. Measured 2026-12-24 on a log of 350k
-#: events: peak memory within 1% of a run with the collector on.
+#: events: peak memory within 1% of a run with the collector on. Not `lanes`: `--watch` and
+#: `--attach` stay, and its views start and stop work.
 SHORT = frozenset(
     {
         ("show",), ("list",), ("next",), ("status",), ("brief",), ("search",), ("recall",),
-        ("similar",), ("lanes",), ("coordinator-report",), ("update",), ("heartbeat",),
+        ("similar",), ("coordinator-report",), ("update",), ("heartbeat",),
         ("bug", "search"), ("phase", "list"), ("plan", "request"), ("task", "add"),
         ("gate", "status"), ("gate", "record"),
         ("session", "list"), ("session", "prompt"), ("session", "note"),

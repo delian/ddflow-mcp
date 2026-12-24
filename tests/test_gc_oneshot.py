@@ -7,9 +7,11 @@ output, the exit code, the events, the locks, the index, temporary files, backgr
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -97,7 +99,7 @@ def proj(repo):
 
 SHORT = [
     ("show", "T1"), ("list", "task"), ("next",), ("status",), ("brief",), ("search", "one"),
-    ("recall", "one"), ("similar", "one"), ("bug", "search", "one"), ("lanes",),
+    ("recall", "one"), ("similar", "one"), ("bug", "search", "one"),
     ("phase", "list"), ("plan", "request", "one"), ("coordinator-report",),
     ("gate", "status", "T1"), ("session", "list"), ("approvals", "list"),
     ("session", "prompt", "--text", "do it"), ("session", "note", "--text", "seen"),
@@ -108,19 +110,25 @@ SHORT = [
 WRITES = {"prompt", "note", "question", "update", "record", "add"}
 
 
-def _files(repo: Path) -> set[str]:
-    """Every file a command could leave; names that carry a process id or a time are cut."""
-    return {
-        "".join("#" if c.isdigit() else c for c in str(p.relative_to(repo)))
+def _plain(text: str, repo: Path) -> str:
+    """``text`` without what differs between two runs: the project's path, ids, numbers, times."""
+    text = text.replace(str(repo), "REPO")
+    return re.sub(r"\bQ?[0-9a-f]{8,}\b|\d+", "#", text)
+
+
+def _files(repo: Path) -> list[str]:
+    """Every file a command could leave, one entry each, named as `_plain` names it."""
+    return sorted(
+        _plain(str(p.relative_to(repo)), repo)
         for p in repo.rglob("*")
         if p.is_file() and ".git/" not in str(p)
-    }
+    )
 
 
 @pytest.mark.parametrize("argv", SHORT, ids=" ".join)
 def test_a_short_command_ends_as_before_only_sooner(proj, tmp_path, argv):
     """The same command on two copies of a project, one of them with the shutdown it had."""
-    other = tmp_path / "other"
+    other = tmp_path / "copy" / proj.name  # the name is in the answers
     shutil.copytree(proj, other, symlinks=True)
     before = len(EventLog(proj).read_all())
     fast, said = _run(proj, *argv)
@@ -130,7 +138,8 @@ def test_a_short_command_ends_as_before_only_sooner(proj, tmp_path, argv):
     assert said["collected"] == 0 < was["collected"], "the collector walked the loaded log"
     assert said["open"] == [], "a file was still open for writing"
     assert fast.returncode == slow.returncode == (said["code"] or 0)
-    assert bool(fast.stdout) == bool(slow.stdout) and bool(fast.stderr) == bool(slow.stderr)
+    assert _plain(fast.stdout, proj) == _plain(slow.stdout, other)
+    assert _plain(fast.stderr, proj) == _plain(slow.stderr, other)
     assert _files(proj) == _files(other)
     if WRITES & set(argv[:2]):
         wrote = EventLog(proj).read_all()[before:]
@@ -226,7 +235,7 @@ def test_temporary_directories_are_removed_and_children_live_on(proj, tmp_path):
 @pytest.mark.parametrize(
     "argv",
     [("wait", "--item", "T1", "--timeout", "1"), ("gate", "run", "T1", "unit_tests"),
-     ("doctor",), ("--version",)],
+     ("doctor",), ("lanes",), ("--version",)],
     ids=" ".join,
 )  # fmt: skip
 def test_other_commands_keep_the_collector_and_the_shutdown(proj, argv):
@@ -253,6 +262,26 @@ def test_a_caller_in_this_process_is_never_ended(proj, monkeypatch, capsys):
     monkeypatch.setattr(os, "_exit", lambda code: pytest.fail("the process was ended"))
     assert startup.main(["--repo", str(proj), "next"]) == 0
     assert gc.isenabled() and "T1" in capsys.readouterr().out
+
+
+def _options(parser, path=()):
+    """(command path, its option names) of every command below ``parser``."""
+    yield path, {o for a in parser._actions for o in a.option_strings}
+    for a in parser._actions:
+        if isinstance(a, argparse._SubParsersAction):
+            for name, sub in a.choices.items():
+                yield from _options(sub, (*path, name))
+
+
+def test_no_short_command_has_an_option_that_keeps_it_running():
+    """`lanes --watch` redraws until it is interrupted: with the collector off it only grows."""
+    from ddflow.surfaces import oneshot
+    from ddflow.surfaces.cli import build_parser
+
+    stays = {"--watch", "--follow", "--attach", "--wait", "--detach", "--timeout", "--interval"}
+    every = dict(_options(build_parser()))
+    assert {p: every[p] & stays for p in oneshot.SHORT if every[p] & stays} == {}
+    assert "--watch" in every[("lanes",)]  # the words are the ones the parser uses
 
 
 def test_every_short_command_is_run_here():
