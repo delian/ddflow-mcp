@@ -68,6 +68,7 @@ WRITES = [
     "cp /tmp/config.toml .ddflow/",
     "mv .ddflow/config.toml /tmp/x",
     "cp -t .ddflow /tmp/config.toml",
+    "rsync -at /tmp/x .ddflow/config.toml",
     "cp -ft .ddflow/local /tmp/a /tmp/config.toml",
     "install --target-directory .ddflow /tmp/config.toml",
     "mv --target-directory=.ddflow /tmp/config.toml",
@@ -95,6 +96,16 @@ def test_a_shell_write_of_a_config_file_in_force_is_refused(proj, command):
 @pytest.mark.parametrize("command", READS)
 def test_a_read_or_another_file_is_not(proj, command):
     assert _bash(proj, command) == ""
+
+
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_another_name_of_the_same_file_is_the_same_file(proj, tmp_path, link):
+    alias = tmp_path / "alias.toml"
+    getattr(alias, link)(_config(proj))
+    assert "ddflow config KEY VALUE" in _bash(proj, f"echo x | tee {alias}")
+    args = {"file_path": str(alias), "content": LOOSE}
+    _code, out, _err = _hook(proj, proj, "Write", args)
+    assert "approvals.auto_approve_after_retries" in _denied(out), out
 
 
 def test_another_projects_config_and_a_lanes_own_copy_are_free(proj, tmp_path):

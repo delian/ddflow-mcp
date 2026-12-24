@@ -63,16 +63,22 @@ def said_by(tables: Iterable[Mapping[str, Any]]) -> Said:
     return json.loads(json.dumps(out, default=str))
 
 
+def _table(path: Path, text: str | None) -> dict[str, Any]:
+    """The table in ``path`` ({} when there is no such file), or in ``text`` when that is given."""
+    if text is not None:
+        return TomlLibIo().loads(text)
+    try:
+        return read_toml(path)
+    except FileNotFoundError:
+        return {}
+
+
 def state(repo: Path, texts: Mapping[Path, str] | None = None) -> Said | None:
     """What the files say now (``texts``: a file's text taken instead of its content), or None when
     one cannot be read: its own finding, reported elsewhere."""
     given = {p.resolve(): t for p, t in (texts or {}).items()}
     try:
-        return said_by(
-            TomlLibIo().loads(given[p.resolve()]) if p.resolve() in given else read_toml(p)
-            for p in files(repo)
-            if p.resolve() in given or p.is_file()
-        )
+        return said_by(_table(p, given.get(p.resolve())) for p in files(repo))
     except Exception as exc:  # any unreadable layer, a merge conflict included
         if isinstance(exc, _SOFT) or hasattr(exc, "exit_code"):
             return None

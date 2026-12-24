@@ -70,8 +70,8 @@ def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
     of its spellings; every other operand is then a source."""
     into: list[str] = []
     for i, a in enumerate(args):
-        if (got := _INTO.fullmatch(a)) is None:
-            continue
+        if name == "rsync" or (got := _INTO.fullmatch(a)) is None:
+            continue  # rsync's `-t` keeps times and names no directory
         into.append(got[1] or got[2] or "".join(args[i + 1 : i + 2]))
     sources = [o for o in operands if o not in into] if into else operands[:-1]
     into = into or operands[-1:]
@@ -79,9 +79,16 @@ def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
     return [*(sources if name == "mv" else []), *into, *there]
 
 
-def _in_force(root: Path) -> set[str]:
-    guarded = (*CR.files(root), CR.path_of(root))
-    return {spelling for p in guarded for spelling in (str(p), str(p.resolve()))}
+def _in_force(path: Path, root: Path) -> Path | None:
+    """The guarded file ``path`` is, under any name: spelt another way, a symlink to it, or a hard
+    link (one file on disk). None when it is none of them."""
+    for guarded in (*CR.files(root), CR.path_of(root)):
+        try:
+            if path.resolve() == guarded.resolve() or path.samefile(guarded):
+                return guarded
+        except OSError:  # one of them is not there: no other name of the same file
+            continue
+    return None
 
 
 def refusal(
@@ -91,11 +98,9 @@ def refusal(
     directories the shell may stand in."""
     if root is None or LIFT in lifted or not (targets := _targets(words)):
         return None
-    guarded = _in_force(Path(root))
     for target in targets:
         for place in places:
-            full = posixpath.normpath(posixpath.join(place, target))
-            if full in guarded:
+            if _in_force(Path(place) / target, Path(root)) is not None:
                 shown = " ".join(words)[:200]
                 because = f"it writes {target}, a config file in force, past the config guard"
                 return Refusal(f"write {target}", shown, INSTEAD, True, because=because)
@@ -130,12 +135,11 @@ def _result(path: Path, args: Mapping[str, Any]) -> str | None:
 def tool_problem(root: Path, args: Mapping[str, Any], paths: list[str], cwd: Path) -> str:
     """Why an edit tool's call may not write ``paths``, or ""."""
     root = Path(root)
-    guarded = _in_force(root)
     for raw in paths:
-        target = Path(raw) if Path(raw).is_absolute() else Path(cwd) / raw
-        if str(target.resolve()) not in guarded:
+        target = _in_force(Path(cwd) / raw, root)
+        if target is None:
             continue
-        text = _result(target, args) if target.resolve() != CR.path_of(root).resolve() else None
+        text = _result(target, args) if target != CR.path_of(root) else None
         now = CR.state(root, {target: text}) if text is not None else None
         if now is None:
             return (
