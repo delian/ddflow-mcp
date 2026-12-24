@@ -18,7 +18,7 @@ def _registered(tmp_path, swap=True):
     src = tmp_path / "pkg"
     src.mkdir()
     (src / "a.py").write_text("X = 1\n")
-    ST.record(tmp_path, src, ST.scan(src), swap)
+    ST.record(tmp_path, src, ST.scan(src), swap, ST.own_scan(src))
     return src
 
 
@@ -81,3 +81,58 @@ def test_a_missing_entry_script_is_noted(tmp_path, monkeypatch):
     script.write_text("#!/bin/sh\n")
     script.chmod(0o755)
     assert not any("not installed" in n for n in MF._doctor_notes(tmp_path))
+
+
+def test_a_changed_shim_is_told_to_restart_even_when_its_worker_is_current(tmp_path):
+    src = _registered(tmp_path)
+    (src / "mcpshim").mkdir()
+    (src / "mcpshim" / "shim.py").write_text("S = 1\n")
+    ST.record(tmp_path, src, ST.scan(src), True, {})  # the worker is current, the shim is not
+    [note] = [n for n in MF._doctor_notes(tmp_path) if "MCP shim" in n]
+    assert "restart your agent" in note and str(os.getpid()) in note
+
+
+def test_a_record_of_a_shim_older_than_this_check_asks_for_a_restart_only(tmp_path):
+    src = _registered(tmp_path)
+    rec = tmp_path / ST.REGISTRY / f"{os.getpid()}.json"
+    data = json.loads(rec.read_text())
+    del data["shim"]  # what 0.2.16 wrote: a stamp of times, not of content
+    data["stamp"] = "0" * 12
+    rec.write_text(json.dumps(data))
+    assert MF._stale_servers(tmp_path) == [], "its stamp cannot be compared"
+    [note] = [n for n in MF._doctor_notes(tmp_path) if "MCP s" in n]
+    assert "restart your agent" in note
+    assert src.is_dir()
+
+
+def _target(shape):
+    from ddflow.services import launchers as LA
+
+    return next(t for t in LA.AGENT_TARGETS.values() if t.config and t.shape == shape)
+
+
+def test_a_legacy_entry_in_a_toml_config_is_flagged(tmp_path):
+    from ddflow.services.adopt import SHAPE_TOML
+
+    rel = _target(SHAPE_TOML).config
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        '[mcp_servers.ddflow]\ncommand = "python"\nargs = ["-m", "ddflow.surfaces.mcp"]\n'
+    )
+    assert MF._legacy_entries(tmp_path) == [rel]
+    path.write_text('[mcp_servers.ddflow]\ncommand = "ddflow-mcp"\n')
+    assert MF._legacy_entries(tmp_path) == []
+    path.write_text("[mcp_servers.ddflow\n")  # unreadable is reported elsewhere, never raised
+    assert MF._legacy_entries(tmp_path) == []
+
+
+def test_a_legacy_entry_in_the_cordis_overlay_is_flagged(tmp_path):
+    from ddflow.services import mcpconfig as MC
+
+    rel = _target(MC.SHAPE_CORDIS_PATCH).config
+    row = MC.cordis_entry("ddflow", {"command": "python", "args": ["-m", "ddflow.surfaces.mcp"]})
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"- insert:\n    - {json.dumps(row)}  # ddflow-row:ddflow\n")
+    assert MF._legacy_entries(tmp_path) == [rel]
