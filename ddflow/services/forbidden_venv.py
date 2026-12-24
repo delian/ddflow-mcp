@@ -27,7 +27,9 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..adapters import git
+from . import guard_runs as GR
 from .forbidden_discard import Refusal, _head
+from .forbidden_discard_paths import no_repository
 
 #: The lift name (`DDFLOW_HOOKS_ALLOW=shared-venv`).
 LIFT = "shared-venv"
@@ -185,6 +187,8 @@ def _linked_top(cwd: Path) -> Path | None:
     """The top of the LINKED worktree ``cwd`` is in; None in the primary checkout or outside git."""
     r = git.run(cwd, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir")
     if not r.ok:
+        if not no_repository(r):
+            GR.unchecked(f"an install into the shared .venv, because git could not name {cwd}")
         return None
     try:
         top, git_dir, common = r.out.split("\n")[:3]
