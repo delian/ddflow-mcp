@@ -501,7 +501,6 @@ def dispatch(
     world, items = _world_and_items(log.read_all(), cfg, st, ids, phase, now)
     starts, _ = PLAN.fill(items, lanes, world, free, w)
 
-    # With no phase `p` is the whole queue's.
     offer = plan_for(repo, log, cfg, st, purpose="view", agent=me, now=now) if phase else p
     events = log.read_all()
 
