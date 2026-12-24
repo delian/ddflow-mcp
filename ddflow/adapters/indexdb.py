@@ -47,7 +47,7 @@ class IndexStore(Protocol):
 
 
 class _Tracked(sqlite3.Connection):
-    """A connection that can be weakly referenced."""
+    """A connection that can be weakly referenced; hashed by identity, like its base class."""
 
 
 #: The connections to a database on disk that nobody has dropped.

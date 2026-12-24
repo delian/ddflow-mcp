@@ -16,11 +16,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
 from _cli_helpers import run_setup
 
+from ddflow.adapters import indexdb
 from ddflow.infra.log import EventLog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -203,10 +205,13 @@ def test_a_bug_in_the_command_is_reported_as_before(proj):
 
 
 DOUBTS = {
-    "a thread that must finish": (
+    "a thread that must finish": (  # it works on until the command is over, however long it took
         "import threading, time, pathlib\n"
-        "threading.Thread(target=lambda: (time.sleep(3), pathlib.Path('done').write_text('x')))"
-        ".start()"
+        "from ddflow.surfaces import oneshot\n"
+        "OVER, real = threading.Event(), oneshot.leave\n"
+        "oneshot.leave = lambda code: (OVER.set(), real(code))\n"
+        "work = lambda: (OVER.wait(), time.sleep(1), pathlib.Path('done').write_text('x'))\n"
+        "threading.Thread(target=work).start()"
     ),
     "a thread an exit handler starts": (
         "import atexit, threading, time\n"
@@ -318,6 +323,19 @@ def test_an_open_index_is_closed_and_leaves_no_write_ahead_log(proj):
     assert sorted(f.name for f in index.parent.glob("index.db-test*")) == [index.name]
     with contextlib.closing(sqlite3.connect(index)) as con:
         assert con.execute("select x from t").fetchall() == [(7,)]
+
+
+def test_only_the_open_connections_are_kept_track_of(tmp_path):
+    """Each by itself (a connection is hashed by identity), and none is kept alive."""
+    kept = indexdb.DEFAULT.connect(tmp_path / "a.db")
+    dropped = indexdb.DEFAULT.connect(tmp_path / "a.db")
+    both = hash(kept) != hash(dropped) and kept in indexdb._OPEN and dropped in indexdb._OPEN
+    assert both
+    gone = weakref.ref(dropped)
+    del dropped
+    assert gone() is None
+    indexdb.close_all()
+    assert not indexdb.running(kept)
 
 
 def test_what_an_exit_handler_says_is_not_lost(proj):
