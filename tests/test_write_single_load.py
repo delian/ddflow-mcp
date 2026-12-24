@@ -23,6 +23,7 @@ from conftest import run_cli
 
 from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_question as AQ
+from ddflow.api import waves
 from ddflow.api.knowledge import sessions as KS
 from ddflow.config import Config
 from ddflow.core import model
@@ -288,3 +289,29 @@ def test_a_tick_in_its_own_thread_gets_the_loaded_events(proj, monkeypatch):
     assert KS.session_prompt(proj, "", "do it", agent=ME).ok
     assert got and got[0] > 0
     assert (cost.reads, cost.folds) == (1, 1)
+
+
+@pytest.mark.parametrize("stamp", ["restamp", "report"])
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "another-lane-writes"])
+def test_stamping_the_waves_reads_and_folds_the_log_once(proj, monkeypatch, stamp, other):
+    """The check for stale tags, the plan and its repetition under the lock are of one load,
+    and a task another lane files after the check is in the plan that is written."""
+    monkeypatch.setenv("DDFLOW_WAVES_AUTO_STAMP", "false")
+    EventLog(proj, ME).append("task.added", "T2", {"title": "T2", "parent": "P1", "needs": ["T1"]})
+    cost = Cost(proj, monkeypatch)
+    if other:
+        real = waves.batch.apply
+
+        def apply(*a, **k):
+            EventLog(proj, "lane-b").append("task.added", "T3", {"title": "T3", "needs": ["T2"]})
+            return real(*a, **k)
+
+        monkeypatch.setattr(waves.batch, "apply", apply)
+    if stamp == "restamp":
+        assert waves.restamp(proj, ME) == 2 + other
+    else:
+        assert waves.report(proj, {"stamp": True}, ME).data["stamped"] == 2 + other
+    assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
+    items = model.fold(EventLog(proj, "r").read_all(), strict=False).items
+    want = {"T1": ["wave:0"], "T2": ["wave:1"]} | ({"T3": ["wave:2"]} if other else {})
+    assert {i: items[i].tags for i in want} == want
