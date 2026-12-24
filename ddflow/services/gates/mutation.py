@@ -21,7 +21,7 @@ from .regression_testfix import (
     REGRESSION_PASSES_ON_PREFIX,
     REGRESSION_VERIFIED,
     Tools,
-    is_test_file,
+    _is_test_file,
     verify_test_only_fix,
 )
 from .runner import run_command_gate
@@ -421,7 +421,7 @@ def _with_later_tests(
             source,
             tests_from,
             sorted({t.split("::", 1)[0] for t in tests}),
-            lambda rel: is_test_file(rel, globs),
+            lambda rel: _is_test_file(rel, globs),
             not_working,
             check,
         )

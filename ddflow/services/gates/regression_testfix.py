@@ -52,7 +52,7 @@ class Tools(NamedTuple):
     code_root: Path  # caller repository; never import primary state from a scratch tree
 
 
-def is_test_file(path: str, test_globs: list[str]) -> bool:
+def _is_test_file(path: str, test_globs: list[str]) -> bool:
     return any(GL.match(path, g, bare_any_depth=True) for g in test_globs)
 
 
@@ -86,7 +86,7 @@ def verify_test_only_fix(
     listed = CH.changed_since(tree, base_sha)
     changed = None if listed is None else [p for p in listed if not p.startswith(SELF_MANAGED)]
     globs = list(cfg.lessons.test_file_globs)
-    if not changed or not all(is_test_file(p, globs) for p in changed):
+    if not changed or not all(_is_test_file(p, globs) for p in changed):
         return None
     ev: dict[str, Any] = {"test_only_fix": True, "changed_files": changed}
 

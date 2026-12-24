@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..testreach import imports
-from .regression_run import NO_TEST_RAN
+from .regression_run import not_a_failure
 from .regression_testfix import (
     REGRESSION_COULD_NOT_RUN,
     REGRESSION_FAILS_ON_FIX,
@@ -103,9 +103,16 @@ def verify_with_later_tests(
     for placed in tries:
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
-        if status == REGRESSION_FAILS_ON_FIX and ev.get("fix_exit") in NO_TEST_RAN:
+        run = {"exit": ev.get("fix_exit"), "summary": ev.get("fix_summary")}
+        if status == REGRESSION_FAILS_ON_FIX and not_a_failure(run, where="the fixed tree"):
             status = REGRESSION_COULD_NOT_RUN
-            ev["reason"] = f"no test ran: {ev.get('reason', '')}"
-        if status != REGRESSION_COULD_NOT_RUN:
+            ev["reason"] = f"no test ran to a verdict: {ev.get('reason', '')}"
+        if status != REGRESSION_COULD_NOT_RUN or _was_skipped(ev):
             break
     return status, ev
+
+
+def _was_skipped(ev: dict[str, Any]) -> bool:
+    """Whether the last run of a comparison that settled nothing exited 0: its test was collected and
+    skipped, which its own files decided. Fewer files would only take that decision away."""
+    return (ev.get("prefix_outcome") or ev.get("fix_outcome")) == "passed"

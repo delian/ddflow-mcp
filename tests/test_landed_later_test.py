@@ -121,6 +121,37 @@ def test_a_helper_that_needs_newer_code_does_not_hide_the_proof(repo):
     assert out.data["regression_verify"]["tests_placed"] == ["tests/test_f.py"]
 
 
+def test_a_hook_that_breaks_the_collection_does_not_hide_the_proof(repo):
+    """Loaded, but failing while pytest collects (exit 2 or 3, not 4 or 5; roborev 7971)."""
+    later = {
+        "tests/test_f.py": FAILS_FIRST,
+        "tests/conftest.py": "import pathlib, sys\n"
+        "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n\n\n"
+        "def pytest_collection_modifyitems(items):\n    import newer  # noqa: F401\n",
+        "newer.py": "x = 1\n",
+    }
+    repair = _fix_then(repo, later)
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_placed"] == ["tests/test_f.py"]
+
+
+def test_a_skip_its_own_files_decide_on_the_landing_is_not_taken_away(repo):
+    """It passes on the head and is skipped on the landing: alone it would pass there too."""
+    later = {
+        "tests/test_f.py": FAILS_FIRST,
+        "tests/conftest.py": "import pathlib\n\nimport pytest\n\n\n"
+        "def pytest_collection_modifyitems(items):\n"
+        "    if not (pathlib.Path(__file__).resolve().parents[1] / 'newer.py').exists():\n"
+        "        for item in items:\n            item.add_marker(pytest.mark.skip('old code'))\n",
+        "newer.py": "x = 1\n",
+    }
+    repair = _fix_then(repo, later)
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == REFUSED, out.data
+    assert "skipped" in out.reason, out.reason
+
+
 def test_a_new_case_of_an_old_test_is_a_later_test(repo):
     """The landing defines `test_f`, but not this case of it (roborev 7968)."""
     head, body = FAILS_FIRST.split("def test_f():\n")

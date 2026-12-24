@@ -182,7 +182,6 @@ from .regression_run import NO_TEST_RAN, not_a_failure, not_a_pass  # noqa: F401
 from .regression_testfix import (  # noqa: F401
     VERIFIED_BY_MUTATION,
     Tools,
-    is_test_file,
     verify_test_only_fix,
 )
 
