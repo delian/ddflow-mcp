@@ -41,6 +41,9 @@ DISABLED_KEY = "disabledMcpjsonServers"
 #: The one server onboarding approves by itself, and the scripts that start it.
 OWN = "ddflow"
 _SCRIPTS = frozenset({"ddflow", "ddflow-mcp"})
+_PYTHON = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?[a-z]?")
+#: `docker run IMAGE`: the fewest words that run anything.
+_RUN_AND_IMAGE = 2
 
 
 class HarnessError(ValueError):
@@ -106,19 +109,22 @@ def starts_ddflow(entry: object) -> bool:
     if command == "docker":
         return _runs_ddflow_image(args)
     module = args[1] if first == "-m" and len(args) > 1 else ""
-    return command.startswith("python") and module.split(".")[0] == OWN
+    return _PYTHON.fullmatch(command) is not None and module.split(".")[0] == OWN
 
 
 def _runs_ddflow_image(args: list[str]) -> bool:
     """`run [adopt's options] IMAGE` with IMAGE named ddflow, and no command after it."""
-    if args[:1] != ["run"]:
+    if args[:1] != ["run"] or len(args) < _RUN_AND_IMAGE:
         return False
-    rest = args[1:-1]
-    while rest and (rest[0] in ("-i", "--rm") or rest[0].startswith("--add-host=")):
-        rest = rest[1:]
-        if rest[:1] == ["-v"] and len(rest) > 1:  # the volume and its value
-            rest = rest[2:]
-    return not rest and Path(args[-1]).name.partition(":")[0] == OWN
+    options, valued = args[1:-1], False
+    for option in options:
+        if valued:  # the volume of a `-v`
+            valued = False
+        elif option == "-v":
+            valued = True
+        elif option not in ("-i", "--rm") and not option.startswith("--add-host="):
+            return False
+    return not valued and Path(args[-1]).name.partition(":")[0] == OWN
 
 
 def _not_ours(servers: dict[str, Any], mcp_rel: str, enabled_key: str, where: str) -> str:
@@ -321,29 +327,33 @@ def onboard_steps(repo: Path, h: Any, *, apply: bool) -> list[dict[str, str]]:
 
 
 def _proposed_approval(repo: Path, m: Any) -> dict[str, str]:
-    """The approve step as it stands, nothing written. ``m``: the descriptor's MCP section."""
+    """The approve step as it stands, nothing written. ``m``: the descriptor's MCP section. Whatever
+    its status, the servers left to the operator are listed.
+
+    Ports and adapters: a service; the settings are read by `claudehooks`, the project file by
+    `project_servers` (infra `read_json`); no new port."""
     path = Path(repo) / m.approve_file
     data = _read(path)
-    keys = [m.approve_key, *([m.deny_key] if m.deny_key else [])]
-    for key in keys:
+    for key in [m.approve_key, *([m.deny_key] if m.deny_key else [])]:
         value = data.get(key, [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{path}: `{key}` is not a list of names")
-    if m.deny_key and "ddflow" in data.get(m.deny_key, []):
-        return _step(
-            "approve",
+    approved, denied = data.get(m.approve_key, []), data.get(m.deny_key or "", [])
+    servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
+    if OWN in denied:
+        status, said = (
             "refused",
-            f"ddflow is listed in {m.deny_key} in {m.approve_file}, which rejects it "
+            f"{OWN} is listed in {m.deny_key} in {m.approve_file}, which rejects it "
             "in every permission mode; remove it there first",
         )
-    on = OWN in data.get(m.approve_key, [])
-    servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
-    if not on and (why := _not_ours(servers, m.path, m.approve_key, m.approve_file)):
-        return _step("approve", "refused", why)
-    decided = [*data.get(m.approve_key, []), *data.get(m.deny_key or "", [])]
-    others = _others(servers, decided, m.approve_key, m.approve_file)
-    detail = "; ".join([f"{m.approve_key} in {m.approve_file}", *others])
-    return _step("approve", "done" if on else "todo", detail)
+    elif OWN in approved:
+        status, said = "done", f"{m.approve_key} in {m.approve_file}"
+    elif why := _not_ours(servers, m.path, m.approve_key, m.approve_file):
+        status, said = "refused", why
+    else:
+        status, said = "todo", f"{m.approve_key} in {m.approve_file}"
+    others = _others(servers, [*approved, *denied], m.approve_key, m.approve_file)
+    return _step("approve", status, "; ".join([said, *others]))
 
 
 def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[str, str]:
