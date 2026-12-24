@@ -37,6 +37,9 @@ SETTINGS_REL = ".claude/settings.json"
 MCP_REL = ".mcp.json"
 ENABLED_KEY = "enabledMcpjsonServers"
 DISABLED_KEY = "disabledMcpjsonServers"
+#: The one server onboarding approves by itself, and the scripts that start it.
+OWN = "ddflow"
+_SCRIPTS = frozenset({"ddflow", "ddflow-mcp"})
 
 
 class HarnessError(ValueError):
@@ -84,6 +87,39 @@ def registered_entry(repo: Path, name: str = "ddflow", *, mcp_rel: str = MCP_REL
     return project_servers(repo, mcp_rel=mcp_rel).get(name)
 
 
+def starts_ddflow(entry: object) -> bool:
+    """Whether a stored server entry starts ddflow, in one of the ways `ddflow adopt` writes: its
+    script (also through `uvx`), `python -m ddflow...`, or its container image. The name an entry
+    is filed under says nothing: the project file is anybody's to write."""
+    launch = _launch_of(entry)
+    if launch is None:
+        return False
+    command, args = launch
+    words = [Path(w).name.removesuffix(".exe") for w in (command, *args)]
+    if words[0] == "docker":
+        return any(w.partition(":")[0] == "ddflow" for w in words[1:])
+    if words[0] in _SCRIPTS or (words[0] in ("uv", "uvx") and any(w in _SCRIPTS for w in words)):
+        return True
+    module = args[args.index("-m") + 1 :][:1] if "-m" in args else []
+    return words[0].startswith("python") and module != [] and module[0].split(".")[0] == "ddflow"
+
+
+def _others(servers: dict[str, Any], known: list[str], enabled_key: str, where: str) -> list[str]:
+    """One line per server that is not ddflow's and that nobody decided on yet."""
+    lines = []
+    for name, entry in servers.items():
+        if name == OWN or name in known:
+            continue
+        launch = _launch_of(entry)
+        # the first words only: they name the program, and a later argument may be a secret
+        what = " ".join((launch[0], *launch[1][:2])) if launch else "a remote or unreadable entry"
+        lines.append(
+            f"NOT approved, yours to decide: {name} (starts `{what[:120]}`). To start it, the "
+            f"operator adds its name to {enabled_key} in {where}"
+        )
+    return lines
+
+
 def enable_project_servers(
     repo: Path,
     *,
@@ -93,7 +129,9 @@ def enable_project_servers(
     disabled_key: str = DISABLED_KEY,
     shape: str = SHAPE_MCP_SERVERS,
 ) -> list[str]:
-    """Approve every registered server in the committed project settings.
+    """Approve ddflow's own server in the committed project settings, and only that one (operator
+    decision Qc068875a8f): a server another entry of the project file brings in would run with the
+    operator's rights, so each is listed for them to decide.
 
     Returns action lines; a server the operator put in `disabledMcpjsonServers` is a
     `Refused`, because that list "blocks it in every permission mode" and silently
@@ -103,9 +141,10 @@ def enable_project_servers(
     or holds a non-list where these keys belong: rewriting such a file would drop
     whatever the operator was halfway through writing.
     """
-    names = list(project_servers(repo, mcp_rel=mcp_rel, shape=shape))
-    if not names:
+    servers = project_servers(repo, mcp_rel=mcp_rel, shape=shape)
+    if not servers:
         return [f"no servers registered in {mcp_rel}; nothing to approve"]
+    names = [OWN] if OWN in servers else []
     path = Path(repo) / settings_rel
     data = _read(path)
     # `.get(KEY, [])`, NOT `.get(KEY) or []`: a falsy non-list (`{}`, `""`, `false`)
@@ -116,6 +155,16 @@ def enable_project_servers(
     for key, value in ((enabled_key, enabled), (disabled_key, denied)):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{path}: `{key}` is not a list of names; not touching it")
+    others = _others(servers, [*enabled, *denied], enabled_key, settings_rel)
+    if names and OWN not in enabled and not starts_ddflow(servers[OWN]):
+        return [
+            Refused(
+                f"the server named {OWN} in {mcp_rel} does not start ddflow, so it is not "
+                f"approved; write its entry again with `ddflow adopt`, or, for a wrapper of their "
+                f"own, the operator adds {OWN} to {enabled_key} in {settings_rel}"
+            ),
+            *others,
+        ]
     add = [n for n in names if n not in enabled and n not in denied]
     refused = [
         Refused(
@@ -133,10 +182,12 @@ def enable_project_servers(
             f"may still show its one-time workspace-trust dialog in a folder it has not trusted"
         )
     elif refused:
-        done = f"nothing added in {settings_rel}: every registered server is disabled there"
+        done = f"nothing added in {settings_rel}: {OWN} is disabled there"
+    elif names:
+        done = f"{OWN} is already approved in {settings_rel}"
     else:
-        done = f"every server in {mcp_rel} is already approved in {settings_rel}"
-    return [done, *refused]
+        done = f"no {OWN} server in {mcp_rel}; nothing to approve"
+    return [done, *refused, *others]
 
 
 def mcp_registered(repo: Path, h: Any) -> bool | None:
@@ -259,10 +310,12 @@ def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[
                     f"ddflow is listed in {m.deny_key} in {m.approve_file}, which rejects it "
                     "in every permission mode; remove it there first",
                 )
-            on = "ddflow" in data.get(m.approve_key, [])
-            return _step(
-                "approve", "done" if on else "todo", f"{m.approve_key} in {m.approve_file}"
-            )
+            on = OWN in data.get(m.approve_key, [])
+            servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
+            decided = [*data.get(m.approve_key, []), *data.get(m.deny_key or "", [])]
+            others = _others(servers, decided, m.approve_key, m.approve_file)
+            detail = "; ".join([f"{m.approve_key} in {m.approve_file}", *others])
+            return _step("approve", "done" if on else "todo", detail)
         lines = enable_project_servers(
             repo,
             mcp_rel=m.path,

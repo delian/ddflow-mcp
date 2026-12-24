@@ -20,10 +20,15 @@ def test_an_unregistered_server_is_a_todo_and_says_how(repo):
 
 
 def test_apply_approves_the_server_and_installs_hooks_for_claude(repo):
-    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"ddflow": {"command": "x"}}}))
+    servers = {
+        "ddflow": {"command": "ddflow-mcp"},
+        "other": {"command": "npx", "args": ["-y", "p"]},
+    }
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
     out = A.onboard(repo, stage="harness", accept=["claude"], apply=True)
     s = _steps(out, "claude")
     assert s["approve"]["status"] == "done" and s["hooks"]["status"] == "done"
+    assert "yours to decide: other (starts `npx -y p`)" in s["approve"]["detail"]
     settings = json.loads((repo / ".claude/settings.json").read_text())
     assert settings["enabledMcpjsonServers"] == ["ddflow"]
     assert "hooks" in settings
