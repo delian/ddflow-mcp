@@ -114,9 +114,22 @@ def _runs_ddflow_image(args: list[str]) -> bool:
     if args[:1] != ["run"]:
         return False
     rest = args[1:-1]
-    while rest and (rest[0] in ("-i", "--rm", "-v") or rest[0].startswith("--add-host=")):
-        rest = rest[2:] if rest[0] == "-v" else rest[1:]
+    while rest and (rest[0] in ("-i", "--rm") or rest[0].startswith("--add-host=")):
+        rest = rest[1:]
+        if rest[:1] == ["-v"] and len(rest) > 1:  # the volume and its value
+            rest = rest[2:]
     return not rest and Path(args[-1]).name.partition(":")[0] == OWN
+
+
+def _not_ours(servers: dict[str, Any], mcp_rel: str, enabled_key: str, where: str) -> str:
+    """Why the entry named ddflow is not approved, "" when it starts ddflow or is not there."""
+    if OWN not in servers or starts_ddflow(servers[OWN]):
+        return ""
+    return (
+        f"the server named {OWN} in {mcp_rel} starts `{_starts(servers[OWN])}`, which is not a "
+        f"launch ddflow writes, so it is not approved; write its entry again with `ddflow adopt`, "
+        f"or, for a wrapper of their own, the operator adds {OWN} to {enabled_key} in {where}"
+    )
 
 
 def _starts(entry: object) -> str:
@@ -182,15 +195,10 @@ def enable_project_servers(
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{path}: `{key}` is not a list of names; not touching it")
     others = _others(servers, [*enabled, *denied], enabled_key, settings_rel)
-    if names and OWN not in enabled and not starts_ddflow(servers[OWN]):
-        return [
-            Refused(
-                f"the server named {OWN} in {mcp_rel} does not start ddflow, so it is not "
-                f"approved; write its entry again with `ddflow adopt`, or, for a wrapper of their "
-                f"own, the operator adds {OWN} to {enabled_key} in {settings_rel}"
-            ),
-            *others,
-        ]
+    if OWN not in [*enabled, *denied] and (
+        why := _not_ours(servers, mcp_rel, enabled_key, settings_rel)
+    ):
+        return [Refused(why), *others]
     add = [n for n in names if n not in enabled and n not in denied]
     refused = [
         Refused(
@@ -312,6 +320,32 @@ def onboard_steps(repo: Path, h: Any, *, apply: bool) -> list[dict[str, str]]:
     return steps
 
 
+def _proposed_approval(repo: Path, m: Any) -> dict[str, str]:
+    """The approve step as it stands, nothing written. ``m``: the descriptor's MCP section."""
+    path = Path(repo) / m.approve_file
+    data = _read(path)
+    keys = [m.approve_key, *([m.deny_key] if m.deny_key else [])]
+    for key in keys:
+        value = data.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(f"{path}: `{key}` is not a list of names")
+    if m.deny_key and "ddflow" in data.get(m.deny_key, []):
+        return _step(
+            "approve",
+            "refused",
+            f"ddflow is listed in {m.deny_key} in {m.approve_file}, which rejects it "
+            "in every permission mode; remove it there first",
+        )
+    on = OWN in data.get(m.approve_key, [])
+    servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
+    if not on and (why := _not_ours(servers, m.path, m.approve_key, m.approve_file)):
+        return _step("approve", "refused", why)
+    decided = [*data.get(m.approve_key, []), *data.get(m.deny_key or "", [])]
+    others = _others(servers, decided, m.approve_key, m.approve_file)
+    detail = "; ".join([f"{m.approve_key} in {m.approve_file}", *others])
+    return _step("approve", "done" if on else "todo", detail)
+
+
 def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[str, str]:
     m = h.mcp
     if not m.approve_file:
@@ -322,26 +356,7 @@ def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[
         )
     try:
         if not apply:
-            path = Path(repo) / m.approve_file
-            data = _read(path)
-            keys = [m.approve_key, *([m.deny_key] if m.deny_key else [])]
-            for key in keys:
-                value = data.get(key, [])
-                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                    raise SettingsError(f"{path}: `{key}` is not a list of names")
-            if m.deny_key and "ddflow" in data.get(m.deny_key, []):
-                return _step(
-                    "approve",
-                    "refused",
-                    f"ddflow is listed in {m.deny_key} in {m.approve_file}, which rejects it "
-                    "in every permission mode; remove it there first",
-                )
-            on = OWN in data.get(m.approve_key, [])
-            servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
-            decided = [*data.get(m.approve_key, []), *data.get(m.deny_key or "", [])]
-            others = _others(servers, decided, m.approve_key, m.approve_file)
-            detail = "; ".join([f"{m.approve_key} in {m.approve_file}", *others])
-            return _step("approve", "done" if on else "todo", detail)
+            return _proposed_approval(repo, m)
         lines = enable_project_servers(
             repo,
             mcp_rel=m.path,

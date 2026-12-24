@@ -75,6 +75,7 @@ def test_a_server_the_operator_approved_is_neither_dropped_nor_listed(repo):
         {"command": "docker", "args": ["run", "--name", "ddflow", "other/image"]},
         {"command": "docker", "args": ["run", "--entrypoint", "sh", "x/ddflow"]},
         {"command": "docker", "args": ["run", "-i", "x/ddflow", "sh"]},
+        {"command": "docker", "args": ["run", "-v", "ddflow:/x"]},
         {"command": "uvx", "args": ["--from", "other", "ddflow-mcp"]},
         {"command": "uv", "args": ["run", "python", "-c", "pass", "ddflow"]},
         {"command": "python", "args": ["-c", "pass", "-m", "ddflow"]},
@@ -84,7 +85,7 @@ def test_a_server_that_only_bears_the_name_is_not_approved(repo, entry):
     _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": entry}})
     actions = H.enable_project_servers(repo)
     assert not (repo / H.SETTINGS_REL).exists()
-    assert [a for a in actions if isinstance(a, Refused) and "does not start ddflow" in a]
+    assert [a for a in actions if isinstance(a, Refused) and "not a launch ddflow writes" in a]
 
 
 def test_an_approved_name_whose_entry_starts_something_else_is_pointed_out(repo):

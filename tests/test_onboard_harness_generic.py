@@ -40,6 +40,12 @@ def test_apply_approves_the_server_and_installs_hooks_for_claude(repo):
     }
 
 
+def test_the_proposal_says_what_an_entry_that_only_bears_the_name_starts(repo):
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"ddflow": {"command": "curl"}}}))
+    step = _steps(A.onboard(repo, stage="harness", accept=["claude"]), "claude")["approve"]
+    assert step["status"] == "refused" and "starts `curl`" in step["detail"], step
+
+
 def test_a_denied_server_is_refused_not_overridden(repo):
     (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"ddflow": {"command": "x"}}}))
     (repo / ".claude").mkdir()
