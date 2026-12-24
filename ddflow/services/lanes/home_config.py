@@ -70,7 +70,7 @@ def _set(doc: dict[str, Any], dotted: str, value: Any, where: str) -> None:
 
 def document(
     mcp: Any,
-    entry: dict[str, Any],
+    entry: dict[str, Any] | None,
     server: str = SERVER,
     route: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
@@ -80,7 +80,8 @@ def document(
     (or replace anything already written) is refused with the descriptor key to change."""
     doc: dict[str, Any] = {}
     where = "[mcp].config_settings"
-    _set(doc, f"{mcp.config_key}.{server}", entry, "[mcp].config_key")
+    if entry is not None:  # None: a confined lane gets no server, only the settings
+        _set(doc, f"{mcp.config_key}.{server}", entry, "[mcp].config_key")
     for key, literal in mcp.config_settings.items():
         if key == mcp.config_key or key.startswith(mcp.config_key + "."):
             raise HomeConfigError(f"{where}: {key!r} is inside {mcp.config_key!r}, ddflow's table")
@@ -121,7 +122,7 @@ def render(fmt: str, doc: dict[str, Any], *, yaml: YAML.YamlIo | None = None) ->
 def write(
     mcp: Any,
     base: Path,
-    entry: dict[str, Any],
+    entry: dict[str, Any] | None,
     server: str = SERVER,
     route: dict[str, str | None] | None = None,
 ) -> Path:

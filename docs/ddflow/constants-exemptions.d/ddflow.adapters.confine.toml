@@ -1,0 +1,2 @@
+[knob]
+"ddflow/adapters/confine.py:PROBE_TIMEOUT_S" = "lanes.confine_probe_timeout_s"

@@ -16,6 +16,7 @@ import json
 from ddflow.api import setup as AS
 from ddflow.services import harnessreg as HR
 from ddflow.services import hookio
+from ddflow.services.identity import AgentId
 
 
 def _run(repo, harness, payload):
@@ -102,6 +103,7 @@ def test_the_cli_exits_two_on_a_windsurf_denial_and_zero_otherwise(repo, monkeyp
 
     c = C()
     c.repo, c.json, c.requested_agent = repo, False, "lane-1"
+    c.identity = AgentId("lane-1", "explicit")
     pay = {**WINDSURF_PUSH, "tool_info": {"command_line": "git push", "cwd": str(repo)}}
     monkeypatch.setattr(S, "_hook_stdin", lambda: json.dumps(pay))
     assert S.cmd_hooks(A, c) == 2
@@ -125,6 +127,7 @@ def test_the_exit_two_holds_under_json_output_too(repo, monkeypatch, capsys):
     class C:
         json = True
         requested_agent = "lane-1"
+        identity = AgentId("lane-1", "explicit")
         out = staticmethod(lambda text, data=None: emitted.append(data))
 
     C.repo = repo

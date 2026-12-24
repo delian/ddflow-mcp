@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -119,12 +119,20 @@ def with_credential(proof: Credential) -> Iterator[None]:
         _PROOF_REQUIRED.reset(demand)
 
 
+def reads_the_log(cfg: Config, root: Path | str, declared: str = "") -> bool:
+    """Whether naming this caller needs the leases: only a tree-derived name under the lane-tree
+    rule does. Every other layer answers from the environment, the config or the token."""
+    if _CREDENTIAL.get() is not None or not _TREE_RULE.get():
+        return False
+    return _named(root, cfg, declared).source == "derived"
+
+
 def resolve(
     root: Path | str,
     cfg: Config | None = None,
     declared: str = "",
     *,
-    state: State | None = None,
+    state: State | Callable[[], State | None] | None = None,
 ) -> AgentId:
     """The identity a write will carry, and WHICH LAYER produced it.
 
@@ -192,12 +200,16 @@ def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
 
 
 def _aliased(
-    root: Path | str, cfg: Config | None, who: AgentId, state: State | None = None
+    root: Path | str,
+    cfg: Config | None,
+    who: AgentId,
+    state: State | Callable[[], State | None] | None = None,
 ) -> AgentId:
     """A name the holder of a live lease declared as its alias acts as that holder
     (`identity_alias`); the identity only, never `agent_marker`. ``state`` is the State the
     caller has folded already: the tree-derived name reads its leases instead of folding the log
-    a second time (Be23b4ac523, B392062475c)."""
+    a second time (Be23b4ac523, B392062475c). A callable is asked for it only when a lease must
+    be read, and None from it means none can be (PP-identity-one-load)."""
     grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
     holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
     if holder:
@@ -206,10 +218,11 @@ def _aliased(
         return who
     repo = cfg.root or Path(root)
     if state is None:
-        state = _unfolded_tree_state(repo, cfg)
-        if state is None:
-            return who  # no lease can be read, so the name stays the derived one
-    st = state
+        st = _unfolded_tree_state(repo, cfg)
+    else:
+        st = state() if callable(state) else state
+    if st is None:
+        return who  # no lease can be read, so the name stays the derived one
     live = st.active_leases(CLOCK.wall(), grace)
     here = PATHS.calling_dir()
     mine = Path(root).resolve()
