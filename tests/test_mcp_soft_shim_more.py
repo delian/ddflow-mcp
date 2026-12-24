@@ -74,7 +74,9 @@ def test_the_one_line_fallback_runs_the_previous_entry(monkeypatch):
     monkeypatch.setattr(os, "execv", lambda exe, argv: seen.update(exe=exe, argv=argv))
     monkeypatch.setenv(SH.FALLBACK_ENV, "0")
     SH.main([])
-    assert seen["argv"][-3:] == ["-P", "-m", "ddflow.surfaces.mcp"] and seen["exe"] == sys.executable
+    assert (
+        seen["argv"][-3:] == ["-P", "-m", "ddflow.surfaces.mcp"] and seen["exe"] == sys.executable
+    )
 
 
 def _frames(*msgs) -> str:
