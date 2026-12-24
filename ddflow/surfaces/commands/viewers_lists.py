@@ -11,22 +11,24 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from typing import Any
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 from ...api import surf_reporting as R
-from ...api import view_list
-from ...api.knowledge import bugs as KB
-from ...api.viewers import annotate_phase_rows, empty_list, phase_status
-from ..context import NOTHING, OK, REFUSED, Ctx
+from ...api.viewers import annotate_phase_rows, empty_list, phase_status, view_list
+from ...core.cli_words import BUG_SEVERITIES
+from ...core.outcome import NOTHING, OK, REFUSED
 from ..declared.knowledge import BY_TOOL as KNOWLEDGE_BY_TOOL
 from ..registry import Command, Param, add_commands
 from ..render import emit_json
-from .decisions import cmd_decision
+from . import cmd_bug_show, cmd_decision, cmd_research_show
 from .identify import COMMAND as IDENTIFY
-from .reporting import cmd_bug_show, cmd_research_show
 from .viewers_search import COMMAND as SEARCH
 from .viewers_search import cmd_search
 from .viewers_sessions import cmd_session_list
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 _HELP = {
     "state": "only rows in this state",
@@ -102,7 +104,7 @@ def _filter_params(kind: str) -> tuple[Param, ...]:
             Param(
                 "severity",
                 default=None,
-                choices=tuple(KB.BUG_SEVERITIES),
+                choices=BUG_SEVERITIES,
                 help="only rows of this severity (one of critical/high/medium/low)",
             )
         )
@@ -272,7 +274,7 @@ def cmd_list(a, c: Ctx) -> int:
         # The bug's domain facets (severity, its fix task, that task's dependency
         # edges) and the `--sort` order are the engine's deferred knowledge half,
         # attached before the rows are rendered.
-        out = KB.finish_bug_list(
+        out = import_module("ddflow.api.knowledge.bugs").finish_bug_list(
             c.repo,
             out,
             sort=getattr(a, "sort", None) or "",

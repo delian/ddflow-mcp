@@ -25,6 +25,7 @@ from ..core import clock
 from ..core import jobwhen as JW
 from ..core import outcome as O
 from ..core import schedule_spec as SS
+from ..core.cli_words import WHEN_FORM
 from ..core.model import SCHEDULE_FIELDS, Schedule
 from ..services import cadence as CAD
 from ..services import jobdue as JD
@@ -39,8 +40,6 @@ from ._base import _load
 
 #: The registered due evaluators whose passes are jobs now (judged by `core.jobdue`).
 JOB_EVALUATORS = frozenset({"count", "calendar"})
-#: The `schedule preview` form that echoes a condition instead of fire times (SJ-when-wiring).
-WHEN_FORM = "when"
 
 
 def _when_echo(job: Schedule) -> dict[str, Any]:

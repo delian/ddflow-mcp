@@ -1,9 +1,12 @@
-"""Fast CLI entry point for commands that need no workflow imports."""
+"""Fast CLI entry point: `--version` with no import at all, then `cli_parser.main`, which reads the
+command line before anything a command needs is imported."""
 
 from __future__ import annotations
 
 import importlib
 import sys
+
+from ..core import light_start
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -12,5 +15,5 @@ def main(argv: list[str] | None = None) -> int:
         version = importlib.import_module("ddflow").__version__
         sys.stdout.write(f"ddflow {version}\n")
         return 0
-    cli = importlib.import_module("ddflow.surfaces.cli")
-    return cli.main(typed)
+    light_start.begin()  # before `cli_parser`: it imports `ddflow.api`
+    return importlib.import_module("ddflow.surfaces.cli_parser").main(typed)

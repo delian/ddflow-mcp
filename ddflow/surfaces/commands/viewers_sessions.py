@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 
 from ...api import surf_reporting as R
-from ...api import view_read
+from ...api.viewers import view_read
 from ...core import clock
-from ..context import NOTHING, OK, REFUSED, Ctx
+from ...core.outcome import NOTHING, OK, REFUSED
 from ..registry import Command, Param
 from ..render import emit_json, id_cell
 from .viewers_search import view_head
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 
 def _day(ts: str) -> str:

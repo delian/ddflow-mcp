@@ -1,0 +1,27 @@
+# How many ddflow modules one start may import (tests/test_import_budget.py, B31990d1aa8).
+# Lower a row in the change that lowers its count. Raise one only for modules that start really needs,
+# and say which in the commit: a light start that grew by a hundred imports something it does not use.
+
+# How far below its ceiling a count may be before the test asks for a lower ceiling. The same room lets
+# a lane add a few modules without touching this file.
+slack = 60
+
+[modules]
+# light: these end before a command acts
+"--help" = 560
+"gate record --help" = 560
+"schedule add --help" = 560
+"usage error" = 560
+"usage error --json" = 560
+"help" = 560
+"help gates" = 560
+"help no-such-topic" = 560
+# everything else loads the whole api first, until fix-B31990d1aa8 does better one group at a time
+"next" = 1520
+"show" = 1520
+"list" = 1520
+"status" = 1520
+"config" = 1520
+"task add" = 1520
+"gate status" = 1520
+"hooks run pre_tool" = 1520

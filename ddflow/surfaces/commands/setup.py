@@ -23,6 +23,7 @@ from ...api import surf_setup as SS
 from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
 from ..render import emit_json
+from .help_page import print_help
 from .hook_run import reply
 
 _MARKS = {"registered": "[x]", "installed": "[+]", "missing": "[ ]", "unknown": "[?]"}
@@ -572,31 +573,9 @@ def cmd_hooks(a, c: Ctx) -> int:
     return out.exit
 
 
-def help_topics() -> list[str]:
-    """The topic names, read from the one place that defines them.
-
-    A function, not a module constant, so the parser reads it when it is built.
-    """
-
-    return SS.help_topics()
-
-
 def cmd_help(a, c: Ctx) -> int:
-    """`ddflow help [topic]` — what this is, what it can do, what the workflow is.
-
-    Not argparse's `--help`, which lists 43 subcommands alphabetically and explains
-    neither what any of them is for nor which to reach for first.
-    """
-    # The tool registry is handed IN: `services/` sits below `surfaces/`. Function-local
-    # because the parser is rebuilt on every invocation and must not drag it along.
-    from ..mcp import TOOLS
-
-    out = A.help_topic(c.repo, topic=a.topic or "", tools=TOOLS, agent=c.requested_agent)
-    if out.exit == FAIL:
-        print(out.reason, file=sys.stderr)
-        return FAIL
-    c.out(out.data["text"], out.body(("topic", "text", "topics")))
-    return OK
+    """`ddflow help [topic]`, when it needs what every other command needs (`help_page`)."""
+    return print_help(c.repo, a.topic or "", as_json=c.json)
 
 
 def cmd_adopt(a, c: Ctx) -> int:

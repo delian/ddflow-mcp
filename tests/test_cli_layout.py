@@ -32,16 +32,16 @@ def test_cli_py_stays_small():
 
 
 def test_cli_py_adds_no_subcommand_itself():
-    tree = ast.parse(CLI.read_text("utf-8"))
     calls = [
-        n.lineno
-        for n in ast.walk(tree)
+        (path.name, n.lineno)
+        for path in (CLI, CLI.with_name("cli_parser.py"))
+        for n in ast.walk(ast.parse(path.read_text("utf-8")))
         if isinstance(n, ast.Call)
         and isinstance(n.func, ast.Attribute)
         and n.func.attr in ("add_parser", "add_subparsers")
     ]
     # The ONE add_subparsers is the root's; every add_parser is in a group module.
-    assert len(calls) == 1, f"cli.py builds subcommands at lines {calls}"
+    assert [name for name, _line in calls] == ["cli_parser.py"], f"subcommands built at {calls}"
 
 
 def test_every_group_module_registers_and_is_registered():

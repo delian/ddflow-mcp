@@ -10,8 +10,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.knowledge import cmd_bug, cmd_research, cmd_session
-from ..commands.reporting import cmd_status
+from ..commands import cmd_bug, cmd_research, cmd_session, cmd_status
 from ..commands.viewers_sessions import COMMANDS as SESSION_VIEWS
 from ..declared.record_correct import COMMANDS as CORRECT_COMMANDS
 from ..declared.records import COMMANDS

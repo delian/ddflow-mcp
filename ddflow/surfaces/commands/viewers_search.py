@@ -8,12 +8,16 @@ to `services/search.py`. The parser and handler live here so `cli.py` needs a si
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 
 from ...api import surf_reporting as R
-from ...api import view_read
-from ..context import NOTHING, OK, REFUSED, Ctx
+from ...api.viewers import view_read
+from ...core.outcome import NOTHING, OK, REFUSED
 from ..registry import Command, Param
 from ..render import emit_json, id_cell
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 
 def view_head(c: Ctx, out) -> int | None:
