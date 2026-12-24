@@ -167,7 +167,7 @@ def test_an_event_commit_that_cannot_wait_leaves_the_merge_alone(tmp_path):
     repo = make_repo(tmp_path)
     first, out_a, release = _held_merge(repo)
     sha, note = EC.commit_shards(repo, "door", wait_s=0.2)
-    assert sha == "" and "a merge ran in this checkout" in note
+    assert sha == "" and "another merge or event-log commit ran in this checkout" in note
     release()
     assert out_a.get(timeout=WAIT)[1]
     first.join(WAIT)
@@ -194,6 +194,25 @@ def test_the_lock_is_one_per_checkout_and_a_holder_may_take_it_again(tmp_path):
         assert W.merge_into(one, Config(), "main", "a", message="m").ok
     with W.merge_lock(tmp_path, 0):  # not a repository: nothing to protect, nothing raised
         pass
+
+
+def test_a_checkout_git_cannot_answer_for_is_never_merged_into_unlocked(tmp_path, monkeypatch):
+    """A lookup that failed (a timeout under load) is not "no repository here"."""
+    repo = make_repo(tmp_path)
+    real = W.git
+
+    def cannot_say(tree, *args, **kw):
+        if "--absolute-git-dir" in args:
+            return G.GitResult(-1, "", "git rev-parse timed out", unavailable=True, timed_out=True)
+        return real(tree, *args, **kw)
+
+    monkeypatch.setattr(W, "git", cannot_say)
+    head = run(repo, "rev-parse", "main")
+    r = W.merge_into(repo, Config(), "main", "a", message="merge a")
+    assert not r.ok and not r.attempted and "could not locate the git directory" in r.err
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha == "" and "could not locate the git directory" in note
+    assert run(repo, "rev-parse", "main") == head
 
 
 # ---- through `ddflow merge` ------------------------------------------------------------------

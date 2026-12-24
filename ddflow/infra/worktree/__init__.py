@@ -94,6 +94,7 @@ _SUBMODULE_OF = {
     # _mergelock
     "merge_lock": "_mergelock",
     "busy": "_mergelock",
+    "LockUnknown": "_mergelock",
     # _merge
     "SQUASH_OF": "_merge",
     "_NAMED": "_merge",

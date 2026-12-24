@@ -273,8 +273,7 @@ def recover(tree: Path) -> str:
     if not problems:
         end(tree)
         return ""
-    own = set(_own(tree, attempt.start, attempt.source) or ())
-    if not own & ((_listed(tree, "--cached", "--no-renames") or own) - set(attempt.before or ())):
+    if not unsettled(tree):
         end(tree)  # nothing staged: what is named below is a person's to look at, once
     return (
         f"an earlier merge was interrupted in {tree} and not everything could be put back: "

@@ -388,6 +388,16 @@ def test_an_unstaged_file_edited_just_before_it_is_captured_is_kept(tmp_path, mo
     assert run(repo, "diff", "--cached", "--name-only") == ""
 
 
+def test_a_leftover_that_is_not_staged_is_named_once_and_blocks_no_later_merge(tmp_path):
+    """Somebody's own untracked file, there before the merge, equals the item's version of it."""
+    repo = dirty_repo(tmp_path)
+    (repo / "a_0.py").write_text("a 0\n")
+    LEFT.begin(repo, "0" * 32, "a", run(repo, "rev-parse", "HEAD"))  # and then its process died
+    assert "a_0.py: was already changed before the merge" in LEFT.recover(repo)
+    assert LEFT.recover(repo) == "" and (repo / "a_0.py").exists()
+    assert merge(repo, "b").ok
+
+
 def test_an_edited_leftover_is_named_and_not_touched(tmp_path):
     repo = dirty_repo(tmp_path)
     killed(repo)

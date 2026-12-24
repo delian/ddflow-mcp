@@ -104,8 +104,8 @@ def merge_into(
             if left := LEFT.recover(root):
                 return G.GitResult(GIT_REFUSED, "", left, attempted=False)
             return _merge_into(root, cfg, target, source, message, base_sha)
-    except fsio.LockTimeout:
-        return busy(root, cfg.worktree.merge_wait_s)
+    except fsio.LockTimeout as exc:
+        return busy(root, cfg.worktree.merge_wait_s, exc)
 
 
 def _merge_into(

@@ -32,8 +32,22 @@ NOTICE_S = 1.0
 _held = threading.local()
 
 
-def busy(checkout: Path, wait_s: float) -> G.GitResult:
-    """The refusal of a merge that could not get the lock in time."""
+class LockUnknown(RFS.LockTimeout):
+    """git could not say where the checkout's lock is: going on without it is no answer."""
+
+    def __init__(self, checkout: Path, why: str) -> None:
+        TimeoutError.__init__(self, f"git could not locate the git directory of {checkout}: {why}")
+
+
+def busy(checkout: Path, wait_s: float, why: RFS.LockTimeout | None = None) -> G.GitResult:
+    """The refusal of a merge that could not get the lock."""
+    if isinstance(why, LockUnknown):
+        return G.GitResult(
+            GIT_REFUSED,
+            "",
+            f"{why}; nothing was merged. Run the merge again.",
+            attempted=False,
+        )
     return G.GitResult(
         GIT_REFUSED,
         "",
@@ -50,12 +64,14 @@ def merge_lock(
     """Hold ``checkout``'s merge lock, waiting at most ``wait_s``; `LockTimeout` past that.
 
     A thread that holds it already goes straight on (a landing holds it around its shard
-    commit and its merge, which each take it too). A directory git does not know has no merge
-    to protect, so nothing is held."""
+    commit and its merge, which each take it too). A directory git says is no repository has no
+    merge to protect, so nothing is held; one git cannot answer for raises `LockUnknown`."""
     located = _W.git(checkout, "rev-parse", "--absolute-git-dir")
-    if not located.ok or not located.out:
+    if not located.ok and "not a git repository" in located.err:
         yield
         return
+    if not located.ok or not located.out:
+        raise LockUnknown(checkout, located.err or f"exit {located.code}")
     lock = str(Path(located.out) / LOCK_NAME)
     mine = _held.__dict__.setdefault("locks", set())
     if lock in mine:

@@ -270,8 +270,13 @@ def commit_shards(
     held = contextlib.ExitStack()
     try:  # a commit in the middle of a merge deletes its state, or commits it without its files
         held.enter_context(W.merge_lock(repo, wait_s))
+    except W.LockUnknown as exc:
+        return "", f"event log not committed: {exc}"
     except LockTimeout:
-        return "", f"event log not committed: a merge ran in this checkout for over {wait_s}s"
+        return "", (
+            "event log not committed: another merge or event-log commit ran in this checkout "
+            f"for over {wait_s}s"
+        )
     with held:
         return _commit_shards(repo, reason, template, hold=hold, wait_s=wait_s, only=only)
 

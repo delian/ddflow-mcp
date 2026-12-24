@@ -67,9 +67,9 @@ def _land_in_turn(  # noqa: PLR0913 -- the landing step of `merge`, with what it
     turn = contextlib.ExitStack()
     try:
         turn.enter_context(W.merge_lock(root, wait_s, on_wait=_say_waiting(on_progress, wait_s)))
-    except LockTimeout:
+    except LockTimeout as exc:
         return _failed_landing_outcome(
-            repo, cfg, log, it, wt, item, "", W.busy(root, wait_s), borrowed=borrowed
+            repo, cfg, log, it, wt, item, "", W.busy(root, wait_s, exc), borrowed=borrowed
         )
     with turn:
         merge_since = W.rev(repo, wt.base)
