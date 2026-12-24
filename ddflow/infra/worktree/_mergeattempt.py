@@ -38,12 +38,18 @@ def _attempt(
     return r, replace(_observe_merge_attempt(tree, token, source, squash=squash), begun=begun)
 
 
+#: Thirty years, in seconds: longer than any wait, and still a finite number.
+_FOREVER_S = 1e9
+
+
 def _longest(cfg: Config) -> float:
     """The longest one recorded attempt may keep git busy: every retry of the merge and the commit
-    that concludes a squash at git's timeout each, with the pauses in between."""
+    that concludes a squash at git's timeout each, and every pause in between. Settings that add
+    up to more than `_FOREVER_S` count as that: a number all the same, where a host needs one."""
     tries = max(1, cfg.worktree.stash_retries)
-    pauses = min(cfg.worktree.stash_retry_pause_s * 2**tries, float(G.GIT_TIMEOUT))
-    return (tries + 1) * G.GIT_TIMEOUT + pauses
+    doublings = 2.0 ** min(tries - 1, 64) - 1
+    pauses = cfg.worktree.stash_retry_pause_s * doublings if doublings else 0.0
+    return min((tries + 1) * float(G.GIT_TIMEOUT) + pauses, _FOREVER_S)
 
 
 def _put_back(tree: Path, source: str, start: str, *, provenance: object):

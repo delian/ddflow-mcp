@@ -421,3 +421,21 @@ def test_a_record_without_a_usable_bound_is_a_damaged_one(tmp_path, monkeypatch,
     table = {"available": lambda self: False, "snapshot": lambda self: []}
     monkeypatch.setattr(procscan, "DEFAULT", type("Table", (), table)())
     assert "cannot be read" in LEFT.recover(repo) and record.exists()
+
+
+@pytest.mark.parametrize(
+    ("tries", "pause", "at_least"),
+    [
+        (4, 0.25, 1500.0),
+        (4, 100.0, 1500.0 + 700.0),
+        (0, 1.0, 600.0),
+        (5000, 1.0, 1e9),
+        (3, float("inf"), 1e9),
+    ],
+)
+def test_the_bound_covers_every_try_and_every_pause_and_stays_a_number(tries, pause, at_least):
+    from ddflow.infra.worktree import _mergeattempt as MA
+
+    cfg = Config()
+    cfg.worktree.stash_retries, cfg.worktree.stash_retry_pause_s = tries, pause
+    assert at_least <= MA._longest(cfg) < float("inf")

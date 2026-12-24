@@ -304,7 +304,11 @@ def _commit_shards(
         if private is None:
             return "", "event log not committed: not a git repository"
         try:
-            read_at = W.rev(repo, "HEAD")  # before the shards are read: see `_commit_on_head`
+            # before the shards are read: see `_commit_on_head`
+            head = W.git(repo, "rev-parse", "-q", "--verify", "HEAD")
+            if not head.ok and (head.code != 1 or head.unavailable):  # 1: no commit yet
+                return "", f"event log not committed: git could not say what HEAD is: {head.err}"
+            read_at = head.out if head.ok else ""
             early, message, taken, skipped = _read_plan(repo, reason, template, only, hold)
             if early is not None:
                 return early
@@ -339,8 +343,10 @@ def _signing(repo: Path) -> tuple[list[str], str]:
 
 def _changed_since(repo: Path, taken: dict[str, bytes], read_at: str, base: str) -> bool:
     """Did a commit after ``read_at`` change a file of ``taken``? True too when git cannot say."""
-    if not read_at or base == read_at:
+    if base == read_at:
         return False
+    if not read_at:  # there was no commit yet, and now there is
+        return True
     theirs = W.git(repo, "diff", "--name-only", "--no-renames", read_at, base, z=True).paths()
     return theirs is None or bool(set(theirs) & set(taken))
 
@@ -425,7 +431,8 @@ def _commit_neutral(
 
 
 #: How often the shared index is asked for, and the pause before each new try.
-_INDEX_TRIES, _INDEX_PAUSE_S = 20, 0.1
+_INDEX_TRIES = 20
+_INDEX_PAUSE_S = 0.1
 
 
 def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:

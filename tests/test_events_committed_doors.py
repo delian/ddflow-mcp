@@ -459,6 +459,25 @@ def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, mo
     assert '{"peer": 1}' in _git(repo, "show", f"HEAD:{rel}") and '{"peer": 1}' in shard.read_text()
 
 
+def test_an_event_commit_is_not_made_when_git_cannot_say_what_head_is(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    real = eventcommit.W.git
+
+    def no_head(root, *args, **kw):
+        if args == ("rev-parse", "-q", "--verify", "HEAD"):
+            return eventcommit.G.GitResult(-1, "", "timed out", unavailable=True, timed_out=True)
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", no_head)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert sha == "" and "could not say what HEAD is" in note
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
 def test_an_event_commit_is_not_made_unsigned_when_git_cannot_say(repo, monkeypatch):
     from ddflow.services import eventcommit
 
