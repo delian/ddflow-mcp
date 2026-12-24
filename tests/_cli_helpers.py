@@ -67,6 +67,26 @@ def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str
     return [(code, out, err) for code, out, err in json.loads(p.stdout)]
 
 
+def run_setup(repo: Path, *calls: list[str]) -> None:
+    """`run_cli_each` of the steps a test only builds on, each of which must succeed."""
+    for argv, (code, out, err) in zip(calls, run_cli_each(repo, list(calls)), strict=True):
+        assert code == 0, f"ddflow {' '.join(argv)}: exit {code}: {out}{err}"
+
+
+def count_starts(monkeypatch) -> list[str]:
+    """What each ddflow process `run_cli` and `run_cli_each` start from now on is for, one entry
+    a process: its length is a budget no host load changes, which a wall clock is not."""
+    said: list[str] = []
+    real = _python
+
+    def counted(root: Path, args: list[str], what: str, stdin: str | None = None):
+        said.append(what)
+        return real(root, args, what, stdin)
+
+    monkeypatch.setattr(sys.modules[__name__], "_python", counted)
+    return said
+
+
 def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     """One Python child standing in ``root`` with the tree under test on its path."""
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
