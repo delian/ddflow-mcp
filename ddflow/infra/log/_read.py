@@ -235,15 +235,16 @@ class _ReadMixin:
 
     def _collect_dead_temps(self) -> None:
         """Remove the temporary files that killed writes of the documents named in `_LOCAL_TEMP`
-        left in `.ddflow/local`, once untouched for `[log].snapshot_stale_days` (an hour at the
-        least) and only when no process has them open. Best effort.
+        left in `.ddflow/local`, once untouched for `[log].snapshot_stale_days` and only when no
+        process has them open. Best effort.
 
         Age alone would take the file of a writer that is stopped, and a lock would say nothing
         about an older ddflow, which takes none: `unlink_unopened` asks the kernel. Where it
-        cannot tell (not Linux, some network filesystems) the file stays. It does not see a
-        writer on another machine, or one between closing its file and renaming it; for those
-        there is the age, and what they would lose is one refresh of a derived file."""
-        cutoff = time.time() - max(self.log_cfg.snapshot_stale_days * 86400, 3600)
+        cannot tell (not Linux, some network filesystems) the file stays. A writer has its file
+        open until it is renamed, and never opens a name it did not just make up, so a closed
+        one is dead. Left to the age alone: a writer on another machine, and one of an older
+        ddflow, which closes first, stopped between the two."""
+        cutoff = time.time() - self.log_cfg.snapshot_stale_days * 86400
         for f in (self.dir.parent / "local").glob(".*.tmp"):
             with contextlib.suppress(OSError):
                 if _LOCAL_TEMP.fullmatch(f.name) and f.lstat().st_mtime < cutoff:

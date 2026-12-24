@@ -161,14 +161,14 @@ def atomic_write(
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
-        if want is not None:
-            os.chmod(tmp, want)
+            if want is not None:
+                os.chmod(tmp, want)
+            if not exclusive:  # still open: see `unlink_unopened`
+                os.replace(tmp, path)
         if exclusive:
             _link_exclusive(tmp, path, raw, want, fsync=fsync)
-        else:
-            os.replace(tmp, path)
-            if fsync:
-                fsync_dir(path.parent)
+        elif fsync:
+            fsync_dir(path.parent)
     except BaseException:
         # Only this call's own temp file: unlinking any other is what let one writer
         # delete another's file in flight. Best effort, so the error raised is the
@@ -208,9 +208,9 @@ def atomic_file(path: Path | str, *, mode: int | None = None, fsync: bool = True
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
-        if want is not None:
-            os.chmod(tmp, want)
-        os.replace(tmp, path)
+            if want is not None:
+                os.chmod(tmp, want)
+            os.replace(tmp, path)
         if fsync:
             fsync_dir(path.parent)
     except BaseException:
@@ -335,7 +335,7 @@ def append_line(path: Path | str, line: str) -> None:
 
 def unlink_unopened(path: Path) -> bool:
     """Remove the file `path` if no process of this machine has it open; True if removed.
-    Linux grants a write lease only then; without one (or without leases) the file stays."""
+    Linux grants a write lease only then; without one the file stays."""
     if not hasattr(fcntl, "F_SETLEASE"):
         return False
     try:
@@ -343,11 +343,11 @@ def unlink_unopened(path: Path) -> bool:
     except OSError:
         return False
     try:
-        # Told of an open meanwhile by SIGIO, this process would end.
+        # The default signal, SIGIO, would end this process.
         fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
         fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
         if not os.path.samestat(os.fstat(fd), path.lstat()):
-            return False  # another file took the name since the open
+            return False  # the name was reused
         path.unlink()
         return True
     except OSError:

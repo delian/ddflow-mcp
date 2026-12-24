@@ -15,16 +15,21 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import run_cli
 
 from ddflow.adapters import fsio
 from ddflow.config import LogConfig
 from ddflow.infra.log import EventLog
-from ddflow.infra.log import _read as read
 from ddflow.services import leaseclock, shardmarks
 
 ROOT = Path(__file__).resolve().parents[1]
 DAY = 86400.0
 STALE = (LogConfig().snapshot_stale_days + 1) * DAY
+
+#: Without leases nothing is removed, by design; what must be KEPT is tested everywhere.
+removes = pytest.mark.skipif(
+    not hasattr(fsio.fcntl, "F_SETLEASE"), reason="this platform has no file leases (Linux only)"
+)
 
 #: Starts an atomic write of argv[1] and either dies in the middle of it or waits, file open,
 #: for a line on stdin and then finishes.
@@ -83,6 +88,7 @@ def _sweep(log: EventLog) -> None:
     log._collect_stale_snapshots(mine)
 
 
+@removes
 def test_the_temp_file_of_a_killed_snapshot_write_is_collected(log):
     left = _killed_write(log._snapshot_path())
     _sweep(log)
@@ -92,6 +98,7 @@ def test_the_temp_file_of_a_killed_snapshot_write_is_collected(log):
     assert not left.exists()
 
 
+@removes
 @pytest.mark.parametrize("name", [shardmarks.NAME, leaseclock.LIVE, leaseclock.LEDGER])
 def test_the_temp_file_of_a_local_document_is_collected_too(log, name):
     left = _killed_write(log._snapshot_path().with_name(name))
@@ -140,40 +147,61 @@ def test_a_link_with_our_name_is_not_followed_or_removed(log, tmp_path):
     link = log._snapshot_path().with_name(".shard-marks.0123456789ab.tmp")
     link.symlink_to(precious)
     _sweep(log)
-    assert precious.exists() and link.is_symlink()
+    assert precious.read_bytes() == b"x" and link.is_symlink()
 
 
+@removes
 def test_the_sweep_also_runs_with_snapshots_turned_off(repo):
-    """`[log].snapshot = false` never writes a snapshot, so it never came to the cleanup."""
-    log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot=False))
-    log.append("task.added", "T1", {"title": "one"})
-    (repo / ".ddflow" / "local").mkdir(parents=True, exist_ok=True)
+    """`[log].snapshot = false` never writes a snapshot, so it never came to the cleanup. Each
+    process sweeps once, so the next command collects what an earlier one left."""
+    run_cli(repo, "init")
+    run_cli(repo, "config", "log.snapshot", "false")
+    log = EventLog(repo, "agent-test")
     left = _killed_write(log._snapshot_path())
     _age(left, STALE)
-    read._SNAP_SWEPT.discard(log.dir)
-    log.read_all()
+    command = [sys.executable, "-m", "ddflow", "--repo", str(repo), "status"]
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    subprocess.run(command, check=True, capture_output=True, env=env, timeout=120)
     assert not left.exists()
 
 
-def test_an_age_of_zero_days_still_spares_a_write_of_this_hour(repo):
+@removes
+def test_the_age_is_the_setting_and_nothing_else(repo):
     log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot_stale_days=0))
     log._snapshot_path().parent.mkdir(parents=True, exist_ok=True)
     left = _killed_write(log._snapshot_path())
-    _age(left, 60)
-    _sweep(log)
-    assert left.exists()
-    _age(left, 2 * 3600)
+    _age(left, 1)
     _sweep(log)
     assert not left.exists()
+
+
+@pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
+def test_a_writer_has_its_file_open_until_it_has_its_name(tmp_path, monkeypatch, write):
+    """Or a writer stopped between closing and renaming would look dead."""
+    target, seen = tmp_path / "doc", []
+    real = os.replace
+
+    def replace(src, dst):
+        seen.append(fsio.unlink_unopened(Path(src)))
+        real(src, dst)
+
+    monkeypatch.setattr(fsio.os, "replace", replace)
+    if write == "atomic_write":
+        fsio.atomic_write(target, "whole")
+    else:
+        with fsio.atomic_file(target) as fh:
+            fh.write(b"whole")
+    assert seen == [False] and target.read_bytes() == b"whole"
 
 
 def test_where_the_kernel_cannot_tell_the_file_stays(tmp_path, monkeypatch):
     f = tmp_path / "f"
     f.write_bytes(b"x")
-    monkeypatch.delattr(fsio.fcntl, "F_SETLEASE")
+    monkeypatch.delattr(fsio.fcntl, "F_SETLEASE", raising=False)
     assert fsio.unlink_unopened(f) is False and f.exists()
 
 
+@removes
 def test_an_open_file_in_this_very_process_counts_as_open(tmp_path):
     f = tmp_path / "f"
     f.write_bytes(b"x")
