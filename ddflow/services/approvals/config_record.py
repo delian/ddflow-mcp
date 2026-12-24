@@ -123,7 +123,9 @@ def _read(repo: Path) -> dict[str, Any] | None:
         return {}
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) and isinstance(data.get("said"), dict) else None
+    coming = data.get("coming") if isinstance(data, dict) else None
+    whole = isinstance(coming, list) and all(isinstance(change, dict) for change in coming)
+    return data if whole and isinstance(data.get("said"), dict) else None
 
 
 def _save(repo: Path, said: Said, coming: list[Said]) -> None:
