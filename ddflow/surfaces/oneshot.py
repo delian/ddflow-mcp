@@ -1,0 +1,77 @@
+"""Short commands leave the collector off and end without tearing their objects down
+(PP-gc-oneshot).
+
+A command loads the log into millions of objects, answers, and throws them all away. One full
+collection of them costs seconds and finds nothing; the interpreter's shutdown then frees them
+one by one. Together that was a quarter of a `session prompt`. So a command of `SHORT` runs with
+the collector off and, once everything a shutdown would still do for it is done, ends the process.
+
+Only for a process that IS one command: `ddflow.surfaces.startup.main` called with no words, as
+the installed script and `python -m ddflow` do. A caller inside a longer process (the MCP server,
+an embedding program, the suite) passes its words and gets neither. A command joins `SHORT` when
+its peak memory with the collector off was measured on a real log and it runs nothing for long.
+"""
+
+from __future__ import annotations
+
+import atexit
+import contextlib
+import gc
+import sys
+import threading
+from collections.abc import Sequence
+
+from ..adapters import indexdb
+from ..adapters.proc import hard_exit
+
+#: Command paths as `registry.parsed_path` gives them. Measured 2026-12-24 on a log of 350k
+#: events: peak memory within 1% of a run with the collector on.
+SHORT = frozenset(
+    {
+        ("show",), ("list",), ("next",), ("status",), ("brief",), ("search",), ("recall",),
+        ("similar",), ("lanes",), ("coordinator-report",), ("update",), ("heartbeat",),
+        ("bug", "search"), ("phase", "list"), ("plan", "request"), ("task", "add"),
+        ("gate", "status"), ("gate", "record"),
+        ("session", "list"), ("session", "prompt"), ("session", "note"),
+        ("approvals", "list"), ("approvals", "question"),
+    }
+)  # fmt: skip
+#: The hook events that are short: the others may run other work before they answer.
+SHORT_HOOKS = frozenset({"prompt"})
+
+
+class _Run:
+    """What this process is."""
+
+    #: It runs one command line and ends with it (`own_process`).
+    single = False
+    #: That command is a short one (`begin`).
+    short = False
+
+
+def own_process() -> None:
+    """This process runs one command line and ends with it."""
+    _Run.single = True
+
+
+def begin(path: Sequence[str], hook_event: str = "") -> None:
+    """The command of this process is known: a short one runs with the collector off."""
+    words = tuple(path)
+    if _Run.single and (words in SHORT or (words[:1] == ("hooks",) and hook_event in SHORT_HOOKS)):
+        _Run.short = True
+        gc.disable()
+
+
+def leave(code: int) -> None:
+    """End the process with ``code`` when that loses nothing; return, for the ordinary
+    shutdown, when the command is not a short one or anything stands in the way."""
+    if not _Run.short:
+        return
+    if any(t is not threading.main_thread() and not t.daemon for t in threading.enumerate()):
+        return  # the interpreter waits for these
+    with contextlib.suppress(Exception):
+        atexit._run_exitfuncs()  # temporary directories, logging: once, they do not run again
+        indexdb.close_all()  # the last connection to close folds the write-ahead log in
+        sys.stdout.flush()
+        sys.stderr.flush()
+        hard_exit(int(code or 0) & 0xFF)
