@@ -55,8 +55,9 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
         return cached[0] if cached and shim.worker is cached[1] else None
     shim.src_checked, shim.stale_refusal = now, None
     old = shim.worker
-    if old is None or old.dead or not (files := ST.changed(old.src, ST.scan(shim.src_root))):
+    if old is None or old.dead or not (files := old.src.changed()):
         return None
+    ST.note_own(shim)
     log(f"the worker's source changed ({len(files)} file(s)): swapping")
     done, out = threading.Event(), {}
     end = time.monotonic() + shim.lim["hello_timeout_s"] * 2 + 5

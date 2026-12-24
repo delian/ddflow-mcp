@@ -27,8 +27,9 @@ from ..infra import git as G
 from ..infra.fsio import Unreadable, read_json
 from . import enforce as E
 from . import hookwriters as HW
-from .adopt import AGENT_TARGETS, get_server, has_been_adopted
+from .adopt import AGENT_TARGETS, has_been_adopted
 from .claudehooks import _ours
+from .harness import project_servers
 from .harnessreg import load as _harnesses
 
 #: Written by `command_line`: the probe that decides whether the recorded launcher runs.
@@ -162,20 +163,19 @@ def _entry_parts(entry: Any) -> tuple[str, dict[str, str]]:
 
 
 def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
-    """`(config path, ddflow server entry)` of every agent config the project has."""
+    """`(config path, ddflow server entry)` of every agent config the project has, each read by
+    its declared shape (JSON, Codex TOML, the Cordis overlay); an unreadable one is skipped."""
     seen: set[str] = set()
     for target in AGENT_TARGETS.values():
         rel = target.config
         if not rel or rel in seen:
             continue
         seen.add(rel)
-        data = read_json(Path(repo) / rel)
-        if isinstance(data, Unreadable):
-            continue
         try:
-            yield rel, get_server(data, target.shape, "ddflow")
-        except (ValueError, AttributeError):
+            entry = project_servers(repo, mcp_rel=rel, shape=target.shape).get("ddflow")
+        except (ValueError, AttributeError):  # HarnessError is a ValueError
             continue
+        yield rel, entry
 
 
 def check_mcp(repo: Path) -> list[Dangling]:
