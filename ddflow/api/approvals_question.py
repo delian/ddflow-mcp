@@ -14,6 +14,7 @@ from ..services import attention_asks as AT
 from ..services import question_route as QR
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
+from ..services.logview import log_view
 from ._base import _load
 from .ask_wake import ring
 
@@ -44,6 +45,7 @@ def park_advice(ask_id: str, item: str, wait_s: int = 0) -> str:
     )
 
 
+@log_view()  # one load: the ask filed here is applied to it
 def approvals_question(
     repo: Path,
     text: str,
