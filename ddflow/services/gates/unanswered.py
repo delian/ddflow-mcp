@@ -15,9 +15,6 @@ from ...core.digest import MARKER
 from ...core.weights import same_weights
 from .rounds import settled_pass
 
-#: How many unanswered failures a refusal spells out; the rest are counted.
-_NAMED_MAX = 3
-
 
 def is_round(evidence: Mapping[str, Any] | None) -> bool:
     """Does this evidence belong to a `ddflow review` round, not a hand record? Findings the
@@ -77,8 +74,8 @@ def why_unanswered(it, gate: str) -> str:
     left = unanswered_failures(it, gate)
     if not left:
         return ""
-    names = "; ".join(map(_named, reversed(left[-_NAMED_MAX:])))
-    names += f"; and {len(left) - _NAMED_MAX} earlier" if len(left) > _NAMED_MAX else ""
+    newest = {_model(run.evidence): run for run in left}  # masked ids read alike: one line each
+    names = "; ".join(map(_named, newest.values()))
     return (
         f"a failed verdict recorded by hand is unanswered ({names}), and it "
         f"has no numbered findings a triage could settle. If it is right, fix it, run that "

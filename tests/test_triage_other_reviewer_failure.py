@@ -232,4 +232,4 @@ def test_a_masked_reviewer_name_is_never_taken_for_the_same_reviewer():
     it.gate_history.append(GateRun("critic", "failed", evidence=full))
     assert G.unanswered_failures(it, "critic") == it.gate_history[:1]
     it.gate_history = it.gate_history[:1] * 9  # nor told apart: the text stays short
-    assert "and 6 earlier" in (why := G.why_unanswered(it, "critic")) and len(why) < 900
+    assert G.why_unanswered(it, "critic").count("[REDACTED:name]") == 1
