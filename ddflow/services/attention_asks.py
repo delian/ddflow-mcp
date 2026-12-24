@@ -19,9 +19,9 @@ from typing import Any
 
 from ..config import Config
 from ..core.handlers.asks import QUESTION, asks_of
-from ..core.model import fold
 from . import inbox as IB
 from .approvals.question import record_of
+from .logview import log_view, view_events, view_state
 from .spawn import notify as NT
 from .wake import sinks as SINKS
 
@@ -77,6 +77,7 @@ def _tell(log, cfg: Config, repo: Path, row: dict[str, Any], to: str) -> None:
         SINKS.wake(log, cfg, repo, to, EVENT, _text(row))
 
 
+@log_view()  # the events and the state are of one read
 def announce(log, cfg: Config, ask_id: str) -> None:
     """Tell whoever watches over its asker that ``ask_id`` was just filed. Never raises for a
     store that cannot be written: the ask is already in the log, and `wait --asks` lists it."""
@@ -84,8 +85,8 @@ def announce(log, cfg: Config, ask_id: str) -> None:
         return
     repo = Path(log.root)
     try:
-        events = log.read_all()
-        row = asks_of(fold(events, strict=False)).get(ask_id)
+        events = view_events(log)
+        row = asks_of(view_state(log)).get(ask_id)
         if row is None or row["bot_answerable"] or not row["requested_by"]:
             return
         asker = row["requested_by"]

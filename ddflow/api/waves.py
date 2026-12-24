@@ -13,6 +13,7 @@ from typing import Any
 
 from ..core import outcome as O
 from ..services import waves as W
+from ..services.logview import log_view
 from . import batch
 from ._base import _load
 
@@ -34,6 +35,7 @@ def _by_wave(pl: W.Plan, st) -> dict[int, list[str]]:
     return dict(sorted(out.items()))
 
 
+@log_view()
 def report(repo: Path, args: dict, agent: str = "") -> O.Outcome:
     """The waves, plus `--stamp` (write them) or `--check` (exit 1 when stale)."""
     _log, cfg, st = _load(repo, agent)
@@ -84,6 +86,7 @@ def text(out, a) -> str:
 
 
 # -- stamping by default (the around-a-command guard is services/waves_auto.py) ----------
+@log_view()  # one load: the check, the plan and its repetition under the lock
 def restamp(repo: Path, agent: str = "") -> int:
     """Stamp the stale items now; the number of tag events written. ``0`` means nothing
     was stale (or another transaction stamped it first); ``-1`` means the write failed or
