@@ -184,7 +184,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f4d1ed37fd6f -->
+<!-- ddflow:begin README/knobs sha=6e163a8142e3 -->
 <details><summary>All 1269 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
@@ -970,7 +970,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `premerge.test_command` | `"python -m pytest -q -x"` |  |
 | `prices.limit` | `{}` |  |
 | `prices.reset` | `{}` |  |
-| `procs.reap` | `"request"` | `request` \| `off` |
+| `procs.reap` | `"request"` | `request` \| `auto` \| `off` |
 | `procs.grace_s` | `5` |  |
 | `procs.max_per_pass` | `20` |  |
 | `procs.max_age_s` | `0` |  |
