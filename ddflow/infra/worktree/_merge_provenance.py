@@ -43,6 +43,8 @@ class _MergeProvenance:
     error: str = ""
     source: str = ""
     squash: bool = False
+    #: The record `_mergeleft.begin` made just before git ran, for an attempt whose markers go.
+    begun: object = None
 
 
 def _new_merge_attempt() -> str:

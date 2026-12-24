@@ -1,0 +1,333 @@
+"""A merge that fails part way leaves the primary checkout exactly as it was, and a retry works.
+
+Every step of `git merge` is made to fail in a scratch repository, by hooks and locks git itself
+meets, with somebody else's uncommitted work lying in the checkout. (B5fba98f087, Ba68c118d9d)
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_merge_two_at_once import EVENTS, hook, landed, make_repo, run
+
+from ddflow.adapters import procscan
+from ddflow.config import Config
+from ddflow.infra import git as G
+from ddflow.infra import worktree as W
+from ddflow.infra.worktree import _mergeleft as LEFT
+from ddflow.services import eventcommit as EC
+
+
+def snapshot(repo: Path) -> tuple:
+    """The index entry by entry, every file's bytes and mode, HEAD, and the open-merge markers."""
+    files = {}
+    for path in sorted(repo.rglob("*")):
+        rel = path.relative_to(repo)
+        if rel.parts[0] != ".git" and path.is_file():
+            files[str(rel)] = (path.read_bytes(), path.stat().st_mode)
+    markers = [n for n in ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE") if (repo / ".git" / n).exists()]
+    return run(repo, "ls-files", "-s"), files, markers
+
+
+def dirty_repo(tmp_path: Path) -> Path:
+    """A primary with a modified file, an untracked one and a new event shard of others."""
+    repo = make_repo(tmp_path)
+    (repo / "notes.md").write_text("somebody is writing here\n")
+    (repo / "draft.txt").write_text("untracked draft\n")
+    (repo / EVENTS / "peer.jsonl").write_text('{"peer": 1}\n')
+    return repo
+
+
+def merge(repo: Path, name: str = "a", **knobs) -> G.GitResult:
+    cfg = Config()
+    cfg.worktree.stash_retry_pause_s = 0.0
+    for key, value in knobs.items():
+        setattr(cfg.worktree, key, value)
+    return W.merge_into(repo, cfg, "main", name, message=f"merge {name}")
+
+
+#: What another process does to the merge state while the commit-msg hook runs.
+DELETES = {
+    "message": 'rm -f "$G/MERGE_MSG"',
+    "head and message": 'rm -f "$G/MERGE_HEAD" "$G/MERGE_MSG" "$G/MERGE_MODE"',
+    "head and message, and commits": (
+        'rm -f "$G/MERGE_HEAD" "$G/MERGE_MSG" "$G/MERGE_MODE"\n'
+        "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX\n"
+        'export GIT_INDEX_FILE="$G/priv"\n'
+        'git -C "$G/.." read-tree HEAD && c=$(git -C "$G/.." commit-tree -p HEAD -m peer HEAD^{tree})'
+        ' && git -C "$G/.." update-ref HEAD $c; rm -f "$G/priv"'
+    ),
+}
+FAILS = {
+    "pre-merge-commit hook refuses": ("pre-merge-commit", "exit 1"),
+    "prepare-commit-msg hook refuses": ("prepare-commit-msg", "exit 1"),
+    "commit-msg hook refuses": ("commit-msg", "exit 1"),
+    **{f"another process deletes the {k}": ("commit-msg", v) for k, v in DELETES.items()},
+}
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
+@pytest.mark.parametrize("step", FAILS)
+def test_a_failure_at_any_step_changes_nothing_and_a_retry_lands(tmp_path, step, strategy):
+    repo = dirty_repo(tmp_path)
+    name, body = FAILS[step]
+    path = hook(repo, name, f'G="{repo}/.git"\n{body}\n')
+    before = snapshot(repo)
+    r = merge(repo, merge_strategy=strategy)
+    if not r.ok:
+        assert snapshot(repo) == before, r.err
+    path.unlink()
+    if not r.ok:
+        again = merge(repo, merge_strategy=strategy)
+        assert again.ok, again.err
+    assert run(repo, "show", "main:a_0.py") == "a 0"
+    assert G.run(repo, "cat-file", "-e", "main:gone.py").code != 0
+    assert (repo / "notes.md").read_text() == "somebody is writing here\n"
+    assert (repo / "draft.txt").read_text() == "untracked draft\n"
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+@pytest.mark.parametrize("what", DELETES)
+def test_state_deleted_once_is_put_back_and_the_merge_lands_by_itself(tmp_path, what):
+    repo = dirty_repo(tmp_path)
+    once = repo / ".git" / "once"
+    hook(
+        repo,
+        "commit-msg",
+        f'G="{repo}/.git"\n[ -f "{once}" ] && exit 0\ntouch "{once}"\n{DELETES[what]}\n',
+    )
+    r = merge(repo)
+    assert once.exists(), "the injected failure never ran"
+    assert r.ok, r.err
+    assert landed(repo, "a")
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+@pytest.mark.parametrize("lock", ["index.lock", "refs/heads/main.lock"])
+def test_a_lock_git_never_gets_changes_nothing_and_a_retry_lands(tmp_path, lock):
+    repo = dirty_repo(tmp_path)
+    held = repo / ".git" / lock
+    before = snapshot(repo)
+    held.write_text("")
+    r = merge(repo)
+    held.unlink()
+    assert not r.ok
+    assert snapshot(repo) == before, r.err
+    assert merge(repo).ok and landed(repo, "a")
+
+
+def test_a_conflict_whose_markers_were_deleted_is_put_back_too(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    (repo / "code.py").write_text("main's own change\n")
+    run(repo, "commit", "-qm", "main moves", "--", "code.py")
+    before = snapshot(repo)
+    real = W.git
+
+    def git(tree, *args, **kw):
+        r = real(tree, *args, **kw)
+        if args[:1] == ("merge",):
+            for name in ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE"):
+                (repo / ".git" / name).unlink(missing_ok=True)
+        return r
+
+    monkeypatch.setattr(W, "git", git)
+    r = merge(repo)
+    assert not r.ok
+    assert snapshot(repo) == before, r.err
+
+
+def test_files_written_but_never_staged_are_put_back(tmp_path, monkeypatch):
+    """git stopped between writing the files and publishing its index (a full disk, a timeout)."""
+    repo = dirty_repo(tmp_path)
+    before = snapshot(repo)
+    real, stops = W.git, []
+
+    def git(tree, *args, **kw):
+        if args[:1] == ("merge",) and not stops:
+            stops.append(1)
+            (repo / "code.py").write_text("changed by the item\n")
+            (repo / "a_0.py").write_text("a 0\n")
+            (repo / "gone.py").unlink()
+            return G.GitResult(128, "", "fatal: unable to write .git/index")
+        return real(tree, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    r = merge(repo)
+    assert not r.ok and "were put back" in r.err, r.err
+    assert snapshot(repo) == before
+    assert merge(repo).ok and landed(repo, "a")
+
+
+def test_an_edit_made_during_the_merge_is_kept_and_named(tmp_path):
+    repo = dirty_repo(tmp_path)
+    hook(
+        repo,
+        "commit-msg",
+        f'G="{repo}/.git"\necho "somebody\'s edit" > "{repo}/code.py"\n{DELETES["head and message"]}\n',
+    )
+    r = merge(repo)
+    assert not r.ok and "code.py" in r.err
+    assert (repo / "code.py").read_text() == "somebody's edit\n"
+    assert not (repo / "a_0.py").exists(), "the untouched files of the merge are put back"
+
+
+def test_an_event_commit_made_by_hand_in_the_window_is_not_taken_for_the_merge(tmp_path):
+    """The commit takes the item as a parent without its files: git would then answer
+    "Already up to date", and the item's work would be lost while recorded as merged."""
+    repo = dirty_repo(tmp_path)
+    hook(
+        repo,
+        "commit-msg",
+        "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_EDITOR\n"
+        f'export GIT_INDEX_FILE="{repo}/.git/priv"\ncd "{repo}"\n'
+        "git read-tree HEAD && git commit -q --no-verify --allow-empty -m events\n",
+    )
+    r = merge(repo)
+    assert not r.ok and not r.attempted
+    assert "without its files" in r.err, r.err
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_the_event_door_looks_again_for_a_merge_begun_by_hand(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    real = EC._private_index
+
+    def begin_by_hand(*a, **kw):
+        built = real(*a, **kw)
+        run(repo, "merge", "--no-ff", "--no-commit", "b")
+        return built
+
+    monkeypatch.setattr(EC, "_private_index", begin_by_hand)
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha == "" and "a merge is in progress" in note
+    assert (repo / ".git" / "MERGE_HEAD").exists(), "the merge by hand is untouched"
+
+
+# ---- a merge whose process died ------------------------------------------------------------
+
+
+def _die_after_staging(repo: str, commit: bool) -> None:
+    real = W.git
+
+    def git(tree, *args, **kw):
+        if args[:1] == ("merge",) and "--quit" not in args:
+            staged = [a for a in args if a != "--edit"]
+            r = real(tree, *staged[:1], *([] if commit else ["--no-commit"]), *staged[1:], **kw)
+            assert r.ok, r.err
+            os._exit(9)
+        return real(tree, *args, **kw)
+
+    W.git = git
+    W.merge_into(Path(repo), Config(), "main", "a", message="merge a")
+
+
+def killed(repo: Path, commit: bool = False) -> None:
+    p = mp.get_context("spawn").Process(target=_die_after_staging, args=(str(repo), commit))
+    p.start()
+    p.join(60)
+    assert p.exitcode == 9
+
+
+@pytest.mark.parametrize("markers", [True, False])
+def test_the_next_merge_puts_back_what_a_killed_one_left(tmp_path, markers):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    assert "a_0.py" in run(repo, "diff", "--cached", "--name-only")
+    if not markers:
+        for name in ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE"):
+            (repo / ".git" / name).unlink(missing_ok=True)
+    r = merge(repo, "b")  # another lane's item: the leftovers of `a` must not block it
+    assert r.ok, r.err
+    assert landed(repo, "b") and not (repo / "a_0.py").exists()
+    assert (repo / "notes.md").read_text() == "somebody is writing here\n"
+    assert merge(repo, "a").ok and landed(repo, "a")
+
+
+def test_a_merge_killed_after_its_commit_landed_is_left_landed(tmp_path):
+    repo = dirty_repo(tmp_path)
+    killed(repo, commit=True)
+    assert merge(repo, "b").ok
+    assert landed(repo, "a") and landed(repo, "b")
+
+
+def test_an_edited_leftover_is_named_and_not_touched(tmp_path):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    (repo / "code.py").write_text("somebody's edit\n")
+    r = merge(repo, "b")
+    assert not r.ok and not r.attempted and "code.py" in r.err
+    assert (repo / "code.py").read_text() == "somebody's edit\n"
+    (repo / "code.py").write_text("changed by the item\n")  # the edit is taken back
+    assert merge(repo, "b").ok, "the record was kept, so the put-back is tried again"
+
+
+def test_a_merge_still_finishing_is_waited_for_not_undone(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    token = LEFT.recorded(repo).token
+    alive = procscan.ProcInfo(4242, 1, "git", ("git", "merge", "-m", f"x\n{token}"), 0)
+    monkeypatch.setattr(
+        procscan, "DEFAULT", type("Table", (), {"snapshot": lambda self: [alive]})()
+    )
+    before = snapshot(repo)
+    r = merge(repo, "b")
+    assert not r.ok and "4242" in r.err and "still finishing" in r.err
+    assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "{",
+        "[]",
+        '{"token": "x"}',
+        '{"token":1,"start":"a","source":"b","name":"b","before":[],"squash_msg":null}',
+    ],
+)
+def test_an_unreadable_record_puts_nothing_back_and_blocks_nothing(tmp_path, body):
+    repo = dirty_repo(tmp_path)
+    (repo / ".git" / LEFT.RECORD).write_text(body)
+    assert merge(repo).ok
+    assert not (repo / ".git" / LEFT.RECORD).exists()
+
+
+# ---- leftovers of an older failure, with no record --------------------------------------------
+
+
+def leftovers(repo: Path) -> None:
+    run(repo, "merge", "--no-ff", "--no-commit", "a")
+    for name in ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE"):
+        (repo / ".git" / name).unlink(missing_ok=True)
+
+
+def test_identical_leftovers_are_offered_with_the_command_that_restores_them(tmp_path):
+    repo = dirty_repo(tmp_path)
+    before = snapshot(repo)
+    leftovers(repo)
+    left = snapshot(repo)
+    r = merge(repo)
+    assert not r.ok and not r.attempted
+    assert snapshot(repo) == left, "an offer changes nothing"
+    assert "byte-identical" in r.err
+    command = r.err.split("loses nothing: `")[1].split("`")[0]
+    subprocess.run(command, shell=True, check=True)
+    assert snapshot(repo) == before
+    assert merge(repo).ok and landed(repo, "a")
+
+
+def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
+    repo = dirty_repo(tmp_path)
+    leftovers(repo)
+    (repo / "a_1.py").write_text("edited since\n")
+    run(repo, "add", "a_1.py", "draft.txt")
+    left = snapshot(repo)
+    r = merge(repo)
+    assert not r.ok and snapshot(repo) == left
+    offered = r.err.split("loses nothing: `")[1].split("`")[0]
+    assert "a_1.py" not in offered and "draft.txt" not in offered and "a_0.py" in offered
+    assert "a_1.py" in r.err and "draft.txt" in r.err and "were not touched" in r.err

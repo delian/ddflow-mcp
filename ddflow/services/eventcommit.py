@@ -264,6 +264,19 @@ def commit_shards(
     (B-events-commit-sweeps-other-lanes-shards). Another lane's dirty shard stays on disk for
     its own door. None commits every dirty shard and its named blobs together as before."""
     repo = Path(repo)
+    held = contextlib.ExitStack()
+    try:  # a commit in the middle of a merge deletes its state, or commits it without its files
+        held.enter_context(W.merge_lock(repo, wait_s))
+    except LockTimeout:
+        return "", f"event log not committed: a merge ran in this checkout for over {wait_s}s"
+    with held:
+        return _commit_shards(repo, reason, template, hold=hold, wait_s=wait_s, only=only)
+
+
+def _commit_shards(
+    repo: Path, reason: str, template: str, *, hold, wait_s: float, only: frozenset[str] | None
+) -> tuple[str, str]:
+    """`commit_shards`, with the checkout's merge lock held."""
     hold = hold or contextlib.nullcontext
     git_dir = W.git(repo, "rev-parse", "--absolute-git-dir")
     held = contextlib.ExitStack()
@@ -294,6 +307,8 @@ def commit_shards(
             base, built = _private_index(repo, taken, private)
             if built:
                 return "", f"event log not committed: {built}"
+            if busy := _busy(repo):  # a merge begun by hand since the shards were read
+                return "", f"event log not committed: {busy}"
             env = {"GIT_INDEX_FILE": str(private)}
             built_tree = W.git(repo, "write-tree", env=env)
             # The event log holds no code, so the project's hooks only delay it (a commit-msg

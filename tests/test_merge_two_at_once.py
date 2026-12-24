@@ -1,0 +1,271 @@
+"""Two merges, or a merge and an event-log commit, in one checkout at once.
+
+B5fba98f087: the second one deleted the first one's MERGE_MSG while its commit-msg hook ran, so
+the first failed with its files left staged in the primary checkout. Bf355bd43db: an event-log
+commit in that window became the merge commit itself, without the item's files. Real processes,
+real git, scratch repositories only.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.infra import git as G
+from ddflow.infra import worktree as W
+from ddflow.services import eventcommit as EC
+
+EVENTS = ".ddflow/events"
+WAIT = 60
+
+
+def run(repo: Path, *args: str) -> str:
+    r = G.run(repo, *args)
+    assert r.ok, (args, r.err)
+    return r.out
+
+
+def make_repo(tmp_path: Path, items=("a", "b"), files: int = 6) -> Path:
+    """`main`, one branch per item, and somebody's uncommitted event line in the primary."""
+    repo = tmp_path / "proj"
+    (repo / EVENTS).mkdir(parents=True)
+    run(repo, "init", "-q", "-b", "main")
+    run(repo, "config", "user.email", "t@example.com")
+    run(repo, "config", "user.name", "T")
+    (repo / EVENTS / "x.jsonl").write_text('{"n": 1}\n')
+    (repo / "code.py").write_text("base\n")
+    (repo / "gone.py").write_text("to be deleted\n")
+    (repo / "notes.md").write_text("notes\n")
+    run(repo, "add", "-A")
+    run(repo, "commit", "-qm", "init")
+    for name in items:
+        run(repo, "checkout", "-q", "-b", name, "main")
+        for i in range(files):
+            (repo / f"{name}_{i}.py").write_text(f"{name} {i}\n")
+        if name == items[0]:
+            (repo / "code.py").write_text("changed by the item\n")
+            (repo / "gone.py").unlink()
+        run(repo, "add", "-A")
+        run(repo, "commit", "-qm", f"work of {name}")
+        run(repo, "checkout", "-q", "main")
+    (repo / EVENTS / "x.jsonl").write_text('{"n": 1}\n{"n": 2}\n')
+    return repo
+
+
+def hook(repo: Path, name: str, body: str) -> Path:
+    path = repo / ".git" / "hooks" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def until(pred, secs: float = WAIT) -> None:
+    end = time.monotonic() + secs
+    while time.monotonic() < end and not pred():
+        time.sleep(0.02)
+    assert pred(), "the awaited state never came"
+
+
+def _merge(repo: str, name: str, started, out) -> None:
+    started.set()
+    r = W.merge_into(Path(repo), Config(), "main", name, message=f"merge {name}")
+    out.put((name, r.ok, r.err or r.out))
+
+
+def _events(repo: str, started, out) -> None:
+    started.set()
+    out.put(("events", *EC.commit_shards(Path(repo), "door", wait_s=WAIT)))
+
+
+def _start(target, *args):
+    ctx = mp.get_context("spawn")
+    started, out = ctx.Event(), ctx.Queue()
+    p = ctx.Process(target=target, args=(*args, started, out), daemon=True)
+    p.start()
+    return p, started, out
+
+
+def dirt(repo: Path) -> list[str]:
+    return G.run(repo, "status", "--porcelain", "--untracked-files=all").out.split("\n")
+
+
+def landed(repo: Path, name: str, files: int = 6) -> bool:
+    on_main = run(repo, "ls-tree", "--name-only", "main").split()
+    return G.run(repo, "merge-base", "--is-ancestor", name, "main").ok and all(
+        f"{name}_{i}.py" in on_main for i in range(files)
+    )
+
+
+@pytest.mark.parametrize("round_", range(4))
+def test_two_merges_started_together_both_land(tmp_path, round_):
+    repo = make_repo(tmp_path)
+    one, up_a, out_a = _start(_merge, str(repo), "a")
+    two, up_b, out_b = _start(_merge, str(repo), "b")
+    assert up_a.wait(WAIT) and up_b.wait(WAIT)
+    results = [out_a.get(timeout=WAIT), out_b.get(timeout=WAIT)]
+    one.join(WAIT), two.join(WAIT)
+    assert all(ok for _, ok, _ in results), results
+    assert landed(repo, "a") and landed(repo, "b")
+    assert dirt(repo) == ["M .ddflow/events/x.jsonl"], "only the uncommitted event line is left"
+
+
+def _held_merge(repo: Path):
+    """Merge `a` in a process of its own, stopped inside its commit-msg hook (git has staged the
+    files and written MERGE_HEAD and MERGE_MSG) until the returned function is called."""
+    inside, go = repo / ".git" / "inside", repo / ".git" / "go"
+    hook(
+        repo,
+        "commit-msg",
+        f'touch "{inside}"\nn=0\nwhile [ ! -f "{go}" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n',
+    )
+    p, _, out = _start(_merge, str(repo), "a")
+    until(inside.exists)
+    return p, out, go.touch
+
+
+def test_a_merge_waits_for_the_one_that_is_running(tmp_path):
+    repo = make_repo(tmp_path)
+    first, out_a, release = _held_merge(repo)
+    second, started, out_b = _start(_merge, str(repo), "b")
+    assert started.wait(WAIT)
+    time.sleep(1.0)  # the window in which the second merge used to break the first
+    assert out_b.empty(), "the second merge must wait, not fail and not merge"
+    release()
+    assert out_a.get(timeout=WAIT)[1] and out_b.get(timeout=WAIT)[1]
+    first.join(WAIT), second.join(WAIT)
+    assert landed(repo, "a") and landed(repo, "b")
+
+
+def test_an_event_commit_waits_for_a_running_merge_and_never_swallows_it(tmp_path):
+    repo = make_repo(tmp_path)
+    first, out_a, release = _held_merge(repo)
+    door, started, out_e = _start(_events, str(repo))
+    assert started.wait(WAIT)
+    time.sleep(1.0)
+    assert out_e.empty(), "the event-log commit must wait for the merge"
+    release()
+    _, ok, said = out_a.get(timeout=WAIT)
+    _, sha, note = out_e.get(timeout=WAIT)
+    first.join(WAIT), door.join(WAIT)
+    assert ok, said
+    assert sha and not note, note
+    assert landed(repo, "a")
+    assert len(run(repo, "log", "-1", "--format=%P", sha).split()) == 1, "events never merge"
+    assert dirt(repo) == [""]
+
+
+def test_an_event_commit_that_cannot_wait_leaves_the_merge_alone(tmp_path):
+    repo = make_repo(tmp_path)
+    first, out_a, release = _held_merge(repo)
+    sha, note = EC.commit_shards(repo, "door", wait_s=0.2)
+    assert sha == "" and "a merge ran in this checkout" in note
+    release()
+    assert out_a.get(timeout=WAIT)[1]
+    first.join(WAIT)
+
+
+def test_a_merge_that_waited_too_long_is_refused_with_nothing_merged(tmp_path):
+    repo = make_repo(tmp_path)
+    first, out_a, release = _held_merge(repo)
+    cfg = Config()
+    cfg.worktree.merge_wait_s = 0.2
+    r = W.merge_into(repo, cfg, "main", "b", message="merge b")
+    assert not r.ok and not r.attempted and r.code == W.GIT_REFUSED
+    assert "merge_wait_s" in r.err and "nothing was merged" in r.err
+    release()
+    assert out_a.get(timeout=WAIT)[1]
+    first.join(WAIT)
+    assert W.merge_into(repo, Config(), "main", "b", message="merge b").ok
+
+
+def test_the_lock_is_one_per_checkout_and_a_holder_may_take_it_again(tmp_path):
+    (tmp_path / "1").mkdir(), (tmp_path / "2").mkdir()
+    one, two = make_repo(tmp_path / "1"), make_repo(tmp_path / "2")
+    with W.merge_lock(one, 0), W.merge_lock(one, 0), W.merge_lock(two, 0):
+        assert W.merge_into(one, Config(), "main", "a", message="m").ok
+    with W.merge_lock(tmp_path, 0):  # not a repository: nothing to protect, nothing raised
+        pass
+
+
+# ---- through `ddflow merge` ------------------------------------------------------------------
+
+
+def _item(repo: Path, name: str) -> Path:
+    import json
+
+    from conftest import run_cli
+
+    assert run_cli(repo, "task", "add", name, "--title", f"{name} fixture")[0] == 0
+    code, out, err = run_cli(repo, "--json", "claim", name)
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / f"{name}.py").write_text(f"{name}\n")
+    run(tree, "add", f"{name}.py")
+    run(tree, "commit", "-qm", f"feat: {name}")
+    return tree
+
+
+def test_the_recorded_landing_leaves_out_what_landed_while_it_waited(repo, monkeypatch):
+    """`landed_before..landed_after` is what a port re-applies: another lane's merge that this
+    one waited for is not part of it."""
+    import threading
+
+    from conftest import run_cli
+
+    from ddflow.api import lifecycle as LC
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    run_cli(repo, "init")
+    run(repo, "add", ".ddflow")
+    run(repo, "commit", "-qm", "chore: adopt")
+    _item(repo, "T1")
+    said, done = [], []
+    with W.merge_lock(repo, 0):
+        waiting = threading.Thread(
+            target=lambda: done.append(LC.merge(repo, "T1", on_progress=said.append))
+        )
+        waiting.start()
+        until(lambda: any("waiting for another merge" in s for s in said))
+        (repo / "peer.py").write_text("another lane's landing\n")
+        run(repo, "add", "peer.py")
+        run(repo, "commit", "-qm", "peer landed")
+        peer = run(repo, "rev-parse", "HEAD")
+    waiting.join(WAIT)
+    assert done and done[0].exit == 0, done
+    it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
+    assert run(repo, "merge-base", "--is-ancestor", peer, it.landed_before) == ""
+    changed = run(repo, "diff", "--name-only", it.landed_before, it.landed_after).split()
+    assert "T1.py" in changed and "peer.py" not in changed
+
+
+def test_a_landing_that_cannot_get_its_turn_is_refused_and_records_no_failure(repo, monkeypatch):
+    import threading
+
+    from conftest import run_cli
+
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    run_cli(repo, "init")
+    run_cli(repo, "config", "--set", "worktree.merge_wait_s", "0.2")
+    run(repo, "add", ".ddflow")
+    run(repo, "commit", "-qm", "chore: adopt")
+    _item(repo, "T1")
+    got = []
+    with W.merge_lock(repo, 0):
+        t = threading.Thread(target=lambda: got.append(run_cli(repo, "merge", "T1")))
+        t.start()
+        t.join(WAIT)
+    code, out, err = got[0]
+    assert code == 3 and "merge_wait_s" in out + err, out + err
+    it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
+    assert it.gates.get("merge") is None, "the branch was not judged"
+    assert run_cli(repo, "merge", "T1")[0] == 0
