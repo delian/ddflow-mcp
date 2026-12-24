@@ -251,9 +251,9 @@ def test_an_unchanged_tree_is_looked_at_without_listing_its_directories(tmp_path
     monkeypatch.setattr(ST.os, "scandir", lambda p: (listed.append(p), real(p))[1])
     assert src.changed() == [] and listed == []
     (tmp_path / "b/c/new.py").write_text("1")
-    assert src.changed() == [os.path.join("b", "c", "new.py")]
+    assert src.changed() == ["b/c/new.py"]
     (tmp_path / "a/m.py").write_text("2")
-    assert os.path.join("a", "m.py") in src.changed()
+    assert "a/m.py" in src.changed()
 
 
 def test_a_file_added_to_a_directory_written_a_moment_ago_is_seen(tmp_path):
@@ -312,5 +312,5 @@ def test_the_real_shim_watches_the_files_it_runs():
     from ddflow.mcpshim import stale as ST
 
     own = ST.own_scan(ST.package_root())
-    assert os.path.join("mcpshim", "shim.py") in own and "__init__.py" in own
+    assert "mcpshim/shim.py" in own and "__init__.py" in own
     assert all(k == "__init__.py" or k.startswith("mcpshim") for k in own)

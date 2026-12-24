@@ -39,7 +39,7 @@ SETTLE_NS = 2_000_000_000
 #: The shim's own code below the package root: this directory and this file, nothing else.
 OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
 
-Scan = dict[str, tuple[int, int]]  # path relative to the root -> (size, crc32 of the content)
+Scan = dict[str, tuple[int, int]]  # path below the root, `/` between -> (size, crc32)
 _Seen = tuple[int, int, int]  # (mtime_ns, size, ctime_ns)
 
 
@@ -48,18 +48,17 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def _seen(path: str) -> _Seen | None:
+def _seen(path: Path) -> _Seen | None:
     try:
-        st = os.stat(path)
+        st = path.stat()
     except OSError:
         return None
     return st.st_mtime_ns, st.st_size, st.st_ctime_ns
 
 
-def _content(path: str) -> tuple[int, int]:
+def _content(path: Path) -> tuple[int, int]:
     try:
-        with open(path, "rb") as f:
-            data = f.read()
+        data = path.read_bytes()
     except OSError:
         return -1, 0  # there, but unreadable
     return len(data), zlib.crc32(data)
@@ -71,37 +70,33 @@ class Source:
     a change of its stat, never as an unseen one."""
 
     def __init__(self, root: Path | str, limit: int = MAX_FILES):
-        self.root, self.limit = str(root), limit
-        self.dirs: dict[str, int] = {}  # directory -> mtime_ns (-1: list it again)
+        self.root, self.limit = Path(root), limit
+        self.dirs: dict[Path, int] = {}  # directory -> mtime_ns (-1: list it again)
+        self.paths: dict[str, Path] = {}  # path relative to the root -> where it is
         self.seen: dict[str, _Seen] = {}
-        for rel in self._list():
-            if (sig := _seen(self._path(rel))) is not None:
-                self.seen[rel] = sig
-        self.files: Scan = {rel: _content(self._path(rel)) for rel in self.seen}
+        for rel, path in self._list().items():
+            if (sig := _seen(path)) is not None:
+                self.paths[rel], self.seen[rel] = path, sig
+        self.files: Scan = {rel: _content(path) for rel, path in self.paths.items()}
 
-    def _path(self, rel: str) -> str:
-        return os.path.join(self.root, rel)
-
-    def _list(self) -> list[str]:
+    def _list(self) -> dict[str, Path]:
         """The files there now; remembers the directories they were listed from."""
-        found: list[str] = []
+        found: dict[str, Path] = {}
         self.dirs = {}
-        stack = [""]
+        stack = [("", self.root)]
         settled = time.time_ns() - SETTLE_NS
         while stack and len(found) < self.limit:
-            rel = stack.pop()
-            top = os.path.join(self.root, rel) if rel else self.root
+            rel, top = stack.pop()
             try:
-                mtime = os.stat(top).st_mtime_ns  # before the listing: a later write shows
+                mtime = top.stat().st_mtime_ns  # before the listing: a later write shows
                 self.dirs[top] = mtime if mtime < settled else -1
                 with os.scandir(top) as entries:
                     for entry in entries:
-                        name = os.path.join(rel, entry.name) if rel else entry.name
                         if entry.is_dir(follow_symlinks=False):
                             if entry.name != "__pycache__":
-                                stack.append(name)
+                                stack.append((f"{rel}{entry.name}/", top / entry.name))
                         elif entry.name.endswith(".py") and len(found) < self.limit:
-                            found.append(name)
+                            found[rel + entry.name] = top / entry.name
             except OSError:
                 continue
         return found
@@ -109,7 +104,7 @@ class Source:
     def _dirs_moved(self) -> bool:
         for top, before in self.dirs.items():
             try:
-                if os.stat(top).st_mtime_ns != before:
+                if top.stat().st_mtime_ns != before:
                     return True
             except OSError:
                 return True
@@ -117,20 +112,20 @@ class Source:
 
     def changed(self) -> list[str]:
         """The files added, removed or rewritten since, sorted."""
-        out = []
-        names = set(self._list()) if self._dirs_moved() else set(self.files)
-        for rel in names | self.files.keys():
-            now = _seen(self._path(rel)) if rel in names else None
-            if now is None:
-                if rel in self.files:
+        now = self._list() if self._dirs_moved() else self.paths
+        out = [rel for rel in self.files if rel not in now]
+        for rel, path in now.items():
+            sig = _seen(path)
+            if rel not in self.files:
+                if sig is not None:  # (else it is gone again)
                     out.append(rel)
-            elif rel not in self.files:
+            elif sig is None:
                 out.append(rel)
-            elif now != self.seen[rel]:
-                if _content(self._path(rel)) != self.files[rel]:
+            elif sig != self.seen[rel]:
+                if _content(path) != self.files[rel]:
                     out.append(rel)
                 else:
-                    self.seen[rel] = now  # touched, relinked: the same code, not read again
+                    self.seen[rel] = sig  # touched, relinked: the same code, not read again
         return sorted(out)
 
 
@@ -142,8 +137,8 @@ def scan(root: Path | str, limit: int = MAX_FILES) -> Scan:
 def own_scan(root: Path | str) -> Scan:
     """What the shim's own code under the package `root` holds now. A worker swap does not
     replace it: the shim process keeps what it imported."""
-    found = {os.path.join(OWN_DIR, k): v for k, v in scan(Path(root) / OWN_DIR).items()}
-    first = os.path.join(str(root), OWN_FILE)
+    found = {f"{OWN_DIR}/{k}": v for k, v in scan(Path(root) / OWN_DIR).items()}
+    first = Path(root) / OWN_FILE
     if _seen(first) is not None:
         found[OWN_FILE] = _content(first)
     return found
