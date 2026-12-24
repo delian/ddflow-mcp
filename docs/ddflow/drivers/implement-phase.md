@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=030d90009c4b -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=a9432060891f -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code,
@@ -62,16 +62,18 @@ id. Ask the command that answers the whole question, once:
 | Question | Command | Over MCP |
 |---|---|---|
 | Is X done? Which phase holds it, what else touches it? | `ddflow plan request "<the question>"` | shell only |
-| What is done and left in that phase, and what waits on what? | `ddflow phase list --tasks <phase> --limit 0` | shell only |
+| What is done and left in that phase, and what waits on what? | `ddflow phase list --tasks <phase> --limit 0` | `ddflow_list kind=task phase=<phase> limit=0` |
 | What state are these items in? | `ddflow show --compact <A> <B> <C>` | `ddflow_show id=<A> ids=[<B>,<C>] compact=true` |
 | What needs a person? New bugs, merges, lanes? | `ddflow coordinator-report --since 24h` | `ddflow_coordinator_report since=24h` |
-| What can start now? | `ddflow next --phase <phase>` | `ddflow_next phase=` |
-| What was decided or learned about X? | `ddflow recall "<X>"` | `ddflow_recall query=` |
-| Is this bug or task already filed? | `ddflow similar "<title>"` | `ddflow_similar text=` |
-| Which titles contain a word? | `ddflow task list --match <word> --limit 0` | `ddflow_list kind=task match=` |
+| What can start now? | `ddflow next --phase <phase>` | `ddflow_next phase=<phase>` |
+| What was decided or learned about X? | `ddflow recall "<X>"` | `ddflow_recall query="<X>"` |
+| Is this bug or task already filed? | `ddflow similar "<title>"` | `ddflow_similar text="<title>"` |
+| Which titles contain a word? | `ddflow task list --match <word> --limit 0` | `ddflow_list kind=task match=<word> limit=0` |
 
-A list is complete only when it prints no `PARTIAL` notice. A task recorded as done is a record,
-not proof that the feature works: look at its merge commit and its tests before you say so.
+A list is complete only when the shell prints no `PARTIAL` notice and an MCP result is not marked
+`truncated`; `limit 0` gives 1000 rows at most, so page on with `offset` or narrow the filter. A
+task recorded as done is a record, not proof that the feature works: look at its merge commit and
+its tests before you say so.
 
 ---
 
