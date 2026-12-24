@@ -231,6 +231,8 @@ def test_an_event_commit_never_takes_a_merge_begun_by_hand_as_its_own(tmp_path, 
     assert (repo / ".git" / "MERGE_MSG").exists()
     run(repo, "commit", "--no-edit", "-q")  # the person concludes their merge
     assert landed(repo, "b")
+    lines = run(repo, "show", f"main:{EVENTS}/x.jsonl")
+    assert lines == '{"n": 1}\n{"n": 2}', "the merge took the event lines back out"
 
 
 def test_the_event_door_looks_again_for_a_merge_begun_by_hand(tmp_path, monkeypatch):
@@ -324,6 +326,14 @@ def test_a_host_without_a_process_table_waits_the_old_git_out(tmp_path, monkeypa
     long_ago = record.stat().st_mtime - 2 * G.GIT_TIMEOUT - 1
     os.utime(record, (long_ago, long_ago))
     assert merge(repo, "b").ok and landed(repo, "b")
+
+
+def test_an_oversize_record_is_never_read(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    monkeypatch.setattr(LEFT.MP, "_MERGE_MSG_MAX_BYTES", 10)
+    monkeypatch.setattr(LEFT.RFS, "read_regular_file_nofollow", lambda _p: pytest.fail("read"))
+    assert LEFT.recorded(repo) is None
 
 
 @pytest.mark.parametrize("token", ["", "abc", "z" * 32])

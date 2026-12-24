@@ -379,6 +379,34 @@ def test_a_commit_msg_hook_that_rewrites_the_subject_is_skipped_now(repo, monkey
     assert _git(repo, "log", "-1", "--format=%s") == "events: mine", "the hook was not skipped"
 
 
+def test_no_hook_and_no_failing_git_log_can_mislead_the_event_commit(repo, monkeypatch):
+    """The commit is known by the id git wrote it under, so nothing a hook prints or stages and
+    nothing `git log` cannot answer decides which commit is ours: no hook runs, no log is read."""
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    for name in ("post-commit", "prepare-commit-msg", "commit-msg", "pre-commit"):
+        hook = repo / ".git" / "hooks" / name
+        hook.write_text(f'#!/bin/sh\necho "[abc1234] previous"\ntouch "{repo}/{name}.ran"\n')
+        hook.chmod(0o755)
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    with shard.open("a") as f:
+        f.write(shard.read_text().splitlines()[-1] + "\n")
+    before = _git(repo, "rev-parse", "HEAD")
+    real = eventcommit.W.git
+
+    def cannot_log(root, *args, **kw):
+        if args and args[0] == "log":
+            return eventcommit.G.GitResult(1, "", "boom")
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", cannot_log)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert sha == _git(repo, "rev-parse", "HEAD") and note == "", (sha, note)
+    assert _git(repo, "rev-parse", "HEAD^") == before
+    assert not list(repo.glob("*.ran"))
+
+
 def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):
     p = repo / ".ddflow" / "events" / name
     p.write_text('{"a": 1}\n')

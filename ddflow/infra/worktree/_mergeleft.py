@@ -82,7 +82,10 @@ def recorded(tree: Path) -> Attempt | None:
     """The attempt whose process died before it settled, or None (an unreadable record too:
     nothing is ever put back on a guess)."""
     where = _record_path(tree)
-    body = RFS.read_regular_file_nofollow(where) if where is not None else None
+    held = MP._path_identity(where)
+    if where is None or held is None or held[3] > MP._MERGE_MSG_MAX_BYTES:
+        return None
+    body = RFS.read_regular_file_nofollow(where)
     if not body:
         return None
     try:
