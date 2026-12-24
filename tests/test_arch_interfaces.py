@@ -8,8 +8,10 @@ one example of each kind; the ratchet must fail a NEW call site and a baselined 
 
 from __future__ import annotations
 
-import time
+import ast
 from pathlib import Path
+
+from _work import lines_run, slow_clock
 
 from ddflow.services import archdeps as A
 from ddflow.services import archifaces as I
@@ -21,7 +23,7 @@ BASELINE = ROOT / "tests" / "arch_baselines" / "arch_interfaces.txt"
 
 def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
     pkg = tmp_path / "ddflow"
-    pkg.mkdir(exist_ok=True)
+    pkg.mkdir(parents=True, exist_ok=True)
     for name, src in files.items():
         target = pkg / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -351,8 +353,6 @@ def test_real_tree_ratchet_against_committed_baseline():
 
 
 def test_proc_adapter_has_one_shell_spawn_boundary(tmp_path: Path):
-    import ast
-
     proc_files = sorted((ROOT / "ddflow" / "adapters").glob("proc*.py"))
     files = {f"adapters/{p.name}": p.read_text() for p in proc_files}
     repo = _tree(tmp_path, files)
@@ -377,10 +377,53 @@ def test_proc_adapter_has_one_shell_spawn_boundary(tmp_path: Path):
     assert boundaries == [("proc.py", "_popen_shell")], boundaries
 
 
-def test_scan_is_cheap_enough_for_the_suite():
-    started = time.process_time()  # CPU time: immune to a preempted runner
-    I.scan(ROOT)
-    assert time.process_time() - started < 15
+#: Lines executed per AST node scanned. Measured 2026-12-23 on this repository's own modules: 48,
+#: whatever the size of the module or of the tree.
+SCAN_LINES_PER_NODE = 75
+#: Real modules with every kind of site: a process adapter and a verb that starts lanes.
+SCAN_SAMPLE = ("adapters/proc.py", "api/spawn_run.py")
+
+
+def test_scan_is_cheap_enough_for_the_suite(tmp_path, monkeypatch):
+    """In work, not seconds (B61774e119c): a scan costs the same per node in modules twice as long
+    and in a tree of four times as many files. The parser runs in C, where no line is counted: its
+    work is bounded by its input, the bytes of each file, once."""
+    parsed, real = [], ast.parse
+
+    def parse(source, *a, **kw):
+        parsed.append(len(source if isinstance(source, bytes) else source.encode()))
+        return real(source, *a, **kw)
+
+    monkeypatch.setattr(ast, "parse", parse)
+    future = "from __future__ import annotations"
+    texts = [(ROOT / "ddflow" / n).read_text().replace(future, "") + "\n" for n in SCAN_SAMPLE]
+    small = {f"m{i}.py": text for i, text in enumerate(texts)}
+    long = {name: text * 2 for name, text in small.items()}
+    one_site = "import os\n\nx = os.environ.get('HOME')\n"
+    few, many = ({f"f{i}.py": one_site for i in range(n)} for n in (100, 400))
+    I.scan(_tree(tmp_path / "warm", {"m.py": ""}))  # the harness tables are read once a process
+
+    def cost(label: str, files: dict[str, str]) -> float:
+        nodes = sum(sum(1 for _ in ast.walk(real(text))) for text in files.values())
+        repo = _tree(tmp_path / label, files)
+        parsed.clear()
+        lines, census = lines_run(lambda: I.scan(repo))
+        assert census.families and census.unparsed == ()
+        sizes = sorted(len(text.encode()) for text in files.values())
+        assert sorted(parsed) == sizes, f"{label}: {len(parsed)} parses of {len(files)} files"
+        return lines / nodes
+
+    short = cost("small", small)
+    assert short < SCAN_LINES_PER_NODE
+    assert cost("long", long) < 1.1 * short, "the cost per node grows with the module"
+    assert cost("many", many) < 1.1 * cost("few", few), "the cost per node grows with the tree"
+
+
+def test_a_slow_host_does_not_fail_the_scan_budget(tmp_path, monkeypatch):
+    """B61774e119c: 21.4 CPU-seconds against 15 in a ci gate at load 102-118; CPU time stretches
+    on a busy host like elapsed time does."""
+    slow_clock(monkeypatch)
+    test_scan_is_cheap_enough_for_the_suite(tmp_path, monkeypatch)
 
 
 def test_api_view_carries_interfaces_and_baseline_text():

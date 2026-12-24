@@ -51,19 +51,27 @@ def moves_waves(ev) -> bool:
     return True
 
 
+def appender(log):
+    """Who ``log`` writes as, for `own_appends`: the name, or for a log whose name would cost a
+    load of the log (the pre-tool hook's) a callable that asks when something was appended."""
+    return (lambda: log.agent_id) if getattr(log, "unnamed", False) else log.agent_id
+
+
 @contextlib.contextmanager
 def own_appends(root, who, counts=moves_waves, scope=_SCOPE):
     """Counts the events THIS process appends for the caller while the block runs.
 
     Counted by the append hook, not by shard size: a shard is keyed by agent name, so a
     second PROCESS using the same name grows it too, and that is not this command's write
-    (Bc5d4aafb98, rule r-read-verbs-read-only). ``scope`` is the caller's own context
+    (Bc5d4aafb98, rule r-read-verbs-read-only). ``who`` may be a callable (`appender`), asked at
+    an append (its answer is the context's, resolved once). ``scope`` is the caller's own context
     variable: two counters nest only when each has one."""
     seen = [0]
     token = object()
+    name = who if callable(who) else lambda: who
 
     def hook(wlog, ev, _start, _end):
-        if scope.get() is token and wlog.root == root and ev.agent == who and counts(ev):
+        if scope.get() is token and wlog.root == root and counts(ev) and ev.agent == name():
             seen[0] += 1
 
     APPEND_HOOKS.append(hook)
@@ -90,8 +98,9 @@ def keep_stamped(repo: Path, cfg, log, agent: str = ""):
             # would write the feature's own events into the live shared log (Bf4eaec64a6).
             and not PATHS.running_from_linked_worktree_against(repo)
         )
-        # the identity derives lazily and may fail: resolved HERE, inside the guard
-        counter = own_appends(log.root, log.agent_id) if on else None
+        # the identity derives lazily and may fail: resolved HERE, inside the guard; a caller not
+        # named yet is asked at an append, whose hooks may fail without failing the append
+        counter = own_appends(log.root, appender(log)) if on else None
     except Exception:  # stamping must never break the command it follows
         on, counter = False, None
     if not on:

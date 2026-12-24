@@ -30,7 +30,7 @@ from ...services import hostline as HL
 from ...services import leases as LS
 from ...services import promotions as PM
 from ...services import why_not_running as WNR
-from .._base import _load
+from .._base import _load, events_or_read
 from ..lane_chains import lane_chains
 from .planning import plan_for_offer
 from .reservations import WAITABLE
@@ -156,7 +156,7 @@ def _whys(st, cfg, log, ids: list[str]) -> dict[str, str]:
     """item id -> why it is not running (`services.why_not_running`), for the listed items."""
     if not ids:
         return {}
-    events = log.read_all()
+    events = events_or_read(log, st)
     now = CLOCK.wall()
     found = {i: WNR.derive(st, cfg, events, i, now=now) for i in ids}
     return {i: w["line"] for i, w in found.items() if w}
