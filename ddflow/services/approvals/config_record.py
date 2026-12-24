@@ -8,7 +8,7 @@ guard would have refused.
 
 What the record can and cannot show: it shows THAT a protected value changed outside ddflow. It
 does not show who changed it, and it proves nothing against a process that also rewrites the record
-(same user, same rights). The first record is the state it was made from: nothing before it is
+(same user, same rights). A record that cannot be read is said, never taken for "no change". The first record is the state it was made from: nothing before it is
 vouched for. It reports; it never changes which value applies.
 """
 
@@ -20,7 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ...adapters.fsio import LockTimeout, atomic_write, file_lock
+from ...adapters.fsio import LockTimeout, atomic_write, file_lock, read_text
 from ...adapters.toml import TomlLibIo
 from ...config import RENAMED, Config
 from ...config_sections._layers import read_toml
@@ -63,16 +63,22 @@ def said_by(tables: Iterable[Mapping[str, Any]]) -> Said:
     return json.loads(json.dumps(out, default=str))
 
 
+def _table(path: Path, text: str | None) -> dict[str, Any]:
+    """The table in ``path`` ({} when there is no such file), or in ``text`` when that is given."""
+    if text is not None:
+        return TomlLibIo().loads(text)
+    try:
+        return read_toml(path)
+    except FileNotFoundError:
+        return {}
+
+
 def state(repo: Path, texts: Mapping[Path, str] | None = None) -> Said | None:
     """What the files say now (``texts``: a file's text taken instead of its content), or None when
     one cannot be read: its own finding, reported elsewhere."""
     given = {p.resolve(): t for p, t in (texts or {}).items()}
     try:
-        return said_by(
-            TomlLibIo().loads(given[p.resolve()]) if p.resolve() in given else read_toml(p)
-            for p in files(repo)
-            if p.resolve() in given or p.is_file()
-        )
+        return said_by(_table(p, given.get(p.resolve())) for p in files(repo))
     except Exception as exc:  # any unreadable layer, a merge conflict included
         if isinstance(exc, _SOFT) or hasattr(exc, "exit_code"):
             return None
@@ -112,7 +118,7 @@ def loosened(before: Said, now: Said) -> list[str]:
 def _read(repo: Path) -> dict[str, Any] | None:
     """The record, {} when there is none yet, None when it cannot be read."""
     try:
-        data = json.loads(path_of(repo).read_text(encoding="utf-8"))
+        data = json.loads(read_text(path_of(repo)))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -137,13 +143,23 @@ def drift(repo: Path) -> list[str]:
             with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
                 _save(repo, now, [])
             return []
-        coming: dict[str, list[Any]] = {}
-        for change in record.get("coming", []):  # approved in a worktree, landing by a merge
-            for key, value in change.items():
-                coming.setdefault(key, []).append(value)
-        return [k for k in loosened(record["said"], now) if now.get(k) not in coming.get(k, [])]
+        return _less_landed(repo, record, now, loosened(record["said"], now))
     except _SOFT:
         return []
+
+
+def _less_landed(repo: Path, record: dict[str, Any], now: Said, found: list[str]) -> list[str]:
+    """``found`` without the changes that were approved in a worktree and have now landed. Each
+    approval settles its value once: it is taken off the list and the value becomes the record, so
+    going back and then changing it by hand is a new change."""
+    coming = record.get("coming", [])
+    landed = {k for k in found for change in coming if k in change and change[k] == now.get(k)}
+    if landed:
+        said = {**record["said"], **{k: now[k] for k in landed}}
+        left = [{k: v for k, v in change.items() if k not in landed} for change in coming]
+        with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
+            _save(repo, said, [change for change in left if change])
+    return [k for k in found if k not in landed]
 
 
 def wrote(
@@ -175,6 +191,12 @@ def wrote(
 
 def note(repo: Path) -> str:
     """The one line doctor and the brief carry, "" when nothing changed outside ddflow."""
+    if _read(repo) is None:
+        return (
+            "may have changed outside ddflow: .ddflow/local/config-record.json cannot be read, so "
+            "nothing can be compared. The operator checks the config files, then deletes the record "
+            "from their own shell; the next look starts a new one."
+        )
     found = drift(repo)
     if not found:
         return ""

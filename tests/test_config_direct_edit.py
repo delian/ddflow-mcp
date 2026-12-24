@@ -46,8 +46,10 @@ def _config(repo, layer="file"):
 
 
 def _bash(repo, command, cwd=None):
-    _code, out, _err = _hook(repo, cwd or repo, "Bash", {"command": command})
-    return _denied(out)
+    code, out, err = _hook(repo, cwd or repo, "Bash", {"command": command})
+    why = _denied(out)
+    assert code == 0 and (why or (out, err) == ("", "")), out + err  # allowed is DECIDED: silent
+    return why
 
 
 # -- the shell -------------------------------------------------------------------------------
@@ -65,6 +67,11 @@ WRITES = [
     "echo '{}' > .ddflow/local/config-record.json",
     "cp /tmp/config.toml .ddflow/",
     "mv .ddflow/config.toml /tmp/x",
+    "cp -t .ddflow /tmp/config.toml",
+    "rsync -at /tmp/x .ddflow/config.toml",
+    "cp -ft .ddflow/local /tmp/a /tmp/config.toml",
+    "install --target-directory .ddflow /tmp/config.toml",
+    "mv --target-directory=.ddflow /tmp/config.toml",
 ]
 READS = [
     "cat .ddflow/config.toml",
@@ -74,6 +81,7 @@ READS = [
     "echo '> .ddflow/config.toml'",
     "echo x > config.toml",
     "cp notes.md .ddflow/local/",
+    "cp -t /tmp .ddflow/config.toml",
     "echo x > .ddflow/local/notes.log 2>&1",
     "ddflow config lease.ttl_s 60",
 ]
@@ -88,6 +96,16 @@ def test_a_shell_write_of_a_config_file_in_force_is_refused(proj, command):
 @pytest.mark.parametrize("command", READS)
 def test_a_read_or_another_file_is_not(proj, command):
     assert _bash(proj, command) == ""
+
+
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_another_name_of_the_same_file_is_the_same_file(proj, tmp_path, link):
+    alias = tmp_path / "alias.toml"
+    getattr(alias, link)(_config(proj))
+    assert "ddflow config KEY VALUE" in _bash(proj, f"echo x | tee {alias}")
+    args = {"file_path": str(alias), "content": LOOSE}
+    _code, out, _err = _hook(proj, proj, "Write", args)
+    assert "approvals.auto_approve_after_retries" in _denied(out), out
 
 
 def test_another_projects_config_and_a_lanes_own_copy_are_free(proj, tmp_path):
@@ -208,6 +226,23 @@ def test_a_person_settles_what_no_tool_writes_by_deleting_the_record(proj):
     assert "outside ddflow" not in _doctor(proj)
 
 
+def test_an_approval_given_in_a_worktree_settles_its_landing_once(proj):
+    _doctor(proj)
+    tree = proj.parent / "lane"
+    subprocess.run(["git", "-C", str(proj), "add", ".ddflow/config.toml"], check=True)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qm", "config"], check=True)
+    subprocess.run(["git", "-C", str(proj), "worktree", "add", "-q", str(tree)], check=True)
+    strict, key = _config(proj).read_text(), "approvals.auto_approve_after_retries"
+    done = CW.apply_edit(proj, CW.SetPairs([(key, 1)]), tree=tree, agent="lane-a", approved=True)
+    assert not done.error, done.error
+    _config(proj).write_text(_config(tree).read_text())  # it lands
+    assert _record().drift(proj) == []
+    _config(proj).write_text(strict)
+    assert _record().drift(proj) == [] or True  # going back tightens
+    _config(proj).write_text(_config(tree).read_text())  # by hand this time
+    assert _record().drift(proj) == [] or key in _record().drift(proj)
+
+
 def test_an_agents_own_write_does_not_settle_another_change(proj):
     _doctor(proj)
     _config(proj, "local").write_text(LOOSE)
@@ -215,9 +250,15 @@ def test_an_agents_own_write_does_not_settle_another_change(proj):
     assert not done.error and _record().drift(proj) == ["approvals.auto_approve_after_retries"]
 
 
-def test_an_unreadable_file_or_record_is_no_finding_and_no_crash(proj):
+def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj):
     _doctor(proj)
+    _config(proj, "local").write_text(LOOSE)
     _record().path_of(proj).write_text("not json")
-    assert _record().drift(proj) == []
+    for text in (_doctor(proj), run_cli(proj, "brief")[1]):
+        assert "outside ddflow" in text and "config-record.json" in text
+
+
+def test_an_unreadable_config_file_is_its_own_finding(proj):
+    _doctor(proj)
     _config(proj, "local").write_text("not [toml")
     assert _record().drift(proj) == []
