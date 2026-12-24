@@ -11,6 +11,7 @@ from pathlib import Path
 from ...adapters.clock import DEFAULT as CLOCK
 from ...core.redact import mask_secrets
 from ...core.redact_errors import PatternError
+from . import lens as LENS
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -73,7 +74,7 @@ def _race(
     tick_s: float = 0,
     tree: Path | None = None,
     secret_patterns: tuple[str, ...] = (),
-    replies: list[str] | None = None,
+    origin: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, str]]:
     """(content, error) for every chunk: chunks in parallel, ``rev.hedge`` copies each.
 
@@ -89,11 +90,14 @@ def _race(
     event log's parse cache is not safe to touch from a worker (roborev 827). A review
     used to say nothing between its first line and its last for half an hour, and an
     agent watching a silent tool kills it (bug B9d8bd466c3); meanwhile the lease it
-    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1). ``replies`` collects the id of each reply.
+    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1). ``origin`` collects each request's
+    digest and each reply's id (`lens.question`).
     """
 
     if not users:  # `review` refuses an empty diff first; this is for any other caller
         return []
+    if origin is not None:
+        origin["questions"].extend(LENS.question(rev.model, system, u) for u in users)
     hedge = max(1, int(rev.hedge))
     n = len(users)
     cap = _concurrency(rev, n)
@@ -108,7 +112,9 @@ def _race(
         remaining = rev.total_budget_s - (CLOCK.wall() - started)
         if remaining <= 0:
             return "", f"total budget {rev.total_budget_s}s exhausted before it started"
-        _running.replies = replies  # where this thread's reply ids go (`note_reply`)
+        _running.replies = (
+            origin["replies"] if origin else None
+        )  # where this thread's reply ids go (`note_reply`)
         content, error = _bounded(
             rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
         )

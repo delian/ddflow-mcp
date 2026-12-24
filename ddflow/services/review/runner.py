@@ -24,7 +24,6 @@ from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
-from . import lens as LENS
 from . import login as LG
 from .engine import (
     DID_NOT_CONVERGE,
@@ -409,8 +408,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         # absorption speak chunk numbers.
         res.waves = _waves(rev, len(users))
         _race_ = sys.modules[__package__]._race
-        replies: list[str] = []
-        res.origin = {"prompt_sha": LENS.prompt_sha(system, users), "replies": replies}
+        res.origin = {"questions": [], "replies": []}  # filled by each race, the retries' too
 
         first = _race_(
             rev,
@@ -422,7 +420,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             tick_s=tick_s,
             tree=tree,
             secret_patterns=secret_patterns,
-            replies=replies,
+            origin=res.origin,
         )
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
@@ -446,7 +444,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 rounds=split_rounds,
                 partial=partial,
                 secret_patterns=secret_patterns,
-                replies=replies,
+                origin=res.origin,
             )
             _say_retried(first, results, wanted, _keep, progress)
 

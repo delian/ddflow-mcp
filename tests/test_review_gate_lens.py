@@ -104,7 +104,7 @@ def test_each_gate_is_asked_its_own_question(repo, endpoint, calls):
     gates = _gates(repo)
     assert gates["rubber_duck"].outcome == gates["critic"].outcome == "passed"
     said = [gates[g].evidence["review_sources"][0] for g in ("rubber_duck", "critic")]
-    assert said[0]["prompt_sha"] != said[1]["prompt_sha"]
+    assert said[0]["questions"] and said[0]["questions"] != said[1]["questions"]
     assert said[0]["replies"] == ["chatcmpl-1@1001"] and said[1]["replies"] == ["chatcmpl-2@1002"]
 
 
@@ -151,6 +151,52 @@ def test_the_same_question_to_a_reviewer_without_reply_ids_is_no_second_review(
     assert _gates(repo)["critic"].outcome == "unavailable"
 
 
+def test_one_chunk_the_other_gate_already_asked_is_no_review_of_it(repo, endpoint, monkeypatch):
+    """A re-run of one chunk repeats one question of the other gate's longer review (roborev 8000)."""
+    small = _reviewer("fake", '"critic", "rubber_duck"') + "max_chunk_chars = 1200\n"
+    _setup(repo)
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text("[worktree]\nenabled = false\n[review]\ncombined_under_lines = 0\n" + small)
+    for name in ("y.py", "z.py"):
+        (repo / name).write_text("".join(f"v{n} = {n}  # a line of {name}\n" for n in range(40)))
+    _git(repo, "add", "y.py", "z.py")
+    _git(repo, "commit", "-qm", "more work")
+
+    def without_id(*args):
+        body, err = endpoint(*args)
+        return {"choices": body["choices"]}, err
+
+    monkeypatch.setattr(RV, "_post_json", without_id)
+    api.review(repo, gate="critic", item="T1", branch="feat")
+    assert _gates(repo)["critic"].evidence["chunks_total"] > 1, "not the case this test is about"
+    _same_question(monkeypatch)
+    api.review(repo, gate="rubber_duck", item="T1", branch="feat")
+    before = _gates(repo)["critic"]
+
+    out = api.review(repo, gate="critic", item="T1", branch="feat", chunks=[1])
+
+    assert out.exit == 3 and "no second review for critic" in out.reason, out.reason
+    assert _gates(repo)["critic"].at == before.at, "the record it would have merged into changed"
+
+
+def test_a_record_that_cannot_be_read_back_is_not_taken_for_none(repo, endpoint):
+    """Whether the other gate got this answer cannot be told, so it is no second review."""
+    _setup(repo)
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(
+        config.read_text() + "[log]\nevidence_blobs = true\nevidence_blob_min_bytes = 1\n"
+        'evidence_blob_keys = ["review_sources"]\n'
+    )
+    api.review(repo, gate="rubber_duck", item="T1", branch="feat")
+    blobs = [p for p in (repo / ".ddflow" / "blobs").rglob("*") if p.is_file()]
+    assert blobs, "not the case this test is about"
+    for blob in blobs:
+        blob.unlink()
+    api.review(repo, gate="critic", item="T1", branch="feat")
+    critic = _gates(repo)["critic"]
+    assert critic.outcome == "unavailable" and "cannot be told" in critic.reason, critic.reason
+
+
 def test_another_reviewer_is_asked_when_the_first_only_repeats_itself(repo, endpoint, monkeypatch):
     order = '[review]\ncombined_under_lines = 0\npriority_default = ["fake", "other"]\n'
     other = _reviewer("other", '"critic", "rubber_duck"').replace("gemini-2.5-pro", "gemini-3")
@@ -170,7 +216,7 @@ def test_a_gates_own_earlier_answer_stays_its_answer_and_is_named(repo, endpoint
     for _round in range(2):
         out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
     assert endpoint.prompts[0] == endpoint.prompts[1], "not the case this test is about"
-    assert "same reply as in an earlier round" in out.data["text"], out.data["text"]
+    assert "a reply of an earlier round again" in out.data["text"], out.data["text"]
     assert _gates(repo)["critic"].outcome == "passed"
 
 
