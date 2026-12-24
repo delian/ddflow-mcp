@@ -145,6 +145,14 @@ class Bug:
         return STOPPED_FAILING if self.stopped_at else ""
 
     @property
+    def failure(self) -> dict[str, str]:
+        """What passing runs must answer: the last recorded failure, and the last reopen (which
+        says the evidence before it proved nothing). A pass and a closure carry it, so one made
+        without knowing of either counts for nothing, wherever a merge of the logs sorts it."""
+        keys = ("failed_sha", "failed_run", "reopened_at")
+        return {k: getattr(self, k) for k in keys}
+
+    @property
     def closed_at(self) -> str:
         """When the closure `resolution` names was recorded, "" while open."""
         return self.fixed_at or self.invalid_at or self.stopped_at

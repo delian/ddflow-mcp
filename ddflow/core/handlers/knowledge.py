@@ -176,15 +176,14 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
 
 
 def _answers_last_failure(bug: Bug, data: dict[str, Any]) -> bool:
-    """Whether the event's evidence is about ``bug``'s last recorded failure, not an older one."""
-    told = (str(data.get("failed_sha") or ""), str(data.get("failed_run") or ""))
-    return told == (bug.failed_sha, bug.failed_run)
+    """Whether the event's evidence is about what ``bug`` waits for now (`Bug.failure`)."""
+    return all(str(data.get(k) or "") == v for k, v in bug.failure.items())
 
 
 def _h_bug_run_passed(st: State, ev: Event) -> None:
     """One whole-suite run passed every test the bug names. A run delivered twice is one run;
     a pass on the commit that failed shows an intermittent test, not a repaired one. The event
-    names the failure it answers (`failed_sha`, `failed_run`): one written by a clone that had not
+    names the failure it answers (`Bug.failure`): one written by a clone that had not
     seen the bug's last failure says nothing about it, wherever a merge of the logs sorts it."""
     sha, run = str(ev.data.get("sha") or ""), str(ev.data.get("run") or "")
     bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))

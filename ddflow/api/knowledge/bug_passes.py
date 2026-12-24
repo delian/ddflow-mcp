@@ -52,8 +52,7 @@ def close_stopped(log, cfg, bug: str, *, by_hand: bool = False) -> O.Outcome:
             return O.refused(KIND, f"bug {bug} stays open: {worked}.", id=bug, held=worked)
         runs = [{"sha": p["sha"], "run": p["run"]} for p in rec.passes]
         evidence: dict[str, Any] = {
-            "failed_sha": rec.failed_sha,
-            "failed_run": rec.failed_run,
+            **rec.failure,
             "passed_sha": runs[-1]["sha"],
             "runs": runs,
         }

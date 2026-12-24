@@ -147,8 +147,7 @@ def test_a_bug_that_fails_again_after_a_pass_is_flaky_and_stays_open(repo):
 def test_a_pass_on_the_very_commit_that_failed_is_flaky_not_progress(repo):
     _, sha = _run(repo, *RED)
     held = _bug(repo)
-    answers = {"failed_sha": held.failed_sha, "failed_run": held.failed_run}
-    passed = {"sha": sha[:12], "run": "r1", **answers}
+    passed = {"sha": sha[:12], "run": "r1", **held.failure}
     _load(repo, "")[0].append("bug.run_passed", held.id, passed)
     assert _bug(repo).flaky and _bug(repo).open
 
@@ -344,6 +343,22 @@ def test_a_bug_another_clones_failure_reopened_gets_a_live_task_even_on_a_green_
     _run(repo, *GREEN)
     task = _state(repo).items[_bug(repo).fix_task]
     assert not task.removed and not task.terminal and _bug(repo).open
+
+
+def test_evidence_from_before_a_reopen_supports_nothing_after_it():
+    failed = {"failed_sha": "a" * 40, "failed_run": "r0"}
+    found = _ev(1, "bug.found", {"suite_run": {"sha": "a" * 40, "run": "r0"}})
+    old = {"sha": "b" * 40, "run": "p1", **failed}
+    runs = [{"sha": "b" * 40, "run": "p1"}]
+    closed = {**failed, "passed_sha": "b" * 40, "runs": runs}
+    reopened = _ev(4, "bug.reopened", {"reason": "seen again by hand"})
+    late = [_ev(5, "bug.run_passed", old), _ev(6, "bug.stopped_failing", closed)]
+    early = [_ev(2, "bug.run_passed", old), _ev(3, "bug.stopped_failing", closed)]
+    for events in ([found, reopened, *late], [found, *early, reopened]):
+        bug = fold(events).bugs["B1"]
+        assert bug.open and bug.passes == []
+    new = _ev(7, "bug.run_passed", {**old, "run": "p2", "reopened_at": reopened.ts})
+    assert len(fold([found, *early, reopened, new]).bugs["B1"].passes) == 1
 
 
 def test_the_same_failing_run_told_twice_is_one_failure():

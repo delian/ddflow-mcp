@@ -236,6 +236,7 @@
    "fields": {
     "failed_run": ["str"],
     "failed_sha": ["str"],
+    "reopened_at": ["str"],
     "run": ["str"],
     "sha": ["str"]
    },
@@ -246,6 +247,7 @@
     "failed_run": ["str"],
     "failed_sha": ["str"],
     "passed_sha": ["str"],
+    "reopened_at": ["str"],
     "runs": ["list"]
    },
    "v": 1

@@ -28,14 +28,9 @@ from .gates import Evidence, record
 from .knowledge import bug_file_tasks, bug_found, close_stopped
 
 
-def failure_of(bug: Any) -> tuple[str, str]:
-    """Which recorded failure is ``bug``'s last."""
-    return bug.failed_sha, bug.failed_run
-
-
-def open_failures(st: Any) -> dict[str, tuple[str, str]]:
+def open_failures(st: Any) -> dict[str, dict[str, str]]:
     """Each open bug's last failure, by bug id (`SuiteRun.before`)."""
-    return {b.id: failure_of(b) for b in st.bugs.values() if b.open}
+    return {b.id: b.failure for b in st.bugs.values() if b.open}
 
 
 @dataclass
@@ -56,7 +51,7 @@ class SuiteRun:
     run_id: str = field(default_factory=lambda: f"deferred-{ENTROPY.uuid4()}")
     #: The last failure of each open bug as the run began (`open_failures`): a bug that failed
     #: again meanwhile is not credited with a pass that began before that failure.
-    before: dict[str, tuple[str, str]] = field(default_factory=dict)
+    before: dict[str, dict[str, str]] = field(default_factory=dict)
     #: The runner's per-test results file (`TestRunner.report_env`), "" when it wrote none.
     report: str = ""
     #: Bugs reopened, closed as stopped failing, ready but held by work on their fix task (why),
@@ -183,12 +178,10 @@ class SuiteRun:
         with transaction_state(log) as now:
             for bid in passed:
                 bug = now.bugs.get(bid)
-                if bug is None or not bug.open or failure_of(bug) != self.before.get(bid):
+                if bug is None or not bug.open or bug.failure != self.before.get(bid):
                     self.uncredited[bid] = "it was filed, closed or failed again during the run"
                 elif len(bug.passes) < needed:  # enough proves no more
-                    failed_sha, failed_run = failure_of(bug)
-                    answers = {"failed_sha": failed_sha, "failed_run": failed_run}
-                    log.append("bug.run_passed", bid, {**self.facts, **answers})
+                    log.append("bug.run_passed", bid, {**self.facts, **bug.failure})
         passed = [bid for bid in passed if bid not in self.uncredited]
         for bid in passed if cfg.bugs.close_after_passes else ():
             out = close_stopped(log, cfg, bid)
