@@ -41,6 +41,7 @@ from ...core.globs import inside
 from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
+from ...services import guard_runs as GR
 from ...services import harnessreg
 from ...services import question_route as QR
 from ...services import roborev_routes as RR
@@ -511,15 +512,23 @@ def command_verdict(
     command = tool_args(payload).get("command")
     if tool.lower() not in shell_tools(cfg.hooks.shell_tools) or not isinstance(command, str):
         return 0, ""
-    refusal = FB.check(command, cfg, cwd=cwd)
-    if refusal is None:
-        return _route_verdict(command, cwd)
-    if on_refusal is not None:
-        try:  # the audit note is best effort: a refusal never becomes an allowed call
-            on_refusal(refusal)
-        except _FAIL_OPEN as exc:
-            return REFUSE, f"{refusal.message()} (not recorded: {type(exc).__name__})"
-    return REFUSE, refusal.message()
+
+    def listed() -> tuple[int, str] | None:
+        refusal = FB.check(command, cfg, cwd=cwd)
+        if refusal is None:
+            return None
+        with GR.Attempt() as noted:  # the audit note is best effort, whatever it raises
+            if on_refusal is not None:
+                on_refusal(refusal)
+        lost = f" (not recorded: {type(noted.error).__name__})" if noted.error else ""
+        return REFUSE, f"{refusal.message()}{lost}"
+
+    return GR.first_refusal((listed, lambda: _refused(_route_verdict(command, cwd)))) or (0, "")
+
+
+def _refused(answer: tuple[int, str]) -> tuple[int, str] | None:
+    """A verdict as `guard_runs` reads one: None unless it refuses."""
+    return answer if answer[0] else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -535,21 +544,27 @@ def main(argv: list[str] | None = None) -> int:
         cwd = Path(payload.get("cwd") or os.getcwd()) if isinstance(payload, dict) else Path.cwd()
         repo = Path(a.repo)
         cfg = Config.load(repo)
-        paths = paths_of(payload, cfg.locks.write_tools)
-        code, msg = denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)
-        if code == 0:
-            code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
-        if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it
-            ccode, cmsg = command_verdict(
-                payload,
-                cfg,
-                cwd,
-                lambda r: FB.record(
-                    EventLog(repo, a.agent, log_cfg=cfg.log), cfg, r, "", "lane-plugin"
-                ),
+        said = ""  # the lease check's note on a call it allowed
+
+        def lease() -> tuple[int, str] | None:
+            nonlocal said
+            paths = paths_of(payload, cfg.locks.write_tools)
+            root = Path(a.worktree) if a.worktree else None
+            code, said = verdict(repo, a.agent, paths, cwd, root)
+            return _refused((code, said))
+
+        def record(refusal: Any) -> None:
+            log = EventLog(repo, a.agent, log_cfg=cfg.log)
+            FB.record(log, cfg, refusal, "", "lane-plugin")
+
+        found = GR.first_refusal(
+            (
+                lambda: _refused(denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)),
+                lease,
+                lambda: _refused(command_verdict(payload, cfg, cwd, record)),
             )
-            if ccode:
-                code, msg = ccode, cmsg
+        )
+        code, msg = found or (0, said)
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0

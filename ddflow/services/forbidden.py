@@ -23,7 +23,8 @@ from __future__ import annotations
 import os
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,10 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     heredoc_substitutions,
 )
 from .forbidden_venv import refusal as venv_refusal
+from .guard_runs import first_refusal
+
+#: One question about one command: its refusal, or None.
+Guard = Callable[[], Refusal | None]
 
 SOURCE = "forbidden-command"
 #: `DDFLOW_HOOKS_ALLOW=pkill,git stash` lifts those entries for one session; `all` lifts all.
@@ -531,24 +536,23 @@ def _pytest_refusal(words: list[str]) -> Refusal | None:
     return None
 
 
-def _data_refusal(
+def _data_guards(
     words: list[str],
     cwd: str | Path,
-    lifted: set[str] | None = None,
-    env: dict[str, str] | None = None,
-    places: tuple[str, ...] = (),
-    adrift: bool = False,
-) -> Refusal | None:
-    """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
+    lifted: set[str],
+    env: dict[str, str],
+    places: tuple[str, ...],
+    adrift: bool,
+) -> Iterator[Guard]:
+    """The data-aware guards (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
     install from a worktree into the shared `.venv` (`DDFLOW_HOOKS_ALLOW=shared-venv`)."""
-    return (
-        _discard_refusal(words, cwd, places, adrift or ANYWHERE in places)
-        or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set(), places)
-        or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
-        or venv_refusal(words, cwd, env or {}, lifted or set())
-    )
+    yield partial(_discard_refusal, words, cwd, places, adrift or ANYWHERE in places)
+    yield partial(_gate_kill_refusal, words, cwd)
+    yield partial(path_refusal, words, lifted, places)
+    if "pytest" not in lifted:
+        yield partial(_pytest_refusal, words)
+    yield partial(venv_refusal, words, cwd, env, lifted)
 
 
 def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
@@ -579,17 +583,15 @@ def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
 
 
 def _listed_refusal(
-    words: list[str], entries: list[str], lifted: set[str], primary: Callable[[], bool]
+    words: list[str], raw: str, lifted: set[str], primary: Callable[[], bool]
 ) -> Refusal | None:
-    """The forbidden-command entry `words` matches, or None."""
-    for raw in entries:
-        entry = " ".join(raw.removesuffix(PRIMARY).split())
-        if entry in lifted or not matches(entry, words):
-            continue
-        if raw.endswith(PRIMARY) and not primary():
-            continue
-        return Refusal(entry, _shown(words), _instead(entry, words))
-    return None
+    """The refusal of `words` by the forbidden-command entry `raw`, or None."""
+    entry = " ".join(raw.removesuffix(PRIMARY).split())
+    if entry in lifted or not matches(entry, words):
+        return None
+    if raw.endswith(PRIMARY) and not primary():
+        return None
+    return Refusal(entry, _shown(words), _instead(entry, words))
 
 
 def check(
@@ -599,7 +601,9 @@ def check(
     cwd: str | Path = "",
     env: dict[str, str] | None = None,
 ) -> Refusal | None:
-    """The first forbidden command in `command`, or None. `cwd` decides `@primary` entries."""
+    """The first forbidden command in `command`, or None. `cwd` decides `@primary` entries. A
+    guard that raises leaves the others, and the rest of the line, judged: its error is raised
+    only when nothing refuses."""
     entries = [e for e in cfg.hooks.forbidden_commands if e.strip()]
     if not command.strip():
         return None
@@ -607,8 +611,20 @@ def check(
     everything, lifted = _lifted(env)
     if everything:
         return None
+    return first_refusal(_guards(command, cfg, entries, cwd or Path.cwd(), env, lifted))
+
+
+def _guards(
+    command: str,
+    cfg: Config,
+    entries: list[str],
+    cwd: str | Path,
+    env: dict[str, str],
+    lifted: set[str],
+) -> Iterator[Guard]:
+    """Every guard of every command of the line, in the order they are asked."""
     cmds = _commands(command)
-    places: tuple[str, ...] = (str(cwd or Path.cwd()),)
+    places: tuple[str, ...] = (str(cwd),)
     nested = len(cmds) > len(_split(command))  # a derived command's place in the line is unknown
     adrift = False  # a `cd "$D"` came before: where the shell stands is not on the line
     for words in cmds if nested else ():
@@ -619,11 +635,9 @@ def check(
         adrift = adrift or moves_unreadably(_head(words))
         if any(allowed(a, words) for a in cfg.hooks.allowed_commands):
             continue
-        if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
-            return r
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places, adrift):
-            return r
-    return None
+        for raw in entries:
+            yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
+        yield from _data_guards(words, cwd, lifted, env, places, adrift)
 
 
 def _shown(words: list[str]) -> str:
