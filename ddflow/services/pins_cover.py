@@ -78,9 +78,14 @@ def _git(repo: Path, *args: str, **kw) -> G.GitResult:
 
 
 def named(path: str) -> str:
-    """``path`` as the event log and a message can hold it: a byte that is not UTF-8 is written
-    ``\\xe9``. The records are kept and looked up by this name."""
-    return _raw(path).decode("utf-8", "backslashreplace")
+    """``path`` as the event log and a message can hold it, one name per file: its own, or for one
+    that is not UTF-8 ``/raw/`` (no path in a repository starts with ``/``) and its bytes escaped."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raw = _raw(path).replace(b"\\", b"\\\\")
+        return "/raw/" + raw.decode("utf-8", "backslashreplace")
+    return path
 
 
 def _raw(text: str) -> bytes:

@@ -709,6 +709,14 @@ def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monke
     assert "not on record" in out.data["note"] and _events(proj) == []
 
 
+def test_two_files_never_share_a_recorded_name():
+    from ddflow.services import pins_cover as PC
+
+    names = [os.fsdecode(b) for b in (b"a\xe9.txt", b"a\\xe9.txt", b"a\\\xe9.txt", b"a.txt")]
+    assert len({PC.named(n) for n in names}) == len(names)
+    assert PC.named("a.txt") == "a.txt"
+
+
 def test_a_pin_name_that_is_not_utf8_is_judged_like_any_other(proj, tree):
     recipes = RECIPES.replace('["snap.txt"]', '["snap.txt", "snaps"]')
     (proj / ".ddflow" / "pins.toml").write_text(recipes)
