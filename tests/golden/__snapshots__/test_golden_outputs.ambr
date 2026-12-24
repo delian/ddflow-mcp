@@ -4864,6 +4864,14 @@
           that serves nothing gets `shim_drain_timeout_s` to exit. The default is that
           of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling
           86400, floor 1). Read by the shim from the interface snapshot.
+      mcp.shim_stale_check_every_s = 2.0   [default]
+          The least seconds between two looks of the shim at ddflow's python files on
+          disk, made before it forwards a request: when they changed since its worker
+          started, the worker is replaced first, so the call runs on the new code. A
+          look costs one stat per file (a few milliseconds). 0 looks before every
+          request; `on_upgrade = off` turns the look off (ceiling 3600). Not
+          `stale_check_every_s`, which is the server's look at the installed version.
+          Read by the shim from the interface snapshot, once per connection.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
