@@ -12,7 +12,6 @@ from ...core.model import Item, State
 from ...infra import fsio
 from ...infra import worktree as W
 from .defs import GateDef, load_gates
-from .regression_collect import tree_provides
 from .regression_diag import describe_run
 from .regression_later import place_tests, verify_with_later_tests
 from .regression_run import not_a_failure, not_a_pass
@@ -290,7 +289,7 @@ def verify_regression_test(
     ``after``, a commit: the fixed tree is a scratch checkout of it and ``tree`` is
     unused -- for a fix that already landed, checked against ``base`` = the target as it
     was just before the landing (B0d5253d31f). ``tests_from``, a later commit: where the test
-    files come from when ``after`` does not hold the named test (`regression_later`,
+    files come from, given when ``after`` does not hold them (`regression_later`,
     Bebd0a49eab); ``placed`` are then the files put on both trees.
 
     The rule a bug cannot escape -- "not closed without a regression test that fails
@@ -313,18 +312,13 @@ def verify_regression_test(
     from .. import ci as CI
     from .. import testselect as TS
 
+    if after and tests_from:
+        tools = Tools(CI.merge_tree, TS.run_command, repo)
+        return _with_later_tests(repo, cfg, after, base, tests, gates, mutation, tests_from, tools)
     if after:
         with CI.merge_tree(repo, after, "") as (landed, why):
             if landed is None:
                 return REGRESSION_COULD_NOT_RUN, {"reason": why}
-            unit = (gates or load_gates(repo, cfg)).get("unit_tests")
-            configured = unit.command if unit else ""
-            if tests_from and not tree_provides(
-                TS.run_command, configured, landed, tests, cfg=cfg, code_root=repo
-            ):
-                return _with_later_tests(
-                    repo, cfg, after, base, tests, gates, mutation, tests_from, CI
-                )
             status, ev = verify_regression_test(
                 repo, cfg, tree=landed, base=base, tests=tests, gates=gates, mutation=mutation
             )
@@ -386,16 +380,28 @@ def _with_later_tests(
     gates: dict[str, GateDef] | None,
     mutation: dict[str, str] | None,
     tests_from: str,
-    ci: Any,
+    tools: Tools,
 ) -> tuple[str, dict[str, Any]]:
     """`verify_regression_test` with the test files of ``tests_from`` on the landing and its parent."""
     globs = list(cfg.lessons.test_file_globs)
-    with ci.merge_tree(repo, tests_from, "") as (source, why):
+    defn = (gates or load_gates(repo, cfg)).get("unit_tests")
+    with tools.merge_tree(repo, tests_from, "") as (source, why):
         if source is None:
             return REGRESSION_COULD_NOT_RUN, {"reason": why}
 
+        def not_working(tree: Path) -> str:
+            command = tools.command_for(defn.command if defn else "", tests, tree)
+            if not command:
+                return "the project runs no pytest suite, so the named test could not be run here."
+            run = GateDef(id="regression_check", title="regression test", command=command)
+            outcome, ev = run_command_gate(run, tree, cfg=cfg, code_root=repo)
+            where = f"the base's head ({tests_from[:12]}), where it comes from"
+            if outcome != "passed":
+                return describe_run(outcome, ev, cfg, where=where)[0]
+            return not_a_pass(ev, where=where, strict=True)
+
         def check(files: list[str]) -> tuple[str, dict[str, Any]]:
-            with ci.merge_tree(repo, after, "") as (fixed, no_tree):
+            with tools.merge_tree(repo, after, "") as (fixed, no_tree):
                 if fixed is None:
                     return REGRESSION_COULD_NOT_RUN, {"reason": no_tree}
                 place_tests(source, fixed, files)
@@ -416,6 +422,7 @@ def _with_later_tests(
             tests_from,
             sorted({t.split("::", 1)[0] for t in tests}),
             lambda rel: is_test_file(rel, globs),
+            not_working,
             check,
         )
 

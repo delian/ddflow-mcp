@@ -6,8 +6,12 @@ one that came with it. Here the test files come from a later commit of the base 
 trees. The SAME files go on both: what differs between the two runs is then the fix and nothing else, so
 a failure before and a pass after belong to it.
 
-The fewest files first: the named test files alone, and only when that settles nothing, with the helpers
-they import and the `conftest.py` above them. What was placed, and from which commit, is in the evidence.
+The test must first PASS on the commit it comes from, in its real surroundings: one that its own
+`conftest.py` skips there guards nothing, whatever it does elsewhere. (Not seen, here or for a test that
+came with its fix: `collect_ignore`, which pytest sets aside for a file named on its command line.) Then the files it runs
+with (the helpers it imports, the `conftest.py` above it) go on both trees with it, and that comparison
+decides. Only when it cannot run, because a newer helper needs code the old commits do not have, are the
+named files placed alone. What was placed, and from which commit, is in the evidence.
 A run in which no test ran settles nothing: it is `could-not-run`, never a pass and never a failure.
 """
 
@@ -23,14 +27,9 @@ from .regression_run import NO_TEST_RAN
 from .regression_testfix import (
     REGRESSION_COULD_NOT_RUN,
     REGRESSION_FAILS_ON_FIX,
-    REGRESSION_PASSES_ON_PREFIX,
-    REGRESSION_VERIFIED,
-    VERIFIED_BY_MUTATION,
 )
 
 Verdict = tuple[str, dict[str, Any]]
-#: The verdicts that end the search for enough files.
-_SETTLED = (REGRESSION_VERIFIED, VERIFIED_BY_MUTATION, REGRESSION_PASSES_ON_PREFIX)
 
 
 def place_tests(source: Path, target: Path, files: list[str]) -> None:
@@ -82,25 +81,31 @@ def verify_with_later_tests(
     tests_from: str,
     files: list[str],
     is_test_file: Callable[[str], bool],
+    not_working: Callable[[Path], str],
     check: Callable[[list[str]], Verdict],
 ) -> Verdict:
-    """The verdict of ``check(placed)``, a run of the whole comparison with ``placed`` on both trees, for
-    the fewest files of ``source`` (a checkout of the commit ``tests_from``) that settle it."""
+    """The verdict of ``check(placed)``, a run of the whole comparison with ``placed`` on both trees.
+    ``source`` is a checkout of the commit ``tests_from``; ``not_working(source)`` says why the tests do
+    not pass there ("" when they do)."""
     absent = [rel for rel in files if not (source / rel).is_file()]
     if absent:
         return REGRESSION_COULD_NOT_RUN, {
             "reason": f"{', '.join(absent)} is neither on the landing nor on the base's head "
             f"({tests_from[:12]}), so there is no test to run"
         }
-    tried = [sorted(files)]
-    if (wider := tests_support(source, sorted(files), is_test_file)) != tried[0]:
-        tried.append(wider)
+    if why := not_working(source):
+        return REGRESSION_COULD_NOT_RUN, {"reason": why, "tests_from": tests_from}
+    named = sorted(files)
+    tries = [tests_support(source, named, is_test_file)]
+    if tries[0] != named:
+        tries.append(named)
     status, ev = REGRESSION_COULD_NOT_RUN, {}
-    for placed in tried:
+    for placed in tries:
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
-        if status in _SETTLED:
+        if status == REGRESSION_FAILS_ON_FIX and ev.get("fix_exit") in NO_TEST_RAN:
+            status = REGRESSION_COULD_NOT_RUN
+            ev["reason"] = f"no test ran: {ev.get('reason', '')}"
+        if status != REGRESSION_COULD_NOT_RUN:
             break
-    if status == REGRESSION_FAILS_ON_FIX and ev.get("fix_exit") in NO_TEST_RAN:
-        return REGRESSION_COULD_NOT_RUN, {**ev, "reason": f"no test ran: {ev.get('reason', '')}"}
     return status, ev

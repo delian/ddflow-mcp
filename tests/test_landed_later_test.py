@@ -94,6 +94,46 @@ def test_a_helper_the_later_test_needs_is_placed_with_it(repo):
     assert placed == ["tests/_calls.py", "tests/test_f.py"]
 
 
+def test_a_test_its_own_conftest_skips_guards_nothing(repo):
+    """Alone it fails before the fix and passes after; in the suite it never runs (roborev 7968)."""
+    conftest = (
+        "import pytest\n\n\ndef pytest_collection_modifyitems(items):\n"
+        "    for item in items:\n        item.add_marker(pytest.mark.skip('off'))\n"
+    )
+    repair = _fix_then(repo, {"tests/test_f.py": FAILS_FIRST, "tests/conftest.py": conftest})
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == REFUSED, out.data
+    assert not _fixed_events(repo)
+
+
+def test_a_helper_that_needs_newer_code_does_not_hide_the_proof(repo):
+    """The later conftest cannot load on the old commits: the named file alone then settles it."""
+    later = {
+        "tests/test_f.py": FAILS_FIRST,
+        "tests/conftest.py": "import pathlib, sys\n"
+        "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+        "import newer  # noqa: F401\n",
+        "newer.py": "x = 1\n",
+    }
+    repair = _fix_then(repo, later)
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_placed"] == ["tests/test_f.py"]
+
+
+def test_a_new_case_of_an_old_test_is_a_later_test(repo):
+    """The landing defines `test_f`, but not this case of it (roborev 7968)."""
+    head, body = FAILS_FIRST.split("def test_f():\n")
+    old = "import pytest\n" + head
+    old += "@pytest.mark.parametrize('case', [0])\ndef test_f(case):\n    assert case == 0\n"
+    new = old.replace("[0]", "[0, 2]").replace("assert case == 0", "assert case in (0, f())")
+    repair = _fix_then(repo, {"tests/test_f.py": new}, first={"tests/test_f.py": old})
+    del body
+    out = api.bug_fixed(repo, "B1", regression_test=f"{TEST}[2]", landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_from"], out.data
+
+
 def test_the_wrong_landing_is_refused_with_a_later_test_too(repo):
     """The named commit did not repair it: the test passes before it as well."""
     _fix_then(repo, {"tests/test_f.py": FAILS_FIRST})
@@ -116,6 +156,16 @@ def test_a_test_that_only_passes_with_later_code_is_refused(repo):
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
     assert out.exit == REFUSED, out
     assert "does not pass on the fixed tree" in out.reason, out.reason
+    assert not _fixed_events(repo)
+
+
+def test_a_test_that_fails_on_the_head_of_the_base_is_refused(repo):
+    repair = _fix_then(repo, {"tests/test_f.py": FAILS_FIRST})
+    (repo / "src.py").write_text("def f():\n    return 1\n")
+    _commit(repo, "break it again")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == REFUSED, out
+    assert "where it comes from" in out.reason, out.reason
     assert not _fixed_events(repo)
 
 

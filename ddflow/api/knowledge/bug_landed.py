@@ -209,9 +209,24 @@ def _failure_attribution_why(
     return ""
 
 
-def _base_head(repo: Path, cfg) -> str:
-    """The base as it is now: where a test that landed after the fix is found."""
-    return W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) or ""
+def _later_tests_from(repo: Path, cfg, landed: str, tests: list[str]) -> str:
+    """The base's head when the commit ``landed`` is without one of ``tests``, which then landed after it
+    (Bebd0a49eab); "" when it holds them all, or cannot be asked: the ordinary check then says why. A
+    new case of an old test counts, as does a new test of an old class."""
+    defn = G.load_gates(repo, cfg).get("unit_tests")
+    with CI.merge_tree(repo, landed, "") as (tree, _why):
+        if tree is None:
+            return ""
+        for test in tests:
+            command = TS.run_command(defn.command if defn else "", [test], tree)
+            reader = TR.reader_for(command, cfg) if command else None
+            absent = not (tree / test.split("::", 1)[0]).is_file() or (
+                reader is not None
+                and _listing_proves_absent(repo, cfg, command, tree, test, reader)
+            )
+            if absent:
+                return W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) or ""
+    return ""
 
 
 def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:

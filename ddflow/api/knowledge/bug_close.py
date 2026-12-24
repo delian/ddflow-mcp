@@ -16,7 +16,7 @@ from ...services import gates as G
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
-from .bug_landed import _base_head, _landing, _landing_for
+from .bug_landed import _landing, _landing_for, _later_tests_from
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -478,7 +478,7 @@ def _verify_regression(
             tests=module_tests,
             after=landing[0],
             mutation=mutation,
-            tests_from=_base_head(repo, cfg),
+            tests_from=_later_tests_from(repo, cfg, landing[0], module_tests),
         )
         return _regression_status(status, ev, G)
     if _has_landing_pair(fx):
@@ -493,7 +493,7 @@ def _verify_regression(
             tests=module_tests,
             after=fx.landed_after,
             mutation=mutation,
-            tests_from=_base_head(repo, cfg),
+            tests_from=_later_tests_from(repo, cfg, fx.landed_after, module_tests),
         )
         return _regression_status(status, ev, G)
     if fx is None:
