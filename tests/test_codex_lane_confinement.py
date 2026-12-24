@@ -27,10 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_codex_lane_launch import cx, launch, real_home  # noqa: F401  (fixtures)
 from test_lane_launch_generic import _env, sh, tree  # noqa: F401  (fixtures)
 
-from ddflow.adapters.fakes.confine import FakeConfinement
 from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import codex_exec as CE
-from ddflow.services.lanes import confine as CONF
 from ddflow.services.lanes import launch as LN
 from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import opencode as OC
@@ -259,6 +257,9 @@ def test_the_launch_note_says_the_lane_is_edit_only(attempts):
 
 
 def test_a_host_that_cannot_confine_refuses_the_launch_with_the_reason(tmp_path, lane, monkeypatch):
+    from ddflow.adapters.fakes.confine import FakeConfinement
+    from ddflow.services.lanes import confine as CONF
+
     repo, wt, home, _other, binary = lane
     monkeypatch.setattr(CONF.C, "DEFAULT", FakeConfinement("no Landlock in this kernel"))
     r = launch(tmp_path, (repo, wt, home), binary=binary)
@@ -289,6 +290,8 @@ def test_no_argv_may_switch_the_sandbox_off_without_full_access(tmp_path, lane, 
 
 
 def test_the_approval_digest_covers_what_stays_possible(monkeypatch):
+    from ddflow.services.lanes import confine as CONF
+
     before = cx().digest()
     monkeypatch.setattr(CONF, "REMAINS", (*CONF.REMAINS, "one more thing"))
     assert cx().digest() != before
@@ -310,6 +313,7 @@ def test_an_edit_only_door_hands_no_mcp_file_to_an_agent_that_takes_one_by_flag(
 
 def test_the_approval_states_the_mode_and_what_stays_possible():
     t = cx()
+    assert "local services on those ports" in t.body()
     assert ".local/share/uv" in t.body() and "commit" in t.body()
     for text in (t.body(), T.consent(t).how, dict(T.canon("a", t).args)["full_access"]):
         assert "chmod" in text and "UDP" in text and "signal" in text and "read the diff" in text

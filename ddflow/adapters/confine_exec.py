@@ -31,6 +31,7 @@ be impossible to create once confined).
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -44,6 +45,7 @@ from . import proc as P
 
 REFUSED = 126
 _MIN_ARGS = 3  #: the policy file, "--" and the command
+_LAST_STANDARD = 2  #: standard error, the highest descriptor the command keeps
 MIN_ABI = 4  #: the first ABI with TCP port rules
 
 _CREATE, _ADD, _RESTRICT = 444, 445, 446  #: landlock system calls (x86_64)
@@ -72,7 +74,7 @@ _DENIED = {
     29: _EACCES, 30: _EACCES, 31: _EACCES,  # shmget, shmat, shmctl
     64: _EACCES, 65: _EACCES, 66: _EACCES, 220: _EACCES,  # semget, semop, semctl, semtimedop
     68: _EACCES, 69: _EACCES, 70: _EACCES, 71: _EACCES,  # msgget, msgsnd, msgrcv, msgctl
-    240: _EACCES,  # mq_open
+    240: _EACCES, 241: _EACCES,  # mq_open, mq_unlink
     248: _EACCES, 249: _EACCES, 250: _EACCES,  # add_key, request_key, keyctl
     438: _EACCES,  # pidfd_getfd
 }  # fmt: skip
@@ -111,7 +113,11 @@ def _close_inherited() -> None:
         # device would reach past them
         if not (stat.S_ISFIFO(mode) or _is_null(fd)):
             raise Refused(f"standard descriptor {fd} is neither a pipe nor /dev/null")
-    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+    # every one that is open, not up to the soft limit: a descriptor can sit above it
+    for name in [p.name for p in Path("/proc/self/fd").iterdir()]:
+        if int(name) > _LAST_STANDARD:
+            with contextlib.suppress(OSError):  # the listing's own descriptor is gone already
+                os.close(int(name))
 
 
 # -- landlock ------------------------------------------------------------------------------
@@ -337,8 +343,9 @@ def _verify(libc, canary: str) -> None:
 
 def apply(policy: dict) -> None:
     """Confine this process to ``policy``; ``Refused`` when any part of it cannot be done."""
-    if sys.platform != "linux" or os.uname().machine != "x86_64":
-        raise Refused(f"confinement needs Linux on x86_64, not {sys.platform} {os.uname().machine}")
+    machine = os.uname().machine if sys.platform == "linux" else ""
+    if machine != "x86_64":
+        raise Refused(f"confinement needs Linux on x86_64, not {sys.platform} {machine}")
     libc = _libc()
     _close_inherited()
     _landlock(libc, policy)

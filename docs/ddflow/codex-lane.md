@@ -75,8 +75,9 @@ before committing.
 * `chmod`, `chown`, timestamps and extended attributes of your other files can still be changed;
 * everything not hidden stays readable: the repository (with `.ddflow/local`), the non-hidden
   files of your home, `/tmp`, `/etc`;
-* the network is open to any host on TCP 443, 53 and the route's port, and to UDP: the lane can
-  send what it can read to the provider or elsewhere;
+* the network is open to any host on TCP 443, 53 and the route's port, and to UDP, this machine
+  included (local services on those ports): the lane can send what it can read to the provider
+  or elsewhere;
 * it can signal (stop) your other processes;
 * what it writes runs unconfined when the trusted session commits (commit hooks) and runs the
   tests and gates: **read the diff first**.

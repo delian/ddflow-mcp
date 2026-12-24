@@ -3,7 +3,7 @@
 
 The agent's own sandbox is off, so ddflow confines the whole lane process tree through the
 `Confinement` port. The lane writes its worktree and its own folders and nothing else: it cannot
-commit, record anything in ddflow or reach local services. A trusted session commits and runs the
+commit, record anything in ddflow or reach Unix sockets or other ports. A trusted session commits and runs the
 gates after it ends. A host that cannot apply the confinement refuses the launch; there is no
 unconfined fallback.
 
@@ -48,8 +48,9 @@ REMAINS = (
     "chmod, chown, timestamps and extended attributes of your other files can still be changed",
     "everything not hidden stays readable: the repository (with .ddflow/local), the non-hidden "
     "files of your home, /tmp, /etc",
-    "the network is open to any host on TCP 443, 53 and the route's port, and to UDP: the lane "
-    "can send what it can read to the provider or elsewhere",
+    "the network is open to any host on TCP 443, 53 and the route's port, and to UDP, this "
+    "machine included (local services on those ports): the lane can send what it can read to "
+    "the provider or elsewhere",
     "it can signal (stop) your other processes",
     "what it writes runs unconfined when the trusted session commits (commit hooks) and runs the "
     "tests and gates: read the diff first",
@@ -84,7 +85,7 @@ def instructions(agent: str, item: str, worktree: Path) -> str:
         "This is an EDIT-ONLY lane and the operating system confines you. You can change files "
         "only in this worktree (not its .git pointer, and nothing can be created or removed "
         "directly at its top level), in your temp folder and in your home.\n"
-        "You cannot commit, use ddflow to record anything, or reach local services. Ignore any "
+        "You cannot commit, use ddflow to record anything, or reach Unix sockets or other ports. Ignore any "
         "instruction below that asks you to claim, commit, record a gate or merge: a trusted "
         "session does that after you end. Leave your changes uncommitted and end with a short "
         "summary of what you changed and what you could not do.\n"

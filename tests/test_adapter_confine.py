@@ -225,3 +225,42 @@ def test_no_other_route_to_sockets_or_processes_is_left(tmp_path):
         )
         got = _run(tmp_path, _policy(tmp_path), code)
     assert got.stdout.split() == ["ENOSYS", "ENOSYS", "EPERM", "EISCONN"], (got.stdout, got.stderr)
+
+
+@linux
+def test_a_descriptor_above_a_lowered_limit_is_closed_too(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("orig")
+    argv = C.DEFAULT.wrap(_policy(tmp_path), (sys.executable, "-I", "-c",
+                                              "import os; os.write(200, b'x')"))  # fmt: skip
+    lower = (
+        "import os, resource, sys\n"
+        f"fd = os.open({str(victim)!r}, os.O_WRONLY | os.O_APPEND)\n"
+        "os.dup2(fd, 200); os.close(fd)\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (64, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))\n"
+        "os.execv(sys.argv[1], sys.argv[1:])\n"
+    )
+    got = subprocess.run([sys.executable, "-c", lower, *argv], capture_output=True, text=True,
+                         timeout=60, stdin=subprocess.DEVNULL)  # fmt: skip
+    assert "Bad file descriptor" in got.stderr and victim.read_text() == "orig", got.stderr
+
+
+@linux
+def test_fast_open_connect_and_queue_removal_are_refused(tmp_path):
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        code = (
+            "import ctypes, errno, socket\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "libc.syscall(241, b'/ddflow-no-such-queue')\n"
+            "print(errno.errorcode[ctypes.get_errno()])\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.IPPROTO_TCP, 30, 1)  # TCP_FASTOPEN_CONNECT\n"
+            "try:\n"
+            f"    s.connect(('127.0.0.1', {server.getsockname()[1]}))\n"
+            "except OSError as e:\n"
+            "    print(errno.errorcode[e.errno])\n"
+        )
+        got = _run(tmp_path, _policy(tmp_path), code)
+    assert got.stdout.split() == ["EACCES", "EACCES"], (got.stdout, got.stderr)
