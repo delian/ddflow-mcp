@@ -147,6 +147,10 @@ def test_go_vouches_for_no_name_that_was_skipped_or_may_not_have_been_built():
         for pkg, name in [("pkg/a", "x"), ("pkg/b", "b")]
     )
     assert _declared("go").unpassed(records, "", ["b"]) == {"b": "not run"}
+    gone = '{"Action":"skip","Package":"pkg/a"}\n'  # its tests are gone: no record names one
+    alone = '{"Action":"pass","Package":"pkg/b","Test":"b"}\n{"Action":"pass","Package":"pkg/b"}\n'
+    assert _declared("go").unpassed(alone, "", ["b"]) == {}
+    assert _declared("go").unpassed(gone + alone, "", ["b"]) == {"b": "not run"}
     broken = "--- PASS: b (0.00s)\nFAIL\tpkg/x [build failed]\n"
     assert _declared("go").unpassed(broken, "", ["b"]) == {"b": "not run"}
 

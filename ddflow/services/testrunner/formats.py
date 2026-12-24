@@ -208,7 +208,7 @@ def _go_passed(text: str) -> list[str]:
     packages ran, a pass of that name may be another package's: then none is vouched for, nor
     while a package did not build, nor a name that was also skipped."""
     packages = set(_GO_RAN.findall(text))
-    packages |= {str(r["Package"]) for r in json_records(text, "Test") if r.get("Package")}
+    packages |= {str(r["Package"]) for r in json_records(text, "Package")}
     if len(packages) > 1 or any(row["kind"] == "ERROR" for row in go(text)):
         return []
     said = re.findall(r"^\s*--- (PASS|SKIP): (\S+)", text, re.M)

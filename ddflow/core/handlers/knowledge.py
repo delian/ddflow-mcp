@@ -157,6 +157,13 @@ def _merge_sighted(bug, ev) -> None:
 _FAILED_ON = re.compile(r"^deferred whole-suite run \([^)]*\) on ([0-9a-f]{7,64});", re.M)
 
 
+def _undo_stopped(bug: Bug) -> None:
+    """Evidence folded after a stopped-failing closure contradicts it: the bug is open again. The
+    closure took its fix task out of the queue, so it needs another."""
+    if bug.stopped_at:
+        bug.stopped_at = bug.passed_sha = bug.fix_task = ""
+
+
 def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
     """The whole-suite run that saw the bug's tests fail (`suite_run` {sha, run}). A failure
     after a pass means the bug alternates: `flaky` sticks, and the passes count from zero. One
@@ -170,8 +177,7 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
         return  # the same failing run again, not another failure
     bug.flaky = bug.flaky or bool(bug.passes)
     bug.passes = []
-    if bug.stopped_at:  # the closure took its fix task out of the queue: it needs another
-        bug.stopped_at = bug.passed_sha = bug.fix_task = ""
+    _undo_stopped(bug)
     bug.failed_sha, bug.failed_run = str(run["sha"]), str(run.get("run") or "")
 
 
@@ -191,7 +197,9 @@ def _h_bug_run_passed(st: State, ev: Event) -> None:
         return
     if not _answers_last_failure(bug, ev.data):
         return
-    bug.flaky = bug.flaky or same_commit(sha, bug.failed_sha)
+    if same_commit(sha, bug.failed_sha):
+        bug.flaky = True
+        _undo_stopped(bug)
     bug.passes.append({"sha": sha, "run": run, "at": ev.ts})
 
 

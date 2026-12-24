@@ -345,6 +345,19 @@ def test_a_bug_another_clones_failure_reopened_gets_a_live_task_even_on_a_green_
     assert not task.removed and not task.terminal and _bug(repo).open
 
 
+def test_a_pass_on_the_failing_commit_leaves_the_bug_open_wherever_it_is_sorted():
+    failed = {"failed_sha": "a" * 40, "failed_run": "r0"}
+    found = {"suite_run": {"sha": "a" * 40, "run": "r0"}, "fix_task": "fix-B1"}
+    same = {"sha": "a" * 40, "run": "p0", **failed}
+    runs = [{"sha": "b" * 40, "run": "p1"}]
+    closed = {**failed, "passed_sha": "b" * 40, "runs": runs}
+    after = [_ev(2, "bug.stopped_failing", closed), _ev(3, "bug.run_passed", same)]
+    before = [_ev(2, "bug.run_passed", same), _ev(3, "bug.stopped_failing", closed)]
+    for events in (after, before):
+        bug = fold([_ev(1, "bug.found", found), *events]).bugs["B1"]
+        assert bug.open and bug.flaky
+
+
 def test_evidence_from_before_a_reopen_supports_nothing_after_it():
     failed = {"failed_sha": "a" * 40, "failed_run": "r0"}
     found = _ev(1, "bug.found", {"suite_run": {"sha": "a" * 40, "run": "r0"}})
