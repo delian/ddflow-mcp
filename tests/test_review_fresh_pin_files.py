@@ -19,6 +19,7 @@ def _reviewed(repo):
     """A pin recipe on main, an item holding a.py and pin.json, every gate recorded, and the
     reviews passed at the head that holds both files."""
     assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "config", "pins.derived", '["fixture"]')[0] == 0  # no approval needed
     (repo / ".ddflow" / "pins.toml").write_text(PINS)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "adopt")

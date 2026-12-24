@@ -245,7 +245,8 @@ def proj(repo: Path, monkeypatch) -> Path:
         repo,
         '[ci]\ncommand = "python check.py"\n\n[gates]\n'
         'task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "standards",'
-        ' "ci", "unit_tests", "bug_hunt", "dedupe", "merge"]\n',
+        ' "ci", "unit_tests", "bug_hunt", "dedupe", "merge"]\n'
+        '\n[pins]\nderived = ["demo"]\n',  # what a generator writes from `knobs/`: no approval
     )
     assert not err
     _git(repo, "add", "-A")
@@ -318,6 +319,23 @@ def test_three_items_that_each_add_a_knob_land_in_queue_order_with_green_pins(pr
     assert _ci_outcome(proj, "T3") == "passed"
     # the later branches' pins conflicted with what had landed; they were re-recorded, not merged
     assert "regenerate pins: demo" in _git(proj, "log", "--format=%s")
+
+
+def test_a_behavioural_pin_the_integrator_re_records_is_parked_for_its_approval(proj):
+    """Bb63b008bba: the queue re-records the pins of the merged tree itself, and asked nobody."""
+    code, _o, err = run_cli(proj, "config", "pins.derived", "[]", "--local")
+    assert code == 0, err
+    tree = _finish(proj, "T1")
+    code, out, err = run_cli(tree, "pins", "regenerate")  # a person's run puts T1's on record
+    assert code == 0, out + err
+    _finish(proj, "T2")
+    for item in ("T1", "T2"):
+        assert _queue(proj, item)[0] == 0
+    code, out, err = run_cli(proj, "--json", "queue", "run", agent="integrator")
+    rows = {p["item"]: p for p in json.loads(out)["processed"]}
+    assert rows["T1"]["state"] == "merged", rows
+    assert rows["T2"]["state"] == "parked", rows
+    assert "ddflow pins regenerate --only demo --approval request" in rows["T2"]["reason"]
 
 
 def test_a_failed_entry_is_parked_and_does_not_block_the_next(proj):
