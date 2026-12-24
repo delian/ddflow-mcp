@@ -5,6 +5,7 @@ Anything a ``multiprocessing`` *spawn* worker imports must come from here, never
 ``sys.path``, where ``conftest`` is the root file, not ``tests/conftest.py``.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -30,20 +31,54 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     absolute path, used for both `--repo` and `cwd`, so a relative arg cannot make the
     child resolve `--repo` against the cwd we just moved it into."""
     root = Path(repo).resolve()
+    who = ["--agent", agent] if agent else []
+    p = _python(root, ["-m", "ddflow", "--repo", str(root), *who, *argv], " ".join(argv))
+    return p.returncode, p.stdout, p.stderr
+
+
+#: Runs each argv of the JSON list on stdin through the CLI's own `main`, and writes the list of
+#: [exit code, stdout, stderr].
+_EACH = """
+import contextlib, io, json, sys
+from ddflow.surfaces.startup import main
+got = []
+for argv in json.load(sys.stdin):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(argv)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
+    got.append([code, out.getvalue(), err.getvalue()])
+json.dump(got, sys.stdout)
+"""
+
+
+def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str]]:
+    """`run_cli` of each of ``calls`` in turn, all in ONE process of their own: a start imports the
+    whole CLI, 1.4 s of CPU, and setup that made 50 of them passed 420 s on a busy host
+    (Btests-pipeline-one-process-per-gate). For setup steps; a command that IS the test runs in a
+    process of its own."""
+    root = Path(repo).resolve()
+    argvs = [["--repo", str(root), *map(str, argv)] for argv in calls]
+    said = "; ".join(" ".join(map(str, argv)) for argv in calls)
+    p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
+    assert p.returncode == 0, f"{said}: exit {p.returncode}: {p.stdout}{p.stderr}"
+    return [(code, out, err) for code, out, err in json.loads(p.stdout)]
+
+
+def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
+    """One Python child standing in ``root`` with the tree under test on its path."""
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-    args = [sys.executable, "-m", "ddflow", "--repo", str(root)]
-    if agent:
-        args += ["--agent", agent]
+    more = {} if stdin is None else {"input": stdin}
     # The ceiling for a hang, not a measurement: a CLI start under the load of many agents'
     # ci runs takes minutes (Bfaef48ced6), so it grows with the load (tests/_wait.py).
     limit = min(RUN_CLI_TIMEOUT_S * slow_factor(), RUN_CLI_TIMEOUT_MAX_S)
     try:
-        p = subprocess.run(
-            [*args, *argv], capture_output=True, text=True, env=env, cwd=str(root), timeout=limit
-        )
+        return subprocess.run(
+            [sys.executable, *args], capture_output=True, text=True, env=env, cwd=str(root),
+            timeout=limit, **more,
+        )  # fmt: skip
     except subprocess.TimeoutExpired as exc:  # say WHICH command, with what it printed
         seen = f"stdout={_text(exc.stdout)!r} stderr={_text(exc.stderr)!r}"
-        raise AssertionError(
-            f"`ddflow {' '.join(argv)}` did not finish within {limit:.0f}s: {seen}"
-        ) from exc
-    return p.returncode, p.stdout, p.stderr
+        raise AssertionError(f"`ddflow {said}` did not finish within {limit:.0f}s: {seen}") from exc

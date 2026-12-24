@@ -61,6 +61,8 @@ STDLIB_HOMES: dict[str, tuple[str, ...]] = {
     # fsio_beneath is the public directory-fd adapter: its raw OS implementation stays
     # behind write_beneath/unlink_beneath instead of being merged into fsio or re-exported.
     "clock-env": (
+        # the confinement wrapper: raw descriptor and process calls before it runs a command
+        "ddflow.adapters.confine_exec",
         "ddflow.adapters.fsio_beneath",
         "ddflow.mcpshim.fresh",  # the shim's own freshness check: its monotonic/wall clock
         "ddflow.mcpshim.shim",
