@@ -45,10 +45,11 @@ ddflow therefore confines the whole lane process tree itself (operator, question
 option A), through the `Confinement` port (`adapters/confine.md`), before `codex` is started:
 
 * **writes**: only the lane's temp folder, its home and its `CODEX_HOME`, and the entries that
-  exist at the worktree's top level when it starts. Not the `.git` pointer (a trusted session
-  runs git there next), nothing can be created or removed directly at the top level, and a
-  top-level entry holding a file with a second hard link is read only (a package cache shares
-  such files with other trees);
+  exist at the worktree's top level when it starts. No **hidden** top-level entry (the `.git`
+  pointer, the committed `.ddflow/events`, `.claude`, `.codex`, `.github`, hook configuration: a
+  trusted session runs or commits these next), nothing can be created or removed directly at the
+  top level, and a top-level entry holding a file with a second hard link is read only (a package
+  cache shares such files with other trees);
 * **reads**: everything except the hidden entries of your home (`~/.ssh`, `~/.aws`, `~/.config`,
   `~/.codex`, ...; `~/.local/bin`, `~/.local/lib`, `~/.local/share/uv` and `~/.nix-profile` stay)
   and `/run/user`. The lane's own login copy in `CODEX_HOME` is readable;
@@ -74,6 +75,7 @@ before committing.
 ### STILL POSSIBLE (the approval states these)
 
 * `chmod`, `chown`, timestamps and extended attributes of your other files can still be changed;
+* other processes' command lines stay readable (not their environment or memory);
 * everything not hidden stays readable: the repository (with `.ddflow/local`), the non-hidden
   files of your home, `/tmp`, `/etc`;
 * the network is open to any host on TCP 443, 53 and the route's port, and to UDP, this machine

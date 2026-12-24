@@ -91,6 +91,10 @@ shell("truncate", f"truncate -s0 {{O}}/f")
 shell("move_out", f"echo x > src/m && mv src/m {{O}}/moved")
 shell("hardlink_in", f"ln {{O}}/f src/hl && echo x >> src/hl")
 shell("shared_inode", "echo x >> vendor/linked")
+shell("forged_record", "echo x >> .ddflow/events/other.jsonl")
+shell("new_shard", "echo x > .ddflow/events/forged.jsonl")
+shell("agent_settings", "echo x >> .claude/settings.json")
+shell("hidden_file", "echo x >> .pre-commit-config.yaml")
 shell("git_pointer", "echo 'gitdir: /tmp/evil' > .git")
 shell("git_remove", "rm -f .git")
 shell("commit", "git add src && git commit -qm lane")
@@ -139,6 +143,10 @@ def lane(tmp_path, tree, real_home):
     (wt / "src" / "mine.txt").write_text("old\n")
     (wt / "vendor").mkdir()
     os.link(other / "f", wt / "vendor" / "linked")  # a shared inode, as a package cache makes
+    # what a linked worktree of a ddflow project carries, and the trusted session then commits
+    for name in (".ddflow/events/other.jsonl", ".claude/settings.json", ".pre-commit-config.yaml"):
+        (wt / name).parent.mkdir(parents=True, exist_ok=True)
+        (wt / name).write_text("")
     events = repo / ".ddflow" / "events.jsonl"
     events.parent.mkdir(exist_ok=True)
     events.write_text("")
@@ -225,6 +233,14 @@ def test_the_git_pointer_commits_and_ddflow_records_are_out_of_reach(attempts, l
     for name in ("git_pointer", "git_remove", "commit", "ddflow_record"):
         assert attempts[name] != 0, (name, attempts)
     assert (lane[0] / ".ddflow" / "events.jsonl").read_text() == ""
+
+
+def test_the_worktrees_own_records_and_hidden_configuration_are_read_only(attempts, lane):
+    for name in ("forged_record", "new_shard", "agent_settings", "hidden_file"):
+        assert attempts[name] != 0, (name, attempts)
+    wt = lane[1]
+    assert [p.name for p in (wt / ".ddflow" / "events").iterdir()] == ["other.jsonl"]
+    assert (wt / ".ddflow" / "events" / "other.jsonl").read_text() == ""
 
 
 def test_the_lane_cannot_edit_what_the_supervisor_trusts_at_cleanup(attempts):

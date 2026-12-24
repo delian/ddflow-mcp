@@ -269,3 +269,14 @@ def test_fast_open_connect_and_queue_removal_are_refused(tmp_path):
         )
         got = _run(tmp_path, _policy(tmp_path), code)
     assert got.stdout.split() == ["EACCES", "EACCES"], (got.stdout, got.stderr)
+
+
+@linux
+def test_another_processs_environment_is_closed_by_the_confinement_not_the_host(tmp_path):
+    read = "import os; open(f'/proc/{os.getppid()}/environ', 'rb').read(1); print('READ')"
+    control = subprocess.run(
+        [sys.executable, "-c", read], capture_output=True, text=True, timeout=60
+    )
+    assert control.stdout == "READ\n", control.stderr  # the host alone lets a child read it
+    got = _run(tmp_path, _policy(tmp_path), read)
+    assert got.stdout == "" and "PermissionError" in got.stderr
