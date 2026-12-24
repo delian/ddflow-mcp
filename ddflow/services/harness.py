@@ -41,7 +41,7 @@ DISABLED_KEY = "disabledMcpjsonServers"
 #: The one server onboarding approves by itself, and the scripts that start it.
 OWN = "ddflow"
 _SCRIPTS = frozenset({"ddflow", "ddflow-mcp"})
-_PYTHON = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?[a-z]?")
+_PYTHON = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?[tw]?")
 #: `docker run IMAGE`: the fewest words that run anything.
 _RUN_AND_IMAGE = 2
 
