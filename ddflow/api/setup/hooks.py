@@ -22,6 +22,7 @@ from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
+from ...services import guard_runs as GR
 from ...services import harnessreg as HR
 from ...services import hookdoors as HD
 from ...services import hookio as HI
@@ -241,21 +242,14 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
     return _HookResult(result=result, note=note and f"ddflow pre-compact: {note}")
 
 
-def _on_pre_tool(
-    repo: Path, who: Callable[[], ID.AgentId], p, plan, *, dry_run: bool = False
-) -> _HookResult:
-    """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
-    `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
-    command, any problem) is allowed: a guard that fails closed on its own bug would stop
-    every command the agent runs.
-
-    ``who`` names the caller. It is asked only for a lease check and before a refusal is recorded:
-    a tree-derived name folds the whole log, and an allowed command needs none."""
-    # The lease-glob check for a tool call that names a file path (reuses the lane check,
-    # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
-    # holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
-    # the repo root remains the fallback for no-tree leases and legacy hook callers.
-    cfg = Config.load(repo)
+def _lease_guard(
+    repo: Path, who: Callable[[], ID.AgentId], p, plan, cfg: Config, said: list[_HookResult]
+) -> _HookResult | None:
+    """The lease-glob check for a tool call that names a file path (reuses the lane check,
+    SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
+    holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
+    the repo root remains the fallback for no-tree leases and legacy hook callers. What it has to
+    say of a call it allows goes to ``said``."""
     paths = CK.paths_of(
         p.raw,
         cfg.locks.write_tools,
@@ -264,50 +258,74 @@ def _on_pre_tool(
         write_paths=plan.write_paths,
         read_tools=plan.read_tools,
     )
-    logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
-    if paths and cfg.locks.mode != "off":
-        me = who()
-        code, denial = CK.verdict(
-            repo,
-            me.id,
-            paths,
-            Path(p.cwd or Path.cwd()),
-            root=repo,
-            # Provenance, not comparison with a name, distinguishes an actually derived
-            # identity from an explicit/ambient name that merely has the same string.
-            derived_identity=me.source == "derived",
-        )
-        if code == CK.REFUSE:
-            if cfg.locks.mode == "log":
-                logged = denial
-            else:
-                return _HookResult(result="denied", deny=denial, note=denial)
+    if not paths or cfg.locks.mode == "off":
+        return None
+    me = who()
+    code, text = CK.verdict(
+        repo,
+        me.id,
+        paths,
+        Path(p.cwd or Path.cwd()),
+        root=repo,
+        # Provenance, not comparison with a name, distinguishes an actually derived
+        # identity from an explicit/ambient name that merely has the same string.
+        derived_identity=me.source == "derived",
+    )
+    if code != CK.REFUSE:
+        if text:  # allowed without having been checked (B-pretool-drops-not-checked-note)
+            said.append(_HookResult(result="allowed", note=text))
+        return None
+    if cfg.locks.mode == "log":  # noted and allowed, never a blocker
+        said.append(_HookResult(result="logged", note=text))
+        return None
+    return _HookResult(result="denied", deny=text, note=text)
+
+
+def _command_guard(
+    repo: Path, who: Callable[[], ID.AgentId], p, plan, cfg: Config, *, dry_run: bool
+) -> _HookResult | None:
+    """The refusal of a Bash command that breaks `[hooks].forbidden_commands`, recorded."""
     command = p.command or CK.tool_args(p.raw).get("command")
     shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
     if p.tool.lower() not in shells or not isinstance(command, str):
-        return (
-            _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
-        )
+        return None
     refusal = FB.check(command, cfg, cwd=p.cwd or Path.cwd())
     if refusal is None:
-        return (
-            _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
-        )
-    agent = who().id
-    if not dry_run:
+        return None
+    msg = refusal.message()
+    with GR.Attempt() as noted:  # an unrecorded refusal is still a refusal
         # Only a refusal that holds is recorded: a reply merely documented, or marked
         # unverified by its descriptor, was never shown to block.
         h = HR.get(p.harness)
-        if h is not None and HI.native_door(plan.deny_dialect, h.facts):
-            try:
-                log, _who = ID.open_log(
-                    repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
-                )
-                FB.record(log, cfg, refusal, p.session_id, p.harness)
-            except Exception:  # an unrecorded refusal is still a refusal
-                pass
-    msg = refusal.message()
-    return _HookResult(result="denied", deny=msg, note=msg)
+        if not dry_run and h is not None and HI.native_door(plan.deny_dialect, h.facts):
+            log, _who = ID.open_log(
+                repo, cfg, who().id, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
+            )
+            FB.record(log, cfg, refusal, p.session_id, p.harness)
+    lost = f" (not recorded: {type(noted.error).__name__}: {noted.error})" if noted.error else ""
+    return _HookResult(result="denied", deny=msg, note=f"{msg}{lost}")
+
+
+def _on_pre_tool(
+    repo: Path, who: Callable[[], ID.AgentId], p, plan, *, dry_run: bool = False
+) -> _HookResult:
+    """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
+    `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
+    command) is allowed, and so is a call no guard refused while one could not run: a guard that
+    fails closed on its own bug would stop every command the agent runs. A refusal one of them
+    did reach stands, whatever fails beside it.
+
+    ``who`` names the caller. It is asked only for a lease check and to record a refusal:
+    a tree-derived name folds the whole log, and an allowed command needs none."""
+    cfg = Config.load(repo)
+    said: list[_HookResult] = []
+    refused = GR.first_refusal(
+        (
+            lambda: _lease_guard(repo, who, p, plan, cfg, said),
+            lambda: _command_guard(repo, who, p, plan, cfg, dry_run=dry_run),
+        )
+    )
+    return refused or (said[0] if said else _HookResult(result="allowed"))
 
 
 def _on_lifecycle(
@@ -469,7 +487,8 @@ def _run_hook(
             res = _on_pre_tool(repo, who, payload, plan, dry_run=dry_run)
         else:
             res = handler(repo, who().id, payload, plan, dry_run=dry_run)
-        if event in _PUSH_EVENTS and event in plan.inject:  # asked for a name only when used
+        # asked for a name only when used, and never once the call is refused
+        if event in _PUSH_EVENTS and event in plan.inject and not res.deny:
             res = _with_changes(repo, who().id, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
         if res.proceed:  # the continuation's reply replaces the (empty) stop reply
