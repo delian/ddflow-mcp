@@ -18,6 +18,7 @@ B-uni-dead-code removed them; the onboard prompt describes both steps for the op
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -89,33 +90,55 @@ def registered_entry(repo: Path, name: str = "ddflow", *, mcp_rel: str = MCP_REL
 
 def starts_ddflow(entry: object) -> bool:
     """Whether a stored server entry starts ddflow, in one of the ways `ddflow adopt` writes: its
-    script (also through `uvx`), `python -m ddflow...`, or its container image. The name an entry
-    is filed under says nothing: the project file is anybody's to write."""
+    script (also as `uvx ddflow-mcp`), `python -m ddflow...`, or `docker run` of its image with
+    nothing but the options adopt uses. Judged by position, never by the word appearing somewhere;
+    the name an entry is filed under says nothing. The code behind the name (whose image, which
+    PYTHONPATH) cannot be told from the entry."""
     launch = _launch_of(entry)
     if launch is None:
         return False
-    command, args = launch
-    words = [Path(w).name.removesuffix(".exe") for w in (command, *args)]
-    if words[0] == "docker":
-        return any(w.partition(":")[0] == "ddflow" for w in words[1:])
-    if words[0] in _SCRIPTS or (words[0] in ("uv", "uvx") and any(w in _SCRIPTS for w in words)):
+    command, args = Path(launch[0]).name.removesuffix(".exe"), launch[1]
+    first = Path(args[0]).name if args else ""
+    if command in _SCRIPTS:
         return True
-    module = args[args.index("-m") + 1 :][:1] if "-m" in args else []
-    return words[0].startswith("python") and module != [] and module[0].split(".")[0] == "ddflow"
+    if command == "uvx":
+        return re.split("[=@<>~!]", first)[0] in _SCRIPTS
+    if command == "docker":
+        return _runs_ddflow_image(args)
+    module = args[1] if first == "-m" and len(args) > 1 else ""
+    return command.startswith("python") and module.split(".")[0] == OWN
+
+
+def _runs_ddflow_image(args: list[str]) -> bool:
+    """`run [adopt's options] IMAGE` with IMAGE named ddflow, and no command after it."""
+    if args[:1] != ["run"]:
+        return False
+    rest = args[1:-1]
+    while rest and (rest[0] in ("-i", "--rm", "-v") or rest[0].startswith("--add-host=")):
+        rest = rest[2:] if rest[0] == "-v" else rest[1:]
+    return not rest and Path(args[-1]).name.partition(":")[0] == OWN
+
+
+def _starts(entry: object) -> str:
+    """What an entry starts, for the operator: its first words, which name the program (a later
+    argument may be a secret)."""
+    launch = _launch_of(entry)
+    return " ".join((launch[0], *launch[1][:2]))[:120] if launch else "a remote or unreadable entry"
 
 
 def _others(servers: dict[str, Any], known: list[str], enabled_key: str, where: str) -> list[str]:
-    """One line per server that is not ddflow's and that nobody decided on yet."""
-    lines = []
-    for name, entry in servers.items():
-        if name == OWN or name in known:
-            continue
-        launch = _launch_of(entry)
-        # the first words only: they name the program, and a later argument may be a secret
-        what = " ".join((launch[0], *launch[1][:2])) if launch else "a remote or unreadable entry"
+    """One line per server that is not ddflow's and that nobody decided on yet, and one when the
+    name ddflow is approved and its entry starts something else."""
+    lines = [
+        f"NOT approved, yours to decide: {name} (starts `{_starts(entry)}`). To start it, the "
+        f"operator adds its name to {enabled_key} in {where}"
+        for name, entry in servers.items()
+        if name != OWN and name not in known
+    ]
+    if OWN in servers and OWN in known and not starts_ddflow(servers[OWN]):
         lines.append(
-            f"NOT approved, yours to decide: {name} (starts `{what[:120]}`). To start it, the "
-            f"operator adds its name to {enabled_key} in {where}"
+            f"check this: {OWN} is approved in {where}, and its entry starts "
+            f"`{_starts(servers[OWN])}`, which is not a launch ddflow writes"
         )
     return lines
 
@@ -132,6 +155,9 @@ def enable_project_servers(
     """Approve ddflow's own server in the committed project settings, and only that one (operator
     decision Qc068875a8f): a server another entry of the project file brings in would run with the
     operator's rights, so each is listed for them to decide.
+
+    Ports and adapters: a service; the project file is read with `project_servers` (infra
+    `read_json`) and the settings are read and written by `claudehooks`; no new port.
 
     Returns action lines; a server the operator put in `disabledMcpjsonServers` is a
     `Refused`, because that list "blocks it in every permission mode" and silently
