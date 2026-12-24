@@ -350,7 +350,8 @@ def pass_pipeline(
         if gate in ("rubber_duck", "critic"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
-    run_cli_each(repo, records)
+    for argv, (code, out, err) in zip(records, run_cli_each(repo, records), strict=True):
+        assert code == 0, f"ddflow {' '.join(argv)}: exit {code}: {out}{err}"
 
 
 def finish(repo: Path, item: str, *args: str, model: str = "claude-opus-5") -> tuple[int, str, str]:

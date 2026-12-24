@@ -630,3 +630,11 @@ def test_passing_a_pipeline_does_not_start_a_process_per_gate(proj, monkeypatch)
         "research", "rules", "implement", "rubber_duck", "critic", "standards", "unit_tests",
         "bug_hunt", "dedupe",
     }  # fmt: skip
+
+
+def test_a_refused_gate_record_stops_the_setup(proj):
+    """Half a pipeline is not a passed one: a reviewer of the author's own family is refused."""
+    run_cli(proj, "task", "add", "T1", "--title", "one", "--globs", "knobs/t1.txt")
+    run_cli(proj, "session", "start", "--model", "claude-opus-5")
+    with pytest.raises(AssertionError, match=r"gate record T1 rubber_duck .*exit [1-9]"):
+        pass_pipeline(proj, "T1", omit=("ci", "merge"), reviewer="claude-opus-5")
