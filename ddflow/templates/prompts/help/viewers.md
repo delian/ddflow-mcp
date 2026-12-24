@@ -14,6 +14,22 @@ prints one line per record (`show` prints the whole record) and takes `--json`.
     ddflow search '<text>' [--kind K] [--exact]  across records, sessions, prompts, rules, the log
     ddflow list <kind>                           the same as `<kind> list`; kind also takes lesson
 
+One question, one command (each reads the whole log, so do not loop `show <id>`):
+
+| Question | Command | Over MCP |
+|---|---|---|
+| Is X done? Which phase holds it, what else touches it? | `ddflow plan request "<the question>"` | shell only |
+| What is done and left in that phase, and what waits on what? | `ddflow phase list --tasks <phase> --limit 0` | shell only |
+| What state are these items in? | `ddflow show --compact <A> <B> <C>` | `ddflow_show ids= compact=true` |
+| What needs a person? New bugs, merges, lanes? | `ddflow coordinator-report --since 24h` | `ddflow_coordinator_report since=24h` |
+| What can start now? | `ddflow next --phase <phase>` | `ddflow_next phase=` |
+| What was decided or learned about X? | `ddflow recall "<X>"` | `ddflow_recall query=` |
+| Is this bug or task already filed? | `ddflow similar "<title>"` | `ddflow_similar text=` |
+| Which titles contain a word? | `ddflow task list --match <word> --limit 0` | `ddflow_list kind=task match=` |
+
+A list is complete only when it prints no `PARTIAL` notice. A task recorded as done is a record,
+not proof that the feature works: look at its merge commit and its tests before you say so.
+
 List filters: `--state`, `--phase`, `--tag`, `--owner` (the lease holder; not `--agent`, which
 is who you are), `--since` (ISO date), `--match TEXT` (id or title contains it; use it, never `| grep`, which
 sees one page only), `--all` (every row up to the 1000 maximum), `--limit` (default 50; 0 is the

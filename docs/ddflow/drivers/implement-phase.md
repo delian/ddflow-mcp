@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=248b23d9c351 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=8d27361ea72a -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code,
@@ -53,6 +53,25 @@ for `--confirm KEY --reason WHY`: ask the operator, do not guess. `[upgrade].aut
 lets ddflow apply the hooks and instructions categories itself at that moment; `off` silences
 the notice. A line `restart the server` after a tool call means the MCP server predates the
 upgrade: reconnect it in your client.
+
+### One question, one command
+
+Every command reads the whole event log, so a loop of `ddflow show <id>` costs one full read per
+id. Ask the command that answers the whole question, once:
+
+| Question | Command | Over MCP |
+|---|---|---|
+| Is X done? Which phase holds it, what else touches it? | `ddflow plan request "<the question>"` | shell only |
+| What is done and left in that phase, and what waits on what? | `ddflow phase list --tasks <phase> --limit 0` | shell only |
+| What state are these items in? | `ddflow show --compact <A> <B> <C>` | `ddflow_show ids= compact=true` |
+| What needs a person? New bugs, merges, lanes? | `ddflow coordinator-report --since 24h` | `ddflow_coordinator_report since=24h` |
+| What can start now? | `ddflow next --phase <phase>` | `ddflow_next phase=` |
+| What was decided or learned about X? | `ddflow recall "<X>"` | `ddflow_recall query=` |
+| Is this bug or task already filed? | `ddflow similar "<title>"` | `ddflow_similar text=` |
+| Which titles contain a word? | `ddflow task list --match <word> --limit 0` | `ddflow_list kind=task match=` |
+
+A list is complete only when it prints no `PARTIAL` notice. A task recorded as done is a record,
+not proof that the feature works: look at its merge commit and its tests before you say so.
 
 ---
 
