@@ -191,7 +191,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=60712b23533a -->
+<!-- ddflow:begin README/knobs sha=7680288d2752 -->
 <details><summary>All 1270 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
@@ -252,7 +252,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `autodrive.window_s` | `21600` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
-| `baseline.measure` | `"auto"` | `auto` \| `off` |
+| `baseline.measure` | `"off"` | `auto` \| `off` |
 | `baseline.single_flight` | `"on"` | `on` \| `off` |
 | `baseline.max_behind` | `150` |  |
 | `baseline.count_patterns` | (long: see `ddflow config --explain`) |  |
@@ -978,7 +978,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `premerge.test_command` | `"python -m pytest -q -x"` |  |
 | `prices.limit` | `{}` |  |
 | `prices.reset` | `{}` |  |
-| `procs.reap` | `"request"` | `request` \| `off` |
+| `procs.reap` | `"request"` | `request` \| `auto` \| `off` |
 | `procs.grace_s` | `5` |  |
 | `procs.max_per_pass` | `20` |  |
 | `procs.max_age_s` | `0` |  |
