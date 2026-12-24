@@ -356,6 +356,38 @@ def test_a_merge_killed_after_its_commit_landed_is_left_landed(tmp_path):
     assert landed(repo, "a") and landed(repo, "b")
 
 
+def test_a_put_back_stopped_while_removing_the_markers_is_finished_by_the_next(tmp_path):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    run(repo, "restore", "--staged", "--worktree", "--", "code.py", "gone.py", "a_*.py")
+    (repo / ".git" / "MERGE_HEAD").unlink()  # every file is back and the first marker is gone
+    assert (repo / ".git" / "MERGE_MSG").exists()
+    assert LEFT.recover(repo) == ""
+    assert not [n for n in ("MERGE_MSG", "MERGE_MODE") if (repo / ".git" / n).exists()]
+    assert merge(repo, "b").ok
+
+
+def test_an_unstaged_file_edited_just_before_it_is_captured_is_kept(tmp_path, monkeypatch):
+    """The file is compared once when it is chosen and again once it is captured, byte for byte:
+    an edit in between is given back, never replaced by the old content."""
+    repo = dirty_repo(tmp_path)
+    start = run(repo, "rev-parse", "HEAD")
+    attempt = LEFT.begin(repo, "0" * 32, "a", start)
+    (repo / "code.py").write_text("changed by the item\n")  # written by git, never staged
+    real = LEFT.RB._put_back_one
+
+    def edited_first(tree, path, *a, **kw):
+        assert kw["disk_only"]
+        (repo / "code.py").write_text("somebody's edit\n")
+        return real(tree, path, *a, **kw)
+
+    monkeypatch.setattr(LEFT.RB, "_put_back_one", edited_first)
+    done, problems = LEFT.put_back(repo, attempt)
+    assert done == [] and "code.py" in problems[0] and "protected" in problems[0], problems
+    assert (repo / "code.py").read_text() == "somebody's edit\n"
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
 def test_an_edited_leftover_is_named_and_not_touched(tmp_path):
     repo = dirty_repo(tmp_path)
     killed(repo)

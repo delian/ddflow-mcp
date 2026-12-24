@@ -48,8 +48,7 @@ def _index_busy(r: G.GitResult, tree: Path) -> bool:
     """Did git stop because another process holds the index, before it merged anything? git
     refreshes the index first and says so in one of two ways. A merge already begun
     (MERGE_HEAD) is never this."""
-    said = r.err or r.out
-    lines = [ln for ln in said.splitlines() if ln.strip()]
+    lines = [ln for ln in f"{r.err}\n{r.out}".splitlines() if ln.strip()]
     if not any(
         ln == "error: Unable to write index." or ln.endswith("index.lock': File exists.")
         for ln in lines

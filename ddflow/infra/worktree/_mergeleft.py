@@ -155,7 +155,7 @@ def put_back(tree: Path, attempt: Attempt) -> tuple[list[str], list[str]]:
     touched = staged | unmerged
     todo = [p for p in own if p in touched or _written(tree, p, result)]
     if not todo and not MP._commit_oid(tree, "MERGE_HEAD"):
-        return [], []
+        return [], _finish_markers(tree, attempt)
     if attempt.before is None:
         return [], ["what the checkout held before the merge is not known; nothing was put back"]
     if not _undisturbed(tree, attempt):
@@ -198,6 +198,13 @@ def _written(tree: Path, path: str, result: str) -> bool:
     return bool(entry[1]) and RB._disk_blob(tree, path) == entry[1]
 
 
+def _finish_markers(tree: Path, attempt: Attempt) -> list[str]:
+    """Remove what a put-back that was stopped while removing the markers left: the message, which
+    names the attempt, goes last."""
+    ours = MP._message_attempt(tree)[0] == attempt.token
+    return _drop_markers(tree, attempt) if ours else []
+
+
 def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
     """Remove this attempt's own merge markers, under git's index lock."""
     index = MP._git_path(tree, "index")
@@ -212,7 +219,8 @@ def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
         head = MP._git_path(tree, "MERGE_HEAD")
         if head is not None:
             head.unlink(missing_ok=True)
-        for name in ("MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"):  # never another's SQUASH_MSG
+        # never another's SQUASH_MSG; the message names the attempt, so it goes last
+        for name in ("MERGE_MODE", "AUTO_MERGE", "MERGE_MSG"):
             if (marker := MP._git_path(tree, name)) is not None:
                 marker.unlink(missing_ok=True)
         return []
