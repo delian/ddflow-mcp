@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import git as G
@@ -29,6 +27,7 @@ from ..services.approvals.canon import Canon
 from . import pin_all as PA
 from . import pin_derived as PD
 from . import pin_evidence as PEV
+from . import pin_vouch as PV
 from ._base import _load
 from .guard_launch import would_run as _would_run
 from .pin_all import unknown_only as _unknown_only
@@ -367,7 +366,7 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
         check=check,
         tick=tick,
         on_progress=on_progress,
-        spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
+        spend=PV.spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
     )
     return _finish(
         primary,
@@ -398,9 +397,9 @@ def _finish(
         PA.attach_diffs(repo, cfg, out)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
-        _spend_deferred(primary, agent, pending, out)
+        PV.spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
-    return out
+    return out if check else PV.vouch(primary, repo, agent, rep, pending, before, out)
 
 
 def _gate_for(  # noqa: PLR0913, PLR0917 -- one argument per regeneration facet
@@ -485,7 +484,7 @@ def _regenerate_approval(
         d = CN.check(log, canon, approval, cfg=cfg)
         if not d.ok:
             return O.refused("pins", d.message)
-        return _PendingSpend(
+        return PV.PendingSpend(
             d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
         )
     previews = PEV.Previews(
@@ -496,6 +495,7 @@ def _regenerate_approval(
         previewer,
         lambda: _lease_tick(primary, agent),
         None if listed is None else tuple(listed),
+        agent,
     )
     decision = CN.operator_gate(
         log,
@@ -508,55 +508,9 @@ def _regenerate_approval(
         facts=previews.facts() if PEV.snapshot_rule_on(cfg, approval) else None,
     )
     if not decision.ok:
+        PV.record_shown(log, decision.ask_id, previews.shown())
         return O.refused("pins", decision.message)
-    return _PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
-
-
-@dataclass(frozen=True)
-class _PendingSpend:
-    """An approval validated but not yet spent; its use is spent only once a recipe has
-    actually re-recorded (Bebbcb8261c, B91ec37faa1)."""
-
-    stamp: dict
-    #: An operator-granted approval id spent INSIDE the per-tree lock once a stale recipe is
-    #: about to re-record, re-validated with ``canon`` ("" = a standing rule answered deferred,
-    #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
-    spend: str = ""
-    canon: Canon | None = None
-    #: With ``--all``: the stale pins the approval names; only these are re-recorded.
-    names: tuple[str, ...] | None = None
-
-
-def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
-    """The `pins.regenerate` ``spend`` callback for pending ``spend``: spend the operator-granted
-    approval (one use, under the log lock) INSIDE the per-tree lock, once a stale recipe is about
-    to re-record. "" when it lands, else the refusal -- a run that reaches the lock after the
-    single use went somewhere else is refused before re-recording anything (B91ec37faa1)."""
-
-    def spend_once() -> str:
-        log, cfg, _st = _load(primary, agent)
-        spent = CN.spend(log, pending.canon, pending.spend, cfg=cfg)
-        return "" if spent.ok else spent.message
-
-    return spend_once
-
-
-def _spend_deferred(primary: Path, agent: str, pending: _PendingSpend, out: O.Outcome) -> None:
-    """Spend a deferred standing-rule pins `stamp` only once a recipe has ACTUALLY re-recorded: a
-    current pin or a refused/failed recipe re-records nothing, so the single use stays available
-    for the retry (Bebbcb8261c)."""
-    if not pending.stamp.get("deferred") or not any(
-        p.get("regenerated") for p in out.data.get("pins", []) if isinstance(p, dict)
-    ):
-        return
-    log, _cfg, _st = _load(primary, agent)
-    PO.consume_policy(
-        log,
-        pending.stamp["ask"],
-        agent=log.agent_id,
-        verb=PO.PINS_VERB,
-        digest=pending.stamp["digest"],
-    )
+    return PV.PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
 
 
 def _follow_the_recipes(repo: Path, cfg, only: str = "") -> list[str]:

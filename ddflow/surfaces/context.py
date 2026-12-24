@@ -82,11 +82,20 @@ class _UnnamedLog(EventLog):
         return self._ctx.identity.id
 
 
+def where_called(args: argparse.Namespace) -> tuple[Path, Path]:
+    """(where the caller is, the primary checkout that resolves to) for one command line."""
+    start = Path(args.repo or os.environ.get("DDFLOW_REPO") or Path.cwd())
+    try:
+        return start, W.repo_root(start)
+    except W.GitError:
+        return start, start.resolve()
+
+
 class Ctx:
     """Everything a command needs, resolved once."""
 
     def __init__(self, args: argparse.Namespace) -> None:
-        start = Path(args.repo or os.environ.get("DDFLOW_REPO") or Path.cwd())
+        start, self.repo = where_called(args)
         #: WHERE THE CALLER IS, before resolution to the primary. `self.repo` is
         #: deliberately the primary checkout -- that is what makes every worktree share
         #: one event log -- but resolving loses the one fact `claim` needs to avoid
@@ -96,10 +105,6 @@ class Ctx:
         #: The identity whose working tree the caller stands in, when it is not the
         #: caller's own -- see `called_from`. Known once `called_from` has been read.
         self.tree_owner = ""
-        try:
-            self.repo = W.repo_root(start)
-        except W.GitError:
-            self.repo = start.resolve()
         self.cfg = Config.load(self.repo)
         if why := PK.declare(self.repo):
             print(f"ddflow: {why}", file=sys.stderr)
