@@ -81,15 +81,16 @@ def state(repo: Path, texts: Mapping[Path, str] | None = None) -> Said | None:
 
 def _tables(said: Said) -> dict[str, Any]:
     """``said`` as the tables `config_guard` compares, over the built-in values."""
-    out = {name: asdict(getattr(Config(), name)) for name in CG.SECTIONS}
+    cfg = Config()
+    out = {name: asdict(getattr(cfg, name)) for name in cfg._sections()}
     gates: dict[str, Any] = {}
     for key, value in said.items():
         section, _, knob = key.partition(".")
         if section == "gate":
             gid, _, field = knob.rpartition(".")
             gates.setdefault(gid, {})[field] = value
-        elif section in out:
-            out[section][knob] = value
+        else:
+            out.setdefault(section, {})[knob] = value
     return {**out, "gate": gates}
 
 

@@ -62,17 +62,13 @@ def _effective(repo: Path, text: str, local: bool):
     return data, cfg
 
 
-#: The sections `approvals.config_guard` compares.
-_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge", "review")
-
-
 def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict, dict] | None:
-    """The guarded sections' values in force before and after the edit, judged as `_effective`
+    """Every section's values in force before and after the edit, judged as `_effective`
     judges them, or None when either side does not load (the guard then reads the file alone)."""
 
     def values(candidate: str) -> dict:
         cfg = _effective(repo, candidate, local)[1]
-        held = {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        held = {name: asdict(getattr(cfg, name)) for name in cfg._sections()}
         # Per kind, the pipeline it RUNS: an override replaces its base, no override is it.
         gates = held["gates"]
         gates["kind_pipelines"] = {

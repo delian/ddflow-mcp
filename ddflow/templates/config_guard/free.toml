@@ -1,0 +1,267 @@
+# The settings an AGENT may change without a person's approval (B17237b95aa, Bfe4af0c96a).
+#
+# Everything NOT listed here needs the operator, so a new setting is protected until somebody
+# decides, in a reviewed change, that it is free. Free: sizing, timing, wording, display and
+# housekeeping. Not free: what a gate runs or how it is judged, any command ddflow runs, a guard,
+# a consent or redaction rule, who counts as whom. `services/approvals/config_guard.py` reads it;
+# a setting with a direction there (tightening is free) keeps it.
+
+adapters = ["managed_files_backup", "platform"]
+agent = ["ask_code_length", "ask_ttl_s", "ask_wait_s", "id"]
+agents = ["detect", "detect_max_rows", "detect_process_depth"]
+autodrive = ["backoff_s", "lane_cap", "per_tick", "resume", "retries", "window_s"]
+baseline = ["keep", "single_flight"]
+bugs = ["file_task", "named_scope_at", "phase", "repro_capture", "repro_env", "repro_events",
+    "repro_max_bytes", "repro_runs", "repro_tail_bytes", "repro_test_timeout_s"]
+cadence = ["architecture_review_every_phases", "dedupe_sweep_every_tasks", "every_days",
+    "integration_tests_every_tasks", "lessons_pass_every_phases", "max_missed",
+    "mutation_tests_every_phases", "recall_recheck_floor", "recall_recheck_max",
+    "recall_recheck_s", "unproven_since", "unproven_window_days"]
+changes = ["brief_max_lines", "enabled", "hook_max_tokens", "inject_binding_only",
+    "min_interval_s"]
+ci = ["detail_chars", "detail_lines", "detail_tests", "details_max_chars",
+    "full_suite_backoff_s", "full_suite_bug_max", "full_suite_probe_max", "keep_log",
+    "line_chars", "log_max_bytes", "max_concurrent_suites", "max_failed_tests", "max_tails",
+    "max_workers", "min_workers", "progress_s", "ruff_autofix", "selected_lock_min_runs",
+    "selected_lock_runs", "selected_lock_s", "selected_lock_tests", "suite_min_workers",
+    "suite_queue_grace_s", "suite_queue_stale_s", "suite_wait_s", "tail_chars", "tail_lines",
+    "timeout_s", "workers"]
+companions = ["probe_cache_ttl_s", "tool_probe_timeout_s", "tool_run_timeout_s"]
+constellation = ["default_name", "manifest", "max_members"]
+continuation = ["check_quota", "harness_modes", "loop_guard", "max_consecutive", "max_reoffers",
+    "max_waits", "mode", "quota_pause_at", "session_off_phrase", "session_on_phrase",
+    "user_mode"]
+controllers = ["heartbeat_s", "lanes_kept", "reason_chars", "record", "role", "user_asks_s"]
+daemon = ["enabled", "restart_max", "restart_window_s"]
+dedupe = ["ask_threshold", "kinds", "max_candidates", "min_words", "on_match",
+    "research_task_asks", "show_floor", "task_names_bug_related"]
+delta = ["coordinator_lines", "coordinator_since", "data_rows", "rows", "sections", "since"]
+digest = ["escalate_after", "escalate_after_red_main", "spotcheck_min", "text_chars"]
+dispatch = ["act", "actions_max", "backend", "derived_marker_max_bytes", "enabled", "kill_file",
+    "launch_lock_wait_s", "launch_max", "launches_per_h", "mode", "next_check_s", "nudge",
+    "nudge_cooldown_s", "nudge_max_chars", "nudge_max_items", "resume_per_lane_h",
+    "send_max_chars", "tick_attempts", "verify_scan_limit", "verify_window_s"]
+docs = ["command_timeout_s", "link_timeout_s", "view_stale_s"]
+enforce = ["complexity_warn_at", "install_hooks_on_setup", "max_behind", "merge_commit_scope"]
+eta = ["coverage_bar", "min_samples", "window_days"]
+evaluation = ["max_miss_rate", "min_fixtures"]
+export = ["documents", "max_bytes", "refresh", "security_contact", "security_response_days",
+    "tables"]
+fasttrack = ["tiny_cold_max_source_lines"]
+flow = ["bugfix_prefix", "bugfix_tags", "claims", "current_line", "develop_branch",
+    "environments", "feature_prefix", "forge", "hotfix_prefix", "hotfix_tags", "initial_version",
+    "integration", "lines", "model", "on_changes_requested", "port_strategy", "pr_body_cell_max",
+    "pr_body_template", "pr_draft", "pr_labels", "pr_merge", "pr_reviewers", "production_branch",
+    "release_on_phase", "release_prefix", "remote", "stack", "sync_on_next", "tag_prefix",
+    "version_files"]
+freshness = ["block_commits", "warn_commits"]
+gates = ["baseline_cache_ttl_s", "baseline_red_notify_to", "baseline_red_rate_warn",
+    "max_run_timeout_s", "rate_max_fail", "rate_min_runs", "record_kill_facts", "skip_followup",
+    "standards_wait_s"]
+govern = ["context_mark_1", "context_mark_2", "context_mark_3", "context_mark_4", "cooldown_s",
+    "deep_floor", "effort_cap_1", "effort_cap_2", "effort_floor", "hysteresis", "load_governs",
+    "quota_mark_1", "quota_mark_2", "quota_mark_3", "reviewer_floor_tier", "tier_cap_1",
+    "tier_cap_2", "tier_cap_2_other"]
+handoff = ["kinds", "max_bytes", "max_files", "max_lines", "max_open_per_owner_file",
+    "min_interval_s", "reject_breaker", "ttl_s"]
+handoff_pack = ["max_directive_bytes", "max_rows", "note_chars", "preference_tag",
+    "record_directives", "sections", "transcript_dir", "transcript_fallback",
+    "transcript_first_bytes", "transcript_scan_max"]
+harness = ["suspended"]
+health = ["check_budget_s", "crash_s", "host_checks", "host_units", "idle_s", "interval_s",
+    "mode", "mode_crashed", "mode_idle", "mode_locked", "mode_orphan_wait", "mode_runaway",
+    "mode_stalled", "mode_unresponsive", "orphan_s", "reply_s", "runaway_s", "shown", "stall_s"]
+hooks = ["fixture_max_age_months", "fixture_max_reply_bytes", "plugin_timeout_s",
+    "refresh_on_upgrade"]
+ids = ["bug", "ci_bug", "decision", "fix_task", "fix_task_followup", "gate_skip_followup",
+    "imported_phase", "imported_task", "job", "lesson", "memory", "promotion", "research",
+    "session", "split_child"]
+importer = ["archive_globs", "decision_globs", "journal_globs", "lesson_globs",
+    "lesson_summary_globs", "max_tasks", "memory_globs", "phase_slug_chars", "preview_rows",
+    "research_globs", "task_slug_chars", "todo_globs"]
+inflight = ["enabled", "poll_s", "stale_s", "wait_s"]
+intake = ["deep_at_tasks", "depth", "freeze", "freeze_at", "line_chars", "lint_items",
+    "max_chars", "neighbours", "prefix_chars", "recent_days", "relevance_floor", "request_pack",
+    "section_rows", "sections", "why_words"]
+lane_io = ["anchor_interval_s", "enabled", "max_bytes", "max_frame_chars", "max_segments",
+    "max_tokens", "read_max_bytes", "retention_days", "tail"]
+lane_owner = ["record_on_claim", "sessions_dir", "ttl_s"]
+lanes = ["advise_max", "auto_resume", "brief_notes", "brief_text_chars", "chain_exclude_globs",
+    "chain_ledger", "chain_max_est_tokens", "chain_max_items", "chain_max_rows", "chain_sticky",
+    "coordinator_max_rows", "end_append_attempts", "end_append_backoff_s", "end_model_patterns",
+    "end_record", "endpoint_slots", "event_buffer", "external_consumers", "external_max_rows",
+    "external_runners", "fleet_failed_patterns", "fleet_items", "fleet_max_rows",
+    "fleet_reason_chars", "fleet_window_s", "foreign_ids_max", "ghost_after_s",
+    "http_events_max_bytes", "http_max_children", "http_password_env", "http_routes",
+    "http_timeout_s", "http_url", "http_user", "idle_s", "job_park", "job_resume_ends",
+    "job_resume_poll_s", "job_resume_wait_s", "job_unit", "park", "park_report_s", "release_max",
+    "run_idle_s", "run_wall_s", "scope", "show_external", "slot_wait_s", "stale_after_s",
+    "stop_grace_s", "stream_rules_dir", "transient_exit_code", "watch_interval_s", "window_s"]
+lease = ["acquire_timeout_s", "fold_retries", "grace_s", "heartbeat_s", "hold_max_s",
+    "idle_max_s", "inbox_max_chars", "inbox_max_pending", "inbox_max_receipts", "inbox_retain_s",
+    "inbox_ttl_s", "pause_brief_items", "pause_commit_message", "pause_listed_files",
+    "record_lock_wait_s", "release_at_merge", "renew_log_local_s", "renew_log_min_s",
+    "renew_long_commands", "resume_own", "scan_view_trees_max", "scan_view_verdicts_max",
+    "ttl_s", "wait_cap_s", "wait_max_s", "wait_queue", "waiter_reservation_s"]
+lessons = ["auto_capture_on_bug", "cadence_growth_pct", "cadence_min_entries", "max_results",
+    "reflect_after_items", "search_backend", "snippet_chars", "verify_load_ratio",
+    "verify_output_lines"]
+locks = ["hot_files", "probe", "probe_at", "probe_merge_tree_min_git", "probe_timeout_s",
+    "suggest_globs", "suggest_history", "suggest_min_items", "suggest_shown"]
+log = ["checkpoint_push", "checkpoint_push_main", "checkpoint_remote", "commit_events",
+    "commit_events_at", "commit_events_message", "commit_events_scope", "evidence_blob_keys",
+    "evidence_blob_min_bytes", "evidence_blobs", "lock_wait_notice_s", "max_cached_events",
+    "reuse_parsed", "snapshot", "snapshot_max_mb", "snapshot_min_events", "snapshot_stale_days",
+    "snapshot_touch_s"]
+loops = ["max_claims_per_item", "max_duplicate_items", "max_gate_flaps", "max_reopens",
+    "max_repeated_failures", "max_transient_per_item", "no_progress_window", "on_detect",
+    "wait_alarm_s", "wait_cycle", "wait_cycle_shown"]
+mcp = ["announce_list_changed", "busy_after_s", "init_snapshot_max_age_s", "lane_tools",
+    "next_hints", "observe_cache_days", "observe_cache_rows", "observe_silent_sessions",
+    "observe_timeout_s", "on_upgrade", "output_schemas", "profile_lean_budget_tokens",
+    "profile_mid_budget_tokens", "progress_max_message_chars", "progress_queue_max",
+    "progress_s", "rare_tools", "read_ahead_max", "shim_drain_timeout_s", "shim_hello_timeout_s",
+    "shim_max_line_bytes", "shim_restart_max", "shim_restart_window_s", "shim_retire_max_s",
+    "shim_retiring_max", "stale_check_every_s", "task_max", "task_poll_ms", "task_ttl_s",
+    "tasks", "tools", "tools_list_ttl_ms", "worker_tools"]
+memory = ["brief_items", "max_chars"]
+merge_queue = ["auto_run", "auto_run_after_s", "auto_run_max_parallel", "eta_default_s",
+    "eta_history", "keep_history", "max_batch", "timeout_s"]
+metrics = ["contention_backoff_max_s", "contention_backoff_min_s", "contention_phase",
+    "contention_threshold", "estimate_model", "forecast_high_pct", "forecast_low_pct",
+    "forecast_runs", "forecast_seed", "grid_max_folds", "grid_step_s",
+    "lock_falsifier_conflict_pct", "lock_falsifier_red_main_pct", "lock_probe_max",
+    "lock_red_main_window_s", "lock_revert_key", "lock_revert_value", "min_samples",
+    "outlier_runs", "runs_window_days", "stage_size_large", "stage_size_small", "top"]
+naming = ["host_label", "host_length", "max_length", "max_tries", "on_collision", "rand_length",
+    "scope", "template"]
+next = ["per_lane", "shared_ok_globs", "size_weights", "unsized_weight"]
+notify = ["ask_attempts", "ask_channel", "ask_timeout_s", "channel", "email_from", "email_host",
+    "email_password_env", "email_port", "email_tls", "email_to", "email_user", "endpoints",
+    "send_timeout_s", "token_env"]
+output = ["allow_full", "json_envelope", "max_chars", "max_rows", "non_ascii_weight",
+    "status_completed_shown", "status_fix_tasks_in_headline"]
+perf_metrics = ["aggregate_min_samples", "budget_breach_min_samples", "budget_gate_p90_s",
+    "budget_severity", "budget_stage_lease_wait_s", "budget_stage_merge_wait_s",
+    "budget_test_file_s", "detect_absolute_floor_s", "detect_creep_alpha",
+    "detect_creep_threshold", "detect_min_samples", "detect_persistence_windows",
+    "detect_relative_threshold", "flaky_quarantine_after", "flaky_quarantine_expiry_s",
+    "flaky_retry_cost_s", "flaky_window_s", "prop_batch_dominance", "prop_marginal_gain",
+    "prop_min_observations", "prop_retire_payback", "prop_select_min_runs",
+    "prop_select_miss_min", "prop_shard_skew", "prop_split_share", "report_default_window",
+    "report_max_rows", "report_width", "ring_max_age_s", "ring_max_bytes"]
+phases = ["locked_needs", "needs_apply_default"]
+pins = ["after_merge_timeout_s", "evidence_files", "evidence_lines", "evidence_preview",
+    "mergiraf_min_git", "parallel", "progress_s", "refresh_main_ttl_s", "timeout_s"]
+plan = ["warn_missing_globs"]
+premerge = ["budget_s", "max_fix_rounds"]
+prices = ["limit", "reset"]
+procs = ["grace_s", "lookalike", "max_age_s", "max_per_pass"]
+prompts = ["agent_brief", "agent_report", "mcp_instructions", "session_brief_header"]
+pty_sup = ["anchor_interval_s", "call_timeout_s", "client_buffer_bytes", "cols", "detach_key",
+    "enabled", "exit_linger_s", "hello_timeout_s", "idle_flush_s", "input_buffer_bytes",
+    "log_input", "max_clients", "max_packet_bytes", "redraw_on_attach", "replay_bytes",
+    "ring_bytes", "rows", "start_timeout_s", "stop_grace_s"]
+quota = ["claude_projects", "claude_state", "kilo_db", "kilo_timeout_s", "sample_interval_s",
+    "sample_tail_bytes", "samples_max_bytes", "samples_path", "snapshot_path", "stale_after_s",
+    "token_fields", "token_windows", "transcript_max_bytes"]
+rag = ["model_dir", "timeout_s"]
+records = ["correct_batch_max", "correct_digest_chars", "correct_digest_new",
+    "correct_digest_old", "correct_max_fields", "correct_min_digest_chars",
+    "correct_reason_max_chars"]
+recover = ["abandon_stale_behind", "auto", "breaker_failures", "breaker_window_s", "enabled",
+    "grace_s", "max_attempts", "owners", "trigger_budget_s", "trigger_interval_s",
+    "trigger_max_actions"]
+recovery = ["ask_lanes", "directive_chars", "max_rows", "session_start", "window_s"]
+regen = ["max_regens_per_day", "max_regens_per_sha", "stale_status"]
+reinstruct = ["enabled", "every_calls", "every_seconds", "max_items"]
+resources = ["cpu_busy_pct", "cpu_overloaded_pct", "disk_busy_pct", "disk_overloaded_pct",
+    "fd_busy_pct", "fd_overloaded_pct", "inode_busy_pct", "inode_overloaded_pct",
+    "mem_available_busy_pct", "mem_available_overloaded_pct", "pids_busy_pct",
+    "pids_overloaded_pct", "psi_busy_pct", "psi_overloaded_pct", "surface_line"]
+restart = ["lanes_max", "settle_lanes", "window_s"]
+resultcache = ["keep_days", "max_mb"]
+review = ["chunk_max_tokens", "combined_under_lines", "degraded_cooldown_s", "delta_default",
+    "failover_cooldown_s", "failover_retries", "fix_round_free", "gate_order",
+    "manifest_max_files", "on_exceed", "partial_min_share", "priority_default",
+    "retry_min_answered", "retry_unreviewed", "split_rounds"]
+roadmap = ["body_max_chars", "check_max_bytes", "domain_by", "domain_tasks",
+    "full_review_every_days", "max_bugs_per_run", "max_findings", "max_mechanical",
+    "max_proposals", "max_reviewers", "mechanical_classes", "mode", "phase_review_every_days",
+    "phase_review_max_due", "phase_review_on_start", "review_every_days", "reviewer_timeout_s",
+    "reviews_dir"]
+roles = ["budget_tokens", "fixer_rules", "phase_closer_rules", "researcher_rules",
+    "reviewer_rules"]
+rules = ["max_rules", "max_size_bytes", "scopes_allowed", "tags_allowed"]
+safeguards = ["default_trigger", "door_max_chars", "max_text_chars"]
+schedule = ["adapt_cooldown_s", "adapt_up_after_s", "auto_order", "bug_priority", "bugs_first",
+    "cycle_policy", "docs_ignore_phase_needs", "dx_id_prefix", "dx_priority", "dx_tags",
+    "empty_phase", "max_parallel_max", "max_parallel_min", "max_parallel_tasks", "optimizer",
+    "order", "order_pin", "parallel", "ready_policy", "repos", "reserved_slots", "reserved_tags",
+    "resources", "signal_interval_s", "signals", "unknown_dep_policy"]
+scheduler = ["claim_ttl_s", "clock_skew_s", "facts_churn_exclude", "facts_max_git_calls",
+    "max_fires_per_tick", "pause_after_failures", "tick", "tick_budget_s", "tick_min_interval_s"]
+self_assessment = ["auto_file"]
+session = ["agent_brief_budget_share", "agent_brief_decisions", "agent_brief_extra",
+    "agent_brief_lean_chars", "agent_brief_lessons", "agent_brief_max_chars",
+    "agent_brief_min_chars", "agent_brief_off", "agent_brief_pin_decisions",
+    "agent_rotate_tokens", "brief_lesson_count", "brief_max_tokens", "claim_rules_reserved",
+    "claude_autocompact_pct_override", "claude_autocompact_window", "compaction_digest_chars",
+    "context_budget", "context_budget_tokens", "first_call", "first_call_max_tokens",
+    "inflight_note", "interrupted_close_max", "log_prompts", "previous_session_chars",
+    "progress_after_complete", "replay_verify_diffs", "report_brief_chars", "report_commits",
+    "report_note_chars", "report_summary_chars", "report_test_files", "report_title_chars",
+    "rules_charter_title_chars", "rules_charter_tokens", "start_bytes_per_token",
+    "start_notice_reserve_tokens", "stop_at_end"]
+slo = ["burn_rate_exhaust_s", "burn_rate_window_s", "target_ci_false_red_rate",
+    "target_command_p95_s", "target_gate_p90_s", "target_log_events_per_item",
+    "target_queue_age_s", "target_review_finding_rate", "target_stuck_lanes",
+    "target_unavailable_rate"]
+spawn = ["brief_chars", "brief_max_age_s", "default_profile", "event_log_bytes", "keep_ended",
+    "kill_file", "list_rows", "max_children", "max_depth", "max_resumes", "max_starts",
+    "require_model", "result_chars", "route_order", "tmux_capture_lines", "tmux_columns",
+    "tmux_log_tail_bytes", "tmux_rows", "tmux_scope", "tmux_socket_prefix",
+    "tmux_steer_max_bytes", "tmux_timeout_s", "wait_poll_s", "wait_timeout_s", "where"]
+status_report = ["brief_chars", "checklist", "enabled", "in_brief", "interval_s", "recover",
+    "retry_s", "sections", "urgent", "while_idle"]
+store = ["index_touch_s", "stale_index_days"]
+submodules = ["cross_lease"]
+suites = ["agent_share", "class_patterns", "cores_per_suite", "cost_runs", "default_cost_s",
+    "durations_keep", "durations_max_mb", "failed_first", "failed_first_max_ids",
+    "load_ceiling_per_core", "load_poll_s", "max_concurrent", "max_wait_factor", "overdue_share",
+    "record_durations"]
+swarm = ["budget_stop_grace_s", "budget_warn_fraction", "bug_window_s", "conformance_idle_s",
+    "conformance_lease_wait_s", "conformance_max_age_s", "conformance_min_accuracy",
+    "conformance_min_calls", "conformance_min_level", "conformance_tools", "cost_ref_usd",
+    "default_min_trust", "dispatch_note_chars", "dispatch_why_items", "explore_min_n",
+    "explore_share", "family_cap", "fit_margin", "headroom_floor_usd", "hedge_max", "max_lanes",
+    "queue_ref_s", "remote_branch_prefix", "remote_bundle_max_bytes", "remote_copy_timeout_s",
+    "remote_detail_chars", "remote_git_timeout_s", "remote_lanes_root", "remote_proposal_chars",
+    "remote_proposals_max", "remote_proposals_max_bytes", "remote_return_max_bytes",
+    "remote_return_max_commits", "remote_scan_batch_files", "remote_scan_max_blob_bytes",
+    "remote_seed_name", "remote_ssh_connect_timeout_s", "remote_ssh_timeout_s", "rework_ref",
+    "seed_entry_chars", "seed_handoff_chars", "seed_item_chars", "seed_max_decisions",
+    "seed_max_lessons", "seed_max_rules", "seed_max_tokens", "w_cost", "w_critical", "w_fit",
+    "w_headroom", "w_queue", "w_rework"]
+sync = ["notify", "relevant_commits"]
+tmp = ["allow_system", "cache_in_project", "cache_max_bytes", "keep_failed_hours", "max_bytes",
+    "pytest_keep", "root", "spill_env", "spill_globs", "spill_max_bytes", "spill_unrelocatable",
+    "tests_in_project"]
+tree = ["depth", "max_rows"]
+triggers = ["max_fires_per_hour"]
+upgrade = ["backup", "backup_keep", "check_interval_h", "config_changes", "on_start",
+    "release_check", "skew_notice", "start_timeout_s"]
+upstream_gh = ["error_max"]
+verify = ["filed_max_records", "filed_needs_match"]
+wait = ["max_call_seconds"]
+wake = ["approval", "approval_reasons", "approval_window_s", "command_timeout_s", "inbox_agent",
+    "max_payload_chars", "new_ask", "resume_ended", "steer", "subscriptions"]
+watch = ["max_bytes", "max_per_tick", "max_value_chars", "min_interval_s", "silent_after_reads",
+    "timeout_s"]
+waves = ["auto_stamp"]
+work = ["dir", "list_max", "max_bytes", "scan_max_files"]
+worktree = ["adopt_existing", "auto_sync", "auto_sync_refuse_on_conflict", "auto_sync_strategy",
+    "auto_sync_when", "base_ref", "behind_ignore_globs", "branch_prefix", "dispose_finished",
+    "local_files", "max_parallel", "merge_strategy", "removal_wait_s", "remove_on_merge", "root",
+    "salvage_dir", "salvage_keep_days", "stash_retries", "stash_retry_pause_s",
+    "sweep_interval_s", "sweep_min_age_s", "sync_before_start"]
