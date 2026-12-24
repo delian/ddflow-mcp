@@ -282,7 +282,12 @@ def test_a_failure_another_clone_recorded_undoes_or_prevents_the_closure():
     found = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": a, "run": "r0"}})
     answers = {"failed_sha": a, "failed_run": "r0"}
     passed = _ev(2, "bug.run_passed", {"sha": b, "run": "r1", **answers})
-    closed = {"failed_sha": a, "passed_sha": b, "runs": [{"sha": b, "run": "r1"}]}
+    closed = {
+        "failed_sha": a,
+        "failed_run": "r0",
+        "passed_sha": b,
+        "runs": [{"sha": b, "run": "r1"}],
+    }
     again = {"suite_run": {"sha": b, "run": "r2"}}
     late = [found, passed, _ev(3, "bug.stopped_failing", closed), _ev(4, "bug.found", again)]
     early = [found, passed, _ev(3, "bug.found", again), _ev(4, "bug.stopped_failing", closed)]
@@ -319,6 +324,11 @@ def test_a_pass_from_a_clone_that_had_not_seen_the_last_failure_is_no_answer_to_
     found = [_ev(1, "bug.found", {"suite_run": first}), _ev(2, "bug.found", {"suite_run": second})]
     assert fold([*found, *passes(first, 3, 4, 5)]).bugs["B1"].passes == []
     assert len(fold([*found, *passes(second, 3, 4, 5)]).bugs["B1"].passes) == 3
+    # nor does that clone's closure, which rests on them
+    runs = [{"sha": "b" * 40, "run": "p3"}]
+    closed = {"failed_sha": "a" * 40, "failed_run": "r0", "passed_sha": "b" * 40, "runs": runs}
+    bug = fold([*found, *passes(first, 3), _ev(4, "bug.stopped_failing", closed)]).bugs["B1"]
+    assert bug.open and bug.failed_run == "r9"
 
 
 def test_the_same_failing_run_told_twice_is_one_failure():

@@ -174,6 +174,12 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
     bug.failed_sha, bug.failed_run = str(run["sha"]), str(run.get("run") or "")
 
 
+def _answers_last_failure(bug: Bug, data: dict[str, Any]) -> bool:
+    """Whether the event's evidence is about ``bug``'s last recorded failure, not an older one."""
+    told = (str(data.get("failed_sha") or ""), str(data.get("failed_run") or ""))
+    return told == (bug.failed_sha, bug.failed_run)
+
+
 def _h_bug_run_passed(st: State, ev: Event) -> None:
     """One whole-suite run passed every test the bug names. A run delivered twice is one run;
     a pass on the commit that failed shows an intermittent test, not a repaired one. The event
@@ -183,8 +189,7 @@ def _h_bug_run_passed(st: State, ev: Event) -> None:
     bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
     if not sha or not run or any(p["run"] == run for p in bug.passes):
         return
-    answers = (str(ev.data.get("failed_sha") or ""), str(ev.data.get("failed_run") or ""))
-    if answers != (bug.failed_sha, bug.failed_run):
+    if not _answers_last_failure(bug, ev.data):
         return
     bug.flaky = bug.flaky or same_commit(sha, bug.failed_sha)
     bug.passes.append({"sha": sha, "run": run, "at": ev.ts})
@@ -193,13 +198,13 @@ def _h_bug_run_passed(st: State, ev: Event) -> None:
 def _h_bug_stopped_failing(st: State, ev: Event) -> None:
     """Closed as no longer failing, fix not identified. An event without both commits and the
     runs closes nothing: the claim is exactly that evidence. Nor does one for a bug that is flaky
-    by now (a failure another clone recorded), or whose two commits are one."""
+    by now or has failed since (another clone's run), or whose two commits are one."""
     d = ev.data
     bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
     if bug.stopped_at or not (d.get("failed_sha") and d.get("passed_sha") and d.get("runs")):
         return
     failed, passed = str(d["failed_sha"]), str(d["passed_sha"])
-    if bug.flaky or same_commit(failed, passed):
+    if bug.flaky or same_commit(failed, passed) or not _answers_last_failure(bug, d):
         return
     bug.stopped_at, bug.failed_sha, bug.passed_sha = ev.ts, failed, passed
 
