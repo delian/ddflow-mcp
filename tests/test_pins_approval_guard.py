@@ -562,6 +562,31 @@ def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree):
     assert "snap.txt" in _blockers(proj)
 
 
+@pytest.mark.parametrize("how", ["restored", "approved"])
+def test_a_pin_put_right_after_the_last_gate_is_not_held_against_the_landing(proj, tree, how):
+    """What the merge commit landed is judged, not what the gated commit held on the way."""
+    _code(tree, [*LINES, "new"])
+    _bypass(tree)
+    _commit(tree, "bypassed")
+    code, out, err = run_cli(
+        tree, "gate", "record", "T1", "implement", "--outcome", "passed", "--evidence", "ran it",
+        agent="bot",
+    )  # fmt: skip
+    assert code == 0, out + err
+    if how == "restored":
+        _code(tree, LINES)
+        _bypass(tree)
+        _commit(tree, "put back")
+    else:
+        _approved(proj, tree)
+        (tree / "other.txt").write_text("x\n")
+        _commit(tree, "more")
+    (proj / "elsewhere.txt").write_text("main moves\n")
+    _commit(proj, "main moves")
+    git(proj, "merge", "-q", "--no-ff", "--no-edit", git(tree, "rev-parse", "HEAD"))
+    assert "snap.txt" not in _blockers(proj)
+
+
 def test_a_branch_moved_back_after_its_landing_is_not_believed(proj, tree):
     _code(tree, [*LINES, "new"])
     _bypass(tree)
