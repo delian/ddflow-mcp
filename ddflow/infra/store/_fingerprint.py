@@ -25,7 +25,7 @@ from ddflow import FORMAT_LEVEL, __version__
 from ...core import digest as D
 from ...core import textsim
 
-SCHEMA = 11
+SCHEMA = 12
 #: Bump when the FOLD (how events become state) or the projection changes what an index
 #: holds without a SCHEMA change. The index is keyed on this, not on a hash of the source,
 #: so a developer edit or a patch upgrade does not cold-rebuild (bug Bece55b8a77).

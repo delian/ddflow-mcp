@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "bug.run_passed"
+why = "A whole-suite run passed every test an open bug names; enough of them close it."
+impact = "additive"

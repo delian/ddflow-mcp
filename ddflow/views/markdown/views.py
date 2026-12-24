@@ -190,7 +190,7 @@ def bugs_md(state: State, cfg: Config | None = None) -> str:
     out = [GENERATED, "", "# Bugs", ""]
     rows = sorted(
         state.bugs.values(),
-        key=lambda b: b.fixed_at or b.invalid_at or b.found_at or "",
+        key=lambda b: b.closed_at or b.found_at or "",
         reverse=True,
     )
     if not rows:

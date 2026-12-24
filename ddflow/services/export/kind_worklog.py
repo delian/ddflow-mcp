@@ -37,6 +37,7 @@ _LABEL = {
     "bug.found": "bug found",
     "bug.fixed": "bug fixed",
     "bug.invalid": "bug invalid",
+    "bug.stopped_failing": "bug stopped failing",
     "decision.recorded": "decision",
     "lesson.recorded": "lesson",
     "research.recorded": "research",
@@ -59,7 +60,7 @@ def _is_journal(e: Any) -> bool:
 
 def _title(q: Query, kind: str, subject: str) -> str:
     st = q.state
-    if kind in ("bug.found", "bug.fixed", "bug.invalid"):
+    if kind in ("bug.found", "bug.fixed", "bug.invalid", "bug.stopped_failing"):
         b = st.bugs.get(subject)
         return one_line(b.summary, 110) if b else ""
     if kind == "research.recorded":

@@ -249,7 +249,7 @@ def _regression(
         return None
     for b in bugs:
         named = [t for t in (b.regression_tests or [b.regression_test]) if t]
-        if not b.fixed_at and not b.invalid_at:
+        if b.open:
             return Claim("regression", FAIL, f"bug {b.id} is still open")
         if b.fixed_at and not named:
             return Claim("regression", FAIL, f"bug {b.id} was closed with no regression test")

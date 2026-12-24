@@ -23,6 +23,7 @@ PROGRESS_KINDS: frozenset[str] = frozenset(
         "phase.added",
         "bug.fixed",
         "bug.invalid",
+        "bug.stopped_failing",
         "lesson.recorded",
         "research.recorded",
         "item.abandoned",

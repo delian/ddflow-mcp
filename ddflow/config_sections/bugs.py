@@ -38,6 +38,16 @@ class BugsConfig:
         doc="Substrings (case-insensitive) that make a CI-filed bug one with no test to write (a lint or static-scan check): `ddflow bug fixed <Bci-...> --lint-exempt REASON` closes such a bug with the reason recorded (regression_verified=exempt-lint) instead of a `--regression-test`. A bug whose check id contains a pytest node (`::`), or matches none of these, still needs its regression test. Default: ruff, (CI: Lint), format, bandit, (CI: Static security scan).",
     )
 
+    close_after_passes: int = knob(
+        3,
+        doc="How many separate deferred whole-suite runs must pass every test a bug filed by such a run names, since it last failed, before the bug is closed as `stopped_failing` (default 3): it failed at one commit, passes at another, and no fix was identified. A run that is red elsewhere counts for the files that passed in it; a skipped, deselected or uncollected test is no pass. A bug that fails again after a pass, or passes on the very commit it failed at, is marked flaky and stays open; a closed one is reopened by the next failure. 1 is refused: one pass is what a flaky test does. 0 closes none automatically (`ddflow bug stopped-failing <id>` still can, on 3 runs).",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and (v == 0 or v > 1)
+            else "must be 0 (off) or at least 2"
+        ),
+    )
+
     named_scope_at: int = knob(
         20,
         doc="How many files a bug's text may name (a `path/name.ext` token in its summary) before the fix task's default globs fall back to the inherited item globs. Up to this many named files, the task carries the bug's OWN found scope instead -- the named files that exist in the tree plus the tests pinning them (by-name, GOVERNS and data readers) -- so two narrow sibling bug fixes no longer both inherit one project-wide item glob (ddflow/**, tests/**) and exclude each other (B45b80286d2). More than this -- a bug describing a whole sweep of files -- keeps the inherited globs (the current wide default). 0 disables the found scope: the inherited globs always apply.",
