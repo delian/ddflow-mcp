@@ -235,6 +235,49 @@ def test_an_event_commit_never_takes_a_merge_begun_by_hand_as_its_own(tmp_path, 
     assert lines == '{"n": 1}\n{"n": 2}', "the merge took the event lines back out"
 
 
+@pytest.mark.parametrize("step", ["commit-tree", "update-ref", "reset"])
+def test_git_refuses_a_merge_by_hand_that_changes_the_shard_being_committed(
+    tmp_path, monkeypatch, step
+):
+    """So the index entries the event door resets are never a merge's own."""
+    repo = dirty_repo(tmp_path)
+    run(repo, "worktree", "add", "-q", str(tmp_path / "b"), "b")
+    (tmp_path / "b" / EVENTS / "x.jsonl").write_text('{"n": 1}\n{"from": "b"}\n')
+    run(tmp_path / "b", "commit", "-qam", "b changes the shard")
+    real, tried = W.git, []
+
+    def git(tree, *args, **kw):
+        if args[:1] == (step,) and not tried:
+            tried.append(G.run(repo, "merge", "--no-ff", "--no-commit", "b"))
+        return real(tree, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha, note
+    assert tried and not tried[0].ok and "overwritten by merge" in tried[0].err
+    assert not (repo / ".git" / "MERGE_HEAD").exists()
+    assert run(repo, "show", f"main:{EVENTS}/x.jsonl") == '{"n": 1}\n{"n": 2}'
+
+
+def test_a_peer_that_lands_the_same_branch_properly_is_not_called_a_swallow(tmp_path):
+    repo = dirty_repo(tmp_path)
+    once = repo / ".git" / "once"
+    hook(
+        repo,
+        "commit-msg",
+        f'[ -f "{once}" ] && exit 0\ntouch "{once}"\ncd "{repo}"\n'
+        "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX\n"
+        "t=$(git merge-tree --write-tree HEAD a)\n"
+        "c=$(git commit-tree -p HEAD -p a -m peer $t) && git update-ref HEAD $c\n"
+        "rm -f .git/MERGE_HEAD .git/MERGE_MSG .git/MERGE_MODE\n",
+    )
+    r = merge(repo)
+    assert once.exists()
+    assert r.ok, r.err
+    assert landed(repo, "a") and run(repo, "log", "-1", "--format=%s") == "peer"
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
 def test_the_event_door_looks_again_for_a_merge_begun_by_hand(tmp_path, monkeypatch):
     repo = dirty_repo(tmp_path)
     real = EC._private_index

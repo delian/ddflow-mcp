@@ -338,6 +338,8 @@ def test_two_lanes_running_ddflow_merge_at_once_both_land(repo):
         )
     )
     moved = run(repo, "rev-parse", "main") != at
+    if moved:  # lane 2's commit deletes the merge's state only after it moved main
+        until(lambda: not (repo / ".git" / "MERGE_HEAD").exists())
     for mark in ("committing", "merging", "committed"):
         (marks / mark).touch()
     codes = [first.wait(2 * WAIT), second.wait(2 * WAIT)]

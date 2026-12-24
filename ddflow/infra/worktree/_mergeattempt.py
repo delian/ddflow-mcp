@@ -53,6 +53,8 @@ def _recorded_without_files(tree: Path, source: str, start: str) -> G.GitResult 
         return None
     if not _W.git(tree, "merge-base", "--is-ancestor", source, "HEAD").ok:
         return None
+    if LEFT.landed_any(tree, source, start):
+        return None  # a peer landed the same branch properly: there is nothing left to do
     return G.GitResult(
         GIT_REFUSED,
         "",

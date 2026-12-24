@@ -115,6 +115,23 @@ def _own(tree: Path, start: str, source: str) -> list[str] | None:
     return RB._own_paths(tree, start, result) if result else None
 
 
+def landed_any(tree: Path, source: str, start: str) -> bool:
+    """Does HEAD hold a change to any path that landing ``source`` on ``start`` changes? True
+    too when git cannot say, or when there is nothing to change: no work is missing then."""
+    own = _own(tree, start, MP._commit_oid(tree, source) or "")
+    moved = _W.git(
+        tree,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        start,
+        "HEAD",
+        z=True,
+        timeout=G.LISTING_TIMEOUT,
+    ).paths()
+    return not own or moved is None or bool(set(own) & set(moved))
+
+
 def _undisturbed(tree: Path, attempt: Attempt) -> bool:
     """Is no other merge, squash or pick open here? Our own ``MERGE_HEAD`` may be left when
     only its message was deleted; a message that is not ours is somebody else's merge."""

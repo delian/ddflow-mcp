@@ -308,7 +308,9 @@ def _commit_shards(
             made, why = _commit_on_head(repo, taken, private, message)
             if why:
                 return "", f"event log not committed: {why}"
-            # The shared index still holds these paths as they were before the commit.
+            # The shared index still holds these paths as they were before the commit. A merge
+            # begun by hand meanwhile did not change them (git refuses one over a file that is
+            # uncommitted, or staged otherwise than HEAD), so it gets the new lines too.
             W.git(repo, "reset", "-q", "--", *taken)
             skipped = "; ".join(filter(None, [skipped, made]))
             return W.rev(repo, "HEAD"), skipped
