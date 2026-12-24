@@ -282,9 +282,17 @@ def _lease_guard(
 
 
 def _command_guard(
-    repo: Path, who: Callable[[], ID.AgentId], p, plan, cfg: Config, *, dry_run: bool
+    repo: Path,
+    who: Callable[[], ID.AgentId],
+    p,
+    plan,
+    cfg: Config,
+    unread: Exception | None,
+    *,
+    dry_run: bool,
 ) -> _HookResult | None:
-    """The refusal of a Bash command that breaks `[hooks].forbidden_commands`, recorded."""
+    """The refusal of a Bash command that breaks `[hooks].forbidden_commands`, recorded.
+    ``unread`` is why ``cfg`` is the built-in config, not the project's."""
     command = p.command or CK.tool_args(p.raw).get("command")
     shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
     if p.tool.lower() not in shells or not isinstance(command, str):
@@ -292,7 +300,7 @@ def _command_guard(
     refusal = FB.check(command, cfg, cwd=p.cwd or Path.cwd())
     if refusal is None:
         return None
-    msg = refusal.message()
+    msg = refusal.message() + (FB.built_in_note(unread) if unread else "")
     with GR.Attempt() as noted:  # an unrecorded refusal is still a refusal
         # Only a refusal that holds is recorded: a reply merely documented, or marked
         # unverified by its descriptor, was never shown to block.
@@ -307,7 +315,13 @@ def _command_guard(
 
 
 def _on_pre_tool(
-    repo: Path, who: Callable[[], ID.AgentId], p, plan, *, dry_run: bool = False
+    repo: Path,
+    who: Callable[[], ID.AgentId],
+    p,
+    plan,
+    *,
+    dry_run: bool = False,
+    no_input: bool = False,
 ) -> _HookResult:
     """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
     `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
@@ -316,16 +330,26 @@ def _on_pre_tool(
     did reach stands, whatever fails beside it.
 
     ``who`` names the caller. It is asked only for a lease check and to record a refusal:
-    a tree-derived name folds the whole log, and an allowed command needs none."""
-    cfg = Config.load(repo)
+    a tree-derived name folds the whole log, and an allowed command needs none. ``no_input``: the
+    harness's JSON never arrived or could not be read, so there is nothing to judge."""
+    cfg, unread = FB.load_config(repo)
     said: list[_HookResult] = []
-    refused = GR.first_refusal(
-        (
-            lambda: _lease_guard(repo, who, p, plan, cfg, said),
-            lambda: _command_guard(repo, who, p, plan, cfg, dry_run=dry_run),
+
+    def lease() -> _HookResult | None:
+        if unread is not None:  # only the command check has built-in settings to fall back on
+            raise unread
+        return _lease_guard(repo, who, p, plan, cfg, said)
+
+    with GR.noting() as missed:
+        if no_input:
+            GR.unchecked("the tool call, because its hook input is missing or not a JSON object")
+        refused = GR.first_refusal(
+            (lease, lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run))
         )
-    )
-    return refused or (said[0] if said else _HookResult(result="allowed"))
+    if refused is not None:
+        return refused
+    note = "\n".join((*(r.note for r in said), *missed))
+    return _HookResult(result=said[0].result if said else "allowed", note=note)
 
 
 def _on_lifecycle(
@@ -484,7 +508,8 @@ def _run_hook(
         # ``who`` is the CLI context's own resolver, so the two agree and one load names both.
         who = who or lru_cache(maxsize=1)(lambda: ID.resolve(repo, Config.load(repo), agent))
         if event == "pre_tool":
-            res = _on_pre_tool(repo, who, payload, plan, dry_run=dry_run)
+            missing = payload.malformed or not stdin.strip()
+            res = _on_pre_tool(repo, who, payload, plan, dry_run=dry_run, no_input=missing)
         else:
             res = handler(repo, who().id, payload, plan, dry_run=dry_run)
         # asked for a name only when used, and never once the call is refused

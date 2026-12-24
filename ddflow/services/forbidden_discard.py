@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import git
+from . import guard_runs as GR
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import checkout_top, reach_events, run_dirs
+from .forbidden_discard_paths import checkout_top, no_repository, reach_events, run_dirs
 
 _WRAPPERS = frozenset(
     {
@@ -67,8 +68,15 @@ class Refusal:
     whole_suite: bool = False  #: a pytest with no target, which runs the whole suite (Bb1af01a9a1)
     path_guard: bool = False  #: a move, delete or truncate of a path under .ddflow (B8844810c49)
     shared_venv: bool = False  #: an install from a worktree into the shared .venv (B1e537cfe24)
+    failed: str = ""  #: why the check could not run, for a guard that refuses then
 
     def message(self) -> str:
+        if self.failed:
+            return (
+                f"ddflow refused `{self.command}`: whether it would stop a live gate run could not "
+                f"be checked ({self.failed}). Instead: {self.instead}. (A data-aware guard, not a "
+                "[hooks].forbidden_commands entry.)"
+            )
         if self.path_guard:
             return (
                 f"ddflow refused `{self.command}`: {self.entry} would destroy the event log. "
@@ -118,6 +126,9 @@ _VALUED = {
 }
 
 
+#: The two lines `rev-parse --git-dir --git-common-dir` answers.
+_DIR_AND_COMMON = 2
+
 _DURATION = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)[smhd]?")
 
 
@@ -157,16 +168,19 @@ def _args(head: list[str]) -> list[str]:
     return rest[i:]
 
 
-def is_primary(cwd: str | Path) -> bool:
-    """Whether `cwd` is in the primary checkout (not an item's worktree)."""
+def checkout_is_primary(cwd: str | Path) -> bool | None:
+    """Whether `cwd` is in the primary checkout (not an item's worktree, not outside every
+    repository); None when git could not say."""
     r = git.run(cwd or Path.cwd(), "rev-parse", "--git-dir", "--git-common-dir")
-    try:
-        git_dir, common = r.out.split("\n")[:2]
-    except ValueError:
-        return False
-    if not r.ok:
-        return False
-    return (Path(cwd) / git_dir).resolve() == (Path(cwd) / common).resolve()
+    lines = r.out.split("\n")
+    if not r.ok or len(lines) < _DIR_AND_COMMON:
+        return False if no_repository(r) else None
+    return (Path(cwd) / lines[0]).resolve() == (Path(cwd) / lines[1]).resolve()
+
+
+def is_primary(cwd: str | Path) -> bool:
+    """Whether git says `cwd` is in the primary checkout."""
+    return checkout_is_primary(cwd) is True
 
 
 def _elsewhere(cmds: list[list[str]]) -> bool:
@@ -340,6 +354,7 @@ def _uncommitted_events(cwd: str | Path) -> bool:
         return False
     entries = git.status(top, ".ddflow/events", untracked="all")
     if entries is None:
+        GR.unchecked(f"a discard in {cwd}, because git could not list its uncommitted event lines")
         return False
     return any(e.path.endswith(".jsonl") for e in entries)
 
@@ -384,6 +399,15 @@ def _discard_refusal(
     # (B3e73cca818); a ``git -C`` elsewhere is not resolved for it and keeps refusing.
     elif not _discard_reaches_events(specs) and not _elsewhere([words]):
         return None
-    if any(is_primary(t) and _uncommitted_events(t) for t in dict.fromkeys(targets)):
+    if any(_loses_events(t) for t in dict.fromkeys(targets)):
         return Refusal(form, " ".join(words)[:200], _EVENT_DISCARD_INSTEAD, True)
     return None
+
+
+def _loses_events(tree: str) -> bool:
+    """Whether a discard in the checkout at `tree` could lose event lines. What git cannot say is
+    noted, not refused: a git error must not block a command the operator relies on."""
+    primary = checkout_is_primary(tree)
+    if primary is None:
+        GR.unchecked(f"a discard in {tree}, because git could not say which checkout it is")
+    return bool(primary) and _uncommitted_events(tree)

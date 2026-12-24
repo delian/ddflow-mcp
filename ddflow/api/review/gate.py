@@ -22,6 +22,7 @@ from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
 from ...services.gates.rounds import uncharged_rounds as _uncharged_rounds
+from ...services.gates.unanswered import why_unanswered
 from ...services.review import retry as RT
 from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
@@ -443,7 +444,7 @@ def _say_retriage_settles(repo: Path, log, item: str, gate: str, outcome: str, s
         return
     _log, cfg, st = _load_fresh(repo, log.agent_id)
     it = st.items.get(item)
-    if it is None:
+    if it is None or why_unanswered(it, gate):  # another reviewer's failure: no triage settles it
         return
     hint = settled_by_retriage(
         item,

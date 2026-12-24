@@ -8,11 +8,34 @@ all fail, and what a guard decided stands.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from types import TracebackType
 from typing import TypeVar
 
 T = TypeVar("T")
+
+_UNCHECKED: ContextVar[list[str] | None] = ContextVar("ddflow_guard_unchecked", default=None)
+
+
+@contextmanager
+def noting() -> Iterator[list[str]]:
+    """Collect what the guards run inside say they could not check (`unchecked`)."""
+    said: list[str] = []
+    token = _UNCHECKED.set(said)
+    try:
+        yield said
+    finally:
+        _UNCHECKED.reset(token)
+
+
+def unchecked(what: str) -> None:
+    """A guard that lets a call through without having judged it says so, once each."""
+    said = _UNCHECKED.get()
+    note = f"ddflow: not checked: {what}. The call is allowed."
+    if said is not None and note not in said:
+        said.append(note)
 
 
 class Attempt:
