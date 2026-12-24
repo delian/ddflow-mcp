@@ -25,12 +25,14 @@ from typing import Any
 
 from ..infra import git as G
 from ..infra.fsio import Unreadable, read_json
+from ..infra.paths import SAFE_PATH
 from . import enforce as E
 from . import hookwriters as HW
-from .adopt import AGENT_TARGETS, has_been_adopted
+from .adopt import AGENT_TARGETS, MCP_MODULE, has_been_adopted
 from .claudehooks import _ours
 from .harness import project_servers
 from .harnessreg import load as _harnesses
+from .mcpconfig import _launch_of
 
 #: Written by `command_line`: the probe that decides whether the recorded launcher runs.
 _PROBE = re.compile(r'\[ -([xf]) "((?:\\.|[^"\\])+)" \]')
@@ -178,6 +180,35 @@ def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
         yield rel, entry
 
 
+def runs_cwd_code(entry: Any) -> bool:
+    """Whether an MCP entry starts Python on ddflow without keeping the working directory off
+    its path: the server then runs whatever `ddflow` lies in the folder the agent stands in
+    (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off."""
+    argv = _launch_of(entry)
+    if argv is None or "-m" not in argv[1]:
+        return False
+    args = argv[1]
+    at = args.index("-m")
+    module = args[at + 1] if at + 1 < len(args) else ""
+    if module.partition(".")[0] != "ddflow" or not all(a.startswith("-") for a in args[:at]):
+        return False
+    if any(set(a) & {"P", "I"} for a in args[:at] if not a.startswith("--")):
+        return False
+    return not _entry_parts(entry)[1].get(SAFE_PATH)
+
+
+def _written_by_us(entry: Any) -> bool:
+    """The line `adopt` wrote before it had `-P`: only that one may be written anew."""
+    argv = _launch_of(entry)
+    return argv is not None and argv[1] == ["-m", MCP_MODULE]
+
+
+def cwd_code_by_hand(repo: Path) -> list[str]:
+    """The agent configs whose unsafe `ddflow` entry somebody wrote: named, never replaced,
+    since the standard line would start another server than theirs."""
+    return [r for r, e in mcp_entries(repo) if runs_cwd_code(e) and not _written_by_us(e)]
+
+
 def check_mcp(repo: Path) -> list[Dangling]:
     """The `ddflow` server entry of every agent config the project has."""
 
@@ -204,6 +235,14 @@ def check_mcp(repo: Path) -> list[Dangling]:
                     f"the ddflow MCP entry in {rel}", tuple(missing), False, "ddflow adopt", rel
                 )
             )
+        elif runs_cwd_code(entry) and _written_by_us(entry):
+            where = f"the ddflow MCP entry in {rel}"
+            why = (
+                f"{where} has no `-P`: the server runs whatever `ddflow` lies in the folder the "
+                "agent stands in, in a worktree of ddflow a branch's unmerged code -- run "
+                "`ddflow upgrade --apply` or `ddflow adopt`, then reconnect the server"
+            )
+            out.append(Dangling(where, (), True, "ddflow adopt", rel, text=why))
     return out
 
 
