@@ -88,7 +88,7 @@ READS = [
     "cp -t /tmp .ddflow/config.toml",
     "cp -r out .ddflow/local/",
     "cp -r /tmp/pkg/ .",
-    "mv /tmp/pkg/ .ddflow/",
+    "mv /tmp/pkg/ .",
     "rsync -a src/ dst/",
     "echo x > .ddflow/local/notes.log 2>&1",
     "ddflow config lease.ttl_s 60",
