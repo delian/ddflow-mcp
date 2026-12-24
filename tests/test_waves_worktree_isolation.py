@@ -88,10 +88,10 @@ def test_a_worktree_command_against_its_own_primary_does_not_auto_stamp_the_live
     cfg = Config.load(p)
     cfg.waves.auto_stamp = True
     log, _who = ID.open_log(p, cfg, "probe")
-    # A command that APPENDS an event would normally trigger a restamp; the running code is
+    # A command that changes the GRAPH would normally trigger a restamp; the running code is
     # the worktree of the LIVE log's primary, so no `wave:*` tag may land in it.
     with waves_auto.keep_stamped(p, cfg, log, "probe"):
-        log.append("session.note", "probe", {"text": "a command that wrote"})
+        log.append("task.updated", "A", {"needs": []})
     assert _waves(p) == {}
 
 
@@ -133,5 +133,5 @@ def test_a_worktree_command_against_another_repo_still_auto_stamps(
     cfg.waves.auto_stamp = True
     log, _who = ID.open_log(other, cfg, "probe")
     with waves_auto.keep_stamped(other, cfg, log, "probe"):
-        log.append("session.note", "probe", {"text": "a command that wrote"})
+        log.append("task.updated", "A", {"needs": []})
     assert _waves(other) == {"A": "wave:0"}

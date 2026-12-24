@@ -27,6 +27,7 @@ from ...services import identity as ID
 from ...services import items as IT
 from ...services import leases as L
 from ...services import waiting as WG
+from ...services import waves as WV
 from ...services.asked import Asked, ask
 from ...services.choices import overlay
 from ...services.intent import written_at as WA
@@ -477,7 +478,8 @@ def _record_update(
             # ones are registered as waiting so the holder is woken when they free up.
             fields["globs"] = accepted
             _waiting(log, cfg, it, lease, withheld, queue)
-        log.append(f"{it.family}.updated", it.id, WA.stamped(fields, written or {}))
+        with WV.globs_edit(it, fields.get("globs"), cfg):
+            log.append(f"{it.family}.updated", it.id, WA.stamped(fields, written or {}))
         if lease is not None:
             L.retarget(log, it.id, lease, accepted, resources)
             _withdraw_stale_wait(log, it, lease, globs, withheld, view)
