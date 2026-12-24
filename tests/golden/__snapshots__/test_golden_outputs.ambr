@@ -2597,13 +2597,16 @@
           tests-gate-defaults-to-whole-suite): with no such ci the gate refuses and
           says to rerun ci, and where only a fallback would take the whole suite (a
           larger task, a failed ci, a changed hub module, no test reaches the change,
-          git cannot say what changed, a command that cannot be narrowed) the tests
-          the change reaches run now, a pass is recorded PARTIAL, never passed, and
-          the whole suite is left to the scheduled run. It runs here only for 'full',
-          for a phase or a promotion, with `[ci].full_suite_interval_s = 0` (no
-          scheduled run) or for a caller's recorded --force, and says so before it
-          starts. Change it for the project (`ddflow config gates.unit_tests_scope
-          full`), for this machine (add --local), per run
+          git cannot say what changed, a command that cannot be narrowed) and the
+          scheduled run can judge the suite, the tests the change reaches run now, a
+          pass is recorded PARTIAL, never passed, and the whole suite is left to the
+          scheduled run. It runs here only for 'full', for a phase or a promotion,
+          with `[ci].full_suite_interval_s = 0` (no scheduled run), for a suite the
+          scheduled run cannot judge (no `[test_runner]` adapter reads the command,
+          such as `make check` or `npm test`; a command or test config that leaves
+          tests out; an item with no branch to merge) or for --force on the run, and
+          says so before it starts. Change it for the project (`ddflow config
+          gates.unit_tests_scope full`), for this machine (add --local), per run
           (DDFLOW_GATES_UNIT_TESTS_SCOPE), or over MCP with `ddflow_configure`. An
           unrecognised value in a config file is warned about, reported by `doctor`
           and falls back to 'full', the strictest (runs the whole suite at the gate,
@@ -4861,6 +4864,14 @@
           that serves nothing gets `shim_drain_timeout_s` to exit. The default is that
           of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling
           86400, floor 1). Read by the shim from the interface snapshot.
+      mcp.shim_stale_check_every_s = 2.0   [default]
+          The least seconds between two looks of the shim at ddflow's python files on
+          disk, made before it forwards a request: when they changed since its worker
+          started, the worker is replaced first, so the call runs on the new code. A
+          look costs one stat per file (a few milliseconds). 0 looks before every
+          request; `on_upgrade = off` turns the look off (ceiling 3600). Not
+          `stale_check_every_s`, which is the server's look at the installed version.
+          Read by the shim from the interface snapshot, once per connection.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole

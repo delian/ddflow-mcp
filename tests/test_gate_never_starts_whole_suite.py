@@ -45,6 +45,7 @@ def scope_of(monkeypatch, tmp_path):
         cfg.gates.unit_tests_scope = knob
         cfg.ci.full_suite_interval_s = interval
         it = Item(id="T1", kind=item.pop("kind", "task"), title="t", fixes=list(fixes), base="main")
+        it.branch = "ddflow/T1"  # its merge requests the scheduled run
         if ci is not None:
             it.gates["ci"] = ci
         st = NS(bugs={"B1": NS(regression_tests=["tests/test_reg.py::test_r"])}, items={})
@@ -96,7 +97,7 @@ CIS = {
 
 
 @pytest.mark.parametrize("fixes", [("B1",), ()], ids=["bug-fix", "larger-task"])
-@pytest.mark.parametrize("command", [SUITE, "make check"])
+@pytest.mark.parametrize("command", [SUITE, "go test ./..."])
 @pytest.mark.parametrize("sel", SELECTIONS)
 @pytest.mark.parametrize("ci", CIS)
 def test_no_ci_state_and_no_selection_leads_to_an_unasked_whole_suite(
@@ -139,7 +140,10 @@ def test_only_a_pass_of_the_named_tests_becomes_partial_and_awaits_the_run():
     ev: dict = {}
     outcome, reason = DO.settle_unit_tests("passed", part, ev)
     assert outcome == "partial" and "scheduled" in reason and ev["deferred"] is True
-    for other in ("failed", "unavailable", "partial"):  # a baseline-red partial is a person's
+    ev = {}  # a baseline-red partial: accepted on its own terms, the suite still owed beside it
+    assert DO.settle_unit_tests("partial", part, ev)[0] == "partial"
+    assert ev == {DO.SUITE_OWED: True}
+    for other in ("failed", "unavailable"):
         ev = {}
         assert DO.settle_unit_tests(other, part, ev) == (other, "") and not ev
     whole = TSC.Scope("selected", "x", command="pytest a.py")

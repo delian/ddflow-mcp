@@ -244,7 +244,10 @@ def run(
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
             return refused
-        scope, gdef, covered = _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced)
+        scope, gdef, covered = _scoped(
+            # the caller's own ask, also when it overrode no lease (Bbd731962d3)
+            log, cfg, repo, st, it, gdef, cwd, gates, forced or force
+        )  # fmt: skip
         if covered is not None:
             return covered
         _announce_whole_suite(gdef, scope, _say_progress)
@@ -477,17 +480,25 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         RUN.clear_started(marker)
 
 
+#: What a unit_tests run would have done without ``--force``, by its scope.
+_UNFORCED = {
+    "covered": "the ci gate covered it",
+    "deferred": "its suite was left to the scheduled run",
+    "selected": "it would run the selected tests",
+    "full": "it would refuse until ci passed on this tree",
+}
+
+
 def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
     """(the unit_tests scope or None, the gate to run, the outcome when ci covered it or None)."""
     if gdef.id != "unit_tests":
         return None, gdef, None
     scope = TSC.unit_tests_scope(cfg, st, it, gdef.command, cwd)
-    if scope.scope == "covered" and forced:  # forcing a gate asks for it to run
-        scope = TSC.Scope("full", "forced: this gate ran although the ci gate covered it")
-    # left whole, or run in part: a caller who forces the gate asks for the suite itself
-    if forced and (scope.scope == "deferred" or getattr(scope, "deferred", False)):
-        scope = TSC.Scope("full", "forced: this gate ran although its suite was left to the run")
-    if scope.needs_ci and not forced:  # never the whole suite unasked: refuse, say rerun ci
+    if forced and (scope.scope != "full" or scope.needs_ci):  # --force asks for the suite itself
+        scope = TSC.Scope(
+            "full", f"forced: the whole suite was asked for ({_UNFORCED[scope.scope]})"
+        )
+    if scope.needs_ci:  # never the whole suite unasked: refuse, say rerun ci
         refusal = O.refused(
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )

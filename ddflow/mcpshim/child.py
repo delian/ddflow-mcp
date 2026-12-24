@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from . import proto as WP
-from .stale import scan
+from .stale import Source
 from .wire import log, read_line
 
 
@@ -33,7 +33,7 @@ class Worker:
 
     def __init__(self, shim: Shim, argv: list[str], env: Mapping[str, str] | None):
         self.shim = shim
-        self.src = scan(shim.src_root)  # what the source looked like BEFORE the child imports it
+        self.src = Source(shim.src_root)  # what the source held BEFORE the child imports it
         self.proc = subprocess.Popen(  # fixed argv, no shell, stderr is the client's log
             argv,
             stdin=subprocess.PIPE,

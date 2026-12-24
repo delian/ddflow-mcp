@@ -145,25 +145,29 @@ def test_the_scope_of_unit_tests_after_a_deferred_partial_ci_is_deferred():
     assert not TSC.awaits_run(_cfg_with(full_suite_interval_s=0), it)
 
 
-def test_a_whole_suite_unit_tests_scope_is_left_to_the_run_after_a_deferred_ci(monkeypatch):
+def test_a_whole_suite_unit_tests_scope_is_left_to_the_run_after_a_deferred_ci(
+    monkeypatch, tmp_path
+):
     from ddflow.core.model import GateRecord, Item
     from ddflow.services import testscope as TSC
 
     monkeypatch.setattr(TSC, "_unit_tests_scope", lambda *a: TSC.Scope("full", "a hub"))
     monkeypatch.setattr(TSC, "_ci_partial_here", lambda it, tree: True)
     it = Item(id="T1", kind="task", title="t")
+    it.branch = "ddflow/T1"  # its merge requests the run
     it.gates["ci"] = GateRecord(
         gate="ci", outcome="partial", evidence={"ci_scope": {"scope": "selected", "deferred": True}}
     )
-    on = NS(ci=NS(full_suite_interval_s=60), gates=NS(unit_tests_scope="selected"))
-    got = TSC.unit_tests_scope(on, None, it, "pytest", None)
+    on = _cfg_with(full_suite_interval_s=60)
+    got = TSC.unit_tests_scope(on, None, it, "pytest", tmp_path)
     assert got.scope == "deferred" and "scheduled run" in got.why
-    off = NS(ci=NS(full_suite_interval_s=0), gates=NS(unit_tests_scope="selected"))
-    assert TSC.unit_tests_scope(off, None, it, "pytest", None).scope == "full"
-    forced = NS(ci=NS(full_suite_interval_s=60), gates=NS(unit_tests_scope="full"))
-    assert TSC.unit_tests_scope(forced, None, it, "pytest", None).scope == "full"
+    off = _cfg_with(full_suite_interval_s=0)
+    assert TSC.unit_tests_scope(off, None, it, "pytest", tmp_path).scope == "full"
+    forced = _cfg_with(full_suite_interval_s=60)
+    forced.gates = dataclasses.replace(forced.gates, unit_tests_scope="full")
+    assert TSC.unit_tests_scope(forced, None, it, "pytest", tmp_path).scope == "full"
     it.kind = "phase"
-    assert TSC.unit_tests_scope(on, None, it, "pytest", None).scope == "full"
+    assert TSC.unit_tests_scope(on, None, it, "pytest", tmp_path).scope == "full"
 
 
 def test_a_lost_request_after_a_merge_is_said_not_silent(repo, monkeypatch):
