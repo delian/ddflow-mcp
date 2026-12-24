@@ -256,6 +256,21 @@ def test_an_unchanged_tree_is_looked_at_without_listing_its_directories(tmp_path
     assert "a/m.py" in src.changed()
 
 
+def test_an_added_file_stays_a_change_on_every_later_look(tmp_path):
+    """Its directory is settled after the first look: the listing must not be forgotten, or a
+    worker that could not be replaced would serve the call on old code the second time."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    os.utime(tmp_path, ns=(10**18, 10**18))
+    src = ST.Source(tmp_path)
+    (tmp_path / "new.py").write_text("1")
+    os.utime(tmp_path, ns=(10**18 + 1, 10**18 + 1))
+    assert [src.changed() for _ in range(3)] == [["new.py"]] * 3
+    (tmp_path / "new.py").unlink()
+    assert src.changed() == [], "gone again: the code is what the worker started on"
+
+
 def test_a_file_added_to_a_directory_written_a_moment_ago_is_seen(tmp_path):
     """Two writes in one clock tick leave a directory's mtime alone: it is not trusted yet."""
     from ddflow.mcpshim import stale as ST

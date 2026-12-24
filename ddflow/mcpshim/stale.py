@@ -72,12 +72,10 @@ class Source:
     def __init__(self, root: Path | str, limit: int = MAX_FILES):
         self.root, self.limit = Path(root), limit
         self.dirs: dict[Path, int] = {}  # directory -> mtime_ns (-1: list it again)
-        self.paths: dict[str, Path] = {}  # path relative to the root -> where it is
-        self.seen: dict[str, _Seen] = {}
-        for rel, path in self._list().items():
-            if (sig := _seen(path)) is not None:
-                self.paths[rel], self.seen[rel] = path, sig
-        self.files: Scan = {rel: _content(path) for rel, path in self.paths.items()}
+        self.paths = self._list()  # the latest listing: path relative to the root -> where it is
+        sigs = ((rel, _seen(path)) for rel, path in self.paths.items())
+        self.seen: dict[str, _Seen] = {rel: sig for rel, sig in sigs if sig is not None}
+        self.files: Scan = {rel: _content(self.paths[rel]) for rel in self.seen}
 
     def _list(self) -> dict[str, Path]:
         """The files there now; remembers the directories they were listed from."""
@@ -112,9 +110,10 @@ class Source:
 
     def changed(self) -> list[str]:
         """The files added, removed or rewritten since, sorted."""
-        now = self._list() if self._dirs_moved() else self.paths
-        out = [rel for rel in self.files if rel not in now]
-        for rel, path in now.items():
+        if self._dirs_moved():
+            self.paths = self._list()  # kept: the next look may list nothing
+        out = [rel for rel in self.files if rel not in self.paths]
+        for rel, path in self.paths.items():
             sig = _seen(path)
             if rel not in self.files:
                 if sig is not None:  # (else it is gone again)
