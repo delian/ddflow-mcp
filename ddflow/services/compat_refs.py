@@ -50,6 +50,8 @@ _CLI = re.compile(r"(?<![\w.$-])(?:[\w./~-]*/)?ddflow[\"']?(?=[ \t])")
 _POSITION = re.compile(
     r"(?:^|[;&|(`:$\"'-]|(?<!\w)(?:then|else|do|exec|run|sudo|xargs|command|-m))\s*(?:\w+=\S*\s+)*$"
 )
+#: A quoted folder `.../ddflow` after `X=`, `--opt=` or `-C`: a value, not the program.
+_FOLDER = re.compile(r"(?:\w=|(?<!\S)-C\s+)[\"'][\w./~-]*[\"']$")
 _TOOL = re.compile(r"(?<![\w./-])ddflow_[a-z][a-z0-9_]*(?![\w*]|\.\w)")
 #: A shell word: a quoted string is one, so an option's value with spaces is skipped whole.
 _TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
@@ -243,7 +245,7 @@ def refs_in(line: str, vocab: Vocabulary, *, code: bool) -> Iterator[Ref]:
         spans = [(m.start(1), m.group(1)) for m in _BACKTICK.finditer(line)]
     for base, chunk in spans:
         for m in _CLI.finditer(chunk):
-            if not _POSITION.search(chunk[: m.start()]):
+            if not _POSITION.search(chunk[: m.start()]) or _FOLDER.search(chunk[: m.end()]):
                 continue
             ref = _command_at(line, base + m.end(), vocab)
             if ref is not None:
