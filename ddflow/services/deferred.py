@@ -24,11 +24,13 @@ import contextlib
 import json
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters.fsio import atomic_write, file_lock
+from ..infra import worktree as W
+from .ci import landing_order as LO
 from .ci import member_probe as MP
 from .ci.member_probe import FOUND, Culprit
 
@@ -269,22 +271,80 @@ def open_bug_of(file: str, bugs: Iterable[Any], file_of: Callable[[str], str]) -
 
 def default_search(
     repo: Path,
-    base_sha: str,
+    head: str,
     requests: Sequence[Request],
     cap: int,
     run: Any,
     report_chars: int = MP.MR.REPORT_CHARS,
-):
-    """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
-    `member_probe.command_runner(...)`, which narrows by id through the adapter."""
-    members = [MP.Member(r.item, r.sha) for r in requests]
+    *,
+    present: Any = None,
+    budget: MP.Budget | None = None,
+) -> Search:
+    """The real member search over the covered merges of ``head``, bounded by ``cap`` probe runs.
+    ``run`` is `member_probe.command_runner(...)`, which narrows by id through the adapter, and
+    ``present`` `member_probe.command_present(...)`, which tells a missing test from a passing one. The
+    members are the landings in the order they landed (`ci.landing_order`), never in the order of
+    the requests; one that cannot be placed leaves the search undecided."""
 
     def search(failing: list[str]) -> Culprit:
-        return MP.probe_members(
-            repo, base_sha, members, failing, run, max_probes=cap, report_chars=report_chars
+        everyone = tuple(dict.fromkeys(r.item for r in requests))
+        line, lost = LO.landings(repo, head, requests)
+        base = W.rev(repo, f"{line[0].sha}^") if line else ""
+        if lost or not base:
+            why = (
+                f"no search: {', '.join(r.item for r in lost)} cannot be placed in the history of "
+                "the tested commit"
+                if lost
+                else "no search: no commit before the oldest pending merge"
+            )
+            return Culprit(MP.UNAVAILABLE, why, suspects=everyone)
+        found = MP.probe_members(
+            repo,
+            base,
+            [MP.Member(_named(at, line), at.sha) for at in line],
+            failing,
+            run,
+            max_probes=cap,
+            present=present,
+            budget=budget,
+            report_chars=report_chars,
         )
+        return _by_item(found, line)
 
     return search
+
+
+def _named(at: LO.Landing, line: Sequence[LO.Landing]) -> str:
+    """How a landing is called in the search: its items, with the commit when an item landed more
+    than once (two members must not share a name)."""
+    items = list(dict.fromkeys(r.item for r in at.requests))
+    again = any(r.item in items for other in line if other is not at for r in other.requests)
+    return "+".join(items) + (f"@{at.sha[:10]}" if again else "")
+
+
+def _by_item(found: Culprit, line: Sequence[LO.Landing]) -> Culprit:
+    """``found`` with items for its members. An item is cleared only when every landing of it is. A
+    guilty commit that landed several items at once cannot say which of them it was: they are
+    suspects, neither blamed nor cleared."""
+    of = {_named(at, line): list(dict.fromkeys(r.item for r in at.requests)) for at in line}
+
+    def items(names: Iterable[str]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(i for n in names for i in of.get(n, [n])))
+
+    blamed = items(n for n in found.culprits if len(of.get(n, [n])) == 1)
+    shared = items(n for n in found.culprits if len(of.get(n, [n])) > 1)
+    guilty = {*blamed, *shared}
+    return replace(
+        found,
+        culprits=blamed,
+        # a merge that only added the test (context) was itself seen to pass with it
+        cleared=tuple(i for i in items([*found.cleared, *found.context]) if i not in guilty),
+        suspects=tuple(
+            dict.fromkeys([*items(found.suspects), *(i for i in shared if i not in blamed)])
+        ),
+        context=items(found.context),
+        first_bad=", ".join(items([found.first_bad])) if found.first_bad else "",
+    )
 
 
 # --- the store ----------------------------------------------------------------------------
@@ -353,29 +413,34 @@ class Store:
         self._change(edit)
 
     def add_missing(self, requests: Sequence[Request]) -> int:
-        """Add the requests of items the store holds none for, in one locked change; how many."""
+        """Add the requests of landings the store holds none for, in one locked change; how many. An
+        older landing's request does not stand for a newer one."""
         added = 0
 
         def edit(data: dict[str, Any]) -> dict[str, Any]:
             nonlocal added
             rows = self._rows(data)
-            held = {r.get("item") for r in rows}
+            held = {(r.get("item"), r.get("sha")) for r in rows}
             for request in requests:
-                if request.item not in held:
+                if (request.item, request.sha) not in held:
                     rows.append({"item": request.item, "sha": request.sha, "at": request.at})
-                    held.add(request.item)
+                    held.add((request.item, request.sha))
                     added += 1
             return {**data, "requests": rows} if added else data
 
         self._change(edit)
         return added
 
-    def settle(self, items: Sequence[str]) -> None:
-        gone = set(items)
+    def settle(self, requests: Iterable[Request]) -> None:
+        """Remove ``requests``, each by its item AND its landing: an item that landed again while the
+        run was going keeps the request of the landing that run did not hold (Bd0c8c45346)."""
+        gone = {(r.item, r.sha) for r in requests}
         self._change(
             lambda data: {
                 **data,
-                "requests": [r for r in self._rows(data) if r.get("item") not in gone],
+                "requests": [
+                    r for r in self._rows(data) if (r.get("item"), r.get("sha")) not in gone
+                ],
             }
         )
 
