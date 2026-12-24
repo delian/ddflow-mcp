@@ -26,6 +26,7 @@ from ddflow.api.reporting import mcpfresh as MF
 from ddflow.config import Config
 from ddflow.mcpshim import shim as SH
 from ddflow.services import adopt as A
+from ddflow.services import harness_record as HREC
 from ddflow.services import launchers as LA
 from ddflow.services import upgrade_apply as UA
 from ddflow.services.mcpconfig import SHAPE_NONE
@@ -111,6 +112,14 @@ def test_every_line_that_starts_python_is_safe(monkeypatch):
         assert not LA.runs_cwd_code(entry), (which, entry)
 
 
+def test_the_tap_of_a_recorded_session_ignores_the_folder(lane, tmp_path):
+    """Its module is named by a variable, which a search for literal lines does not see."""
+    tree, marker = lane
+    argv = HREC.tap_argv(tmp_path / "capture", "--help")
+    done = subprocess.run(argv, cwd=tree, env=_env(), capture_output=True, text=True, timeout=120)
+    assert "BRANCH CODE" not in done.stdout + done.stderr and not marker.exists()
+
+
 def test_the_shim_and_the_worker_it_starts_ignore_the_folder(lane, repo):
     """Two processes: a safe shim that starts an unsafe worker is no better."""
     tree, marker = lane
@@ -138,7 +147,8 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
 
 
 def _argvs(source: str) -> list[list[str]]:
-    """The literal argument lists in ``source`` that start Python on ddflow."""
+    """The argument lists in ``source`` that start Python on ddflow, or with `sys.executable -m`
+    on a module only a variable names."""
     out = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -147,12 +157,16 @@ def _argvs(source: str) -> list[list[str]]:
             for flag, code in (("-m", ("ddflow",)), ("-c", ("from ddflow", "import ddflow"))):
                 if flag in text[:-1] and text[text.index(flag) + 1].startswith(code):
                     out.append(text)
+            python = any(ast.unparse(e) == "sys.executable" for e in node.elts)
+            if python and "-m" in words[:-1] and words[words.index("-m") + 1] == "":
+                out.append(text)
     return out
 
 
 #: Modules whose child runs in the project's primary checkout or in a folder of their own, not
 #: where the caller stands: its working directory IS the code it should run.
 OWN_FOLDER = {
+    "ddflow/api/spawn_run.py",
     "ddflow/infra/paths.py",
     "ddflow/services/agent_smoke.py",
     "ddflow/services/baseline_wire.py",
@@ -199,6 +213,7 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
         ),
         ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
         ({"command": sys.executable, "args": ["-m"]}, False),
+        ({"command": "python"}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": "1"}}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": ""}}, True),
         ({"command": "python", "args": ["-E", *OLD["args"]], "env": {"PYTHONSAFEPATH": "1"}}, True),
@@ -271,14 +286,24 @@ def test_doctor_names_an_old_entry_and_upgrade_rewrites_only_that(repo):
     assert LA.check_mcp(repo) == []
 
 
-def test_an_entry_somebody_wrote_is_named_and_never_replaced(repo):
-    """Rewriting it would swap their server for the standard one."""
+@pytest.mark.parametrize(
+    "entry",
+    [
+        SHIM,
+        {**OLD, "env": {**OLD["env"], "DDFLOW_AGENT": "me"}},
+        {**OLD, "timeout": 60},
+        {**OLD, "enabled": False},
+    ],
+    ids=["another module", "their variable", "their setting", "switched off"],
+)
+def test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced(repo, entry):
+    """Rewriting it would swap their server for the standard one, or drop what they added."""
     run_cli(repo, "init")
-    path = _write(repo, SHIM)
+    path = _write(repo, entry)
     before = path.read_bytes()
     assert upgrade_plan(repo)["categories"]["mcp"] == []
     notes = [n for n in MF._doctor_notes(repo) if ".mcp.json" in n]
-    assert len(notes) == 1 and "add `-P` before `-m`" in notes[0]
+    assert len([n for n in notes if "add `-P` before `-m`" in n]) == 1, notes
     assert path.read_bytes() == before
 
 

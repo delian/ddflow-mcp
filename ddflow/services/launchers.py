@@ -215,10 +215,21 @@ def runs_cwd_code(entry: Any) -> bool:
     return "E" in flags or not _entry_parts(entry)[1].get(SAFE_PATH)
 
 
+#: All that `adopt` puts into an entry, in any agent's shape.
+_OUR_KEYS = frozenset({"type", "command", "args", "env", "environment", "enabled"})
+
+
 def _written_by_us(entry: Any) -> bool:
-    """The line `adopt` wrote before it had `-P`: only that one may be written anew."""
+    """The line `adopt` wrote before it had `-P`, with nothing added to it since: only that one
+    may be written anew, as a rewrite drops whatever else the entry holds."""
     argv = _launch_of(entry)
-    return argv is not None and argv[1] == ["-m", MCP_MODULE]
+    return (
+        argv is not None
+        and argv[1] == ["-m", MCP_MODULE]
+        and set(entry) <= _OUR_KEYS
+        and set(_entry_parts(entry)[1]) <= {"PYTHONPATH"}
+        and entry.get("enabled", True) is True
+    )
 
 
 def cwd_code_by_hand(repo: Path) -> list[str]:
