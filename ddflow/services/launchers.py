@@ -192,7 +192,7 @@ _PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tw]?(\.exe)?$", re.I)
 
 def _module_run(args: list[str]) -> tuple[str, str]:
     """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
-    ("", "") when they run something else."""
+    ("", "") when they run something else. A `-c` text that names ddflow counts as running it."""
     flags, rest = "", iter(args)
     for word in rest:
         if word in ("-", "--") or not word.startswith("-"):
@@ -204,8 +204,10 @@ def _module_run(args: list[str]) -> tuple[str, str]:
         for at, letter in enumerate(word[1:], 2):
             if letter in "mcWX":  # takes the rest of the word, or the next one
                 value = word[at:] or next(rest, "")
-                if letter in "mc":
-                    return (value, flags) if letter == "m" else ("", "")
+                if letter == "c":
+                    return ("ddflow", flags) if "ddflow" in value else ("", "")
+                if letter == "m":
+                    return value, flags
                 break
             flags += letter
     return "", ""

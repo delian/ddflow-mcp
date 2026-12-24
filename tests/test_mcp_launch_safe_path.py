@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -155,8 +156,12 @@ def _safe(argv: list[str]) -> bool:
     )
 
 
+#: An element that is an interpreter, by whatever name it is held.
+PYTHON = re.compile(r"sys\.executable|python|interpreter", re.I)
+
+
 def _argvs(source: str) -> list[list[str]]:
-    """The argument lists in ``source`` that start Python on ddflow, or with `sys.executable -m`
+    """The argument lists in ``source`` that start Python on ddflow, or an interpreter with `-m`
     on a module only a variable names."""
     out = []
     for node in ast.walk(ast.parse(source)):
@@ -166,37 +171,37 @@ def _argvs(source: str) -> list[list[str]]:
             for flag, code in (("-m", ("ddflow",)), ("-c", ("from ddflow", "import ddflow"))):
                 if flag in text[:-1] and text[text.index(flag) + 1].startswith(code):
                     out.append(text)
-            python = any(ast.unparse(e) == "sys.executable" for e in node.elts)
+            python = any(PYTHON.search(ast.unparse(e)) for e in node.elts)
             if python and "-m" in words[:-1] and words[words.index("-m") + 1] == "":
                 out.append(text)
     return out
 
 
-#: Modules whose child runs in the project's primary checkout or in a folder of their own, not
-#: where the caller stands: its working directory IS the code it should run.
+#: How many starts without `-P` each module may have: children that run in the project's primary
+#: checkout or in a folder of their own, not where the caller stands, so their working directory IS
+#: the code they should run. A count, not a pass for the file: one more line is one to look at.
 OWN_FOLDER = {
-    "ddflow/api/spawn_run.py",
-    "ddflow/infra/paths.py",
-    "ddflow/services/agent_smoke.py",
-    "ddflow/services/baseline_wire.py",
-    "ddflow/services/ci/deferred_run.py",
-    "ddflow/services/docscheck_help.py",  # compares a line, starts none
-    "ddflow/services/lanerelease.py",
-    "ddflow/services/onboard_verify.py",
-    "ddflow/services/ptysup/launch.py",
-    "ddflow/services/upgrade_dryrun/_read.py",
-    "ddflow/services/upgrade_dryrun/_steps.py",
+    "ddflow/api/spawn_run.py": 1,  # the primary checkout
+    "ddflow/infra/paths.py": 1,  # the root it asks about
+    "ddflow/services/agent_smoke.py": 1,  # the smoke test's own project
+    "ddflow/services/baseline_wire.py": 1,  # the primary checkout
+    "ddflow/services/ci/deferred_run.py": 1,  # the primary checkout
+    "ddflow/services/docscheck_help.py": 1,  # compares a line, starts none
+    "ddflow/services/lanerelease.py": 1,  # the primary checkout
+    "ddflow/services/onboard_verify.py": 2,  # its own code's root
+    "ddflow/services/upgrade_dryrun/_read.py": 1,  # a clone, with PYTHONSAFEPATH
+    "ddflow/services/upgrade_dryrun/_steps.py": 2,  # a clone, with PYTHONSAFEPATH
 }
 
 
 def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
-    unsafe = {
+    unsafe = Counter(
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "ddflow").rglob("*.py")
         for argv in _argvs(path.read_text(encoding="utf-8"))
         if not _safe(argv)
-    }
-    assert unsafe == OWN_FOLDER, "add -P before -m/-c, or name the module here with its folder"
+    )
+    assert unsafe == OWN_FOLDER, "add -P before -m/-c, or count the line here once you know its cwd"
 
 
 # -- entries that exist already ------------------------------------------------------------
@@ -221,6 +226,8 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
             True,
         ),
         ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-c", "import ddflow"]}, True),
+        ({"command": sys.executable, "args": ["-P", "-c", "import ddflow"]}, False),
         ({"command": sys.executable, "args": ["-m"]}, False),
         ({"command": "python"}, False),
         ({"command": "py", "args": ["-m", "ddflow.surfaces.mcp"]}, True),
@@ -323,7 +330,7 @@ def test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced(repo, e
     before = path.read_bytes()
     assert upgrade_plan(repo)["categories"]["mcp"] == []
     notes = [n for n in MF._doctor_notes(repo) if ".mcp.json" in n]
-    assert len([n for n in notes if "add `-P` before `-m`" in n]) == 1, notes
+    assert len([n for n in notes if "add `-P` before `-m` or `-c`" in n]) == 1, notes
     assert path.read_bytes() == before
 
 
@@ -373,5 +380,5 @@ def test_an_old_entry_of_every_agent_is_repaired_to_what_adopt_writes(repo, monk
 
 def test_the_scan_wants_the_flag_before_the_module():
     lines = """[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE),
-    [sys.executable, "-X", "-P", "-m", "ddflow"]"""
-    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False]
+    [sys.executable, "-X", "-P", "-m", "ddflow"], [interpreter, "-m", module]"""
+    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False, False]
