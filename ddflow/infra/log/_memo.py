@@ -88,6 +88,15 @@ def read_memo() -> Iterator[None]:
         _evict_over_ceiling(over)
 
 
+def seed_read(directory: Path, signature: tuple | None, events: list, skipped: int) -> None:
+    """Give the open `read_memo` scope a read made just before it: ``events`` of the log in
+    ``directory``, whose shards had ``signature`` before the read ended. Checked at every use
+    like the scope's own reads; nothing outside a scope, or when a shard could not be stated."""
+    memo = _READ_MEMO.get()
+    if memo is not None and signature is not None:
+        memo[(directory, True)] = (signature, list(events), skipped)
+
+
 def reads_once(fn):
     """Decorator: `fn` runs inside `read_memo()` (signature and docstring kept)."""
 

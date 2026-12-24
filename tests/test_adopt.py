@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import subprocess
 import sys
 import time
 import tomllib
@@ -94,19 +95,47 @@ def _wait_until_deadline(repo, args, controller, monkeypatch, capsys):
     return json.loads(capsys.readouterr().out)
 
 
+def _count_ddflow_starts(monkeypatch, trace: Path):
+    """A function that says how many ddflow processes were started since: by this test, and by the
+    hooks of every git commit (git's own trace names each hook it runs)."""
+    direct, real = [], subprocess.Popen
+
+    class Popen(real):
+        def __init__(self, args, *a, **kw):
+            if not isinstance(args, str) and "ddflow" in [str(x) for x in args]:
+                direct.append(args)
+            super().__init__(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+
+    def count() -> int:
+        text = trace.read_text(encoding="utf-8", errors="replace") if trace.exists() else ""
+        return len(direct) + len(re.findall(r"run_command: .*hooks/", text))
+
+    return count
+
+
 def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(
-    repo, monkeypatch, capsys
+    repo, monkeypatch, capsys, tmp_path
 ):
+    starts = _count_ddflow_starts(monkeypatch, tmp_path / "git-trace")
     worker, peer, controller = "agent-worker", "agent-peer", "agent-controller"
 
     def cli(path, *args, agent=""):
-        code, result, error = run_cli(path, "--json", *args, agent=agent)
+        """One command as ``agent``, standing in ``path``: in this process, which has the CLI
+        imported already (B4f9def61bf)."""
+        who = ["--agent", agent] if agent else []
+        with monkeypatch.context() as scoped:
+            scoped.chdir(path)
+            code = main(["--repo", str(path), *who, "--json", *args])
+        result, error = capsys.readouterr()
         assert code == 0, (result, error)
         return json.loads(result)
 
-    assert run_cli(repo, "adopt", "--agents", "codex")[0] == 0
+    cli(repo, "adopt", "--agents", "codex")
     git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "adopt")
+    git(repo, "commit", "-qm", "adopt", "--no-verify")  # setup: the hooks are not the subject
     driver = (repo / "docs/ddflow/drivers/implement-phase.md").read_text(encoding="utf-8")
     reconciliation = driver.split("#### Reconcile drift before work\n", 1)[1].split("\n### ", 1)[0]
     commands = re.findall(r"`ddflow ([^\n`]+)`", reconciliation)
@@ -123,7 +152,7 @@ def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(
     def land_support(text):
         (repo / "support.txt").write_text(text, encoding="utf-8")
         git(repo, "add", "support.txt")
-        git(repo, "commit", "-qm", "update support file on main")
+        git(repo, "commit", "-qm", "update support file on main", "--no-verify")
 
     branch = Path(cli(repo, "claim", "DRIFT", agent=worker)["worktree"])
     (branch / "draft.txt").write_text("preserved task draft\n", encoding="utf-8")
@@ -174,6 +203,9 @@ def test_an_adopted_driver_routes_a_drifted_paused_item_around_a_live_peer(
     assert (branch / "support.txt").read_text(
         encoding="utf-8"
     ) == "base moves before the worker checks\n"
+    # B4f9def61bf: a start imports the whole CLI, 1.4 s of CPU. 23 of them took 45 s alone and 115
+    # to over 420 s in a ci run. What is left are the hooks of the commits ddflow itself makes.
+    assert starts() <= 8, starts()
 
 
 @pytest.mark.parametrize("agent", sorted(AGENT_TARGETS))
