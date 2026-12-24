@@ -730,6 +730,36 @@ def test_content_that_was_there_only_for_a_moment_is_not_vouched_for(proj, tree,
     assert "not on record" in out.data["note"] and _events(proj) == []
 
 
+def test_a_second_read_git_cannot_answer_spends_nothing(proj, tree, monkeypatch):
+    from ddflow.api import pin_files as PF
+    from ddflow.api import pin_vouch as PV
+    from ddflow.services import pins_cover as PC
+
+    _code(tree, [*LINES, "bypassed"])
+    _bypass(tree)
+    _commit(tree, "work")
+    code, out, err = _regenerate(tree, "--approval", "request")
+    assert code == 3, out + err
+    log, cfg = EventLog(proj, "bot"), Config.load(proj)
+    ((aid, row),) = asks_of(fold(log.read_all(), strict=False)).items()
+    E.answer(log, cfg, aid, "approved", actor=A.resolve_actor(cfg, "me"), digest=row["digest"])
+    real, reads = PV.owed, []
+
+    def owed(*a):
+        if reads:
+            raise PC.CannotTell("git timed out")
+        reads.append(real(*a))
+        return reads[-1]
+
+    monkeypatch.setattr(PV, "owed", owed)
+    got = PF.pins_regenerate(
+        proj, start=tree, only="golden-snapshots", approval=aid, agent="bot"
+    )  # fmt: skip
+    assert got.exit == 3 and "git timed out" in got.reason, got
+    assert _events(proj) == []
+    assert asks_of(fold(EventLog(proj, "p").read_all(), strict=False))[aid]["used"] == 0
+
+
 def test_two_files_never_share_a_recorded_name():
     from ddflow.services import pins_cover as PC
 

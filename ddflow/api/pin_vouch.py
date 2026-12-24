@@ -154,13 +154,10 @@ def _stable(
     primary: Path, repo: Path, agent: str, rep: PN.Report, before, seen: list[PC.Owed]
 ) -> list[PC.Owed]:
     """Of ``seen``, what the run answers for and still reads the same once that was checked: a
-    file that changed in between, even one put back since, is left out."""
+    file that changed in between, even one put back since, is left out. Raises `CannotTell`."""
     known = PN.load_recipes(repo, Config.load(repo))
     found = [o for o in seen if _answered_for(repo, o, rep, before, known)]
-    try:
-        again = owed(primary, repo, agent, [p.name for p in rep.pins]) if found else []
-    except PC.CannotTell:
-        return []
+    again = owed(primary, repo, agent, [p.name for p in rep.pins]) if found else []
     return [o for o in found if o in again]
 
 
@@ -205,6 +202,7 @@ def settle(
     redone = any(p.regenerated for p in ran)
     try:
         seen = owed(primary, repo, agent, [p.name for p in ran])
+        found = _stable(primary, repo, agent, rep, before, seen)
     except PC.CannotTell as exc:
         return (
             f"what was re-recorded could not be put on record ({exc}); [merge].unapproved_pins applies",
@@ -212,7 +210,6 @@ def settle(
         )
     if not seen:
         return "", False
-    found = _stable(primary, repo, agent, rep, before, seen)
     said = _left_out(seen, found)
     if not found:
         return said, False
