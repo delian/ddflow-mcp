@@ -57,7 +57,7 @@ class Meter:
         if event == "subprocess.Popen":
             self.counts["processes"] += 1
         elif event == "open" and isinstance(args[0], (str, Path)):
-            path = str(args[0]).replace("\\", "/")
+            path = "/" + str(args[0]).replace("\\", "/")
             if path.endswith(".jsonl") and "/.ddflow/events/" in path:
                 self.counts["shard_opens"] += 1
 

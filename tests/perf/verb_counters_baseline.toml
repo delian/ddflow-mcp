@@ -7,8 +7,8 @@
 #
 # A counter a row leaves out is not exercised by that verb; it is a regression when it appears.
 #
-# These only go DOWN: a verb that costs more fails, and one that costs less must lower its row in
-# the same change (the failing test prints the line). Raising a row is the operator's decision.
+# These only go DOWN: a verb that costs more fails; one that costs less passes and warns with the
+# line to put here, which keeps the gain. Raising a row is the operator's decision.
 # `named` has DDFLOW_AGENT set; `unnamed` makes ddflow work out who is calling.
 
 [verbs]

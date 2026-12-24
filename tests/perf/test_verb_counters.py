@@ -5,10 +5,10 @@ Each row runs the real command line in a fresh interpreter on a small throwaway 
 once for a named caller and once for one ddflow must name itself. The counts do not depend on
 the host or on the size of the log, so a verb that starts to read the log twice fails here.
 
-A row that costs MORE than its baseline is a regression: fix the verb. A row that costs LESS
-must lower its baseline in the same change, or the gain can be lost again unseen. Raising a
+A row that costs MORE than its baseline fails: fix the verb. One that costs LESS passes and warns
+with the line to put there: until somebody lowers the row, that gain can be lost again unseen.
+(It does not fail, because two good changes that meet on main would turn it red.) Raising a
 baseline is the operator's decision; say why in the commit.
-A failing row prints the line to put there.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import shutil
 import tomllib
+import warnings
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -25,6 +26,7 @@ from helpers import git_quiet
 from ddflow.infra.log import EventLog
 from ddflow.services import logfixture
 from ddflow.services import perfcounters as PC
+from ddflow.services.perfcounters_child import Meter
 
 BASELINE = Path(__file__).with_name("verb_counters_baseline.toml")
 #: The counters held to the baseline; `measure` reports more, for a reader.
@@ -138,21 +140,23 @@ def cost(project: Path, where: Path, verb: str, caller: str) -> dict[str, Any]:
     )
 
 
-def problems(row: str, got: dict[str, Any], held: dict[str, int] | None) -> list[str]:
-    """What a measured row and its baseline disagree on. A counter the row leaves out was not
-    exercised when it was recorded."""
+class Verdict(NamedTuple):
+    worse: list[str]
+    better: list[str]
+
+
+def judge(row: str, got: dict[str, Any], held: dict[str, int] | None) -> Verdict:
+    """Where a measured row costs more than its baseline, and where less. A counter the row
+    leaves out was not exercised when it was recorded."""
     if held is None:
-        return [f"{row}: no row in {BASELINE.name}; it is {_row_text(row, got)}"]
-    out = []
+        return Verdict([f"{row}: no row in {BASELINE.name}; it is {_row_text(row, got)}"], [])
+    out = Verdict([], [])
     for c in PINNED:
         now, then = got[c], held.get(c, PC.NOT_EXERCISED)
         if now == then:
             continue
-        better = now == PC.NOT_EXERCISED or (then != PC.NOT_EXERCISED and now < then)
-        out.append(
-            f"{row}: {c} {now}, the baseline says {then}: "
-            + (f"lower the row to keep it: {_row_text(row, got)}" if better else "a regression")
-        )
+        less = now == PC.NOT_EXERCISED or (then != PC.NOT_EXERCISED and now < then)
+        (out.better if less else out.worse).append(f"{row}: {c} {now}, the baseline says {then}")
     return out
 
 
@@ -173,8 +177,12 @@ def project(tmp_path_factory) -> Path:
 @pytest.mark.parametrize(("verb", "caller"), ROWS, ids=[f"{v}, {c}" for v, c in ROWS])
 def test_the_verb_costs_what_its_baseline_says(project, tmp_path, verb, caller):
     row = f"{verb}, {caller}"
-    found = problems(row, cost(project, tmp_path, verb, caller), _baseline().get(row))
-    assert not found, "\n".join(found)
+    got = cost(project, tmp_path, verb, caller)
+    verdict = judge(row, got, _baseline().get(row))
+    assert not verdict.worse, "a regression: " + "; ".join(verdict.worse)
+    if verdict.better:
+        # Not a failure: two good changes that meet on main must not turn it red.
+        warnings.warn(f"lower this row to keep the gain: {_row_text(row, got)}", stacklevel=1)
 
 
 def test_every_baseline_row_is_measured():
@@ -190,15 +198,35 @@ def test_a_planted_extra_load_is_a_regression(project, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(PC, "_BOOT", PC._BOOT.replace(" m.main(", f"{plant} m.main("))
     row = "list task, named"
-    found = problems(row, cost(project, tmp_path, "list task", "named"), _baseline()[row])
-    assert len(found) == 2 and all("a regression" in f for f in found), found
+    worse, better = judge(row, cost(project, tmp_path, "list task", "named"), _baseline()[row])
+    assert len(worse) == 2 and not better, worse
 
 
-def test_a_gain_must_be_kept():
+def test_a_gain_passes_and_says_which_line_keeps_it():
     got = {"reads": 1, "folds": 1, "plans": PC.NOT_EXERCISED}
-    assert problems("r", got, {"reads": 2, "folds": 1}) == [
-        'r: reads 1, the baseline says 2: lower the row to keep it: "r" = { reads = 1, folds = 1 }'
-    ]
+    assert judge("r", got, {"reads": 2, "folds": 1}) == ([], ["r: reads 1, the baseline says 2"])
+    gone = judge("r", got, {"reads": 1, "folds": 1, "plans": 1})
+    assert gone == ([], ["r: plans not exercised, the baseline says 1"])
+    assert _row_text("r", got) == '"r" = { reads = 1, folds = 1 }'
+
+
+def test_one_counter_may_not_pay_for_another():
+    got = {"reads": 1, "folds": 3, "plans": PC.NOT_EXERCISED}
+    worse, better = judge("r", got, {"reads": 2, "folds": 1})
+    assert worse == ["r: folds 3, the baseline says 1"] and len(better) == 1
+
+
+def test_a_shard_opened_by_a_relative_path_is_counted():
+    meter = Meter()
+    for path in (".ddflow/events/a.jsonl", Path("/p/.ddflow/events/a.jsonl"), "x/events/a.jsonl"):
+        meter._audit("open", (path, "r", 0))
+    assert meter.counts["shard_opens"] == 2
+
+
+def test_a_command_that_prints_nothing_is_measured(project, tmp_path):
+    v = VERBS["hook pre_tool"]
+    got = PC.measure(project, list(v.argv), home=tmp_path, timeout_s=TIMEOUT_S, stdin=v.stdin)
+    assert got["exit"] == 0
 
 
 def test_a_path_that_did_not_run_is_not_a_zero(project, tmp_path):
@@ -206,8 +234,8 @@ def test_a_path_that_did_not_run_is_not_a_zero(project, tmp_path):
     got = PC.measure(project, ["--version"], home=tmp_path, timeout_s=TIMEOUT_S)
     assert got["reads"] == got["folds"] == got["plans"] == PC.NOT_EXERCISED
     assert got["modules"] <= VERSION_MODULES
-    assert problems("r", got, {}) == []
-    assert "a regression" in problems("r", {**got, "reads": 1}, {})[0], "it starts to read"
+    assert judge("r", got, {}) == ([], [])
+    assert judge("r", {**got, "reads": 1}, {}).worse, "it starts to read"
 
 
 def test_an_imported_function_nobody_called_is_not_a_zero(project, tmp_path):
