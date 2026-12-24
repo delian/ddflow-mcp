@@ -31,7 +31,9 @@ NAME = "config-record.json"
 #: The files whose settings are in force, in the order they are read (later wins).
 OWN = "gates.toml"
 LOCK_WAIT_S = 2.0
+#: The most settings one note names, and the characters it shows of a value.
 NAMED = 6
+VALUE_CHARS = 60
 _SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout)
 
 #: ``{"section.knob" or "gate.<id>.<field>": value}`` as the files say it.
@@ -202,10 +204,20 @@ def note(repo: Path) -> str:
     found = drift(repo)
     if not found:
         return ""
-    more = f" and {len(found) - NAMED} more" if len(found) > NAMED else ""
+    was, now = (_read(repo) or {}).get("said", {}), state(repo) or {}
+    more = f"; and {len(found) - NAMED} more" if len(found) > NAMED else ""
+    changes = "; ".join(f"{k} was {_shown(was, k)}, is {_shown(now, k)}" for k in found[:NAMED])
     return (
-        f"changed outside ddflow, and in force: {', '.join(found[:NAMED])}{more}. Only a person may "
-        "loosen these settings, and nothing records that one did (a direct edit, or a merge). The "
-        "operator checks them and, from their own shell, puts the old value back, or keeps one with "
-        "`ddflow config KEY VALUE` (all of them: delete .ddflow/local/config-record.json)."
+        f"changed outside ddflow, and in force: {changes}{more}. Only a person may loosen these. "
+        "The operator, in their own shell: confirm one with `ddflow config KEY VALUE` (add --local "
+        "for this machine), undo it by writing the old value the same way, or confirm all by "
+        "deleting .ddflow/local/config-record.json."
     )
+
+
+def _shown(said: Said, key: str) -> str:
+    """The value of ``key`` for a one-line note, cut; the built-in default when nothing sets it."""
+    if key not in said:
+        return "not set (the default)"
+    text = json.dumps(said[key], ensure_ascii=False)
+    return text if len(text) <= VALUE_CHARS else f"{text[:VALUE_CHARS]}..."

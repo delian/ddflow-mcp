@@ -184,6 +184,17 @@ def test_doctor_and_the_brief_name_a_setting_changed_by_hand(proj):
         assert "ci.timeout_s" not in text
 
 
+def test_the_session_start_says_what_changed_and_how_to_confirm_or_undo_it(proj):
+    _config(proj, "local").write_text('[locks]\nmode = "enforce"\n[approvals]\npolicy = []\n')
+    _doctor(proj)
+    _config(proj, "local").write_text('[approvals]\npolicy = ["claim_unavailable"]\n')
+    args = ("hooks", "run", "session_start", "--harness", "claude", "--dry-run")
+    lines = [ln for ln in run_cli(proj, *args)[1].splitlines() if "outside ddflow" in ln]
+    assert len(lines) == 1, lines
+    assert 'approvals.policy was [], is ["claim_unavailable"]' in lines[0], lines[0]
+    assert "confirm" in lines[0] and "undo" in lines[0] and "ddflow config KEY VALUE" in lines[0]
+
+
 def test_a_tightening_and_a_free_setting_are_not_named(proj):
     _doctor(proj)
     _config(proj, "local").write_text(
