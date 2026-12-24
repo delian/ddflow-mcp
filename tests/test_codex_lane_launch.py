@@ -8,7 +8,9 @@ codex of tests/test_descriptor_codex_headless.py runs: no real agent, no login, 
 # ruff: noqa: F811  (pytest fixtures imported from a sibling test)
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -49,6 +51,16 @@ def real_home(tmp_path, monkeypatch):
     (home / ".codex" / "auth.json").write_text(LOGIN)
     monkeypatch.setenv("HOME", str(home))
     return home
+
+
+def _confines() -> bool:
+    """Linux x86_64 with Landlock ABI 4: a full_access lane starts nowhere else."""
+    if sys.platform != "linux" or os.uname().machine != "x86_64":
+        return False
+    return ctypes.CDLL(None).syscall(444, None, 0, 1) >= 4  # landlock_create_ruleset: its ABI
+
+
+confined = pytest.mark.skipif(not _confines(), reason="this host cannot confine a lane")
 
 
 def cx(**kw) -> T.Template:
@@ -124,6 +136,7 @@ def test_without_full_access_the_lane_keeps_the_workspace_sandbox(tmp_path, tree
     stop(r, repo, home)
 
 
+@confined
 def test_a_full_access_lane_runs_in_its_worktree_and_says_so(tmp_path, tree, real_home):
     repo, _wt, home = tree
     r = launch(tmp_path, tree)
@@ -194,6 +207,7 @@ def test_a_sandboxed_lane_waits_for_ddflows_server(tmp_path, tree, real_home):
     stop(r, repo, home)
 
 
+@confined
 def test_the_login_copy_is_where_the_redirected_codex_home_reads_it(tmp_path, tree, real_home):
     repo, _wt, home = tree
     r = launch(tmp_path, tree)
@@ -222,6 +236,7 @@ def test_a_codex_apply_patch_call_names_the_files_it_writes():
     assert CK.paths_of(BASH) == []
 
 
+@confined
 def test_a_codex_lane_has_a_blocking_hook_in_its_codex_home(tmp_path, tree, real_home):
     repo, wt, home = tree
     r = launch(tmp_path, tree)

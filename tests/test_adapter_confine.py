@@ -217,6 +217,8 @@ def test_no_other_route_to_sockets_or_processes_is_left(tmp_path):
             "call(426, -1, 0, 0, 0, 0, 0)\n"
             "call(427, -1, 0, 0, 0)\n"
             "call(101, 16, os.getppid(), 0, 0)\n"
+            "call(310, os.getppid(), 0, 0, 0, 0, 0)\n"
+            "call(311, os.getppid(), 0, 0, 0, 0, 0)\n"
             "a, b = socket.socketpair()\n"
             "try:\n"
             f"    a.connect({str(target)!r})\n"
@@ -224,7 +226,10 @@ def test_no_other_route_to_sockets_or_processes_is_left(tmp_path):
             "    print(errno.errorcode[e.errno])\n"
         )
         got = _run(tmp_path, _policy(tmp_path), code)
-    assert got.stdout.split() == ["ENOSYS", "ENOSYS", "EPERM", "EISCONN"], (got.stdout, got.stderr)
+    assert got.stdout.split() == ["ENOSYS", "ENOSYS", "EACCES", "EACCES", "EACCES", "EISCONN"], (
+        got.stdout,
+        got.stderr,
+    )
 
 
 @linux

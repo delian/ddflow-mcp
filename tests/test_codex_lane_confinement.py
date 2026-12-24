@@ -11,6 +11,7 @@ not depend on ddflow's check running, so a crashed or absent check changes nothi
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shutil
@@ -34,7 +35,16 @@ from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import prepare as PR
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux only")
+
+def _confines() -> bool:
+    """Linux x86_64 with Landlock ABI 4: elsewhere the launch is refused, as it should be
+    (tests/test_adapter_confine.py and the fake port cover the refusals)."""
+    if sys.platform != "linux" or os.uname().machine != "x86_64":
+        return False
+    return ctypes.CDLL(None).syscall(444, None, 0, 1) >= 4  # landlock_create_ruleset: its ABI
+
+
+pytestmark = pytest.mark.skipif(not _confines(), reason="this host cannot confine a lane")
 
 PROBE = """#!{py}
 import ctypes, errno, json, os, socket, subprocess, sys

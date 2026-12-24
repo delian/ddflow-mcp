@@ -18,7 +18,7 @@ What is applied, in order, all of it inherited by every child and impossible to 
 * **seccomp**: sockets only for IPv4/IPv6 TCP and UDP and for netlink (so no Unix socket, by path
   or abstract name); ``socketpair`` only for connected streams; no ``MSG_FASTOPEN`` (it connects
   without a ``connect``), no io_uring (it makes sockets past this filter), no System V or POSIX
-  message queues or shared memory, no kernel keyring.
+  message queues or shared memory, no kernel keyring, no ``ptrace`` or ``process_vm_*``.
 
 Not covered by either mechanism, and said where the lane is approved: ``chmod``, ``chown``,
 timestamps and extended attributes; UDP; signals to the user's other processes; which HOST an
@@ -77,6 +77,9 @@ _DENIED = {
     240: _EACCES, 241: _EACCES,  # mq_open, mq_unlink
     248: _EACCES, 249: _EACCES, 250: _EACCES,  # add_key, request_key, keyctl
     438: _EACCES,  # pidfd_getfd
+    # ptrace, process_vm_readv/writev: Landlock already keeps a lane to its own processes; said
+    # again here so it does not rest on one mechanism (or on the host's Yama setting)
+    101: _EACCES, 310: _EACCES, 311: _EACCES,
 }  # fmt: skip
 #: sendto, sendmsg, sendmmsg -> the argument holding their flags
 _SEND_FLAGS = {44: 3, 46: 2, 307: 3}

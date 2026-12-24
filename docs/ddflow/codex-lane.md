@@ -53,7 +53,8 @@ option A), through the `Confinement` port (`adapters/confine.md`), before `codex
   `~/.codex`, ...; `~/.local/bin`, `~/.local/lib`, `~/.local/share/uv` and `~/.nix-profile` stay)
   and `/run/user`. The lane's own login copy in `CODEX_HOME` is readable;
 * **network**: TCP connect to port 443, port 53 and the route's port only; no listening; no Unix
-  socket by path or abstract name, no MPTCP, no TCP Fast Open, no io_uring, no System V or POSIX queues or shared memory.
+  socket by path or abstract name, no MPTCP, no TCP Fast Open, no io_uring, no System V or POSIX queues or shared memory, no
+  `ptrace` or `process_vm_*`.
 
 Standard input, output and error must be pipes or `/dev/null`; every other inherited
 descriptor is closed.
