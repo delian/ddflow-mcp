@@ -60,6 +60,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _head,
     _touches_events,
     _uncommitted_events,
+    checkout_is_primary,
     is_primary,
 )
 from .forbidden_discard_paths import MOVES, moves_unreadably
@@ -88,7 +89,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     heredoc_substitutions,
 )
 from .forbidden_venv import refusal as venv_refusal
-from .guard_runs import first_refusal
+from .guard_runs import Attempt, first_refusal
 
 #: One question about one command: its refusal, or None.
 Guard = Callable[[], Refusal | None]
@@ -139,6 +140,11 @@ _WORKTREE_INSTEAD = (
     "to remove a worktree that holds work, `ddflow cleanup --item <id>` says what it holds "
     "and `ddflow cleanup --item <id> --force` moves the whole tree into .ddflow/local/salvage/ "
     "(MCP: ddflow_task action=cleanup item=<id> force=true)"
+)
+#: A `kill` while the look for live gate runs fails: no pid is known to be safe.
+_KILL_UNCHECKED = (
+    "try again from your item's worktree; if it fails there too, report it to the operator and "
+    "leave the process running"
 )
 #: ddflow's global options that take a value: the word after one is not the subcommand.
 _DDFLOW_VALUED = frozenset({"--repo", "--agent", "--reason"})
@@ -505,10 +511,17 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
 
 
 def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
-    """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`."""
+    """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`. One whose pids
+    cannot be looked up is refused too: a stopped run costs hours, a refused kill a retry."""
     if not words or words[0].rsplit("/", 1)[-1] != "kill":
         return None
-    hit = GK.live_target(_args(words), cwd)
+    args = _args(words)
+    hit = None
+    with Attempt() as looked:
+        hit = GK.live_target(args, cwd) if GK.pids_of(args) else None
+    if looked.error is not None:
+        why = f"{type(looked.error).__name__}: {looked.error}"
+        return Refusal("kill", " ".join(words)[:200], _KILL_UNCHECKED, True, failed=why)
     if hit is None:
         return None
     pid, m = hit
@@ -578,8 +591,9 @@ def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
-    """Whether an `@primary` entry applies: the line works in the primary checkout."""
-    return _elsewhere(cmds) or is_primary(cwd or Path.cwd())
+    """Whether an `@primary` entry applies: the line works in the primary checkout, or in one git
+    cannot name, which is judged as the primary."""
+    return _elsewhere(cmds) or checkout_is_primary(cwd or Path.cwd()) is not False
 
 
 def _listed_refusal(
@@ -592,6 +606,22 @@ def _listed_refusal(
     if raw.endswith(PRIMARY) and not primary():
         return None
     return Refusal(entry, _shown(words), _instead(entry, words))
+
+
+def load_config(repo: Path) -> tuple[Config, Exception | None]:
+    """The project's config for the command guard, and why it is the built-in one instead: a
+    config that cannot be read must not switch the guard off."""
+    with Attempt() as read:
+        cfg = Config.load(repo)
+        words = [*cfg.hooks.forbidden_commands, *cfg.hooks.allowed_commands]
+        if not all(isinstance(w, str) for w in words):
+            raise ValueError("[hooks] forbidden_commands or allowed_commands is no list of words")
+    return (cfg, None) if read.error is None else (Config(), read.error)
+
+
+def built_in_note(why: Exception) -> str:
+    """What a refusal by the built-in list adds, so nobody looks for the entry in the config."""
+    return f" (The project's config cannot be read, so the built-in list applies: {type(why).__name__}: {why})"
 
 
 def check(
