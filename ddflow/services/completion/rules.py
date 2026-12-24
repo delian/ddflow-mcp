@@ -200,7 +200,9 @@ def _set_coverage(v: Verdict, cfg, it, s, required, state, missing) -> None:
     v.deferred_covered = DC.deferred_covered(cfg, it, s, required, state)
     gaps = [g for g in s.unavailable if g not in v.deferred_covered]
     v.coverage_gaps = gaps + _skipped_gaps(it, missing)
-    if v.deferred_covered:
+    if unlanded := DC.no_landing(it, v.deferred_covered):
+        v.blockers.append(unlanded)
+    elif v.deferred_covered:
         v.warnings.append(
             f"gate(s) {', '.join(v.deferred_covered)} are covered by the scheduled whole-suite "
             f"run, not passed: a failed run names this merge among its suspects "

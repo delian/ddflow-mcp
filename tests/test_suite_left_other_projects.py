@@ -159,6 +159,34 @@ def test_a_suite_the_run_can_judge_is_still_left_to_it_and_settled(project, repo
     assert _show(repo)["gates"]["unit_tests"]["outcome"] == "passed" and _requests(repo) == []
 
 
+@pytest.mark.parametrize("pipeline", ['["unit_tests"]', '["unit_tests", "merge"]'])
+def test_an_item_merged_by_hand_completes_only_once_its_suite_ran(project, repo, pipeline):
+    project(PYTEST, files=TESTS, pipeline=pipeline)
+    run_cli(repo, "gate", "run", "T1", "unit_tests")
+    _git(repo, "merge", "--no-ff", "-m", "by hand", "ddflow/T1")
+    if "merge" in pipeline:
+        run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed", "--evidence", "x")
+    code, _out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-5-6")
+    assert code == 3 and "no landing of T1 is on record" in err, err
+    forced = ["--force", "--reason", "merged by hand"]  # the way out the refusal names
+    code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests", *forced)
+    assert code == 0 and "3 passed" in str(_show(repo)["gates"]["unit_tests"]["evidence"]), (
+        out + err
+    )
+    code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-5-6")
+    assert code == 0, out + err
+
+
+def test_the_scheduled_run_cannot_be_owed_by_a_refused_gate():
+    """A review asked whether a gate that refuses until ci passed could also be left to the run as
+    "ci left it": it cannot. The refusal needs a ci that is no deferred partial of this tree."""
+    from ddflow.services import testscope as TSC
+
+    ci = NS(outcome="partial", evidence={"tree_sha": "x+clean", "ci_scope": {"deferred": True}})
+    it = NS(gates={"ci": ci}, id="T1")
+    assert TSC._ci_excused(None, it, Path("."), False, True) == ("", False)
+
+
 # --- the debt beside a baseline-red result (Bd169c036a9) --------------------------------------
 
 

@@ -20,7 +20,9 @@ from ddflow.infra.log import EventLog
 from ddflow.services import completion as CM
 
 
-def _verdict(repo: Path, evidence: dict, *, outcome="partial", interval=None, knob=False):
+def _verdict(
+    repo: Path, evidence: dict, *, outcome="partial", interval=None, knob=False, landed="a" * 40
+):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
     if knob:
@@ -29,6 +31,7 @@ def _verdict(repo: Path, evidence: dict, *, outcome="partial", interval=None, kn
     cfg = Config.load(repo)
     if interval is not None:
         cfg.ci.full_suite_interval_s = interval
+    st.items["T1"].merged_sha = landed
     st.items["T1"].gates["unit_tests"] = GateRecord(
         gate="unit_tests", outcome=outcome, evidence=evidence
     )
@@ -46,6 +49,12 @@ def test_a_deferred_partial_is_its_own_class_not_a_blocker_or_a_gap(repo):
     assert "unit_tests" not in v.coverage_gaps
     assert "unit_tests" not in v.unmet_gates
     assert any("scheduled whole-suite run" in w for w in v.warnings), v.warnings
+
+
+def test_an_item_with_no_recorded_landing_is_told_nobody_would_run_its_suite(repo):
+    v = _verdict(repo, {"scope": "deferred"}, landed="")
+    (said,) = [b for b in v.blockers if "no landing" in b]
+    assert "ddflow merge T1" in said and "--force" in said
 
 
 def test_a_partial_without_the_deferral_record_still_refuses(repo):
