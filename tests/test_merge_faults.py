@@ -344,3 +344,28 @@ def test_whether_a_merge_is_open_is_unknown_when_git_gives_no_answer(tmp_path, m
     assert W.merging(repo) is False
     monkeypatch.setattr(W, "git", lambda *a, **k: TIMED_OUT)
     assert W.merging(repo) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "waits"),
+    [
+        (("git", "-C", "REPO", "update-ref", "HEAD", "x", "y"), True),
+        (("git", "-C", "REPO", "restore", "--staged", "code.py"), True),
+        (("git", "-C", "REPO", "status"), False),
+        (("git", "-C", "/elsewhere", "update-ref", "HEAD", "x", "y"), False),
+        (("vim", "-C", "REPO", "merge"), False),
+    ],
+)
+def test_the_last_git_of_a_killed_ddflow_is_waited_out(tmp_path, monkeypatch, argv, waits):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    row = procscan.ProcInfo(
+        4242, 1, argv[0], tuple(str(repo) if a == "REPO" else a for a in argv), 0
+    )
+    table = {"available": lambda self: True, "snapshot": lambda self: [row]}
+    monkeypatch.setattr(procscan, "DEFAULT", type("Table", (), table)())
+    before = snapshot(repo)
+    r = merge(repo, "b")
+    assert r.ok is not waits
+    if waits:
+        assert "4242" in r.err and snapshot(repo) == before

@@ -352,13 +352,27 @@ def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
     return problems
 
 
+#: The git commands that change a checkout, its index or its HEAD, of those a merge makes.
+_WRITERS = frozenset({"merge", "commit", "update-ref", "restore", "rm", "reset"})
+
+
+def _writes_here(p: procscan.ProcInfo, tree: Path) -> bool:
+    """Is ``p`` a git at work on ``tree`` that writes? A killed ddflow's last git call names the
+    tree (every one is `git -C <tree> ...`) but not always the attempt."""
+    if not p.argv or Path(p.argv[0]).name != "git":
+        return False
+    return str(tree) in p.argv[1:3] and bool(_WRITERS & set(p.argv[3:]))
+
+
 def _still_running(tree: Path, attempt: Attempt) -> str:
     """Why the attempt's git may still be at work although its ddflow is gone, or "". A host
     that lists no processes cannot say, so there it is waited out: the longest the attempt may
     run is in its record."""
     if procscan.DEFAULT.available():
         pids = [
-            p.pid for p in procscan.DEFAULT.snapshot() if any(attempt.token in a for a in p.argv)
+            p.pid
+            for p in procscan.DEFAULT.snapshot()
+            if any(attempt.token in a for a in p.argv) or _writes_here(p, tree)
         ]
         return (
             f"an interrupted merge is still finishing in {tree} (git process {pids[0]})"
