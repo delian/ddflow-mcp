@@ -13,7 +13,9 @@ The request shows:
 - the agent's reason, given with `--why` (the top-level version-skew reason never reaches the
   request); it is quoted, untrusted, and not part of the approval's digest.
 
-The approval stays bound to the state of the pin files, never to this text.
+The approval stays bound to the state of the pin files, never to this text. It puts only the content
+the request showed on record (a `pins.regenerated` event with `proved = shown` keeps it): when the code changed in between, the new output
+is written but not vouched for, and the merge asks again.
 
 ## Ports and adapters
 
@@ -44,6 +46,31 @@ region may not change, except the numbers of a count in the prose (the run is un
 A `pins.regenerated` event records it. `[pins].behavioural` lists the pins that record expected
 behaviour (golden snapshots, transcripts, result schemas): those, and any recipe in neither list,
 still ask a person. A name in both lists is behavioural. The lists are the operator's to edit.
+
+## A behavioural pin nobody approved does not land
+
+A pin's test re-records it when it runs with `DDFLOW_UPDATE_GOLDEN=1` or `--snapshot-update`, and
+asks nobody. So an approved `pins regenerate`, or a person's own, records the content it stands
+behind (`pins.regenerated`, field `vouched`: each file's git blob), and `ddflow merge` traces every
+behavioural pin the branch changed back to such a record (`[merge].unapproved_pins`, default
+`refuse`; `warn` lands it and says so). `ddflow complete` asks the same of a branch that was landed
+by hand. What the branch got from its base is not counted: a sync, git's own clean merge of the two
+sides, and a rebase of a recorded change. Which pins count is the target's recipes joined with the
+branch's, read with the primary checkout's configuration.
+
+The way out is the command the refusal names, `ddflow pins regenerate --only NAME --approval
+request`, run in the item's worktree. It works on a pin that is already current: the request lists
+that content under `ALSO COVERED`, compared with where the branch forked, and the approval puts it
+on record. A person runs the same command without `--approval`. A branch re-recorded by an older
+ddflow has no such record and is asked once more. A branch landed by hand is judged
+against what its base was before: the merge commit says so, else the base's reflog. When neither
+does, or the branch is gone and no merge commit shows what it brought, the completion is refused
+as unverified. The merge is the control and the completion a backstop: it finds a plain hand
+landing, not one after which the branch went on, moved back or was made again, nor a pin committed
+to the base directly.
+
+In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
+command. That only helps an honest author; the merge is the control.
 
 ## Behavioural pins by policy, and the pin diff in review
 

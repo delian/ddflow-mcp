@@ -48,7 +48,6 @@ from .merge_landing import (
     _say_pins,
     _scope_fields,
     _stale_gate_refusal,
-    _stranded_or_refusal,
     _when,
 )
 from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
@@ -58,6 +57,7 @@ from .merge_notes import (  # noqa: F401  (re-exported: callers and tests read t
     _record_red_proof_deferral,
     _red_proof_deferred,
 )
+from .merge_pins import before_landing, landable
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -71,7 +71,6 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
-from .merge_tree_guards import _before_landing
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -267,8 +266,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
-    stranded, refusal = _stranded_or_refusal(
-        repo, cfg, st, it, wt, dirty, item, allow_dirty, allow_empty
+    stranded, refusal = landable(
+        repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, on_progress
     )
     if refusal is not None:
         return refusal
@@ -314,8 +313,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = _before_landing(
-        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress
+    proof, unproved = before_landing(
+        repo, cfg, log, st, it, item, wt, branch_head, refreshed, on_progress
     )
     if unproved is not None:
         return unproved

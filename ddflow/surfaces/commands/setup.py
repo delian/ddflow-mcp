@@ -23,6 +23,7 @@ from ...api import surf_setup as SS
 from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
 from ..render import emit_json
+from .hook_run import reply
 
 _MARKS = {"registered": "[x]", "installed": "[+]", "missing": "[ ]", "unknown": "[?]"}
 
@@ -529,11 +530,7 @@ def _run_alias(a) -> tuple[str, str] | None:
 def cmd_hooks(a, c: Ctx) -> int:
     alias = _run_alias(a)
     if alias is not None:
-        # One entry point for every agent. The reply goes to stdout shaped for the agent
-        # (Claude Code adds ANY stdout to the model's context; other agents insist on JSON),
-        # a diagnostic goes to stderr, which no agent treats as a decision, and the exit is
-        # 0: a hook that fails can block the very turn it observes. The one exception is a
-        # refusal under an exit-code dialect (`[hooks] deny = "exit2"`), which exits 2.
+        # One entry point for every agent; `hook_run.reply` says what each stream carries.
         event, harness = alias
         out = A.hooks(
             c.repo,
@@ -545,25 +542,7 @@ def cmd_hooks(a, c: Ctx) -> int:
             dry_run=bool(getattr(a, "dry_run", False)),
             who=lambda: c.identity,
         )
-        if c.json:
-            # The MCP twin's declared payload for `run` (`_HARNESS_PAYLOAD["run"]`), so the
-            # two surfaces stay parity-shaped; non-json prints stdout, shaped for the agent.
-            # `.get`: the defensive reads keep the exit-0 contract even if a `_run_hook`
-            # path ever lacks result/dry_run.
-            c.out(
-                "",
-                {
-                    "stdout": out.data["stdout"],
-                    "note": out.data["note"],
-                    "result": out.data.get("result"),
-                    "dry_run": bool(out.data.get("dry_run")),
-                },
-            )
-        elif out.data["stdout"]:
-            print(out.data["stdout"])
-        if out.data["note"] and not c.json:
-            print(out.data["note"], file=sys.stderr)
-        return A.refusal_exit(harness, out.data)
+        return reply(harness, out.data, c.out if c.json else None)
     harness = getattr(a, "harness", "") or ""
     if getattr(a, "gemini", False):  # retired: refused
         harness = "gemini"

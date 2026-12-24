@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.unapproved_pins"
+new = '"refuse"'
+why = "A behavioural pin (golden snapshot, transcript, result schema) could be re-recorded with no approval by running its test with DDFLOW_UPDATE_GOLDEN=1 or `pytest --snapshot-update`, and the merge landed it (Bb63b008bba)."
+effect = "refuse (default): a merge, or the completion of a branch landed by hand, is refused when a behavioural pin changed on the branch to content no `ddflow pins regenerate` put on record; the message names the command, which also covers content already in the tree. A branch re-recorded by an older ddflow has no such record and asks once more. warn: it lands and says so."
+impact = "breaking"
