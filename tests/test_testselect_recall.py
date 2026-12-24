@@ -177,7 +177,11 @@ def _replayed(sha: str, src: list[str], co: list[str]) -> tuple[int, int, list[s
         got = {t.path for t in new.tests}
         budget = TSC.limits(Config())["max_files"]
         floor = sum(1 for t in new.tests if t.rank == T.RANK_CHANGED)
-        assert len(got) <= max(budget, floor), f"{sha[:8]}: {len(got)} tests, budget {budget}"
+        # the guards that declare GOVERNS for a changed path run on top of the bound (B50a14f2239)
+        guards = got & set(T.governed(raw, src, sorted(got)))
+        assert len(got - guards) <= max(budget, floor), (
+            f"{sha[:8]}: {len(got)} tests, {len(guards)} of them guards, budget {budget}"
+        )
         missed = [c for c in co if c not in got]
         if not missed:
             return len(co), len(co), [], []
