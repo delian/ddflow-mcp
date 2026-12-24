@@ -19,6 +19,7 @@ from ...services.gates import evidence as GE
 from ...services.gates import reviewed_paths as RP
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.gates.unanswered import why_unanswered
 from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
@@ -52,6 +53,7 @@ from .triaging_settle import (  # noqa: F401  (the names this module's callers a
     _held_and_settled,
     _hold_shape,
     _movement_is_confirmed_fix,
+    _record_refutation_pass,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -555,6 +557,10 @@ def _pass_on_refutation(
         counts = GD.triage_counts(it, g) or {}
         if counts.get("untriaged", 1) or not counts.get("refuted"):
             continue
+        if other := why_unanswered(it, g):  # triage answers its own round, no other verdict
+            if other not in text:
+                text = f"{text}\n{g} stays {rec.outcome}: {other}"
+            continue
         # An all-refuted delta keeps its recorded outcome: `_unchanged_delta` releases a
         # clean delta's held pass, while a delta failed by its own findings stays failed.
         # A mixed delta still settles here when its earlier confirmed findings were fixed.
@@ -566,32 +572,7 @@ def _pass_on_refutation(
             if stale not in text:
                 text = f"{text}\n{g} stays {rec.outcome}: {stale}"
             continue
-        mine = it.triage.get(g, {})
-        found = LB.full(rec.evidence or {}).get("chunk_findings") or []
-        refutations = [
-            {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
-            for n, f in enumerate(found, 1)
-            if mine.get(f["digest"], {}).get("verdict") == "refuted"
-        ]
-        mark = {
-            "passed_on_refutation": {
-                "refuted": counts["refuted"],
-                "confirmed": counts["confirmed"],
-                "rounds": _rounds_used(it, g),
-                "max_rounds": cfg.review.max_rounds,
-                "refutations": refutations,
-            }
-        }
-        GD.record(
-            log,
-            cfg,
-            item,
-            g,
-            "passed",
-            reason="",
-            evidence={**(rec.evidence or {}), **mark},
-            by=rec.by,
-        )
+        _record_refutation_pass(log, cfg, it, g, rec, counts)
         text = (
             f"{text}\nrecorded {item}.{g} = passed ON REFUTATION (flagged): "
             f"{counts['refuted']} refuted, {counts['confirmed']} confirmed (fixed); "
