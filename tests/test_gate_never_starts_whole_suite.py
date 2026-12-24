@@ -236,6 +236,44 @@ def test_the_gate_run_after_a_failed_ci_starts_no_whole_suite(tmp_path, repo, mo
     assert rec["outcome"] == "partial" and "scheduled" in rec["reason"], rec
 
 
+# --- after the merge ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("owed", [True, False])
+def test_a_merge_requests_the_scheduled_run_when_only_unit_tests_was_left_to_it(
+    repo, monkeypatch, owed
+):
+    """ci PASSED its selection, unit_tests is the partial one: with no request nothing would ever
+    settle it. An ordinary partial (a person's to accept) requests nothing."""
+    from ddflow.api.lifecycle import merge
+    from ddflow.infra.log import EventLog
+    from ddflow.services.ci import deferred_run as DR
+
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[gates]\ntask_pipeline = ["ci", "unit_tests", "merge"]\n'
+        f'[gate.unit_tests]\ncommand = "{SUITE}"\n[merge]\nrequire_gates = "warn"\n'
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "project")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "x.py")
+    assert run_cli(repo, "claim", "T1")[0] == 0
+    tree = Path(json.loads(run_cli(repo, "--json", "show", "T1")[1])["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    (tree / "x.py").write_text("A = 1\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "x")
+    log = EventLog(repo)
+    log.append("gate.passed", "T1", {"gate": "ci", "evidence": {"ci_scope": {"scope": "selected"}}})
+    left = {"scope": "selected", **({"deferred": True} if owed else {})}
+    log.append("gate.partial", "T1", {"gate": "unit_tests", "evidence": left, "reason": "left"})
+    monkeypatch.setattr(DR, "start_if_due", lambda *a, **k: "not started in a test")
+    done = merge(repo, "T1")
+    assert done.exit == 0, (done.reason, done.data)
+    held = [r.item for r in DR.store_for(repo).requests()]
+    assert held == (["T1"] if owed else [])
+
+
 # --- the base -------------------------------------------------------------------------------
 
 

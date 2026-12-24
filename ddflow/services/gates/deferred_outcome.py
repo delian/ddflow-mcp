@@ -79,6 +79,12 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     return ev.get("scope") == "deferred" or ev.get("deferred") is True
 
 
+def leaves_suite_to_run(item: Any) -> bool:
+    """Whether ``item`` needs the scheduled whole-suite run: its ci or its unit_tests gate was left
+    to it. The merge requests the run for such an item; without it nothing would settle the gate."""
+    return any(awaits_deferred_run(item, gate) for gate in ("ci", "unit_tests"))
+
+
 #: The record of a red-main proof that deferred the suite of an item whose ci did not run: not
 #: a pipeline gate and not a ci result, only what the request store is rebuilt from.
 RED_PROOF_GATE = "deferred_run"
