@@ -233,3 +233,20 @@ def test_a_masked_reviewer_name_is_never_taken_for_the_same_reviewer():
     assert G.unanswered_failures(it, "critic") == it.gate_history[:1]
     it.gate_history = it.gate_history[:1] * 9  # nor told apart: the text stays short
     assert G.why_unanswered(it, "critic").count("[REDACTED:name]") == 1
+
+
+def test_a_wrong_pass_already_on_record_holds_an_open_item(repo, tmp_path):
+    """The log the unfixed code wrote: its pass is not rewritten, and it does not complete."""
+    _setup(repo, tmp_path)
+    _review(repo)
+    _hand(repo)
+    _refute(repo)
+    flag = {"refuted": 1, "confirmed": 0, "rounds": 1, "max_rounds": 2}
+    evidence = {**_gate(repo).evidence, "passed_on_refutation": flag}
+    cfg, log = Config.load(repo), EventLog(repo)
+    G.record(log, cfg, "T1", "critic", "passed", evidence=evidence, by=OTHER)
+    assert OTHER in _blockers(repo)
+    held = G.status(_state(repo), cfg, "T1", G.load_gates(repo, cfg)).triage["critic"]
+    assert "complete holds this gate" in held and OTHER in held
+    _hand(repo, "passed")
+    assert _blockers(repo) == ""

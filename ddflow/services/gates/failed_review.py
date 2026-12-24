@@ -20,7 +20,7 @@ from .. import logblobs as LB
 from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
 from .rounds import rounds_used
-from .unanswered import why_unanswered
+from .unanswered import settled_over_failure, why_unanswered
 
 #: How a blocker of `failed_review_blockers` begins; `complete` never lifts these with
 #: `--force` (decision D-failed-review-gate): only the operator's `gate skip --reason` does.
@@ -286,6 +286,8 @@ def _held_confirmed(
                 f"complete holds {len(left)} confirmed finding(s) no later delta round cleared: "
                 + ", ".join(repr(t) for t in left)
             )
+        elif other := settled_over_failure(it, g):
+            out[g] = f"complete holds this gate: {other}"
     return out
 
 
@@ -309,7 +311,7 @@ def failed_review_blockers(
         if gd is None or not gd.reviewer:
             continue
         why, counts = _failure_and_counts(it, g, known=_filing_ids(state))
-        if why:
+        if why := why or settled_over_failure(it, g):
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
             settles = None if why_unanswered(it, g) else counts

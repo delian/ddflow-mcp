@@ -84,3 +84,11 @@ def why_unanswered(it, gate: str) -> str:
         f"the operator waives it on your probe (`ddflow gate skip {it.id} {gate} --reason "
         f'"<finding, and the probe that refutes it>"`, which files the approval request)'
     )
+
+
+def settled_over_failure(it, gate: str) -> str:
+    """`why_unanswered` for a gate whose recorded PASS came from triage, or "": such a pass,
+    recorded before triage asked, answered nothing. Read, never rewritten, so an open item is
+    held and a finished one keeps its record."""
+    runs = it.runs_of(gate) if it is not None else []
+    return why_unanswered(it, gate) if runs and settled_pass(runs[-1]) else ""
