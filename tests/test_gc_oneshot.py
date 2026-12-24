@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import os
 import re
@@ -275,8 +276,6 @@ def test_the_prompt_hook_is_short_and_other_hooks_are_not(proj):
 
 def test_a_caller_in_this_process_is_never_ended(proj, monkeypatch, capsys):
     """`main([...])`, as an embedding program, the MCP server and the suite call it."""
-    import gc
-
     from ddflow.surfaces import startup
 
     monkeypatch.setattr(os, "_exit", lambda code: pytest.fail("the process was ended"))
@@ -326,13 +325,15 @@ def test_an_open_index_is_closed_and_leaves_no_write_ahead_log(proj):
 
 
 def test_only_the_open_connections_are_kept_track_of(tmp_path):
-    """Each by itself (a connection is hashed by identity), and none is kept alive."""
+    """Each by itself (a connection is hashed by identity), and none is kept alive: as for any
+    sqlite3 connection nobody closed, the collector frees it."""
     kept = indexdb.DEFAULT.connect(tmp_path / "a.db")
     dropped = indexdb.DEFAULT.connect(tmp_path / "a.db")
     both = hash(kept) != hash(dropped) and kept in indexdb._OPEN and dropped in indexdb._OPEN
     assert both
     gone = weakref.ref(dropped)
     del dropped
+    gc.collect()
     assert gone() is None
     indexdb.close_all()
     assert not indexdb.running(kept)
