@@ -41,38 +41,50 @@ def place_tests(source: Path, target: Path, files: list[str]) -> None:
 
 
 def _imported(tree: Path, rel: str) -> Iterator[str]:
-    """The Python files beside or above ``rel`` in ``tree`` that it imports. pytest puts a test's own
-    directory on ``sys.path``, so ``import helpers`` there means the file next to it; a dotted name is
-    read from the root of the tree."""
+    """The Python files of ``tree`` that ``rel`` imports, a package by its `__init__.py`. pytest puts a
+    test's own directory on ``sys.path``, so ``import helpers`` there means the module next to it; a
+    dotted name is read from the root of the tree."""
     here = PurePosixPath(rel).parent
     try:
         names = imports(rel, (tree / rel).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return
     for name in sorted(names):
-        path = PurePosixPath(*name.split(".")).with_suffix(".py")
+        path = PurePosixPath(*name.split("."))
         for home in (here, *here.parents) if "." not in name else (PurePosixPath(),):
-            if (tree / home / path).is_file():
-                yield str(home / path)
+            found = [
+                f
+                for f in (home / f"{path}.py", home / path / "__init__.py")
+                if (tree / f).is_file()
+            ]
+            if found:
+                yield str(found[0])
                 break
 
 
-def tests_support(tree: Path, tests: list[str], is_test_file: Callable[[str], bool]) -> list[str]:
-    """The files of ``tree`` the test files ``tests`` run with: what they import among the test files,
-    and what those import, and the `conftest.py` of each directory above them. Never a file of the
-    project's own code: placing one would bring a later repair to both trees."""
+def _around(tree: Path, rel: str) -> Iterator[str]:
+    """What pytest and Python load before ``rel``: the `conftest.py` of each directory above it, and the
+    `__init__.py` of each package it lies in."""
+    in_package = True
+    for folder in PurePosixPath(rel).parents:
+        if (tree / folder / "conftest.py").is_file():
+            yield str(folder / "conftest.py")
+        in_package = in_package and (tree / folder / "__init__.py").is_file()
+        if in_package:
+            yield str(folder / "__init__.py")
+
+
+def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bool]) -> list[str]:
+    """The files of ``tree`` the test files ``tests`` run with: what is loaded before them, what they
+    import among the test files, and the same again for each of those. Never a file of the project's own
+    code: placing one would bring a later repair to both trees."""
     seen, todo = set(tests), list(tests)
-    for rel in tests:
-        for folder in PurePosixPath(rel).parents:
-            conftest = str(folder / "conftest.py")
-            if (tree / conftest).is_file() and conftest not in seen:
-                seen.add(conftest)
-                todo.append(conftest)
     while todo:
-        for rel in _imported(tree, todo.pop()):
-            if rel not in seen and is_test_file(rel):
-                seen.add(rel)
-                todo.append(rel)
+        rel = todo.pop()
+        for found in (*_around(tree, rel), *_imported(tree, rel)):
+            if found not in seen and is_test_file(found):
+                seen.add(found)
+                todo.append(found)
     return sorted(seen)
 
 
@@ -96,7 +108,7 @@ def verify_with_later_tests(
     if why := not_working(source):
         return REGRESSION_COULD_NOT_RUN, {"reason": why, "tests_from": tests_from}
     named = sorted(files)
-    tries = [tests_support(source, named, is_test_file)]
+    tries = [support_files(source, named, is_test_file)]
     if tries[0] != named:
         tries.append(named)
     status, ev = REGRESSION_COULD_NOT_RUN, {}

@@ -18,6 +18,7 @@ from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED, _commit, _fix
 
 from ddflow import api
 from ddflow.infra import worktree as W
+from ddflow.services.gates import support_files
 
 TEST = "tests/test_f.py::test_f"
 #: The same test, reaching the code through a helper module of the tests.
@@ -92,6 +93,30 @@ def test_a_helper_the_later_test_needs_is_placed_with_it(repo):
     assert out.exit == OK, out.reason
     placed = out.data["regression_verify"]["tests_placed"]
     assert placed == ["tests/_calls.py", "tests/test_f.py"]
+
+
+def test_a_helper_package_and_the_package_around_the_test_are_placed_too(repo):
+    """Relative and dotted imports: `tests` is a package here, and so is the helper (roborev 7973)."""
+    later = {
+        "tests/__init__.py": "",
+        "tests/calls/__init__.py": "from .deep import call_f\n",
+        "tests/calls/deep.py": HELPER.replace("parents[1]", "parents[2]"),
+        "tests/test_f.py": "from .calls import call_f\n\n\ndef test_f():\n    assert call_f() == 2\n",
+    }
+    repair = _fix_then(repo, later)
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_placed"] == sorted(later)
+
+
+def test_the_projects_own_code_is_never_placed(tmp_path):
+    """A test that imports the product: a later product file on both trees would be a later repair."""
+    _write(tmp_path, {"src.py": "x = 1\n", "pkg/__init__.py": "", "tests/_h.py": "import src\n"})
+    _write(tmp_path, {"tests/test_f.py": "import _h, pkg, src\n", "conftest.py": ""})
+    placed = support_files(
+        tmp_path, ["tests/test_f.py"], lambda rel: rel.startswith("tests/") or rel == "conftest.py"
+    )
+    assert placed == ["conftest.py", "tests/_h.py", "tests/test_f.py"]
 
 
 def test_a_test_its_own_conftest_skips_guards_nothing(repo):
