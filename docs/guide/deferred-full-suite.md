@@ -44,7 +44,8 @@ whose bug was closed as fixed or invalid and fails again is a new bug. `[ci].ful
 filed earlier whose named tests all passed in it (`bug.run_passed`: the commit and the run). A test
 that was skipped, deselected or not collected did not pass, nor did one whose file has another
 failure, and a runner that reports no per-test pass credits nothing (pytest is asked for a junit
-report; go, cargo, ctest, TAP and junit output are read). After `[bugs].close_after_passes` such
+report; cargo, ctest, TAP and junit output are read, and go's when one package ran: a go failure is
+recorded without its package, so several packages cannot be told apart). After `[bugs].close_after_passes` such
 runs (default 3, at least 2, 0 = never) the bug is closed as `stopped_failing`: it failed at one
 commit, passes at another, and no fix was identified. Its fix task leaves the queue, but while
 somebody holds that task, or it has a worktree or a landed fix, the bug stays open. A failure

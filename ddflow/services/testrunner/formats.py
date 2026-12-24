@@ -199,10 +199,17 @@ def _junit_passed(text: str) -> list[str]:
     return [f"{c}.{n}" if c else n for c, n, status in junit_cases(text) if status == PASSED]
 
 
+#: The line `go test` ends each package that has tests with.
+_GO_RAN = re.compile(r"^(?:ok|FAIL)\s+(\S+)\s+(?:[\d.]+s|\(cached\))", re.M)
+
+
 def _go_passed(text: str) -> list[str]:
-    """The tests that passed. go names a test without its package, so a name skipped in one
-    package is not vouched for by another, nor is any while a package did not build."""
-    if any(row["kind"] == "ERROR" for row in go(text)):
+    """The tests that passed. A go failure is recorded by the test's bare name, so once several
+    packages ran, a pass of that name may be another package's: then none is vouched for, nor
+    while a package did not build, nor a name that was also skipped."""
+    packages = set(_GO_RAN.findall(text))
+    packages |= {str(r["Package"]) for r in json_records(text, "Test") if r.get("Package")}
+    if len(packages) > 1 or any(row["kind"] == "ERROR" for row in go(text)):
         return []
     said = re.findall(r"^\s*--- (PASS|SKIP): (\S+)", text, re.M)
     records = (json_record(ln.strip()) for ln in text.splitlines())

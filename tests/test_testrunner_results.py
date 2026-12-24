@@ -135,6 +135,16 @@ def test_nextest_counters_are_not_part_of_the_id():
 def test_go_vouches_for_no_name_that_was_skipped_or_may_not_have_been_built():
     both = "--- PASS: a (0.00s)\n--- SKIP: a (0.00s)\n--- PASS: b (0.00s)\n"
     assert list(_declared("go").unpassed(both, "", ["a", "b"])) == ["a"]
+    one = "--- PASS: b (0.00s)\nok  \tpkg/a\t0.01s\n"
+    assert _declared("go").unpassed(one, "", ["b"]) == {}
+    # whose `b` passed? the one that failed before may be gone from its package
+    two = one + "ok  \tpkg/b\t0.01s\n"
+    assert _declared("go").unpassed(two, "", ["b"]) == {"b": "not run"}
+    records = "\n".join(
+        f'{{"Action":"pass","Package":"{pkg}","Test":"{name}"}}'
+        for pkg, name in [("pkg/a", "x"), ("pkg/b", "b")]
+    )
+    assert _declared("go").unpassed(records, "", ["b"]) == {"b": "not run"}
     broken = "--- PASS: b (0.00s)\nFAIL\tpkg/x [build failed]\n"
     assert _declared("go").unpassed(broken, "", ["b"]) == {"b": "not run"}
 
