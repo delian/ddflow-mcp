@@ -199,8 +199,8 @@ def _junit_passed(text: str) -> list[str]:
     return [f"{c}.{n}" if c else n for c, n, status in junit_cases(text) if status == PASSED]
 
 
-#: The line `go test` ends each package that has tests with.
-_GO_RAN = re.compile(r"^(?:ok|FAIL)\s+(\S+)\s+(?:[\d.]+s|\(cached\))", re.M)
+#: The line `go test` ends each package with; one that has no test files (any more) counts too.
+_GO_RAN = re.compile(r"^(?:ok|FAIL|\?)\s+(\S+)\s+(?:[\d.]+s|\(cached\)|\[no test)", re.M)
 
 
 def _go_passed(text: str) -> list[str]:

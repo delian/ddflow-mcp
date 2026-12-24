@@ -140,6 +140,8 @@ def test_go_vouches_for_no_name_that_was_skipped_or_may_not_have_been_built():
     # whose `b` passed? the one that failed before may be gone from its package
     two = one + "ok  \tpkg/b\t0.01s\n"
     assert _declared("go").unpassed(two, "", ["b"]) == {"b": "not run"}
+    emptied = one + "?   \tpkg/b\t[no test files]\n"
+    assert _declared("go").unpassed(emptied, "", ["b"]) == {"b": "not run"}
     records = "\n".join(
         f'{{"Action":"pass","Package":"{pkg}","Test":"{name}"}}'
         for pkg, name in [("pkg/a", "x"), ("pkg/b", "b")]

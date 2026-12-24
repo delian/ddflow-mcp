@@ -8,6 +8,7 @@ prints TAP: nothing is Python.
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
 
@@ -383,6 +384,21 @@ def test_no_reader_counts_it_open_fixed_or_invalid(repo):
     assert counts["open"] == counts["fixed"] == counts["invalid"] == 0
     assert counts["stopped_failing"] == counts["total"] == 1
     assert "[stopped failing]" in run_cli(repo, "recall", "deferred full run broken")[1]
+
+
+@pytest.mark.parametrize("extra", ["", ", stopped_at text"])
+def test_shell_completion_names_a_bugs_state_as_the_record_does(tmp_path, extra):
+    from ddflow.services import completion_ids as CI
+
+    index = tmp_path / "index.db-0123456789abcdef"
+    with sqlite3.connect(index) as con:
+        con.execute(f"create table bugs(id text, fixed_at text, invalid_at text{extra})")
+        con.execute("insert into bugs(id, fixed_at, invalid_at) values('B1', 't', 't')")
+        con.commit()
+        assert CI.states(index=index) == ["fixed"]  # a fix wins, as in Bug.resolution
+        con.execute("update bugs set fixed_at = '', invalid_at = ''")  # how an open one is stored
+        con.commit()
+        assert CI.states(index=index) == ["open"]
 
 
 def test_it_is_served_over_mcp():
