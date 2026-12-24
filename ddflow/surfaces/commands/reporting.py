@@ -507,6 +507,14 @@ def _bug_closure(b: dict) -> list[str]:
         lines.append(f"  {was} {b['invalid_at']} as invalid: {b['invalid_reason']}{tail}")
         if b["evidence"]:
             lines.append(f"    evidence: {b['evidence']}")
+    if b["state"] == "stopped_failing":
+        lines.append(
+            f"  closed {b['stopped_at']} as stopped failing: failed at {b['failed_sha'][:12]}, "
+            f"passes at {b['passed_sha'][:12]}; no fix identified"
+        )
+    if b.get("flaky"):
+        lines.append("  flaky: it failed again after a pass, or passed on the commit it failed at")
+    lines += [f"    passed on {p['sha'][:12]} (run {p['run']})" for p in b.get("passes", [])]
     return lines
 
 

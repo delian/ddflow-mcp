@@ -16,6 +16,20 @@ text = ["evidence", "reason"]
 exempt = "changes or closes an existing record (same id); the add was checked"
 
 [[kind]]
+name = "bug.run_passed"
+doc = "A whole-suite run passed every test an open bug names, since the failure it names."
+fields = { "failed_run" = ["str"], "failed_sha" = ["str"], "reopened_at" = ["str"], "run" = ["str"], "sha" = ["str"] }
+lookup = { "failed_run" = "the id of the failing run it answers", "failed_sha" = "a commit", "reopened_at" = "when the bug was last reopened", "run" = "the id of the run" }
+exempt = "changes or closes an existing record (same id); the add was checked"
+
+[[kind]]
+name = "bug.stopped_failing"
+doc = "A bug was closed because its tests stopped failing: the commit it failed at, the one it passes at and the runs; no fix identified."
+fields = { "failed_run" = ["str"], "failed_sha" = ["str"], "passed_sha" = ["str"], "reopened_at" = ["str"], "runs" = ["list"] }
+lookup = { "failed_run" = "the id of the run", "failed_sha" = "a commit", "passed_sha" = "a commit", "reopened_at" = "when the bug was last reopened", "runs" = "the commits and ids of the passing runs" }
+exempt = "changes or closes an existing record (same id); the add was checked"
+
+[[kind]]
 name = "bug.reopened"
 doc = "A closed bug was reopened."
 fields = { "fix_task" = ["str"], "reason" = ["str"], "was" = ["str"] }

@@ -121,6 +121,8 @@ from .handlers.knowledge import (
     _h_bug_invalid,
     _h_bug_reopened,
     _h_bug_reported_upstream,
+    _h_bug_run_passed,
+    _h_bug_stopped_failing,
     _h_bug_tagged,
     _h_decision,
     _h_decision_superseded,
