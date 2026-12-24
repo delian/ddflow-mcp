@@ -293,9 +293,7 @@ def _after_lost_race(
             retry_provenance,
         )
     if not retry.ok:
-        refusal = _put_back_refusal(
-            tree, source, again, retry, provenance=retry_provenance
-        ) or _merge_open_refusal(tree, retry)
+        refusal = _not_clear(tree, source, again, retry, retry_provenance)
         if refusal is not None:
             return refusal, again, True, retry_provenance
         retry = G.GitResult(

@@ -55,7 +55,8 @@ def begin(tree: Path, token: str, source: str, start: str) -> Attempt:
     """Record the attempt that is about to run; the record outlives a killed process."""
     oid = MP._commit_oid(tree, source) or ""
     own = _own(tree, start, oid)
-    changed = G.status(tree, untracked="all") if own is not None else None
+    listed = _W.git(tree, "status", "--porcelain", "--untracked-files=all", z=True)
+    changed = G.parse_status(listed)
     before = None
     if own is not None and changed is not None:
         dirty = {p for entry in changed for p in entry.paths}

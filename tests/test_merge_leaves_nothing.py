@@ -70,20 +70,32 @@ FAILS = {
 }
 
 
-@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
-@pytest.mark.parametrize("step", FAILS)
+#: A squash is staged without a commit, so git runs no pre-merge-commit hook for it, and its
+#: one-parent commit needs none of the merge state another process may delete.
+SQUASH_FAILS = [
+    "prepare-commit-msg hook refuses",
+    "commit-msg hook refuses",
+    "another process deletes the head and message, and commits",
+]
+
+
+@pytest.mark.parametrize(
+    ("step", "strategy"),
+    [*((step, "no-ff") for step in FAILS), *((step, "squash") for step in SQUASH_FAILS)],
+)
 def test_a_failure_at_any_step_changes_nothing_and_a_retry_lands(tmp_path, step, strategy):
     repo = dirty_repo(tmp_path)
     name, body = FAILS[step]
-    path = hook(repo, name, f'G="{repo}/.git"\n{body}\n')
+    ran = repo / ".git" / "injected"
+    path = hook(repo, name, f'G="{repo}/.git"\ntouch "{ran}"\n{body}\n')
     before = snapshot(repo)
     r = merge(repo, merge_strategy=strategy)
-    if not r.ok:
-        assert snapshot(repo) == before, r.err
+    assert ran.exists(), "the failure was never injected"
+    assert not r.ok
+    assert snapshot(repo) == before, r.err
     path.unlink()
-    if not r.ok:
-        again = merge(repo, merge_strategy=strategy)
-        assert again.ok, again.err
+    again = merge(repo, merge_strategy=strategy)
+    assert again.ok, again.err
     assert run(repo, "show", "main:a_0.py") == "a 0"
     assert G.run(repo, "cat-file", "-e", "main:gone.py").code != 0
     assert (repo / "notes.md").read_text() == "somebody is writing here\n"
@@ -175,14 +187,18 @@ def test_an_edit_made_during_the_merge_is_kept_and_named(tmp_path):
     assert not (repo / "a_0.py").exists(), "the untouched files of the merge are put back"
 
 
-def test_an_event_commit_made_by_hand_in_the_window_is_not_taken_for_the_merge(tmp_path):
+@pytest.mark.parametrize("window", ["the first attempt", "only its retry"])
+def test_a_commit_that_swallows_the_merge_is_named_and_never_taken_for_it(tmp_path, window):
     """The commit takes the item as a parent without its files: git would then answer
     "Already up to date", and the item's work would be lost while recorded as merged."""
     repo = dirty_repo(tmp_path)
+    first = repo / ".git" / "first"
+    lose = f'[ -f "{first}" ] || {{ touch "{first}"; G="{repo}/.git"; {DELETES["message"]}; exit 0; }}\n'
     hook(
         repo,
         "commit-msg",
-        "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_EDITOR\n"
+        (lose if window == "only its retry" else "")
+        + "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_EDITOR\n"
         f'export GIT_INDEX_FILE="{repo}/.git/priv"\ncd "{repo}"\n'
         "git read-tree HEAD && git commit -q --no-verify --allow-empty -m events\n",
     )
@@ -190,6 +206,30 @@ def test_an_event_commit_made_by_hand_in_the_window_is_not_taken_for_the_merge(t
     assert not r.ok and not r.attempted
     assert "without its files" in r.err, r.err
     assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+@pytest.mark.parametrize("step", ["commit-tree", "update-ref"])
+def test_an_event_commit_never_takes_a_merge_begun_by_hand_as_its_own(tmp_path, monkeypatch, step):
+    """The merge opens after the last look for one: the event-log commit still has one parent
+    and leaves the merge, its files and its markers to whoever began it."""
+    repo = dirty_repo(tmp_path)
+    real, begun = W.git, []
+
+    def git(tree, *args, **kw):
+        if args[:1] == (step,) and not begun:
+            begun.append(1)
+            run(repo, "merge", "--no-ff", "--no-commit", "b")
+        return real(tree, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha and begun, note
+    assert len(run(repo, "log", "-1", "--format=%P", sha).split()) == 1
+    assert G.run(repo, "merge-base", "--is-ancestor", "b", "main").code == 1
+    assert run(repo, "rev-parse", "MERGE_HEAD") == run(repo, "rev-parse", "b")
+    assert (repo / ".git" / "MERGE_MSG").exists()
+    run(repo, "commit", "--no-edit", "-q")  # the person concludes their merge
+    assert landed(repo, "b")
 
 
 def test_the_event_door_looks_again_for_a_merge_begun_by_hand(tmp_path, monkeypatch):
