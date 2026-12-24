@@ -5,10 +5,12 @@ the small wrapper or factory call it shows. Everything in this module is pure.""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..events import Event, changelog_of
 from ..records import Bug, Decision, Lesson, Memory, ResearchNote, State
+from ..records.content import same_commit
 
 
 def _definition(ev: Event) -> dict[str, Any]:
@@ -113,6 +115,7 @@ def _h_bug_found(st: State, ev: Event) -> None:
     bug.found_at = bug.found_at or ev.ts
     bug.sightings += 1
     _merge_sighted(bug, ev)
+    _merge_suite_failure(bug, ev.data)
 
 
 def _merge_sighted(bug, ev) -> None:
@@ -147,6 +150,71 @@ def _merge_sighted(bug, ev) -> None:
         return  # a negative count folds nothing
     bug.repro_runs = new_runs
     bug.repro_failures = new_failures
+
+
+#: The commit in the evidence of a deferred run's sighting (`services.ci.deferred_report`), for
+#: one recorded before `suite_run` was a field.
+_FAILED_ON = re.compile(r"^deferred whole-suite run \([^)]*\) on ([0-9a-f]{7,64});", re.M)
+
+
+def _undo_stopped(bug: Bug) -> None:
+    """Evidence folded after a stopped-failing closure contradicts it: the bug is open again. The
+    closure took its fix task out of the queue, so it needs another."""
+    if bug.stopped_at:
+        bug.stopped_at = bug.passed_sha = bug.fix_task = ""
+
+
+def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
+    """The whole-suite run that saw the bug's tests fail (`suite_run` {sha, run}). A failure
+    after a pass means the bug alternates: `flaky` sticks, and the passes count from zero. One
+    after the bug was closed as stopped failing (another clone's run) contradicts the closure."""
+    run = data.get("suite_run")
+    if run is None and (said := _FAILED_ON.search(str(data.get("found_evidence") or ""))):
+        run = {"sha": said[1]}
+    if not isinstance(run, dict) or not run.get("sha"):
+        return
+    if run.get("run") and run["run"] == bug.failed_run:
+        return  # the same failing run again, not another failure
+    bug.flaky = bug.flaky or bool(bug.passes)
+    bug.passes = []
+    _undo_stopped(bug)
+    bug.failed_sha, bug.failed_run = str(run["sha"]), str(run.get("run") or "")
+
+
+def _answers_last_failure(bug: Bug, data: dict[str, Any]) -> bool:
+    """Whether the event's evidence is about what ``bug`` waits for now (`Bug.failure`)."""
+    return all(str(data.get(k) or "") == v for k, v in bug.failure.items())
+
+
+def _h_bug_run_passed(st: State, ev: Event) -> None:
+    """One whole-suite run passed every test the bug names. A run delivered twice is one run;
+    a pass on the commit that failed shows an intermittent test, not a repaired one. The event
+    names the failure it answers (`Bug.failure`): one written by a clone that had not
+    seen the bug's last failure says nothing about it, wherever a merge of the logs sorts it."""
+    sha, run = str(ev.data.get("sha") or ""), str(ev.data.get("run") or "")
+    bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
+    if not sha or not run or any(p["run"] == run for p in bug.passes):
+        return
+    if not _answers_last_failure(bug, ev.data):
+        return
+    if same_commit(sha, bug.failed_sha):
+        bug.flaky = True
+        _undo_stopped(bug)
+    bug.passes.append({"sha": sha, "run": run, "at": ev.ts})
+
+
+def _h_bug_stopped_failing(st: State, ev: Event) -> None:
+    """Closed as no longer failing, fix not identified. An event without both commits and the
+    runs closes nothing: the claim is exactly that evidence. Nor does one for a bug that is flaky
+    by now or has failed since (another clone's run), or whose two commits are one."""
+    d = ev.data
+    bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
+    if bug.stopped_at or not (d.get("failed_sha") and d.get("passed_sha") and d.get("runs")):
+        return
+    failed, passed = str(d["failed_sha"]), str(d["passed_sha"])
+    if bug.flaky or same_commit(failed, passed) or not _answers_last_failure(bug, d):
+        return
+    bug.stopped_at, bug.failed_sha, bug.passed_sha = ev.ts, failed, passed
 
 
 def _h_bug_tagged(st: State, ev: Event) -> None:
@@ -194,7 +262,7 @@ def _h_bug_invalid(st: State, ev: Event) -> None:
 
 
 def _h_bug_reopened(st: State, ev: Event) -> None:
-    """Undo a closure, fixed or invalid (B7bdcc6b212: a completion closed bugs it never
+    """Undo a closure, whatever it claimed (B7bdcc6b212: a completion closed bugs it never
     fixed, and neither `bug found` nor `bug invalid` could say so). The closure's events
     stay in the log; the record reads open again, and ``fix_task`` is what the writer
     decided (`api.bug_reopen`), "" when the old one cannot fix it."""
@@ -203,6 +271,8 @@ def _h_bug_reopened(st: State, ev: Event) -> None:
     bug.regression_tests = []
     bug.changelog = {}
     bug.invalid_at = bug.invalid_reason = bug.evidence = ""
+    bug.stopped_at = bug.passed_sha = ""
+    bug.passes = []  # the closure was wrong: what it rested on proves nothing now
     bug.fix_task = str(ev.data.get("fix_task", bug.fix_task) or "")
     bug.reopened_at = ev.ts
     bug.reopen_reason = ev.data.get("reason", "")

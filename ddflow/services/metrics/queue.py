@@ -21,6 +21,7 @@ from typing import Any
 from ...config import Config
 from ...core import progress as PR
 from ...core.model import ABANDONED, DONE, Item, State
+from ...core.records.content import STOPPED_FAILING
 from ...core.schedule import chain_cycles, critical_path
 from ..completion.rules import fixes_of
 
@@ -72,6 +73,7 @@ def _bugs(st: State, cfg: Config, phase: str, inputs: Mapping[str, Any]) -> dict
         "open": by_state["open"],
         "fixed": by_state["fixed"],
         "invalid": by_state["invalid"],
+        **({STOPPED_FAILING: n} if (n := by_state[STOPPED_FAILING]) else {}),
         "open_by_severity": severity,
         "open_without_fix_task": len(without),
         "without_fix_task": [b.id for b in without],
@@ -240,7 +242,9 @@ def _head_lines(data: Mapping[str, Any], v: _View) -> list[str]:
     return [
         f"Tasks: {tasks['total']} ({_counted(tasks, 'total') or 'none'})",
         f"Bugs: {bugs['total']} ({bugs['open']} open, {bugs['fixed']} fixed, "
-        f"{bugs['invalid']} invalid); open by severity: {severity or 'none'}",
+        f"{bugs['invalid']} invalid"
+        + (f", {bugs[STOPPED_FAILING]} stopped failing" if STOPPED_FAILING in bugs else "")
+        + f"); open by severity: {severity or 'none'}",
         f"  {bugs['open_without_fix_task']} open without a fix task"
         + (f": {v.ids(bugs, 'without_fix_task')}" if v.cap else ""),
     ]
