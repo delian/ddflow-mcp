@@ -226,6 +226,8 @@ def put_back(tree: Path, attempt: Attempt) -> tuple[list[str], list[str]]:
     found = _survey(tree, attempt)
     if isinstance(found, str):
         return [], [*kept, found]
+    if _file_is_out(tree):  # its place is empty and it could not be returned: not over yet
+        return [], kept
     if not found.todo and not found.head:
         return [], [*kept, *_finish_markers(tree, attempt)]
     if attempt.before is None:
@@ -244,6 +246,23 @@ def put_back(tree: Path, attempt: Attempt) -> tuple[list[str], list[str]]:
     if not problems:
         problems += _drop_markers(tree, attempt)
     return done, [*kept, *problems]
+
+
+def _file_is_out(tree: Path) -> bool:
+    """Is a file still in a capture while nothing stands in its place?"""
+    for scratch in islice(tree.glob(".ddflow-put-back-*"), RB._RECOVERY_DIRS):
+        payload = scratch / RB._CAPTURE_PAYLOAD
+        if scratch.is_symlink() or not (scratch / RB._CAPTURE_MARKER).is_file():
+            continue
+        try:
+            entries, _seen = scan_capture_entries(payload, RB._RECOVERY_ENTRIES)
+        except OSError:
+            return True  # what is in it cannot be told
+        for entry in entries:
+            place = tree / entry.relative_to(payload)
+            if not place.exists() and not place.is_symlink():
+                return True
+    return False
 
 
 def _settle_captures(tree: Path, attempt: Attempt) -> None:
@@ -354,7 +373,7 @@ def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
 
 
 #: The git commands that change a checkout, its index or its HEAD, of those a merge makes.
-_WRITERS = frozenset({"merge", "commit", "update-ref", "restore", "rm", "reset"})
+_WRITERS = frozenset({"merge", "commit", "update-ref", "restore", "rm", "reset", "add"})
 
 
 def _writes_here(p: procscan.ProcInfo, tree: Path) -> bool:
@@ -479,7 +498,7 @@ def unsettled(tree: Path) -> bool:
     if attempt is None:  # a record that is there but cannot be read now is not a settled one
         return where is None or where.exists()
     found = _survey(tree, attempt)
-    if isinstance(found, str):
+    if isinstance(found, str) or _file_is_out(tree):
         return True
     ours = _message_is_ours(tree, attempt)  # a cleanup that was cut short
     return bool(set(found.todo) - set(attempt.before or ()) or found.head or ours is not False)

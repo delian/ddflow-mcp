@@ -354,6 +354,7 @@ def test_whether_a_merge_is_open_is_unknown_when_git_gives_no_answer(tmp_path, m
     [
         (("git", "-C", "REPO", "update-ref", "HEAD", "x", "y"), True),
         (("git", "-C", "REPO", "restore", "--staged", "code.py"), True),
+        (("git", "-C", "REPO", "add", "-N", "--", "new.py"), True),
         (("git", "-C", "REPO", "status"), False),
         (("git", "-C", "/elsewhere", "update-ref", "HEAD", "x", "y"), False),
         (("vim", "-C", "REPO", "merge"), False),
@@ -439,3 +440,23 @@ def test_the_bound_covers_every_try_and_every_pause_and_stays_a_number(tries, pa
     cfg = Config()
     cfg.worktree.stash_retries, cfg.worktree.stash_retry_pause_s = tries, pause
     assert at_least <= MA._longest(cfg) < float("inf")
+
+
+def test_a_captured_file_that_cannot_be_returned_keeps_the_attempt_open(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeroll_recovery as RR
+
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    run(repo, "restore", "--staged", "--worktree", "--", ".")
+    (repo / "code.py").unlink()  # its index entry is back and the file is in the capture only
+    capture(repo, "code.py", "changed by the item\n", RB._CAPTURE_FORMAT)
+
+    def denied(*_a):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(RR, "link_file_exclusive", denied)
+    r = merge(repo, "b")
+    assert not r.ok and "code.py" in r.err
+    assert LEFT.recorded(repo) is not None and (repo / ".git" / "MERGE_MSG").exists()
+    monkeypatch.undo()
+    taken_up(repo)
