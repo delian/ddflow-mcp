@@ -139,7 +139,7 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
             None if squash is None else tuple(map(int, squash)),
             float(raw.get("longest_s", 2.0 * G.GIT_TIMEOUT)),
         )
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return where, None
     sound = (
         _TOKEN.fullmatch(found.token)

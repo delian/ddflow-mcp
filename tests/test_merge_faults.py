@@ -412,7 +412,7 @@ def test_a_busy_index_after_an_event_commit_is_waited_for_and_never_silent(
         assert "the index still holds" in note and "reset -q" in note
 
 
-@pytest.mark.parametrize("bound", ["NaN", "Infinity", "-1"])
+@pytest.mark.parametrize("bound", ["NaN", "Infinity", "-1", "1" + "0" * 400])
 def test_a_record_without_a_usable_bound_is_a_damaged_one(tmp_path, monkeypatch, bound):
     repo = dirty_repo(tmp_path)
     killed(repo)
@@ -447,7 +447,7 @@ def test_a_captured_file_that_cannot_be_returned_keeps_the_attempt_open(tmp_path
 
     repo = dirty_repo(tmp_path)
     killed(repo)
-    run(repo, "restore", "--staged", "--worktree", "--", ".")
+    run(repo, "restore", "--staged", "--worktree", "--", "code.py", "gone.py", "a_*.py")
     (repo / "code.py").unlink()  # its index entry is back and the file is in the capture only
     capture(repo, "code.py", "changed by the item\n", RB._CAPTURE_FORMAT)
 
