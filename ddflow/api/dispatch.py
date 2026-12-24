@@ -30,7 +30,6 @@ from ..core.schedule import caps, open_slots
 from ..infra import fsio as FS
 from ..infra import procowner as PO
 from ..services import dispatch as PLAN
-from ..services import flowstate as FL
 from ..services import lane_iolog_chain as TAIL
 from ..services import lanes as LN
 from ..services import leases as L
@@ -123,7 +122,7 @@ from .dispatch_reservation import (
     _verified_pause_checkpoint as _verified_reservation_checkpoint,
 )
 from .lane_chains import lane_chains
-from .lifecycle.planning import plan_for
+from .lifecycle.planning import limit_now, plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
 from .lifecycle.reservations import _reservation_hold
@@ -481,7 +480,7 @@ def dispatch(
         phase_only=phase_only,
         now=now,
     )
-    parallel = FL.limit_for(repo, cfg, st, log.read_all)
+    parallel = limit_now(repo, log, cfg, st)
     live = st.active_leases(now, cfg.lease.grace_s)
     c = caps(st, cfg, live, parallel)  # the two caps in force, counted across the queue
     slot_shares, reserved = open_slots(
@@ -502,7 +501,8 @@ def dispatch(
     world, items = _world_and_items(log.read_all(), cfg, st, ids, phase, now)
     starts, _ = PLAN.fill(items, lanes, world, free, w)
 
-    offer = plan_for(repo, log, cfg, st, purpose="view", agent=me, now=now)
+    # With no phase `p` is the whole queue's.
+    offer = plan_for(repo, log, cfg, st, purpose="view", agent=me, now=now) if phase else p
     events = log.read_all()
 
     ledger = LN.build(events, st, cfg, now, offer)
