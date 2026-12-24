@@ -25,6 +25,7 @@ from ..swarm import lanehooks as LH
 from ..swarm import projectplugin as PP
 from . import auth as AU
 from . import codex_exec as CE
+from . import confine as CONF
 from . import prepare
 
 PREFIX = "lane-template:"
@@ -76,6 +77,9 @@ class Template:
         for k, default in _OPTIONAL.items():
             if d[k] == default:
                 del d[k]
+        if self.full_access:  # in the digest: an approval states the mode it approved
+            said = content_digest(CONF.statement(), "sha256", length=8)
+            d["confinement"] = f"{CONF.MODE} {said}"
         return d
 
     @property
@@ -90,7 +94,10 @@ class Template:
 
     def body(self) -> str:
         """What the operator reads before approving: one ``key = value`` line per field."""
-        return "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(self._data().items()))
+        out = "".join(f"{k} = {json.dumps(v)}\n" for k, v in sorted(self._data().items()))
+        if self.full_access:
+            out += "".join(f"# still possible: {line}\n" for line in CONF.REMAINS)
+        return out
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,8 @@ def consent(t: Template) -> Consent:
         f"digest: `ddflow lanes approve {t.name}` records the approval at the template's current "
         f"digest {t.digest()}, then re-run. An agent never approves it."
     )
+    if t.full_access:
+        how += f" The approval is of an {CONF.statement()}."
     return Consent(t.subject, t.digest(), diff, how)
 
 
@@ -208,7 +217,11 @@ def canon(agent: str, t: Template) -> Canon:
             "budget_usd": f"{t.budget_usd:g}",
             "trust": str(t.trust),
             "auth": t.auth,
-            **({"full_access": "the agent's own sandbox is OFF"} if t.full_access else {}),
+            **(
+                {"full_access": f"the agent's own sandbox is OFF. {CONF.statement()}"}
+                if t.full_access
+                else {}
+            ),
             "template_digest": t.digest(),
         },
         state=t.digest(),
