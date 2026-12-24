@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 #: It reads every test source to replay past incidents of the selector, so any test edit would wake
 #: it; what it checks changes with the selector, which its imports reach (B0653773d7c).
-SLOW_SCAN = "indexes every test to replay past incidents; about two minutes, and a test edit rarely changes it"
+SLOW_SCAN = "indexes every test to replay past incidents; about 25 s on every test edit, which rarely changes it"
 
 
 def _write(tmp: Path, rel: str, text: str) -> str:
@@ -290,11 +290,14 @@ def test_the_real_selector_picks_the_three_incident_tests_for_a_docs_template_or
         ),
         ("README.md", ["tests/test_readme_split.py"]),
     ):
+        # the readers among a sample of the others: the graph of every test, four times over, took
+        # 150 s and passed 420 s on a busy host (B62467afd47)
+        listed = [*sorted({*expected, *_repo_tests()[::25]}), changed]
         sel = TS.select(
             ROOT,
             "main",
             changed=[changed],
-            listed=[*_repo_tests(), changed],
+            listed=listed,
             idents={},
             membership=[],
             phrases={},
@@ -304,7 +307,7 @@ def test_the_real_selector_picks_the_three_incident_tests_for_a_docs_template_or
         for test in expected:
             assert picked.get(test) == f"reads {changed}", (changed, test)
         without = TS.select(
-            ROOT, "main", changed=[changed], listed=[*_repo_tests(), changed],
+            ROOT, "main", changed=[changed], listed=listed,
             idents={}, membership=[], phrases={},
         )  # fmt: skip
         assert not any(t.reason.startswith("reads ") for t in without.tests)
