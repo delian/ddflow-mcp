@@ -130,6 +130,19 @@ def test_a_dotted_import_of_a_package_beside_the_test_is_placed_too(repo):
     assert out.data["regression_verify"]["tests_placed"] == sorted(later)
 
 
+def test_every_helper_a_test_in_a_package_may_mean_is_placed(tmp_path):
+    """pytest starts above the package, Python 3's importlib mode does not: both files count."""
+    _write(tmp_path, {"tests/pkg/__init__.py": "", "tests/pkg/test_f.py": "import helpers\n"})
+    _write(tmp_path, {"tests/pkg/helpers.py": "x = 1\n", "tests/helpers.py": "x = 2\n"})
+    placed = support_files(tmp_path, ["tests/pkg/test_f.py"], lambda rel: rel.startswith("tests/"))
+    assert placed == [
+        "tests/helpers.py",
+        "tests/pkg/__init__.py",
+        "tests/pkg/helpers.py",
+        "tests/pkg/test_f.py",
+    ]
+
+
 def test_the_projects_own_code_is_never_placed(tmp_path):
     """A test that imports the product: a later product file on both trees would be a later repair."""
     _write(tmp_path, {"src.py": "x = 1\n", "pkg/__init__.py": "", "tests/_h.py": "import src\n"})

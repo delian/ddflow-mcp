@@ -13,6 +13,10 @@ with (the helpers it imports, the `conftest.py` above it) go on both trees with 
 decides. Only when it cannot run, because a newer helper needs code the old commits do not have, are the
 named files placed alone. What was placed, and from which commit, is in the evidence.
 A run in which no test ran settles nothing: it is `could-not-run`, never a pass and never a failure.
+
+Ports and adapters: no new port and no new adapter. This services module decides which files go on the
+trees; it copies them through ``infra.fsio``. The scratch trees are ``services.ci.merge_tree``'s (the git
+port) and the runs are ``runner.run_command_gate``'s (the process port), both handed in by `mutation`.
 """
 
 from __future__ import annotations
@@ -41,9 +45,10 @@ def place_tests(source: Path, target: Path, files: list[str]) -> None:
 
 
 def _imported(tree: Path, rel: str) -> Iterator[str]:
-    """The Python files of ``tree`` that ``rel`` imports, a package by its `__init__.py`. pytest puts a
-    test's own directory on ``sys.path``, so ``import helpers`` and ``import calls.deep`` there mean the
-    modules beside it; the directories above it, up to the root of the tree, come after."""
+    """The Python files of ``tree`` that ``rel`` may import, a package by its `__init__.py`. Which
+    directory pytest puts on ``sys.path`` depends on the packages around the test and on the import
+    mode, so every directory from the test's own up to the root of the tree is looked in, and each file
+    found counts: one too many is the same on both trees, one too few would differ between them."""
     here = PurePosixPath(rel).parent
     try:
         names = imports(rel, (tree / rel).read_text(encoding="utf-8"))
@@ -52,14 +57,9 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
     for name in sorted(names):
         path = PurePosixPath(*name.split("."))
         for home in (here, *here.parents):
-            found = [
-                f
-                for f in (home / f"{path}.py", home / path / "__init__.py")
-                if (tree / f).is_file()
-            ]
-            if found:
-                yield str(found[0])
-                break
+            for found in (home / f"{path}.py", home / path / "__init__.py"):
+                if (tree / found).is_file():
+                    yield str(found)
 
 
 def _around(tree: Path, rel: str) -> Iterator[str]:
@@ -126,5 +126,6 @@ def verify_with_later_tests(
 
 def _was_skipped(ev: dict[str, Any]) -> bool:
     """Whether the last run of a comparison that settled nothing exited 0: its test was collected and
-    skipped, which its own files decided. Fewer files would only take that decision away."""
+    skipped, which its own files decided. Fewer files would only take that decision away. The parent runs
+    only after the fix has passed, so an outcome there is always the last one."""
     return (ev.get("prefix_outcome") or ev.get("fix_outcome")) == "passed"
