@@ -7,32 +7,22 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from conftest import pass_pipeline, run_cli
+from _cli_helpers import count_starts, run_setup
+from conftest import pass_pipeline, run_cli, write_config
 from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
+_TASK = ["task", "add", "--phase", "P1"]
 
 
 @pytest.fixture
 def proj(repo):
-    assert run_cli(repo, "init")[0] == OK
-    run_cli(repo, "phase", "add", "P1", "--title", "Auth")
-    run_cli(
-        repo, "task", "add", "P1.T1", "--phase", "P1", "--title", "login", "--globs", "src/auth/*"
-    )
-    run_cli(
+    run_setup(
         repo,
-        "task",
-        "add",
-        "P1.T2",
-        "--phase",
-        "P1",
-        "--title",
-        "logout",
-        "--needs",
-        "P1.T1",
-        "--globs",
-        "src/api/*",
+        ["init"],
+        ["phase", "add", "P1", "--title", "Auth"],
+        [*_TASK, "P1.T1", "--title", "login", "--globs", "src/auth/*"],
+        [*_TASK, "P1.T2", "--title", "logout", "--needs", "P1.T1", "--globs", "src/api/*"],
     )
     return repo
 
@@ -122,15 +112,19 @@ def test_complete_refuses_on_unmet_required_gates(proj):
     assert "unit_tests" in err or "implement" in err
 
 
-def test_complete_refuses_a_same_family_review_panel(proj):
+def test_complete_refuses_a_same_family_review_panel(proj, monkeypatch):
     """Every reviewer from the author's own family is not an independent review.
 
     Same-distribution models converge on the same plausible-wrong answer, so their
     agreement amplifies shared error rather than testing it. A panel may KILL a
     finding; it may never promote one, and it may never stand in for independence.
     """
-    run_cli(proj, "config", "--set", "agent.reviewer_independence", "family")
-    run_cli(proj, "claim", "P1.T1", "--no-worktree")
+    starts = count_starts(monkeypatch)
+    run_setup(
+        proj,
+        ["config", "--set", "agent.reviewer_independence", "family"],
+        ["claim", "P1.T1", "--no-worktree"],
+    )
     pass_pipeline(proj, "P1.T1", reviewer="claude-sonnet-5")
     code, _, err = run_cli(proj, "complete", "P1.T1", "--model", "claude-opus-5")
     assert code == REFUSED and "independence not satisfied" in err.lower(), err
@@ -149,6 +143,9 @@ def test_complete_refuses_a_same_family_review_panel(proj):
         "gemini-2.5-pro",
     )
     assert run_cli(proj, "complete", "P1.T1", "--model", "claude-opus-5")[0] == OK
+    # Setup in one process, the pipeline's two, and the three commands the test is about: a start
+    # is 2 s of CPU, and 20 of them passed 420 s in ci (B-cli-loop-tests-hit-420s-under-load).
+    assert len(starts) <= 6, starts
 
 
 def test_gate_run_reports_unavailable_for_a_missing_tool(proj):
@@ -202,15 +199,25 @@ def test_a_bug_cannot_be_closed_without_a_regression_test(proj):
     )
 
 
-def test_brief_respects_its_token_budget(proj):
-    for i in range(40):
-        run_cli(
-            proj, "lesson", "add", "--title", f"Lesson {i} " + "padding " * 40, "--rule", "x " * 200
-        )
-    code, out, _ = run_cli(proj, "--json", "brief", "--item", "P1.T1")
-    assert code == OK
-    data = json.loads(out)
-    assert data["approx_tokens"] <= 1200 * 1.1, "the brief must honour its budget"
+def test_brief_respects_its_token_budget(proj, monkeypatch):
+    """Five lessons that bear on P1.T1: they fill the brief when the budget lets them, or the
+    ceiling below would hold for a brief that had nothing to cut."""
+    starts = count_starts(monkeypatch)
+    lessons = [
+        ["lesson", "add", "--title", f"Lesson {i} login auth", "--rule", "login auth " * 100]
+        for i in range(5)
+    ]
+    run_setup(proj, *lessons, ["config", "--set", "session.brief_max_tokens", "500"])
+
+    def tokens() -> int:
+        code, out, err = run_cli(proj, "--json", "brief", "--item", "P1.T1")
+        assert code == OK, err
+        return json.loads(out)["approx_tokens"]
+
+    assert tokens() <= 500 * 1.1, "the brief must honour its budget"
+    assert not write_config(proj, [("session.brief_max_tokens", "100000")])[0]
+    assert tokens() > 500 * 1.1, "nothing was cut, so the budget was not tested"
+    assert len(starts) <= 3, starts
 
 
 def test_doctor_detects_a_dependency_cycle(proj):
@@ -413,54 +420,25 @@ def test_ddflow_agent_env_var_is_honoured(proj):
     assert '"flag"' in out.stdout
 
 
-def test_a_coverage_gap_is_reported_on_the_json_surface_too(proj):
+def test_a_coverage_gap_is_reported_on_the_json_surface_too(proj, monkeypatch):
     """A gate that never ran is the single most important thing to surface at
     completion — and it used to print only in human mode, so an agent driving over MCP
     (always JSON) completed the item and was never told. Found by the end-to-end
     orchestration scenario. Mutation-verified: dropping `coverage_gaps` from the
     payload makes this red.
     """
-    run_cli(proj, "claim", "P1.T1", "--no-worktree")
-    for g in ("implement", "merge"):
-        run_cli(proj, "gate", "record", "P1.T1", g, "--outcome", "passed")
+    starts = count_starts(monkeypatch)
+    critic_down = ["--outcome", "unavailable", "--reason", "endpoint down"]
+    run_setup(
+        proj,
+        [*_TASK, "P1.T8", "--title", "P1.T8 fixture", "--globs", "other/*"],
+        *(["claim", i, "--no-worktree"] for i in ("P1.T1", "P1.T8")),
+        *(["gate", "record", i, "critic", *critic_down] for i in ("P1.T1", "P1.T8")),
+    )
     # The rest of the pipeline must carry an outcome too ([gates].require_outcome), or
     # the refusal this test reads would be about silence rather than about the gap.
     pass_pipeline(proj, "P1.T1", omit=("critic",))
-    run_cli(
-        proj,
-        "gate",
-        "record",
-        "P1.T1",
-        "unit_tests",
-        "--outcome",
-        "passed",
-        "--evidence",
-        "pytest ok",
-    )
-    run_cli(
-        proj,
-        "gate",
-        "record",
-        "P1.T1",
-        "rubber_duck",
-        "--outcome",
-        "passed",
-        "--evidence",
-        "ok",
-        "--model",
-        "gemini-2.5-pro",
-    )
-    run_cli(
-        proj,
-        "gate",
-        "record",
-        "P1.T1",
-        "critic",
-        "--outcome",
-        "unavailable",
-        "--reason",
-        "endpoint down",
-    )
+    pass_pipeline(proj, "P1.T8", omit=("critic",))
 
     code, out, _ = run_cli(proj, "--json", "complete", "P1.T1", "--model", "claude-opus-5")
     assert code == OK, out
@@ -469,40 +447,6 @@ def test_a_coverage_gap_is_reported_on_the_json_surface_too(proj):
     assert "never ran" in data["note"] and "not as a pass" in data["note"], data
 
     # And the human surface still says it in words.
-    run_cli(
-        proj,
-        "task",
-        "add",
-        "P1.T8",
-        "--title",
-        "P1.T8 fixture",
-        "--phase",
-        "P1",
-        "--globs",
-        "other/*",
-    )
-    run_cli(proj, "claim", "P1.T8", "--no-worktree")
-    pass_pipeline(proj, "P1.T8", omit=("critic",))
-    for g in ("implement", "merge"):
-        run_cli(proj, "gate", "record", "P1.T8", g, "--outcome", "passed")
-    run_cli(
-        proj, "gate", "record", "P1.T8", "unit_tests", "--outcome", "passed", "--evidence", "ok"
-    )
-    run_cli(
-        proj,
-        "gate",
-        "record",
-        "P1.T8",
-        "rubber_duck",
-        "--outcome",
-        "passed",
-        "--evidence",
-        "ok",
-        "--model",
-        "gemini-2.5-pro",
-    )
-    run_cli(
-        proj, "gate", "record", "P1.T8", "critic", "--outcome", "unavailable", "--reason", "down"
-    )
     human = run_cli(proj, "complete", "P1.T8", "--model", "claude-opus-5")[1]
     assert "never ran" in human and "critic" in human, human
+    assert len(starts) <= 7, starts  # setup, two pipelines of two, and the two surfaces
