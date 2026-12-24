@@ -16,7 +16,7 @@ from ...services import gates as G
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
-from .bug_landed import _landing, _landing_for
+from .bug_landed import _base_head, _landing, _landing_for
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -84,7 +84,8 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
     the commit's first parent and PASS on the commit. If the bug filing captured a failing
     assertion, the parent must show that SAME assertion, not merely fail for some unrelated
-    reason (B-landed-check-wrong-commit). An explicit mutation keeps the established
+    reason (B-landed-check-wrong-commit). A test that landed after the commit is taken from the
+    base's head and placed on both trees (Bebd0a49eab). An explicit mutation keeps the established
     flaky-test mutation proof instead. The fix task, now pointless, is ended naming the
     commit (unless somebody else holds it or another open bug needs it).
 
@@ -477,6 +478,7 @@ def _verify_regression(
             tests=module_tests,
             after=landing[0],
             mutation=mutation,
+            tests_from=_base_head(repo, cfg),
         )
         return _regression_status(status, ev, G)
     if _has_landing_pair(fx):
@@ -491,6 +493,7 @@ def _verify_regression(
             tests=module_tests,
             after=fx.landed_after,
             mutation=mutation,
+            tests_from=_base_head(repo, cfg),
         )
         return _regression_status(status, ev, G)
     if fx is None:

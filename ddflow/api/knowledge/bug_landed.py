@@ -12,6 +12,7 @@ layers own filesystem, runner-specific collection and subprocess work; no new ad
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -77,19 +78,38 @@ class _Observation:
     unavailable: str = ""
 
 
+#: pytest's exit when it collected nothing.
+_NOTHING_COLLECTED = 5
+
+
+def _holds_no_test(module: Path, test: str) -> bool:
+    """Whether a module in which pytest collected nothing did not hold ``test`` either. A module that skips
+    itself collects nothing as well, and pytest does not say so: only one that neither names the test
+    (its class or its function) nor speaks of skipping is without it
+    (B-landed-new-test-in-empty-module)."""
+    text = module.read_text(encoding="utf-8", errors="replace")
+    names = [part.split("[", 1)[0] for part in test.split("::")[1:]]
+    return "skip" not in text.lower() and not any(
+        re.search(rf"\b{re.escape(name)}\b", text) for name in names
+    )
+
+
 def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader) -> bool:
-    """Only a completed, non-empty collection can settle a parametrized or inherited node."""
+    """Only a completed collection can settle a parametrized or inherited node: one that lists other
+    tests, or one that found the module and no test in it (`_holds_no_test`)."""
     listing = reader.collect_command(command, [reader.file_of(test)], tree)
     if not listing:
         return False
     seen: list[str] = []
-    outcome, _ = G.run_command_gate(
+    outcome, ev = G.run_command_gate(
         G.GateDef(id="regression_check", title="regression test collection", command=listing),
         tree,
         cfg=cfg,
         code_root=repo,
         keep_output=lambda out: seen.append(out) or "",
     )
+    if reader is TR.PYTEST and ev.get("exit") == _NOTHING_COLLECTED:
+        return _holds_no_test(tree / reader.file_of(test), test)
     listed = reader.listed_ids("".join(seen)) if outcome == "passed" else set()
     if not listed or test in listed:
         return False
@@ -187,6 +207,11 @@ def _failure_attribution_why(
             "--verify-reason '<why this attribution was reviewed>'."
         )
     return ""
+
+
+def _base_head(repo: Path, cfg) -> str:
+    """The base as it is now: where a test that landed after the fix is found."""
+    return W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) or ""
 
 
 def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:

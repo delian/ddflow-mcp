@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,9 @@ from ...core.model import Item, State
 from ...infra import fsio
 from ...infra import worktree as W
 from .defs import GateDef, load_gates
+from .regression_collect import tree_provides
 from .regression_diag import describe_run
+from .regression_later import place_tests, verify_with_later_tests
 from .regression_run import not_a_failure, not_a_pass
 from .regression_testfix import (
     REGRESSION_COULD_NOT_RUN,
@@ -21,6 +22,7 @@ from .regression_testfix import (
     REGRESSION_PASSES_ON_PREFIX,
     REGRESSION_VERIFIED,
     Tools,
+    is_test_file,
     verify_test_only_fix,
 )
 from .runner import run_command_gate
@@ -279,13 +281,17 @@ def verify_regression_test(
     gates: dict[str, GateDef] | None = None,
     after: str = "",
     mutation: dict[str, str] | None = None,
+    tests_from: str = "",
+    placed: list[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Run the named test on the PRE-FIX source (it must FAIL) and on the fixed tree (it
     must PASS). Returns (status, evidence).
 
     ``after``, a commit: the fixed tree is a scratch checkout of it and ``tree`` is
     unused -- for a fix that already landed, checked against ``base`` = the target as it
-    was just before the landing (B0d5253d31f).
+    was just before the landing (B0d5253d31f). ``tests_from``, a later commit: where the test
+    files come from when ``after`` does not hold the named test (`regression_later`,
+    Bebd0a49eab); ``placed`` are then the files put on both trees.
 
     The rule a bug cannot escape -- "not closed without a regression test that fails
     against the unfixed code" -- was prose: `bug fixed` only checked the flag was
@@ -311,6 +317,14 @@ def verify_regression_test(
         with CI.merge_tree(repo, after, "") as (landed, why):
             if landed is None:
                 return REGRESSION_COULD_NOT_RUN, {"reason": why}
+            unit = (gates or load_gates(repo, cfg)).get("unit_tests")
+            configured = unit.command if unit else ""
+            if tests_from and not tree_provides(
+                TS.run_command, configured, landed, tests, cfg=cfg, code_root=repo
+            ):
+                return _with_later_tests(
+                    repo, cfg, after, base, tests, gates, mutation, tests_from, CI
+                )
             status, ev = verify_regression_test(
                 repo, cfg, tree=landed, base=base, tests=tests, gates=gates, mutation=mutation
             )
@@ -358,7 +372,52 @@ def verify_regression_test(
         base_sha = W.rev(repo, base)
     except W.GitError as exc:
         return REGRESSION_COULD_NOT_RUN, {**evidence, "reason": f"no base ref {base!r}: {exc}"}
-    return _prefix_check(repo, cfg, tree, base_sha, tests, defn, evidence, mutation, CI, TS)
+    paths = placed or sorted({t.split("::", 1)[0] for t in tests})
+    tools = Tools(CI.merge_tree, TS.run_command, repo)
+    return _prefix_check(repo, cfg, tree, base_sha, tests, defn, evidence, mutation, tools, paths)
+
+
+def _with_later_tests(
+    repo: Path,
+    cfg: Config,
+    after: str,
+    base: str,
+    tests: list[str],
+    gates: dict[str, GateDef] | None,
+    mutation: dict[str, str] | None,
+    tests_from: str,
+    ci: Any,
+) -> tuple[str, dict[str, Any]]:
+    """`verify_regression_test` with the test files of ``tests_from`` on the landing and its parent."""
+    globs = list(cfg.lessons.test_file_globs)
+    with ci.merge_tree(repo, tests_from, "") as (source, why):
+        if source is None:
+            return REGRESSION_COULD_NOT_RUN, {"reason": why}
+
+        def check(files: list[str]) -> tuple[str, dict[str, Any]]:
+            with ci.merge_tree(repo, after, "") as (fixed, no_tree):
+                if fixed is None:
+                    return REGRESSION_COULD_NOT_RUN, {"reason": no_tree}
+                place_tests(source, fixed, files)
+                status, ev = verify_regression_test(
+                    repo,
+                    cfg,
+                    tree=fixed,
+                    base=base,
+                    tests=tests,
+                    gates=gates,
+                    mutation=mutation,
+                    placed=files,
+                )
+            return status, {**ev, "tree": after}
+
+        return verify_with_later_tests(
+            source,
+            tests_from,
+            sorted({t.split("::", 1)[0] for t in tests}),
+            lambda rel: is_test_file(rel, globs),
+            check,
+        )
 
 
 def _prefix_check(
@@ -370,30 +429,26 @@ def _prefix_check(
     defn: GateDef | None,
     evidence: dict[str, Any],
     mutation: dict[str, str] | None,
-    ci: Any,
-    ts: Any,
+    tools: Tools,
+    paths: list[str],
 ) -> tuple[str, dict[str, Any]]:
     """The second half of `verify_regression_test`: the named test on the pre-fix tree,
-    which it must FAIL (the fix passed already)."""
-    paths = sorted({e.split("::", 1)[0] for e in tests})
-    with ci.merge_tree(repo, base_sha, "") as (ptree, why):
+    which it must FAIL (the fix passed already). ``paths``: the test files that go on it."""
+    with tools.merge_tree(repo, base_sha, "") as (ptree, why):
         if ptree is None:
             return REGRESSION_COULD_NOT_RUN, {**evidence, "reason": why}
         for rel in paths:
-            src = tree / rel
-            if not src.is_file():
+            if not (tree / rel).is_file():
                 return REGRESSION_COULD_NOT_RUN, {
                     **evidence,
                     "reason": f"{rel} is not in {tree}, so the pre-fix tree cannot hold the test",
                 }
-            dst = ptree / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
+        place_tests(tree, ptree, paths)
         # Rebuild the command FOR THE PRE-FIX TREE. Any root-relative resolution the
         # builder does must resolve against `ptree`, not `tree`, or the "pre-fix" run
         # would collect the fixed source and a genuinely failing-first test would read
         # as passing on the pre-fix tree (rubber_duck finding #2).
-        pre_command = ts.run_command(defn.command if defn else "", tests, ptree)
+        pre_command = tools.command_for(defn.command if defn else "", tests, ptree)
         if not pre_command:
             return REGRESSION_COULD_NOT_RUN, {
                 **evidence,
@@ -432,7 +487,7 @@ def _prefix_check(
             tests=tests,
             defn=defn,
             mutation=mutation,
-            tools=Tools(ci.merge_tree, ts.run_command, repo),
+            tools=tools,
         )
         if testfix is not None:
             return testfix[0], {**evidence, **testfix[1]}

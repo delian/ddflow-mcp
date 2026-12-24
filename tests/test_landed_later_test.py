@@ -1,0 +1,212 @@
+"""`bug fixed --landed <sha>` with a regression test that landed after the fix (Bebd0a49eab).
+
+The check ran the test on the landing, where its file did not exist yet, and refused a proof that was
+there to be had. The test files now come from the head of the base and are placed on the landing AND on
+its first parent: the same files on both, so the fix is all that differs between the two runs.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED, _commit, _fixed_events
+
+from ddflow import api
+from ddflow.infra import worktree as W
+
+TEST = "tests/test_f.py::test_f"
+#: The same test, reaching the code through a helper module of the tests.
+THROUGH_A_HELPER = (
+    "import pathlib, sys\n"
+    "sys.path.insert(0, str(pathlib.Path(__file__).parent))\n"
+    "from _calls import call_f\n\n\n"
+    "def test_f():\n"
+    "    assert call_f() == 2\n"
+)
+HELPER = (
+    "import pathlib, sys\n"
+    "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+    "from src import f as call_f\n"
+)
+
+
+def _fix_then(repo: Path, later: dict[str, str], *, first: dict[str, str] | None = None) -> str:
+    """Bug B1; a commit that repairs `src.f`; then a later commit that writes ``later``. ``first``: test
+    files that were there from the start. Returns the repair."""
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    (repo / "src.py").write_text("def f():\n    return 1\n")
+    _write(repo, first or {})
+    _commit(repo, "f, unrepaired")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    (repo / "src.py").write_text("def f():\n    return 2\n")
+    _commit(repo, "repair f")
+    repair = W.rev(repo, "HEAD")
+    _write(repo, later)
+    _commit(repo, "the regression test, later")
+    return repair
+
+
+def _write(repo: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+
+
+def test_a_test_that_landed_after_the_fix_proves_it(repo):
+    repair = _fix_then(repo, {"tests/test_f.py": FAILS_FIRST})
+    head = W.rev(repo, "HEAD")
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+    (data,) = _fixed_events(repo)
+    proof = data["regression_verify"]
+    assert (proof["prefix_outcome"], proof["fix_outcome"]) == ("failed", "passed")
+    assert (proof["tree"], proof["tests_from"]) == (repair, head), (
+        "the record says where it came from"
+    )
+    assert proof["tests_placed"] == ["tests/test_f.py"]
+
+
+def test_a_new_test_in_a_module_the_landing_already_had_proves_it(repo):
+    older = "def test_other():\n    assert True\n"
+    repair = _fix_then(
+        repo, {"tests/test_f.py": older + "\n\n" + FAILS_FIRST}, first={"tests/test_f.py": older}
+    )
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_a_helper_the_later_test_needs_is_placed_with_it(repo):
+    repair = _fix_then(repo, {"tests/test_f.py": THROUGH_A_HELPER, "tests/_calls.py": HELPER})
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    placed = out.data["regression_verify"]["tests_placed"]
+    assert placed == ["tests/_calls.py", "tests/test_f.py"]
+
+
+def test_the_wrong_landing_is_refused_with_a_later_test_too(repo):
+    """The named commit did not repair it: the test passes before it as well."""
+    _fix_then(repo, {"tests/test_f.py": FAILS_FIRST})
+    (repo / "other.py").write_text("x = 1\n")
+    _commit(repo, "an unrelated change")
+    unrelated = W.rev(repo, "HEAD")
+    _write(repo, {"tests/test_g.py": FAILS_FIRST.replace("test_f", "test_g")})
+    _commit(repo, "one more test")
+    out = api.bug_fixed(repo, "B1", regression_test="tests/test_g.py::test_g", landed=unrelated)
+    assert out.exit == REFUSED, out
+    assert "PASSES on the pre-fix tree" in out.reason, out.reason
+    assert not _fixed_events(repo)
+
+
+def test_a_test_that_only_passes_with_later_code_is_refused(repo):
+    """The fix commit alone does not make it pass: it is not proof of that commit."""
+    repair = _fix_then(repo, {"tests/test_f.py": FAILS_FIRST.replace("== 2", "== 3")})
+    (repo / "src.py").write_text("def f():\n    return 3\n")
+    _commit(repo, "a second repair")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == REFUSED, out
+    assert "does not pass on the fixed tree" in out.reason, out.reason
+    assert not _fixed_events(repo)
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        "def test_other():\n    assert True\n",  # the module came, the named test did not
+        "import pytest\n\npytest.skip('not here', allow_module_level=True)\n\n\ndef test_f():\n    pass\n",
+        "import no_such_module\n\n\ndef test_f():\n    pass\n",
+    ],
+    ids=["absent", "skipped", "import-error"],
+)
+def test_a_run_with_no_test_in_it_is_never_a_proof(repo, later):
+    repair = _fix_then(repo, {"tests/test_f.py": later})
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit != OK, out.data
+    assert not _fixed_events(repo)
+
+
+def test_a_test_the_parent_cannot_even_import_is_not_a_failure_before_the_fix(repo):
+    """An import error on the parent is a test that never ran, not one that failed."""
+    names_new_code = "from src import f, added\n\n\ndef test_f():\n    assert added() == f() == 2\n"
+    _fix_then(repo, {"notes.txt": "x"})
+    (repo / "src.py").write_text("def f():\n    return 2\n\n\ndef added():\n    return 2\n")
+    _commit(repo, "add a function")
+    landed = W.rev(repo, "HEAD")
+    source = "import pathlib, sys\nsys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+    _write(repo, {"tests/test_f.py": source + names_new_code})
+    _commit(repo, "its test, later")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=landed)
+    assert out.exit == REFUSED, out
+    assert not _fixed_events(repo)
+
+
+def test_a_test_the_landing_holds_still_comes_from_the_landing(repo):
+    """The ordinary case is untouched: a later edit of the test does not reach the check."""
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    (repo / "src.py").write_text("def f():\n    return 1\n")
+    _commit(repo, "f, unrepaired")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    _write(repo, {"src.py": "def f():\n    return 2\n", "tests/test_f.py": FAILS_FIRST})
+    _commit(repo, "repair f, with its test")
+    repair = W.rev(repo, "HEAD")
+    _write(repo, {"tests/test_f.py": "def test_f():\n    assert True\n"})
+    _commit(repo, "weaken the test")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert "tests_from" not in out.data["regression_verify"]
+
+
+# --- B-landed-new-test-in-empty-module -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("workers", ["", " -n 2"], ids=["pytest", "xdist"])
+def test_a_module_without_tests_at_the_report_does_not_hold_the_test(repo, workers):
+    """When the bug was filed the module existed and held no test: collecting it exits 5, which was
+    read as "cannot tell" and refused the new test as a different failure."""
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(
+        repo,
+        "config",
+        "--set",
+        "gate.unit_tests.command",
+        f"{sys.executable} -m pytest -q{workers}",
+    )
+    _write(repo, {"src.py": "def f():\n    return 1\n", "tests/test_f.py": '"""Tests of f."""\n'})
+    _commit(repo, "f, unrepaired, and a test module with no test")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    _write(repo, {"src.py": "def f():\n    return 2\n", "tests/test_f.py": FAILS_FIRST})
+    _commit(repo, "repair f, with its test")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=W.rev(repo, "HEAD"))
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+@pytest.mark.parametrize("held", ["defined", "inherited"])
+def test_a_module_that_was_skipped_whole_may_have_held_the_test(repo, held):
+    """It exits 5 too, and it does hold the test: that is not proof of a new one."""
+    skipped = "import pytest\n\npytest.skip('off', allow_module_level=True)\n\n\n"
+    skipped += FAILS_FIRST if held == "defined" else "from shared import *\n"
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    _write(repo, {"src.py": "def f():\n    return 1\n", "tests/test_f.py": skipped})
+    _commit(repo, "f, unrepaired, its test skipped")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    _write(repo, {"src.py": "def f():\n    return 2\n", "tests/test_f.py": FAILS_FIRST})
+    _commit(repo, "repair f")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=W.rev(repo, "HEAD"))
+    assert out.exit == REFUSED, out
+    assert not _fixed_events(repo)

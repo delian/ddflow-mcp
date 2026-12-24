@@ -173,10 +173,16 @@ from .outcomes import (  # noqa: F401
 from .regression_collect import tree_provides  # noqa: F401
 from .regression_diag import describe_run, load_snapshot  # noqa: F401
 from .regression_env import isolate_regression_code_roots  # noqa: F401
+from .regression_later import (  # noqa: F401
+    place_tests,
+    tests_support,
+    verify_with_later_tests,
+)
 from .regression_run import NO_TEST_RAN, not_a_failure, not_a_pass  # noqa: F401
 from .regression_testfix import (  # noqa: F401
     VERIFIED_BY_MUTATION,
     Tools,
+    is_test_file,
     verify_test_only_fix,
 )
 
