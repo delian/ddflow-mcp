@@ -72,13 +72,14 @@ def _not_its_session(log, cfg, item: str = "", lease=None) -> str:
     )
 
 
-def _nothing_held(log, cfg, st) -> str:
-    """Why `stop` has nothing to leave: the caller holds nothing, or only wears the name of
-    live claims another control session made (which it then names)."""
+def _nothing_held(log, cfg, st) -> tuple[str, bool]:
+    """(why `stop` has nothing to leave, whether the caller is somebody else under this name): it
+    holds nothing, or it only wears the name of live claims another control session made (which
+    the reason then names)."""
     worn = sorted(
         iid
         for iid, it in st.items.items()
         if it.lease and it.lease.holder == log.agent_id and not it.removed and not it.terminal
     )
     why = _not_its_session(log, cfg, worn[0], st.items[worn[0]].lease) if worn else ""
-    return f"{log.agent_id} holds nothing" + (f": {why}" if why else "")
+    return f"{log.agent_id} holds nothing" + (f": {why}" if why else ""), bool(why)
