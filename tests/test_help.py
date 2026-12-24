@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
 from _cli_helpers import run_cli_each
 from conftest import run_cli
 
@@ -192,6 +194,22 @@ def test_every_topic_the_overview_offers_actually_resolves(repo):
         assert topic in out, f"{topic} is a topic but the overview never lists it"
         assert code == OK, f"{topic}: {err}"
         assert len(body.strip()) > 200, f"{topic} resolved to almost nothing"
+
+
+def test_the_topic_check_starts_one_process_however_many_topics(tmp_path, monkeypatch):
+    """Bcd81308aa3: a start for each topic passed the 420 s limit on a busy host. The check itself
+    runs here, over a stand-in for the one function that starts a CLI process."""
+    starts: list[str] = []
+    page = "\n".join([*H.TOPICS, "x" * 300])
+
+    def start(root, args, said, stdin=None):
+        starts.append(said)
+        answer = page if stdin is None else json.dumps([[OK, page, ""] for _ in json.loads(stdin)])
+        return subprocess.CompletedProcess(args, 0, answer, "")
+
+    monkeypatch.setattr(_cli_helpers, "_python", start)
+    test_every_topic_the_overview_offers_actually_resolves(tmp_path)
+    assert len(H.TOPICS) > 1 and len(starts) == 1, starts
 
 
 def test_an_unknown_topic_names_the_known_ones(repo):
