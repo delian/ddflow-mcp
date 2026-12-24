@@ -48,6 +48,7 @@ where = {
     "gates": (context.surf, "load_gates"),
     "lease": (lanehooks_check, "verdict"),
     "gate-kill": (gate_kill_guard, "live_target"),
+    "discard": (forbidden, "_discard_refusal"),
 }
 if os.environ.get("TEST_BREAK"):
     setattr(*where[os.environ["TEST_BREAK"]], broken)
@@ -181,14 +182,14 @@ def test_the_command_check_runs_when_the_lease_check_cannot(proj, broken):
 
 
 def test_the_lease_check_refuses_when_the_command_check_cannot(proj, tree):
-    args = {"command": "kill 1", "file_path": str(tree / "L-2/a")}
-    _code, out, err = _hook(proj, tree, "Bash", args, broken="gate-kill")
+    args = {"command": "ls", "file_path": str(tree / "L-2/a")}
+    _code, out, err = _hook(proj, tree, "Bash", args, broken="discard")
     assert "outside the item's lease globs" in _denied(out), out + err
 
 
 def test_a_guard_that_fails_on_one_command_leaves_the_rest_of_the_line_judged(proj):
-    run = {"command": "kill 1; git push"}
-    _code, out, err = _hook(proj, proj, "Bash", run, broken="gate-kill")
+    run = {"command": "ls; git push"}
+    _code, out, err = _hook(proj, proj, "Bash", run, broken="discard")
     assert "git push" in _denied(out), out + err
 
 
@@ -215,7 +216,7 @@ def test_a_check_that_cannot_run_still_allows_and_says_so(proj, tree):
     write = {"file_path": str(tree / "L-1/a")}
     code, out, err = _hook(proj, tree, "Write", write, broken="name")
     assert (code, out) == (0, "") and "Broken: broken by the test" in err
-    code, out, err = _hook(proj, proj, "Bash", {"command": "kill 1"}, broken="gate-kill")
+    code, out, err = _hook(proj, proj, "Bash", {"command": "ls"}, broken="discard")
     assert (code, out) == (0, "") and "Broken: broken by the test" in err
 
 

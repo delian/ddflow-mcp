@@ -40,6 +40,7 @@ from ..core.globs import under_any
 from ..infra import git as G
 from ..infra import proc as P
 from ..infra.fsio import LockTimeout, atomic_write, file_lock, replace_text
+from . import pins_written as PW
 from .cmdrunner import TIMEOUT, CommandRunner, Declared
 from .gateenv import REPO_VARS, without_git_identity
 from .install_info import FOREIGN_LAUNCH_REFUSAL
@@ -73,6 +74,8 @@ class PinState:
     unavailable: str = ""
     output: str = ""
     seconds: float = 0.0
+    #: {file: digest} as the re-recording left the recipe's files, before its check ran again.
+    wrote: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -179,6 +182,11 @@ def in_order(recipes: list[Recipe]) -> list[Recipe]:
     return done
 
 
+#: Set for a recipe's ``regen`` command only: a test session that would re-record a pin file can
+#: tell the approved route from a hand-run `DDFLOW_UPDATE_GOLDEN=1` (Bb63b008bba). It guides an
+#: honest author; the control is `[merge].unapproved_pins`.
+ROUTE_ENV = "DDFLOW_PINS_REGENERATE"
+
 #: (a callback, its interval in seconds): called while a recipe command runs.
 Tick = tuple[Callable[[], None], float]
 
@@ -197,7 +205,8 @@ def _run(
     # Not the caller's git repository: run by the post-merge hook this inherits GIT_DIR and
     # GIT_INDEX_FILE, and the tests it runs then commit "init" to the worktree (B683c75d7b3).
     env = {k: v for k, v in without_git_identity().items() if k not in REPO_VARS}
-    env.update(dict(r.env) if write else {})
+    env.pop(ROUTE_ENV, None)
+    env.update({**dict(r.env), ROUTE_ENV: "1"} if write else {})
     if not write:
         env.pop("DDFLOW_UPDATE_GOLDEN", None)
     env.pop("PYTEST_XDIST_WORKER", None)
@@ -462,6 +471,8 @@ def _run_all(
         else:
             say(f"pins: {r.name}: re-recorded ({elapsed:.0f}s)")
             redone.append(r)
+    for r in redone:  # a recipe may write another's file: read once every one has run
+        states[r.name].wrote = PW.snapshot(repo, r.files)
     _pmap(again, redone, workers, say, every, "re-checks")
     if spend is not None:
         _spend_after(redone, say, spend)
