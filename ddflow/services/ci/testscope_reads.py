@@ -45,7 +45,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_LAYOUT = 8
+_CACHE_LAYOUT = 9
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -295,22 +295,31 @@ class _Eval:
     def _module_scan(self, node: ast.Call) -> list[_Val]:
         """What `os.walk` or `glob.glob` reads, under whatever name the module or the function was
         imported."""
-        func, modules = node.func, self.names.modules
-        if isinstance(func, ast.Name):
-            called = modules.get(func.id, "")
-        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            called = f"{modules.get(func.value.id, '')}.{func.attr}"
-        else:
-            return []
+        called = self._called(node.func)
         if not node.args:
             return []
         if called == "os.walk":
             return [(base / "**/*", False) for base, _ in self._roots(node.args[0])]
-        return self._roots(node.args[0]) if called in ("glob.glob", "glob.iglob") else []
+        if called not in ("glob.glob", "glob.iglob"):
+            return []
+        found = self._roots(node.args[0])
+        root = next((k.value for k in node.keywords if k.arg == "root_dir"), None)
+        if root is None:
+            return found
+        return [(base / pattern, False) for base, _ in self._roots(root) for pattern, _ in found]
+
+    def _called(self, func: ast.expr) -> str:
+        """The dotted name of a called function, by the module it was imported from."""
+        modules = self.names.modules
+        if isinstance(func, ast.Name):
+            return modules.get(func.id, func.id)
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            return f"{modules.get(func.value.id, func.value.id)}.{func.attr}"
+        return getattr(func, "attr", "")
 
     def _git_listing(self, node: ast.Call) -> list[_Val]:
         """What a git command that lists or searches a tree reads (`git_scans`)."""
-        where, tails = GS.listing(node)
+        where, tails = GS.listing(node, self._called(node.func))
         if where is None:
             return []
         return [(base / tail, False) for base, _ in self._roots(where) for tail in tails]

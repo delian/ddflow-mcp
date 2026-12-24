@@ -11,12 +11,16 @@ import ast
 _GIT_LISTS = frozenset({"ls-files", "grep"})
 
 
-def listing(node: ast.Call) -> tuple[ast.expr | None, list[str]]:
+def listing(node: ast.Call, called: str) -> tuple[ast.expr | None, list[str]]:
     """``(where, globs)`` of a git call that lists a tree: the pathspecs after ``--``, else all of
-    it. ``where`` is None when ``node`` is no such call or does not say where it runs."""
+    it. ``where`` is None when ``node`` is no such call or does not say where it runs. The program
+    of an argument list, or the dotted name ``called`` of a helper, must say git."""
     argv = node.args[0].elts if node.args and isinstance(node.args[0], ast.List) else node.args
     words = [a.value if isinstance(a, ast.Constant) else None for a in argv]
     if not _GIT_LISTS.intersection(w for w in words if isinstance(w, str)):
+        return None, []
+    program = called if argv is node.args else words[0] or ast.unparse(argv[0])
+    if "git" not in program.lower():
         return None, []
     after = words[words.index("--") + 1 :] if "--" in words else []
     specs = [w for w in after if isinstance(w, str)]

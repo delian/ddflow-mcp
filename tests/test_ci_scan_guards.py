@@ -169,6 +169,13 @@ FORMS = {
     "a computed pattern for the glob module": (
         'import glob\ndef test_a():\n    glob.glob(str(ROOT / "pkg" / "**" / "*.py"))\n'
     ),
+    "the glob module with a root_dir": (
+        'import glob\ndef test_a():\n    glob.glob("**/*.py", root_dir=ROOT / "pkg")\n'
+    ),
+    "a git module by another name": (
+        "from project.adapters import git as G\n"
+        'def test_a():\n    G.run(ROOT / "pkg", "ls-files")\n'
+    ),
     "git grep over a directory wildcard": (
         'def test_a():\n    git(ROOT, "grep", "needle", "--", "pkg/*.py")\n'
     ),
@@ -228,6 +235,16 @@ def test_a_git_wildcard_without_a_slash_matches_at_any_depth():
 def test_the_context_option_of_grep_is_no_directory(call):
     scans = TR.reads_of(HEAD + f"def test_a():\n    {call}\n", "tests/test_x.py").scans
     assert scans == ("pkg/**/*",)
+
+
+def test_a_call_that_only_names_grep_is_no_git_command():
+    text = HEAD + (
+        "import os\ndef test_a(tmp_path):\n"
+        '    os.path.join(ROOT, "grep")\n    subprocess.run(["rg", "grep"], cwd=ROOT)\n'
+        "    import glob\n    glob.glob('*.py', root_dir=tmp_path)\n"
+    )
+    got = TR.reads_of(text, "tests/test_x.py")
+    assert got.scans == () and "grep" in got.paths
 
 
 def test_a_plain_pathspec_is_the_file_and_everything_below_it():
