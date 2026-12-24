@@ -1,0 +1,134 @@
+"""An agent's direct edit of the config files in force, refused by the pre-tool hook (B710499fb50).
+
+`ddflow config` judges each write and takes an approval; a write of the file itself skipped both. A
+shell command that writes one of the files is refused as it stands, because its result cannot be
+told. An edit tool's call is judged by its result, exactly as `ddflow config` would judge it, so an
+edit that loosens nothing goes through.
+
+Only THIS project's files in force count: the primary checkout's committed and machine-local ones.
+A lane's own copy takes effect when it is merged, and another project's files are not this guard's.
+Not read: an interpreter's own file calls (`python -c`), a path held in a variable. What gets past
+is named by doctor and the brief (`approvals.config_record`).
+"""
+
+from __future__ import annotations
+
+import itertools
+import posixpath
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from .approvals import config_record as CR
+from .forbidden_discard import Refusal, _head
+
+#: The lift name.
+LIFT = "ddflow-config"
+_REDIRECTS = re.compile(r"(?:>>?|>\||&>>?|>&)")
+_WRITERS = frozenset({"tee", "rm", "unlink", "shred", "truncate"})
+_COPIERS = frozenset({"cp", "mv", "install", "ln", "rsync"})
+_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place.*")
+_EDITORS = frozenset({"sed", "gsed", "perl", "ruby"})
+#: The names an edit tool gives its arguments, across harnesses.
+_CONTENT = ("content", "contents", "file_text")
+_OLD = ("old_string", "oldString", "old_str")
+_NEW = ("new_string", "newString", "new_str")
+
+INSTEAD = (
+    "change one setting with `ddflow config KEY VALUE` (add --local for this machine); one only a "
+    "person may loosen asks for them with `--approval request`"
+)
+
+
+def _targets(words: list[str]) -> list[str]:
+    """The paths the command writes: a redirection's, or its operands for a command that writes
+    them."""
+    found = [b for a, b in itertools.pairwise(words) if _REDIRECTS.fullmatch(a)]
+    head = list(itertools.takewhile(lambda w: not _REDIRECTS.fullmatch(w), _head(words)))
+    if not head:
+        return found
+    name, args = head[0].rsplit("/", 1)[-1], head[1:]
+    operands = [a for a in args if not a.startswith("-")]
+    in_place = name in _EDITORS and any(_IN_PLACE.fullmatch(a) for a in args)
+    if name in _WRITERS or in_place:
+        return found + operands
+    if name in _COPIERS:
+        return found + _copied(name, args, operands)
+    return found + [a[3:] for a in args if name == "dd" and a.startswith("of=")]
+
+
+def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
+    """What a copy writes: its destination and, where that is a directory, the file it gets there;
+    for `mv` also the source, which is gone afterwards."""
+    into = operands[-1:] + [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
+    there = [f"{d}/{posixpath.basename(src)}" for d in into for src in operands]
+    return [*(operands[:-1] if name == "mv" else []), *into, *there]
+
+
+def _in_force(root: Path) -> set[str]:
+    guarded = (*CR.files(root), CR.path_of(root))
+    return {spelling for p in guarded for spelling in (str(p), str(p.resolve()))}
+
+
+def refusal(
+    words: list[str], root: Path | None, places: tuple[str, ...], lifted: set[str]
+) -> Refusal | None:
+    """The refusal of a shell command that writes a config file in force. ``places`` are the
+    directories the shell may stand in."""
+    if root is None or LIFT in lifted or not (targets := _targets(words)):
+        return None
+    guarded = _in_force(Path(root))
+    for target in targets:
+        for place in places:
+            full = posixpath.normpath(posixpath.join(place, target))
+            if full in guarded:
+                shown = " ".join(words)[:200]
+                because = f"it writes {target}, a config file in force, past the config guard"
+                return Refusal(f"write {target}", shown, INSTEAD, True, because=because)
+    return None
+
+
+def _first(args: Mapping[str, Any], names: tuple[str, ...]) -> str | None:
+    return next((args[n] for n in names if isinstance(args.get(n), str)), None)
+
+
+def _result(path: Path, args: Mapping[str, Any]) -> str | None:
+    """The text the edit tool would leave in ``path``, or None when its arguments do not say."""
+    if (whole := _first(args, _CONTENT)) is not None:
+        return whole
+    many = args.get("edits")
+    edits = many if isinstance(many, list) else [args]
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    for edit in edits:
+        old, new = (
+            (_first(edit, _OLD), _first(edit, _NEW)) if isinstance(edit, dict) else (None,) * 2
+        )
+        if old is None or new is None:
+            return None
+        everywhere = edit.get("replace_all") or edit.get("replaceAll")
+        text = text.replace(old, new) if everywhere else text.replace(old, new, 1)
+    return text
+
+
+def tool_problem(root: Path, args: Mapping[str, Any], paths: list[str], cwd: Path) -> str:
+    """Why an edit tool's call may not write ``paths``, or ""."""
+    root = Path(root)
+    guarded = _in_force(root)
+    for raw in paths:
+        target = Path(raw) if Path(raw).is_absolute() else Path(cwd) / raw
+        if str(target.resolve()) not in guarded:
+            continue
+        text = _result(target, args) if target.resolve() != CR.path_of(root).resolve() else None
+        now = CR.state(root, {target: text}) if text is not None else None
+        if now is None:
+            return (
+                f"ddflow config guard: {raw} is in force, and what this edit would leave in it "
+                f"cannot be judged. Instead: {INSTEAD}."
+            )
+        if loose := CR.loosened(CR.state(root) or {}, now):
+            return (
+                f"ddflow config guard: this edit of {raw} changes {', '.join(loose)}, which only a "
+                f"person may loosen. Instead: {INSTEAD}."
+            )
+    return ""

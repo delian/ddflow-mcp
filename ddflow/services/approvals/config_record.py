@@ -1,0 +1,186 @@
+"""What the config files said the last time ddflow wrote them or a person settled them
+(B710499fb50).
+
+`config_guard` judges a write made through ddflow. A file edited by hand, by a shell command the
+hook does not read, or by a merge is outside it. So the settings it protects are kept in
+`.ddflow/local/config-record.json`, and `drift` names those whose value changed since in a way the
+guard would have refused.
+
+What the record can and cannot show: it shows THAT a protected value changed outside ddflow. It
+does not show who changed it, and it proves nothing against a process that also rewrites the record
+(same user, same rights). The first record is the state it was made from: nothing before it is
+vouched for. It reports; it never changes which value applies.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from ...adapters.fsio import LockTimeout, atomic_write, file_lock
+from ...adapters.toml import TomlLibIo
+from ...config import RENAMED, Config
+from ...config_sections._layers import read_toml
+from ...infra import tomlcfg as TC
+from . import config_guard as CG
+
+NAME = "config-record.json"
+#: The files whose settings are in force, in the order they are read (later wins).
+OWN = "gates.toml"
+LOCK_WAIT_S = 2.0
+NAMED = 6
+_SOFT = (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout)
+
+#: ``{"section.knob" or "gate.<id>.<field>": value}`` as the files say it.
+Said = dict[str, Any]
+
+
+def path_of(repo: Path) -> Path:
+    return Path(repo) / ".ddflow" / "local" / NAME
+
+
+def files(repo: Path) -> tuple[Path, ...]:
+    """The files that decide the protected settings."""
+    return TC.config_paths(Path(repo), OWN)
+
+
+def said_by(tables: Iterable[Mapping[str, Any]]) -> Said:
+    """What parsed config ``tables`` say together, the later over the earlier."""
+    out: Said = {}
+    for table in tables:
+        for section, knobs in table.items():
+            if not isinstance(knobs, dict):
+                continue
+            for knob, value in knobs.items():
+                if section == "gate" and isinstance(value, dict):
+                    out.update({f"gate.{knob}.{field}": v for field, v in value.items()})
+                    continue
+                key = f"{section}.{knob}"
+                out[RENAMED[key][0] if key in RENAMED else key] = value
+    return json.loads(json.dumps(out, default=str))
+
+
+def state(repo: Path, texts: Mapping[Path, str] | None = None) -> Said | None:
+    """What the files say now (``texts``: a file's text taken instead of its content), or None when
+    one cannot be read: its own finding, reported elsewhere."""
+    given = {p.resolve(): t for p, t in (texts or {}).items()}
+    try:
+        return said_by(
+            TomlLibIo().loads(given[p.resolve()]) if p.resolve() in given else read_toml(p)
+            for p in files(repo)
+            if p.resolve() in given or p.is_file()
+        )
+    except Exception as exc:  # any unreadable layer, a merge conflict included
+        if isinstance(exc, _SOFT) or hasattr(exc, "exit_code"):
+            return None
+        raise
+
+
+def _tables(said: Said) -> dict[str, Any]:
+    """``said`` as the tables `config_guard` compares, over the built-in values."""
+    out = {name: asdict(getattr(Config(), name)) for name in CG.SECTIONS}
+    gates: dict[str, Any] = {}
+    for key, value in said.items():
+        section, _, knob = key.partition(".")
+        if section == "gate":
+            gid, _, field = knob.rpartition(".")
+            gates.setdefault(gid, {})[field] = value
+        elif section in out:
+            out[section][knob] = value
+    return {**out, "gate": gates}
+
+
+def loosened(before: Said, now: Said) -> list[str]:
+    """The keys whose change from ``before`` to ``now`` needs a person, each judged alone."""
+    base = _tables(before)
+    found = []
+    for key in sorted(k for k in {*before, *now} if before.get(k, _tables) != now.get(k, _tables)):
+        one = dict(before)
+        if key in now:
+            one[key] = now[key]
+        else:
+            one.pop(key, None)
+        if CG.problem(base, _tables(one)):
+            found.append(key)
+    return found
+
+
+def _read(repo: Path) -> dict[str, Any] | None:
+    """The record, {} when there is none yet, None when it cannot be read."""
+    try:
+        data = json.loads(path_of(repo).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("said"), dict) else None
+
+
+def _save(repo: Path, said: Said, coming: list[Said]) -> None:
+    atomic_write(path_of(repo), json.dumps({"said": said, "coming": coming[-20:]}, sort_keys=True))
+
+
+def drift(repo: Path) -> list[str]:
+    """The protected settings changed outside ddflow since the record; the first look makes the
+    record. [] when nothing can be compared."""
+    if not (Path(repo) / ".ddflow").is_dir():
+        return []
+    try:
+        record, now = _read(repo), state(repo)
+        if record is None or now is None:
+            return []
+        if not record:
+            with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
+                _save(repo, now, [])
+            return []
+        coming: dict[str, list[Any]] = {}
+        for change in record.get("coming", []):  # approved in a worktree, landing by a merge
+            for key, value in change.items():
+                coming.setdefault(key, []).append(value)
+        return [k for k in loosened(record["said"], now) if now.get(k) not in coming.get(k, [])]
+    except _SOFT:
+        return []
+
+
+def wrote(
+    repo: Path, before: Said | None, *, named: Iterable[str], operator: bool, elsewhere: bool
+) -> None:
+    """After a write ddflow judged and made: what it changed is settled, and nothing else is.
+    ``before`` is `state` before it; ``named`` the keys it set; an ``operator``'s write settles a
+    named key even when the file already said so. ``elsewhere``: the write went to a linked
+    worktree's copy (``before`` is then only the change itself) and counts when it lands."""
+    try:
+        with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
+            record, now = _read(repo), state(repo)
+            if record is None or now is None or before is None:
+                return
+            said, coming = record.get("said", before), record.get("coming", [])
+            if elsewhere:
+                _save(repo, record.get("said", now), [*coming, before])
+                return
+            changed = {k for k in {*before, *now} if before.get(k, _tables) != now.get(k, _tables)}
+            for key in changed | (set(named) if operator else set()):
+                if key in now:
+                    said[key] = now[key]
+                else:
+                    said.pop(key, None)
+            _save(repo, said, coming)
+    except _SOFT:  # a record is a check beside the write, never a reason to fail it
+        return
+
+
+def note(repo: Path) -> str:
+    """The one line doctor and the brief carry, "" when nothing changed outside ddflow."""
+    found = drift(repo)
+    if not found:
+        return ""
+    more = f" and {len(found) - NAMED} more" if len(found) > NAMED else ""
+    return (
+        f"changed outside ddflow, and in force: {', '.join(found[:NAMED])}{more}. Only a person may "
+        "loosen these settings, and nothing records that one did (a direct edit, or a merge). The "
+        "operator checks them and, from their own shell, puts the old value back, or keeps one with "
+        "`ddflow config KEY VALUE` (all of them: delete .ddflow/local/config-record.json)."
+    )
