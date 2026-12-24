@@ -194,12 +194,25 @@ def test_cleanup_apply_runs_the_pass_only_when_opted_in_and_reports_it(tmp_path,
 
     log, table, clock = _world()
     sent = []
-    monkeypatch.setattr(CP.IB, "send", lambda repo, to, text, **kw: sent.append((to, text)))
+    monkeypatch.setattr(
+        CP.IB, "send", lambda repo, to, text, **kw: (sent.append((to, text)), (object(), ""))[1]
+    )
     off = CP.reap_pass(tmp_path, _cfg("request"), log, agent="impl", table=table, clock=clock)
     assert off == [] and table.signals == [] and sent == []
     on = CP.reap_pass(tmp_path, _cfg("auto"), log, agent="impl", table=table, clock=clock)
     assert on and "1 stopped" in on[0] and table.signals == [(500, signal.SIGTERM, True)]
     assert sent and sent[0][0] == "impl" and "terminated" in sent[0][1]
+
+
+def test_a_refused_inbox_send_is_reported_in_the_output(tmp_path, monkeypatch):
+    from ddflow.api import cleanup_procs as CP
+
+    log, table, clock = _world()
+    monkeypatch.setattr(CP.IB, "send", lambda *a, **kw: (None, "impl's inbox holds 50 messages"))
+    out = CP.reap_pass(tmp_path, _cfg("auto"), log, agent="impl", table=table, clock=clock)
+    assert table.signals == [(500, signal.SIGTERM, True)]  # the stop stands
+    assert "1 stopped" in out[0]
+    assert any("not delivered" in x and "holds 50 messages" in x for x in out)
 
 
 def test_api_cleanup_calls_the_pass_on_apply_and_only_on_apply(proj, monkeypatch):

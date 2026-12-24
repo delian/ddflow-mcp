@@ -31,11 +31,14 @@ def reap_pass(
 ) -> list[str]:
     """The lines of what one pass did ([] when `reap` is not `auto` or there was nothing)."""
     told: list[str] = []
+    undelivered: list[str] = []
 
     def tell(text: str) -> None:
         told.append(text)
         if agent:  # advisory: a full inbox never undoes a stop that already happened
-            IB.send(repo, agent, text, reason="message", sender="ddflow-reaper")
+            msg, why = IB.send(repo, agent, text, reason="message", sender="ddflow-reaper")
+            if msg is None:  # a refusal (full inbox) is reported, never silent
+                undelivered.append(f"the inbox message to {agent} was not delivered: {why}")
 
     res = AR.run_pass(
         log,
@@ -44,4 +47,5 @@ def reap_pass(
         CLK.DEFAULT if clock is None else clock,
         tell,
     )
-    return res.text.splitlines() if res.outcomes else []
+    lines = res.text.splitlines() if res.outcomes else []
+    return lines + undelivered if lines else lines

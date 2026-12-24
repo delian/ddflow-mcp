@@ -1,7 +1,0 @@
-[[change]]
-kind = "knob_changed"
-key = "procs.reap"
-old = '{"default": "request", "accepts": ["request", "off"]}'
-new = '{"default": "request", "accepts": ["request", "auto", "off"]}'
-why = "[procs].reap accepts the new value 'auto': an opt-in bounded reap pass inside `ddflow cleanup --apply` that signals only ledgered orphans and tells what it did (PC-reap-pass). The default stays 'request'."
-effect = "a project that set no value is unchanged; only a project that sets reap = auto gets the automatic pass"
