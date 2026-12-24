@@ -179,10 +179,13 @@ def _clear_own_throwaway(root: Path, wt_root: Path, where: Path, target: str) ->
     or somebody changed files in it since."""
     if where.parent.resolve() != wt_root or not where.name.startswith(_throwaway_prefix(target)):
         return None
+    begun = LEFT.recorded(where) is not None
     if kept := LEFT.recover(where):
         return kept
     changed = G.parse_status(_W.git(where, "status", "--porcelain", z=True))
-    if changed is None or any(set(entry.xy) - set(" D") for entry in changed):
+    # killed before its merge began, the checkout itself may be unfinished: files only missing
+    partial = {" D", "D "} if not begun else set()
+    if changed is None or any(entry.xy not in partial for entry in changed):
         return f"{where}, left by a killed merge into {target}, holds changes, so it was kept"
     _W.git(root, "worktree", "remove", "--force", "--force", str(where))
     fsio.rmtree(where)  # before the prune, which drops only what has no directory any more

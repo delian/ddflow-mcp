@@ -313,11 +313,10 @@ def _commit_shards(
             made, why = _commit_on_head(repo, taken, private, message)
             if why:
                 return "", f"event log not committed: {why}"
-            # The shared index still holds these paths as they were before the commit. A merge
-            # begun by hand meanwhile did not change them (git refuses one over a file that is
-            # uncommitted, or staged otherwise than HEAD), so it gets the new lines too.
-            W.git(repo, "reset", "-q", "--", *taken)
-            skipped = "; ".join(filter(None, [skipped, made]))
+            # A merge begun by hand meanwhile did not change these paths (git refuses one over a
+            # file that is uncommitted, or staged otherwise than HEAD), so it gets the lines too.
+            late = _update_shared_index(repo, taken)
+            skipped = "; ".join(filter(None, [skipped, made, late]))
             return W.rev(repo, "HEAD"), skipped
         finally:
             private.unlink(missing_ok=True)
@@ -393,30 +392,36 @@ def _commit_scoped_blobs(
 def _commit_neutral(repo: Path, taken: dict[str, bytes], index: Path, message: str) -> str:
     """Commit out-of-line evidence without a lane's shard, or return why it was not committed.
 
-    This uses the same private index and event-commit lock as the following shard commit. A
-    compare-and-swap ref update makes a foreign HEAD change a refusal rather than a lost update;
-    the next door can retry both commits with every source file still on disk."""
-    base, built = _private_index(repo, taken, index)
-    if built:
-        return f"event log not committed: {built}"
-    env = {"GIT_INDEX_FILE": str(index)}
-    tree = W.git(repo, "write-tree", env=env)
-    if not tree.ok:
-        return f"event log not committed: git could not write the shared-evidence tree: {tree.err[-200:]}"
-    try:
-        made = G.commit_tree(repo, tree.out.strip(), message, parent=base)
-    except G.GitError as exc:
-        return f"event log not committed: git could not commit shared evidence: {str(exc)[-200:]}"
-    moved = W.git(repo, "update-ref", "HEAD", made, base)
-    if not moved.ok:
-        return (
-            "event log not committed: HEAD moved before shared evidence landed; "
-            f"the shard and blob remain uncommitted: {moved.err[-200:]}"
-        )
-    # The shared index predates this HEAD too. Reset these paths now, including when the
-    # following shard commit fails, so no later door misclassifies the committed blobs as loose.
-    W.git(repo, "reset", "-q", "--", *taken)
-    return ""
+    Made as the following shard commit is (`_commit_on_head`: signed where the project signs, HEAD
+    moved only from the commit it was made on); the next door can retry both with every source
+    file still on disk. The shared index is brought up to it at once, also when the shard commit
+    then fails, so no later door takes the committed blobs for loose ones."""
+    _note, why = _commit_on_head(repo, taken, index, message)
+    if why:
+        return f"event log not committed: shared evidence: {why}"
+    late = _update_shared_index(repo, taken)
+    return f"event log not committed: {late}" if late else ""
+
+
+#: How often the shared index is asked for, and the pause before each new try.
+_INDEX_TRIES, _INDEX_PAUSE_S = 20, 0.1
+
+
+def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:
+    """Bring the shared index to the commit just made for the paths of ``taken``: "" or what is
+    left to do. Until then it stages the lines' removal, which the next plain `git commit` would
+    make, so a busy index is waited for and a failure is said."""
+    for left in range(_INDEX_TRIES, 0, -1):
+        done = W.git(repo, "reset", "-q", "--", *taken)
+        if done.ok:
+            return ""
+        if left > 1:
+            CLOCK.sleep(_INDEX_PAUSE_S)
+    return (
+        "the commit is made, but the index still holds the files as they were before it "
+        f"({(done.err or done.out).strip()[-200:]}): run `git -C {repo} reset -q -- {EVENTS} "
+        f"{BLOBS}` before anything is committed by hand"
+    )
 
 
 def _uncommitted_blob_note(paths: list[str], why: str) -> str:

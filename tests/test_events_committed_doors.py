@@ -458,11 +458,17 @@ def test_an_event_commit_is_not_made_unsigned_when_git_cannot_say(repo, monkeypa
     assert _git(repo, "rev-parse", "HEAD") == head
 
 
-def test_an_event_commit_is_signed_where_the_project_signs(repo, monkeypatch):
+def test_every_event_commit_is_signed_where_the_project_signs(repo, monkeypatch):
     from ddflow.services import eventcommit
 
     _project(repo)
-    _dirty_shard(repo)
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    digest = "ab" * 32
+    blob = repo / ".ddflow" / "blobs" / digest[:2] / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("{}")
+    with shard.open("a") as f:  # evidence out of line: it lands in a commit of its own, first
+        f.write(f'{{"kind": "x", "e": {{"$blob": "sha256:{digest}"}}}}\n')
     _git(repo, "config", "commit.gpgsign", "true")
     real, made = eventcommit.W.git, []
 
@@ -473,8 +479,8 @@ def test_an_event_commit_is_signed_where_the_project_signs(repo, monkeypatch):
         return real(root, *args, **kw)
 
     monkeypatch.setattr(eventcommit.W, "git", git)
-    assert eventcommit.commit_shards(repo, "mine")[0]
-    assert made and all("-S" in args for args in made)
+    assert eventcommit.commit_shards(repo, "mine", only=frozenset({shard.name}))[0]
+    assert len(made) == 2 and all("-S" in args for args in made)
 
 
 def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):

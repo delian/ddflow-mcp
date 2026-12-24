@@ -269,6 +269,9 @@ def test_the_temporary_worktree_is_kept_while_its_git_runs_or_somebody_edits_it(
     r = W.merge_into(repo, Config(), "develop", "a", message="m")
     assert not r.ok and "still finishing" in r.err and left.is_dir()
     monkeypatch.undo()
+    (left / "notes.md").unlink()  # a deletion the merge does not make is somebody's change
+    r = W.merge_into(repo, Config(), "develop", "a", message="m")
+    assert not r.ok and "holds changes" in r.err
     (left / "code.py").write_text("resolved by a person\n")
     r = W.merge_into(repo, Config(), "develop", "a", message="m")
     assert not r.ok and "holds changes" in r.err
@@ -369,3 +372,40 @@ def test_the_last_git_of_a_killed_ddflow_is_waited_out(tmp_path, monkeypatch, ar
     assert r.ok is not waits
     if waits:
         assert "4242" in r.err and snapshot(repo) == before
+
+
+def test_a_temporary_worktree_whose_checkout_never_finished_is_removed(tmp_path):
+    repo = dirty_repo(tmp_path)
+    run(repo, "branch", "develop", "main")
+    left = repo / ".ddflow" / "worktrees" / ".merge-develop-x1"
+    run(repo, "worktree", "add", "-q", str(left), "develop")
+    (left / "code.py").unlink()  # killed while git wrote the files; no merge was begun
+    r = W.merge_into(repo, Config(), "develop", "a", message="m")
+    assert r.ok, r.err
+
+
+@pytest.mark.parametrize("fails", [1, 1000])
+def test_a_busy_index_after_an_event_commit_is_waited_for_and_never_silent(
+    tmp_path, monkeypatch, fails
+):
+    """The index would stage the removal of the lines just committed."""
+    from ddflow.services import eventcommit as EC
+
+    repo = dirty_repo(tmp_path)
+    monkeypatch.setattr(EC, "_INDEX_PAUSE_S", 0.0)
+    real, tried = W.git, []
+
+    def git(tree, *a, **kw):
+        if a[:1] == ("reset",):
+            tried.append(1)
+            if len(tried) <= fails:
+                return G.GitResult(128, "", "fatal: Unable to create 'index.lock': File exists.")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha == run(repo, "rev-parse", "HEAD")
+    if fails == 1:
+        assert note == "" and run(repo, "diff", "--cached", "--name-only") == ""
+    else:
+        assert "the index still holds" in note and "reset -q" in note
