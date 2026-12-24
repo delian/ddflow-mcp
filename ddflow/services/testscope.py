@@ -138,7 +138,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
             "([ci].full_suite_interval_s), as the ci gate left it",
             changed_lines=scope.changed_lines,
         )
-    if (scope.scope == "full" and not scope.needs_ci or over) and _unasked(cfg, it, command):
+    if ((scope.scope == "full" and not scope.needs_ci) or over) and _unasked(cfg, it, command):
         return _named_only(cfg, st, it, command, tree, scope)
     return _with_the_cut(scope, command, tree) if over else scope
 

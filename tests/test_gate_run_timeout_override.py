@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.api.gates import _with_run_timeout
 from ddflow.config import Config

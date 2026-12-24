@@ -488,7 +488,8 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
     scope = TSC.unit_tests_scope(cfg, st, it, gdef.command, cwd)
     if scope.scope == "covered" and forced:  # forcing a gate asks for it to run
         scope = TSC.Scope("full", "forced: this gate ran although the ci gate covered it")
-    if scope.scope == "deferred" and forced:
+    # left whole, or run in part: a caller who forces the gate asks for the suite itself
+    if forced and (scope.scope == "deferred" or getattr(scope, "deferred", False)):
         scope = TSC.Scope("full", "forced: this gate ran although its suite was left to the run")
     if scope.needs_ci and not forced:  # never the whole suite unasked: refuse, say rerun ci
         refusal = O.refused(

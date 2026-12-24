@@ -22,6 +22,7 @@ from ddflow.config import Config
 from ddflow.core.model import GateRecord, Item
 from ddflow.services import testscope as TSC
 from ddflow.services.gates import deferred_outcome as DO
+from ddflow.services.gates.defs import GateDef
 from ddflow.services.testselect import Selected, Selection
 
 SUITE = "pytest -q tests"
@@ -175,6 +176,17 @@ def test_a_whole_suite_run_is_announced_before_it_starts(gate, command, scope, s
     assert bool(heard) is said
     if said:
         assert "WHOLE suite" in heard[0] and command in heard[0]
+
+
+@pytest.mark.parametrize("forced", [False, True])
+def test_force_is_the_callers_way_to_ask_for_the_whole_suite(monkeypatch, forced):
+    part = TSC.Scope("selected", "a hub", command="pytest a.py", deferred=True)
+    monkeypatch.setattr(TSC, "unit_tests_scope", lambda *a: part)
+    gdef = GateDef(id="unit_tests", command=SUITE)
+    scope, got, _ = GRUN._scoped(None, None, None, None, NS(id="T1"), gdef, None, {}, forced)
+    assert (scope.scope, got.command) == (
+        ("full", SUITE) if forced else ("selected", "pytest a.py")
+    )
 
 
 # --- end to end -----------------------------------------------------------------------------
