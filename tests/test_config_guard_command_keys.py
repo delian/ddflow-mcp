@@ -39,6 +39,9 @@ JUDGING = {
     "lease.claim_needs_author": False,
     "agent.reviewer_independence": "off",
     "chore.skip_gates": ["critic"],
+    "evaluation.max_miss_rate": 1.0,
+    "gates.rate_max_fail": 1.0,
+    "perf_metrics.budget_gate_p90_s": 99999.0,
 }
 FREE = {
     "lease.ttl_s": 60,
@@ -107,6 +110,12 @@ def test_a_field_that_decides_what_a_gate_runs_or_how_it_is_judged(proj, field):
     block = f"[gate.unit_tests]\n{field} = {said}\n"
     refused = CW.apply_edit(proj, CW.AppendText(block), layer="local", agent=AGENT)
     assert f"gate.unit_tests.{field}" in refused.error, refused.error
+
+
+def test_repeating_locally_what_the_committed_file_says_changes_nothing(proj):
+    (proj / ".ddflow" / "config.toml").write_text('[gate.unit_tests]\ncwd = "repo"\n')
+    assert not _write(proj, "gate.unit_tests.cwd", "repo").error
+    assert "gate.unit_tests.cwd" in _write(proj, "gate.unit_tests.cwd", "worktree").error
 
 
 def test_a_gate_an_agent_adds_may_say_what_it_asks(proj):

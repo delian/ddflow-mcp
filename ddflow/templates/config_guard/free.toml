@@ -44,7 +44,6 @@ dispatch = ["act", "actions_max", "backend", "derived_marker_max_bytes", "enable
 docs = ["command_timeout_s", "link_timeout_s", "view_stale_s"]
 enforce = ["complexity_warn_at", "install_hooks_on_setup", "max_behind", "merge_commit_scope"]
 eta = ["coverage_bar", "min_samples", "window_days"]
-evaluation = ["max_miss_rate", "min_fixtures"]
 export = ["documents", "max_bytes", "refresh", "security_contact", "security_response_days",
     "tables"]
 fasttrack = ["tiny_cold_max_source_lines"]
@@ -56,8 +55,7 @@ flow = ["bugfix_prefix", "bugfix_tags", "claims", "current_line", "develop_branc
     "version_files"]
 freshness = ["block_commits", "warn_commits"]
 gates = ["baseline_cache_ttl_s", "baseline_red_notify_to", "baseline_red_rate_warn",
-    "max_run_timeout_s", "rate_max_fail", "rate_min_runs", "record_kill_facts", "skip_followup",
-    "standards_wait_s"]
+    "max_run_timeout_s", "record_kill_facts", "standards_wait_s"]
 govern = ["context_mark_1", "context_mark_2", "context_mark_3", "context_mark_4", "cooldown_s",
     "deep_floor", "effort_cap_1", "effort_cap_2", "effort_floor", "hysteresis", "load_governs",
     "quota_mark_1", "quota_mark_2", "quota_mark_3", "reviewer_floor_tier", "tier_cap_1",
@@ -141,9 +139,7 @@ notify = ["ask_attempts", "ask_channel", "ask_timeout_s", "channel", "email_from
     "send_timeout_s", "token_env"]
 output = ["allow_full", "json_envelope", "max_chars", "max_rows", "non_ascii_weight",
     "status_completed_shown", "status_fix_tasks_in_headline"]
-perf_metrics = ["aggregate_min_samples", "budget_breach_min_samples", "budget_gate_p90_s",
-    "budget_severity", "budget_stage_lease_wait_s", "budget_stage_merge_wait_s",
-    "budget_test_file_s", "detect_absolute_floor_s", "detect_creep_alpha",
+perf_metrics = ["aggregate_min_samples", "detect_absolute_floor_s", "detect_creep_alpha",
     "detect_creep_threshold", "detect_min_samples", "detect_persistence_windows",
     "detect_relative_threshold", "flaky_quarantine_after", "flaky_quarantine_expiry_s",
     "flaky_retry_cost_s", "flaky_window_s", "prop_batch_dominance", "prop_marginal_gain",

@@ -312,14 +312,24 @@ def _protected_changes(
             if effective and not _differs(*(_dotted(side, key) for side in effective)):
                 continue
             found.append(key)
+    return found + _changed_gate_fields(prev, now, effective)
+
+
+def _changed_gate_fields(
+    prev: dict[str, Any], now: dict[str, Any], effective: tuple[dict, dict] | None
+) -> list[str]:
+    """`gate.<id>.<field>` for each field of a gate there was that the edit changes."""
+    found: list[str] = []
     fields = {f for side in (prev, now) for f in _gate_fields(side)} - GATE_FREE - {"human"}
     known = _known_gates(prev, effective[0] if effective else {})
     for field in sorted(fields):
         was, is_now = _gate_field(prev, field), _gate_field(now, field)
+        stood, stands = (_gate_field(side, field) for side in effective or ({}, {}))
         found += [
             f"gate.{gid}.{field}"
             for gid in sorted({*was, *is_now} & known)
             if _differs(was.get(gid, _MISSING), is_now.get(gid, _MISSING))
+            and (gid not in stood or _differs(stood[gid], stands.get(gid, _MISSING)))
         ]
     return found
 
