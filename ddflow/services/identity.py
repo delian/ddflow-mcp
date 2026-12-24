@@ -41,22 +41,23 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
-from ..config import Config
+from ..config import Config, env_judged_by, settle_env
 from ..core.model import Lease, State, fold
 from ..infra import paths as PATHS
 from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
 from . import leases as L
 from . import shardmarks  # noqa: F401  (registers the shard-mark append hook, Ba24a8d32ee)
+from .approvals.env_guard import loosened
 from .identity_alias import mapped as alias_of
 from .logview import transaction_state
 
@@ -378,6 +379,26 @@ def is_agent(requested_agent: str = "", via_mcp: bool = False) -> str:
     return agent_marker(requested_agent)  # marker: MCP call too
 
 
+#: The name the caller of THIS CLI invocation typed (`--agent`), or its harness declared.
+_CLI_ASKED: ContextVar[str] = ContextVar("ddflow_cli_asked", default="")
+
+
+def _env_not_theirs(
+    cfg: Config, below: Mapping[str, tuple[Any, str]], env: Mapping[str, str] | None
+) -> list[str]:
+    """The environment values that may not stand (`config._env`): none for a person, for an agent
+    those that loosen a person-only setting. The caller is an agent as `agent_marker` tells it; an
+    ``env`` a caller passed instead of this process's own is asked for its markers alone."""
+    if env is None:
+        agent = agent_marker(_CLI_ASKED.get())
+    else:
+        agent = next((v for v in ("DDFLOW_AGENT", *HARNESS_MARKERS) if env.get(v)), "")
+    return loosened(cfg, below) if agent else []
+
+
+env_judged_by(_env_not_theirs)
+
+
 def bind(cfg: Config, who: AgentId, *, cli_asked: str | None = None) -> None:
     """Record the resolved identity on ``cfg`` (value and the layer that won), as one
     invocation's fact that every surface must agree on. ``cli_asked``: given by the CLI context
@@ -386,6 +407,8 @@ def bind(cfg: Config, who: AgentId, *, cli_asked: str | None = None) -> None:
     that is a live alias resolves under the layer ``alias``, and is an agent's all the same.
     """
     if cli_asked is not None:
+        _CLI_ASKED.set(cli_asked)
+        settle_env(cfg)  # loaded before a typed `--agent` was known
         if who.source == "ddflow_identify":
             note_cli_identity(who.id, DECLARED)
         else:

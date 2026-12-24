@@ -31,6 +31,7 @@ FAMILIES = ("A", "B", "C")
 #: sites. Their marker calls are pinned too ("module:function" -> count), so a new refusal
 #: cannot hide in them either.
 INFRASTRUCTURE: dict[str, int] = {
+    "ddflow/services/identity.py:_env_not_theirs": 1,  # drops an environment value, gates no verb
     "ddflow/services/identity.py:is_agent": 1,  # defines is_agent over agent_marker
     "ddflow/services/actors.py:_role": 1,  # resolves an identity to a role for the ask engine
     "ddflow/api/surf_setup.py:reviewer_agent_marker": 1,

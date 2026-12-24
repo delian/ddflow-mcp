@@ -52,6 +52,20 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     return outcome, ""
 
 
+def settle_unit_tests(outcome: str, scope: Any, evidence: dict[str, Any]) -> tuple[str, str]:
+    """``(outcome, reason)`` of a unit_tests run of ``scope`` (`testscope.Scope`, None for a gate
+    without one). A pass of tests that stood in for the whole suite is partial and marked
+    ``deferred`` in ``evidence``: the scheduled run settles it. Every other outcome is kept and
+    not marked, a baseline-red partial included (that one is a person's to accept)."""
+    if outcome != "passed" or scope is None or not getattr(scope, "deferred", False):
+        return outcome, ""
+    evidence["deferred"] = True
+    return (
+        "partial",
+        f"the tests it could name passed; it awaits the scheduled whole-suite run: {scope.why}",
+    )
+
+
 def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     """Whether ``item``'s ``gate`` (ci or unit_tests) is a deferred partial: it awaits the
     scheduled whole-suite run (only such an item requests one)."""
@@ -61,7 +75,14 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     ev = rec.evidence or {}
     if gate == "ci":
         return is_deferred(LB.value(ev, "ci_scope"))
-    return ev.get("scope") == "deferred"
+    # ran nothing and left it all, or passed the tests it could name and left the rest
+    return ev.get("scope") == "deferred" or ev.get("deferred") is True
+
+
+def leaves_suite_to_run(item: Any) -> bool:
+    """Whether ``item`` needs the scheduled whole-suite run: its ci or its unit_tests gate was left
+    to it. The merge requests the run for such an item; without it nothing would settle the gate."""
+    return any(awaits_deferred_run(item, gate) for gate in ("ci", "unit_tests"))
 
 
 #: The record of a red-main proof that deferred the suite of an item whose ci did not run: not
@@ -85,6 +106,17 @@ def awaits_red_proof_run(item: Any) -> bool:
         return landed != scope.get("sha")
     # an older record names no landing: a settlement older than the record is an earlier one
     return not _not_before(ci.at, rec.at)
+
+
+def gates_to_settle(item: Any) -> list[str]:
+    """The gates the scheduled run records for ``item`` (None: an item it cannot look up): the
+    ones left to it. A ci that passed its own selection keeps that record when only unit_tests
+    was left; with nothing marked, ci is what the run speaks for, as before."""
+    unit = item is not None and awaits_deferred_run(item, "unit_tests")
+    if not unit:
+        return ["ci"]
+    own_ci = awaits_deferred_run(item) or awaits_red_proof_run(item)
+    return ["ci", "unit_tests"] if own_ci else ["unit_tests"]
 
 
 def _when(text: str) -> datetime | None:

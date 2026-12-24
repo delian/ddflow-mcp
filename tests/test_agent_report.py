@@ -8,12 +8,15 @@ the log, so the report cannot drift from the record."""
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
+from _cli_helpers import run_cli_each
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
 
@@ -23,17 +26,27 @@ from ddflow.services import report_render as RT
 TEST_FILE = "def test_a():\n    pass\n"
 
 
+def _all_ok(repo, *calls: list[str]) -> list[str]:
+    """The stdout of each CLI call, all made in one process; every one must succeed."""
+    got = run_cli_each(repo, list(calls))
+    for argv, (code, out, err) in zip(calls, got, strict=True):
+        assert code == 0, f"{argv}: {out}{err}"
+    return [out for _, out, _ in got]
+
+
 def _land(repo, late: bool = False, main_moves: bool = False):
     """T1: worked in its worktree, every gate passed (the reviewers by a cross-family model),
     merged and completed, with a bug filed against it."""
-    run_cli(repo, "init")
+    _all_ok(repo, ["init"])
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
-    run_cli(repo, "task", "add", "T1", "--title", "Widen the widget", "--globs", "a.py")
-    run_cli(repo, "bug", "found", "--id", "BX1", "--summary", "found on the way", "--item", "T1")
-    code, out, err = run_cli(repo, "--json", "claim", "T1")
-    assert code == 0, err
-    tree = Path(json.loads(out)["worktree"])
+    *_, claimed = _all_ok(
+        repo,
+        ["task", "add", "T1", "--title", "Widen the widget", "--globs", "a.py"],
+        ["bug", "found", "--id", "BX1", "--summary", "found on the way", "--item", "T1"],
+        ["--json", "claim", "T1"],
+    )
+    tree = Path(json.loads(claimed)["worktree"])
     (tree / "a.py").write_text("a = 1\n")
     _git(tree, "add", "a.py")
     _git(tree, "commit", "-qm", "widen")
@@ -45,23 +58,59 @@ def _land(repo, late: bool = False, main_moves: bool = False):
         # merge refuses a stale ci/unit_tests outcome (Bd6e420f545), so those two run again on
         # the late head; the review gates keep describing the earlier tree, which merge
         # refuses too by default (B978b46ac45): this project checks the command gates only
-        assert run_cli(repo, "config", "merge.fresh_gates", '["ci", "unit_tests"]')[0] == 0
-        for gate in ("ci", "unit_tests"):
-            run_cli(repo, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", gate)
+        again = (
+            ["gate", "record", "T1", gate, "--outcome", "passed", "--evidence", gate]
+            for gate in ("ci", "unit_tests")
+        )
+        _all_ok(repo, ["config", "merge.fresh_gates", '["ci", "unit_tests"]'], *again)
     if main_moves:  # the base gains a file the item never touched, after the gates passed
         (repo / "other.py").write_text("o = 1\n")
         _git(repo, "add", "other.py")
         _git(repo, "commit", "-qm", "unrelated work on main")
-    code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
-    assert code == 0, out + err
-    code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-5")
-    assert code == 0, out + err
+    model = ["--model", "claude-opus-5"]
+    _all_ok(repo, ["merge", "T1", *model], ["complete", "T1", *model])
     return repo
 
 
+@pytest.fixture(scope="module")
+def landed_template(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("landed") / "proj"
+
+
 @pytest.fixture
-def done(repo):
-    return _land(repo)
+def done(repo, landed_template):
+    """The landed repository, made once per worker and copied for each later test, which still
+    gets a tree of its own (B62467afd47: every test made its own, about 90 s of CPU each)."""
+    return _landed_copy(repo, landed_template)
+
+
+#: The most CLI processes `_land` may start: three of its own, and `pass_pipeline`'s one for the
+#: gate list and one for each of the ten gates. A start for each command made it 16.
+LAND_STARTS = 14
+
+
+def _starts_file(template: Path) -> Path:
+    return template.with_name("starts.json")
+
+
+def _landed_copy(repo: Path, template: Path) -> Path:
+    if template.is_dir():
+        shutil.rmtree(repo)
+        shutil.copytree(template, repo, symlinks=True)
+        return repo
+    starts: list[str] = []
+    real = _cli_helpers._python
+
+    def counted(root, args, said, stdin=None):
+        starts.append(said)
+        return real(root, args, said, stdin)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_cli_helpers, "_python", counted)
+        _land(repo)
+    shutil.copytree(repo, template, symlinks=True)
+    _starts_file(template).write_text(json.dumps(starts))
+    return repo
 
 
 def report(repo, *argv):
@@ -77,6 +126,30 @@ def test_the_report_names_the_item_the_landing_and_every_gate(done):
     assert "merged " in out and "commits " in out
     for gate in ("research", "implement", "rubber_duck", "critic", "merge"):
         assert f"- {gate}: passed" in out, gate
+
+
+def test_landing_the_project_starts_few_processes(done, landed_template):
+    """B62467afd47: the setup's CLI starts were most of the 420 s it passed on a busy host."""
+    starts = json.loads(_starts_file(landed_template).read_text())
+    assert 0 < len(starts) <= LAND_STARTS, starts
+
+
+def test_the_project_is_landed_once_and_each_test_gets_its_own_copy(tmp_path, monkeypatch):
+    """B62467afd47: every test landed a project of its own."""
+    landed: list[Path] = []
+
+    def land(repo):
+        landed.append(repo)
+        (repo / "a.py").write_text("landed\n")
+
+    monkeypatch.setitem(globals(), "_land", land)
+    repos = [tmp_path / name for name in ("one", "two", "three")]
+    for repo in repos:
+        repo.mkdir()
+        _landed_copy(repo, tmp_path / "template")
+        assert (repo / "a.py").read_text() == "landed\n"
+        (repo / "a.py").write_text("changed by its test\n")  # must not reach the next copy
+    assert landed == repos[:1]
 
 
 def test_a_reviewer_gate_carries_its_model_and_family(done):

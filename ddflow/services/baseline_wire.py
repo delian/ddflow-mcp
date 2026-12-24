@@ -370,6 +370,10 @@ def start_measure(
             if single and (other := _alive_elsewhere(repo, path)):
                 return other
             atomic_write(path, "{}")  # the claim, before the launch
+            sys.stderr.write(
+                f"[baseline].measure = auto: starting the WHOLE suite on a copy of {sha[:12]} to "
+                f"record what fails there: {command}\n"
+            )
             try:
                 pid = jobs.launch(
                     shlex.join(_argv(repo, sha, command)), Path(repo), path.with_suffix(LOG_SUFFIX)

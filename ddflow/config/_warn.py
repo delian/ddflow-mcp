@@ -68,6 +68,18 @@ def _warn_unknown(
     )
 
 
+def warn_ignored_env(key: str, name: str) -> None:
+    """Say, once per process, that an agent's environment value was dropped."""
+    if ("env", key) in _WARNED:
+        return
+    _WARNED.add(("env", key))
+    _say(
+        f"{name} is ignored: {key} may be loosened only by a person, and this command is an "
+        f"agent's. A person sets it in their own shell or a config file; an agent asks with "
+        f"`ddflow config --set {key} VALUE --approval request`."
+    )
+
+
 def _dropped_list_entries(below: Any, value: Any) -> list[Any] | None:
     """Entries ``value`` (a later layer's list) dropped that ``below`` (the accumulated,
     higher layer's list) held: the entries whose set the lower layer replaced out of

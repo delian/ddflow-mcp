@@ -79,7 +79,8 @@ def test_a_larger_task_says_so(repo):
     _task(repo, "T1", lines=40)
     _ci(repo, "T1")
     g = _gate(repo, "T1")
-    assert g["scope"] == "full" and "(small is under 20)" in g["why"], g
+    assert g["scope"] == "selected" and "(small is under 20)" in g["why"], g
+    assert "left to the scheduled run" in g["why"], g
 
 
 def test_a_change_no_test_reaches_says_so(repo):
@@ -91,7 +92,7 @@ def test_a_change_no_test_reaches_says_so(repo):
     _commit(wt, "a change no test reaches")
     _ci(repo, "fix-B1")
     g = _gate(repo, "fix-B1")
-    assert g["scope"] == "full" and "no test reaches" in g["why"], g
+    assert g["scope"] == "deferred" and "no test reaches" in g["why"], g
 
 
 def test_uncommitted_edits_after_ci_say_the_tree_changed(repo):

@@ -765,13 +765,21 @@ now, with nothing uncommitted** (ci tests the committed HEAD), `ddflow gate run 
 bug) or a **small task** (fewer than `gates.unit_tests_small_lines` changed lines since its
 base, default 150) runs only that selection, plus the pytest regression tests of the bugs
 it fixes, and its evidence says so: `scope = "selected"`, `scope_why`, `changed_lines` and
-`selected_tests` (each path with why). So run `ci` first. Everything else runs the whole
-suite in `unit_tests`, in parallel, because a targeted run hides breakage that was already
-there: a ci that has no outcome, was skipped, could not run, failed, ran over uncommitted
-edits or on another commit (an edit after it); a phase, a promotion, a larger task; `gates.unit_tests_scope = "full"`;
-and any selection that cannot be made -- no base, git cannot say what changed, no test
-reaches the change (running nothing would pass vacuously), or a command that does not run
-pytest. `scope_why` names which.
+`selected_tests` (each path with why). So run `ci` first: with a ci that has no outcome, was
+skipped, could not run, or ran over uncommitted edits or on another commit, the gate refuses and
+says to rerun it.
+
+**A gate never starts the whole suite unasked.** Where only a fallback would take it -- a larger
+task, a ci that failed, a changed hub module, no test reaches the change, git cannot say what
+changed, a command that cannot be narrowed -- the gate runs the tests it can name. A pass is then
+`partial`, never `passed`: the scheduled whole-suite run settles it
+([deferred full suite](deferred-full-suite.md)). The whole suite runs in `unit_tests` only for
+`gates.unit_tests_scope = "full"`, a phase or a promotion, `ci.full_suite_interval_s = 0` (no
+scheduled run), or a caller's recorded `--force`, and the gate says so before it starts.
+`scope_why` names the reason.
+
+A new failure is judged against the base by running only the failing tests there. Measuring the
+whole base suite is off by default; `ddflow config baseline.measure auto` switches it back on.
 
 | knob | default | meaning |
 |---|---|---|
@@ -779,8 +787,9 @@ pytest. `scope_why` names which.
 | `gates.unit_tests_small_lines` | `150` | changed lines under which a task is small; `0` = only bug fixes select |
 
 **Running the whole suite in ci.** An item's `ci` gate takes only the tests its change reaches
-plus the always-run guards (`[ci].tests_scope = "selected"`, the default), and widens itself to
-the whole suite for a hub, a conftest or a change nothing selects. To ask for the whole suite
+plus the always-run guards (`[ci].tests_scope = "selected"`, the default). For a hub, a conftest or
+a change nothing selects it leaves the whole suite to the scheduled run when a guard can run in its
+place, and widens itself to the whole suite when none can. To ask for the whole suite
 yourself there are three ways, safest first:
 
 | way | reaches | note |

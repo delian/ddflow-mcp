@@ -57,8 +57,11 @@ from .deferred_outcome import (  # noqa: F401
     awaits_red_proof_run,
     cut_counts,
     cut_reason,
+    gates_to_settle,
     is_deferred,
+    leaves_suite_to_run,
     settle_deferred,
+    settle_unit_tests,
 )
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
@@ -276,4 +279,10 @@ from .testcmd import (  # noqa: F401
     suggested_test_command,
     summary_lines,
     uses_pytest,
+)
+from .unanswered import (  # noqa: F401
+    is_round,
+    settled_over_failure,
+    unanswered_failures,
+    why_unanswered,
 )

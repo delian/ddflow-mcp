@@ -82,6 +82,7 @@ class Shim:
         env: Mapping[str, str] | None = None,
         called_from: Path | None = None,
         src_root: Path | None = None,
+        own: ST.Scan | None = None,
     ):
         self.repo, self.argv, self.env = Path(repo), worker_argv, env
         self.lim = {**DEFAULTS, **clamp(dict(limits or {}))}
@@ -108,6 +109,8 @@ class Shim:
         self.snapshot: dict[str, Any] | None = None
         self.version = __version__  # what a snapshot must have been written by (fresh.servable)
         self.src_root = Path(src_root) if src_root else ST.package_root()
+        self.own = ST.own_scan(self.src_root) if own is None else own  # the code this shim runs
+        self.own_said = False
         self.src_checked = float("-inf")  # monotonic time of the last source look
         self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
@@ -373,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     if "--repo" in args and args.index("--repo") == len(args) - 1:
         sys.stderr.write("ddflow-mcp: --repo needs a path\n")
         return 2
+    own = ST.own_scan(ST.package_root())  # before anything slow: what was just imported
     repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
     for stream in (sys.stdin, sys.stdout):
         try:
@@ -383,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     start = Path(repo_arg or env.get("DDFLOW_REPO") or Path.cwd())
     repo = find_repo(start, {"DDFLOW_REPO": str(start)})
     argv_w = [sys.executable, "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
-    shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start)
+    shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start, own=own)
     return shim.run(sys.stdin, sys.stdout)
 
 

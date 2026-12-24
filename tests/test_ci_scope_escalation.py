@@ -131,7 +131,7 @@ def test_unit_tests_does_not_widen_a_failed_selected_ci_to_the_whole_suite(monke
 
 def test_covered_by_a_full_ci_needs_a_pytest_summary(monkeypatch, tmp_path):
     """B847e0494de: a ci recorded scope=full whose test hook ran no pytest (no changed file in
-    its pre-commit range) covers nothing, so the unit_tests gate runs the whole suite itself; a
+    its pre-commit range) covers nothing, so the unit_tests gate still owes the whole suite; a
     full run WITH a pytest summary still covers it."""
     monkeypatch.setattr(TSC, "changed_lines", lambda tree, base: 3)
     monkeypatch.setattr(TSC.W, "repo_root", lambda t: tmp_path)
@@ -153,7 +153,11 @@ def test_covered_by_a_full_ci_needs_a_pytest_summary(monkeypatch, tmp_path):
     no_summary = TSC.unit_tests_scope(
         cfg, NS(bugs={}), _it({"ci_scope": {"scope": "full", "sha": "abc123"}}), "pytest", tmp_path
     )
-    assert no_summary.scope == "full" and "no pytest summary" in no_summary.why
+    # covered by nothing: the suite is owed to the scheduled run, not started here
+    assert no_summary.scope == "deferred" and "no pytest summary" in no_summary.why
+    cfg.ci.full_suite_interval_s = 0  # no scheduled run to owe it to
+    bare = _it({"ci_scope": {"scope": "full", "sha": "abc123"}})
+    assert TSC.unit_tests_scope(cfg, NS(bugs={}), bare, "pytest", tmp_path).scope == "full"
     with_summary = _it({"ci_scope": {"scope": "full", "sha": "abc123"}, "summary": ["1 passed"]})
     assert (
         TSC.unit_tests_scope(cfg, NS(bugs={}), with_summary, "pytest", tmp_path).scope == "covered"

@@ -476,6 +476,7 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "retire_max_s",
         "max_line_bytes",
         "stale_swap",
+        "stale_check_every_s",
         "init_max_age_s",
         "announce",
         "observe_timeout_s",
@@ -485,6 +486,22 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "observe_cache_days",
     }
     assert S.problems(snap) == []
+
+
+def test_the_source_look_interval_is_a_setting_of_its_own(tmp_path):
+    """`[mcp].stale_check_every_s` is the server's look at the installed version, not this one."""
+    from ddflow.mcpshim.limits import DEFAULTS, limits_for
+    from ddflow.surfaces import ifacesnap
+
+    repo = _git(tmp_path / "r")
+    assert ifacesnap.limits(_server(repo))["stale_check_every_s"] == DEFAULTS["stale_check_every_s"]
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text("[mcp]\nshim_stale_check_every_s = 7.5\nstale_check_every_s = 1.0\n")
+    srv = _server(repo)
+    assert ifacesnap.limits(srv)["stale_check_every_s"] == 7.5
+    ifacesnap.write(srv, instructions="x")
+    assert limits_for(repo)["stale_check_every_s"] == 7.5, "the shim reads it"
 
 
 def test_a_connection_without_a_client_name_records_an_empty_client(tmp_path):

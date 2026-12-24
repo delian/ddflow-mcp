@@ -17,7 +17,7 @@ from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
 from ..services.ci.member_probe import FOUND, Culprit
 from ..services.gates import runner as GR
-from ..services.gates.deferred_outcome import awaits_deferred_run
+from ..services.gates.deferred_outcome import gates_to_settle
 from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.logview import transaction_state
@@ -218,8 +218,8 @@ class SuiteRun:
 def record_deferred_outcome(
     repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
 ) -> None:
-    """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
-    (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
+    """Record what the scheduled run settled for ``item``: each gate left to it (`gates_to_settle`)
+    becomes passed or failed (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
     awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
     into the scope so a re-landing is never read as settled by a run of the earlier one."""
     if state not in (D.PASSED, D.FAILED):
@@ -229,11 +229,7 @@ def record_deferred_outcome(
         note += f"; failing: {', '.join(verdict.failing[:8])}"
     if log := (getattr(verdict, "evidence", None) or {}).get("output_log"):
         note += f"; full output: {log}"
-    gates = ["ci"]
-    held = _load(repo, agent)[2].items.get(item)
-    if held is not None and awaits_deferred_run(held, "unit_tests"):
-        gates.append("unit_tests")  # the gate that left its whole suite to this run too
-    for gate in gates:
+    for gate in gates_to_settle(_load(repo, agent)[2].items.get(item)):
         record(
             repo,
             item,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import _gitquiet
 import pytest
-from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli  # noqa: F401
+from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli, run_setup  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # Launch lines -- the MCP entries and hooks tests install -- point at THIS tree. From a
@@ -334,18 +334,23 @@ def pass_pipeline(
     Exists because `gates.require_outcome` makes silence block completion: a test that
     only wants a finished item, as a fixture for something else, should not have to
     restate the whole quality pipeline to get one.
+
+    All records run in one process: a process each made a long test pass its 420 s limit on a busy
+    host (Btests-merge-queue-420s).
     """
     import json as _json
 
     code, out, err = run_cli(repo, "--json", "gate", "status", item)
     assert code == 0, f"gate status {item}: {out}{err}"
+    records = []
     for gate in _json.loads(out)["pipeline"]:
         if gate in omit:
             continue
         extra = ["--evidence", f"{gate} evidence"]
         if gate in ("rubber_duck", "critic"):
             extra += ["--model", reviewer]
-        run_cli(repo, "gate", "record", item, gate, "--outcome", "passed", *extra)
+        records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
+    run_setup(repo, *records)
 
 
 def finish(repo: Path, item: str, *args: str, model: str = "claude-opus-5") -> tuple[int, str, str]:

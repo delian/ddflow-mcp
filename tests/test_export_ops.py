@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import count_starts, run_setup
 from conftest import run_cli
 
 from ddflow import api
@@ -26,11 +27,14 @@ from ddflow.services.export import write as W
 
 @pytest.fixture
 def proj(repo: Path) -> Path:
-    assert run_cli(repo, "init")[0] == 0
-    assert run_cli(repo, "phase", "add", "P1", "--title", "Billing", "--globs", "src/**")[0] == 0
-    assert run_cli(repo, "task", "add", "P1.T1", "--phase", "P1", "--title", "Tax rules")[0] == 0
-    bug = ("bug", "found", "--summary", "tax rounds wrong", "--item", "P1.T1", "--no-task")
-    assert run_cli(repo, *bug)[0] == 0  # --no-task: `open_tasks` below counts the hand-filed ones
+    run_setup(
+        repo,
+        ["init"],
+        ["phase", "add", "P1", "--title", "Billing", "--globs", "src/**"],
+        ["task", "add", "P1.T1", "--phase", "P1", "--title", "Tax rules"],
+        # --no-task: `open_tasks` below counts the hand-filed ones
+        ["bug", "found", "--summary", "tax rounds wrong", "--item", "P1.T1", "--no-task"],
+    )
     return repo
 
 
@@ -152,14 +156,19 @@ def test_show_hidden_brings_the_internal_batches_back(proj):
     assert "Inner batch" in _results(api.export_documents(proj, "roadmap"))[0]["text"]
 
 
-def test_print_is_capped_with_an_explicit_truncation_field(proj):
-    for i in range(30):
-        run_cli(proj, "phase", "add", f"PX{i}", "--title", f"Phase number {i}", "--globs", "x/**")
+def test_print_is_capped_with_an_explicit_truncation_field(proj, monkeypatch):
+    starts = count_starts(monkeypatch)
+    phases = range(30)
+    run_setup(
+        proj,
+        *(["phase", "add", f"PX{i}", "--title", f"Phase {i}", "--globs", "x/**"] for i in phases),
+    )
     full = _results(api.export_documents(proj, "roadmap", max_bytes=0))[0]
     cut = _results(api.export_documents(proj, "roadmap", max_bytes=900))[0]
     assert full["truncated"] is False
     assert cut["truncated"] is True and cut["truncated_more"] > 0
     assert cut["bytes"] <= 900 and "[truncated:" in cut["text"]
+    assert len(starts) == 1, starts  # 30 of them passed 420 s in ci
 
 
 def test_unknown_kind_is_refused_with_the_list_of_kinds(proj):

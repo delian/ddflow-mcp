@@ -6,9 +6,11 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import gates as GD
+from ...services import logblobs as LB
 from ...services.gates.failed_review import _complete_full_review, _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.gates.unanswered import is_round, why_unanswered
 from .records import _unrechecked_confirmed
 
 
@@ -61,6 +63,32 @@ def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
     )
 
 
+def _record_settled(log, cfg, it, gate: str, evidence: dict[str, Any], by: str) -> None:
+    """Record ``gate`` passed on its settled triage, credited to ``by``, the round's reviewer."""
+    GD.record(log, cfg, it.id, gate, "passed", reason="", evidence=evidence, by=by)
+
+
+def _record_refutation_pass(log, cfg, it, gate: str, rec, counts: dict[str, int]) -> None:
+    """Record ``gate``'s failed round ``rec`` passed ON REFUTATION, each probe as evidence."""
+    mine = it.triage.get(gate, {})
+    found = LB.full(rec.evidence or {}).get("chunk_findings") or []
+    refutations = [
+        {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
+        for n, f in enumerate(found, 1)
+        if mine.get(f["digest"], {}).get("verdict") == "refuted"
+    ]
+    mark = {
+        "passed_on_refutation": {
+            "refuted": counts["refuted"],
+            "confirmed": counts["confirmed"],
+            "rounds": _rounds_used(it, gate),
+            "max_rounds": cfg.review.max_rounds,
+            "refutations": refutations,
+        }
+    }
+    _record_settled(log, cfg, it, gate, {**(rec.evidence or {}), **mark}, rec.by)
+
+
 def _release_settled(
     log,
     cfg,
@@ -84,16 +112,8 @@ def _release_settled(
             "reviewed_head": recorded.get("reviewed_head"),
             "digests": resolved,
         }
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        reason="",
-        evidence={**recorded, **mark},
-        by=rec.by if rec is not None else "",
-    )
+    by = rec.by if rec is not None else ""
+    _record_settled(log, cfg, it, gate, {**recorded, **mark}, by)
     flag = "ON REFUTATION (flagged)" if counts.get("refuted") else "(findings fixed)"
     tag = f"{it.id}.{gate}" if it is not None else gate
     text = (
@@ -136,6 +156,8 @@ def _settle_after_cap(
     rec = it.gates.get(gate)
     if cap <= 0 or used < cap or (rec is not None and rec.outcome == "passed"):
         return ""
+    if other := why_unanswered(it, gate):  # triage answers its own round, no other verdict
+        return f"{gate} stays {rec.outcome if rec is not None else 'failed'}: {other}"
     if stale and not _movement_is_confirmed_fix(counts, moved, it, gate):
         # A stale round blocks a pass unless the moved tree is exactly the confirmed
         # findings' fixes (B-review-round-budget-no-fix-path): a pure refutation says the
@@ -159,16 +181,11 @@ def _settle_after_cap(
     # fixed) is a fix: passed, shown as fixed, never in `gate list --refuted` (B1396d7bd55).
     refuted = counts["refuted"]
     mark = _settle_mark(counts, used, cap)
-    GD.record(
-        log,
-        cfg,
-        it.id,
-        gate,
-        "passed",
-        by=rec.by if rec is not None else "",
-        reason="",
-        evidence={**_review_evidence(it, gate), **mark},
-    )
+    evidence = _review_evidence(it, gate)
+    # Credited to the reviewer of the settled round: a later hand record names somebody else.
+    hand = rec is None or not is_round(rec.evidence)
+    by = str(evidence.get("model") or "") if hand else rec.by
+    _record_settled(log, cfg, it, gate, {**evidence, **mark}, by)
     verdicts = (
         f"every one of the {counts['findings']} finding(s) has a verdict with its probe "
         f"({refuted} refuted, {counts['confirmed']} confirmed) after {used} of {cap} review rounds"
@@ -312,13 +329,14 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
     over a CONFIRMED finding whose fix is at that reviewed head is released too, because
     the delta that would re-check the fix is empty (B-tk-delta-round-empty); anything else
     stays as recorded, and the answer says which."""
-    counts = _held_and_settled(it, gate)
+    other = why_unanswered(it, gate)
+    counts = None if other else _held_and_settled(it, gate)
     if counts is not None:
         return _release_settled(log, cfg, it, gate, how, why, counts)
     rec = it.gates.get(gate) if it is not None else None
     stays = rec.outcome if rec is not None else "unreviewed"
     counts = GD.triage_counts(it, gate) or {} if it is not None else {}
-    dropped = _dropped_unrechecked(it, gate) if it is not None else []
+    dropped = _dropped_unrechecked(it, gate) if it is not None and not other else []
     # B-tk-delta-round-empty: a FAILED gate -- or a clean PASS whose historical confirmed
     # finding still blocks merge -- over a CONFIRMED finding whose fix is now AT the reviewed
     # head. `_delta_scope` already said nothing changed since that head, so its complete full
@@ -350,6 +368,8 @@ def _unchanged_delta(log, cfg, it, gate: str, how: str, why: str) -> O.Outcome:
         )
     tag = f"{it.id}.{gate}" if it is not None else gate
     reason = f"{why} No round was counted; {tag} stays {stays}."
+    if other:
+        reason += f" There, {other}."
     untriaged = counts.get("untriaged", 0)
     if untriaged:
         reason += (

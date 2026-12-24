@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from conftest import run_cli
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.config import Config
 from ddflow.services import ci as CI
