@@ -288,11 +288,12 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
     change is the last one to leave out."""
     ordered = sorted(picks.by, key=lambda t: (picks.tier(t), -picks.reach[t], t))
     keep = ordered
-    if max_files > 0 and len(ordered) > max_files:
-        floor = sum(1 for t in ordered if picks.by[t][1] == RANK_CHANGED)
+    bound = [t for t in ordered if t not in picks.governors]
+    if max_files > 0 and len(bound) > max_files:
+        floor = sum(1 for t in bound if picks.by[t][1] == RANK_CHANGED)
         near = max(max_files, floor)
-        keep = ordered[:near] + [t for t in ordered[near:] if t in picks.governors]
-        sel.cut = [Selected(t, *picks.by[t]) for t in ordered[near:] if t not in picks.governors]
+        keep = [*bound[:near], *picks.governors]
+        sel.cut = [Selected(t, *picks.by[t]) for t in bound[near:]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
     sel.backed = set(picks.routed)
 
