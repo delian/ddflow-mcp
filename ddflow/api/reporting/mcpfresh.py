@@ -1,11 +1,13 @@
 """`ddflow doctor` on the MCP server: is it running code that is older than the code on disk?
 
 A stdio server imports ddflow once, so after a checkout change it can serve old code
-(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Three
+(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Four
 findings, all notes (the shim swaps its own worker, so none is a corrupt project):
 
 * a running `ddflow-mcp` shim whose worker started on source that has since changed (the
   shim registers it in `.ddflow/local/mcp-servers/`, `mcpshim.stale`), with the remedy;
+* a running shim whose OWN code has since changed: a worker swap does not replace the shim, so
+  only a restart of the agent (or a reconnect) runs the new one;
 * an agent config whose ddflow entry starts the in-process `ddflow.surfaces.mcp`, which never
   notices a change: it should start the `ddflow-mcp` shim;
 * the `ddflow-mcp` script missing from this Python environment (an install older than the
@@ -48,8 +50,20 @@ def _script_installed() -> bool:
 
 
 def _stale_servers(repo: Path) -> list[dict[str, Any]]:
-    """The records of the running shims whose worker's source has changed since it started."""
-    return [r for r in ST.records(repo) if ST.stamp(ST.scan(r["src_root"])) != r["stamp"]]
+    """The records of the running shims whose worker's source has changed since it started. (A
+    record with no `shim` was written by a ddflow whose stamp cannot be compared.)"""
+    return [
+        r
+        for r in ST.records(repo)
+        if "shim" in r and ST.stamp(ST.scan(r["src_root"])) != r["stamp"]
+    ]
+
+
+def _stale_shims(repo: Path) -> list[dict[str, Any]]:
+    """The records of the running shims whose own code is not the code on disk."""
+    return [
+        r for r in ST.records(repo) if ST.stamp(ST.own_scan(r["src_root"])) != r.get("shim", "")
+    ]
 
 
 def _doctor_notes(repo: Path) -> list[str]:
@@ -64,6 +78,11 @@ def _doctor_notes(repo: Path) -> list[str]:
             notes.append(
                 f"MCP server (pid {rec['pid']}) runs a worker started on ddflow source that has "
                 f"changed since: {how}"
+            )
+        for rec in _stale_shims(repo):
+            notes.append(
+                f"MCP shim (pid {rec['pid']}) runs its own code from before a change on disk, which "
+                "a worker swap does not replace: restart your agent (or reconnect the MCP server)"
             )
         for rel in _legacy_entries(repo):
             notes.append(

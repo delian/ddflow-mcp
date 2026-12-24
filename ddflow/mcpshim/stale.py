@@ -1,10 +1,16 @@
-"""Has the source a worker started on changed since (B183a60f80a)?
+"""Has the source a worker started on changed since (B183a60f80a), and has the shim's own?
 
 A stdio server imports ddflow once and never looks again, so after the checkout changed it
 served old code (`ddflow_claim`: `Lease.__init__() got an unexpected keyword argument
-'session'`). The shim therefore remembers what the package's python files looked like just
-BEFORE it started a worker (`scan`: relative path -> (mtime_ns, size), bounded) and compares
-it with the files now (`changed`); the shim swaps the worker when they differ.
+'session'`). The shim therefore remembers what the package's python files held just BEFORE it
+started a worker (`Source`) and asks it what changed (`Source.changed`); the shim swaps the
+worker when anything did. A swap does not replace the shim itself, so its own files
+(`own_scan`) are compared apart, with what they were when the shim started (B0215ea656a).
+
+A change is a change of CONTENT: a rewrite that keeps size and mtime counts (its ctime moved),
+a touch or a new hard link does not. A look costs one stat per known file and directory;
+directories are listed only when one of them was written, files read only when their stat moved.
+Windows has no such ctime: there a rewrite that keeps size and mtime is not seen.
 
 Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
 must stay small), so its filesystem, pid and PATH reads are direct, as `wire`, `clientstore` and
@@ -17,15 +23,24 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import zlib
 from pathlib import Path
 
-#: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
+from .wire import log
+
+#: At most this many python files are looked at (the package has ~1.9k): a bound, never a quota.
 MAX_FILES = 5000
 #: Changed files named in a message; the rest is a count.
 SHOWN = 4
+#: A directory written this recently is listed again: within one tick of the filesystem's clock
+#: (up to 2 s on some) a second write leaves its mtime alone.
+SETTLE_NS = 2_000_000_000
+#: The shim's own code below the package root: this directory and this file, nothing else.
+OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
 
-Scan = dict[str, tuple[int, int]]
+Scan = dict[str, tuple[int, int]]  # path relative to the root -> (size, crc32 of the content)
+_Seen = tuple[int, int, int]  # (mtime_ns, size, ctime_ns)
 
 
 def package_root() -> Path:
@@ -33,33 +48,105 @@ def package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def _seen(path: str) -> _Seen | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ctime_ns
+
+
+def _content(path: str) -> tuple[int, int]:
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return -1, 0  # there, but unreadable
+    return len(data), zlib.crc32(data)
+
+
+class Source:
+    """The python files under `root` (never `__pycache__`), at most `limit` of them, as they
+    were when this was made. A file is stat'ed before it is read, so a write in between shows as
+    a change of its stat, never as an unseen one."""
+
+    def __init__(self, root: Path | str, limit: int = MAX_FILES):
+        self.root, self.limit = str(root), limit
+        self.dirs: dict[str, int] = {}  # directory -> mtime_ns (-1: list it again)
+        self.seen: dict[str, _Seen] = {}
+        for rel in self._list():
+            if (sig := _seen(self._path(rel))) is not None:
+                self.seen[rel] = sig
+        self.files: Scan = {rel: _content(self._path(rel)) for rel in self.seen}
+
+    def _path(self, rel: str) -> str:
+        return os.path.join(self.root, rel)
+
+    def _list(self) -> list[str]:
+        """The files there now; remembers the directories they were listed from."""
+        found: list[str] = []
+        self.dirs = {}
+        stack = [""]
+        settled = time.time_ns() - SETTLE_NS
+        while stack and len(found) < self.limit:
+            rel = stack.pop()
+            top = os.path.join(self.root, rel) if rel else self.root
+            try:
+                mtime = os.stat(top).st_mtime_ns  # before the listing: a later write shows
+                self.dirs[top] = mtime if mtime < settled else -1
+                with os.scandir(top) as entries:
+                    for entry in entries:
+                        name = os.path.join(rel, entry.name) if rel else entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name != "__pycache__":
+                                stack.append(name)
+                        elif entry.name.endswith(".py") and len(found) < self.limit:
+                            found.append(name)
+            except OSError:
+                continue
+        return found
+
+    def _dirs_moved(self) -> bool:
+        for top, before in self.dirs.items():
+            try:
+                if os.stat(top).st_mtime_ns != before:
+                    return True
+            except OSError:
+                return True
+        return not self.dirs
+
+    def changed(self) -> list[str]:
+        """The files added, removed or rewritten since, sorted."""
+        out = []
+        names = set(self._list()) if self._dirs_moved() else set(self.files)
+        for rel in names | self.files.keys():
+            now = _seen(self._path(rel)) if rel in names else None
+            if now is None:
+                if rel in self.files:
+                    out.append(rel)
+            elif rel not in self.files:
+                out.append(rel)
+            elif now != self.seen[rel]:
+                if _content(self._path(rel)) != self.files[rel]:
+                    out.append(rel)
+                else:
+                    self.seen[rel] = now  # touched, relinked: the same code, not read again
+        return sorted(out)
+
+
 def scan(root: Path | str, limit: int = MAX_FILES) -> Scan:
-    """`{path relative to root: (mtime_ns, size)}` of the python files under `root` (never
-    `__pycache__`), at most `limit` of them. One walk and one stat per file."""
-    found: Scan = {}
-    stack = [str(root)]
-    while stack and len(found) < limit:
-        top = stack.pop()
-        try:
-            with os.scandir(top) as entries:
-                for entry in entries:
-                    if entry.is_dir(follow_symlinks=False):
-                        if entry.name != "__pycache__":
-                            stack.append(entry.path)
-                    elif entry.name.endswith(".py") and len(found) < limit:
-                        try:
-                            st = entry.stat()
-                        except OSError:
-                            continue
-                        found[os.path.relpath(entry.path, str(root))] = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            continue
+    """What the python files under `root` hold now."""
+    return Source(root, limit).files
+
+
+def own_scan(root: Path | str) -> Scan:
+    """What the shim's own code under the package `root` holds now. A worker swap does not
+    replace it: the shim process keeps what it imported."""
+    found = {os.path.join(OWN_DIR, k): v for k, v in scan(Path(root) / OWN_DIR).items()}
+    first = os.path.join(str(root), OWN_FILE)
+    if _seen(first) is not None:
+        found[OWN_FILE] = _content(first)
     return found
-
-
-def changed(before: Scan, now: Scan) -> list[str]:
-    """The files added, removed or modified between two scans, sorted."""
-    return sorted(k for k in before.keys() | now.keys() if before.get(k) != now.get(k))
 
 
 def stamp(files: Scan) -> str:
@@ -90,16 +177,23 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool) -> None:
-    """Say, for `ddflow doctor`, which source this shim's current worker started on. Never
-    raises (a courtesy), writes atomically, and drops the records of shims that are gone."""
+def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan) -> None:
+    """Say, for `ddflow doctor`, which source this shim's current worker started on and which
+    code the shim itself (`own`) runs. Never raises (a courtesy), writes atomically, and drops
+    the records of shims that are gone."""
     where = Path(repo) / REGISTRY
     try:
         where.mkdir(parents=True, exist_ok=True)
         for old in sorted(where.glob("*.json"))[:MAX_RECORDS]:
             if old.stem.isdigit() and not _alive(int(old.stem)):
                 old.unlink(missing_ok=True)
-        data = {"pid": os.getpid(), "src_root": str(src_root), "stamp": stamp(files), "swap": swap}
+        data = {
+            "pid": os.getpid(),
+            "src_root": str(src_root),
+            "stamp": stamp(files),
+            "swap": swap,
+            "shim": stamp(own),
+        }
         tmp = where / f".{os.getpid()}.tmp"
         with tmp.open("w", encoding="utf-8") as out:
             out.write(json.dumps(data))
@@ -132,4 +226,15 @@ def records(repo: Path | str) -> list[dict]:
 
 def record_worker(shim, worker) -> None:
     """Register `worker` as the one `shim` now serves with (called once it IS current)."""
-    record(shim.repo, shim.src_root, worker.src, bool(shim.lim["stale_swap"]))
+    swap = bool(shim.lim["stale_swap"])
+    record(shim.repo, shim.src_root, worker.src.files, swap, shim.own)
+
+
+def note_own(shim) -> bool:
+    """Whether the shim's own code changed since it started (logged once): a worker swap cannot
+    bring that in, so the client must start a new shim."""
+    old = stamp(own_scan(shim.src_root)) != stamp(shim.own)
+    if old and not shim.own_said:
+        log("the shim's own code changed: restart your agent to run the new shim")
+    shim.own_said = shim.own_said or old
+    return old

@@ -215,3 +215,102 @@ def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monk
         time.sleep(0.05)
     assert "req notifications/progress" in log.read_text(), "the old worker never got it"
     assert log.read_text().count("start") == 1, "no new worker was started for a notification"
+
+
+# ---- B0215ea656a: the limits of the first detector ----------------------------------------------
+
+
+def test_a_rewrite_that_keeps_size_and_mtime_is_a_change(conn):
+    c = conn()
+    first = c.pid(1)
+    st = c.mod.stat()
+    c.mod.write_text("X = 7\n")
+    os.utime(c.mod, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert (c.mod.stat().st_mtime_ns, c.mod.stat().st_size) == (st.st_mtime_ns, st.st_size)
+    assert c.pid(2) != first, "the rewrite was invisible: old code served the call"
+
+
+def test_a_touched_file_with_the_same_content_keeps_the_worker(conn):
+    c = conn()
+    first = c.pid(1)
+    c.edit("X = 1\n")  # a checkout there and back: a new mtime, the same code
+    assert c.pid(2) == first
+
+
+def test_an_unchanged_tree_is_looked_at_without_listing_its_directories(tmp_path, monkeypatch):
+    from ddflow.mcpshim import stale as ST
+
+    for d in ("a", "b/c"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "m.py").write_text("1")
+    for d in ("a", "b/c", "b", "."):  # settled: a directory written just now is listed again
+        os.utime(tmp_path / d, ns=(10**18, 10**18))
+    src = ST.Source(tmp_path)
+    listed = []
+    real = os.scandir
+    monkeypatch.setattr(ST.os, "scandir", lambda p: (listed.append(p), real(p))[1])
+    assert src.changed() == [] and listed == []
+    (tmp_path / "b/c/new.py").write_text("1")
+    assert src.changed() == [os.path.join("b", "c", "new.py")]
+    (tmp_path / "a/m.py").write_text("2")
+    assert os.path.join("a", "m.py") in src.changed()
+
+
+def test_a_file_added_to_a_directory_written_a_moment_ago_is_seen(tmp_path):
+    """Two writes in one clock tick leave a directory's mtime alone: it is not trusted yet."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    src = ST.Source(tmp_path)
+    st = tmp_path.stat()
+    (tmp_path / "new.py").write_text("1")
+    os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert src.changed() == ["new.py"]
+
+
+def _shim_code(c, text):
+    own = c.src / "mcpshim"
+    own.mkdir(exist_ok=True)
+    (own / "shim.py").write_text(text)
+
+
+def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapped(
+    conn, tmp_path, capfd
+):
+    from ddflow.api.reporting import mcpfresh as MF
+
+    (tmp_path / "pkg" / "mcpshim").mkdir(parents=True)
+    (tmp_path / "pkg" / "mcpshim" / "shim.py").write_text("S = 1\n")
+    c = conn()
+    first = c.pid(1)
+    assert MF._stale_shims(c.shim.repo) == []
+    _shim_code(c, "S = 22\n")
+    second = c.pid(2)
+    assert second != first, "the worker is swapped as for any change"
+    assert MF._stale_servers(c.shim.repo) == [], "the worker is current"
+    assert [r["pid"] for r in MF._stale_shims(c.shim.repo)] == [os.getpid()]
+    c.edit()
+    c.pid(3)
+    assert len(MF._stale_shims(c.shim.repo)) == 1, "still true after another swap"
+    assert capfd.readouterr().err.count("the shim's own code changed") == 1, "said once"
+    _shim_code(c, "S = 1\n")  # reverted: the running shim is the code on disk again
+    c.pid(4)
+    assert MF._stale_shims(c.shim.repo) == []
+
+
+def test_a_change_outside_the_shim_does_not_flag_the_shim(conn):
+    from ddflow.api.reporting import mcpfresh as MF
+
+    c = conn()
+    c.pid(1)
+    c.edit()
+    c.pid(2)
+    assert MF._stale_shims(c.shim.repo) == []
+
+
+def test_the_real_shim_watches_the_files_it_runs():
+    from ddflow.mcpshim import stale as ST
+
+    own = ST.own_scan(ST.package_root())
+    assert os.path.join("mcpshim", "shim.py") in own and "__init__.py" in own
+    assert all(k == "__init__.py" or k.startswith("mcpshim") for k in own)
