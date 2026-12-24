@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import run_cli_each
 from conftest import run_cli
 
 from ddflow.services import help as H
@@ -183,11 +184,12 @@ def test_the_overview_explains_the_loop_not_just_the_commands(repo):
 
 
 def test_every_topic_the_overview_offers_actually_resolves(repo):
-    """The classic broken-index failure: a menu offering a page nobody wrote."""
-    _code, out, _ = run_cli(repo, "help")
-    for topic in H.TOPICS:
+    """The classic broken-index failure: a menu offering a page nobody wrote. One process for
+    all pages: a start of its own for each passed 420 s on a busy host (Bcd81308aa3)."""
+    asked = [["help"], *(["help", topic] for topic in H.TOPICS)]
+    (_code, out, _), *pages = run_cli_each(repo, asked)
+    for topic, (code, body, err) in zip(H.TOPICS, pages, strict=True):
         assert topic in out, f"{topic} is a topic but the overview never lists it"
-        code, body, err = run_cli(repo, "help", topic)
         assert code == OK, f"{topic}: {err}"
         assert len(body.strip()) > 200, f"{topic} resolved to almost nothing"
 
