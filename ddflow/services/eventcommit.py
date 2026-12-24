@@ -304,13 +304,14 @@ def _commit_shards(
         if private is None:
             return "", "event log not committed: not a git repository"
         try:
+            read_at = W.rev(repo, "HEAD")  # before the shards are read: see `_commit_on_head`
             early, message, taken, skipped = _read_plan(repo, reason, template, only, hold)
             if early is not None:
                 return early
-            taken, why = _commit_scoped_blobs(repo, taken, only, private, message)
+            taken, why = _commit_scoped_blobs(repo, taken, only, private, message, read_at)
             if why:
                 return "", why
-            made, why = _commit_on_head(repo, taken, private, message)
+            made, why = _commit_on_head(repo, taken, private, message, read_at)
             if why:
                 return "", f"event log not committed: {why}"
             # A merge begun by hand meanwhile did not change these paths (git refuses one over a
@@ -326,26 +327,46 @@ def _commit_shards(
 _REMADE = 5
 
 
+def _signing(repo: Path) -> tuple[list[str], str]:
+    """(the option that signs a commit where the project signs, why git could not say): never an
+    unsigned commit where a signed one may be owed."""
+    asked = W.git(repo, "config", "--type=bool", "commit.gpgsign")
+    unset = asked.code == 1 and not asked.unavailable
+    if not asked.ok and not unset:
+        return [], f"git could not say whether commits are signed: {asked.err[-200:]}"
+    return (["-S"] if asked.out == "true" else []), ""
+
+
+def _changed_since(repo: Path, taken: dict[str, bytes], read_at: str, base: str) -> bool:
+    """Did a commit after ``read_at`` change a file of ``taken``? True too when git cannot say."""
+    if not read_at or base == read_at:
+        return False
+    theirs = W.git(repo, "diff", "--name-only", "--no-renames", read_at, base, z=True).paths()
+    return theirs is None or bool(set(theirs) & set(taken))
+
+
 def _commit_on_head(
-    repo: Path, taken: dict[str, bytes], index: Path, message: str
+    repo: Path, taken: dict[str, bytes], index: Path, message: str, read_at: str
 ) -> tuple[str, str]:
-    """Commit ``taken`` on top of HEAD: ``(note, why not)``.
+    """Commit ``taken`` on top of HEAD: ``(note, why not)``. ``read_at`` is what HEAD was before
+    those bytes were read: a commit since then that changed one of their files is newer than they
+    are, so they are never laid over it.
 
     Not `git commit`: that takes its parents from ``MERGE_HEAD`` when a merge is open, and
     deletes the merge's state when it ends, so it would record somebody's merge without its
     files (Bf355bd43db). The commit is written with HEAD as its one parent and HEAD is moved to
     it only while it still is that parent; a commit that landed in between is kept, and this one
     is made again on top of it."""
-    asked = W.git(repo, "config", "--type=bool", "commit.gpgsign")
-    unset = asked.code == 1 and not asked.unavailable
-    if not asked.ok and not unset:  # never an unsigned commit where a signed one may be owed
-        return "", f"git could not say whether commits are signed: {asked.err[-200:]}"
-    signed = asked.out == "true"
+    signing, why = _signing(repo)
+    if why:
+        return "", why
     note = ""
     for _ in range(_REMADE):
         base, built = _private_index(repo, taken, index)
         if built:
             return "", built
+        if _changed_since(repo, taken, read_at, base):
+            return "", "another commit changed the same shards; the next door commits these lines"
         if busy := _unfinished(index.parent):  # begun by hand since the shards were read
             return "", busy
         tree = W.git(repo, "write-tree", env={"GIT_INDEX_FILE": str(index)})
@@ -353,7 +374,7 @@ def _commit_on_head(
             return "", f"git could not write the tree: {tree.err[-200:]}"
         parent = ["-p", base] if base else []
         new = W.git(
-            repo, "commit-tree", tree.out, *parent, *(["-S"] if signed else []),
+            repo, "commit-tree", tree.out, *parent, *signing,
             "-m", message.strip(),
         )  # fmt: skip
         if not new.ok:
@@ -364,9 +385,6 @@ def _commit_on_head(
             return note, ""
         if now == base:
             return "", (moved.err or moved.out).strip()[-300:]
-        theirs = W.git(repo, "diff", "--name-only", "--no-renames", base, now, z=True).paths()
-        if theirs is None or set(theirs) & set(taken):  # these bytes were read before that commit
-            return "", "another commit changed the same shards; the next door commits these lines"
         note = "a commit landed just before the event-log commit: it was made again on top of it"
     return "", f"other commits landed first {_REMADE} times"
 
@@ -377,6 +395,7 @@ def _commit_scoped_blobs(
     only: frozenset[str] | None,
     index: Path,
     message: str,
+    read_at: str,
 ) -> tuple[dict[str, bytes], str]:
     """(shards left to commit, why not): scoped blobs first land without a lane's shard."""
     if only is None:
@@ -385,18 +404,20 @@ def _commit_scoped_blobs(
     if not neutral:
         return taken, ""
     shards = {p: d for p, d in taken.items() if p not in neutral}
-    why = _commit_neutral(repo, neutral, index, message + " (shared evidence)")
+    why = _commit_neutral(repo, neutral, index, message + " (shared evidence)", read_at)
     return shards, why
 
 
-def _commit_neutral(repo: Path, taken: dict[str, bytes], index: Path, message: str) -> str:
+def _commit_neutral(
+    repo: Path, taken: dict[str, bytes], index: Path, message: str, read_at: str
+) -> str:
     """Commit out-of-line evidence without a lane's shard, or return why it was not committed.
 
     Made as the following shard commit is (`_commit_on_head`: signed where the project signs, HEAD
     moved only from the commit it was made on); the next door can retry both with every source
     file still on disk. The shared index is brought up to it at once, also when the shard commit
     then fails, so no later door takes the committed blobs for loose ones."""
-    _note, why = _commit_on_head(repo, taken, index, message)
+    _note, why = _commit_on_head(repo, taken, index, message, read_at)
     if why:
         return f"event log not committed: shared evidence: {why}"
     late = _update_shared_index(repo, taken)

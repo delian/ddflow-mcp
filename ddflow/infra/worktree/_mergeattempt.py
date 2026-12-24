@@ -42,7 +42,7 @@ def _longest(cfg: Config) -> float:
     """The longest one recorded attempt may keep git busy: every retry of the merge and the commit
     that concludes a squash at git's timeout each, with the pauses in between."""
     tries = max(1, cfg.worktree.stash_retries)
-    pauses = cfg.worktree.stash_retry_pause_s * 2**tries
+    pauses = min(cfg.worktree.stash_retry_pause_s * 2**tries, float(G.GIT_TIMEOUT))
     return (tries + 1) * G.GIT_TIMEOUT + pauses
 
 

@@ -145,6 +145,7 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
         _TOKEN.fullmatch(found.token)
         and RB._OID.fullmatch(found.start)
         and RB._OID.fullmatch(found.source)
+        and 0 <= found.longest_s < float("inf")
     )
     return where, found if sound else None
 

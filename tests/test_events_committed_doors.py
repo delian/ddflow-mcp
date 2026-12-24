@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 
@@ -413,7 +414,8 @@ def _dirty_shard(repo):
         f.write(shard.read_text().splitlines()[-1] + "\n")
 
 
-def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, monkeypatch):
+@pytest.mark.parametrize("step", ["read-tree", "update-ref", "remake"])
+def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, monkeypatch, step):
     """The bytes to commit were read before it: laid over it, they would take its lines out."""
     from ddflow.services import eventcommit
 
@@ -421,20 +423,38 @@ def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, mo
     _dirty_shard(repo)
     shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
     rel = str(shard.relative_to(repo))
-    real, once = eventcommit.W.git, []
+    real, once, moved = eventcommit.W.git, [], []
 
-    def same_shard_first(root, *args, **kw):
-        if args[:1] == ("update-ref",) and not once:
-            once.append(1)
-            with shard.open("a") as f:
-                f.write('{"peer": 1}\n')
-            _git(root, "add", "--", rel)
-            _git(root, "commit", "-qm", "peer's events", "--no-verify", "--", rel)
+    def same_shard():
+        once.append(1)
+        with shard.open("a") as f:
+            f.write('{"peer": 1}\n')
+        _git(repo, "add", "--", rel)
+        _git(repo, "commit", "-qm", "peer's events", "--no-verify", "--", rel)
+
+    def git(root, *args, **kw):
+        if step == "remake":  # first an unrelated commit wins, then the shard's, before the remake
+            if args[:1] == ("update-ref",) and not moved:
+                moved.append(1)
+                _git(repo, "commit", "-qm", "unrelated", "--no-verify", "--allow-empty")
+            elif args[:1] == ("rev-parse",) and moved and not once:
+                same_shard()
+        elif args[:1] == (step,) and not once:
+            same_shard()
         return real(root, *args, **kw)
 
-    monkeypatch.setattr(eventcommit.W, "git", same_shard_first)
+    if step == "read-tree":  # HEAD is asked for just before it
+        real_index = eventcommit._private_index
+
+        def index(*a, **kw):
+            if not once:
+                same_shard()
+            return real_index(*a, **kw)
+
+        monkeypatch.setattr(eventcommit, "_private_index", index)
+    monkeypatch.setattr(eventcommit.W, "git", git)
     sha, note = eventcommit.commit_shards(repo, "mine")
-    assert sha == "" and "changed the same shards" in note, (sha, note)
+    assert once and sha == "" and "changed the same shards" in note, (sha, note)
     assert _git(repo, "log", "-1", "--format=%s") == "peer's events"
     assert '{"peer": 1}' in _git(repo, "show", f"HEAD:{rel}") and '{"peer": 1}' in shard.read_text()
 

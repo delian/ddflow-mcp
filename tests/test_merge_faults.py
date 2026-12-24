@@ -409,3 +409,15 @@ def test_a_busy_index_after_an_event_commit_is_waited_for_and_never_silent(
         assert note == "" and run(repo, "diff", "--cached", "--name-only") == ""
     else:
         assert "the index still holds" in note and "reset -q" in note
+
+
+@pytest.mark.parametrize("bound", ["NaN", "Infinity", "-1"])
+def test_a_record_without_a_usable_bound_is_a_damaged_one(tmp_path, monkeypatch, bound):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    record = repo / ".git" / LEFT.RECORD
+    good = f'"longest_s": {LEFT.recorded(repo).longest_s}'
+    record.write_text(record.read_text().replace(good, f'"longest_s": {bound}'))
+    table = {"available": lambda self: False, "snapshot": lambda self: []}
+    monkeypatch.setattr(procscan, "DEFAULT", type("Table", (), table)())
+    assert "cannot be read" in LEFT.recover(repo) and record.exists()
