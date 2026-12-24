@@ -277,3 +277,9 @@ from .testcmd import (  # noqa: F401
     summary_lines,
     uses_pytest,
 )
+from .unanswered import (  # noqa: F401
+    is_round,
+    settled_over_failure,
+    unanswered_failures,
+    why_unanswered,
+)

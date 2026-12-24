@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..adapters import git
+from . import guard_runs as GR
 
 #: The log's place in a checkout, as path components.
 _LOG = (".ddflow", "events")
@@ -94,12 +95,20 @@ def _names_a_log(parts: list[str]) -> bool:
     return parts[-1:] == [_LOG[0]] or _LOG in itertools.pairwise(parts)
 
 
+def no_repository(r: git.GitResult) -> bool:
+    """Whether git ANSWERED that there is no repository here, as opposed to failing: a `.git`
+    file naming a repository that is gone, a directory that is gone or a timeout say nothing."""
+    return not r.ok and r.err.startswith("fatal: not a git repository (or any")
+
+
 def checkout_top(place: str | Path) -> str:
     """The top of the checkout holding `place`, or '' when git cannot say (no such directory,
     not a checkout)."""
     if not Path(place).is_dir():
         return ""
     r = git.run(place, "rev-parse", "--show-toplevel")
+    if not r.ok and not no_repository(r):
+        GR.unchecked(f"a discard in {place}, because git could not name its checkout")
     return r.out.strip() if r.ok else ""
 
 

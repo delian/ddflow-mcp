@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..adapters import git
+from .forbidden_discard_paths import no_repository
 from .gates import running as R
 
 _TOP_AND_COMMON = 2
@@ -23,19 +24,27 @@ def _roots(cwd: str | Path) -> list[Path]:
     here = Path(cwd or Path.cwd())
     top = git.run(here, "rev-parse", "--show-toplevel", "--git-common-dir")
     lines = top.out.split("\n")
-    if not top.ok or len(lines) < _TOP_AND_COMMON:
+    if no_repository(top):
         return [here]
+    if not top.ok or len(lines) < _TOP_AND_COMMON:
+        raise git.GitError(f"git could not name the checkout at {here}: {top.err or 'no answer'}")
     primary = (here / lines[1]).resolve().parent
     wts = primary / ".ddflow" / "worktrees"
     return [Path(lines[0]), primary, *(sorted(wts.iterdir()) if wts.is_dir() else [])]
 
 
+def pids_of(args: list[str]) -> list[int]:
+    """The literal pids the `kill` arguments `args` name. Signal 0 only probes liveness (the
+    wait-loop idiom), so it names nothing."""
+    if "-0" in args or "-s0" in args:
+        return []
+    return [int(w.lstrip("-")) for w in args if w.lstrip("-").isdigit()]
+
+
 def live_target(args: list[str], cwd: str | Path) -> tuple[int, R.Marker] | None:
     """The first (pid, marker) of a live gate run among the `kill` arguments `args`, else None.
-    Signal 0 only probes liveness (the wait-loop idiom), so it names nothing."""
-    if "-0" in args or "-s0" in args:
-        return None
-    pids = [int(w.lstrip("-")) for w in args if w.lstrip("-").isdigit()]
+    Raises when the registries to look in cannot be found: "none" is only ever an answer."""
+    pids = pids_of(args)
     if not pids:
         return None
     roots = _roots(cwd)
