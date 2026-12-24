@@ -146,6 +146,8 @@ def test_a_link_with_our_name_is_not_followed_or_removed(log, tmp_path):
     _age(precious, 400 * DAY)
     link = log._snapshot_path().with_name(".shard-marks.0123456789ab.tmp")
     link.symlink_to(precious)
+    then = time.time() - 400 * DAY
+    os.utime(link, (then, then), follow_symlinks=False)
     _sweep(log)
     assert precious.read_bytes() == b"x" and link.is_symlink()
 
@@ -175,6 +177,53 @@ def test_the_age_is_the_setting_and_nothing_else(repo):
     assert not left.exists()
 
 
+def _write(how: str, target: Path, text: str) -> None:
+    if how == "atomic_write":
+        fsio.atomic_write(target, text)
+    else:
+        with fsio.atomic_file(target) as fh:
+            fh.write(text.encode())
+
+
+@pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
+def test_a_write_error_that_only_close_reports_publishes_nothing(tmp_path, monkeypatch, write):
+    """A network filesystem says so at close: the old file must still be there."""
+    target = tmp_path / "doc"
+    target.write_text("old")
+    real = os.fdopen
+
+    def fdopen(fd, *args):
+        fh = real(fd, *args)
+        close = fh.close
+
+        class Late:
+            def __enter__(self):
+                return fh
+
+            def __exit__(self, *exc):
+                close()
+                raise OSError(122, "Disk quota exceeded")
+
+        return Late()
+
+    monkeypatch.setattr(fsio.os, "fdopen", fdopen)
+    with pytest.raises(OSError, match="quota"):
+        _write(write, target, "new")
+    assert target.read_text() == "old" and os.listdir(tmp_path) == ["doc"]
+
+
+@pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
+def test_no_descriptor_is_left_open(tmp_path, write):
+    fds = Path("/proc/self/fd")
+    if not fds.is_dir():
+        pytest.skip("no /proc on this platform")
+    _write(write, tmp_path / "doc", "first")
+    before = len(os.listdir(fds))
+    for n in range(20):
+        _write(write, tmp_path / "doc", str(n))
+    assert len(os.listdir(fds)) == before
+
+
 @pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
 def test_a_writer_has_its_file_open_until_it_has_its_name(tmp_path, monkeypatch, write):
     """Or a writer stopped between closing and renaming would look dead."""
@@ -186,11 +235,7 @@ def test_a_writer_has_its_file_open_until_it_has_its_name(tmp_path, monkeypatch,
         real(src, dst)
 
     monkeypatch.setattr(fsio.os, "replace", replace)
-    if write == "atomic_write":
-        fsio.atomic_write(target, "whole")
-    else:
-        with fsio.atomic_file(target) as fh:
-            fh.write(b"whole")
+    _write(write, target, "whole")
     assert seen == [False] and target.read_bytes() == b"whole"
 
 

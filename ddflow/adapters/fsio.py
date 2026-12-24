@@ -23,6 +23,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from . import tempscope as _ts
 from .fsio_beneath import (  # noqa: F401 -- the no-follow descriptor ops live there, same names here
+    append_line,
     close_fd,
     fd_size,
     open_append_nofollow,
@@ -155,20 +156,22 @@ def atomic_write(
     # No mode to keep or set: 0666 less the umask, as `write_text` (`mkstemp` makes 0600 and the
     # rename would hand that over). With one: 0600 until the data is in.
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
+    held = -1
     try:
         with os.fdopen(fd, "wb") as fh:
+            held = os.dup(fd)  # open until it has its name: a closed temp has no writer
             fh.write(raw)
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
-            if want is not None:
-                os.chmod(tmp, want)
-            if not exclusive:  # still open: see `unlink_unopened`
-                os.replace(tmp, path)
+        if want is not None:
+            os.chmod(tmp, want)
         if exclusive:
             _link_exclusive(tmp, path, raw, want, fsync=fsync)
-        elif fsync:
-            fsync_dir(path.parent)
+        else:
+            os.replace(tmp, path)
+            if fsync:
+                fsync_dir(path.parent)
     except BaseException:
         # Only this call's own temp file: unlinking any other is what let one writer
         # delete another's file in flight. Best effort, so the error raised is the
@@ -176,6 +179,8 @@ def atomic_write(
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+    finally:
+        close_fd(held)
     if exclusive:
         # The file is in place: the write HAPPENED, and a temp name that cannot be
         # removed (it is unique, and harmless) must not report it failed (B4dd9658753).
@@ -202,21 +207,25 @@ def atomic_file(path: Path | str, *, mode: int | None = None, fsync: bool = True
         with contextlib.suppress(FileNotFoundError):
             want = stat.S_IMODE(path.stat().st_mode)
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
+    held = -1
     try:
         with os.fdopen(fd, "wb") as fh:
+            held = os.dup(fd)  # as in `atomic_write`
             yield fh
             fh.flush()
             if fsync:
                 os.fsync(fh.fileno())
-            if want is not None:
-                os.chmod(tmp, want)
-            os.replace(tmp, path)
+        if want is not None:
+            os.chmod(tmp, want)
+        os.replace(tmp, path)
         if fsync:
             fsync_dir(path.parent)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+    finally:
+        close_fd(held)
 
 
 def replace_text(path: Path | str, text: str, *, fsync: bool = True) -> None:
@@ -313,24 +322,6 @@ def _link_exclusive(
     except BaseException:
         path.unlink(missing_ok=True)
         raise
-
-
-def append_line(path: Path | str, line: str) -> None:
-    """One whole line appended to an O_APPEND descriptor (parents created); a short write is
-    retried so a torn tail cannot glue onto the next line."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
-    try:
-        data = (line + "\n").encode("utf-8")
-        written = 0
-        while written < len(data):
-            n = os.write(fd, data[written:])
-            if n <= 0:
-                break
-            written += n
-    finally:
-        os.close(fd)
 
 
 def unlink_unopened(path: Path) -> bool:
