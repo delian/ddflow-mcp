@@ -9,6 +9,9 @@ real git, scratch repositories only.
 from __future__ import annotations
 
 import multiprocessing as mp
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -21,6 +24,7 @@ from ddflow.services import eventcommit as EC
 
 EVENTS = ".ddflow/events"
 WAIT = 60
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(repo: Path, *args: str) -> str:
@@ -269,3 +273,95 @@ def test_a_landing_that_cannot_get_its_turn_is_refused_and_records_no_failure(re
     it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
     assert it.gates.get("merge") is None, "the branch was not judged"
     assert run_cli(repo, "merge", "T1")[0] == 0
+
+
+def _cli(repo: Path, agent: str, *args: str) -> tuple[subprocess.Popen, Path]:
+    """`ddflow <args>` as ``agent`` in a process of its own, and the file its output goes to."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "DDFLOW_AGENT": agent}
+    said = repo.parent / f"{agent}.out"
+    with said.open("w") as out:
+        p = subprocess.Popen(
+            [sys.executable, "-m", "ddflow", *args],
+            cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT,
+        )  # fmt: skip
+    return p, said
+
+
+def _by(repo: Path, agent: str, *args: str) -> str:
+    p, said = _cli(repo, agent, *args)
+    assert p.wait(2 * WAIT) == 0, said.read_text()
+    return said.read_text()
+
+
+def test_two_lanes_running_ddflow_merge_at_once_both_land(repo):
+    """2026-12-24 16:44, in the order it happened. Lane 1's `git merge` stages its files. Lane 2's
+    `ddflow merge` begins to commit its event shard: no MERGE_HEAD yet, so nothing looks open.
+    Lane 1's git writes MERGE_HEAD and MERGE_MSG and runs the commit-msg hook; lane 2's commit
+    ends and deletes both. Lane 1 died with "Could not read from '.git/MERGE_MSG'" and its files
+    left staged, lane 2 was refused over them, and main held only commits titled "events: merge"
+    for two items that had not landed.
+
+    The hooks hold each lane at its step until the other has done its own; a lane that waits its
+    turn instead lets them go."""
+    _by(repo, "lane-0", "init")
+    run(repo, "add", ".ddflow")
+    run(repo, "commit", "-qm", "chore: adopt")
+    for name, agent in (("T1", "lane-1"), ("T2", "lane-2")):
+        _by(repo, agent, "task", "add", name, "--title", f"{name} fixture")
+        _by(repo, agent, "claim", name)
+        tree = repo / ".ddflow" / "worktrees" / name
+        (tree / f"{name}.py").write_text(f"{name}\n")
+        run(tree, "add", f"{name}.py")
+        run(tree, "commit", "-qm", f"feat: {name}")
+    marks = repo / ".git" / "step"
+    marks.mkdir()
+
+    def step(lane: str, done: str, wait_for: str) -> str:
+        return (
+            f'[ "$DDFLOW_AGENT" = {lane} ] || exit 0\n[ -f "{marks}/{done}" ] && exit 0\n'
+            f'touch "{marks}/{done}"\nn=0\n'
+            f'while [ ! -f "{marks}/{wait_for}" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n'
+        )
+
+    hook(repo, "pre-merge-commit", step("lane-1", "staged", "committing"))
+    hook(repo, "prepare-commit-msg", step("lane-2", "committing", "merging"))
+    hook(repo, "commit-msg", step("lane-1", "merging", "committed"))
+    first, said_1 = _cli(repo, "lane-1", "merge", "T1")
+    until((marks / "staged").exists)
+    at = run(repo, "rev-parse", "main")
+    second, said_2 = _cli(repo, "lane-2", "merge", "T2")
+    until(
+        lambda: (
+            "waiting for another merge" in said_2.read_text()
+            or run(repo, "rev-parse", "main") != at
+            or second.poll() is not None
+        )
+    )
+    moved = run(repo, "rev-parse", "main") != at
+    for mark in ("committing", "merging", "committed"):
+        (marks / mark).touch()
+    codes = [first.wait(2 * WAIT), second.wait(2 * WAIT)]
+    assert codes == [0, 0], said_1.read_text() + said_2.read_text()
+    assert not moved, "lane 2 committed while lane 1's merge was open"
+    for name in ("T1", "T2"):
+        assert run(repo, "show", f"main:{name}.py") == name
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+    for name in ("T1", "T2"):  # a commit titled as a merge comes after that merge
+        for sha in run(repo, "log", "--format=%H", f"--grep=^events: merge {name}", "main").split():
+            assert G.run(repo, "cat-file", "-e", f"{sha}:{name}.py").ok, sha
+
+
+def test_the_event_commit_before_a_merge_that_fails_is_not_titled_as_the_merge(repo, monkeypatch):
+    from conftest import run_cli
+
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    run_cli(repo, "init")
+    run(repo, "add", ".ddflow")
+    run(repo, "commit", "-qm", "chore: adopt")
+    _item(repo, "T1")
+    refuses = hook(repo, "pre-merge-commit", "exit 1\n")
+    assert run_cli(repo, "merge", "T1")[0] != 0
+    refuses.unlink()
+    titles = run(repo, "log", "--format=%s", "main").splitlines()
+    assert "events: before merging T1" in titles
+    assert not [t for t in titles if t.startswith("events: merge T1")], titles
