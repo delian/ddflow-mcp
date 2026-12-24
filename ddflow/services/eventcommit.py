@@ -357,8 +357,12 @@ def _commit_on_head(
         moved = W.git(repo, "update-ref", "-m", "commit: event log", "HEAD", new.out, base)
         if moved.ok:
             return note, ""
-        if W.rev(repo, "HEAD") == base:
+        now = W.rev(repo, "HEAD")
+        if now == base:
             return "", (moved.err or moved.out).strip()[-300:]
+        theirs = W.git(repo, "diff", "--name-only", "--no-renames", base, now, z=True).paths()
+        if theirs is None or set(theirs) & set(taken):  # these bytes were read before that commit
+            return "", "another commit changed the same shards; the next door commits these lines"
         note = "a commit landed just before the event-log commit: it was made again on top of it"
     return "", f"other commits landed first {_REMADE} times"
 
