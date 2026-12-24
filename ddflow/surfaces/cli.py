@@ -44,6 +44,8 @@ from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
 from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
 from .cli_pipe import PIPE_CLOSED, run_quietly
+from .commands.hook_run import refused_without_context
+from .commands.setup import _hook_stdin
 from .context import (
     FAIL,
     NOTHING,
@@ -317,7 +319,12 @@ def _remember_command(
 
 def _run(args: argparse.Namespace) -> int:
     with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
-        ctx = Ctx(args)
+        try:
+            ctx = Ctx(args)
+        except Exception as exc:  # a pre-tool refusal needs no context, and must not be lost
+            if (code := refused_without_context(args, exc, _hook_stdin)) is not None:
+                return code
+            raise
     if getattr(args, "allow_older", False):
         reason = getattr(args, "skew_reason", "") or str(getattr(args, "reason", "") or "")
         if ctx.log.override_skew(reason) is None:
