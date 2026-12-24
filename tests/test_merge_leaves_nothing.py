@@ -6,6 +6,7 @@ meets, with somebody else's uncommitted work lying in the checkout. (B5fba98f087
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import os
 import subprocess
@@ -305,14 +306,44 @@ def test_an_edited_leftover_is_named_and_not_touched(tmp_path):
     assert merge(repo, "b").ok, "the record was kept, so the put-back is tried again"
 
 
+def process_table(monkeypatch, rows, available=True):
+    table = {"available": lambda self: available, "snapshot": lambda self: rows}
+    monkeypatch.setattr(procscan, "DEFAULT", type("Table", (), table)())
+
+
+def test_a_host_without_a_process_table_waits_the_old_git_out(tmp_path, monkeypatch):
+    """No process listed is not "it has ended" where processes cannot be listed."""
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    process_table(monkeypatch, [], available=False)
+    before = snapshot(repo)
+    r = merge(repo, "b")
+    assert not r.ok and not r.attempted and "cannot say" in r.err
+    assert snapshot(repo) == before
+    record = repo / ".git" / LEFT.RECORD
+    long_ago = record.stat().st_mtime - 2 * G.GIT_TIMEOUT - 1
+    os.utime(record, (long_ago, long_ago))
+    assert merge(repo, "b").ok and landed(repo, "b")
+
+
+@pytest.mark.parametrize("token", ["", "abc", "z" * 32])
+def test_a_record_with_a_malformed_token_is_unreadable(tmp_path, token):
+    """An empty token is in every process's arguments: it must not name one of them."""
+    repo = dirty_repo(tmp_path)
+    oid = run(repo, "rev-parse", "HEAD")
+    row = {"token": token, "start": oid, "source": run(repo, "rev-parse", "a")}
+    row |= {"name": "a", "before": [], "squash_msg": None}
+    (repo / ".git" / LEFT.RECORD).write_text(json.dumps(row))
+    assert LEFT.recorded(repo) is None
+    assert merge(repo).ok
+
+
 def test_a_merge_still_finishing_is_waited_for_not_undone(tmp_path, monkeypatch):
     repo = dirty_repo(tmp_path)
     killed(repo)
     token = LEFT.recorded(repo).token
     alive = procscan.ProcInfo(4242, 1, "git", ("git", "merge", "-m", f"x\n{token}"), 0)
-    monkeypatch.setattr(
-        procscan, "DEFAULT", type("Table", (), {"snapshot": lambda self: [alive]})()
-    )
+    process_table(monkeypatch, [alive])
     before = snapshot(repo)
     r = merge(repo, "b")
     assert not r.ok and "4242" in r.err and "still finishing" in r.err

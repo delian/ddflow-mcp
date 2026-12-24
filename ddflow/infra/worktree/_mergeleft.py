@@ -14,11 +14,13 @@ The callers hold the merge lock (`_mergelock`), so no other ddflow merge or comm
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ddflow.adapters import procscan
+from ddflow.adapters.clock import DEFAULT as CLOCK
 
 from .. import fsio as RFS
 from .. import git as G
@@ -27,6 +29,7 @@ from . import _merge_provenance as MP
 from . import _mergeroll as RB
 
 RECORD = "ddflow-merge-attempt.json"
+_TOKEN = re.compile(r"[0-9a-f]{32}")
 _RECORD_MAX_BYTES = 16 * 1024 * 1024
 #: Most paths a message names before it says how many more there are.
 _NAMED = 10
@@ -97,7 +100,12 @@ def recorded(tree: Path) -> Attempt | None:
         )
     except (ValueError, KeyError, TypeError):
         return None
-    return found if RB._OID.fullmatch(found.start) and RB._OID.fullmatch(found.source) else None
+    sound = (
+        _TOKEN.fullmatch(found.token)
+        and RB._OID.fullmatch(found.start)
+        and RB._OID.fullmatch(found.source)
+    )
+    return found if sound else None
 
 
 def _own(tree: Path, start: str, source: str) -> list[str] | None:
@@ -200,6 +208,33 @@ def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
         MP._release_lock_file(lock)
 
 
+def _still_running(tree: Path, attempt: Attempt) -> str:
+    """Why the attempt's git may still be at work although its ddflow is gone, or "". A host
+    that lists no processes cannot say, so there it is waited out: ddflow never lets a merge's
+    git run longer than `GIT_TIMEOUT`, and twice that is taken as its end."""
+    if procscan.DEFAULT.available():
+        pids = [
+            p.pid for p in procscan.DEFAULT.snapshot() if any(attempt.token in a for a in p.argv)
+        ]
+        return (
+            f"an interrupted merge is still finishing in {tree} (git process {pids[0]})"
+            if pids
+            else ""
+        )
+    where = _record_path(tree)
+    try:
+        age = CLOCK.wall() - where.stat().st_mtime if where is not None else 0.0
+    except OSError:
+        age = 0.0
+    left = 2 * G.GIT_TIMEOUT - age
+    if left <= 0:
+        return ""
+    return (
+        f"a merge was interrupted in {tree} {max(0, int(age))}s ago and this host cannot say "
+        f"whether its git still runs (that is taken to have ended in {int(left) + 1}s)"
+    )
+
+
 def recover(tree: Path) -> str:
     """Put back what a killed merge left in ``tree``: "" when the next merge may start, else
     why not. Its record goes once nothing of it is staged any more."""
@@ -207,14 +242,8 @@ def recover(tree: Path) -> str:
     if attempt is None:
         end(tree)
         return ""
-    running = [
-        p.pid for p in procscan.DEFAULT.snapshot() if any(attempt.token in a for a in p.argv)
-    ]
-    if running:
-        return (
-            f"an interrupted merge is still finishing in {tree} (git process {running[0]}); "
-            "nothing was touched. Run the merge again once it has ended."
-        )
+    if busy := _still_running(tree, attempt):
+        return f"{busy}; nothing was touched. Run the merge again once it has ended."
     head = MP._commit_oid(tree, "MERGE_HEAD")
     if head and MP._message_attempt(tree)[0] not in ("", attempt.token):
         return ""  # somebody else's merge: the usual refusal names it
