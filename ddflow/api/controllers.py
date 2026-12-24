@@ -26,7 +26,7 @@ from ..services import identity as ID
 from ..services.clientharness import harness_of
 from ..services.lanes import owner as OW
 from ..services.logview import view_events
-from .waves_auto import own_appends
+from .waves_auto import appender, own_appends
 
 #: Where the throttle remembers what it last recorded, from the repository root (git-ignored).
 SIDECAR = Path(".ddflow") / "local" / "controllers.json"
@@ -166,7 +166,7 @@ def beating(
         if cfg.controllers.record:
             counter = own_appends(
                 log.root,
-                log.agent_id,
+                appender(log),
                 counts=lambda ev: not ev.kind.startswith("controller."),
                 scope=_SCOPE,
             )
