@@ -186,6 +186,10 @@ def _shaped_entries(repo: Path) -> Iterator[tuple[str, Any, str]]:
         yield rel, entry, target.shape
 
 
+#: The interpreter by the names it is started with; `py` is the Windows launcher.
+_PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tw]?(\.exe)?$", re.I)
+
+
 def _module_run(args: list[str]) -> tuple[str, str]:
     """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
     ("", "") when they run something else."""
@@ -212,7 +216,7 @@ def runs_cwd_code(entry: Any) -> bool:
     its path: the server then runs whatever `ddflow` lies in the folder the agent stands in
     (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off."""
     argv = _launch_of(entry)
-    if argv is None or "python" not in Path(argv[0]).name.lower():
+    if argv is None or not _PYTHON.match(argv[0].replace("\\", "/").rpartition("/")[2]):
         return False
     module, flags = _module_run(argv[1])
     if module.partition(".")[0] != "ddflow" or set(flags) & {"P", "I"}:

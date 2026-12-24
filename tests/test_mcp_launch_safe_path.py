@@ -149,7 +149,10 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
 
 def _safe(argv: list[str]) -> bool:
     """`-P` counts before `-m` or `-c`; after it, it is the module's own argument."""
-    return "-P" in argv[: min(argv.index(o) for o in ("-m", "-c") if o in argv)]
+    before = argv[: min(argv.index(o) for o in ("-m", "-c") if o in argv)]
+    return any(
+        w == "-P" and before[n - 1 : n] not in (["-X"], ["-W"]) for n, w in enumerate(before)
+    )
 
 
 def _argvs(source: str) -> list[list[str]]:
@@ -220,6 +223,10 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
         ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
         ({"command": sys.executable, "args": ["-m"]}, False),
         ({"command": "python"}, False),
+        ({"command": "py", "args": ["-m", "ddflow.surfaces.mcp"]}, True),
+        ({"command": "C:\\Python\\python.exe", "args": ["-m", "ddflow"]}, True),
+        ({"command": "/usr/bin/python3.12", "args": ["-m", "ddflow"]}, True),
+        ({"command": "pytest", "args": ["-m", "ddflow"]}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": "1"}}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": ""}}, True),
         ({"command": "python", "args": ["-E", *OLD["args"]], "env": {"PYTHONSAFEPATH": "1"}}, True),
@@ -365,5 +372,6 @@ def test_an_old_entry_of_every_agent_is_repaired_to_what_adopt_writes(repo, monk
 
 
 def test_the_scan_wants_the_flag_before_the_module():
-    lines = '[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE)'
-    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True]
+    lines = """[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE),
+    [sys.executable, "-X", "-P", "-m", "ddflow"]"""
+    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False]
