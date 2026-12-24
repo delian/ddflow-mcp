@@ -142,7 +142,7 @@ def _answered_for(
     its check on it, and the file still is what they wrote, or else what was approved?"""
     owners = [p for p in rep.pins if under_any(o.path, p.files)]
     redone = [p for p in owners if p.regenerated]
-    if len(owners) != sum(under_any(o.path, r.files) for r in known):
+    if {p.name for p in owners} != {r.name for r in known if under_any(o.path, r.files)}:
         return False  # `--only` left an owner out
     if any(p.error or p.unavailable for p in owners) or len(redone) not in (0, len(owners)):
         return False  # an owner that wrote nothing checked what was there before

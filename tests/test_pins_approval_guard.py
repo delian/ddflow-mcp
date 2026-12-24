@@ -543,7 +543,8 @@ def test_a_branch_landed_by_hand_and_deleted_is_judged_by_its_last_gated_commit(
     assert "snap.txt" in _blockers(proj)
 
 
-def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree):
+@pytest.mark.parametrize("branch_is", ["deleted", "moved back"])
+def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree, branch_is):
     (tree / "other.txt").write_text("clean\n")
     _commit(tree, "clean")
     code, out, err = run_cli(
@@ -558,8 +559,11 @@ def test_a_commit_made_after_the_last_gate_is_judged_too(proj, tree):
     _commit(proj, "main moves")
     branch = git(tree, "rev-parse", "--abbrev-ref", "HEAD")
     git(proj, "merge", "-q", "--no-ff", "--no-edit", branch)
-    git(tree, "checkout", "-q", "--detach")
-    git(proj, "branch", "-q", "-D", branch)
+    if branch_is == "deleted":
+        git(tree, "checkout", "-q", "--detach")
+        git(proj, "branch", "-q", "-D", branch)
+    else:
+        git(tree, "reset", "-q", "--hard", "HEAD~1")
     assert "snap.txt" in _blockers(proj)
 
 
