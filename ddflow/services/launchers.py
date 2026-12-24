@@ -28,11 +28,11 @@ from ..infra.fsio import Unreadable, read_json
 from ..infra.paths import SAFE_PATH
 from . import enforce as E
 from . import hookwriters as HW
-from .adopt import AGENT_TARGETS, MCP_MODULE, has_been_adopted
+from .adopt import AGENT_TARGETS, MCP_MODULE, _launch_entry, has_been_adopted
 from .claudehooks import _ours
 from .harness import project_servers
 from .harnessreg import load as _harnesses
-from .mcpconfig import _launch_of
+from .mcpconfig import SHAPE_CORDIS_PATCH, _launch_of, server_entry_for
 
 #: Written by `command_line`: the probe that decides whether the recorded launcher runs.
 _PROBE = re.compile(r'\[ -([xf]) "((?:\\.|[^"\\])+)" \]')
@@ -167,6 +167,12 @@ def _entry_parts(entry: Any) -> tuple[str, dict[str, str]]:
 def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
     """`(config path, ddflow server entry)` of every agent config the project has, each read by
     its declared shape (JSON, Codex TOML, the Cordis overlay); an unreadable one is skipped."""
+    for rel, entry, _shape in _shaped_entries(repo):
+        yield rel, entry
+
+
+def _shaped_entries(repo: Path) -> Iterator[tuple[str, Any, str]]:
+    """`mcp_entries`, each with the shape its file stores servers in."""
     seen: set[str] = set()
     for target in AGENT_TARGETS.values():
         rel = target.config
@@ -177,7 +183,7 @@ def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
             entry = project_servers(repo, mcp_rel=rel, shape=target.shape).get("ddflow")
         except (ValueError, AttributeError):  # HarnessError is a ValueError
             continue
-        yield rel, entry
+        yield rel, entry, target.shape
 
 
 def _module_run(args: list[str]) -> tuple[str, str]:
@@ -215,34 +221,30 @@ def runs_cwd_code(entry: Any) -> bool:
     return "E" in flags or not _entry_parts(entry)[1].get(SAFE_PATH)
 
 
-#: All that `adopt` puts into an entry, in any agent's shape.
-_OUR_KEYS = frozenset({"type", "command", "args", "env", "environment", "enabled"})
-
-
-def _written_by_us(entry: Any) -> bool:
-    """The line `adopt` wrote before it had `-P`, with nothing added to it since: only that one
-    may be written anew, as a rewrite drops whatever else the entry holds."""
-    argv = _launch_of(entry)
-    return (
-        argv is not None
-        and argv[1] == ["-m", MCP_MODULE]
-        and set(entry) <= _OUR_KEYS
-        and set(_entry_parts(entry)[1]) <= {"PYTHONPATH"}
-        and entry.get("enabled", True) is True
-    )
+def _before_safe_path(shape: str) -> dict:
+    """The entry `adopt` would write here for an agent of ``shape``, as it did before `-P`."""
+    entry = {**_launch_entry("python"), "args": ["-m", MCP_MODULE]}
+    if shape == SHAPE_CORDIS_PATCH:
+        return server_entry_for(shape, {**entry, "serverName": "ddflow"})["config"]
+    return server_entry_for(shape, entry)
 
 
 def cwd_code_by_hand(repo: Path) -> list[str]:
     """The agent configs whose unsafe `ddflow` entry somebody wrote: named, never replaced,
-    since the standard line would start another server than theirs."""
-    return [r for r, e in mcp_entries(repo) if runs_cwd_code(e) and not _written_by_us(e)]
+    since the standard line would start another server than theirs, or drop what they added. An
+    entry is `adopt`'s own only when it is, to the letter, what `adopt` would have written."""
+    return [
+        rel
+        for rel, entry, shape in _shaped_entries(repo)
+        if runs_cwd_code(entry) and entry != _before_safe_path(shape)
+    ]
 
 
 def check_mcp(repo: Path) -> list[Dangling]:
     """The `ddflow` server entry of every agent config the project has."""
 
     out: list[Dangling] = []
-    for rel, entry in mcp_entries(repo):
+    for rel, entry, shape in _shaped_entries(repo):
         cmd, env = _entry_parts(entry)
         if not cmd:
             continue
@@ -264,7 +266,7 @@ def check_mcp(repo: Path) -> list[Dangling]:
                     f"the ddflow MCP entry in {rel}", tuple(missing), False, "ddflow adopt", rel
                 )
             )
-        elif runs_cwd_code(entry) and _written_by_us(entry):
+        elif runs_cwd_code(entry) and entry == _before_safe_path(shape):
             where = f"the ddflow MCP entry in {rel}"
             why = (
                 f"{where} has no `-P`: the server runs whatever `ddflow` lies in the folder the "

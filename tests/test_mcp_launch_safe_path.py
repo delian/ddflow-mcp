@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,7 +24,6 @@ from conftest import run_cli
 from helpers import upgrade_plan
 
 from ddflow.api.reporting import mcpfresh as MF
-from ddflow.config import Config
 from ddflow.mcpshim import shim as SH
 from ddflow.services import adopt as A
 from ddflow.services import harness_record as HREC
@@ -34,7 +34,8 @@ from ddflow.surfaces import mcp_tasks as MT
 from ddflow.surfaces import mcp_upgrade as MU
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD = {"command": sys.executable, "args": ["-m", A.MCP_MODULE], "env": {"PYTHONPATH": str(ROOT)}}
+#: What `adopt` wrote here before `-P`, in the common shape.
+OLD = {**A._launch_entry("python"), "args": ["-m", A.MCP_MODULE]}
 #: Entries people wrote themselves; doctor recommends the first one's module.
 SHIM = {"command": sys.executable, "args": ["-m", "ddflow.mcpshim.shim", "--repo", "/p"]}
 
@@ -143,7 +144,12 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
     SH.main(["--repo", str(repo)])
     assert len(seen) == 4
     for argv in seen:
-        assert "-P" in argv[: max(argv.index(o) for o in ("-m", "-c") if o in argv)], argv
+        assert _safe(argv), argv
+
+
+def _safe(argv: list[str]) -> bool:
+    """`-P` counts before `-m` or `-c`; after it, it is the module's own argument."""
+    return "-P" in argv[: min(argv.index(o) for o in ("-m", "-c") if o in argv)]
 
 
 def _argvs(source: str) -> list[list[str]]:
@@ -185,7 +191,7 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "ddflow").rglob("*.py")
         for argv in _argvs(path.read_text(encoding="utf-8"))
-        if "-P" not in argv
+        if not _safe(argv)
     }
     assert unsafe == OWN_FOLDER, "add -P before -m/-c, or name the module here with its folder"
 
@@ -293,12 +299,19 @@ def test_doctor_names_an_old_entry_and_upgrade_rewrites_only_that(repo):
         {**OLD, "env": {**OLD["env"], "DDFLOW_AGENT": "me"}},
         {**OLD, "timeout": 60},
         {**OLD, "enabled": False},
+        {**OLD, "env": {"PYTHONPATH": "FORK"}},
+        {**OLD, "env": {}},
     ],
-    ids=["another module", "their variable", "their setting", "switched off"],
+    ids=["another module", "a variable", "a setting", "switched off", "a fork", "no path"],
 )
 def test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced(repo, entry):
     """Rewriting it would swap their server for the standard one, or drop what they added."""
     run_cli(repo, "init")
+    if entry.get("env", {}).get("PYTHONPATH") == "FORK":  # one that exists: a dead path is
+        fork = repo / "fork"  # another finding, with a repair of its own
+        (fork / "ddflow").mkdir(parents=True)
+        (fork / "ddflow" / "__init__.py").write_text("")
+        entry = {**entry, "env": {"PYTHONPATH": str(fork)}}
     path = _write(repo, entry)
     before = path.read_bytes()
     assert upgrade_plan(repo)["categories"]["mcp"] == []
@@ -323,16 +336,34 @@ def test_the_examples_people_copy_are_safe():
             assert '"-m", "ddflow' not in text.replace('"-P", "-m", "ddflow', ""), path
 
 
-def test_every_shape_adopt_writes_can_be_read_back_as_safe(repo, monkeypatch):
-    monkeypatch.setattr(A, "_running_from_source", lambda: True)
-    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
-    done = 0
-    for key, target in A.AGENT_TARGETS.items():
-        if not target.config or target.shape == SHAPE_NONE:
-            continue
-        A._register_mcp(repo, key)
-        done += 1
-    entries = [(rel, e) for rel, e in LA.mcp_entries(repo) if e is not None]
-    assert done and entries
-    assert [rel for rel, e in entries if LA.runs_cwd_code(e)] == []
-    assert Config.load(repo)
+KEYS = [k for k, t in A.AGENT_TARGETS.items() if t.config and t.shape != SHAPE_NONE]
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_an_old_entry_of_every_agent_is_repaired_to_what_adopt_writes(repo, monkeypatch, key):
+    """The round trip: written today, `-P` taken out, found, repaired, equal again."""
+    run_cli(repo, "init")
+    rel = A.AGENT_TARGETS[key].config
+    A._register_mcp(repo, key, launch="python")
+    path = repo / rel
+    now = dict(LA.mcp_entries(repo))[rel]
+    assert LA.check_mcp(repo) == [] and MF.LA.cwd_code_by_hand(repo) == []
+
+    path.write_text(re.sub(r'"-P",\s*', "", path.read_text(encoding="utf-8")), encoding="utf-8")
+    assert LA.runs_cwd_code(dict(LA.mcp_entries(repo))[rel])
+    items = [i for i in upgrade_plan(repo)["categories"]["mcp"] if i["paths"] == [rel]]
+    assert len(items) == 1 and LA.cwd_code_by_hand(repo) == []
+
+    real = A._launch_entry
+    monkeypatch.setattr(A, "_launch_entry", lambda *_a, **_k: real("python"))
+    status, message = UA._apply_mcp(repo, items[0])
+    if status == UA.SKIPPED and "suspended" in message:
+        return  # support for this agent is switched off by default: named, not written
+    assert status == UA.APPLIED, message
+    assert dict(LA.mcp_entries(repo))[rel] == now
+    assert LA.check_mcp(repo) == []
+
+
+def test_the_scan_wants_the_flag_before_the_module():
+    lines = '[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE)'
+    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True]

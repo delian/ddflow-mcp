@@ -96,7 +96,7 @@ def _doctor_notes(repo: Path) -> list[str]:
             notes.append(
                 f"the ddflow MCP entry in {rel} runs whatever `ddflow` lies in the folder the "
                 "agent stands in, in a worktree of ddflow a branch's unmerged code: add `-P` "
-                "before `-m` and reconnect"
+                "before `-m` (or let `ddflow adopt` write the standard entry) and reconnect"
             )
         if not _script_installed():
             notes.append(
