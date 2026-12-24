@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from ..testreach import read_text_or_empty
 from ..testselect import is_test_file
+from . import helper_scans as HS
 from . import testscope_reads as READS
 
 #: A scanner no selected run takes, with why: ``SLOW_SCAN = "reason"`` at module level. The gate
@@ -21,8 +22,7 @@ from . import testscope_reads as READS
 SLOW_DECLARATION = "SLOW_SCAN"
 #: A module holding none of these words scans nothing; what does scan is for `READS` to say.
 _SCAN_WORDS = ("glob", "walk", "ls-files", "grep")
-#: Shared module (repository path) -> its scanning names -> what each scans.
-Helpers = dict[str, dict[str, tuple[str, ...]]]
+Helpers = dict[str, HS.Helper]  #: by repository path
 
 
 def slow_reason(tree: Path, test: str) -> str:
@@ -66,8 +66,8 @@ def _helpers(tree: Path, tests: list[str]) -> Helpers:
         source = read_text_or_empty(path)
         if is_test_file(rel) or not any(word in source for word in _SCAN_WORDS):
             continue
-        if names := READS.scans_by_name(source, rel):
-            out[rel] = names
+        if helper := HS.read(source, rel):
+            out[rel] = helper
     return out
 
 
@@ -78,7 +78,7 @@ def _through(source: str, test: str, helpers: Helpers) -> set[str]:
         nodes = list(ast.walk(ast.parse(source)))
     except (SyntaxError, ValueError):
         return set()
-    found: set[str] = set()
+    taken: dict[str, set[str]] = {}  # helper -> the names the test takes from it
     modules: dict[str, list[str]] = {}  # the name a helper module has here -> the helpers it may be
     for node in nodes:
         if isinstance(node, ast.Import):
@@ -86,18 +86,15 @@ def _through(source: str, test: str, helpers: Helpers) -> set[str]:
                 modules[a.asname or a.name] = _named(a.name, test, helpers)
         elif isinstance(node, ast.ImportFrom):
             for helper in _named(node.module or "", test, helpers):
-                found |= _taken(helpers[helper], {a.name for a in node.names})
+                taken.setdefault(helper, set()).update(a.name for a in node.names)
             for a in node.names:
                 modules[a.asname or a.name] = _named(f"{node.module or ''}.{a.name}", test, helpers)
     for node in nodes:
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            for helper in modules.get(node.value.id, ()):
-                found |= _taken(helpers[helper], {node.attr})
-    return found
-
-
-def _taken(names: dict[str, tuple[str, ...]], wanted: set[str]) -> set[str]:
-    return {p for name, ps in names.items() if name in wanted or "*" in wanted for p in ps}
+        if isinstance(node, ast.Attribute):
+            for helper in modules.get(ast.unparse(node.value), ()):
+                taken.setdefault(helper, set()).add(node.attr)
+    calls = READS.Source(nodes, test).calls() if taken else []
+    return {p for h, names in taken.items() for p in helpers[h].taken(names, calls)}
 
 
 def _named(dotted: str, test: str, helpers: Helpers) -> list[str]:

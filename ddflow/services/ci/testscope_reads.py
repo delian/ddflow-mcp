@@ -45,7 +45,7 @@ _GLOB_CHARS = "*?["
 _PATH_STEPS = frozenset(
     {"resolve", "absolute", "expanduser", "joinpath", "glob", "rglob", "as_posix"}
 )
-_CACHE_LAYOUT = 9
+_CACHE_LAYOUT = 10
 SNAPSHOT_DIR = "__snapshots__"
 
 
@@ -87,12 +87,12 @@ class _Names:
     scan's root is followed through: the arguments and defaults of a function's parameters, the
     items a loop runs over; ``modules`` the dotted name behind each imported module."""
 
-    def __init__(self, nodes: list[ast.AST]) -> None:
+    def __init__(self, nodes: list[ast.AST], handed: Handed = ()) -> None:  # type: ignore[assignment]
         self.assigns: dict[str, list[ast.expr]] = {}
         self.values: dict[str, list[str]] = {}
         self.roots: dict[str, list[ast.expr]] = {}
         self.modules: dict[str, str] = {}
-        self._parameters(nodes)
+        self._parameters(nodes, handed)
         self._imports(nodes)
         for node in nodes:
             if isinstance(node, ast.Assign):
@@ -124,7 +124,7 @@ class _Names:
                     {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
                 )
 
-    def _parameters(self, nodes: list[ast.AST]) -> None:
+    def _parameters(self, nodes: list[ast.AST], outside: Handed) -> None:
         """Each parameter of the module's own functions: its default, and what calls hand it."""
         takes: dict[str, list[list[str]]] = {}  # every definition of a name
         for node in nodes:
@@ -145,13 +145,20 @@ class _Names:
         for node in nodes:
             if not isinstance(node, ast.Call):
                 continue
-            called = getattr(node.func, "id", "") or getattr(node.func, "attr", "")
+            called = _bare(node.func)
             if called not in takes:  # `f(...)`, or a method: `self.f(...)`
                 continue
             handed = [pair for mine in takes[called] for pair in zip(mine, node.args, strict=False)]
             handed += [(k.arg, k.value) for k in node.keywords if k.arg]
             for name, value in handed:
                 self.roots.setdefault(name, []).append(value)
+
+        for called, args in outside:
+            for mine in takes.get(called, ()):
+                for at, where in args:
+                    name = at if isinstance(at, str) else mine[at] if at < len(mine) else ""
+                    path = ast.Call(ast.Name("Path"), [ast.Constant(where)], [])
+                    self.roots.setdefault(name, []).append(path)
 
     def _parametrize(self, deco: ast.expr) -> None:
         if not (
@@ -299,14 +306,14 @@ class _Eval:
         if not node.args:
             return []
         if called == "os.walk":
-            return [(base / "**/*", False) for base, _ in self._roots(node.args[0])]
+            return [(base / "**/*", False) for base, _ in self.roots(node.args[0])]
         if called not in ("glob.glob", "glob.iglob"):
             return []
-        found = self._roots(node.args[0])
+        found = self.roots(node.args[0])
         root = next((k.value for k in node.keywords if k.arg == "root_dir"), None)
         if root is None:
             return found
-        return [(base / pattern, False) for base, _ in self._roots(root) for pattern, _ in found]
+        return [(base / pattern, False) for base, _ in self.roots(root) for pattern, _ in found]
 
     def _called(self, func: ast.expr) -> str:
         """The dotted name of a called function, by the module it was imported from."""
@@ -322,7 +329,7 @@ class _Eval:
         where, tails = GS.listing(node, self._called(node.func))
         if where is None:
             return []
-        return [(base / tail, False) for base, _ in self._roots(where) for tail in tails]
+        return [(base / tail, False) for base, _ in self.roots(where) for tail in tails]
 
     def _path_of(self, arg: ast.expr) -> list[_Val]:
         if isinstance(arg, ast.Name) and arg.id == "__file__":
@@ -363,7 +370,7 @@ class _Eval:
             return self._glob(func, node.args[0])
         return []
 
-    def _roots(self, expr: ast.expr) -> list[_Val]:
+    def roots(self, expr: ast.expr) -> list[_Val]:
         """The directories a scan starts from: the roots a name is handed count too."""
         outer, self._root = self._root, True
         try:
@@ -382,7 +389,7 @@ class _Eval:
     def _glob(self, func: ast.Attribute, pattern: ast.expr) -> list[_Val]:
         got = self.strings(pattern)
         out: list[_Val] = []
-        for base, _partial in self._roots(func.value):
+        for base, _partial in self.roots(func.value):
             for pat in got or ["**"]:
                 prefix = "**/" if func.attr == "rglob" and not pat.startswith("**") else ""
                 out.append((base / (prefix + pat), "*" not in pat and got is None))
@@ -496,44 +503,42 @@ def reads_of(source: str, test: str, tops: Iterable[str] = ()) -> TestReads:
     return TestReads(*(tuple(sorted(part)) for part in (found, patterns, literals, scans)))
 
 
-def scans_by_name(source: str, module: str) -> dict[str, tuple[str, ...]]:
-    """Each top-level name of a shared test module (repository path ``module``) whose definition
-    scans, itself or through another of them, with the patterns it scans."""
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return {}
-    nodes = list(ast.walk(tree))
-    ev, inner, owner = _Eval(module, _Names(nodes)), _inner_nodes(nodes), PurePosixPath(module)
-    scans: dict[str, set[str]] = {}
-    uses: dict[str, set[str]] = {}
-    for top in tree.body:
-        inside = list(ast.walk(top))
-        wide = {
-            pattern
-            for node in inside
-            if isinstance(node, ast.BinOp | ast.Call) and id(node) not in inner
-            for pattern in _expression_read(ev, node, owner, module)[2]
-        }
-        for name in _defined(top):
-            scans.setdefault(name, set()).update(wide)
-            uses.setdefault(name, set()).update(n.id for n in inside if isinstance(n, ast.Name))
-    grew = True
-    while grew:  # each pass adds a pattern to a name or ends: bounded by names times patterns
-        grew = False
-        for name, used in uses.items():
-            more = set().union(*(scans[u] for u in used if u in scans)) - scans[name]
-            scans[name] |= more
-            grew = grew or bool(more)
-    return {name: tuple(sorted(found)) for name, found in scans.items() if found}
+#: One call as `Source.calls` reads it: the function's bare name, then each argument (its position
+#: or its keyword) with a directory it may be.
+Handed = list[tuple[str, list[tuple[int | str, str]]]]
 
 
-def _defined(top: ast.stmt) -> list[str]:
-    """The names a top-level statement defines."""
-    if isinstance(top, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-        return [top.name]
-    targets = top.targets if isinstance(top, ast.Assign) else [getattr(top, "target", None)]
-    return [t.id for t in targets if isinstance(t, ast.Name)]
+class Source:
+    """One parsed test source, for a reader that asks it in parts (`helper_scans`). ``handed`` are
+    the calls another file makes of its functions."""
+
+    def __init__(self, nodes: list[ast.AST], path: str, handed: Handed = ()) -> None:  # type: ignore[assignment]
+        self._nodes, self._path = nodes, path
+        self._ev, self._inner = _Eval(path, _Names(nodes, handed)), _inner_nodes(nodes)
+
+    def wide(self, nodes: Iterable[ast.AST]) -> set[str]:
+        """The whole top directories the expressions among ``nodes`` scan."""
+        owner, out = PurePosixPath(self._path), set()
+        for node in nodes:
+            if isinstance(node, ast.BinOp | ast.Call) and id(node) not in self._inner:
+                out.update(_expression_read(self._ev, node, owner, self._path)[2])
+        return out
+
+    def calls(self) -> Handed:
+        """Every call of the source that hands a directory it can name."""
+        out: Handed = []
+        for node in self._nodes:
+            if not isinstance(node, ast.Call):
+                continue
+            args = [*enumerate(node.args), *((k.arg, k.value) for k in node.keywords if k.arg)]
+            named = [(at, p.as_posix()) for at, a in args for p, _ in self._ev.roots(a)]
+            if named:
+                out.append((_bare(node.func), named))
+        return out
+
+
+def _bare(func: ast.expr) -> str:
+    return getattr(func, "id", "") or getattr(func, "attr", "")
 
 
 def _too_wide(pattern: str) -> bool:

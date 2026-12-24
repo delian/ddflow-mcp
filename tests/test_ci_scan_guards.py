@@ -170,7 +170,7 @@ FORMS = {
         'import glob\ndef test_a():\n    glob.glob(str(ROOT / "pkg" / "**" / "*.py"))\n'
     ),
     "the glob module with a root_dir": (
-        'import glob\ndef test_a():\n    glob.glob("**/*.py", root_dir=ROOT / "pkg")\n'
+        'import glob\ndef test_a():\n    glob.glob("**/" "*.py", root_dir=ROOT / "pkg")\n'
     ),
     "a git module by another name": (
         "from project.adapters import git as G\n"
@@ -307,6 +307,38 @@ def test_a_shared_helper_that_lists_the_tree_with_git_is_seen_too(project):
     lib = GD.tier(Config(), project, changed=["lib/mod.py"]).paths
     assert "tests/test_tracked.py" in pkg and "tests/test_globbed.py" not in pkg
     assert "tests/test_globbed.py" in lib and "tests/test_tracked.py" not in lib
+
+
+CALLERS = {
+    "by name": "from root_support import files\ndef test_a():\n    files({root})\n",
+    "by keyword": "from root_support import files\ndef test_a():\n    files(root={root})\n",
+    "through another helper": "from root_support import count\ndef test_a():\n    count({root})\n",
+    "a dotted import": (
+        "import tests.root_support\ndef test_a():\n    tests.root_support.files({root})\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("form", CALLERS)
+def test_a_root_handed_to_a_shared_helper_wakes_the_test_that_hands_it(project, form):
+    _write(
+        project,
+        "tests/root_support.py",
+        'ROOT = "elsewhere"\ndef files(root):\n    return list(root.EVERY)\n'
+        "def count(where):\n    return len(files(where))\n",
+    )
+    for name, root in (("pkg", 'ROOT / "pkg"'), ("lib", 'ROOT / "lib"'), ("tmp", "tmp_path")):
+        _write(project, f"tests/test_of_{name}.py", HEAD + CALLERS[form].format(root=root))
+    got = GD.tier(Config(), project, changed=["pkg/mod.py"]).paths
+    assert "tests/test_of_pkg.py" in got
+    assert "tests/test_of_lib.py" not in got and "tests/test_of_tmp.py" not in got
+
+
+def test_a_dotted_import_of_a_scanning_helper_is_followed(project):
+    _write(project, "tests/dot_support.py", HEAD + 'def f():\n    (ROOT / "pkg").EVERY\n')
+    text = "import tests.dot_support\ndef test_a():\n    tests.dot_support.f()\n"
+    _write(project, "tests/test_dotted.py", text)
+    assert "tests/test_dotted.py" in GD.tier(Config(), project, changed=["pkg/mod.py"]).paths
 
 
 def test_two_helpers_of_one_name_keep_their_own_scans(project):
