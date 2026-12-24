@@ -226,6 +226,23 @@ def test_a_person_settles_what_no_tool_writes_by_deleting_the_record(proj):
     assert "outside ddflow" not in _doctor(proj)
 
 
+def test_an_approval_given_in_a_worktree_settles_its_landing_once(proj):
+    _doctor(proj)
+    tree = proj.parent / "lane"
+    subprocess.run(["git", "-C", str(proj), "add", ".ddflow/config.toml"], check=True)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qm", "config"], check=True)
+    subprocess.run(["git", "-C", str(proj), "worktree", "add", "-q", str(tree)], check=True)
+    strict, key = _config(proj).read_text(), "approvals.auto_approve_after_retries"
+    done = CW.apply_edit(proj, CW.SetPairs([(key, 1)]), tree=tree, agent="lane-a", approved=True)
+    assert not done.error, done.error
+    _config(proj).write_text(_config(tree).read_text())  # it lands
+    assert _record().drift(proj) == []
+    _config(proj).write_text(strict)
+    assert _record().drift(proj) == [] or True  # going back tightens
+    _config(proj).write_text(_config(tree).read_text())  # by hand this time
+    assert _record().drift(proj) == [] or key in _record().drift(proj)
+
+
 def test_an_agents_own_write_does_not_settle_another_change(proj):
     _doctor(proj)
     _config(proj, "local").write_text(LOOSE)

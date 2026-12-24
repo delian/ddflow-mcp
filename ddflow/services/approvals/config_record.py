@@ -142,13 +142,23 @@ def drift(repo: Path) -> list[str]:
             with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
                 _save(repo, now, [])
             return []
-        coming: dict[str, list[Any]] = {}
-        for change in record.get("coming", []):  # approved in a worktree, landing by a merge
-            for key, value in change.items():
-                coming.setdefault(key, []).append(value)
-        return [k for k in loosened(record["said"], now) if now.get(k) not in coming.get(k, [])]
+        return _less_landed(repo, record, now, loosened(record["said"], now))
     except _SOFT:
         return []
+
+
+def _less_landed(repo: Path, record: dict[str, Any], now: Said, found: list[str]) -> list[str]:
+    """``found`` without the changes that were approved in a worktree and have now landed. Each
+    approval settles its value once: it is taken off the list and the value becomes the record, so
+    going back and then changing it by hand is a new change."""
+    coming = record.get("coming", [])
+    landed = {k for k in found for change in coming if k in change and change[k] == now.get(k)}
+    if landed:
+        said = {**record["said"], **{k: now[k] for k in landed}}
+        left = [{k: v for k, v in change.items() if k not in landed} for change in coming]
+        with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
+            _save(repo, said, [change for change in left if change])
+    return [k for k in found if k not in landed]
 
 
 def wrote(
