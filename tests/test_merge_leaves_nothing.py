@@ -446,7 +446,7 @@ def test_a_record_with_a_malformed_token_is_unreadable(tmp_path, token):
     row |= {"name": "a", "before": [], "squash_msg": None, "longest_s": 600.0}
     (repo / ".git" / LEFT.RECORD).write_text(json.dumps(row))
     assert LEFT.recorded(repo) is None
-    assert merge(repo).ok
+    assert "cannot be read" in merge(repo).err
 
 
 def test_a_merge_still_finishing_is_waited_for_not_undone(tmp_path, monkeypatch):
@@ -459,23 +459,6 @@ def test_a_merge_still_finishing_is_waited_for_not_undone(tmp_path, monkeypatch)
     r = merge(repo, "b")
     assert not r.ok and "4242" in r.err and "still finishing" in r.err
     assert snapshot(repo) == before
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        "",
-        "{",
-        "[]",
-        '{"token": "x"}',
-        '{"token":1,"start":"a","source":"b","name":"b","before":[],"squash_msg":null}',
-    ],
-)
-def test_an_unreadable_record_puts_nothing_back_and_blocks_nothing(tmp_path, body):
-    repo = dirty_repo(tmp_path)
-    (repo / ".git" / LEFT.RECORD).write_text(body)
-    assert merge(repo).ok
-    assert not (repo / ".git" / LEFT.RECORD).exists()
 
 
 # ---- leftovers of an older failure, with no record --------------------------------------------

@@ -137,7 +137,7 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
             str(raw["name"]),
             None if before is None else tuple(map(str, before)),
             None if squash is None else tuple(map(int, squash)),
-            float(raw["longest_s"]),
+            float(raw.get("longest_s", 2.0 * G.GIT_TIMEOUT)),
         )
     except (ValueError, KeyError, TypeError):
         return where, None
@@ -380,24 +380,16 @@ def _still_running(tree: Path, attempt: Attempt) -> str:
 
 
 def _without_record(tree: Path, where: Path) -> str:
-    """No attempt can be read. Without a file there was none. With one that is damaged, what it
-    described may still be here: it is thrown away only when nothing is staged and no merge is
-    open, and else kept and named."""
+    """No attempt can be read. Without a file there was none. One that is there but damaged says
+    that a merge was interrupted and not what it wrote, which may be on disk only, where nothing
+    else shows it: it is kept, and a person has to look."""
     if not where.exists():
         return ""
-    staged, head = _listed(tree, "--cached", "--no-renames"), MP._commit_oid(tree, "MERGE_HEAD")
-    if staged is None or head is None:
-        return (
-            f"the record {where} of an interrupted merge cannot be read, and git could not say "
-            "what is staged; nothing was touched. Run the merge again."
-        )
-    if not staged and not head:
-        where.unlink(missing_ok=True)
-        return ""
     return (
-        f"an earlier merge was interrupted in {tree}, its record {where} cannot be read, and files "
-        f"are staged or a merge is open there; nothing was touched. Look at `git -C {tree} "
-        f"status`, settle what is staged, delete {where}, then run the merge again."
+        f"an earlier merge was interrupted in {tree} and its record {where} cannot be read, so "
+        "what it left cannot be told; nothing was touched and nothing was merged. Look at "
+        f"`git -C {tree} status`, settle what is not yours, delete {where}, then run the merge "
+        "again."
     )
 
 

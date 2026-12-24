@@ -275,19 +275,19 @@ def test_the_temporary_worktree_is_kept_while_its_git_runs_or_somebody_edits_it(
     assert (left / "code.py").read_text() == "resolved by a person\n"
 
 
-@pytest.mark.parametrize("open_", ["staged", "nothing"])
-def test_a_damaged_record_is_dropped_only_when_nothing_is_left(tmp_path, open_):
+@pytest.mark.parametrize("left", ["staged", "on disk only", "nothing that shows"])
+@pytest.mark.parametrize("body", ["", "{", "[]", '{"token": "x"}'])
+def test_a_damaged_record_is_kept_and_named_and_nothing_is_touched(tmp_path, left, body):
     repo = dirty_repo(tmp_path)
-    if open_ == "staged":
+    if left == "staged":
         killed(repo)
+    if left == "on disk only":
+        (repo / "code.py").write_text("changed by the item\n")
     record = repo / ".git" / LEFT.RECORD
-    record.write_text("{")
+    record.write_text(body)
     before = snapshot(repo)
     r = merge(repo, "b")
-    if open_ == "nothing":
-        assert r.ok and not record.exists()
-        return
-    assert not r.ok and str(record) in r.err and "cannot be read" in r.err
+    assert not r.ok and not r.attempted and f"delete {record}" in r.err
     assert snapshot(repo) == before and record.exists()
 
 
@@ -318,17 +318,6 @@ def test_an_event_commit_whose_ref_moved_before_the_timeout_is_made(tmp_path, mo
     sha, note = EC.commit_shards(repo, "door")
     assert sha == run(repo, "rev-parse", "HEAD") and note == ""
     assert run(repo, "diff", "--cached", "--name-only") == ""
-
-
-def test_a_damaged_record_is_kept_while_git_cannot_say_if_a_merge_is_open(tmp_path, monkeypatch):
-    repo = dirty_repo(tmp_path)
-    record = repo / ".git" / LEFT.RECORD
-    record.write_text("{")
-    real = LEFT.MP._commit_oid
-    monkeypatch.setattr(
-        LEFT.MP, "_commit_oid", lambda t, rev: None if rev == "MERGE_HEAD" else real(t, rev)
-    )
-    assert "could not say what is staged" in LEFT.recover(repo) and record.exists()
 
 
 def test_a_record_that_cannot_be_read_a_second_time_is_kept(tmp_path, monkeypatch):

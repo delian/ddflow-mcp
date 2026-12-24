@@ -153,10 +153,9 @@ def _merge_into(
                 f"could not stage a merge of {target}: {s.add.err}",
                 attempted=False,
             )
-        r = _merge_at(s.path, cfg, source, message, base_sha)
-        if not r.ok and not base_sha:
-            _W.git(s.path, "merge", "--abort")
-        return r
+        # Made for this one merge and removed with whatever it holds, a failure's files and a
+        # hook's edits too: the branch's work is on the branch, and a kept tree would block it.
+        return _merge_at(s.path, cfg, source, message, base_sha)
 
 
 def _merge_at(tree: Path, cfg: Config, source: str, message: str, base_sha: str) -> G.GitResult:
