@@ -42,7 +42,7 @@ def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> st
         )
     if not found:
         return ""
-    files = "; ".join(f"{u.path} (commit {u.commit[:12]})" for u in found[:_SHOWN]) + (
+    files = "; ".join(f"{PC.named(u.path)} (commit {u.commit[:12]})" for u in found[:_SHOWN]) + (
         f"; {len(found) - _SHOWN} more" if len(found) > _SHOWN else ""
     )
     how = (

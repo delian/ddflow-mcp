@@ -9,6 +9,7 @@ brought from the base is not the item's; the refusal names the approved command.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -702,6 +703,21 @@ def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monke
     out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")  # now it is re-recorded
     assert out.data["pins"][0]["regenerated"] is True
     assert "not on record" in out.data["note"] and _events(proj) == []
+
+
+def test_a_pin_name_that_is_not_utf8_is_judged_like_any_other(proj, tree):
+    recipes = RECIPES.replace('["snap.txt"]', '["snap.txt", "snaps"]')
+    (proj / ".ddflow" / "pins.toml").write_text(recipes)
+    _commit(proj, "a directory of pins")
+    git(tree, "merge", "-q", "--ff-only", "main")
+    (tree / "snaps").mkdir()
+    (tree / "snaps" / os.fsdecode(b"caf\xe9.txt")).write_text("odd name\n")
+    _commit(tree, "work")
+    out = _merge(proj)
+    assert out.exit == 3 and "no approval on record" in out.reason, out.reason
+    _approved(proj, tree)
+    out = _merge(proj)
+    assert out.exit == 0, out.reason
 
 
 def test_every_recipe_that_owns_a_file_must_have_checked_it(proj, tree):

@@ -17,8 +17,11 @@ from ddflow.services import pins as PN
 ROOT = Path(__file__).resolve().parents[1]
 
 
+RECORDS = ("DDFLOW_UPDATE_GOLDEN", "U1_PIN_RECORD", PN.ROUTE_ENV)
+
+
 def _collect(*args: str, **env: str) -> subprocess.CompletedProcess:
-    base = {k: v for k, v in os.environ.items() if k not in ("DDFLOW_UPDATE_GOLDEN", PN.ROUTE_ENV)}
+    base = {k: v for k, v in os.environ.items() if k not in RECORDS}
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:xdist", "-p", "no:cacheprovider"]
     return subprocess.run(
         [*argv, "--collect-only", *args],
@@ -35,6 +38,7 @@ def _collect(*args: str, **env: str) -> subprocess.CompletedProcess:
         (("tests/test_compat_json.py",), {"DDFLOW_UPDATE_GOLDEN": "1"}),
         (("tests/test_uc_surf_setup_ops_transcript.py",), {"DDFLOW_UPDATE_GOLDEN": "1"}),
         (("tests/golden", "--snapshot-update"), {}),
+        (("tests/test_uc_surf_knowledge_pin.py",), {"U1_PIN_RECORD": "1"}),
     ],
 )
 def test_a_session_that_would_re_record_a_pin_is_stopped(args, env):

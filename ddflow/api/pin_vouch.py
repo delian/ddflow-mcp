@@ -110,7 +110,7 @@ def owed_preview(primary: Path, repo: Path, agent: str, names: Iterable[str] | N
     """The change the tree already holds with no record behind it, as the request shows it."""
     try:
         diffs = [
-            PE.diff_text(o.path, _content(repo, o.base), _content(repo, o.now))
+            PE.diff_text(PC.named(o.path), _content(repo, o.base), _content(repo, o.now))
             for o in owed(primary, repo, agent, names)
         ]
     except PC.CannotTell as exc:
@@ -151,7 +151,7 @@ def _answered_for(
 
 
 def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
-    left = ", ".join(o.path for o in seen if o not in found)
+    left = ", ".join(PC.named(o.path) for o in seen if o not in found)
     why = (
         "not on record (it changed while it was checked, or a recipe that owns it did not pass "
         "or did not run: `ddflow pins regenerate` with no --only runs them all)"
@@ -163,13 +163,13 @@ def _record_vouched(
     primary: Path, agent: str, ran: list[PN.PinState], found: list[PC.Owed], approval: str
 ) -> None:
     # what was committed before anybody approved it is a change from where the branch forked
-    pairs = {o.path: [o.base if o.head == o.now else o.head, o.now] for o in found}
+    pairs = {PC.named(o.path): [o.base if o.head == o.now else o.head, o.now] for o in found}
     facts: dict = {"vouched": pairs}
     if approval:
         facts["approval"] = approval
     names = [p.name for p in ran if any(under_any(o.path, p.files) for o in found)]
     proved = "approval" if approval else "person"
-    record_event(primary, agent, names, [o.path for o in found], proved, **facts)
+    record_event(primary, agent, names, [PC.named(o.path) for o in found], proved, **facts)
 
 
 def settle(
@@ -207,7 +207,7 @@ def settle(
     if why := authorised(redone):
         return why, not redone
     _record_vouched(primary, agent, ran, found, approval)
-    done = f"already current; its content is now on record: {', '.join(o.path for o in found)}"
+    done = f"already current; its content is now on record: {', '.join(PC.named(o.path) for o in found)}"
     return said if redone else "\n".join(filter(None, [done, said])), False
 
 

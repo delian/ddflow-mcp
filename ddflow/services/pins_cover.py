@@ -77,6 +77,17 @@ def _git(repo: Path, *args: str, **kw) -> G.GitResult:
     return r
 
 
+def named(path: str) -> str:
+    """``path`` as the event log and a message can hold it: a byte that is not UTF-8 is written
+    ``\\xe9``. The records are kept and looked up by this name."""
+    return _raw(path).decode("utf-8", "backslashreplace")
+
+
+def _raw(text: str) -> bytes:
+    """``text`` holding file names, as the bytes git gave them (a name need not be UTF-8)."""
+    return text.encode("utf-8", "surrogateescape")
+
+
 def _commit(repo: Path, rev: str) -> str:
     sha = G.commit_of(repo, rev)
     if not sha:
@@ -228,7 +239,7 @@ class _History:
         wanted = {self.fork, self.tip, *self.parents}
         commits = sorted(wanted.union(*self.parents.values()))
         feed = "".join(f"{c}:{path}\n" for c in commits)
-        said = _git(self.repo, "cat-file", "--batch-check", input=feed).out.split("\n")
+        said = _git(self.repo, "cat-file", "--batch-check", input=_raw(feed)).out.split("\n")
         if len(said) != len(commits):
             raise CannotTell(f"git cat-file answered {len(said)} of {len(commits)} lookups")
         return {
@@ -240,7 +251,7 @@ class _History:
         """Is ``blob`` what the branch took from the target, or vouched for? Not what the target
         holds NOW: that may be this very change, squashed onto it by hand."""
         return blob == self.blob(self.fork, path) or any(
-            blob == after for _b, after in self.vouched.get(path, ())
+            blob == after for _b, after in self.vouched.get(named(path), ())
         )
 
     def unapproved_at(self, commit: str, path: str) -> str:
@@ -287,7 +298,7 @@ class _History:
         mine = self.blob(parent, path)
         return any(
             self._merge_file(mine, before, after, blob)
-            for before, after in self.vouched.get(path, ())
+            for before, after in self.vouched.get(named(path), ())
         )
 
     def _merged(self, parents: list[str], path: str, blob: str) -> bool:
@@ -404,7 +415,7 @@ def _blobs_in(tree: Path, files: tuple[str, ...]) -> dict[str, str]:
     }
     if found := [p for p in there if p not in out]:
         feed = "".join(f"{p}\n" for p in found)
-        got = _git(tree, "hash-object", "-w", "--stdin-paths", input=feed).out.split()
+        got = _git(tree, "hash-object", "-w", "--stdin-paths", input=_raw(feed)).out.split()
         out.update(zip(found, got, strict=True))
     return out
 

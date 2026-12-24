@@ -439,7 +439,7 @@ def _hand_recorded(config: pytest.Config, files: set[str]) -> list[str]:
         named = [a.partition("::")[0].rstrip("/") for a in pin["regen"]]
         paths = [a for a in named if a == "tests" or a.startswith("tests/")]
         env = pin.get("env", {})
-        writes = bool(env) and all(os.environ.get(k) for k in env)
+        writes = any(os.environ.get(k) for k in env)  # each test honours its own one
         if "--snapshot-update" in pin["regen"]:
             writes = writes or bool(config.getoption("update_snapshots", False))
         if writes and any(f == p or f.startswith(f"{p}/") for f in files for p in paths):
