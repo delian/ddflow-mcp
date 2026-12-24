@@ -249,8 +249,8 @@ def offer(tree: Path, source: str) -> str:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
         said.append(
             f"{len(same)} staged file(s) are byte-identical to what this merge writes, so they "
-            "are left over from an earlier failed merge and restoring them loses nothing: "
-            f"`git -C {shlex.quote(str(tree))} restore --staged --worktree -- {files}`"
+            "are left over from an earlier failed merge and restoring them "
+            f"loses nothing: `git -C {shlex.quote(str(tree))} restore --staged --worktree -- {files}`"
         )
     if other:
         said.append(

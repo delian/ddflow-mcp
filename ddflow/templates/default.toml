@@ -1482,6 +1482,7 @@ salvage_keep_days = 30
 sweep_interval_s = 900
 stash_retries = 4
 stash_retry_pause_s = 0.25
+merge_wait_s = 600.0
 max_parallel = 0
 sync_before_start = true
 auto_sync = true
