@@ -9,6 +9,7 @@ writer that is merely stopped still holds its file, so the kernel is asked, not 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ from conftest import run_cli
 from ddflow.adapters import fsio
 from ddflow.config import LogConfig
 from ddflow.infra.log import EventLog
+from ddflow.infra.log import _read as read
 from ddflow.services import leaseclock, shardmarks
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,13 +170,24 @@ def test_the_sweep_also_runs_with_snapshots_turned_off(repo):
 
 
 @removes
-def test_the_age_is_the_setting_and_nothing_else(repo):
-    log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot_stale_days=0))
+@pytest.mark.parametrize(("setting", "days"), [(0, 7), (7, 7), (30, 30)])
+def test_a_file_must_be_seven_days_old_or_more_if_the_setting_says_so(repo, setting, days):
+    """The operator approved "older than 7 days" (Qd37f301c7a): no setting makes it less."""
+    log = EventLog(repo, "agent-test", log_cfg=LogConfig(snapshot_stale_days=setting))
     log._snapshot_path().parent.mkdir(parents=True, exist_ok=True)
     left = _killed_write(log._snapshot_path())
-    _age(left, 1)
+    _age(left, days * DAY - 60)
+    _sweep(log)
+    assert left.exists()
+    _age(left, days * DAY + 60)
     _sweep(log)
     assert not left.exists()
+
+
+def test_the_four_names_are_the_ones_the_operator_approved():
+    """A fifth needs a new answer first; then change this list together with the question id."""
+    names = re.search(r"\\\.\((.*)\)\\\.\[0-9a-f\]\{12\}", read._LOCAL_TEMP.pattern).group(1)
+    assert names == r"read-snapshot(-[0-9a-f]{16})?\.bin|shard-marks|lease-live|lease-seen"
 
 
 def _write(how: str, target: Path, text: str) -> None:
