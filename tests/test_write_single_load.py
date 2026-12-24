@@ -257,7 +257,7 @@ def test_an_unnamed_caller_loads_the_log_once_too(proj, monkeypatch):
     """ddflow works out who calls from a load; the command goes on with that same load."""
     from ddflow.surfaces import cli
 
-    monkeypatch.delenv("DDFLOW_AGENT")
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     monkeypatch.chdir(proj)
     cost = Cost(proj, monkeypatch)
     assert cli.main(["--repo", str(proj), "session", "prompt", "--text", "do it"]) == 0
