@@ -332,6 +332,20 @@ def test_a_pass_from_a_clone_that_had_not_seen_the_last_failure_is_no_answer_to_
     assert bug.open and bug.failed_run == "r9"
 
 
+def test_a_bug_another_clones_failure_reopened_gets_a_live_task_even_on_a_green_run(repo):
+    _run(repo, *RED)
+    for _ in range(3):
+        _run(repo, *GREEN)
+    bug = _bug(repo)
+    assert not bug.open
+    foreign = {"suite_run": {"sha": "d" * 40, "run": "clone"}}
+    _load(repo, "")[0].append("bug.found", bug.id, foreign)
+    assert _bug(repo).open and _bug(repo).fix_task == ""
+    _run(repo, *GREEN)
+    task = _state(repo).items[_bug(repo).fix_task]
+    assert not task.removed and not task.terminal and _bug(repo).open
+
+
 def test_the_same_failing_run_told_twice_is_one_failure():
     red = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": "a" * 40, "run": "r0"}})
     answers = {"failed_sha": "a" * 40, "failed_run": "r0"}
@@ -395,10 +409,10 @@ def test_shell_completion_names_a_bugs_state_as_the_record_does(tmp_path, extra)
         con.execute(f"create table bugs(id text, fixed_at text, invalid_at text{extra})")
         con.execute("insert into bugs(id, fixed_at, invalid_at) values('B1', 't', 't')")
         con.commit()
-        assert CI.states(index=index) == ["fixed"]  # a fix wins, as in Bug.resolution
+        assert CI.states(index=str(index)) == ["fixed"]  # a fix wins, as in Bug.resolution
         con.execute("update bugs set fixed_at = '', invalid_at = ''")  # how an open one is stored
         con.commit()
-        assert CI.states(index=index) == ["open"]
+        assert CI.states(index=str(index)) == ["open"]
 
 
 def test_it_is_served_over_mcp():

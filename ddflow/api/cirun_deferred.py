@@ -147,10 +147,12 @@ class SuiteRun:
                     self.reopened.append(bid)
                 self.sighted.append(bid)
                 done.update(ids)
-        if cfg.bugs.file_task:
-            for bid in taskless:
-                bug_file_tasks(self.repo, bug_id=bid, agent=agent)
+        self._file_tasks(cfg, taskless, agent)
         return [i for i in failing if i not in done]
+
+    def _file_tasks(self, cfg: Any, bugs: Iterable[str], agent: str) -> None:
+        for bid in bugs if cfg.bugs.file_task else ():
+            bug_file_tasks(self.repo, bug_id=bid, agent=agent)
 
     @property
     def facts(self) -> dict[str, str]:
@@ -174,11 +176,10 @@ class SuiteRun:
         run (green or red), and close those with enough of them (`[bugs].close_after_passes`)."""
         log, cfg, st = _load(self.repo, agent)
         needed = BP.runs_needed(cfg.bugs.close_after_passes)
-        passed = self._passed(
-            b
-            for b in st.bugs.values()
-            if b.open and BP.filed_by_run(b) and b.id not in self.sighted
-        )
+        ours = [b for b in st.bugs.values() if b.open and BP.filed_by_run(b)]
+        # reopened by another clone's failure after this one dropped its task
+        self._file_tasks(cfg, [b.id for b in ours if not b.fix_task], agent)
+        passed = self._passed(b for b in ours if b.id not in self.sighted)
         with transaction_state(log) as now:
             for bid in passed:
                 bug = now.bugs.get(bid)

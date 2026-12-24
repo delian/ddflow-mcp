@@ -170,7 +170,8 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
         return  # the same failing run again, not another failure
     bug.flaky = bug.flaky or bool(bug.passes)
     bug.passes = []
-    bug.stopped_at = bug.passed_sha = ""
+    if bug.stopped_at:  # the closure took its fix task out of the queue: it needs another
+        bug.stopped_at = bug.passed_sha = bug.fix_task = ""
     bug.failed_sha, bug.failed_run = str(run["sha"]), str(run.get("run") or "")
 
 
