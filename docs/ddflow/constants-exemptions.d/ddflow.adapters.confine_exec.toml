@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/adapters/confine_exec.py:_MIN_ARGS" = 'the shape of the wrapper command line: the policy file, "--" and the command'
+"ddflow/adapters/confine_exec.py:MIN_ABI" = 'the first Landlock ABI with TCP port rules: a kernel fact, and lowering it would start a lane less confined than asked'
