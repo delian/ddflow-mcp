@@ -109,6 +109,19 @@ def test_a_helper_package_and_the_package_around_the_test_are_placed_too(repo):
     assert out.data["regression_verify"]["tests_placed"] == sorted(later)
 
 
+def test_a_dotted_import_of_a_package_beside_the_test_is_placed_too(repo):
+    """`tests` is no package here, so pytest puts it on the path itself (roborev 7975)."""
+    later = {
+        "tests/calls/__init__.py": "",
+        "tests/calls/deep.py": HELPER.replace("parents[1]", "parents[2]"),
+        "tests/test_f.py": "import calls.deep\n\n\ndef test_f():\n    assert calls.deep.call_f() == 2\n",
+    }
+    repair = _fix_then(repo, later)
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_placed"] == sorted(later)
+
+
 def test_the_projects_own_code_is_never_placed(tmp_path):
     """A test that imports the product: a later product file on both trees would be a later repair."""
     _write(tmp_path, {"src.py": "x = 1\n", "pkg/__init__.py": "", "tests/_h.py": "import src\n"})

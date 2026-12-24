@@ -42,8 +42,8 @@ def place_tests(source: Path, target: Path, files: list[str]) -> None:
 
 def _imported(tree: Path, rel: str) -> Iterator[str]:
     """The Python files of ``tree`` that ``rel`` imports, a package by its `__init__.py`. pytest puts a
-    test's own directory on ``sys.path``, so ``import helpers`` there means the module next to it; a
-    dotted name is read from the root of the tree."""
+    test's own directory on ``sys.path``, so ``import helpers`` and ``import calls.deep`` there mean the
+    modules beside it; the directories above it, up to the root of the tree, come after."""
     here = PurePosixPath(rel).parent
     try:
         names = imports(rel, (tree / rel).read_text(encoding="utf-8"))
@@ -51,7 +51,7 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
         return
     for name in sorted(names):
         path = PurePosixPath(*name.split("."))
-        for home in (here, *here.parents) if "." not in name else (PurePosixPath(),):
+        for home in (here, *here.parents):
             found = [
                 f
                 for f in (home / f"{path}.py", home / path / "__init__.py")
