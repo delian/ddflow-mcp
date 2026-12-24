@@ -63,9 +63,9 @@ on record. A person runs the same command without `--approval`. A branch re-reco
 ddflow has no such record and is asked once more. A branch landed by hand is judged
 against what its base was before: the merge commit says so, else the base's reflog. When neither
 does, or the branch is gone and no merge commit shows what it brought, the completion is refused
-as unverified. The merge is the control and the completion a backstop: it reads what git still
-remembers, so it cannot answer for refs moved on purpose after a hand landing, nor for a pin
-committed to the base directly.
+as unverified. The merge is the control and the completion a backstop: it finds a plain hand
+landing, not one after which the branch went on, moved back or was made again, nor a pin committed
+to the base directly.
 
 In this repository a test session started by hand to rewrite a recipe's files also stops, naming the
 command. That only helps an honest author; the merge is the control.

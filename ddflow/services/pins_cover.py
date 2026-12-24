@@ -20,9 +20,10 @@ branch landed by hand is judged against what its base was before: the merge comm
 the base's own reflog (what it held before it first held the branch's tip, whatever moved it).
 
 The boundary: `ddflow merge` judges the branch before anything lands, and that is the control.
-The completion of a hand landing reads what git still remembers, so it cannot answer for refs moved
-on purpose afterwards (a branch deleted and made again, or its pin reverted, after the landing),
-nor for a pin committed to the base directly, which is no branch's content (B400d32c560)."""
+What reached the base by raw git is the base's own content from then on. The completion of an item
+landed that way is a backstop that reads what git still remembers: it finds a plain hand landing,
+not one after which the branch went on, moved back or was made again, nor a pin committed to the
+base directly. Refusing raw landings on the base is the way to close that (B400d32c560)."""
 
 from __future__ import annotations
 
