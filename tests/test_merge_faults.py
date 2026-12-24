@@ -460,3 +460,30 @@ def test_a_captured_file_that_cannot_be_returned_keeps_the_attempt_open(tmp_path
     assert LEFT.recorded(repo) is not None and (repo / ".git" / "MERGE_MSG").exists()
     monkeypatch.undo()
     taken_up(repo)
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash", "ff-only"])
+def test_a_source_that_does_not_exist_is_refused_and_blocks_nothing(tmp_path, strategy):
+    repo = dirty_repo(tmp_path)
+    before = snapshot(repo)
+    r = merge(repo, "no-such-branch", merge_strategy=strategy)
+    assert not r.ok and "no-such-branch" in r.err
+    assert snapshot(repo) == before and not (repo / ".git" / LEFT.RECORD).exists()
+    assert merge(repo, "a", merge_strategy=strategy).ok
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash", "ff-only"])
+@pytest.mark.parametrize("end", ["lands", "conflicts", "is refused by a hook", "is there already"])
+def test_every_ordinary_end_of_a_merge_leaves_no_record(tmp_path, strategy, end):
+    """A record that stays without need stops every later merge."""
+    repo = dirty_repo(tmp_path)
+    if end == "conflicts":
+        (repo / "code.py").write_text("main's own\n")
+        run(repo, "commit", "-qm", "main moves", "--", "code.py")
+    if end == "is refused by a hook":
+        hook(repo, "commit-msg", "exit 1\n")
+    merge(repo, merge_strategy=strategy)
+    if end == "is there already":
+        merge(repo, merge_strategy=strategy)
+    assert not (repo / ".git" / LEFT.RECORD).exists()
+    assert not (repo / ".git" / "MERGE_HEAD").exists()

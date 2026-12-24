@@ -82,11 +82,13 @@ def begin(
 ) -> Attempt:
     """Record the attempt that is about to run; the record outlives a killed process."""
     oid = MP._commit_oid(tree, source)
+    if oid == "":
+        raise CannotRecord(f"{source!r} names no commit here")
     listed = _W.git(tree, "status", "--porcelain", "--untracked-files=all", z=True)
     changed = G.parse_status(listed)
     if oid is None or changed is None or not start:
         raise CannotRecord("git could not say what it holds")
-    own = _own_beforehand(tree, start, oid) if oid else None
+    own = _own_beforehand(tree, start, oid)
     before = None
     if own is not None and changed is not None:
         dirty = {p for entry in changed for p in entry.paths}
