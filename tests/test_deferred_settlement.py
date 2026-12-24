@@ -214,3 +214,35 @@ def test_only_the_runs_own_result_may_be_written_on_a_completed_item(repo, proje
     assert _outcome(repo, "T1") == "partial"
     assert write("unit_tests", note="the run", ran_by=CI_RUN, ci_scope=ran) == 0
     assert _outcome(repo, "T1") == "failed"
+
+
+@pytest.mark.parametrize(
+    ("culprits", "cleared", "context", "want"),
+    [
+        ((), ("A@1111111111",), (), ()),  # its other landing is still a suspect
+        ((), ("A@1111111111", "A@2222222222", "B"), (), ("A", "B")),
+        (("A@2222222222",), ("A@1111111111", "B"), (), ("B",)),
+        ((), ("B",), ("A@1111111111",), ("B",)),
+        ((), ("B", "A@2222222222"), ("A@1111111111",), ("B", "A")),
+    ],
+)
+def test_an_item_is_cleared_only_when_each_of_its_landings_is(culprits, cleared, context, want):
+    from ddflow.services.ci import landing_order as LO
+    from ddflow.services.ci import member_probe as MP
+
+    one, two, b = (D.Request(i, c * 40, 1.0) for i, c in (("A", "1"), ("A", "2"), ("B", "3")))
+    line = [LO.Landing(r.sha, (r,)) for r in (one, two, b)]
+    found = MP.Culprit(MP.FOUND, "", culprits=culprits, cleared=cleared, context=context)
+    got = D._by_item(found, line)
+    assert got.cleared == want
+    assert got.culprits == (("A",) if culprits else ())
+
+
+def test_a_commit_that_landed_two_items_blames_neither():
+    from ddflow.services.ci import landing_order as LO
+    from ddflow.services.ci import member_probe as MP
+
+    a, b, c = (D.Request(i, s * 40, 1.0) for i, s in (("A", "1"), ("B", "1"), ("C", "2")))
+    line = [LO.Landing(a.sha, (a, b)), LO.Landing(c.sha, (c,))]
+    got = D._by_item(MP.Culprit(MP.FOUND, "", culprits=("A+B",), cleared=("C",)), line)
+    assert (got.culprits, got.cleared, got.suspects) == ((), ("C",), ("A", "B"))
