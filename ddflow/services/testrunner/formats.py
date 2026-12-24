@@ -73,7 +73,9 @@ def go(text: str) -> list[Row]:
 
 
 _CARGO = re.compile(r"^test (?P<id>.+?) \.\.\. FAILED\b")
-_NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)\s+\[[^\]]*\]\s+(?P<id>.+?)\s*$")
+#: cargo-nextest: `PASS [   0.004s] (1/9) crate test` (newer versions print the counter).
+_NEXTEST_HEAD = r"\s+\[[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(?P<id>.+?)\s*$"
+_NEXTEST = re.compile(r"^\s*(?:FAIL|SIGABRT|SIGSEGV|TIMEOUT)" + _NEXTEST_HEAD)
 
 
 def cargo(text: str) -> list[Row]:
@@ -171,6 +173,80 @@ def junit(text: str) -> list[Row]:
             )
         )
     return out
+
+
+#: What some writers say in an attribute instead of a child element (ctest, googletest).
+_JUNIT_FAILED = {"fail", "failed", "error"}
+_JUNIT_NOT_RUN = {"notrun", "skipped", "disabled", "suppressed"}
+
+
+def junit_cases(text: str) -> list[tuple[str, str, str]]:
+    """``(classname, name, status)`` of every ``<testcase>``: passed, failed or skipped."""
+    out: list[tuple[str, str, str]] = []
+    for case in _CASE.finditer(text):
+        body = _OUTPUT.sub("", case["body"] or "")
+        attrs = _attrs(case["attrs"])
+        said = {attrs.get("status", "").lower(), attrs.get("result", "").lower()}
+        if _BAD.search(body) or said & _JUNIT_FAILED:
+            status = "failed"
+        else:
+            status = "skipped" if "<skipped" in body or said & _JUNIT_NOT_RUN else PASSED
+        out.append((attrs.get("classname", ""), attrs.get("name", ""), status))
+    return out
+
+
+def _junit_passed(text: str) -> list[str]:
+    return [f"{c}.{n}" if c else n for c, n, status in junit_cases(text) if status == PASSED]
+
+
+#: The line `go test` ends each package with; one that has no test files (any more) counts too.
+_GO_RAN = re.compile(r"^(?:ok|FAIL|\?)\s+(\S+)\s+(?:[\d.]+s|\(cached\)|\[no test)", re.M)
+
+
+def _go_passed(text: str) -> list[str]:
+    """The tests that passed. A go failure is recorded by the test's bare name, so once several
+    packages ran, a pass of that name may be another package's: then none is vouched for, nor
+    while a package did not build, nor a name that was also skipped."""
+    packages = set(_GO_RAN.findall(text))
+    packages |= {str(r["Package"]) for r in json_records(text, "Package")}
+    if len(packages) > 1 or any(row["kind"] == "ERROR" for row in go(text)):
+        return []
+    said = re.findall(r"^\s*--- (PASS|SKIP): (\S+)", text, re.M)
+    records = (json_record(ln.strip()) for ln in text.splitlines())
+    said += [(str(r.get("Action")).upper(), str(r["Test"])) for r in records if r and r.get("Test")]
+    skipped = {name for word, name in said if word == "SKIP"}
+    return [name for word, name in said if word == "PASS" and name not in skipped]
+
+
+_CARGO_PASSED = re.compile(r"^test (?P<id>.+?) \.\.\. ok\b")
+_NEXTEST_PASSED = re.compile(r"^\s*PASS" + _NEXTEST_HEAD)
+_CTEST_PASSED = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: (?P<id>.+?) \.*\s+Passed\b")
+_TAP_PASSED = re.compile(r"^\s*ok\s+\d+\s*-?\s*(?P<id>.*?)\s*$")
+
+
+def _passed_lines(*patterns: re.Pattern[str]) -> Callable[[str], list[str]]:
+    def read(text: str) -> list[str]:
+        return [
+            m["id"]
+            for line in text.splitlines()
+            if (m := next(filter(None, (rx.match(line) for rx in patterns)), None))
+        ]
+
+    return read
+
+
+#: The status of a test that ran and did not fail.
+PASSED = "passed"
+#: The ids a run's output shows PASSED, by format; a format whose runner prints no such line (or
+#: declares none) has no entry, and then nothing is known to have passed.
+PASSED_READERS: dict[str, Callable[[str], list[str]]] = {
+    "go": _go_passed,
+    "cargo": _passed_lines(_CARGO_PASSED, _NEXTEST_PASSED),
+    "ctest": _passed_lines(_CTEST_PASSED),
+    # a skipped test keeps its `# SKIP why` in the name read here, so it is nobody's id
+    "tap": _passed_lines(_TAP_PASSED),
+    "junit-xml": _junit_passed,
+}
 
 
 def json_lines(test_field: str, status_field: str, fail_value: str) -> Callable[[str], list[Row]]:

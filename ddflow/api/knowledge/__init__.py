@@ -29,6 +29,7 @@ from .bug_close import (  # noqa: F401
     could_not_run_text,
 )
 from .bug_dedupe import dedupe_bugs  # noqa: F401
+from .bug_passes import bug_stopped_failing, close_stopped  # noqa: F401
 from .bug_repro import repro_lead  # noqa: F401
 from .bug_tags import bug_tag, found_tags, get_tags, reserved, set_tags  # noqa: F401
 from .bug_void import bug_invalid  # noqa: F401

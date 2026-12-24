@@ -1,6 +1,6 @@
 """Bugs: Open (oldest first, with age), Fixed (newest first, with test and date), Invalid.
 
-Filters: ``status`` (open | fixed | invalid; default all three), ``since`` (an ISO date:
+Filters: ``status`` (open | fixed | invalid | stopped_failing; default all), ``since`` (an ISO date:
 open bugs found, fixed bugs fixed, invalid bugs closed on or after it), ``limit`` (at most
 N entries per section) and ``phase`` (only bugs raised against that item or the tasks below
 it: a phase id, or any task id, so a surface's ``--item`` maps onto it).
@@ -24,7 +24,9 @@ from . import registry
 from .frame import one_line
 from .query import ExportError, Query, _cutoff, by_id
 
-STATUSES = ("open", "fixed", "invalid")
+STATUSES = ("open", "fixed", "invalid", "stopped_failing")
+#: The sections an unfiltered document has even when empty.
+_ALWAYS = ("open", "fixed", "invalid")
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
 
@@ -66,6 +68,9 @@ def _row(b: Bug, until: str) -> dict[str, Any]:
         "more_tests": max(0, len(tests) - 1),
         "invalid": _day(b.invalid_at),
         "reason": one_line(b.invalid_reason, 100),
+        "stopped": _day(b.stopped_at),
+        "failed_at": b.failed_sha[:12],
+        "passes_at": b.passed_sha[:12],
     }
 
 
@@ -88,28 +93,23 @@ def _data(q: Query, f: registry.Filters) -> dict[str, Any]:
     def since(ts: str) -> bool:  # an unreadable date cannot be shown to be in range
         return cut is None or bool(ts and cut(ts))
 
-    opened = sorted(
+    def closed(resolution: str) -> list[Bug]:
+        held = [b for b in bugs if b.resolution == resolution and since(b.closed_at)]
+        return sorted(held, key=lambda b: (b.closed_at, by_id(b)), reverse=True)
+
+    named = {name: closed(name) for name in STATUSES[1:]}
+    named["open"] = sorted(
         (b for b in bugs if b.open and since(b.found_at)), key=lambda b: (b.found_at, b.id)
     )
-    fixed = sorted(
-        (b for b in bugs if b.resolution == "fixed" and since(b.fixed_at)),
-        key=lambda b: (b.fixed_at, by_id(b)),
-        reverse=True,
-    )
-    invalid = sorted(
-        (b for b in bugs if b.resolution == "invalid" and since(b.invalid_at)),
-        key=lambda b: (b.invalid_at, by_id(b)),
-        reverse=True,
-    )
+    shown_names = [want] if want != "all" else [n for n in STATUSES if named[n] or n in _ALWAYS]
     sections = []
-    for name, rows in (("open", opened), ("fixed", fixed), ("invalid", invalid)):
-        if want not in ("all", name):
-            continue
+    for name in shown_names:
+        rows = named[name]
         shown = rows[: f.limit] if f.limit else rows
         sections.append(
             {
                 "name": name,
-                "label": name.capitalize(),
+                "label": name.replace("_", " ").capitalize(),
                 "total": len(rows),
                 "hidden": len(rows) - len(shown),
                 "bugs": [_row(b, until) for b in shown],

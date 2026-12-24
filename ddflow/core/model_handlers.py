@@ -88,6 +88,8 @@ from .handlers.knowledge import (
     _h_bug_invalid,
     _h_bug_reopened,
     _h_bug_reported_upstream,
+    _h_bug_run_passed,
+    _h_bug_stopped_failing,
     _h_bug_tagged,
     _h_decision,
     _h_decision_superseded,
@@ -215,6 +217,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "bug.found": _linking(_h_bug_found),
     "bug.fixed": _h_bug_fixed,
     "bug.invalid": _h_bug_invalid,
+    "bug.run_passed": _h_bug_run_passed,  # first writer: api/knowledge/bug_passes.py
+    "bug.stopped_failing": _h_bug_stopped_failing,
     "bug.reopened": _h_bug_reopened,  # first writer: api/bug_reopen.py
     "bug.tagged": _h_bug_tagged,
     "bug.reported_upstream": _h_bug_reported_upstream,
