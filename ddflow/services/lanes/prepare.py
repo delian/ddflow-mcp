@@ -43,14 +43,14 @@ from .. import tmproot as TR
 from .. import tmpspill as TS
 from ..engines import stream_map
 from ..engines.safety import EngineError
-from ..harnessv2 import Autonomy, DescriptorError
+from ..harnessv2 import DescriptorError
 from ..lane_driver import LaunchSpec, Result, lane_options, spec_from_headless, unavailable
 from ..lane_headless import TRANSPORT as HEADLESS_TRANSPORT
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import auth as AU
-from . import codex_exec as CE
+from . import confine as CONF
 from . import endpoint as E
 from . import home_config as HC
 from . import isolation as ISO
@@ -107,6 +107,7 @@ class Prep:
     #: The model the lane was told to serve ("" = the agent's own default): what the launcher
     #: declares as the lane's author (B0275e90828).
     model: str = ""
+    edit_only: bool = False  #: confined: it runs no gate and records nothing
 
     @property
     def level(self) -> str:
@@ -338,7 +339,12 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp) -> Path:
 
 
 def _home_config(
-    r: PrepareRequest, mcp: HR.Mcp, home: Path, route: dict[str, str | None] | None = None
+    r: PrepareRequest,
+    mcp: HR.Mcp,
+    home: Path,
+    route: dict[str, str | None] | None = None,
+    *,
+    server: bool = True,
 ) -> dict[str, str]:
     """The agent's own home with ddflow's MCP entry in its config file, as the one variable that
     points the agent there (``{}`` for an agent given its MCP config at launch). The directory is
@@ -355,7 +361,8 @@ def _home_config(
             f"{'them' if len(taken) > 1 else 'it'} itself"
         )
     entry = {**written, **own}
-    return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
+    written = HC.write(mcp, home / PRIVATE_DIR, entry if server else None, route=route)
+    return {mcp.home_env: str(written)}
 
 
 def _route_args(h: HR.Harness, ep: Any, t: Any) -> dict[str, Any]:
@@ -388,19 +395,6 @@ def _auth(r: PrepareRequest) -> tuple[Any, Any, tuple[str, ...] | None] | Result
     if ep.api_key_env and not key:
         return unavailable(key.reason or f"no API key: set ${ep.api_key_env} in the environment")
     return ep, key, login
-
-
-def _autonomy(r: PrepareRequest, h: HR.Harness) -> tuple[Any, str, str] | Result:
-    """``(autonomy profiles, profile, launch note)``; a ``full_access`` template replaces the
-    profile with the sandbox-off flags, only in a linked git worktree."""
-    if not getattr(r.template, "full_access", False):
-        return h.autonomy, getattr(r.template, "autonomy", "") or h.headless.autonomy, ""
-    try:
-        flags = CE.full_access_flags(r.harness, r.worktree)
-    except CE.ExecRefused as e:
-        return unavailable(str(e))
-    note = f"full_access: {r.harness}'s own sandbox is OFF, in worktree {r.worktree}"
-    return Autonomy(profiles={CE.FULL_ACCESS: flags}), CE.FULL_ACCESS, note
 
 
 def _place_login(
@@ -506,14 +500,20 @@ def _login_files(r: PrepareRequest) -> tuple[str, ...] | Result | None:
 
 
 def _mcp_door(
-    r: PrepareRequest, h: HR.Harness, home: Path, route: dict[str, str | None] | None = None
+    r: PrepareRequest,
+    h: HR.Harness,
+    home: Path,
+    route: dict[str, str | None] | None = None,
+    *,
+    server: bool = True,
 ) -> tuple[str, dict[str, str]] | Result:
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
     file and no variable; one with a home config door gets the variable and no file."""
-    mcp_file = _mcp_file(r, h.mcp.shape, home, h.mcp) if has_mcp_flag(h.headless) else None
+    given = server and has_mcp_flag(h.headless)
+    mcp_file = _mcp_file(r, h.mcp.shape, home, h.mcp) if given else None
     try:
-        agent_home = _home_config(r, h.mcp, home, route)
+        agent_home = _home_config(r, h.mcp, home, route, server=server)
     except HC.HomeConfigError as e:
         return unavailable(str(e))
     return str(mcp_file or ""), agent_home
@@ -529,6 +529,10 @@ def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
 def spill_note(repo: Path, cfg: Config, harness: str) -> str:
     """The honest note for a harness whose tool-output spill the lane temp root cannot hold."""
     return TS.gap(cfg, harness, TR.is_system(repo, cfg))
+
+
+def _said(*notes: str) -> tuple[str, ...]:
+    return tuple(filter(None, notes))
 
 
 def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
@@ -552,7 +556,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     ep, key, login = got_auth
     if gap := endpoint_gap(h, ep):
         return unavailable(f"harness {r.harness!r} cannot be launched on route {r.route!r}: {gap}")
-    got_autonomy = _autonomy(r, h)
+    got_autonomy = CONF.autonomy(r, h)
     if isinstance(got_autonomy, Result):
         return got_autonomy
     autonomy, profile, sandbox_note = got_autonomy
@@ -573,11 +577,14 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         tmp_env = lane_tmp_env(r.repo, r.cfg, r.agent)
     except TR.TmpError as e:
         return unavailable(str(e))
-    door = _mcp_door(r, h, home, _route_slots(h, ep))
+    edit_only = bool(getattr(r.template, "full_access", False))  # confined: no ddflow inside
+    door = _mcp_door(r, h, home, _route_slots(h, ep), server=not edit_only)
     if isinstance(door, Result):
         return door
     mcp_config, agent_home = door
-    text = instructions(r.agent, r.item, r.worktree, ask_wait_s=r.cfg.agent.ask_wait_s)
+    text = CONF.lane_text(
+        r, instructions(r.agent, r.item, r.worktree, ask_wait_s=r.cfg.agent.ask_wait_s)
+    )
     OC.write_instructions(home, text)
     t = r.template
     hl = replace(
@@ -612,24 +619,23 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),
         **opts,
     )
+    if not isinstance(spec, Result):
+        spec = replace(spec, argv=(*spec.argv, *hooks.args))
+    spec = CONF.confine_lane(r, spec, home / PRIVATE_DIR, own_home, ep, b.path)
     if isinstance(spec, Result):
         return spec
-    spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
-    notes = tuple(
-        n
-        for n in (
-            f"headless.argv fact: {fact}",
-            rules_note,
-            hooks.note,
-            login_note,
-            sandbox_note,
-            env_in.note,
-            spill_note(r.repo, r.cfg, r.harness),
-        )
-        if n
+    notes = _said(
+        f"headless.argv fact: {fact}",
+        rules_note,
+        hooks.note,
+        login_note,
+        sandbox_note,
+        env_in.note,
+        spill_note(r.repo, r.cfg, r.harness),
     )
-    return Prep(b, spec, hooks, None, home, notes, _route_values(ep, key, r)["model"])
+    model = _route_values(ep, key, r)["model"]
+    return Prep(b, spec, hooks, None, home, notes, model, edit_only)
 
 
 def cleanup(home: Path) -> OC.CleanupReport:
