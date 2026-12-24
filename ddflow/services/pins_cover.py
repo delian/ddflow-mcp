@@ -41,8 +41,6 @@ from . import pins_derived as PD
 EVENT = "pins.regenerated"
 #: The blob of a file that is not there.
 ABSENT = ""
-#: How many side branches merged into side branches are followed before it is `CannotTell`.
-_DEPTH = 100
 #: path -> the (before, after) blobs an approval or a person vouched for.
 Vouched = dict[str, list[tuple[str, str]]]
 
@@ -231,7 +229,6 @@ class _History:
         self.parents = {c: ps for c, *ps in (ln.split() for ln in lines)}
         self._blobs: dict[str, dict[str, str]] = {}
         self._seen: dict[tuple[str, str], str] = {}
-        self._depth = 0
 
     def blob(self, commit: str, path: str) -> str:
         if path not in self._blobs:
@@ -261,18 +258,17 @@ class _History:
 
     def unapproved_at(self, commit: str, path: str) -> str:
         """The commit that gave ``path`` content nobody vouched for, "" when there is none."""
-        self._depth += 1
-        if self._depth > _DEPTH:
-            raise CannotTell(f"merges nested more than {_DEPTH} deep around {commit[:12]}")
         walked = []
         while (commit, path) not in self._seen:
-            step = self._step(commit, path)
+            try:
+                step = self._step(commit, path)
+            except RecursionError:  # side branches merged into side branches, too deep to follow
+                raise CannotTell(f"merges nested too deep around {commit[:12]}") from None
             if step in ("", commit):
                 self._seen[commit, path] = step
             else:
                 walked.append(commit)
                 commit = step
-        self._depth -= 1
         verdict = self._seen[commit, path]
         self._seen.update({(c, path): verdict for c in walked})
         return verdict
