@@ -91,7 +91,10 @@ def begin(
     if own is not None and changed is not None:
         dirty = {p for entry in changed for p in entry.paths}
         before = tuple(p for p in own if p in dirty)
-    squash = MP._path_identity(MP._git_path(tree, "SQUASH_MSG"))
+    squash_msg = MP._git_path(tree, "SQUASH_MSG")
+    if squash_msg is None:
+        raise CannotRecord("git could not say where its state is kept")
+    squash = MP._path_identity(squash_msg)
     attempt = Attempt(token, start, oid, source, before, squash, longest_s)
     where = _record_path(tree)
     if where is None:
@@ -309,8 +312,17 @@ def _written(tree: Path, path: str, result: str) -> bool | None:
 def _finish_markers(tree: Path, attempt: Attempt) -> list[str]:
     """Remove what a put-back that was stopped while removing the markers left: the message, which
     names the attempt, goes last."""
-    ours = MP._message_attempt(tree)[0] == attempt.token
+    ours = _message_is_ours(tree, attempt)
+    if ours is None:
+        return ["git could not say where the merge markers are; they were left"]
     return _drop_markers(tree, attempt) if ours else []
+
+
+def _message_is_ours(tree: Path, attempt: Attempt) -> bool | None:
+    """Is the attempt's own MERGE_MSG still here? None when git cannot say where it would be."""
+    if MP._git_path(tree, "MERGE_MSG") is None:
+        return None
+    return MP._message_attempt(tree)[0] == attempt.token
 
 
 def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
@@ -373,9 +385,13 @@ def _without_record(tree: Path, where: Path) -> str:
     open, and else kept and named."""
     if not where.exists():
         return ""
-    if _listed(tree, "--cached", "--no-renames") == set() and not MP._commit_oid(
-        tree, "MERGE_HEAD"
-    ):
+    staged, head = _listed(tree, "--cached", "--no-renames"), MP._commit_oid(tree, "MERGE_HEAD")
+    if staged is None or head is None:
+        return (
+            f"the record {where} of an interrupted merge cannot be read, and git could not say "
+            "what is staged; nothing was touched. Run the merge again."
+        )
+    if not staged and not head:
         where.unlink(missing_ok=True)
         return ""
     return (
@@ -453,10 +469,10 @@ def unsettled(tree: Path) -> bool:
     say? Then the record stays, and the next merge takes the put-back up again. A path that was
     changed before the merge is its owner's, so it keeps nothing open."""
     where, attempt = _load(tree)
-    if attempt is None:
-        return where is None
+    if attempt is None:  # a record that is there but cannot be read now is not a settled one
+        return where is None or where.exists()
     found = _survey(tree, attempt)
     if isinstance(found, str):
         return True
-    ours = MP._message_attempt(tree)[0] == attempt.token  # a cleanup that was cut short
-    return bool(set(found.todo) - set(attempt.before or ()) or found.head or ours)
+    ours = _message_is_ours(tree, attempt)  # a cleanup that was cut short
+    return bool(set(found.todo) - set(attempt.before or ()) or found.head or ours is not False)

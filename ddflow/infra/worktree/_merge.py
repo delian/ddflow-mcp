@@ -607,8 +607,9 @@ def merging(tree: Path) -> bool | None:
 
     None when git could not list unmerged paths: "could not tell" is not "no".
     """
-    if _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok:
-        return True
+    head = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+    if head.ok or head.unavailable:
+        return True if head.ok else None
     unmerged = G.unmerged(tree)
     return None if unmerged is None else bool(unmerged)
 

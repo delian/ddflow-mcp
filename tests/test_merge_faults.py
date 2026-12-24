@@ -318,3 +318,40 @@ def test_an_event_commit_whose_ref_moved_before_the_timeout_is_made(tmp_path, mo
     sha, note = EC.commit_shards(repo, "door")
     assert sha == run(repo, "rev-parse", "HEAD") and note == ""
     assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_a_damaged_record_is_kept_while_git_cannot_say_if_a_merge_is_open(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    record = repo / ".git" / LEFT.RECORD
+    record.write_text("{")
+    real = LEFT.MP._commit_oid
+    monkeypatch.setattr(
+        LEFT.MP, "_commit_oid", lambda t, rev: None if rev == "MERGE_HEAD" else real(t, rev)
+    )
+    assert "could not say what is staged" in LEFT.recover(repo) and record.exists()
+
+
+def test_a_record_that_cannot_be_read_a_second_time_is_kept(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    killed(repo)
+    (repo / "code.py").write_text("somebody's edit\n")  # so the put-back reports a problem
+    real, reads = RFS.read_regular_file_nofollow, []
+
+    def once(path):
+        if Path(path).name == LEFT.RECORD:
+            reads.append(1)
+            if len(reads) > 1:
+                return None
+        return real(path)
+
+    monkeypatch.setattr(RFS, "read_regular_file_nofollow", once)
+    assert "code.py" in LEFT.recover(repo) and len(reads) > 1
+    monkeypatch.undo()
+    assert LEFT.recorded(repo) is not None
+
+
+def test_whether_a_merge_is_open_is_unknown_when_git_gives_no_answer(tmp_path, monkeypatch):
+    repo = dirty_repo(tmp_path)
+    assert W.merging(repo) is False
+    monkeypatch.setattr(W, "git", lambda *a, **k: TIMED_OUT)
+    assert W.merging(repo) is None
