@@ -186,3 +186,17 @@ def test_an_unchanged_delta_does_not_release_a_held_pass_over_the_failure(repo, 
     )
     assert out.exit == 3 and OTHER in out.reason
     assert _gate(repo).outcome == "failed"
+
+
+def test_an_agent_cannot_skip_the_gate_past_the_unanswered_failure(repo, tmp_path):
+    """The route the refusal names is a person's: before, the refuted older round "answered" the
+    failure and an agent's skip was recorded directly."""
+    _setup(repo, tmp_path)
+    _review(repo)
+    _hand(repo)
+    _refute(repo)
+    code, out, err = run_cli(
+        repo, "gate", "skip", "T1", "critic", "--reason", "a false finding", "--agent", "lane-1"
+    )
+    assert code == 3 and OTHER in out + err, out + err
+    assert _gate(repo).outcome == "failed"
