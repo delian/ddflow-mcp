@@ -213,8 +213,8 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
 
 # -- entries that exist already ------------------------------------------------------------
 
-#: A `-c` text that runs the module its first argument names.
-RUN_ARG = "import runpy, sys; runpy.run_module(sys.argv[1], run_name='__main__')"
+#: An import no search for "import ddflow" finds.
+BY_KEYWORD = "import importlib; importlib.import_module(name='ddflow')"
 
 
 @pytest.mark.parametrize(
@@ -235,16 +235,15 @@ RUN_ARG = "import runpy, sys; runpy.run_module(sys.argv[1], run_name='__main__')
             {"command": "python3", "args": ["--check-hash-based-pycs", "always", "-m", "ddflow"]},
             True,
         ),
-        ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, True),
         ({"command": sys.executable, "args": ["-c", "import ddflow"]}, True),
         ({"command": sys.executable, "args": ["-P", "-c", "import ddflow"]}, False),
-        ({"command": sys.executable, "args": ["-c", "print('ddflow')"]}, False),
-        ({"command": sys.executable, "args": ["-c", "from ddflow.surfaces import mcp"]}, True),
-        ({"command": sys.executable, "args": ["-c", RUN_ARG, "ddflow.surfaces.mcp"]}, True),
-        ({"command": sys.executable, "args": ["-P", "-c", RUN_ARG, "ddflow"]}, False),
-        ({"command": sys.executable, "args": ["-c", RUN_ARG, "other"]}, False),
-        ({"command": sys.executable, "args": ["-c", "__import__('ddflow')"]}, True),
-        ({"command": sys.executable, "args": ["-c", "import ddflow ("]}, False),
+        ({"command": sys.executable, "args": ["-c", BY_KEYWORD]}, True),
+        ({"command": sys.executable, "args": ["-c", "exec('import ddflow')"]}, True),
+        ({"command": sys.executable, "args": ["-Ec", BY_KEYWORD]}, True),
+        ({"command": sys.executable, "args": ["-P", "-c", BY_KEYWORD]}, False),
+        ({"command": sys.executable, "args": ["-Pc", BY_KEYWORD]}, False),
+        ({"command": sys.executable, "args": ["-c"], "env": {"PYTHONSAFEPATH": "1"}}, False),
         ({"command": sys.executable, "args": ["-m"]}, False),
         ({"command": "python"}, False),
         ({"command": "py", "args": ["-m", "ddflow.surfaces.mcp"]}, True),
@@ -304,18 +303,29 @@ def test_the_verdict_is_what_python_does(lane, options, safe_env):
     assert said is marker.exists()
 
 
-@pytest.mark.parametrize(
-    "args",
-    [["import ddflow"], ["print('ddflow')"], ["__import__('ddflow')"], [RUN_ARG, "ddflow"]],
-    ids=["import", "print", "call", "argument"],
-)
-def test_the_verdict_on_a_code_text_is_what_python_does(lane, args):
+@pytest.mark.parametrize("code", [BY_KEYWORD, "exec('import ddflow')"], ids=["keyword", "exec"])
+@pytest.mark.parametrize("options", [[], ["-P"]], ids=["plain", "-P"])
+def test_a_code_text_takes_the_folder_first_whatever_it_says(lane, options, code):
     tree, marker = lane
     env = {**_env(), "PYTHONPATH": str(ROOT)}
-    argv = [sys.executable, "-c", *args]
+    argv = [sys.executable, *options, "-c", code]
     subprocess.run(argv, cwd=tree, env=env, capture_output=True, timeout=120)
     said = LA.runs_cwd_code({"command": argv[0], "args": argv[1:], "env": env})
-    assert said is marker.exists()
+    assert said is marker.exists() is not bool(options)
+
+
+def test_only_the_ddflow_server_entry_is_reported(repo):
+    """Another server may start Python as it likes; the same line under ddflow's name is named."""
+    line = {"command": "python3", "args": ["-c", BY_KEYWORD]}
+    path = repo / ".mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"mine": line}}))
+    assert LA.cwd_code_by_hand(repo) == [] and LA.check_mcp(repo) == []
+    path.write_text(json.dumps({"mcpServers": {"mine": line, "ddflow": line}}))
+    assert LA.cwd_code_by_hand(repo) == [".mcp.json"]
+    run_cli(repo, "init")
+    _code, out, err = run_cli(repo, "doctor")
+    line = next(x for x in (out + err).splitlines() if ".mcp.json" in x and "folder" in x)
+    assert "add `-P` before `-m` or `-c`, which is right whatever the line runs" in line
 
 
 def _write(repo: Path, entry: dict) -> Path:

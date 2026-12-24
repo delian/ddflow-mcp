@@ -15,7 +15,6 @@ Nothing here writes anything; it reads the recorded paths back out of the lines
 
 from __future__ import annotations
 
-import ast
 import os
 import re
 import shutil
@@ -189,39 +188,11 @@ def _shaped_entries(repo: Path) -> Iterator[tuple[str, Any, str]]:
 
 #: The interpreter by the names it is started with; `py` is the Windows launcher.
 _PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tdmw]*(_d)?(-dbg)?(\.exe)?$", re.I)
-#: The calls that run or import a module by its name.
-_BY_NAME = ("run_module", "import_module", "__import__")
-
-
-def _code_runs_ddflow(code: str, argv: list[str]) -> bool:
-    """Whether the text of a `-c` imports ddflow: by a statement, by a call that names it, or by
-    a call that takes a name from somewhere else while ``argv`` holds ddflow's."""
-
-    def ours(name: Any) -> bool:
-        return isinstance(name, str) and name.partition(".")[0] == "ddflow"
-
-    try:
-        nodes = list(ast.walk(ast.parse(code)))
-    except (SyntaxError, ValueError):
-        return False  # Python runs none of it either
-    for node in nodes:
-        if isinstance(node, ast.Import) and any(ours(a.name) for a in node.names):
-            return True
-        if isinstance(node, ast.ImportFrom) and not node.level and ours(node.module):
-            return True
-        if isinstance(node, ast.Call) and node.args:
-            called = getattr(node.func, "attr", getattr(node.func, "id", ""))
-            first = node.args[0]
-            if called in _BY_NAME and (
-                ours(first.value) if isinstance(first, ast.Constant) else any(map(ours, argv))
-            ):
-                return True
-    return False
 
 
 def _module_run(args: list[str]) -> tuple[str, str]:
     """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
-    ("", "") when they run something else. A `-c` text that imports ddflow counts as running it."""
+    ("", "") when they run something else. For a `-c` text, whatever it says, the module is "-c"."""
     flags, rest = "", iter(args)
     for word in rest:
         if word in ("-", "--") or not word.startswith("-"):
@@ -234,7 +205,7 @@ def _module_run(args: list[str]) -> tuple[str, str]:
             if letter in "mcWX":  # takes the rest of the word, or the next one
                 value = word[at:] or next(rest, "")
                 if letter == "c":
-                    return ("ddflow", flags) if _code_runs_ddflow(value, list(rest)) else ("", "")
+                    return "-c", flags
                 if letter == "m":
                     return value, flags
                 break
@@ -243,14 +214,16 @@ def _module_run(args: list[str]) -> tuple[str, str]:
 
 
 def runs_cwd_code(entry: Any) -> bool:
-    """Whether an MCP entry starts Python on ddflow without keeping the working directory off
+    """Whether ddflow's own MCP entry starts Python without keeping the working directory off
     its path: the server then runs whatever `ddflow` lies in the folder the agent stands in
-    (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off."""
+    (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off. Every `-c` line counts: Python
+    puts the working directory first for all of them, and what a text imports cannot be told
+    from reading it."""
     argv = _launch_of(entry)
     if argv is None or not _PYTHON.match(argv[0].replace("\\", "/").rpartition("/")[2]):
         return False
     module, flags = _module_run(argv[1])
-    if module.partition(".")[0] != "ddflow" or set(flags) & {"P", "I"}:
+    if module.partition(".")[0] not in ("ddflow", "-c") or set(flags) & {"P", "I"}:
         return False
     # With `-E` Python reads none of its environment variables, this one included.
     return "E" in flags or not _entry_parts(entry)[1].get(SAFE_PATH)
