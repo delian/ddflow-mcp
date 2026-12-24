@@ -60,8 +60,8 @@ def scanners(
 def _helpers(tree: Path, tests: list[str]) -> Helpers:
     """The shared test modules, no tests themselves, that define a scanning name."""
     out: Helpers = {}
-    homes = sorted({str(PurePosixPath(t).parent) for t in tests})
-    for path in sorted({p for home in homes for p in (tree / home).glob("*.py")}):
+    tops = sorted({PurePosixPath(t).parts[0] for t in tests})  # a helper may lie anywhere in there
+    for path in sorted(p for top in tops for p in (tree / top).rglob("*.py")):
         rel = path.relative_to(tree).as_posix()
         source = read_text_or_empty(path)
         if is_test_file(rel) or not any(word in source for word in _SCAN_WORDS):

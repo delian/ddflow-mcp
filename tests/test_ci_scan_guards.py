@@ -318,6 +318,22 @@ def test_a_single_file_module_at_the_root_is_no_package(project):
     assert "tests/test_of_rootmod.py" in got and "tests/test_of_pkg.py" not in got
 
 
+@pytest.mark.parametrize("home", ["tests", "tests/support"])
+def test_a_helper_outside_the_directories_of_the_tests_is_found(project, home):
+    """B0653773d7c: only the directories holding a candidate test were read for helpers."""
+    (project / "tests" / "test_scan.py").unlink()  # the one other test is a guard, no candidate
+    depth = home.count("/") + 1
+    _write(
+        project,
+        f"{home}/shared_scan.py",
+        f"from pathlib import Path\nROOT = Path(__file__).resolve().parents[{depth}]\n"
+        'def files():\n    return list((ROOT / "pkg").EVERY)\n',
+    )
+    text = f"from {home.replace('/', '.')}.shared_scan import files\ndef test_a():\n    files()\n"
+    _write(project, "tests/integration/test_x.py", text)
+    assert "tests/integration/test_x.py" in GD.tier(Config(), project, changed=["pkg/m.py"]).paths
+
+
 def test_a_guard_left_out_is_named_in_the_evidence_not_only_counted(project):
     _times(project, {"tests/test_guard.py": 5000.0})
     tier = GD.tier(Config(), project, changed=[]).evidence()
