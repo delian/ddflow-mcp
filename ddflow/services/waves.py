@@ -6,17 +6,19 @@ the highest wave among open prerequisites. A phase as a prerequisite takes the w
 last open task (it adds no level of its own); a task that is an umbrella waits on its open
 children. Glob overlap is ignored (that split is the advisory `core.schedule.waves` number).
 An item on a cycle, or waiting on one, has NO wave. Priority orders items inside a wave and
-never moves one across waves. Pure: it reads a `State` and returns data.
+never moves one across waves. The derivation is pure: it reads a `State` and returns data.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from graphlib import TopologicalSorter
 
 from ..core.graph import find_cycles
-from ..core.schedule import inherited_deps
+from ..core.schedule import _docs_only_exempt, inherited_deps
 
 WAVE_TAG = re.compile(r"wave:\d+")
 
@@ -94,3 +96,29 @@ def plan(state, cfg) -> Plan:
         if stale := stamped(it.tags):
             edits.append({"id": iid, "remove_tags": stale})
     return Plan(waves, edits, sorted(i for i, w in waves.items() if w is None))
+
+
+#: The item whose globs edit is being appended and was found to move no wave ("" for none).
+_UNMOVED = contextvars.ContextVar("ddflow_waves_unmoved_by_globs", default="")
+
+
+@contextlib.contextmanager
+def globs_edit(it, globs: list[str] | None, cfg):
+    """Around the append of an edit that gives ``it`` (as it was) ``globs``: says whether they
+    can move its wave. Globs matter to a wave in one way: a task whose globs are all documents
+    is not held by its phase's needs. The event has only the new globs, so the writer, which
+    holds the item, compares; an edit nobody compared counts as one that moves a wave."""
+    unmoved = globs is not None and (
+        not it.parent
+        or _docs_only_exempt(it, cfg) == _docs_only_exempt(replace(it, globs=list(globs)), cfg)
+    )
+    token = _UNMOVED.set(it.id if unmoved else "")
+    try:
+        yield
+    finally:
+        _UNMOVED.reset(token)
+
+
+def unmoved_by_globs(item: str) -> bool:
+    """Is ``item`` being edited inside a `globs_edit` that found its wave stays?"""
+    return bool(item) and _UNMOVED.get() == item

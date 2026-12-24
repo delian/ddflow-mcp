@@ -176,6 +176,7 @@ def test_an_unregistered_kind_counts_even_in_a_neutral_family(kind):
         ("task.updated", {"title": "t", "body": "b"}, False),
         ("phase.updated", {"priority": 1}, False),
         ("task.updated", {"needs": ["A"]}, True),
+        ("task.updated", {"globs": ["src/z.py"]}, True),  # nobody compared it with the old globs
         ("task.updated", {"parent": "P1", "title": "t"}, True),
         ("task.updated", {"kind": "doc"}, True),
         ("task.updated", {"tags": ["wave:9"]}, True),
@@ -318,3 +319,45 @@ def test_a_completion_and_a_reopen_move_the_waves_behind_them(queue, auto):
     with WA.keep_stamped(queue, cfg, log, "me"):
         log.append("item.reopened", "A", {"kind": "task", "reason": "again"})
     assert _wave_of(queue) == {"A": ["wave:0"], "B": ["wave:1"]}
+
+
+# -- a globs edit (B-globs-edit-skips-restamp) ----------------------------------------------
+
+
+@pytest.fixture
+def phased(queue):
+    """DOC, a documents-only task under P2, whose needs (P1, with open work A1) bind its tasks:
+    such a task ignores them, so its globs decide its wave ([schedule].docs_ignore_phase_needs)."""
+    for words in (
+        ("phase", "add", "P1", "--title", "P1"),
+        ("phase", "add", "P2", "--title", "P2", "--needs", "P1", "--needs-apply", "tasks"),
+        ("task", "add", "A1", "--phase", "P1", "--title", "A1", "--globs", "a1.py"),
+        ("task", "add", "DOC", "--phase", "P2", "--title", "DOC", "--globs", "docs/x.md"),
+    ):
+        code, out, err = run_cli(queue, *words)
+        assert code == 0, out + err
+    assert _wave_of(queue)["DOC"] == ["wave:0"]
+    return queue
+
+
+def test_a_globs_edit_that_moves_the_wave_restamps_both_ways(phased):
+    assert _counts(phased, "update", "DOC", "--globs", "src/z.py")[2] == 1
+    assert _wave_of(phased)["DOC"] == ["wave:1"]
+    assert _counts(phased, "update", "DOC", "--globs", "docs/y.md")[2] == 1
+    assert _wave_of(phased)["DOC"] == ["wave:0"]
+    # widened, and with a field that moves nothing beside it
+    assert _counts(phased, "update", "DOC", "--add-globs", "src/z.py", "--title", "Doc")[2] == 1
+    assert _wave_of(phased)["DOC"] == ["wave:1"]
+
+
+@pytest.mark.parametrize(
+    ("item", "globs"), [("A1", "more.py"), ("DOC", "docs/more.md"), ("A", "docs/more.md")]
+)
+def test_a_globs_edit_that_moves_no_wave_costs_what_it_costs_without_stamping(phased, item, globs):
+    """Code to code, documents to documents, and any edit of a task under no phase."""
+    off = _counts(phased, "update", item, "--add-globs", globs, stamping=False)
+    on = _counts(
+        phased, "update", item, "--add-globs", f"x-{globs}" if item != "DOC" else "docs/z.md"
+    )
+    assert on == off and on[2] == 0, {"stamping on": on, "stamping off": off}
+    assert W.plan(state(phased), Config.load(phased)).edits == []

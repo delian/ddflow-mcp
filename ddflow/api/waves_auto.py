@@ -15,6 +15,7 @@ from ..config import Config
 from ..infra import paths as PATHS
 from ..infra.log import APPEND_HOOKS
 from ..services import identity as ID
+from ..services import waves as W
 from . import waves
 
 #: Re-entrancy guard: the restamp's own tag events must not trigger another restamp. A
@@ -33,10 +34,7 @@ _SCOPE = contextvars.ContextVar("ddflow_waves_auto_scope", default=None)
 #: needs, the parent/umbrella links, the kind and whether the item is open; "glob overlap is
 #: ignored"). An update that sets only these cannot move a wave.
 #: `written_at` is the commit a body or globs edit was written against (INT-written-at).
-#: `globs` has one exception, not judged here because the event does not say what they were: an
-#: edit that makes a task under a phase documents-only, or stops it being so, changes which phase
-#: needs bind it ([schedule].docs_ignore_phase_needs). That is open as B-globs-edit-skips-restamp;
-#: counting every globs edit would bring back B-update-add-globs-slow.
+#: `globs` is neutral only when the writer compared them with the old ones (`W.globs_edit`).
 WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title", "written_at"})
 
 
@@ -89,15 +87,16 @@ _ITEM_EDITS = frozenset({"task.updated", "phase.updated"})
 
 def moves_waves(ev) -> bool:
     """Could ``ev`` change a wave? False for a kind of `WAVE_NEUTRAL_KINDS` and for an item
-    edit that sets only `WAVE_NEUTRAL_FIELDS` (see its note on `globs`). Everything else counts, so a restamp is never skipped for a kind nobody has judged: each one folds and
-    plans the whole queue (B-update-add-globs-slow, B-restamp-non-graph-events)."""
+    edit that sets only `WAVE_NEUTRAL_FIELDS` (see its note on `globs`). Everything else counts,
+    so a restamp is never skipped for a kind nobody has judged: each one folds and plans the
+    whole queue (B-update-add-globs-slow, B-restamp-non-graph-events)."""
     kind = getattr(ev, "kind", "") or ""
     if kind in WAVE_NEUTRAL_KINDS:
         return False
     if kind in _ITEM_EDITS:
         data = getattr(ev, "data", None)
         if isinstance(data, dict) and data and set(data) <= WAVE_NEUTRAL_FIELDS:
-            return False
+            return "globs" in data and not W.unmoved_by_globs(ev.subject)
     return True
 
 
