@@ -5,6 +5,9 @@ A gate leaves its suite to that run (`testscope`) only when the run can settle i
 config leaves tests out of the run (`cirun.deferred` refuses such a suite), or when the item lands by
 no `ddflow merge`, which is what requests the run. Then the gate runs the project's command itself:
 a suite left to a run that never judges it is a suite nobody runs.
+
+Ports and adapters: this service composes the `[test_runner]` port (`testrunner.resolve`,
+`hides_paths`) with the gate definitions (`gates.defs`); it starts nothing and adds no port.
 """
 
 from __future__ import annotations

@@ -57,6 +57,17 @@ def test_an_item_with_no_recorded_landing_is_told_nobody_would_run_its_suite(rep
     assert "ddflow merge T1" in said and "--force" in said
 
 
+def test_each_gate_left_without_a_landing_is_told_its_own_way_out():
+    from types import SimpleNamespace as NS
+
+    from ddflow.services.completion.deferred_cover import no_landing
+
+    it = NS(id="T1", merged_sha="")
+    ci, both = no_landing(it, ["ci"]), no_landing(it, ["ci", "unit_tests"])
+    assert "gate run T1 ci --full" in ci and "unit_tests --force" not in ci
+    assert "gate run T1 ci --full" in both and "gate run T1 unit_tests --force" in both
+
+
 def test_a_partial_without_the_deferral_record_still_refuses(repo):
     v = _verdict(repo, {"scope": "selected"})
     assert v.deferred_covered == []

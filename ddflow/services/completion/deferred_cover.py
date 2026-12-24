@@ -45,11 +45,15 @@ def no_landing(it: Item, covered: list[str]) -> str:
     none, so nothing would ever run its suite (B3467436066)."""
     if not covered or it.merged_sha:
         return ""
+    ways = {
+        "ci": f"`ddflow gate run {it.id} ci --full`",
+        "unit_tests": f"`ddflow gate run {it.id} unit_tests --force --reason <why>`",
+    }
     return (
         f"gate(s) {', '.join(covered)} were left to the scheduled whole-suite run, but no landing of "
         f"{it.id} is on record, so no run would be requested: land it with `ddflow merge {it.id}`, or, "
-        f"when it was merged another way, run the suite in the gate (`ddflow gate run {it.id} "
-        "unit_tests --force --reason <why>`)"
+        "when it was merged another way, run the suite in each of them: "
+        + ", ".join(ways[g] for g in covered if g in ways)
     )
 
 
