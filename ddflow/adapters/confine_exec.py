@@ -16,7 +16,7 @@ What is applied, in order, all of it inherited by every child and impossible to 
   directly in it; reads are granted everywhere except the ``deny`` paths and the hidden entries of the
   ``deny_hidden`` folders (``allow`` adds some back); TCP ``connect`` only to the policy's ``ports``, ``bind`` to none and nothing may ``listen``;
 * **seccomp**: sockets only for IPv4/IPv6 TCP and UDP and for netlink (so no Unix socket, by path
-  or abstract name); ``socketpair`` only for connected streams; no ``MSG_FASTOPEN`` (it connects
+  or abstract name); ``socketpair`` only for connected streams; no ``TCP_FASTOPEN_CONNECT``, no ``MSG_FASTOPEN`` (it connects
   without a ``connect``), no io_uring (it makes sockets past this filter), no System V or POSIX
   message queues or shared memory, no kernel keyring, no ``ptrace`` or ``process_vm_*``.
 
@@ -67,7 +67,8 @@ _MSG_FASTOPEN = 0x20000000
 _EACCES, _ENOSYS = 13, 38
 _AF_UNIX, _AF_INET, _AF_INET6, _AF_NETLINK = 1, 2, 10, 16
 _STREAM, _DGRAM, _SEQPACKET, _TCP, _UDP = 1, 2, 5, 6, 17
-_SOCKET, _SOCKETPAIR = 41, 53
+_SOCKET, _SOCKETPAIR, _SETSOCKOPT = 41, 53, 54
+_TCP_FASTOPEN_CONNECT = 30
 #: system calls refused outright, with the error they get
 _DENIED = {
     425: _ENOSYS, 426: _ENOSYS, 427: _ENOSYS,  # io_uring_setup, _enter, _register
@@ -295,6 +296,17 @@ def _pair_rules() -> list:
     ]
 
 
+def _option_rules() -> list:
+    """``setsockopt``: everything but TCP Fast Open's connect option (its level is TCP's)."""
+    fast = [
+        _load(_arg(2)),
+        (_JEQ, 0, 1, _TCP_FASTOPEN_CONNECT),
+        _ret(_ERRNO | _EACCES),
+        _ret(_ALLOW),
+    ]
+    return [_load(_arg(1)), *_unless(_TCP, *fast), _ret(_ALLOW)]
+
+
 def _filter() -> list:
     out = [
         _load(_ARCH),
@@ -316,6 +328,7 @@ def _filter() -> list:
         )
     out += _unless(_SOCKET, *_socket_rules())
     out += _unless(_SOCKETPAIR, *_pair_rules())
+    out += _unless(_SETSOCKOPT, *_option_rules())
     out.append(_ret(_ALLOW))
     return out
 

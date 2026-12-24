@@ -261,14 +261,21 @@ def test_fast_open_connect_and_queue_removal_are_refused(tmp_path):
             "libc.syscall(241, b'/ddflow-no-such-queue')\n"
             "print(errno.errorcode[ctypes.get_errno()])\n"
             "s = socket.socket()\n"
-            "s.setsockopt(socket.IPPROTO_TCP, 30, 1)  # TCP_FASTOPEN_CONNECT\n"
             "try:\n"
-            f"    s.connect(('127.0.0.1', {server.getsockname()[1]}))\n"
+            "    s.setsockopt(socket.IPPROTO_TCP, 30, 1)  # TCP_FASTOPEN_CONNECT\n"
             "except OSError as e:\n"
             "    print(errno.errorcode[e.errno])\n"
+            "try:\n"
+            f"    s.sendto(b'x', ('127.0.0.1', {server.getsockname()[1]})); print('SENT')\n"
+            "except OSError as e:\n"
+            "    print('NOT-SENT')\n"
+            "s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1); print('OPTION')\n"
         )
         got = _run(tmp_path, _policy(tmp_path), code)
-    assert got.stdout.split() == ["EACCES", "EACCES"], (got.stdout, got.stderr)
+    assert got.stdout.split() == ["EACCES", "EACCES", "NOT-SENT", "OPTION"], (
+        got.stdout,
+        got.stderr,
+    )
 
 
 @linux
