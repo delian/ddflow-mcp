@@ -105,7 +105,9 @@ def test_each_gate_is_asked_its_own_question(repo, endpoint, calls):
     assert gates["rubber_duck"].outcome == gates["critic"].outcome == "passed"
     said = [gates[g].evidence["review_sources"][0] for g in ("rubber_duck", "critic")]
     assert said[0]["questions"] and said[0]["questions"] != said[1]["questions"]
-    assert said[0]["replies"] == ["chatcmpl-1@1001"] and said[1]["replies"] == ["chatcmpl-2@1002"]
+    assert said[0]["replies"] == ["gemini-2.5-pro:chatcmpl-1@1001"] and said[1]["replies"] == [
+        "gemini-2.5-pro:chatcmpl-2@1002"
+    ]
 
 
 def test_the_callers_own_intent_keeps_the_gates_question(repo, endpoint):
@@ -149,6 +151,26 @@ def test_the_same_question_to_a_reviewer_without_reply_ids_is_no_second_review(
     monkeypatch.setattr(RV, "_post_json", without_id)
     api.review(repo, gate=PAIR, item="T1", branch="feat")
     assert _gates(repo)["critic"].outcome == "unavailable"
+
+
+def test_two_servers_that_hand_out_the_same_id_gave_two_replies(repo, endpoint, monkeypatch):
+    """An id is its server's own, so an equal one from another server is another reply (roborev 8004)."""
+    order = (
+        '[review]\ncombined_under_lines = 0\ngate_order = ["rubber_duck=fake", "critic=other"]\n'
+    )
+    other = _reviewer("other", '"critic"').replace("gemini-2.5-pro", "gemini-3")
+    _setup(repo, order + other)
+
+    def always_one(*args):
+        body, err = endpoint(*args)
+        return {"id": "chatcmpl-1", "choices": body["choices"]}, err
+
+    monkeypatch.setattr(RV, "_post_json", always_one)
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+    gates = _gates(repo)
+    assert gates["rubber_duck"].outcome == gates["critic"].outcome == "passed", gates[
+        "critic"
+    ].reason
 
 
 def test_one_chunk_the_other_gate_already_asked_is_no_review_of_it(repo, endpoint, monkeypatch):
@@ -229,16 +251,15 @@ def test_a_retry_on_another_reviewer_is_kept_under_its_own_name(repo, endpoint, 
         diff = payload["messages"][-1]["content"].partition("## Diff")[2]
         if payload["model"] == "gemini-2.5-pro" and "a line of z.py" in diff:
             return None, "HTTP 500: lost"
-        body, err = endpoint(url, payload, headers, timeout_s)
-        return {**body, "id": f"{payload['model']}-{body['id']}"}, err
+        return endpoint(url, payload, headers, timeout_s)
 
     monkeypatch.setattr(RV, "_post_json", loses_one)
     api.review(repo, gate="critic", item="T1", branch="feat")
 
     kept = _gates(repo)["critic"].evidence["review_sources"]
     assert [s["reviewer"] for s in kept] == ["fake", "other"], kept
-    assert all(r.startswith("gemini-2.5-pro-") for r in kept[0]["replies"]) and kept[0]["replies"]
-    assert all(r.startswith("gemini-3-") for r in kept[1]["replies"]) and kept[1]["replies"]
+    assert all(r.startswith("gemini-2.5-pro:") for r in kept[0]["replies"]) and kept[0]["replies"]
+    assert all(r.startswith("gemini-3:") for r in kept[1]["replies"]) and kept[1]["replies"]
 
 
 def test_a_gates_own_earlier_answer_stays_its_answer_and_is_named(repo, endpoint):

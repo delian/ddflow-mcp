@@ -81,16 +81,16 @@ def _attach_to_running(thing: Any) -> None:
         token.attach(thing)
 
 
-def note_reply(body: Any) -> None:
+def note_reply(body: Any, model: str) -> None:
     """Keep which reply this thread's review got, by the server's own id for it. The creation time
-    goes with it: a small local server may hand out the same short id twice. A reply served from a
-    cache carries both of the first one (Bf9a9fe4848)."""
+    and the ``model`` go with it: two servers, or a small one, may hand out the same short id twice.
+    A reply served from a cache carries all three of the first one (Bf9a9fe4848)."""
     kept = getattr(_running, "replies", None)
     if kept is None or not isinstance(body, dict):
         return
     if rid := body.get("id") or body.get("responseId"):
         made = body.get("created")
-        kept.append(f"{rid}@{made}" if made else str(rid))
+        kept.append(f"{model}:{rid}" + (f"@{made}" if made else ""))
 
 
 def _client() -> HttpClient:

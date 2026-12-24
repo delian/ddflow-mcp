@@ -340,7 +340,7 @@ def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: flo
 
     def post_json(*args):
         body, err = post(*args)
-        note_reply(body)
+        note_reply(body, rev.model)
         return body, err
 
     return ReviewerChat(
