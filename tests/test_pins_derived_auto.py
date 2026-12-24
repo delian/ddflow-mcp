@@ -115,7 +115,8 @@ def _state(repo: Path):
 
 
 def _events(repo: Path, kind: str):
-    return [e for e in EventLog(repo, "probe").read_all() if e.kind == kind]
+    found = [e for e in EventLog(repo, "probe").read_all() if e.kind == kind]
+    return [e for e in found if e.data.get("proved") != "shown"]  # what a request showed
 
 
 def _asks(repo: Path):

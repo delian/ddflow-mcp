@@ -33,6 +33,7 @@ from ..author import (
     _remember_declared_model,
 )
 from ..heartbeat import _commit_events, _inbox, _waiters
+from ..merge_pins import landed_unapproved
 from ..planning import plan_for
 from .approval import (
     _ask_hint,
@@ -209,6 +210,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     )
     v.warnings += [sha_warning] if sha_warning else []
     v.blockers += [b for b in (_phase_suite(repo, cfg, log, st, it, agent),) if b]
+    landed_unapproved(repo, cfg, log, it, v, umbrella)
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
     if check:

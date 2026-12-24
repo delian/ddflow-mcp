@@ -50,6 +50,7 @@ def test_ddflow_merge_refusal_carries_the_hint(repo):
     from conftest import run_cli
 
     run_cli(repo, "init")
+    assert run_cli(repo, "config", "pins.derived", '["x"]')[0] == 0  # README.md needs no approval
     (repo / ".ddflow" / "pins.toml").write_text(RECIPES)
     (repo / "README.md").write_text("tracked\n")
     _git(repo, "add", "-A")
