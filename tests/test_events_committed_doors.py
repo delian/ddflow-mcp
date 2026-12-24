@@ -428,6 +428,7 @@ def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, mo
             once.append(1)
             with shard.open("a") as f:
                 f.write('{"peer": 1}\n')
+            _git(root, "add", "--", rel)
             _git(root, "commit", "-qm", "peer's events", "--no-verify", "--", rel)
         return real(root, *args, **kw)
 
