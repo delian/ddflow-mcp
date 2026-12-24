@@ -71,6 +71,8 @@ WRITES = [
     "mv .ddflow/config.toml /tmp/x",
     "cp -t .ddflow /tmp/config.toml",
     "rsync -at /tmp/x .ddflow/config.toml",
+    "rsync -a /tmp/prepared/ .ddflow/",
+    "cp -r /tmp/prepared/. .",
     "cp -ft .ddflow/local /tmp/a /tmp/config.toml",
     "install --target-directory .ddflow /tmp/config.toml",
     "mv --target-directory=.ddflow /tmp/config.toml",
@@ -84,6 +86,8 @@ READS = [
     "echo x > config.toml",
     "cp notes.md .ddflow/local/",
     "cp -t /tmp .ddflow/config.toml",
+    "cp -r out .ddflow/local/",
+    "rsync -a src/ dst/",
     "echo x > .ddflow/local/notes.log 2>&1",
     "ddflow config lease.ttl_s 60",
 ]
@@ -254,6 +258,22 @@ def test_an_approval_given_in_a_worktree_settles_its_landing_once(proj):
     assert not back.error and _record().drift(proj) == []
     _config(proj).write_text(_config(tree).read_text())  # by hand this time
     assert _record().drift(proj) == [key]
+
+
+def test_a_record_written_meanwhile_is_not_overwritten(proj, monkeypatch):
+    """`drift` compares first and takes the lock only to save: it must save what is there then."""
+    record = _record()
+    real = record.file_lock
+    record.path_of(proj).unlink(missing_ok=True)
+
+    def meanwhile(path, *a, **k):
+        monkeypatch.setattr(record, "file_lock", real)
+        done = CW.apply_edit(proj, CW.SetPairs([("merge.require_gates", "refuse")]), person=True)
+        assert not done.error
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(record, "file_lock", meanwhile)
+    assert record.drift(proj) == [] and record.drift(proj) == []
 
 
 def test_an_agents_own_write_does_not_settle_another_change(proj):

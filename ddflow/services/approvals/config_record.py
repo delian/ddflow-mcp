@@ -135,34 +135,45 @@ def _save(repo: Path, said: Said, coming: list[Said]) -> None:
 
 def drift(repo: Path) -> list[str]:
     """The protected settings changed outside ddflow since the record; the first look makes the
-    record. [] when nothing can be compared."""
+    record. [] when nothing can be compared: `note` says so for a record that cannot be read."""
     if not (Path(repo) / ".ddflow").is_dir():
         return []
+    found: list[str] = []
     try:
         record, now = _read(repo), state(repo)
         if record is None or now is None:
             return []
-        if not record:
-            with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
-                _save(repo, now, [])
-            return []
-        return _less_landed(repo, record, now, loosened(record["said"], now))
-    except _SOFT:
-        return []
-
-
-def _less_landed(repo: Path, record: dict[str, Any], now: Said, found: list[str]) -> list[str]:
-    """``found`` without the changes that were approved in a worktree and have now landed. Each
-    approval settles its value once: it is taken off the list and the value becomes the record, so
-    going back and then changing it by hand is a new change."""
-    coming = record.get("coming", [])
-    landed = {k for k in found for change in coming if k in change and change[k] == now.get(k)}
-    if landed:
-        said = {**record["said"], **{k: now[k] for k in landed}}
-        left = [{k: v for k, v in change.items() if k not in landed} for change in coming]
+        found, landed = _compared(record, now)
+        if record and not landed:
+            return found
         with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
-            _save(repo, said, [change for change in left if change])
-    return [k for k in found if k not in landed]
+            # read again: another process may have written the record since
+            record, now = _read(repo), state(repo)
+            if record is None or now is None:
+                return found
+            found, landed = _compared(record, now)
+            if not record:
+                _save(repo, now, [])
+            elif landed:
+                coming = [
+                    {k: v for k, v in change.items() if k not in landed}
+                    for change in record["coming"]
+                ]
+                _save(repo, {**record["said"], **landed}, [change for change in coming if change])
+        return found
+    except _SOFT:  # a lock not to be had included: what was compared stands
+        return found
+
+
+def _compared(record: dict[str, Any], now: Said) -> tuple[list[str], Said]:
+    """(the changes nobody approved, those approved in a worktree that have now landed). Each
+    approval settles its value once: it is then taken off the record's ``coming`` list, so going
+    back and changing the setting by hand is a new change."""
+    if not record:
+        return [], {}
+    found = loosened(record["said"], now)
+    landed = {k: now[k] for k in found for c in record["coming"] if k in c and c[k] == now.get(k)}
+    return [k for k in found if k not in landed], landed
 
 
 def wrote(

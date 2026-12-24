@@ -10,7 +10,8 @@ A lane's own copy takes effect when it is merged, and another project's files ar
 Ports and adapters: a service; files are read through `adapters.fsio`, the judgement is
 `approvals.config_guard`'s by way of `config_record`, and no new port is introduced.
 
-Not read: an interpreter's own file calls (`python -c`), a path held in a variable. What gets past
+Not read: an interpreter's own file calls (`python -c`), a path held in a variable, what an archive
+holds (`tar -x`, `unzip`). What gets past
 is named by doctor and the brief (`approvals.config_record`).
 """
 
@@ -33,6 +34,12 @@ _REDIRECTS = re.compile(r"(?:>>?|>\||&>>?|>&)")
 _WRITERS = frozenset({"tee", "rm", "unlink", "shred", "truncate"})
 _COPIERS = frozenset({"cp", "mv", "install", "ln", "rsync"})
 _IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place.*")
+#: What a copy of a directory's contents into `.ddflow` or above it may replace.
+_CONTENTS = tuple(
+    f"{into}{name}"
+    for name in ("config.toml", "gates.toml", "local/config.toml", "local/gates.toml")
+    for into in ("", ".ddflow/")
+)
 #: `-t DIR`, `-tDIR`, `-ft DIR`, `--target-directory DIR`, `--target-directory=DIR` (and a prefix).
 _INTO = re.compile(r"-[A-Za-su-z]*t(.*)|--t[a-z-]*(?:=(.*))?")
 _EDITORS = frozenset({"sed", "gsed", "perl", "ruby"})
@@ -76,6 +83,9 @@ def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
     sources = [o for o in operands if o not in into] if into else operands[:-1]
     into = into or operands[-1:]
     there = [f"{d}/{posixpath.basename(src)}" for d in into for src in sources]
+    # `DIR/` (rsync) and `DIR/.` copy what is in the directory, a config file of that name included
+    if any(src.endswith(("/", "/.")) for src in sources):
+        there += [f"{d}/{name}" for d in into for name in _CONTENTS]
     return [*(sources if name == "mv" else []), *into, *there]
 
 
