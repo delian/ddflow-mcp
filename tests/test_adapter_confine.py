@@ -278,5 +278,6 @@ def test_another_processs_environment_is_closed_by_the_confinement_not_the_host(
         [sys.executable, "-c", read], capture_output=True, text=True, timeout=60
     )
     assert control.stdout == "READ\n", control.stderr  # the host alone lets a child read it
-    got = _run(tmp_path, _policy(tmp_path), read)
-    assert got.stdout == "" and "PermissionError" in got.stderr
+    for name in ("environ", "mem"):  # both are opened through the kernel's ptrace access check
+        got = _run(tmp_path, _policy(tmp_path), read.replace("environ", name))
+        assert got.stdout == "" and "PermissionError" in got.stderr, (name, got.stderr)

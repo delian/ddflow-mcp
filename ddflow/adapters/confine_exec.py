@@ -212,6 +212,9 @@ def _landlock(libc, policy: dict) -> None:
                     rules.path(e.path, ALL_FS, required=False)
     deny = {str(Path(p).absolute()) for p in policy["deny"]}
     deny |= {str(Path(p).resolve()) for p in deny}  # a hidden symlink hides its target too
+    # /proc is granted with the rest, yet another process's environ and mem stay closed: opening
+    # them is a ptrace access check, and Landlock refuses that for every process outside this
+    # domain, whatever Yama says (tests/test_adapter_confine.py, with an unconfined control)
     for path in _readable("/", deny):
         rules.path(path, READ, required=False)
     for path in policy["allow"]:
