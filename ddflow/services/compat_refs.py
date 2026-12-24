@@ -51,7 +51,7 @@ _POSITION = re.compile(
     r"(?:^|[;&|(`:$\"'-]|(?<!\w)(?:then|else|do|exec|run|sudo|xargs|command|-m))\s*(?:\w+=\S*\s+)*$"
 )
 #: A quoted folder `.../ddflow` after `X=`, `--opt=` or `-C`: a value, not the program.
-_FOLDER = re.compile(r"(?:\w=|(?<!\S)-C\s+)[\"'][^\"']*[\"']$")
+_FOLDER = re.compile(r"(?:\w=|(?<!\S)-C\s+)([\"'])(?:(?!\1).)*\1$")
 _TOOL = re.compile(r"(?<![\w./-])ddflow_[a-z][a-z0-9_]*(?![\w*]|\.\w)")
 #: A shell word: a quoted string is one, so an option's value with spaces is skipped whole.
 _TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
