@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fsio
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..core.records.content import STOPPED_FAILING
 from ..services import deferred as D
@@ -15,7 +16,9 @@ from ..services import repro_facts as RF
 from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
 from ..services.ci.member_probe import FOUND, Culprit
+from ..services.gates import runner as GR
 from ..services.gates.deferred_outcome import awaits_deferred_run
+from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.logview import transaction_state
 from ..services.redact_report import redactor
@@ -70,6 +73,23 @@ class SuiteRun:
             outcome = "unavailable"  # `run_full` will not take a run of no test for a pass
         self.log = DRP.keep(self.repo, self.cfg, outcome, output)
         ev["output_log"] = self.log
+
+    def execute(self, gate: GateDef, tree: Path) -> tuple[str, dict, str]:
+        """Run the suite once in ``tree``, keeping its output and the runner's per-test report."""
+        outputs: list[str] = []  # of this run of the command alone
+        with fsio.TemporaryDirectory(prefix="ddflow-deferred-") as tmp:
+            report = Path(tmp) / "report"  # outside the tree: the suite must not see it
+            extra = self.runner.report_env(gate.env, report) if self.runner else {}
+            outcome, ev = GR.run_command_gate(
+                replace(gate, env={**gate.env, **extra}),
+                tree,
+                cfg=self.cfg,
+                keep_output=lambda out: outputs.append(out) or "",
+            )
+            if report.is_file():
+                self.report = report.read_text(encoding="utf-8", errors="replace")
+        self.keep(outcome, ev, "".join(outputs))
+        return outcome, ev, self.output
 
     def _evidence(self, ids: Sequence[str]) -> str:
         load = RF.machine(self.repo)["load_avg"]

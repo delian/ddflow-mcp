@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import replace
 from pathlib import Path
 
-from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.git import GitError
 from ..core import outcome as O
@@ -28,7 +26,6 @@ from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
-from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
 from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
@@ -519,20 +516,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if runner is not None and _ignores_paths(gate, tree, runner):
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
-            outputs: list[str] = []  # of this run of the command alone
-            with fsio.TemporaryDirectory(prefix="ddflow-deferred-") as tmp:
-                report = Path(tmp) / "report"  # outside the tree: the suite must not see it
-                extra = runner.report_env(env, report) if runner is not None else {}
-                outcome, ev = GR.run_command_gate(
-                    replace(gate, env={**env, **extra}),
-                    tree,
-                    cfg=cfg,
-                    keep_output=lambda out: outputs.append(out) or "",
-                )
-                if report.is_file():
-                    suite_run.report = report.read_text(encoding="utf-8", errors="replace")
-            suite_run.keep(outcome, ev, "".join(outputs))
-            return outcome, ev, suite_run.output
+            return suite_run.execute(gate, tree)
 
     def search(failing):
         oldest = D.covered(pending, is_ancestor)

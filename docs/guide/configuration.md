@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1269 knobs across 110 sections, every one documented in place and listed, with its default
+1270 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=df691ce346ee -->
-<details><summary>All 1269 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=cc17ea9ca283 -->
+<details><summary>All 1270 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -832,6 +832,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `merge.fresh_gates` | `["ci", "unit_tests", "@reviewers"]` |  |
 | `merge.pending_asks` | `"refuse"` | `refuse` \| `off` |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
+| `merge.unapproved_pins` | `"refuse"` | `warn` \| `refuse` |
 | `merge.tree_guards` | `"warn"` | `off` \| `warn` \| `refuse` |
 | `merge.fix_known_red` | `"tolerate"` | `hold` \| `tolerate` |
 | `merge.red_reconfirm_tries` | `1` |  |

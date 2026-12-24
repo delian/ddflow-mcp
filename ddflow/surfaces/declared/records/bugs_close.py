@@ -224,6 +224,7 @@ COMMANDS: tuple[Command, ...] = (
             else ("rows", "needed")
         ),
         render=_bug_stopped_render,
+        wire_shape=(("bug", "stopped-failing"), {}),
         params=(
             Param(
                 "id",
