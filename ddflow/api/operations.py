@@ -149,7 +149,7 @@ def _cleanup_all(
         "performed": list(reaped),
         "_render": {"plan": plan, "salvage": kept},
     }
-    if not plan.trees and not plan.stale_branches and not kept:
+    if not plan.trees and not plan.stale_branches and not kept and not reaped:
         return O.nothing(
             "cleanup", "Nothing to clean up: no ddflow worktrees or branches remain.", **data
         )

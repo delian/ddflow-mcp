@@ -117,6 +117,14 @@ def test_a_pass_stops_at_most_max_per_pass_and_leaves_the_rest_for_the_next():
     assert len({sig[0] for sig in table.signals}) == 4
 
 
+def test_orphans_past_the_bound_are_reported_as_left_running_not_hidden():
+    log, table, clock = _world(count=5)
+    res, _ = _run(log, table, clock, _cfg("auto", max_per_pass=2))
+    assert "2 stopped" in res.text and "3 left running" in res.text
+    assert res.text.count("deferred") == 3
+    assert len(table.signals) == 2  # reporting them signals nothing
+
+
 def test_a_recycled_pid_is_closed_without_a_signal():
     log, table, clock = _world()
     table.table[500] = ProcState(500, "7777", ("python", "other.py"), 500, 1)
@@ -230,3 +238,12 @@ def test_api_cleanup_calls_the_pass_on_apply_and_only_on_apply(proj, monkeypatch
     assert calls == []  # a report never reaps
     out = api.cleanup(proj, apply=True, agent="bot")
     assert calls == ["bot"] and "a pass line" in out.data["performed"]
+
+
+def test_a_reap_with_nothing_else_to_clean_is_not_reported_as_nothing_to_do(proj, monkeypatch):
+    from ddflow import api
+    from ddflow.api import operations as OP
+
+    monkeypatch.setattr(OP, "reap_pass", lambda *a, **kw: ["stopped 1 process"])
+    out = api.cleanup(proj, apply=True, agent="bot")
+    assert out.kind != "nothing" and "stopped 1 process" in out.data["performed"]

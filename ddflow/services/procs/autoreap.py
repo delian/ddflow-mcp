@@ -58,19 +58,25 @@ def run_pass(
     if cfg.procs.reap != AUTO:
         return PassResult()
     open_ = [e for e in L.entries(log.read_all()).values() if e.state == M.RUNNING]
-    outs = R.reap(log, table, clock, policy_of(cfg), open_, now=clock.wall())
+    policy, now = policy_of(cfg), clock.wall()
+    outs = R.reap(log, table, clock, policy, open_, now=now)
+    done = {o.entry.id for o in outs}
+    # orphans the bound kept from this pass: read after the reap, so the stopped ones are gone
+    later = [a.entry for a in R.report(open_, table, policy, now=now) if a.verdict == R.ORPHAN]
+    deferred = [e for e in later if e.id not in done]
     if not outs:
         return PassResult(ran=True)
     n = {k: sum(o.result == k for o in outs) for k in {o.result for o in outs}}
     stopped = n.get(R.TERMINATED, 0) + n.get(R.KILLED, 0)
     closed = n.get(R.GONE, 0) + n.get(R.RECYCLED, 0)
-    left = n.get(R.SURVIVED, 0) + n.get(R.REFUSED, 0) + n.get(R.MISMATCH, 0)
+    left = n.get(R.SURVIVED, 0) + n.get(R.REFUSED, 0) + n.get(R.MISMATCH, 0) + len(deferred)
     head = (
         f"ddflow's automatic reap pass ([procs].reap = auto, at most {cfg.procs.max_per_pass} "
         f"stops per pass): {stopped} stopped, {closed} ledger entr{'y' if closed == 1 else 'ies'} "
         f"closed, {left} left running"
     )
-    text = "\n".join([head, *map(_line, outs)])
+    rest = [f"  {e.id}  pid {e.pid}  deferred  (over the bound; the next pass)" for e in deferred]
+    text = "\n".join([head, *map(_line, outs), *rest])
     try:
         tell(text)
     except (OSError, ValueError):  # advisory: a stop that already happened is never undone by this
