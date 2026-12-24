@@ -246,6 +246,25 @@ def test_a_pin_the_merge_itself_refreshes_is_judged(proj, tree, monkeypatch):
     assert out.exit == 3 and "snap.txt" in out.reason, out.reason
 
 
+def test_warn_says_what_the_merge_itself_refreshed(proj, tree, monkeypatch):
+    from ddflow.api.lifecycle import merge_landing as ML
+
+    code, _o, err = run_cli(proj, "config", "merge.unapproved_pins", "warn", "--local")
+    assert code == 0, err
+    (tree / "other.txt").write_text("x\n")
+    _commit(tree, "work")
+
+    def refresh(_repo, _cfg, wt):
+        (wt.path / "snap.txt").write_text("refreshed at the merge\n")
+        _commit(wt.path, "refresh documents")
+        return {"changed": ["snap.txt"]}
+
+    monkeypatch.setattr(ML, "_refresh_documents", refresh)
+    said: list[str] = []
+    out = api.merge_item(proj, "T1", agent="bot", on_progress=said.append)
+    assert out.exit == 0 and any("snap.txt" in s for s in said), said
+
+
 def test_a_merge_commit_that_rewrites_the_pin_itself_is_refused(proj, tree):
     _code(tree, [*LINES, "new"])
     _approved(proj, tree)
@@ -559,7 +578,8 @@ def test_a_branch_moved_back_after_its_landing_is_not_believed(proj, tree):
     assert "snap.txt" in _blockers(proj)
 
 
-def test_a_commit_message_does_not_pass_for_a_sync(proj, tree):
+def test_a_commit_message_does_not_pass_for_a_sync(proj, tree, monkeypatch):
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "1797000000 +0000")  # one second for both reflogs
     _code(tree, [*LINES, "new"])
     _bypass(tree)
     _commit(tree, "re-record main: golden")
@@ -657,6 +677,20 @@ def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monke
     out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")  # now it is re-recorded
     assert out.data["pins"][0]["regenerated"] is True
     assert "not on record" in out.data["note"] and _events(proj) == []
+
+
+def test_every_recipe_that_owns_a_file_must_have_checked_it(proj, tree):
+    both = RECIPES + RECIPES.replace("golden-snapshots", "loop-transcript")
+    for top in (proj, tree):
+        (top / ".ddflow" / "pins.toml").write_text(both)
+    _commit(proj, "a second owner of the file")
+    _code(tree, [*LINES, "new"])
+    code, out, err = _regenerate(tree, agent="")
+    assert code == 0 and "not on record" in out + err, out + err
+    assert _events(proj) == []
+    code, out, err = run_cli(tree, "pins", "regenerate")
+    assert code == 0, out + err
+    assert list(_events(proj)[-1].data["vouched"]) == ["snap.txt"]
 
 
 def test_an_approval_covers_only_its_own_recipe(proj, tree):

@@ -136,12 +136,14 @@ def record_event(
 
 
 def _answered_for(
-    repo: Path, o: PC.Owed, pins: list[PN.PinState], before: dict[str, str | None]
+    repo: Path, o: PC.Owed, rep: PN.Report, before: dict[str, str | None], known: list[PN.Recipe]
 ) -> bool:
-    """Does this run stand behind the content ``o``: every recipe that owns the file passed its
-    check on it, and the file still is what they wrote, or else what was approved?"""
-    owners = [p for p in pins if under_any(o.path, p.files)]
+    """Does this run stand behind the content ``o``: every recipe that owns the file ran, passed
+    its check on it, and the file still is what they wrote, or else what was approved?"""
+    owners = [p for p in rep.pins if under_any(o.path, p.files)]
     redone = [p for p in owners if p.regenerated]
+    if len(owners) != sum(under_any(o.path, r.files) for r in known):
+        return False  # `--only` left an owner out
     if any(p.error or p.unavailable for p in owners) or len(redone) not in (0, len(owners)):
         return False  # an owner that wrote nothing checked what was there before
     wrote = redone[0].wrote if redone else before
@@ -150,7 +152,10 @@ def _answered_for(
 
 def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
     left = ", ".join(o.path for o in seen if o not in found)
-    why = "not on record (changed while it was checked, or its check failed)"
+    why = (
+        "not on record (it changed while it was checked, or a recipe that owns it did not pass "
+        "or did not run: `ddflow pins regenerate` with no --only runs them all)"
+    )
     return f"{left}: {why}" if left else ""
 
 
@@ -183,21 +188,22 @@ def settle(
     and gives "" or why it does not stand; it is asked only when some content is owed a record.
     ``approval`` is the request's id, "" for a person."""
     ran = [p for p in rep.pins if not p.error and not p.unavailable]
+    redone = any(p.regenerated for p in ran)
     try:
         seen = owed(primary, repo, agent, [p.name for p in ran])
     except PC.CannotTell as exc:
         return (
             f"what was re-recorded could not be put on record ({exc}); [merge].unapproved_pins applies",
-            False,
+            bool(approval) and not redone,
         )
     if not seen:
         return "", False
+    known = PN.load_recipes(repo, Config.load(repo))
     # asked after the content was read, so what changed since is left out
-    found = [o for o in seen if _answered_for(repo, o, rep.pins, before)]
+    found = [o for o in seen if _answered_for(repo, o, rep, before, known)]
     said = _left_out(seen, found)
     if not found:
         return said, False
-    redone = any(p.regenerated for p in ran)
     if why := authorised(redone):
         return why, not redone
     _record_vouched(primary, agent, ran, found, approval)

@@ -98,27 +98,27 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
-def before_landing(repo, cfg, log, st, it, item, wt, head, say) -> tuple[Any, Any]:
+def before_landing(repo, cfg, log, st, it, item, wt, head, refreshed, say) -> tuple[Any, Any]:
     """`_before_landing` of the commit ``head`` that will land, once its pins were judged again:
     a document the merge itself refreshed may be one."""
-    refusal = unapproved_pins(repo, cfg, log, wt, item, None, head)  # `warn` was said already
+    # `warn` said what the branch holds already; a refresh may have added to it
+    refusal = unapproved_pins(repo, cfg, log, wt, item, say if refreshed else None, head)
     if refusal is not None:
         return None, refusal
     return _before_landing(repo, cfg, log, st, it, item, wt.base, head, say)
 
 
-def _landed_tip(repo: Path, it: Any, base: str) -> str:
+def _landed_tips(repo: Path, it: Any, base: str) -> list[str]:
     """What landed: the head the forge merged, never what the branch became since; for a branch
-    landed by hand the branch, or (it was deleted, or moved back past the last commit a gate ran
-    on) that commit, when a merge commit of ``base`` shows what came with it. "" when that cannot be told in this clone."""
+    landed by hand the branch, and the last commit a gate ran on when a merge commit of ``base``
+    brought it (the branch may be gone, or have moved). [] when nothing here says."""
     if _by_forge(it):
-        return it.pr.head_sha if it.pr.head_sha and W.rev(repo, it.pr.head_sha) else ""
+        return [it.pr.head_sha] if it.pr.head_sha and W.rev(repo, it.pr.head_sha) else []
     ran = sorted((r for r in it.gates.values() if r and r.evidence), key=lambda r: r.at)
     heads = [head_of(normal_fingerprint(r.evidence.get("tree_sha", "") or "")) for r in ran]
     last = next((h for h in reversed(heads) if h), "")
-    if W.branch_exists(repo, it.branch) and (not last or W.is_merged(repo, last, it.branch)):
-        return it.branch
-    return last if last and _brought(repo, base, last) else ""
+    tips = [it.branch] if W.branch_exists(repo, it.branch) else []
+    return [*tips, last] if last and _brought(repo, base, last) else tips
 
 
 def _brought(repo: Path, base: str, commit: str) -> bool:
@@ -180,10 +180,8 @@ def landed_unapproved(repo: Path, cfg: Any, log: Any, it: Any, v: Any, umbrella:
     if umbrella or it.kind == "phase" or not it.branch or it.merged_sha or it.promote_to:
         return
     base = _base_of(repo, cfg, it)
-    tip = _landed_tip(repo, it, base)
-    if tip:
-        why = _why(repo, cfg, log, _landed_on(repo, tip, base), tip, it.branch)
-    else:
-        why = _gone(repo, cfg, it)
+    tips = _landed_tips(repo, it, base)
+    said = [_why(repo, cfg, log, _landed_on(repo, t, base), t, it.branch) for t in tips]
+    why = next(filter(None, said), "") if tips else _gone(repo, cfg, it)
     if why:
         (v.warnings if cfg.merge.unapproved_pins == "warn" else v.blockers).append(why)
