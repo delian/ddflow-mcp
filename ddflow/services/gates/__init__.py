@@ -57,8 +57,11 @@ from .deferred_outcome import (  # noqa: F401
     awaits_red_proof_run,
     cut_counts,
     cut_reason,
+    gates_to_settle,
     is_deferred,
+    leaves_suite_to_run,
     settle_deferred,
+    settle_unit_tests,
 )
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
