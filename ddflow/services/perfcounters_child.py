@@ -3,7 +3,11 @@
 Standard library only, and loaded by its path, never as `ddflow.services.perfcounters_child`:
 importing the package first would hide what the command itself imports, and a name another
 module bound with `from x import f` before the wrap would escape the count. So each counted
-function is wrapped at the moment the command imports the module that defines it.
+function is wrapped at the moment the command imports the module that defines it, and its
+counter is a number only once it was called: never 0 for a path that did not run.
+
+Ports and adapters: none can be used here (importing one is importing ddflow); the module
+does no IO of its own but writing the counters to its standard output.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ import importlib
 import importlib.abc
 import importlib.util
 import json
-import os
+import runpy
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -23,8 +27,6 @@ from typing import Any
 NOT_EXERCISED = "not exercised"
 #: Starts the last line of the child's output, the one that carries the counters.
 MARK = "ddflow-counters "
-#: The first word of a line that calls an MCP tool: `mcp TOOL [JSON arguments]`.
-MCP = "mcp"
 
 #: (counter, module that defines the function, dotted name in it).
 WRAPPED: tuple[tuple[str, str, str], ...] = (
@@ -54,9 +56,9 @@ class Meter:
     def _audit(self, event: str, args: tuple) -> None:
         if event == "subprocess.Popen":
             self.counts["processes"] += 1
-        elif event == "open" and isinstance(args[0], (str, os.PathLike)):
-            path = os.fspath(args[0])
-            if path.endswith(".jsonl") and "/.ddflow/events/" in path.replace(os.sep, "/"):
+        elif event == "open" and isinstance(args[0], (str, Path)):
+            path = str(args[0]).replace("\\", "/")
+            if path.endswith(".jsonl") and "/.ddflow/events/" in path:
                 self.counts["shard_opens"] += 1
 
     def _collected(self, phase: str, _info: dict) -> None:
@@ -69,13 +71,13 @@ class Meter:
                 continue
             *owners, attr = dotted.split(".")
             owner = functools.reduce(getattr, owners, module)
-            self.counts[counter] = 0
             setattr(owner, attr, self._counted(counter, getattr(owner, attr)))
 
     def _counted(self, counter: str, fn: Callable) -> Callable:
         @functools.wraps(fn)
         def counted(*args: Any, **kwargs: Any) -> Any:
-            self.counts[counter] += 1
+            before = self.counts[counter]
+            self.counts[counter] = 1 if before == NOT_EXERCISED else before + 1
             return fn(*args, **kwargs)
 
         return counted
@@ -110,25 +112,15 @@ class _Wrapper(importlib.abc.MetaPathFinder):
         return spec
 
 
-def call(repo: str, argv: list[str]) -> int:
-    """Run ``argv`` as the shell or an MCP client would; its exit code."""
-    if argv[:1] != [MCP]:
-        # A bare option (`--version`) has a fast path that `--repo` would turn off.
-        words = argv if argv[0].startswith("-") else ["--repo", repo, *argv]
-        return int(importlib.import_module("ddflow.surfaces.startup").main(words))
-    server = importlib.import_module("ddflow.surfaces.mcp").Server(Path(repo))
-    params = {"name": argv[1], "arguments": json.loads(argv[2]) if argv[2:] else {}}
-    reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
-    sys.stdout.write(json.dumps(reply))
-    return int("error" in reply or bool(reply["result"].get("isError")))
-
-
-def main(repo: str, *argv: str) -> None:
-    """Count while the command runs, then write the counters as the last line of output."""
+def main(module: str, *argv: str) -> None:
+    """Run ``module`` as `python -m` does and count, then write the counters as the last line
+    of output."""
     meter = Meter()
     meter.start()
     try:
-        code: Any = call(repo, list(argv))
+        sys.argv = [module, *argv]
+        runpy.run_module(module, run_name="__main__", alter_sys=True)
+        code: Any = 0
     except SystemExit as exc:
         code = exc.code
     counts = {"exit": code or 0, **meter.report()}

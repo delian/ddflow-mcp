@@ -8,21 +8,19 @@ the host or on the size of the log, so a verb that starts to read the log twice 
 A row that costs MORE than its baseline is a regression: fix the verb. A row that costs LESS
 must lower its baseline in the same change, or the gain can be lost again unseen. Raising a
 baseline is the operator's decision; say why in the commit.
-`python tests/perf/test_verb_counters.py` prints today's table in the baseline's form.
+A failing row prints the line to put there.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
-import subprocess
-import sys
-import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+from helpers import git_quiet
 
 from ddflow.infra.log import EventLog
 from ddflow.services import logfixture
@@ -42,11 +40,33 @@ GOVERNS = ("ddflow/**", "tests/perf/**")
 _PROMPT = json.dumps({"session_id": "s1", "prompt": "is the soft upgrade done?"})
 _TOOL = json.dumps({"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls"}})
 
+_HANDSHAKE = (
+    {
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "counters", "version": "1"},
+        },
+    },
+    {"method": "notifications/initialized"},
+)
+_SHOW = {"method": "tools/call", "params": {"name": "ddflow_show", "arguments": {"id": "T1"}}}
+
 
 class Verb(NamedTuple):
     argv: tuple[str, ...]
     stdin: str = ""
     exit: int = 0
+    module: str = "ddflow"
+
+
+def _mcp(shows: int) -> Verb:
+    """One client's whole conversation with a new server: the handshake, then ``shows`` calls."""
+    talk = (*_HANDSHAKE, *({"id": n, **_SHOW} for n in range(2, 2 + shows)))
+    lines = "".join(json.dumps({"jsonrpc": "2.0", **message}) + "\n" for message in talk)
+    return Verb((), lines, module="ddflow.surfaces.mcp")
 
 
 VERBS: dict[str, Verb] = {
@@ -64,7 +84,9 @@ VERBS: dict[str, Verb] = {
     "list bug": Verb(("list", "bug")),
     "list phase": Verb(("list", "phase")),
     "list task": Verb(("list", "task")),
-    "mcp show": Verb((PC.MCP, "ddflow_show", '{"id": "T1"}')),
+    "mcp start": _mcp(0),
+    "mcp start and one show": _mcp(1),
+    "mcp start and two shows": _mcp(2),
     "next": Verb(("next",)),
     "phase tasks": Verb(("phase", "list", "--tasks", "P1")),
     "plan request": Verb(("plan", "request", "is the soft upgrade done")),
@@ -81,19 +103,15 @@ CALLERS = {"named": "w1", "unnamed": ""}
 ROWS = [(verb, caller) for verb in VERBS for caller in CALLERS]
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-
-
 def make_project(repo: Path) -> Path:
     """A git project whose log has the shape of a real one and one record of each kind asked."""
     repo.mkdir(parents=True)
-    _git(repo, "init", "-q", "-b", "main")
+    git_quiet(repo, "init", "-q", "-b", "main")
     for k, v in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
-        _git(repo, "config", k, v)
+        git_quiet(repo, "config", k, v)
     (repo / "README.md").write_text("# p\n", encoding="utf-8")
-    _git(repo, "add", "README.md")
-    _git(repo, "commit", "-qm", "init")
+    git_quiet(repo, "add", "README.md")
+    git_quiet(repo, "commit", "-qm", "init")
     logfixture.generate(repo / ".ddflow" / "events", 300, seed=5, agents=3)
     log = EventLog(repo, "w1")
     log.append("phase.added", "P1", {"title": "soft upgrade"})
@@ -116,28 +134,31 @@ def cost(project: Path, where: Path, verb: str, caller: str) -> dict[str, Any]:
         agent=CALLERS[caller],
         stdin=v.stdin,
         expect=v.exit,
+        module=v.module,
     )
 
 
 def problems(row: str, got: dict[str, Any], held: dict[str, int] | None) -> list[str]:
-    """What a measured row and its baseline disagree on, each with what to do about it."""
+    """What a measured row and its baseline disagree on. A counter the row leaves out was not
+    exercised when it was recorded."""
     if held is None:
-        return [f"{row}: no baseline row in {BASELINE.name}: add {_row_text(row, got)}"]
-    out = [f"{row}: the baseline has no {c}" for c in PINNED if c not in held]
+        return [f"{row}: no row in {BASELINE.name}; it is {_row_text(row, got)}"]
+    out = []
     for c in PINNED:
-        if c not in held:
+        now, then = got[c], held.get(c, PC.NOT_EXERCISED)
+        if now == then:
             continue
-        if not isinstance(got[c], int):
-            out.append(f"{row}: {c} was {got[c]}: the command never reached that code")
-        elif got[c] > held[c]:
-            out.append(f"{row}: {got[c]} {c}, the baseline allows {held[c]}: a regression")
-        elif got[c] < held[c]:
-            out.append(f"{row}: {got[c]} {c}, better than {held[c]}: lower the baseline to keep it")
+        better = now == PC.NOT_EXERCISED or (then != PC.NOT_EXERCISED and now < then)
+        out.append(
+            f"{row}: {c} {now}, the baseline says {then}: "
+            + (f"lower the row to keep it: {_row_text(row, got)}" if better else "a regression")
+        )
     return out
 
 
 def _row_text(row: str, got: dict[str, Any]) -> str:
-    return f'"{row}" = {{ ' + ", ".join(f"{c} = {got[c]}" for c in PINNED) + " }"
+    ran = [f"{c} = {got[c]}" for c in PINNED if got[c] != PC.NOT_EXERCISED]
+    return f'"{row}" = {{ {", ".join(ran)} }}'
 
 
 def _baseline() -> dict[str, dict[str, int]]:
@@ -163,9 +184,9 @@ def test_every_baseline_row_is_measured():
 def test_a_planted_extra_load_is_a_regression(project, tmp_path, monkeypatch):
     """The counters see it, and the row says so."""
     plant = (
-        " real = m.call; import importlib, pathlib;"
-        " m.call = lambda repo, argv: (importlib.import_module('ddflow.api._base')"
-        "._load_fresh(pathlib.Path(repo)), real(repo, argv))[1];"
+        " import importlib, pathlib; real = m.runpy.run_module;"
+        " m.runpy.run_module = lambda *a, **k: (importlib.import_module('ddflow.api._base')"
+        "._load_fresh(pathlib.Path.cwd()), real(*a, **k));"
     )
     monkeypatch.setattr(PC, "_BOOT", PC._BOOT.replace(" m.main(", f"{plant} m.main("))
     row = "list task, named"
@@ -174,9 +195,9 @@ def test_a_planted_extra_load_is_a_regression(project, tmp_path, monkeypatch):
 
 
 def test_a_gain_must_be_kept():
-    held = {"reads": 2, "folds": 1, "plans": 0}
-    assert problems("r", {"reads": 1, "folds": 1, "plans": 0}, held) == [
-        "r: 1 reads, better than 2: lower the baseline to keep it"
+    got = {"reads": 1, "folds": 1, "plans": PC.NOT_EXERCISED}
+    assert problems("r", got, {"reads": 2, "folds": 1}) == [
+        'r: reads 1, the baseline says 2: lower the row to keep it: "r" = { reads = 1, folds = 1 }'
     ]
 
 
@@ -185,20 +206,16 @@ def test_a_path_that_did_not_run_is_not_a_zero(project, tmp_path):
     got = PC.measure(project, ["--version"], home=tmp_path, timeout_s=TIMEOUT_S)
     assert got["reads"] == got["folds"] == got["plans"] == PC.NOT_EXERCISED
     assert got["modules"] <= VERSION_MODULES
-    held = {"reads": 0, "folds": 0, "plans": 0}
-    assert len(problems("r", got, held)) == len(PINNED)
+    assert problems("r", got, {}) == []
+    assert "a regression" in problems("r", {**got, "reads": 1}, {})[0], "it starts to read"
+
+
+def test_an_imported_function_nobody_called_is_not_a_zero(project, tmp_path):
+    """`show` imports the planner's module and never plans."""
+    got = cost(project, tmp_path, "show", "named")
+    assert (got["reads"], got["plans"]) == (1, PC.NOT_EXERCISED)
 
 
 def test_a_command_that_failed_was_not_measured(project, tmp_path):
     with pytest.raises(RuntimeError, match=r"not exercised, exit 1.*no such item"):
         PC.measure(project, ["show", "nope"], home=tmp_path, timeout_s=TIMEOUT_S)
-
-
-if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        seed = make_project(Path(tmp) / "seed")
-        print("[verbs]")
-        for n, (v, c) in enumerate(ROWS):
-            (at := Path(tmp) / str(n)).mkdir()
-            print(_row_text(f"{v}, {c}", cost(seed, at, v, c)), flush=True)
-        sys.exit(0)
