@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
-from ...core import clock
+from ...core import clock, unidiff
 from ...core import outcome as O
 from ...core.digest import content_digest
+from ...core.globs import match
 from ...core.handlers.asks import asks_of
 from ...services import gates as GD
 from ...services import review as RV
@@ -81,7 +82,7 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--commit` and `--base` work on one
+    reviewers, with every gate in budget and no high-risk file in the change (`_risky_files`): `--chunk`, `--commit` and `--base` work on one
     gate's record, as does `--delta` without a real multi-gate force approval. An approved
     forced round (including its delta form) stays combined even over the line threshold:
     separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
@@ -97,6 +98,9 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked, cfg=cfg)
     lines, eligible = _run()._combined_change_lines(cfg, st, args, plain, alike)
+    risky = _risky_files(cfg, st, args) if eligible else []
+    if risky:  # each gate gets its own review, whatever the size and whoever approved a round
+        lines, eligible = 0, False
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
     )
@@ -114,7 +118,15 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     refused = _run()._unapproved_forced_preflight(log, cfg, st, args, asked)
     if refused is not None:  # a refusal is falsy
         return refused
-    return _run()._review_each(asked, args)
+    return _run()._review_each(asked, args, _why_apart(risky))
+
+
+def _why_apart(risky: list[str]) -> str:
+    """The line that says why a small change got no combined review, "" when no file is high-risk."""
+    if not risky:
+        return ""
+    more = f" and {len(risky) - 1} more" if len(risky) > 1 else ""
+    return f"→ one review per gate: {risky[0]}{more} is high-risk ([review].risk_globs)"
 
 
 def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
@@ -194,6 +206,20 @@ def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
         elif in_hunk and ln[:1] in ("+", "-"):
             n += 1
     return n
+
+
+def _risky_files(cfg, st, args: dict[str, Any]) -> list[str]:
+    """The high-risk files (`[review].risk_globs`) of the diff a full review of ``args`` would send,
+    under their old and new names (operator, Q168f14431a: they always get two reviews)."""
+    if not cfg.review.risk_globs:
+        return []
+    diff, _how = _run().diff_for(
+        args["repo"], cfg, st, args["item"], args["base"],
+        branch=args["branch"], called_from=args["called_from"],
+    )  # fmt: skip
+    names = {n for f in unidiff.files(diff) for n in (f.old, f.new) if n}
+    globs = cfg.review.risk_globs
+    return sorted(n for n in names if any(match(n, g, bare_any_depth=True) for g in globs))
 
 
 def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool:
@@ -349,14 +375,16 @@ def _rounds_for(it, gate: str, ev: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _review_each(asked: list[str], args: dict[str, Any]) -> O.Outcome:
+def _review_each(asked: list[str], args: dict[str, Any], why: str = "") -> O.Outcome:
     """One review per gate, one after the other: the event log's read caches and its
     transaction guard are per process and unlocked, so two reviews in threads could fold
     an event twice or append outside the lock (why MCP offloads to a PROCESS). Each review
     already sends its chunks at once."""
+    if why and args["on_progress"]:
+        args["on_progress"](why)
     outs = [_run()._review_gate(**{**args, "gate": g}) for g in asked]
     worst = max(outs, key=lambda o: (o.exit != O.OK, o.exit))
-    text = "\n\n".join(
+    text = f"{why}\n\n" * bool(why) + "\n\n".join(
         f"== {g}\n{o.data.get('text', o.reason)}" for g, o in zip(asked, outs, strict=True)
     )
     data = {

@@ -1,5 +1,6 @@
 """Two gates are two reviews: each is asked its own question, and one answer never stands for both
-unnoticed (Bf9a9fe4848).
+unnoticed (Bf9a9fe4848). One combined review may still count for both gates of a small change, but not
+of a high-risk file (operator, Q168f14431a).
 
 `rubber_duck` and `critic`, run one by one, sent the same prompt. An endpoint that caches its
 replies then answered the critic in 0.2 s with the rubber_duck's own reply, and critic was recorded
@@ -294,3 +295,63 @@ def test_a_combined_review_says_in_the_record_that_it_is_one_review(repo, endpoi
             == gates["rubber_duck"].evidence["review_sources"]
         )
     assert "rubber_duck:" in endpoint.prompts[0] and "critic:" in endpoint.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/merge.py",
+        "src/write_guard.py",
+        "tools/hooks/run.sh",
+        "src/lease_check.py",
+        "a/gates/x.py",
+    ],
+)
+def test_a_high_risk_file_gets_two_reviews(repo, endpoint, path):
+    _setup(repo, "[review]\ncombined_under_lines = 150\n")
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text("y = 1\n")
+    _git(repo, "add", path)
+    _git(repo, "commit", "-qm", "a high-risk file")
+
+    out = api.review(repo, gate=PAIR, item="T1", branch="feat")
+
+    assert len(endpoint.prompts) == 2 and endpoint.prompts[0] != endpoint.prompts[1]
+    assert f"{path} is high-risk" in out.data["text"], out.data["text"]
+    assert not any("combined_gates" in g.evidence for g in _gates(repo).values())
+
+
+@pytest.mark.parametrize("away", ["delete", "rename"])
+def test_a_high_risk_file_that_goes_away_gets_two_reviews(repo, endpoint, away):
+    (repo / "write_guard.py").write_text("".join(f"g{n} = {n}\n" for n in range(20)))
+    _git(repo, "add", "write_guard.py")
+    _git(repo, "commit", "-qm", "a guard")
+    _setup(repo, "[review]\ncombined_under_lines = 150\n")
+    _git(
+        repo,
+        *(["rm", "-q"] if away == "delete" else ["mv"]),
+        "write_guard.py",
+        *(["plain.py"] if away == "rename" else []),
+    )
+    _git(repo, "commit", "-qm", away)
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+    assert len(endpoint.prompts) == 2
+
+
+def test_an_ordinary_file_and_an_emptied_list_still_combine(repo, endpoint):
+    """`release.py` is no lease; a project that empties the list gets the combined review everywhere."""
+    _setup(repo, "[review]\ncombined_under_lines = 150\n")
+    (repo / "release.py").write_text("y = 1\n")
+    _git(repo, "add", "release.py")
+    _git(repo, "commit", "-qm", "an ordinary file")
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+    assert len(endpoint.prompts) == 1
+
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(config.read_text() + "risk_globs = []\n")
+    (repo / "merge.py").write_text("z = 1\n")
+    _git(repo, "add", "merge.py")
+    _git(repo, "commit", "-qm", "a high-risk file")
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+    assert len(endpoint.prompts) == 2
+    assert _gates(repo)["critic"].evidence["combined_gates"] == PAIR.split(",")
