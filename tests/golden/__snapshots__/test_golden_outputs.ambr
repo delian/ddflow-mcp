@@ -974,6 +974,16 @@
           whose check id contains a pytest node (`::`), or matches none of these,
           still needs its regression test. Default: ruff, (CI: Lint), format, bandit,
           (CI: Static security scan).
+      bugs.close_after_passes = 3   [default]
+          How many separate deferred whole-suite runs must pass every test a bug filed
+          by such a run names, since it last failed, before the bug is closed as
+          `stopped_failing` (default 3): it failed at one commit, passes at another,
+          and no fix was identified. A run that is red elsewhere counts for the files
+          that passed in it; a skipped, deselected or uncollected test is no pass. A
+          bug that fails again after a pass, or passes on the very commit it failed
+          at, is marked flaky and stays open; a closed one is reopened by the next
+          failure. 1 is refused: one pass is what a flaky test does. 0 closes none
+          automatically (`ddflow bug stopped-failing <id>` still can, on 3 runs).
       bugs.named_scope_at = 20   [default]
           How many files a bug's text may name (a `path/name.ext` token in its
           summary) before the fix task's default globs fall back to the inherited item
@@ -4632,7 +4642,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_bug_stopped_failing', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -4641,10 +4651,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
-          spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335
-          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
-          the list. Read once at server start, like `tools`.
+          bug_duplicate, bug_stopped_failing, paths, archdeps, constellation, watch,
+          render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call
+          of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use
+          daily belongs out of the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>

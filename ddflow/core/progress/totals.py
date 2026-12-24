@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..model import ABANDONED, DONE, REVIEW, RUNNING, Item, State
+from ..records.content import STOPPED_FAILING
 
 #: The buckets of a task record, in print order, when a scheduler plan places the open ones.
 PLANNED = ("done", "running", "ready", "held_by_cap", "blocked", "review", "abandoned")
@@ -64,7 +65,7 @@ class Totals:
     planned: bool
     #: Phase records: total, and done / abandoned / open (everything else) summing to it.
     phases: dict[str, int] = field(default_factory=dict)
-    #: Bug records: total, and open / fixed / invalid summing to it.
+    #: Bug records: total, and open / fixed / invalid (and stopped_failing, when any) summing to it.
     bugs: dict[str, int] = field(default_factory=dict)
 
     @property
@@ -88,8 +89,9 @@ class Totals:
 
     @property
     def bugs_live(self) -> int:
-        """Bugs not marked invalid; the pair the `Progress:` block prints."""
-        return self.bugs["total"] - self.bugs["invalid"]
+        """Bugs open or fixed (not invalid, nor closed with no fix identified); the pair the
+        `Progress:` block prints."""
+        return self.bugs["open"] + self.bugs["fixed"]
 
     def definition(self) -> str:
         """The headline sentence: what N and M count, and what is listed apart."""
@@ -116,8 +118,11 @@ class Totals:
 
     def bug_line(self) -> str:
         b = self.bugs
+        stopped = b.get(STOPPED_FAILING, 0)
         return (
-            f"Bugs: {b['open']} open + {b['fixed']} fixed + {b['invalid']} invalid = {b['total']}"
+            f"Bugs: {b['open']} open + {b['fixed']} fixed + {b['invalid']} invalid"
+            + (f" + {stopped} stopped failing" if stopped else "")
+            + f" = {b['total']}"
         )
 
     def lines(self) -> list[str]:
@@ -195,6 +200,7 @@ def queue_totals(
     bugs = list(st.bugs.values())
     invalid = sum(b.resolution == "invalid" for b in bugs)
     fixed = sum(b.resolution == "fixed" for b in bugs)
+    stopped = sum(b.resolution == STOPPED_FAILING for b in bugs)
     return Totals(
         counts=counts,
         total=len(tasks),
@@ -210,8 +216,9 @@ def queue_totals(
         },
         bugs={
             "total": len(bugs),
-            "open": len(bugs) - invalid - fixed,
+            "open": len(bugs) - invalid - fixed - stopped,
             "fixed": fixed,
             "invalid": invalid,
+            **({STOPPED_FAILING: stopped} if stopped else {}),
         },
     )

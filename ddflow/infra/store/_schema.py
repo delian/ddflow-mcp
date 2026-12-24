@@ -116,7 +116,8 @@ class _SchemaMixin:
         create table if not exists bugs(
             id text primary key, item text, summary text, found_at text,
             fixed_at text, regression_test text, lesson text,
-            invalid_at text, invalid_reason text, evidence text);
+            invalid_at text, invalid_reason text, evidence text,
+            stopped_at text, failed_sha text, passed_sha text);
         create table if not exists prompts(
             session text, seq integer, at text, item text, text text,
             role text default 'prompt',

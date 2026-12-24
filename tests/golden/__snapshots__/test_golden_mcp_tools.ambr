@@ -40,7 +40,7 @@
     'ddflow_bug': '''
       {
        "name": "ddflow_bug",
-       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, search(text), dedupe, status, duplicate(id,of), reopen(id,reason), tag(id).",
+       "description": "Bug records. Set `action`; required arguments in brackets: fixed(id), invalid(id,reason), found(summary), file_tasks, search(text), dedupe, status, duplicate(id,of), stopped_failing, reopen(id,reason), tag(id).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -206,6 +206,7 @@
            "dedupe",
            "status",
            "duplicate",
+           "stopped_failing",
            "reopen",
            "tag"
           ],

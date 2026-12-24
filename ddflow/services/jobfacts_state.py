@@ -47,7 +47,7 @@ def open_bugs(ctx: FactCtx, args: dict[str, Any]) -> FactValue:
     want = [g for g in args["globs"] if g]
     count = 0
     for bug in ctx.st.bugs.values():
-        if bug.fixed_at or bug.invalid_at:
+        if not bug.open:
             continue
         if want:
             item = ctx.st.items.get(bug.item)

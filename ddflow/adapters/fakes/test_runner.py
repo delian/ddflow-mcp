@@ -65,6 +65,15 @@ class FakeTestRunner(TestRunner):
             for m in re.finditer(r"^FAILED (?P<id>\S+)", text, re.M)
         ]
 
+    def report_env(self, env: Mapping[str, str], path: Path) -> dict[str, str]:
+        return {}
+
+    def unpassed(self, text: str, report: str, ids: Sequence[str]) -> dict[str, str]:
+        seen = {name: word for word, name in re.findall(r"^(PASSED|FAILED) (\S+)", text, re.M)}
+        words = {"PASSED": "", "FAILED": "failed"}
+        why = {i: words[seen[i]] if i in seen else "not run" for i in ids}
+        return {i: w for i, w in why.items() if w}
+
     def ran_nothing(self, text: str) -> bool:
         return re.search(r"(?<!\d)0 passed", text) is not None
 
