@@ -25,7 +25,7 @@ from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
 from .. import testrunner as TRN
-from ..gates.deferred_outcome import awaits_deferred_run, awaits_red_proof_run
+from ..gates.deferred_outcome import awaits_red_proof_run, leaves_suite_to_run
 from ..gates.defs import load_gates
 
 
@@ -403,13 +403,13 @@ def tick_after_merge(
 
 
 def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) -> int:
-    """Re-add the requests of merged items whose ci gate is a deferred partial and that the store
+    """Re-add the requests of merged items whose ci or unit_tests gate is a deferred partial and that the store
     does not hold (a lost or damaged file); how many were added. The gates are the record, the
     store a cache of it."""
     wanted = [
         D.Request(item_id, it.merged_sha, now)
         for item_id, it in items.items()
-        if getattr(it, "merged_sha", "") and (awaits_deferred_run(it) or awaits_red_proof_run(it))
+        if getattr(it, "merged_sha", "") and (leaves_suite_to_run(it) or awaits_red_proof_run(it))
     ]
     return store.add_missing(wanted)  # one locked change: no request is added twice or lost
 

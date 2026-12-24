@@ -141,9 +141,12 @@ def test_a_docstring_only_change_still_runs_the_tests_it_reaches(repo):
     assert "tests/test_mod.py" in [t.path for t in sc.tests]
 
 
-def test_a_logic_change_keeps_the_whole_suite_fallback(repo):
+def test_a_logic_change_is_not_covered_as_a_docs_edit_is(repo):
+    """No test reaches it: nothing runs here, and the whole suite is owed, never passed over."""
     cfg = Config.load(repo)
     _worktree_change(repo, "src/mod.py", "x = 1\n", "x = 2\n")
+    assert _scope(repo, cfg).scope == "deferred"
+    cfg.gates.unit_tests_scope = "full"
     assert _scope(repo, cfg).scope == "full"
 
 
@@ -562,7 +565,7 @@ def test_a_sphinx_testcode_docstring_edit_is_not_trivial(repo):
     assert not diff_is_trivial(it, cfg, repo, _paths(repo, it))
 
 
-def test_every_reader_cut_at_the_budget_runs_the_whole_command_even_with_a_regression_test(
+def test_every_reader_cut_at_the_budget_leaves_the_whole_suite_owed_even_with_a_regression_test(
     repo, monkeypatch
 ):
     cfg = _with_ci(Config.load(repo))
@@ -581,4 +584,5 @@ def test_every_reader_cut_at_the_budget_runs_the_whole_command_even_with_a_regre
         TSC, "tests_reading", lambda cfg, tree, paths: ({}, {"tests/test_a.py": "x"})
     )
     sc = _scope(repo, cfg)
-    assert sc.scope == "full", (sc.scope, sc.why)
+    assert sc.scope == "selected" and sc.deferred, (sc.scope, sc.why)
+    assert "tests/test_reg.py" in sc.command

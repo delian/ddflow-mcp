@@ -70,7 +70,7 @@ window_s = 21600
 [baseline]
 keep = 14
 source = "recorded"
-measure = "auto"
+measure = "off"
 single_flight = "on"
 max_behind = 150
 count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]

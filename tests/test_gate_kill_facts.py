@@ -25,6 +25,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git as _git
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 OK = 0
 pytestmark = pytest.mark.skipif(

@@ -19,6 +19,7 @@ from pathlib import Path
 from conftest import run_cli
 from helpers import git as _git
 from test_gate_run_stale_commit import OK, _probe
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 
 def test_a_stale_run_whose_worktree_is_gone_does_not_overwrite_a_newer_pass(repo, tmp_path):
