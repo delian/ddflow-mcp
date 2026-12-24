@@ -25,6 +25,7 @@ from ...services.approvals.canon import Canon
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.review.lens import LENSES as _LENSES
 from .._base import _load
 from .failover import reviewer_order
 from .findings import _link_refuted
@@ -34,13 +35,6 @@ from .scope import _budget_on_grants, _justification
 def _run():
     """The public dispatcher, resolved lazily to preserve its compatibility aliases."""
     return sys.modules[f"{__package__}.run"]
-
-
-_LENSES = {
-    "rubber_duck": "refute the change: find the input that makes it wrong",
-    "critic": "criticise it: a wrong design, a missing or vacuous test, a promise the "
-    "code does not keep",
-}
 
 
 def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:

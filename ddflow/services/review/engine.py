@@ -41,7 +41,7 @@ from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
 from . import server
 from .model import Finding, Reviewer
-from .transport import _abort, _attach_to_running
+from .transport import _abort, _attach_to_running, note_reply
 
 #: Re-exported constants moved to the adapter module: kept importable here so the split
 #: package's lazy re-export resolves them exactly as it did when they were defined here.
@@ -336,6 +336,13 @@ def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: flo
     """The `ReviewerChat` a wire client ``client`` runs: ``rev``'s request, its resolved key,
     and the review-service glue the adapter layer may not import."""
     got = rev.key_result(getattr(client, "key_env", ""))
+    post = sys.modules[__package__]._post_json
+
+    def post_json(*args):
+        body, err = post(*args)
+        note_reply(body)
+        return body, err
+
     return ReviewerChat(
         system=system,
         user=user,
@@ -347,7 +354,7 @@ def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: flo
         extra_body=dict(rev.extra_body),
         api_key=got.value,
         no_key_reason=got.reason,
-        post_json=sys.modules[__package__]._post_json,
+        post_json=post_json,
         has_verdict=(lambda text: parse(text)[1]),
         scrub=(lambda text: review_keys.scrub(text, got.value)),
     )

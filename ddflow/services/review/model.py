@@ -419,6 +419,7 @@ class ReviewResult:
     degraded: str = ""
     #: Another reviewer's one retry of this result's unreviewed chunks (`retry.fold`).
     retried: list[dict[str, Any]] = field(default_factory=list)
+    origin: dict[str, Any] = field(default_factory=dict)  # `lens.sources`
 
     @property
     def label(self) -> str:

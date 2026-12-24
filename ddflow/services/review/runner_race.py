@@ -73,6 +73,7 @@ def _race(
     tick_s: float = 0,
     tree: Path | None = None,
     secret_patterns: tuple[str, ...] = (),
+    replies: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """(content, error) for every chunk: chunks in parallel, ``rev.hedge`` copies each.
 
@@ -88,7 +89,7 @@ def _race(
     event log's parse cache is not safe to touch from a worker (roborev 827). A review
     used to say nothing between its first line and its last for half an hour, and an
     agent watching a silent tool kills it (bug B9d8bd466c3); meanwhile the lease it
-    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1).
+    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1). ``replies`` collects the id of each reply.
     """
 
     if not users:  # `review` refuses an empty diff first; this is for any other caller
@@ -107,6 +108,7 @@ def _race(
         remaining = rev.total_budget_s - (CLOCK.wall() - started)
         if remaining <= 0:
             return "", f"total budget {rev.total_budget_s}s exhausted before it started"
+        _running.replies = replies  # where this thread's reply ids go (`note_reply`)
         content, error = _bounded(
             rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
         )

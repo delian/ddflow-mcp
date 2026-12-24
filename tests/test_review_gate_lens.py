@@ -1,0 +1,189 @@
+"""Two gates are two reviews: each is asked its own question, and one answer never stands for both
+unnoticed (Bf9a9fe4848).
+
+`rubber_duck` and `critic`, run one by one, sent the same prompt. An endpoint that caches its
+replies then answered the critic in 0.2 s with the rubber_duck's own reply, and critic was recorded
+passed. Measured on that endpoint: the second of two equal requests came back in 0.08 s with the id
+and the creation time of the first.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from helpers import git as _git
+
+import ddflow.api.review as api
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import review as RV
+
+CLEAN = "STATUS: NO FINDINGS"
+PAIR = "rubber_duck,critic"
+
+
+class CachingReviewer:
+    """An OpenAI-compatible reviewer that answers an equal request from its cache."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+        self.cache: dict[str, dict] = {}
+        self.reply = CLEAN
+
+    def __call__(self, url, payload, headers, timeout_s):
+        self.prompts.append("\n".join(m["content"] for m in payload["messages"]))
+        key = json.dumps(payload, sort_keys=True)
+        if key not in self.cache:
+            n = len(self.cache) + 1
+            message = {"role": "assistant", "content": self.reply}
+            choice = {"index": 0, "message": message, "finish_reason": "stop"}
+            self.cache[key] = {"id": f"chatcmpl-{n}", "created": 1000 + n, "choices": [choice]}
+        return self.cache[key], ""
+
+
+@pytest.fixture
+def endpoint(monkeypatch) -> CachingReviewer:
+    fake = CachingReviewer()
+    monkeypatch.setattr(RV, "_post_json", fake)
+    return fake
+
+
+def _reviewer(name: str, gates: str) -> str:
+    return (
+        f'[[reviewer]]\nname = "{name}"\nkind = "openai"\nbase_url = "https://example.invalid/v1"\n'
+        f'model = "gemini-2.5-pro"\nhedge = 1\ngates = [{gates}]\n'
+    )
+
+
+def _setup(repo: Path, extra: str = "", gates: str = '"critic", "rubber_duck"') -> None:
+    """One reviewer for both gates, never combined unless ``extra`` says so."""
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[worktree]\nenabled = false\n"
+        + _reviewer("fake", gates)
+        + (extra or "[review]\ncombined_under_lines = 0\n")
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "ddflow")
+    run_cli(repo, "task", "add", "T1", "--title", "add files", "--globs", "*.py")
+    _git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "x.py").write_text("x = 1\n")
+    _git(repo, "add", "x.py")
+    _git(repo, "commit", "-qm", "work")
+
+
+def _gates(repo: Path) -> dict:
+    return fold(EventLog(repo).read_all(), strict=False).items["T1"].gates
+
+
+def _same_question(monkeypatch) -> None:
+    """The fault itself: a project whose prompt does not carry the gate's instructions."""
+    from ddflow.api.review import run
+
+    monkeypatch.setattr(run.LENS, "asked", lambda intent, *_a: intent)
+
+
+@pytest.mark.parametrize(
+    "calls", [[PAIR], ["rubber_duck", "critic"]], ids=["one-call", "two-calls"]
+)
+def test_each_gate_is_asked_its_own_question(repo, endpoint, calls):
+    _setup(repo)
+    for gate in calls:
+        api.review(repo, gate=gate, item="T1", branch="feat")
+
+    duck, critic = endpoint.prompts
+    assert duck != critic
+    assert "walk through the change" in duck and "rubber_duck gate" in duck
+    assert "try to refute the change" in critic and "critic gate" in critic
+    gates = _gates(repo)
+    assert gates["rubber_duck"].outcome == gates["critic"].outcome == "passed"
+    said = [gates[g].evidence["review_sources"][0] for g in ("rubber_duck", "critic")]
+    assert said[0]["prompt_sha"] != said[1]["prompt_sha"]
+    assert said[0]["replies"] == ["chatcmpl-1@1001"] and said[1]["replies"] == ["chatcmpl-2@1002"]
+
+
+def test_the_callers_own_intent_keeps_the_gates_question(repo, endpoint):
+    _setup(repo)
+    api.review(repo, gate=PAIR, item="T1", branch="feat", intent="add x to the module")
+    duck, critic = endpoint.prompts
+    assert "add x to the module" in duck and "add x to the module" in critic
+    assert duck != critic
+
+
+def test_a_gate_without_a_lens_is_named_in_its_prompt(repo, endpoint):
+    _setup(repo, gates='"critic", "arbiter"')
+    api.review(repo, gate="critic,arbiter", item="T1", branch="feat")
+    assert "arbiter gate" in endpoint.prompts[1] and "arbiter gate" not in endpoint.prompts[0]
+
+
+def test_a_reply_the_other_gate_already_got_is_no_second_review(repo, endpoint, monkeypatch):
+    _setup(repo)
+    _same_question(monkeypatch)
+
+    out = api.review(repo, gate=PAIR, item="T1", branch="feat")
+
+    gates = _gates(repo)
+    assert gates["rubber_duck"].outcome == "passed"
+    assert gates["critic"].outcome == "unavailable", gates["critic"].evidence
+    assert "rubber_duck" in gates["critic"].reason, gates["critic"].reason
+    assert out.exit != 0
+
+
+def test_the_same_question_to_a_reviewer_without_reply_ids_is_no_second_review(
+    repo, endpoint, monkeypatch
+):
+    """A command, or a server that sends no id: the equal prompt is what shows it."""
+    _setup(repo)
+    _same_question(monkeypatch)
+
+    def without_id(*args):
+        body, err = endpoint(*args)
+        return {"choices": body["choices"]}, err
+
+    monkeypatch.setattr(RV, "_post_json", without_id)
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+    assert _gates(repo)["critic"].outcome == "unavailable"
+
+
+def test_another_reviewer_is_asked_when_the_first_only_repeats_itself(repo, endpoint, monkeypatch):
+    order = '[review]\ncombined_under_lines = 0\npriority_default = ["fake", "other"]\n'
+    other = _reviewer("other", '"critic", "rubber_duck"').replace("gemini-2.5-pro", "gemini-3")
+    _setup(repo, order + other)
+    _same_question(monkeypatch)
+
+    api.review(repo, gate=PAIR, item="T1", branch="feat")
+
+    critic = _gates(repo)["critic"]
+    assert critic.outcome == "passed", critic.reason
+    assert critic.evidence["reviewer"] == "other"
+
+
+def test_a_gates_own_earlier_answer_stays_its_answer_and_is_named(repo, endpoint):
+    """Asked the same again about the same code it got the same reply: no other gate's, so it holds."""
+    _setup(repo)
+    for _round in range(2):
+        out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
+    assert endpoint.prompts[0] == endpoint.prompts[1], "not the case this test is about"
+    assert "same reply as in an earlier round" in out.data["text"], out.data["text"]
+    assert _gates(repo)["critic"].outcome == "passed"
+
+
+def test_a_combined_review_says_in_the_record_that_it_is_one_review(repo, endpoint):
+    _setup(repo, "[review]\ncombined_under_lines = 150\n")
+    for _round in range(2):  # the second one must not read the first one's copy as another gate's
+        api.review(repo, gate=PAIR, item="T1", branch="feat")
+        gates = _gates(repo)
+        for gate in PAIR.split(","):
+            assert gates[gate].outcome == "passed", gates[gate].reason
+            assert gates[gate].evidence["combined_gates"] == PAIR.split(",")
+        assert (
+            gates["critic"].evidence["review_sources"]
+            == gates["rubber_duck"].evidence["review_sources"]
+        )
+    assert "rubber_duck:" in endpoint.prompts[0] and "critic:" in endpoint.prompts[0]
