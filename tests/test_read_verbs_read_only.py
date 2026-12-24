@@ -19,6 +19,10 @@ from ddflow.api import batch, waves_auto
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
 
+#: A write that counts as a graph change: a note is skipped whoever wrote it, and would prove
+#: nothing here (B-restamp-non-graph-events).
+GRAPH_EVENT = ("task.updated", "A", {"needs": []})
+
 
 @pytest.fixture(autouse=True)
 def _default_stamping(monkeypatch):
@@ -45,8 +49,8 @@ def test_foreign_appends_during_a_read_do_not_restamp(repo, monkeypatch):
     mine = EventLog(repo, "reader")
     other = EventLog(repo, "writer")
     with waves_auto.keep_stamped(repo, cfg, mine, "reader"):
-        for i in range(3):  # a second agent appends in a loop while the read runs
-            other.append("session.note", f"n{i}", {"text": "x"})
+        for _ in range(3):  # a second agent appends in a loop while the read runs
+            other.append(*GRAPH_EVENT)
     assert calls == []
 
 
@@ -57,7 +61,7 @@ def test_own_appends_still_restamp(repo, monkeypatch):
     cfg = Config.load(repo)
     mine = EventLog(repo, "me")
     with waves_auto.keep_stamped(repo, cfg, mine, "me"):
-        mine.append("session.note", "n", {"text": "x"})
+        mine.append(*GRAPH_EVENT)
     assert calls == [1]
 
 
@@ -72,7 +76,7 @@ def test_read_verbs_append_nothing_while_another_agent_writes(repo):
         try:
             other, n = EventLog(repo, "writer"), 0
             while not stop.is_set():
-                other.append("session.note", f"n{n}", {"text": "x"})
+                other.append(*GRAPH_EVENT)
                 started.set()
                 n += 1
                 time.sleep(0.05)
@@ -104,7 +108,7 @@ def test_second_process_with_the_same_agent_name_does_not_restamp(repo, monkeypa
     mine = EventLog(repo, "shared")
     code = (
         "import sys; from ddflow.infra.log import EventLog; "
-        "EventLog(sys.argv[1], 'shared').append('session.note', 'n', {'text': 'x'})"
+        f"EventLog(sys.argv[1], 'shared').append(*{GRAPH_EVENT!r})"
     )
     with waves_auto.keep_stamped(repo, cfg, mine, "shared"):
         subprocess.run([sys.executable, "-c", code, str(repo)], check=True)
@@ -119,7 +123,7 @@ def test_other_thread_with_the_same_agent_name_does_not_restamp(repo, monkeypatc
     mine = EventLog(repo, "shared")
 
     def other():
-        EventLog(repo, "shared").append("session.note", "n", {"text": "x"})
+        EventLog(repo, "shared").append(*GRAPH_EVENT)
 
     with waves_auto.keep_stamped(repo, cfg, mine, "shared"):
         t = threading.Thread(target=other)  # a fresh thread: a context of its own
