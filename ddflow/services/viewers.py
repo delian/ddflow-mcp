@@ -135,7 +135,7 @@ def _bug_row(b: Bug, cfg: Config, st: State) -> dict[str, Any]:
         "state": b.resolution or "open",
         "title": _one_line(b.title or b.summary, cfg),
         "owner": "",
-        "updated": b.fixed_at or b.invalid_at or b.found_at,
+        "updated": b.closed_at or b.found_at,
         "phase": _phase_of(st, it),
         "tags": _tags(b.tags, cfg),
         # The queue item the bug is against (`""` when it names none): `--item` filters on

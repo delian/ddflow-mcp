@@ -368,7 +368,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
         repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
     result, left = DO.settle_unit_tests(result, scope, ev)
-    reason = red or left or _failure_reason(gdef, result, ev)
+    reason = "; ".join(filter(None, [red, left])) or _failure_reason(gdef, result, ev)
     if gate == "ci" and result == "unavailable":
         cancelled = _record_interrupted_ci(
             log, cfg, repo, it, ev, reason, gates=gates, forced=forced
