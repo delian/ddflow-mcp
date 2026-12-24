@@ -277,7 +277,9 @@ def test_a_parent_completes_once_its_children_do(repo):
     # by hand is the recording on a finished item that every item is refused.
     code, out, _ = run_cli(repo, "--json", "show", "P1.T1")
     assert code == OK and json.loads(out)["state"] == "done", out
-    assert _finish(repo, "P1.T1")[0] == REFUSED
+    by_hand = ("gate", "record", "P1.T1", "research", "--outcome", "passed", "--evidence", "x")
+    code, _, err = run_cli(repo, *by_hand)
+    assert code == REFUSED and "P1.T1 is complete" in err
 
 
 def test_an_abandoned_child_does_not_hold_its_parent_open(repo):
