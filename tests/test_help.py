@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import run_cli_each
 from conftest import run_cli
 
 from ddflow.services import help as H
@@ -99,6 +100,8 @@ def unknown_cli_mentions(mentions: list[str], leaves: set[str] | None = None) ->
     Shared with the remedy-text ratchet, so help pages and printed advice are held to
     one definition of "names a real command" rather than two that can drift.
     """
+    if not mentions:  # most strings name no command: build no table for them
+        return []
     leaves = _cli_leaves() if leaves is None else leaves
     tops = {leaf.split()[0] for leaf in leaves}
     #: A top-level command that HAS subcommands. Naming one without a valid subcommand
@@ -127,6 +130,8 @@ def unknown_mentions(mentions: list[tuple[str, str]], leaves: set[str] | None = 
     `ddflow_cleanup with apply=true` names `ddflow_cleanup`. ` ` is a CLI path, looked
     up in argparse.
     """
+    if not mentions:
+        return []
     # a family tool (`ddflow_gate action=record`) is a tool a client sees, though not a `TOOLS` key
     tools = {t.removeprefix("ddflow_") for t in (*TOOLS, *FAMILIES)}
     names = [m.split()[0] for sep, m in mentions if sep == "_"]
@@ -179,11 +184,12 @@ def test_the_overview_explains_the_loop_not_just_the_commands(repo):
 
 
 def test_every_topic_the_overview_offers_actually_resolves(repo):
-    """The classic broken-index failure: a menu offering a page nobody wrote."""
-    _code, out, _ = run_cli(repo, "help")
-    for topic in H.TOPICS:
+    """The classic broken-index failure: a menu offering a page nobody wrote. One process for
+    all pages: a start of its own for each passed 420 s on a busy host (Bcd81308aa3)."""
+    asked = [["help"], *(["help", topic] for topic in H.TOPICS)]
+    (_code, out, _), *pages = run_cli_each(repo, asked)
+    for topic, (code, body, err) in zip(H.TOPICS, pages, strict=True):
         assert topic in out, f"{topic} is a topic but the overview never lists it"
-        code, body, err = run_cli(repo, "help", topic)
         assert code == OK, f"{topic}: {err}"
         assert len(body.strip()) > 200, f"{topic} resolved to almost nothing"
 

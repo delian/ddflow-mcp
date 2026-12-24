@@ -27,7 +27,7 @@ from ._fingerprint import (
     _environmental,
     collect_over_cap,
 )
-from ._foldseed import seeded_fold
+from ._foldseed import as_folded, is_recorded, seeded_fold
 from ._tables import (
     _fill_trigram,
     _insert_similar,
@@ -184,6 +184,8 @@ class _ProjectionMixin:
             # full rebuild, exactly as `stale()` already decides for the trigram flip.
             reconciling = False
         events = log.read_all()
+        if folded is not None and not is_recorded(folded):
+            folded = None  # its leases may be re-timed: rows are stored from the log's own
         state = self._fold_of(events, folded, folded_from)
         # Temp files left by a rebuild that died -- ours, `index.db-rebuilding.*`, and the
         # fixed `index.rebuilding*` an older, lock-less ddflow used -- go only once they
@@ -227,7 +229,7 @@ class _ProjectionMixin:
         try:
             self.init(con)
             con.execute("BEGIN IMMEDIATE")
-            _write_rows(con, _project(state), self.fts)
+            _write_rows(con, _project(as_folded(state)), self.fts)
             if self.trigram:
                 _fill_trigram(con)
             _insert_similar(con, similar_records(state))
@@ -379,7 +381,7 @@ class _ProjectionMixin:
             try:
                 try:
                     dst.execute("BEGIN IMMEDIATE")
-                    _reconcile_tables(dst, _project(state), self.fts, self.trigram)
+                    _reconcile_tables(dst, _project(as_folded(state)), self.fts, self.trigram)
                     records = similar_records(state)
                     # The identity as well as the digested text: an id that changed under
                     # content the digest cannot see (a rename kept title and body) must still

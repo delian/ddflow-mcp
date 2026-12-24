@@ -5789,20 +5789,21 @@
       procs.reap = 'request'   [default]
           May ddflow stop an orphaned process of its own ledger: 'request' (default)
           when someone runs `ddflow procs --reap` (CLI) or `ddflow_view action=procs
-          reap=true` (MCP); 'off' never. Only a process the ledger shows ddflow
+          reap=true` (MCP); 'auto' also lets `ddflow cleanup --apply` run one bounded
+          pass without being asked (opt-in; it tells what it stopped, in its output
+          and the caller's inbox); 'off' never. Only a process the ledger shows ddflow
           started (boot id + pid + kernel start time re-checked at the moment of the
           signal, with its owner gone) is ever signalled: SIGTERM, the grace, then
           SIGKILL. A recycled pid, a changed command line, a live owner, this process
           and its own group are never signalled, and a process of unknown origin is
-          only LISTED, never stopped. No automatic pass runs: nothing reaps unless
-          asked. Change it for the project (`ddflow config procs.reap ...`), for this
-          machine (add --local), per run (DDFLOW_PROCS_REAP), or over MCP with
-          `ddflow_configure`; an organisation locks it in its shared config. An
-          unrecognised value in a config file is warned about, reported by `doctor`
-          and falls back to 'off', the strictest (no process is ever stopped by
-          ddflow's reaper); `config --set`, `ddflow_configure` and the environment
-          refuse it, and so does loading ddflow's own source tree, where the file and
-          the code are one commit.
+          only LISTED, never stopped. Change it for the project (`ddflow config
+          procs.reap ...`), for this machine (add --local), per run
+          (DDFLOW_PROCS_REAP), or over MCP with `ddflow_configure`; an organisation
+          locks it in its shared config. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (no process is ever stopped by ddflow's reaper); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       procs.grace_s = 5   [default]
           Seconds a process gets after SIGTERM before SIGKILL, and the longest one
           reap waits for it to go. 0 sends SIGKILL at once after the first signal.

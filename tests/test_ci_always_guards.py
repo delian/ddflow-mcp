@@ -56,12 +56,6 @@ SCANS_THE_PACKAGE = re.compile(
     rf"|\bos\.walk\(\s*{_ROOT}|\b_pkg_py_files\("  # log_cache_support's package walk
 )
 
-#: scanners that stay out of the always set, each with its reason
-EXEMPT = {
-    "tests/test_remedy_texts.py": "two tests of about 2 minutes each: too dear to run on every item",
-    "tests/test_testscope_reads.py": "indexes tests/ to check the reads selector on past incidents; over a minute",
-}
-
 
 def _scanners() -> list[str]:
     tests = ROOT / "tests"
@@ -72,13 +66,18 @@ def _scanners() -> list[str]:
     )
 
 
-def test_every_test_that_scans_the_package_source_always_runs():
-    # a tree guard runs in every selected ci too, in a stage of its own
+def test_every_test_that_scans_the_package_source_runs_in_a_selected_ci():
+    # a tree guard runs in every selected ci too, in a stage of its own; any other scanner runs when
+    # a file it scans changed, or says why not where the gate evidence repeats it (B0653773d7c)
+    from ddflow.services.ci import scans, testscope_reads
+
     ran = set(ci_scope.always_tests(Config(), ROOT)) | set(tree_guards.files(Config(), ROOT))
-    missing = [t for t in _scanners() if t not in ran and t not in EXEMPT]
+    rest = [t for t in _scanners() if t not in ran]
+    seen = scans.scanners(ROOT, rest, testscope_reads.build(ROOT, rest))
+    missing = [t for t in rest if t not in seen]
     assert not missing, (
-        f"these tests read the whole package source, so no import closure reaches them: add "
-        f"`ALWAYS = True` at module level (or list them in EXEMPT with a reason): {missing}"
+        f"these tests read the whole package source and `ci.scans` does not see what they scan, so "
+        f"no selected ci runs them: add `ALWAYS = True` at module level: {missing}"
     )
 
 

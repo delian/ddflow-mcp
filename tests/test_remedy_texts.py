@@ -10,6 +10,7 @@ that `test_help` never read.
 from __future__ import annotations
 
 import ast
+import functools
 import subprocess
 import sys
 import time
@@ -359,6 +360,7 @@ def _occurrences(rel: str, source: str, leaves: set[str]) -> list[Occurrence]:
     return out
 
 
+@functools.cache
 def _scan() -> list[Occurrence]:
     """Every unresolved mention in printed strings and shipped templates."""
     leaves = _cli_leaves()

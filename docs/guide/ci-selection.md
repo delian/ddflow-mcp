@@ -25,7 +25,7 @@ every test source and without running anything, the repository paths it reads:
 
 A change selects the tests whose read is that exact path, a directory above it, or a pattern
 that matches it, each with the reason `reads <path>`. Left out on purpose: a bare top directory a
-scanner walks (`ddflow`, `tests`, `ddflow/**/*.py`), which belongs to the tree guards below, and a
+scanner walks (`ddflow`, `tests`, `ddflow/**/*.py`), which is a scan (below), and a
 path built entirely at run time. A path read by more tests than `[gates].unit_tests_max_files`
 keeps the ones that name it most exactly and the rest are reported as cut, never dropped silently.
 
@@ -78,6 +78,27 @@ and the whole-suite runs take them).
 
 Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
 "cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.
+
+## Scans: tests that read a whole top directory
+
+A test that globs `ddflow/**/*.py` (or lists the tree with `os.walk`, `git ls-files`, `git grep`)
+imports nothing a change touches. Declared `ALWAYS` or named in `[ci].tree_guards` it always runs;
+one that is neither used to run in no selected ci, and main went red with every gate passed. Such a
+scanner is now found from its source, also when a shared helper module does the scanning, and
+runs beside the guard tier **when a file it scans changed**, whatever it costs and outside
+`guard_budget_s`. `.ddflow/` files wake none.
+
+* The ci gate evidence names what ran (`guard_tier.scans`) and its measured serial seconds
+  (`scans_s`; `scans_unmeasured` names those no run has timed); the unit_tests gate, covered by
+  that run, counts them as run.
+* A scanner too dear for that says so in its module, `SLOW_SCAN = "why"`. It then runs in the
+  whole-suite runs only, and `guard_tier.scans_left_out` names it with the reason on every run whose
+  change would have woken it. `[gates].unit_tests_reads_index = "off"` leaves them all out, named too.
+* `ddflow ci run --list-guards` prints every scanner and what it scans.
+* `guard_tier.left_out_tests` names the first 20 modules the guard tier itself left out, with why.
+
+Not seen: a scan whose directory is only known at run time. `tests/test_ci_always_guards.py` fails
+for a test that spells a package scan this does not see: declare it `ALWAYS = True`.
 
 ## The tree guards: checks of the whole merged tree
 
