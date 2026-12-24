@@ -15,6 +15,7 @@ Nothing here writes anything; it reads the recorded paths back out of the lines
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -187,12 +188,40 @@ def _shaped_entries(repo: Path) -> Iterator[tuple[str, Any, str]]:
 
 
 #: The interpreter by the names it is started with; `py` is the Windows launcher.
-_PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tw]?(\.exe)?$", re.I)
+_PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tdmw]*(_d)?(-dbg)?(\.exe)?$", re.I)
+#: The calls that run or import a module by its name.
+_BY_NAME = ("run_module", "import_module", "__import__")
+
+
+def _code_runs_ddflow(code: str, argv: list[str]) -> bool:
+    """Whether the text of a `-c` imports ddflow: by a statement, by a call that names it, or by
+    a call that takes a name from somewhere else while ``argv`` holds ddflow's."""
+
+    def ours(name: Any) -> bool:
+        return isinstance(name, str) and name.partition(".")[0] == "ddflow"
+
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return False  # Python runs none of it either
+    for node in nodes:
+        if isinstance(node, ast.Import) and any(ours(a.name) for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and not node.level and ours(node.module):
+            return True
+        if isinstance(node, ast.Call) and node.args:
+            called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            first = node.args[0]
+            if called in _BY_NAME and (
+                ours(first.value) if isinstance(first, ast.Constant) else any(map(ours, argv))
+            ):
+                return True
+    return False
 
 
 def _module_run(args: list[str]) -> tuple[str, str]:
     """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
-    ("", "") when they run something else. A `-c` text that names ddflow counts as running it."""
+    ("", "") when they run something else. A `-c` text that imports ddflow counts as running it."""
     flags, rest = "", iter(args)
     for word in rest:
         if word in ("-", "--") or not word.startswith("-"):
@@ -205,7 +234,7 @@ def _module_run(args: list[str]) -> tuple[str, str]:
             if letter in "mcWX":  # takes the rest of the word, or the next one
                 value = word[at:] or next(rest, "")
                 if letter == "c":
-                    return ("ddflow", flags) if "ddflow" in value else ("", "")
+                    return ("ddflow", flags) if _code_runs_ddflow(value, list(rest)) else ("", "")
                 if letter == "m":
                     return value, flags
                 break

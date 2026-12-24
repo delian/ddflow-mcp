@@ -150,10 +150,13 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
 
 def _safe(argv: list[str]) -> bool:
     """`-P` counts before `-m` or `-c`; after it, it is the module's own argument."""
-    before = argv[: min(argv.index(o) for o in ("-m", "-c") if o in argv)]
-    return any(
-        w == "-P" and before[n - 1 : n] not in (["-X"], ["-W"]) for n, w in enumerate(before)
-    )
+    words = iter(argv)
+    for word in words:
+        if word in ("-X", "-W"):
+            next(words, "")  # its value, whatever it looks like
+        elif word in ("-P", "-m", "-c"):
+            return word == "-P"
+    return False
 
 
 #: An element that is an interpreter, by whatever name it is held.
@@ -171,9 +174,13 @@ def _argvs(source: str) -> list[list[str]]:
             for flag, code in (("-m", ("ddflow",)), ("-c", ("from ddflow", "import ddflow"))):
                 if flag in text[:-1] and text[text.index(flag) + 1].startswith(code):
                     out.append(text)
-            python = any(PYTHON.search(ast.unparse(e)) for e in node.elts)
-            if python and "-m" in words[:-1] and words[words.index("-m") + 1] == "":
-                out.append(text)
+            if "-m" in words[:-1] and words[words.index("-m") + 1] == "":
+                # only names before the options: an interpreter held in one; a word there
+                # (`git commit -m`) is another program
+                head = [w for w in words[: words.index("-m")] if not str(w).startswith("-")]
+                named = bool(head) and not any(head)
+                if named or any(PYTHON.search(ast.unparse(e)) for e in node.elts):
+                    out.append(text)
     return out
 
 
@@ -206,6 +213,9 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
 
 # -- entries that exist already ------------------------------------------------------------
 
+#: A `-c` text that runs the module its first argument names.
+RUN_ARG = "import runpy, sys; runpy.run_module(sys.argv[1], run_name='__main__')"
+
 
 @pytest.mark.parametrize(
     ("entry", "unsafe"),
@@ -228,11 +238,21 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
         ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
         ({"command": sys.executable, "args": ["-c", "import ddflow"]}, True),
         ({"command": sys.executable, "args": ["-P", "-c", "import ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-c", "print('ddflow')"]}, False),
+        ({"command": sys.executable, "args": ["-c", "from ddflow.surfaces import mcp"]}, True),
+        ({"command": sys.executable, "args": ["-c", RUN_ARG, "ddflow.surfaces.mcp"]}, True),
+        ({"command": sys.executable, "args": ["-P", "-c", RUN_ARG, "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-c", RUN_ARG, "other"]}, False),
+        ({"command": sys.executable, "args": ["-c", "__import__('ddflow')"]}, True),
+        ({"command": sys.executable, "args": ["-c", "import ddflow ("]}, False),
         ({"command": sys.executable, "args": ["-m"]}, False),
         ({"command": "python"}, False),
         ({"command": "py", "args": ["-m", "ddflow.surfaces.mcp"]}, True),
         ({"command": "C:\\Python\\python.exe", "args": ["-m", "ddflow"]}, True),
         ({"command": "/usr/bin/python3.12", "args": ["-m", "ddflow"]}, True),
+        ({"command": "python3.12-dbg", "args": ["-m", "ddflow"]}, True),
+        ({"command": "python_d.exe", "args": ["-m", "ddflow"]}, True),
+        ({"command": "python3.13td", "args": ["-m", "ddflow"]}, True),
         ({"command": "pytest", "args": ["-m", "ddflow"]}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": "1"}}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": ""}}, True),
@@ -281,6 +301,20 @@ def test_the_verdict_is_what_python_does(lane, options, safe_env):
         timeout=120,
     )
     said = LA.runs_cwd_code({"command": sys.executable, "args": args, "env": env})
+    assert said is marker.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["import ddflow"], ["print('ddflow')"], ["__import__('ddflow')"], [RUN_ARG, "ddflow"]],
+    ids=["import", "print", "call", "argument"],
+)
+def test_the_verdict_on_a_code_text_is_what_python_does(lane, args):
+    tree, marker = lane
+    env = {**_env(), "PYTHONPATH": str(ROOT)}
+    argv = [sys.executable, "-c", *args]
+    subprocess.run(argv, cwd=tree, env=env, capture_output=True, timeout=120)
+    said = LA.runs_cwd_code({"command": argv[0], "args": argv[1:], "env": env})
     assert said is marker.exists()
 
 
@@ -380,5 +414,7 @@ def test_an_old_entry_of_every_agent_is_repaired_to_what_adopt_writes(repo, monk
 
 def test_the_scan_wants_the_flag_before_the_module():
     lines = """[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE),
-    [sys.executable, "-X", "-P", "-m", "ddflow"], [interpreter, "-m", module]"""
-    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False, False]
+    [sys.executable, "-X", "-P", "-m", "ddflow"], [interpreter, "-m", module],
+    [exe, "-m", module], [sys.executable, "-X", "-W", "-P", "-m", "ddflow"],
+    ["git", "commit", "-m", text], ["commit-tree", tree, "-m", text]"""
+    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False, False, False, True]
