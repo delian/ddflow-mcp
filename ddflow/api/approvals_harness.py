@@ -9,10 +9,10 @@ from pathlib import Path
 
 from ..core import outcome as O
 from ..core.handlers.asks import SUPERSEDED, asks_of
-from ..core.model import fold
 from ..services.approvals import advice as AD
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
+from ..services.logview import log_view, view_state
 from . import approvals_question as AQ
 from . import controllers as CA
 from ._base import _load
@@ -116,6 +116,7 @@ def _question_text(row, body) -> str:
     )
 
 
+@log_view()  # one load: each answer recorded here is applied to it
 def approvals_attest(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     """Record the person's answer from the harness transcript, if it is there."""
     log, cfg, st = _load(repo, agent)
@@ -137,7 +138,7 @@ def _split_superseded(log, refused: list, attested: list[str]) -> tuple[list, li
 
     The batch starts from one pending snapshot: an earlier successful attestation may have
     closed another target in that snapshot as an equivalent request."""
-    rows = asks_of(fold(log.read_all(), strict=False))
+    rows = asks_of(view_state(log))
     standing: list = []
     closed: list[str] = []
     for result in refused:
@@ -149,6 +150,7 @@ def _split_superseded(log, refused: list, attested: list[str]) -> tuple[list, li
     return standing, closed
 
 
+@log_view()
 def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
     """Auto-attest every pending request with a transcript answer (B3068414423): the chat
     answer alone approves each one, with no terminal. Run after the operator answers."""
