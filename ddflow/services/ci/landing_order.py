@@ -51,8 +51,10 @@ def _brought_in(repo: Path, head: str, sha: str, place: dict[str, int]) -> str:
 
 
 def out_of_line(repo: Path, base: str, shas: Sequence[str]) -> str:
-    """The first of ``shas`` that does not contain the one before it (``base`` for the first), ""
-    when each does: then checking one out really gives the base with all the earlier ones."""
+    """The first of ``shas`` that is not a later commit holding the one before it (``base`` for the
+    first), "" when each is: then checking one out really gives the base with all the earlier ones.
+    The same commit twice is refused too: two members that are one commit cannot be told apart
+    (`landings` makes them one)."""
     before = base
     for sha in shas:
         if sha == before or not W.git(repo, "merge-base", "--is-ancestor", before, sha).ok:

@@ -333,12 +333,13 @@ def _by_item(found: Culprit, line: Sequence[LO.Landing]) -> Culprit:
 
     blamed = items(n for n in found.culprits if len(of.get(n, [n])) == 1)
     shared = items(n for n in found.culprits if len(of.get(n, [n])) > 1)
-    guilty = {*blamed, *shared}
+    # a merge that only added the test (context) was itself seen to pass with it
+    passed = [*found.cleared, *found.context]
+    unproven = {*blamed, *shared, *items(n for n in of if n not in passed)}
     return replace(
         found,
         culprits=blamed,
-        # a merge that only added the test (context) was itself seen to pass with it
-        cleared=tuple(i for i in items([*found.cleared, *found.context]) if i not in guilty),
+        cleared=tuple(i for i in items(passed) if i not in unproven),
         suspects=tuple(
             dict.fromkeys([*items(found.suspects), *(i for i in shared if i not in blamed)])
         ),
