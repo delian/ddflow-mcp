@@ -96,6 +96,25 @@ def test_an_earlier_failure_of_another_reviewer_survives_a_newer_refuted_round(r
     assert OTHER in _blockers(repo)
 
 
+def test_each_reviewers_failure_needs_its_own_answer(repo, tmp_path):
+    """Two hand failures, then a full round by the second reviewer: only its own is answered."""
+    _setup(repo, tmp_path)
+    _hand(repo)
+    _hand(repo, model=ROUND)
+    _review(repo)
+    _assert_held(repo, _refute(repo))
+    assert "gate.passed" not in [e.kind for e in EventLog(repo).read_all()]
+
+
+def test_the_text_names_every_unanswered_reviewer_once(repo, tmp_path):
+    _setup(repo, tmp_path)
+    _review(repo)
+    for model in (OTHER, "deepseek-v4", OTHER):
+        _hand(repo, model=model)
+    text = _refute(repo).data["text"]
+    assert text.count(OTHER) == 1 and text.count("deepseek-v4") == 1
+
+
 def test_an_outage_recorded_after_the_failure_does_not_hide_it(repo, tmp_path):
     _setup(repo, tmp_path)
     _review(repo)
@@ -200,3 +219,17 @@ def test_an_agent_cannot_skip_the_gate_past_the_unanswered_failure(repo, tmp_pat
     )
     assert code == 3 and OTHER in out + err, out + err
     assert _gate(repo).outcome == "failed"
+
+
+def test_a_masked_reviewer_name_is_never_taken_for_the_same_reviewer():
+    from ddflow.core.model import GateRun
+    from ddflow.core.records import Item
+
+    masked = {"model": "[REDACTED:name]"}
+    full = {**masked, "review_kind": "full", "status": "REVIEWED", "chunk_findings": []}
+    it = Item(id="T1", kind="task")
+    it.gate_history = [GateRun("critic", "failed", evidence=masked)]
+    it.gate_history.append(GateRun("critic", "failed", evidence=full))
+    assert G.unanswered_failures(it, "critic") == it.gate_history[:1]
+    it.gate_history = it.gate_history[:1] * 9  # nor told apart: the text stays short
+    assert "and 6 earlier" in (why := G.why_unanswered(it, "critic")) and len(why) < 900
