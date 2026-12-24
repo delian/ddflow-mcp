@@ -407,6 +407,50 @@ def test_no_hook_and_no_failing_git_log_can_mislead_the_event_commit(repo, monke
     assert not list(repo.glob("*.ran"))
 
 
+def _dirty_shard(repo):
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    with shard.open("a") as f:
+        f.write(shard.read_text().splitlines()[-1] + "\n")
+
+
+def test_an_event_commit_is_not_made_unsigned_when_git_cannot_say(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    real = eventcommit.W.git
+
+    def cannot_ask(root, *args, **kw):
+        if "commit.gpgsign" in args:
+            return eventcommit.G.GitResult(128, "", "fatal: bad config line 3")
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", cannot_ask)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert sha == "" and "whether commits are signed" in note
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
+def test_an_event_commit_is_signed_where_the_project_signs(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    _git(repo, "config", "commit.gpgsign", "true")
+    real, made = eventcommit.W.git, []
+
+    def git(root, *args, **kw):
+        if args[:1] == ("commit-tree",):
+            made.append(args)
+            args = tuple(a for a in args if a != "-S")  # no key here: only that it was asked
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", git)
+    assert eventcommit.commit_shards(repo, "mine")[0]
+    assert made and all("-S" in args for args in made)
+
+
 def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):
     p = repo / ".ddflow" / "events" / name
     p.write_text('{"a": 1}\n')

@@ -332,6 +332,11 @@ def _commit_on_head(
     files (Bf355bd43db). The commit is written with HEAD as its one parent and HEAD is moved to
     it only while it still is that parent; a commit that landed in between is kept, and this one
     is made again on top of it."""
+    asked = W.git(repo, "config", "--type=bool", "commit.gpgsign")
+    unset = asked.code == 1 and not asked.unavailable
+    if not asked.ok and not unset:  # never an unsigned commit where a signed one may be owed
+        return "", f"git could not say whether commits are signed: {asked.err[-200:]}"
+    signed = asked.out == "true"
     note = ""
     for _ in range(_REMADE):
         base, built = _private_index(repo, taken, index)
@@ -342,7 +347,6 @@ def _commit_on_head(
         tree = W.git(repo, "write-tree", env={"GIT_INDEX_FILE": str(index)})
         if not tree.ok:
             return "", f"git could not write the tree: {tree.err[-200:]}"
-        signed = W.git(repo, "config", "--type=bool", "commit.gpgsign").out == "true"
         parent = ["-p", base] if base else []
         new = W.git(
             repo, "commit-tree", tree.out, *parent, *(["-S"] if signed else []),
