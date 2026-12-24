@@ -276,6 +276,15 @@ class McpConfig:
         doc="The longest, in seconds, a replaced worker is left to the calls it still serves before the shim kills it and answers them with a typed `worker_lost` error, so a call that hangs cannot keep a worker forever. A replaced worker that serves nothing gets `shim_drain_timeout_s` to exit. The default is that of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling 86400, floor 1). Read by the shim from the interface snapshot.",
         check=_positive,
     )
+    shim_stale_check_every_s: float = knob(
+        2.0,
+        doc="The least seconds between two looks of the shim at ddflow's python files on disk, made before it forwards a request: when they changed since its worker started, the worker is replaced first, so the call runs on the new code. A look costs one stat per file (a few milliseconds). 0 looks before every request; `on_upgrade = off` turns the look off (ceiling 3600). Not `stale_check_every_s`, which is the server's look at the installed version. Read by the shim from the interface snapshot, once per connection.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
+            else "must be a number, 0 or more, and finite"
+        ),
+    )
     shim_max_line_bytes: int = knob(
         16777216,
         doc="The longest line, in bytes, the shim accepts from the client or from a worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole with a JSON-RPC error; a worker line over it stops that worker. Read by the shim from the interface snapshot.",

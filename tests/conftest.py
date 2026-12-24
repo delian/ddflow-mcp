@@ -8,7 +8,7 @@ from pathlib import Path
 
 import _gitquiet
 import pytest
-from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli, run_cli_each  # noqa: F401
+from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli, run_setup  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # Launch lines -- the MCP entries and hooks tests install -- point at THIS tree. From a
@@ -350,8 +350,7 @@ def pass_pipeline(
         if gate in ("rubber_duck", "critic"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
-    for argv, (code, out, err) in zip(records, run_cli_each(repo, records), strict=True):
-        assert code == 0, f"ddflow {' '.join(argv)}: exit {code}: {out}{err}"
+    run_setup(repo, *records)
 
 
 def finish(repo: Path, item: str, *args: str, model: str = "claude-opus-5") -> tuple[int, str, str]:
