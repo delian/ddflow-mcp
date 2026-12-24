@@ -27,12 +27,19 @@ INDEX_NAME = re.compile(r"^index\.db-[0-9a-f]{6,}$")
 DEFAULT_LIMIT = 200
 #: Columns that hold a record's state, in the order they are preferred.
 STATE_COLUMNS = ("state", "status")
-#: State derived from timestamp columns, where a table has no state column at all.
+#: State derived from timestamp columns, where a table has no state column at all. A bug's is
+#: `Bug.resolution`'s: a fix wins over an invalid closure.
 _DERIVED = (
     (
+        ("fixed_at", "invalid_at", "stopped_at"),
+        "case when coalesce(fixed_at, '') != '' then 'fixed' "
+        "when coalesce(invalid_at, '') != '' then 'invalid' "
+        "when coalesce(stopped_at, '') != '' then 'stopped_failing' else 'open' end",
+    ),
+    (  # an index written before `stopped_at`
         ("fixed_at", "invalid_at"),
-        "case when invalid_at is not null then 'invalid' "
-        "when fixed_at is not null then 'fixed' else 'open' end",
+        "case when coalesce(fixed_at, '') != '' then 'fixed' "
+        "when coalesce(invalid_at, '') != '' then 'invalid' else 'open' end",
     ),
     (
         ("superseded_by",),

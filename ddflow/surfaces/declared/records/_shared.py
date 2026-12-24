@@ -105,6 +105,21 @@ def _bug_status_render(out, a):
     )
 
 
+def _bug_stopped_render(out, a):
+    """The closure with its evidence, or the bugs still waiting for theirs."""
+    d = out.data
+    if a.get("id"):
+        return (
+            f"bug {d['id']} closed as stopped failing: failed at {d['failed_sha'][:12]}, passes at "
+            f"{d['passed_sha'][:12]} in {len(d['runs'])} whole-suite runs; no fix identified"
+        )
+    lines = [
+        f"{len(d['rows'])} open bug(s) filed by a deferred full run; {d['needed']} passes close one"
+    ]
+    lines += [f"  {r['id']}  {r['file']}: {r['why']}" for r in d["rows"]]
+    return "\n".join(lines)
+
+
 def _bug_search_render(out, a):
     """`bug search` for a person: one line per matching bug, naming the fields that held
     the needle. A `nothing` outcome has no rows and returns "" so the executor prints the

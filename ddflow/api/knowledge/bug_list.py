@@ -175,7 +175,7 @@ def _bug_search_row(b, matched: list[str]) -> dict:
         "globs": list(b.globs),
         "tags": list(b.tags),
         "matched": matched,
-        "updated": b.fixed_at or b.invalid_at or b.found_at,
+        "updated": b.closed_at or b.found_at,
     }
 
 
