@@ -108,6 +108,17 @@ def awaits_red_proof_run(item: Any) -> bool:
     return not _not_before(ci.at, rec.at)
 
 
+def gates_to_settle(item: Any) -> list[str]:
+    """The gates the scheduled run records for ``item`` (None: an item it cannot look up): the
+    ones left to it. A ci that passed its own selection keeps that record when only unit_tests
+    was left; with nothing marked, ci is what the run speaks for, as before."""
+    unit = item is not None and awaits_deferred_run(item, "unit_tests")
+    if not unit:
+        return ["ci"]
+    own_ci = awaits_deferred_run(item) or awaits_red_proof_run(item)
+    return ["ci", "unit_tests"] if own_ci else ["unit_tests"]
+
+
 def _when(text: str) -> datetime | None:
     """An ISO-8601 time (``Z`` or ``z`` for UTC, any precision; a time with no zone is UTC) read by
     the shared clock; None when it cannot be read."""

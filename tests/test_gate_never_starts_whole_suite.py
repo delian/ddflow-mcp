@@ -274,6 +274,43 @@ def test_a_merge_requests_the_scheduled_run_when_only_unit_tests_was_left_to_it(
     assert held == (["T1"] if owed else [])
 
 
+def _landed(ci: str, *, owed: bool = True, sha: str = "a" * 40) -> Item:
+    it = Item(id="T1", kind="task", title="t")
+    it.merged_sha = sha
+    it.gates["ci"] = _ci(ci, **({"deferred": True} if ci == "partial" else {}))
+    left = {"scope": "selected", **({"deferred": True} if owed else {})}
+    it.gates["unit_tests"] = GateRecord("unit_tests", outcome="partial", evidence=left)
+    return it
+
+
+@pytest.mark.parametrize("owed", [True, False])
+def test_a_lost_request_is_rebuilt_from_a_unit_tests_partial_too(tmp_path, owed):
+    from ddflow.services import deferred as D
+    from ddflow.services.ci import deferred_run as DR
+
+    store = D.Store(tmp_path / "deferred.json")
+    DR.rebuild_from_gates(store, {"T1": _landed("passed", owed=owed)}, now=1.0)
+    assert [r.item for r in store.requests()] == (["T1"] if owed else [])
+
+
+@pytest.mark.parametrize("state", ["passed", "failed"])
+@pytest.mark.parametrize(
+    ("ci", "settled"), [("passed", ["unit_tests"]), ("partial", ["ci", "unit_tests"])]
+)
+def test_the_scheduled_run_settles_only_the_gates_left_to_it(monkeypatch, state, ci, settled):
+    """A ci that passed its own selection keeps that record, whatever the whole suite says."""
+    from ddflow.api import cirun_deferred as CD
+
+    wrote: list[tuple[str, str]] = []
+    st = NS(items={"T1": _landed(ci)})
+    monkeypatch.setattr(CD, "_load", lambda *a: (None, None, st))
+    monkeypatch.setattr(
+        CD, "record", lambda r, i, gate, *, outcome, **k: wrote.append((gate, outcome))
+    )
+    CD.record_deferred_outcome(Path("."), "T1", state, NS(why="", failing=(), evidence={}))
+    assert wrote == [(gate, state) for gate in settled]
+
+
 # --- the base -------------------------------------------------------------------------------
 
 
