@@ -63,8 +63,8 @@ class BaselineConfig:
         ),
     )
     measure: str = knob(
-        "auto",
-        doc="Whether a gate that judged a failure on a sha with no complete record starts ONE detached run that records it (GM-baseline-wire): the unit_tests command whole on a scratch checkout of the sha, then each failure alone, a failure that passes alone being recorded flaky, not baseline-red. 'auto' (default) starts it once per sha (a second gate or lane at the same sha sees it running); 'off' never starts one, so only an existing record is read. The run takes the host suite slot like any suite run. Change it for the project (`ddflow config baseline.measure off`), for this machine (add --local), per run (DDFLOW_BASELINE_MEASURE), or over MCP with `ddflow_configure`.",
+        "off",
+        doc="Whether a gate that judged a failure on a sha with no complete record starts ONE detached run that records it (GM-baseline-wire): the unit_tests command WHOLE on a scratch checkout of the sha, then each failure alone, a failure that passes alone being recorded flaky, not baseline-red. 'off' (default) never starts one: a gate starts no whole suite nobody asked for. The failing tests themselves are still run alone on the base, so a new failure is told from one the base has, and an existing record is still read. 'auto' switches the full measurement back on: once per sha (a second gate or lane at the same sha sees it running), said on stderr before it starts, and it takes the host suite slot like any suite run. Change it for the project (`ddflow config baseline.measure auto`), for this machine (add --local), per run (DDFLOW_BASELINE_MEASURE), or over MCP with `ddflow_configure`.",
         choices=("auto", "off"),
         strictest=("off", "no extra suite run is started by a gate"),
     )

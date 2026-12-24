@@ -290,7 +290,7 @@ def test_the_knobs_are_declared_with_the_documented_defaults() -> None:
     from ddflow.config import Config
 
     cfg = Config.load(env={})
-    assert (cfg.baseline.source, cfg.baseline.measure) == ("recorded", "auto")
+    assert (cfg.baseline.source, cfg.baseline.measure) == ("recorded", "off")
 
 
 def test_the_detached_run_records_the_base_it_is_asked_for(repo) -> None:

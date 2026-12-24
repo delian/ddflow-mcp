@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog

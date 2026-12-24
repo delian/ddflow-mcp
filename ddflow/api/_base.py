@@ -302,11 +302,12 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # Workflow choices recorded in the log fill in wherever the config file is silent --
     # HERE, once, so every operation reads `cfg.flow.*` and sees the same answer.
 
+    # Before anything below re-times a lease: the index takes this State as the log folds it.
+    if not in_log_view():  # a view's State moves on: these events would not stay its own
+        remember_events(st, events, signature)
     # A lease of ANOTHER clone is timed from when this clone first saw it renewed, not by the
     # claimant's wall clock (B5a6651cd8e). Here, once, like the overlay: every command's `st`.
     localize(st, log, time.time())
-    if not in_log_view():  # a view's State moves on: these events would not stay its own
-        remember_events(st, events, signature)
     overlay(cfg, st)
     _run_ticks(repo, log, cfg, st)
     return log, cfg, st

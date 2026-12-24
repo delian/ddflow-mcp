@@ -15,6 +15,7 @@ from pathlib import Path
 
 from conftest import run_cli
 from helpers import git_quiet as _git
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 from ddflow.infra import worktree as W
 

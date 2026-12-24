@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import pass_pipeline, run_cli
+from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
