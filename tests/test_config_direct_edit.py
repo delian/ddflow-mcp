@@ -60,6 +60,8 @@ WRITES = [
     "cat > .ddflow/config.toml <<'E'\n[hooks]\nE",
     "echo x | tee -a .ddflow/local/config.toml",
     "sed -i s/a/b/ .ddflow/config.toml",
+    "python -c 'x' 2> .ddflow/config.toml",
+    "python -c 'x' 1>>.ddflow/config.toml",
     "cp /tmp/x .ddflow/config.toml",
     "cd .ddflow && echo x >> config.toml",
     "X=1 env tee .ddflow/gates.toml",
@@ -232,15 +234,15 @@ def test_an_approval_given_in_a_worktree_settles_its_landing_once(proj):
     subprocess.run(["git", "-C", str(proj), "add", ".ddflow/config.toml"], check=True)
     subprocess.run(["git", "-C", str(proj), "commit", "-qm", "config"], check=True)
     subprocess.run(["git", "-C", str(proj), "worktree", "add", "-q", str(tree)], check=True)
-    strict, key = _config(proj).read_text(), "approvals.auto_approve_after_retries"
+    key = "approvals.auto_approve_after_retries"
     done = CW.apply_edit(proj, CW.SetPairs([(key, 1)]), tree=tree, agent="lane-a", approved=True)
     assert not done.error, done.error
     _config(proj).write_text(_config(tree).read_text())  # it lands
     assert _record().drift(proj) == []
-    _config(proj).write_text(strict)
-    assert _record().drift(proj) == [] or True  # going back tightens
+    back = CW.apply_edit(proj, CW.SetPairs([(key, 0)]), person=True)  # the operator takes it back
+    assert not back.error and _record().drift(proj) == []
     _config(proj).write_text(_config(tree).read_text())  # by hand this time
-    assert _record().drift(proj) == [] or key in _record().drift(proj)
+    assert _record().drift(proj) == [key]
 
 
 def test_an_agents_own_write_does_not_settle_another_change(proj):
@@ -250,10 +252,11 @@ def test_an_agents_own_write_does_not_settle_another_change(proj):
     assert not done.error and _record().drift(proj) == ["approvals.auto_approve_after_retries"]
 
 
-def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj):
+@pytest.mark.parametrize("text", ["not json", '{"said": {}, "coming": null}', '{"said": 1}', "[]"])
+def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj, text):
     _doctor(proj)
     _config(proj, "local").write_text(LOOSE)
-    _record().path_of(proj).write_text("not json")
+    _record().path_of(proj).write_text(text)
     for text in (_doctor(proj), run_cli(proj, "brief")[1]):
         assert "outside ddflow" in text and "config-record.json" in text
 
