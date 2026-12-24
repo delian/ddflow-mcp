@@ -28,11 +28,12 @@ def _names(line: str) -> list[tuple[str, str]]:
     "line",
     [
         'PYTHONPATH="/src/ddflow" exec "/src/ddflow/.venv/bin/python3" -P -m ddflow hooks check-msg "$@"',
+        'PYTHONPATH="/src/my checkout/ddflow" exec ddflow hooks check-msg',
         "PYTHONPATH='/src/ddflow' exec /usr/bin/python3 -P -m ddflow hooks check-msg",
         'git -C "/src/ddflow" commit -q; ddflow hooks check-msg',
         'tool --root="/src/ddflow" build && ddflow hooks check-msg',
     ],
-    ids=["assignment", "single-quotes", "folder-option", "option-value"],
+    ids=["assignment", "space-in-path", "single-quotes", "folder-option", "option-value"],
 )
 def test_a_quoted_folder_named_ddflow_is_not_the_program(line):
     assert _names(line) == [("hooks check-msg", "ok")]
