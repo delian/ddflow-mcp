@@ -57,6 +57,8 @@ def _bash(repo, command, cwd=None):
 WRITES = [
     "echo x > .ddflow/local/config.toml",
     "printf 'x' >> .ddflow/config.toml",
+    "printf x >.ddflow/config.toml",
+    "printf x 1>>.ddflow/local/config.toml",
     "cat > .ddflow/config.toml <<'E'\n[hooks]\nE",
     "echo x | tee -a .ddflow/local/config.toml",
     "sed -i s/a/b/ .ddflow/config.toml",
@@ -311,6 +313,23 @@ def test_a_record_written_meanwhile_is_not_overwritten(proj, monkeypatch):
 
     monkeypatch.setattr(record, "file_lock", meanwhile)
     assert record.drift(proj) == [] and record.drift(proj) == []
+
+
+def test_a_change_settled_meanwhile_is_not_named(proj, monkeypatch):
+    """What was compared before the lock is compared again under it before it is reported."""
+    record = _record()
+    _doctor(proj)
+    _config(proj, "local").write_text(LOOSE)
+    real = record.file_lock
+
+    def meanwhile(path, *a, **k):
+        monkeypatch.setattr(record, "file_lock", real)
+        pairs = CW.SetPairs([("approvals.auto_approve_after_retries", 1)])
+        assert not CW.apply_edit(proj, pairs, layer="local", person=True).error
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(record, "file_lock", meanwhile)
+    assert record.drift(proj) == []
 
 
 def test_an_agents_own_write_does_not_settle_another_change(proj):

@@ -169,10 +169,10 @@ def drift(repo: Path) -> list[str]:
         if record is None or now is None:
             return []
         found, landed = _compared(record, now)
-        if record and not landed:
-            return found
+        if record and not found and not landed:
+            return []
         with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
-            # read again: another process may have written the record since
+            # read again: another process may have settled a change or made the record since
             record, now = _read(repo), state(repo)
             if record is None or now is None:
                 return found
