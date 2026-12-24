@@ -3,9 +3,9 @@
 [[kind]]
 name = "bug.found"
 doc = "A bug was filed."
-fields = { "dedupe" = ["dict"], "duplicate_of" = ["str"], "extends" = ["str"], "fix_task" = ["str"], "globs" = ["list"], "item" = ["str"], "key" = ["str"], "related" = ["str"], "repro" = ["dict"], "scope" = ["str"], "score" = ["float"], "severity" = ["str"], "summary" = ["str"], "tags" = ["list"], "title" = ["str"] }
+fields = { "dedupe" = ["dict"], "duplicate_of" = ["str"], "extends" = ["str"], "fix_task" = ["str"], "globs" = ["list"], "item" = ["str"], "key" = ["str"], "related" = ["str"], "repro" = ["dict"], "scope" = ["str"], "score" = ["float"], "severity" = ["str"], "suite_run" = ["dict"], "summary" = ["str"], "tags" = ["list"], "title" = ["str"] }
 text = ["summary", "title"]
-lookup = { "item" = "an item id", "key" = "a dedupe key", "repro" = "the link to a stored bundle: its blob reference, size and mode", "scope" = "a scope word", "severity" = "a severity word" }
+lookup = { "item" = "an item id", "key" = "a dedupe key", "repro" = "the link to a stored bundle: its blob reference, size and mode", "scope" = "a scope word", "severity" = "a severity word", "suite_run" = "the commit and id of the whole-suite run that saw it" }
 checked = "knowledge.bug_found"
 
 [[kind]]

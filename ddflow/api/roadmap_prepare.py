@@ -66,7 +66,7 @@ def _open_bugs(st) -> list[dict[str, Any]]:
             "summary": b.title or b.summary,
         }
         for b in sorted(st.bugs.values(), key=lambda b: b.id)
-        if not b.fixed_at and not b.invalid_at
+        if b.open
     ]
 
 

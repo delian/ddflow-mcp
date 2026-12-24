@@ -38,7 +38,22 @@ redacted, written into the bug's evidence, and `ddflow ci deferred --run` also r
 adds a sighting to the open bug of that file (the evidence becomes this run's, with its suspects;
 `sighted` in the result names the bugs) and files only the files that have none. A file's open bug
 is one an earlier run filed for it, else any open bug naming one of its failing test ids. A file
-whose bug was closed and fails again is a new bug. `[ci].full_suite_bug_max` counts new bugs only.
+whose bug was closed as fixed or invalid and fails again is a new bug. `[ci].full_suite_bug_max` counts new bugs only.
+
+**When the tests stop failing.** Every run that passed or failed also credits the open bugs it
+filed earlier whose named tests all passed in it (`bug.run_passed`: the commit and the run). A test
+that was skipped, deselected or not collected did not pass, nor did one whose file has another
+failure, and a runner that reports no per-test pass credits nothing (pytest is asked for a junit
+report; cargo, ctest, TAP and junit output are read, and go's when one package ran: a go failure is
+recorded without its package, so several packages cannot be told apart). After `[bugs].close_after_passes` such
+runs (default 3, at least 2, 0 = never) the bug is closed as `stopped_failing`: it failed at one
+commit, passes at another, and no fix was identified. Its fix task leaves the queue, but while
+somebody holds that task, or it has a worktree or a landed fix, the bug stays open. A failure
+after a pass, or a pass on the very commit that failed, marks the bug flaky: it stays open until it
+is fixed. A failure after the closure reopens the same bug with a new fix task. The run's result
+names them (`closed`, `reopened`, `held`, `uncredited`). `ddflow bug stopped-failing` (MCP:
+`ddflow_bug` action `stopped_failing`) lists the bugs and the runs each still needs; with an id it
+closes that one on the same recorded evidence, and refuses without it.
 
 **What it keeps of the output.** A run that did not pass writes its whole output to
 `.ddflow/runs/_ci/ci-deferred-output-<time>-<pid>.log` (`[ci].keep_log`, redacted and bounded like

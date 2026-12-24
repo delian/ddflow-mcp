@@ -3854,6 +3854,13 @@
   },
   "array_schema": null
  },
+ "ddflow_bug_stopped_failing": {
+  "command": "bug_stopped_failing",
+  "schema": "bug_stopped_failing@1",
+  "shape": "dynamic",
+  "output_schema": null,
+  "array_schema": null
+ },
  "ddflow_session_message": {
   "command": "session_message",
   "schema": "session_message@1",
