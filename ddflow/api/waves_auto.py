@@ -33,6 +33,10 @@ _SCOPE = contextvars.ContextVar("ddflow_waves_auto_scope", default=None)
 #: needs, the parent/umbrella links, the kind and whether the item is open; "glob overlap is
 #: ignored"). An update that sets only these cannot move a wave.
 #: `written_at` is the commit a body or globs edit was written against (INT-written-at).
+#: `globs` has one exception, not judged here because the event does not say what they were: an
+#: edit that makes a task under a phase documents-only, or stops it being so, changes which phase
+#: needs bind it ([schedule].docs_ignore_phase_needs). That is open as B-globs-edit-skips-restamp;
+#: counting every globs edit would bring back B-update-add-globs-slow.
 WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title", "written_at"})
 
 
@@ -84,9 +88,8 @@ _ITEM_EDITS = frozenset({"task.updated", "phase.updated"})
 
 
 def moves_waves(ev) -> bool:
-    """Could ``ev`` change a wave? False only for what provably cannot: a kind of
-    `WAVE_NEUTRAL_KINDS`, and an item edit that sets only `WAVE_NEUTRAL_FIELDS`. Everything
-    else counts, so a restamp is never skipped for a kind nobody has judged: each one folds and
+    """Could ``ev`` change a wave? False for a kind of `WAVE_NEUTRAL_KINDS` and for an item
+    edit that sets only `WAVE_NEUTRAL_FIELDS` (see its note on `globs`). Everything else counts, so a restamp is never skipped for a kind nobody has judged: each one folds and
     plans the whole queue (B-update-add-globs-slow, B-restamp-non-graph-events)."""
     kind = getattr(ev, "kind", "") or ""
     if kind in WAVE_NEUTRAL_KINDS:
