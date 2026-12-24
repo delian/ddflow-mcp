@@ -14,7 +14,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
-from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED, _commit, _fixed_events
+from test_bug_regression_verified import (
+    FAILS_FIRST,
+    OK,
+    REFUSED,
+    _case,
+    _commit,
+    _fixed_events,
+    _merge,
+)
 
 from ddflow import api
 from ddflow.infra import worktree as W
@@ -285,6 +293,41 @@ def test_a_test_the_landing_holds_still_comes_from_the_landing(repo):
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
     assert out.exit == OK, out.reason
     assert "tests_from" not in out.data["regression_verify"]
+
+
+def test_breaking_the_later_test_is_no_proof_of_a_fix_in_the_test_files(repo):
+    """The fix changed a test helper; the mutation breaks the later test instead (roborev 7977)."""
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    _write(repo, {"src.py": "def f():\n    return 2\n", "tests/_slow.py": "TRIES = 9\n"})
+    _commit(repo, "a slow helper")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "the helper is slow")
+    _write(repo, {"tests/_slow.py": "TRIES = 1\n"})
+    _commit(repo, "a fast helper")
+    repair = W.rev(repo, "HEAD")
+    _write(repo, {"tests/test_f.py": FAILS_FIRST})
+    _commit(repo, "a test, later")
+    mutation = {"file": "tests/test_f.py", "old": "f() == 2", "new": "f() == 3"}
+    for given in (mutation, None):
+        out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair, mutation=given)
+        assert out.exit == REFUSED, out.data
+    assert not _fixed_events(repo)
+
+
+def test_without_a_named_landing_a_test_the_fix_does_not_hold_is_still_refused(repo):
+    """On that route a check that could not run closes the bug with the gap on record, so a later test,
+    which may well not run on the old commits, must not reach it."""
+    wt = _case(repo)
+    (wt / "tests" / "test_f.py").unlink()
+    (wt / "tests" / "test_other.py").write_text("def test_other():\n    assert True\n")
+    _commit(wt, "the fix without its test")
+    _merge(repo)
+    _write(repo, {"tests/test_f.py": "import no_such_module\n\n\ndef test_f():\n    pass\n"})
+    _commit(repo, "a test that cannot run")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST)
+    assert out.exit == REFUSED, out.data
+    assert not _fixed_events(repo)
 
 
 # --- B-landed-new-test-in-empty-module -----------------------------------------------------------

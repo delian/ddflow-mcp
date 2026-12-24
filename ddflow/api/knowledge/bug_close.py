@@ -493,7 +493,6 @@ def _verify_regression(
             tests=module_tests,
             after=fx.landed_after,
             mutation=mutation,
-            tests_from=_later_tests_from(repo, cfg, fx.landed_after, module_tests),
         )
         return _regression_status(status, ev, G)
     if fx is None:

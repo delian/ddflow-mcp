@@ -314,7 +314,13 @@ def verify_regression_test(
 
     if after and tests_from:
         tools = Tools(CI.merge_tree, TS.run_command, repo)
-        return _with_later_tests(repo, cfg, after, base, tests, gates, mutation, tests_from, tools)
+        if mutation:
+            return REGRESSION_COULD_NOT_RUN, {
+                "reason": "a mutation shows that a test guards a fix made in the test files, and a "
+                f"test that landed after {after[:12]} is not part of that fix: name a test the commit "
+                "holds, or leave the mutation out"
+            }
+        return _with_later_tests(repo, cfg, after, base, tests, gates, tests_from, tools)
     if after:
         with CI.merge_tree(repo, after, "") as (landed, why):
             if landed is None:
@@ -350,6 +356,7 @@ def verify_regression_test(
         "tree": str(tree),
         "base": base,
         "fix_outcome": fix_outcome,
+        **({"tests_placed": placed} if placed else {}),
     }
     if fix_outcome != "passed":
         why, extra = describe_run(fix_outcome, fix_ev, cfg, where="the fixed tree")
@@ -378,7 +385,6 @@ def _with_later_tests(
     base: str,
     tests: list[str],
     gates: dict[str, GateDef] | None,
-    mutation: dict[str, str] | None,
     tests_from: str,
     tools: Tools,
 ) -> tuple[str, dict[str, Any]]:
@@ -412,7 +418,6 @@ def _with_later_tests(
                     base=base,
                     tests=tests,
                     gates=gates,
-                    mutation=mutation,
                     placed=files,
                 )
             return status, {**ev, "tree": after}
@@ -482,8 +487,10 @@ def _prefix_check(
     )
     overlay_passed = pre_outcome == "passed" and not unproven
     # A new test helper can be absent from the overlay of the named test files.
-    # A supplied mutation can still prove a test-only change on a copy of the fix.
-    if overlay_passed or (pre_outcome == "failed" and unproven and mutation):
+    # A supplied mutation can still prove a test-only change on a copy of the fix. Not with later
+    # tests placed on the tree: they would be read as files the fix changed.
+    test_only = overlay_passed or (pre_outcome == "failed" and unproven and mutation)
+    if test_only and "tests_placed" not in evidence:
         if unproven:
             evidence["prefix_diagnostic"] = unproven
         testfix = verify_test_only_fix(
