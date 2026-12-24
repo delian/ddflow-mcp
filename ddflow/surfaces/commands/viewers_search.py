@@ -7,13 +7,29 @@ to `services/search.py`. The parser and handler live here so `cli.py` needs a si
 
 from __future__ import annotations
 
+import functools
 import sys
+from collections.abc import Callable
 
 from ...api import surf_reporting as R
 from ...api import view_read
+from ...api._base import load_scope, read_memo
 from ..context import NOTHING, OK, REFUSED, Ctx
 from ..registry import Command, Param
 from ..render import emit_json, id_cell
+
+
+def one_load(handler: Callable[..., int]) -> Callable[..., int]:
+    """``handler`` with one read and one fold of the log for all its readers: the scope
+    `cliexec.run` opens for a declared command, which a viewer's own handler never reaches
+    (PP-list-in-load-scope)."""
+
+    @functools.wraps(handler)
+    def scoped(a, c: Ctx) -> int:
+        with read_memo(), load_scope():
+            return handler(a, c)
+
+    return scoped
 
 
 def view_head(c: Ctx, out) -> int | None:
@@ -32,6 +48,7 @@ def view_head(c: Ctx, out) -> int | None:
     return None
 
 
+@one_load
 def cmd_search(a, c: Ctx) -> int:
     mode = "exact" if a.exact else "regex" if a.regex else "ranked"
     out = view_read(
