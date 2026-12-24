@@ -34,11 +34,14 @@ _REDIRECTS = re.compile(r"(?:>>?|>\||&>>?|>&)")
 _WRITERS = frozenset({"tee", "rm", "unlink", "shred", "truncate"})
 _COPIERS = frozenset({"cp", "mv", "install", "ln", "rsync"})
 _IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place.*")
-#: What a copy of a directory's contents into `.ddflow` or above it may replace.
+#: What a copy of a directory's contents may replace, seen from `.ddflow/local/`, `.ddflow/` or the
+#: project: each guarded file by its name, below `.ddflow`, and whole.
 _CONTENTS = tuple(
-    f"{into}{name}"
-    for name in ("config.toml", "gates.toml", "local/config.toml", "local/gates.toml")
-    for into in ("", ".ddflow/")
+    dict.fromkeys(
+        spelling
+        for path in CR.files(Path())
+        for spelling in (path.name, str(path.relative_to(".ddflow")), str(path))
+    )
 )
 #: `-t DIR`, `-tDIR`, `-ft DIR`, `--target-directory DIR`, `--target-directory=DIR` (and a prefix).
 _INTO = re.compile(r"-[A-Za-su-z]*t(.*)|--t[a-z-]*(?:=(.*))?")
