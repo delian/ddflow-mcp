@@ -115,21 +115,16 @@ def _own(tree: Path, start: str, source: str) -> list[str] | None:
     return RB._own_paths(tree, start, result) if result else None
 
 
-def landed_any(tree: Path, source: str, start: str) -> bool:
-    """Does HEAD hold a change to any path that landing ``source`` on ``start`` changes? True
-    too when git cannot say, or when there is nothing to change: no work is missing then."""
-    own = _own(tree, start, MP._commit_oid(tree, source) or "")
-    moved = _W.git(
-        tree,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        start,
-        "HEAD",
-        z=True,
-        timeout=G.LISTING_TIMEOUT,
-    ).paths()
-    return not own or moved is None or bool(set(own) & set(moved))
+def missing_from_head(tree: Path, source: str, start: str) -> list[str] | None:
+    """The paths landing ``source`` on ``start`` changes that HEAD does not hold as that merge
+    writes them; None when git cannot say, which is not "none"."""
+    oid = MP._commit_oid(tree, source)
+    result = RB._merge_result(tree, start, oid) if start and oid else None
+    own = RB._own_paths(tree, start, result) if result else None
+    differ = _listed(tree, "--no-renames", result, "HEAD") if result else None
+    if own is None or differ is None:
+        return None
+    return [p for p in own if p in differ]
 
 
 def _undisturbed(tree: Path, attempt: Attempt) -> bool:

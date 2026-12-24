@@ -188,8 +188,9 @@ def test_an_edit_made_during_the_merge_is_kept_and_named(tmp_path):
     assert not (repo / "a_0.py").exists(), "the untouched files of the merge are put back"
 
 
+@pytest.mark.parametrize("holds", ["none of its files", "one of its files"])
 @pytest.mark.parametrize("window", ["the first attempt", "only its retry"])
-def test_a_commit_that_swallows_the_merge_is_named_and_never_taken_for_it(tmp_path, window):
+def test_a_commit_that_swallows_the_merge_is_named_and_never_taken_for_it(tmp_path, window, holds):
     """The commit takes the item as a parent without its files: git would then answer
     "Already up to date", and the item's work would be lost while recorded as merged."""
     repo = dirty_repo(tmp_path)
@@ -201,11 +202,14 @@ def test_a_commit_that_swallows_the_merge_is_named_and_never_taken_for_it(tmp_pa
         (lose if window == "only its retry" else "")
         + "unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_EDITOR\n"
         f'export GIT_INDEX_FILE="{repo}/.git/priv"\ncd "{repo}"\n'
-        "git read-tree HEAD && git commit -q --no-verify --allow-empty -m events\n",
+        "git read-tree HEAD\n"
+        + ("git update-index --add a_0.py\n" if holds == "one of its files" else "")
+        + "git commit -q --no-verify --allow-empty -m events\n",
     )
     r = merge(repo)
     assert not r.ok and not r.attempted
-    assert "without its files" in r.err, r.err
+    count = 7 if holds == "one of its files" else 8  # six new files, one changed, one deleted
+    assert f"without {count} of its files" in r.err and "a_1.py" in r.err, r.err
     assert run(repo, "diff", "--cached", "--name-only") == ""
 
 
@@ -257,6 +261,18 @@ def test_git_refuses_a_merge_by_hand_that_changes_the_shard_being_committed(
     assert tried and not tried[0].ok and "overwritten by merge" in tried[0].err
     assert not (repo / ".git" / "MERGE_HEAD").exists()
     assert run(repo, "show", f"main:{EVENTS}/x.jsonl") == '{"n": 1}\n{"n": 2}'
+
+
+def test_when_git_cannot_compare_the_landing_is_refused_not_assumed(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeattempt as MA
+
+    repo = dirty_repo(tmp_path)
+    start = run(repo, "rev-parse", "HEAD")
+    assert merge(repo).ok
+    assert MA._recorded_without_files(repo, "a", start) is None, "it landed whole"
+    monkeypatch.setattr(LEFT.RB, "_merge_result", lambda *_: None)
+    refused = MA._recorded_without_files(repo, "a", start)
+    assert refused is not None and "could not say" in refused.err
 
 
 def test_a_peer_that_lands_the_same_branch_properly_is_not_called_a_swallow(tmp_path):

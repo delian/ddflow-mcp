@@ -47,21 +47,30 @@ def _put_back_failed(tree: Path, r: G.GitResult, problems: list[str]) -> G.GitRe
 
 
 def _recorded_without_files(tree: Path, source: str, start: str) -> G.GitResult | None:
-    """A refusal when a commit made while this merge ran took ``source`` as a parent but not its
-    files (Bf355bd43db): git would answer "Already up to date" and the work would be lost."""
+    """A refusal when a commit made while this merge ran took ``source`` as a parent but not all
+    its files (Bf355bd43db): git would answer "Already up to date" and the work would be lost. A
+    peer that landed the same branch whole is no such commit."""
     if _W.git(tree, "merge-base", "--is-ancestor", source, start).ok:
         return None
     if not _W.git(tree, "merge-base", "--is-ancestor", source, "HEAD").ok:
         return None
-    if LEFT.landed_any(tree, source, start):
-        return None  # a peer landed the same branch properly: there is nothing left to do
+    missing = LEFT.missing_from_head(tree, source, start)
+    if missing == []:
+        return None
+    what = (
+        f"without {len(missing)} of its files as this merge writes them "
+        f"({LEFT._named(missing, ', ')})"
+        if missing
+        else "and git could not say whether its files are there"
+    )
     return G.GitResult(
         GIT_REFUSED,
         "",
-        f"{_W.git(tree, 'rev-parse', '--short=12', 'HEAD').out}, committed in {tree} while this merge ran, records {source} as "
-        "merged without its files, so git now takes it for merged. The files are safe on "
-        f"{source}. Do not complete the item: undo that commit's merge parent, or land the "
-        "files again on a new branch.",
+        f"{_W.git(tree, 'rev-parse', '--short=12', 'HEAD').out}, committed in {tree} while this "
+        f"merge ran, records {source} as merged {what}. git now takes it for merged. The files "
+        f"are safe on {source}: compare them (`git -C {tree} diff HEAD {source}`), and do not "
+        "complete the item until they are on the target; what is missing has to be committed "
+        "again on a new branch.",
         attempted=False,
     )
 
