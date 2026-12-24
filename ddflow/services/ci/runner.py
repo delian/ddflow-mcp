@@ -122,12 +122,16 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     scope = None
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
+        # one commit, not a branch that may move: the scans and the selection each read the diff,
+        # and a scanner must not be judged by another diff than the tests are
+        since = W.rev(repo, base) or base
+        changed = CS.changed_files(tree, since)
         scope = CS.plan(
             cfg,
             tree,
-            base,
-            requested=asked,
-            tier=GD.tier(cfg, tree, repo=repo, changed=CS.changed_files(tree, base)),
+            since,
+            requested=asked if changed is not None else "full",  # unknown is not "nothing"
+            tier=GD.tier(cfg, tree, repo=repo, changed=changed),
             tree_checks=TG.checks(cfg, tree, CS.tests_entry(tree) or cfg.ci.command),
         )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.

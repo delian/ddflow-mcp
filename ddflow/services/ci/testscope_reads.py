@@ -155,10 +155,14 @@ class _Names:
 
         for called, args in outside:
             for mine in takes.get(called, ()):
-                for at, where in args:
-                    name = at if isinstance(at, str) else mine[at] if at < len(mine) else ""
-                    path = ast.Call(ast.Name("Path"), [ast.Constant(where)], [])
-                    self.roots.setdefault(name, []).append(path)
+                self._bind(mine, args)
+
+    def _bind(self, params: list[str], args: list[tuple[int | str, str]]) -> None:
+        """Hand the directories ``args`` of another file's call to ``params``."""
+        for at, where in args:
+            name = at if isinstance(at, str) else params[at] if at < len(params) else ""
+            path = ast.Call(ast.Name("Path"), [ast.Constant(where)], [])
+            self.roots.setdefault(name, []).append(path)
 
     def _parametrize(self, deco: ast.expr) -> None:
         if not (

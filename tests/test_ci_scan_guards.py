@@ -96,6 +96,31 @@ def test_a_slow_scanner_runs_for_a_change_it_scans_and_only_then(monkeypatch, pr
     assert "scans" not in miss.evidence()["guard_tier"]
 
 
+def test_the_scans_and_the_selection_read_the_diff_since_one_commit(monkeypatch, project):
+    """A base that moves between the two readings would leave a scanner woken by neither."""
+    since: list[str] = []
+    _planned(monkeypatch, project, [])  # sets the stand-ins; the ones that matter are replaced
+    monkeypatch.setattr(RN.W, "rev", lambda repo, ref: "c0ffee" if ref == "main" else "")
+    monkeypatch.setattr(
+        CS, "changed_files", lambda tree, base: since.append(base) or ["pkg/mod.py"]
+    )
+    monkeypatch.setattr(
+        CS, "select", lambda tree, base, **kw: since.append(base) or Selection(base, kw["changed"])
+    )
+    args = (Config(), project, "pre-commit run", project, "HEAD", "main", "")
+    _cmd, scope = RN._plan(*args, full=False, override=False, for_item=True)
+    assert "tests/test_scan.py" in scope.always and set(since) == {"c0ffee"}
+
+
+def test_a_diff_git_cannot_read_once_is_the_whole_suite(monkeypatch, project):
+    answers = [None, ["pkg/mod.py"]]
+    _planned(monkeypatch, project, [])
+    monkeypatch.setattr(CS, "changed_files", lambda tree, base: answers.pop(0))
+    args = (Config(), project, "pre-commit run", project, "HEAD", "main", "")
+    _cmd, scope = RN._plan(*args, full=False, override=False, for_item=True)
+    assert scope.scope == "full"
+
+
 def test_a_scanner_that_was_woken_runs_whatever_it_costs(monkeypatch, project):
     """Left out for its time it would be a hole again, and the time moves with the host's load."""
     cfg = Config()
