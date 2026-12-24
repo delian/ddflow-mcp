@@ -61,7 +61,7 @@ MCP: `ddflow_view action=procs` with `orphans`, `reap`, `lookalikes`, `record`, 
   **listed, not stopped**: ddflow prints its pid, command and working directory and leaves the
   decision to a person.
 - It is bounded: `[procs].max_per_pass` stops per run, `[procs].grace_s` between TERM and KILL.
-- Nothing reaps by itself: there is no automatic pass; a person or an agent asks for it.
+- Nothing reaps by itself unless the operator opts in (`[procs].reap = auto`, below); by default a person or an agent asks for it.
 
 ## Configuration
 
@@ -69,7 +69,7 @@ MCP: `ddflow_view action=procs` with `orphans`, `reap`, `lookalikes`, `record`, 
 
 | knob | default | |
 | --- | --- | --- |
-| `reap` | `request` | `request`: reaping on `ddflow procs --reap`; `off`: never |
+| `reap` | `request` | `request`: reaping on `ddflow procs --reap`; `auto`: also one pass inside `ddflow cleanup --apply`; `off`: never |
 | `grace_s` | 5 | seconds from SIGTERM to SIGKILL |
 | `max_per_pass` | 20 | stops per run |
 | `max_age_s` | 0 | age after which a durable or shared-daemon process whose owner is gone, or a process with no owner process, is an orphan (0: never) |
@@ -117,3 +117,14 @@ the best tier but is not torn down with a caller; a durable process is never con
 `[procs].containment_floor` (default 0) is the least tier a spawn accepts: a host below it
 refuses with the tier it has, never a silent fallback. The tiers are decided in one place,
 `ddflow/adapters/contain.py` ([the contain adapter](../ddflow/adapters/contain.md)).
+
+## The automatic pass (opt-in)
+
+With `[procs].reap = auto` (never the default; ddflow does not set it for you) `ddflow cleanup --apply`
+first runs one pass of the same reaper as `ddflow procs --reap`: ledger-only (a process of unknown
+origin is never touched), the identity (boot id, pid, kernel start time, command line) read again
+right before every signal, at most `[procs].max_per_pass` stops per pass with the rest left for the
+next, each stop recorded as `proc.reaped`. It TELLS: one line per process in the `cleanup` output
+and in the calling agent's inbox, so a stop nobody asked for in that call is never silent. In
+`request` and `off` it does nothing and does not read the ledger. Plain `ddflow cleanup` (no
+`--apply`) and `ddflow doctor` never stop anything.
