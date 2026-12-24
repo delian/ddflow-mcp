@@ -17,9 +17,9 @@ exempt = "changes or closes an existing record (same id); the add was checked"
 
 [[kind]]
 name = "bug.run_passed"
-doc = "A whole-suite run passed every test an open bug names."
-fields = { "run" = ["str"], "sha" = ["str"] }
-lookup = { "run" = "the id of the run" }
+doc = "A whole-suite run passed every test an open bug names, since the failure it names."
+fields = { "failed_run" = ["str"], "failed_sha" = ["str"], "run" = ["str"], "sha" = ["str"] }
+lookup = { "failed_run" = "the id of the failing run it answers", "failed_sha" = "a commit", "run" = "the id of the run" }
 exempt = "changes or closes an existing record (same id); the add was checked"
 
 [[kind]]

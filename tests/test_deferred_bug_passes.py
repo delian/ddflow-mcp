@@ -145,7 +145,10 @@ def test_a_bug_that_fails_again_after_a_pass_is_flaky_and_stays_open(repo):
 
 def test_a_pass_on_the_very_commit_that_failed_is_flaky_not_progress(repo):
     _, sha = _run(repo, *RED)
-    _load(repo, "")[0].append("bug.run_passed", _bug(repo).id, {"sha": sha[:12], "run": "r1"})
+    held = _bug(repo)
+    answers = {"failed_sha": held.failed_sha, "failed_run": held.failed_run}
+    passed = {"sha": sha[:12], "run": "r1", **answers}
+    _load(repo, "")[0].append("bug.run_passed", held.id, passed)
     assert _bug(repo).flaky and _bug(repo).open
 
 
@@ -277,7 +280,8 @@ def test_old_logs_replay_and_a_closure_without_evidence_closes_nothing():
 def test_a_failure_another_clone_recorded_undoes_or_prevents_the_closure():
     a, b = "a" * 40, "b" * 40
     found = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": a, "run": "r0"}})
-    passed = _ev(2, "bug.run_passed", {"sha": b, "run": "r1"})
+    answers = {"failed_sha": a, "failed_run": "r0"}
+    passed = _ev(2, "bug.run_passed", {"sha": b, "run": "r1", **answers})
     closed = {"failed_sha": a, "passed_sha": b, "runs": [{"sha": b, "run": "r1"}]}
     again = {"suite_run": {"sha": b, "run": "r2"}}
     late = [found, passed, _ev(3, "bug.stopped_failing", closed), _ev(4, "bug.found", again)]
@@ -305,9 +309,22 @@ def test_a_failure_recorded_while_the_run_was_going_is_not_answered_by_its_pass(
     assert _bug(repo).passes == [] and "during the run" in out.data["uncredited"][_bug(repo).id]
 
 
+def test_a_pass_from_a_clone_that_had_not_seen_the_last_failure_is_no_answer_to_it():
+    first, second = {"sha": "a" * 40, "run": "r0"}, {"sha": "c" * 40, "run": "r9"}
+
+    def passes(failure: dict, *at: int) -> list[Event]:
+        answers = {"failed_sha": failure["sha"], "failed_run": failure["run"]}
+        return [_ev(n, "bug.run_passed", {"sha": "b" * 40, "run": f"p{n}", **answers}) for n in at]
+
+    found = [_ev(1, "bug.found", {"suite_run": first}), _ev(2, "bug.found", {"suite_run": second})]
+    assert fold([*found, *passes(first, 3, 4, 5)]).bugs["B1"].passes == []
+    assert len(fold([*found, *passes(second, 3, 4, 5)]).bugs["B1"].passes) == 3
+
+
 def test_the_same_failing_run_told_twice_is_one_failure():
     red = _ev(1, "bug.found", {"summary": "s", "suite_run": {"sha": "a" * 40, "run": "r0"}})
-    green = _ev(2, "bug.run_passed", {"sha": "b" * 40, "run": "r1"})
+    answers = {"failed_sha": "a" * 40, "failed_run": "r0"}
+    green = _ev(2, "bug.run_passed", {"sha": "b" * 40, "run": "r1", **answers})
     bug = fold([red, green, _ev(3, "bug.found", red.data)]).bugs["B1"]
     assert len(bug.passes) == 1 and not bug.flaky
 

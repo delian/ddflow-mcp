@@ -215,7 +215,6 @@ _CARGO_PASSED = re.compile(r"^test (?P<id>.+?) \.\.\. ok\b")
 _NEXTEST_PASSED = re.compile(r"^\s*PASS" + _NEXTEST_HEAD)
 _CTEST_PASSED = re.compile(r"^\s*\d+/\d+ Test\s+#\d+: (?P<id>.+?) \.*\s+Passed\b")
 _TAP_PASSED = re.compile(r"^\s*ok\s+\d+\s*-?\s*(?P<id>.*?)\s*$")
-_TAP_DIRECTIVE = re.compile(r"#\s*(?:SKIP|TODO)", re.I)
 
 
 def _passed_lines(*patterns: re.Pattern[str]) -> Callable[[str], list[str]]:
@@ -229,11 +228,6 @@ def _passed_lines(*patterns: re.Pattern[str]) -> Callable[[str], list[str]]:
     return read
 
 
-def _tap_passed(text: str) -> list[str]:
-    ran = "\n".join(ln for ln in text.splitlines() if not _TAP_DIRECTIVE.search(ln))
-    return _passed_lines(_TAP_PASSED)(ran)
-
-
 #: The status of a test that ran and did not fail.
 PASSED = "passed"
 #: The ids a run's output shows PASSED, by format; a format whose runner prints no such line (or
@@ -242,7 +236,8 @@ PASSED_READERS: dict[str, Callable[[str], list[str]]] = {
     "go": _go_passed,
     "cargo": _passed_lines(_CARGO_PASSED, _NEXTEST_PASSED),
     "ctest": _passed_lines(_CTEST_PASSED),
-    "tap": _tap_passed,
+    # a skipped test keeps its `# SKIP why` in the name read here, so it is nobody's id
+    "tap": _passed_lines(_TAP_PASSED),
     "junit-xml": _junit_passed,
 }
 

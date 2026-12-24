@@ -165,7 +165,9 @@ class SuiteRun:
                 if bug is None or not bug.open or failure_of(bug) != self.before.get(bid):
                     self.uncredited[bid] = "it was filed, closed or failed again during the run"
                 elif len(bug.passes) < needed:  # enough proves no more
-                    log.append("bug.run_passed", bid, self.facts)
+                    failed_sha, failed_run = failure_of(bug)
+                    answers = {"failed_sha": failed_sha, "failed_run": failed_run}
+                    log.append("bug.run_passed", bid, {**self.facts, **answers})
         passed = [bid for bid in passed if bid not in self.uncredited]
         for bid in passed if cfg.bugs.close_after_passes else ():
             out = close_stopped(log, cfg, bid)

@@ -176,10 +176,15 @@ def _merge_suite_failure(bug: Bug, data: dict[str, Any]) -> None:
 
 def _h_bug_run_passed(st: State, ev: Event) -> None:
     """One whole-suite run passed every test the bug names. A run delivered twice is one run;
-    a pass on the commit that failed shows an intermittent test, not a repaired one."""
+    a pass on the commit that failed shows an intermittent test, not a repaired one. The event
+    names the failure it answers (`failed_sha`, `failed_run`): one written by a clone that had not
+    seen the bug's last failure says nothing about it, wherever a merge of the logs sorts it."""
     sha, run = str(ev.data.get("sha") or ""), str(ev.data.get("run") or "")
     bug = st.bugs.setdefault(ev.subject, Bug(id=ev.subject))
     if not sha or not run or any(p["run"] == run for p in bug.passes):
+        return
+    answers = (str(ev.data.get("failed_sha") or ""), str(ev.data.get("failed_run") or ""))
+    if answers != (bug.failed_sha, bug.failed_run):
         return
     bug.flaky = bug.flaky or same_commit(sha, bug.failed_sha)
     bug.passes.append({"sha": sha, "run": run, "at": ev.ts})
