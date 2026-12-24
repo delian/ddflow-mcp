@@ -42,6 +42,9 @@ JUDGING = {
     "evaluation.max_miss_rate": 1.0,
     "gates.rate_max_fail": 1.0,
     "perf_metrics.budget_gate_p90_s": 99999.0,
+    "cadence.mutation_tests_every_phases": 999,
+    "swarm.conformance_min_calls": 1,
+    "loops.max_gate_flaps": 999,
 }
 FREE = {
     "lease.ttl_s": 60,
@@ -79,7 +82,11 @@ def test_an_agent_needs_a_person_for_it(proj, key, layer):
     refused = _write(proj, key, value, layer=layer)
     assert key in refused.error and "--approval request" in refused.error, refused.error
     assert not _write(proj, key, value, layer=layer, approved=True).error
-    assert not _write(proj, key, value, layer=layer, agent="", person=True).error
+
+
+@pytest.mark.parametrize("key", {**REPORTED, **JUDGING})
+def test_a_person_needs_nobody_for_it(proj, key):
+    assert not _write(proj, key, {**REPORTED, **JUDGING}[key], agent="", person=True).error
 
 
 @pytest.mark.parametrize("key", FREE)
