@@ -543,11 +543,13 @@ def main(argv: list[str] | None = None) -> int:
         payload = json.loads(raw) if raw.strip() else {}
         cwd = Path(payload.get("cwd") or os.getcwd()) if isinstance(payload, dict) else Path.cwd()
         repo = Path(a.repo)
-        cfg = Config.load(repo)
+        cfg, unread = FB.load_config(repo)
         said = ""  # the lease check's note on a call it allowed
 
         def lease() -> tuple[int, str] | None:
             nonlocal said
+            if unread is not None:  # only the command check has built-in settings to fall back on
+                raise RuntimeError(str(unread)) from unread  # a class `_FAIL_OPEN` names
             paths = paths_of(payload, cfg.locks.write_tools)
             root = Path(a.worktree) if a.worktree else None
             code, said = verdict(repo, a.agent, paths, cwd, root)
@@ -557,14 +559,25 @@ def main(argv: list[str] | None = None) -> int:
             log = EventLog(repo, a.agent, log_cfg=cfg.log)
             FB.record(log, cfg, refusal, "", "lane-plugin")
 
-        found = GR.first_refusal(
-            (
-                lambda: _refused(denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)),
-                lease,
-                lambda: _refused(command_verdict(payload, cfg, cwd, record)),
+        def command() -> tuple[int, str] | None:
+            code, why = command_verdict(payload, cfg, cwd, record)
+            return _refused((code, why + (FB.built_in_note(unread) if code and unread else "")))
+
+        with GR.noting() as missed:
+            if not raw.strip() or not isinstance(payload, dict):
+                GR.unchecked(
+                    "the tool call, because its hook input is missing or not a JSON object"
+                )
+            found = GR.first_refusal(
+                (
+                    lambda: _refused(
+                        denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)
+                    ),
+                    lease,
+                    command,
+                )
             )
-        )
-        code, msg = found or (0, said)
+        code, msg = found or (0, "\n".join(filter(None, (said, *missed))))
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0
