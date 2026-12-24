@@ -971,6 +971,16 @@
           whose check id contains a pytest node (`::`), or matches none of these,
           still needs its regression test. Default: ruff, (CI: Lint), format, bandit,
           (CI: Static security scan).
+      bugs.close_after_passes = 3   [default]
+          How many separate deferred whole-suite runs must pass every test a bug filed
+          by such a run names, since it last failed, before the bug is closed as
+          `stopped_failing` (default 3): it failed at one commit, passes at another,
+          and no fix was identified. A run that is red elsewhere counts for the files
+          that passed in it; a skipped, deselected or uncollected test is no pass. A
+          bug that fails again after a pass, or passes on the very commit it failed
+          at, is marked flaky and stays open; a closed one is reopened by the next
+          failure. 1 is refused: one pass is what a flaky test does. 0 closes none
+          automatically (`ddflow bug stopped-failing <id>` still can, on 3 runs).
       bugs.named_scope_at = 20   [default]
           How many files a bug's text may name (a `path/name.ext` token in its
           summary) before the fix task's default globs fall back to the inherited item
