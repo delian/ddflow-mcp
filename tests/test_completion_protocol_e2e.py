@@ -15,14 +15,13 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from _wait import scaled  # noqa: E402
+from _work import child_work, read_work, slow_clock  # noqa: E402
 
 IFS = "\x0b"
 _SCRIPT = Path(sys.executable).parent / "ddflow"
@@ -39,7 +38,9 @@ def _env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def tab(entry: list[str], line: str, cwd: Path) -> list[str]:
+def tab(
+    entry: list[str], line: str, cwd: Path, more_env: dict[str, str] | None = None
+) -> list[str]:
     """What the shell would offer for ``line`` (cursor at its end), via the argcomplete
     protocol: the registration's environment, the candidates read from fd 8."""
     read_fd, write_fd = os.pipe()
@@ -50,6 +51,7 @@ def tab(entry: list[str], line: str, cwd: Path) -> list[str]:
             "_ARGCOMPLETE_SHELL": "bash",
             "COMP_LINE": line,
             "COMP_POINT": str(len(line)),
+            **(more_env or {}),
         }
     )
 
@@ -149,13 +151,19 @@ def test_a_normal_run_is_untouched_by_the_hook(project):
 
 
 def test_a_tab_meets_the_latency_budget(project):
-    entry = [sys.executable, "-m", "ddflow"]
-    best = float("inf")
-    for _ in range(3):
-        start = time.perf_counter()
-        tab(entry, "ddflow show ZED-a", project)
-        best = min(best, time.perf_counter() - start)
-    assert best < scaled(6.0), best
+    """In work, not seconds (Bf9c6a254ee): the lines a TAB executes, imports included (measured
+    2026-12-23: 7.6 million, most of them imports and the parser), and nothing that waits or
+    grows with the project's history."""
+    shard = project / ".ddflow" / "events" / "someone.jsonl"
+    shard.parent.mkdir()
+    shard.write_text("", encoding="utf-8")
+    out = project / "work.json"
+    entry, env = child_work("ddflow", ["ddflow"], out)
+    assert tab(entry, "ddflow show ZED-a", project, env) == ["ZED-alpha"]
+    work = read_work(out)
+    assert work.lines < 12_000_000, f"{work.lines} lines for one TAB"
+    assert work.waits == []
+    assert str(shard) not in work.opened  # the ids come from the index, never from the log
 
 
 @pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
@@ -227,3 +235,9 @@ def test_only_ddflow_launches_count_as_a_request(monkeypatch, argv0, orig, want)
     assert B.asked(argv0, orig) is want
     monkeypatch.delenv("_ARGCOMPLETE")
     assert B.asked(argv0, orig) is False
+
+
+def test_a_slow_host_does_not_fail_the_tab_budget(project, monkeypatch):
+    """Bf9c6a254ee: the budget holds however long the host takes."""
+    slow_clock(monkeypatch)
+    test_a_tab_meets_the_latency_budget(project)

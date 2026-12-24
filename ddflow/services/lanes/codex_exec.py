@@ -308,6 +308,11 @@ def run(
 ) -> ExecResult:
     """Run one turn and fold its stream. The prompt is the last argument; stdin is /dev/null.
     A missing binary, a timeout or an OSError is a failed result, never an exception."""
+    if s.sandbox == FULL_ACCESS:  # nothing here confines it: only a spawned lane is confined
+        why = (
+            "refused: full access runs only as a confined spawned lane (docs/ddflow/codex-lane.md)"
+        )
+        return ExecResult(state=FAILED, error=why)
     try:
         cmd = argv(s, cwd=Path(cwd), resume=resume)
     except ExecRefused as exc:

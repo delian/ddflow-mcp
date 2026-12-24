@@ -24,7 +24,7 @@ from typing import Any
 
 from ..api import identity as ID
 from ..api import surf_context as surf
-from ..api._base import folded, missing_item_hint
+from ..api._base import first_load, folded, forget_first_load, missing_item_hint
 from ..api.harness import HR
 from ..config import Config, csv_list
 from ..core.ids import auto_id
@@ -56,6 +56,30 @@ GIT_REFUSED = W.GIT_REFUSED
 #: lane's tree names the holder for every other command; for these the caller keeps the
 #: tree-derived identity, which holds nothing.
 _ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",)})
+
+
+def _may_need_no_name(args: argparse.Namespace) -> bool:
+    """The pre-tool hook runs before every tool call of an agent, and most calls are allowed
+    without asking who makes them: it names its caller only for a lease check or a refusal."""
+    return parsed_path(args)[:1] == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+
+
+class _UnnamedLog(EventLog):
+    """The log of a caller not named yet: asked who writes, it resolves the caller first."""
+
+    def __init__(self, ctx: Ctx) -> None:
+        super().__init__(
+            ctx.repo, lock_timeout_s=ctx.cfg.lease.acquire_timeout_s, log_cfg=ctx.cfg.log
+        )
+        self._ctx = ctx
+
+    @property
+    def unnamed(self) -> bool:
+        return self._ctx.unnamed
+
+    @property
+    def agent_id(self) -> str:
+        return self._ctx.identity.id
 
 
 class Ctx:
@@ -115,22 +139,44 @@ class Ctx:
         # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a hook
         # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
         ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
-        who = ID.resolve(self.repo, self.cfg, self.requested_agent)
-        #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
-        #: afterwards would report the config layer for every identity.
-        self.identity = ID.AgentId(who.id, "ddflow_identify" if harness else who.source)
-        # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
-        # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
-        ID.bind(self.cfg, self.identity, cli_asked=self.requested_agent)
-        self.log = EventLog(
-            self.repo,
-            self.cfg.agent.id,
-            lock_timeout_s=self.cfg.lease.acquire_timeout_s,
-            log_cfg=self.cfg.log,
-        )
+        forget_first_load()
+        self._harness = bool(harness)
+        self._identity: ID.AgentId | None = None
+        if _may_need_no_name(args) and ID.reads_the_log(self.cfg, self.repo, self.requested_agent):
+            self.log: EventLog = _UnnamedLog(self)
+        else:
+            self.log = EventLog(
+                self.repo,
+                self.identity.id,
+                lock_timeout_s=self.cfg.lease.acquire_timeout_s,
+                log_cfg=self.cfg.log,
+            )
         self.store = Store(self.repo, self.cfg)
         self.gates = surf.load_gates(self.repo, self.cfg)
         self.json = bool(getattr(args, "json", False))
+
+    @property
+    def unnamed(self) -> bool:
+        """Whether nobody has asked yet who the caller is, and asking would load the log."""
+        return self._identity is None
+
+    @property
+    def identity(self) -> ID.AgentId:
+        """Who the caller is and which layer said so. Kept for `ddflow identify`: `bind` rewrites
+        `cfg.agent.id`, so resolving again would report the config layer for every identity."""
+        if self._identity is None:
+            root = self.cfg.root or self.repo
+            who = ID.resolve(
+                self.repo,
+                self.cfg,
+                self.requested_agent,
+                state=lambda: first_load(root, self.cfg),
+            )
+            self._identity = ID.AgentId(who.id, "ddflow_identify" if self._harness else who.source)
+            # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
+            # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
+            ID.bind(self.cfg, self._identity, cli_asked=self.requested_agent)
+        return self._identity
 
     @property
     def called_from(self) -> Path:

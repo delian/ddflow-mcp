@@ -183,6 +183,26 @@ def _current(log: EventLog) -> _View | None:
     return view
 
 
+class HeldLoad:
+    """One read and fold of ``log`` that a later reader takes over (PP-identity-one-load): what
+    was appended in between is applied to it, never a reason to load the log again. It is taken
+    over ONCE, whoever still holds a reference: the taker changes the State it gets."""
+
+    def __init__(self, log: EventLog) -> None:
+        self._view: _View | None = _View(log)
+        #: the state as first read: only for the one question asked before the take-over
+        self.as_read = self._view.hand_out()
+
+    def as_of_now(self, log: EventLog) -> tuple[list, State, int] | None:
+        """(events, state, unparseable lines) of ``log`` as it is now; None when what changed is
+        not provably an append to the held load, or it was taken already: the caller must then
+        read the log whole."""
+        view, self._view = self._view, None
+        if view is None or not view.catch_up(log):
+            return None
+        return list(view.events), view.hand_out(), view.skipped
+
+
 def view_state(log: EventLog) -> State:
     """The state of ``log`` as it is now (`fold`, not strict)."""
     view = _current(log)
