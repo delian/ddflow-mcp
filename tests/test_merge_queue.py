@@ -611,3 +611,22 @@ def test_only_the_running_integrator_may_land_over_the_holders_lease(proj):
         assert got
         assert _queued_by_holder(proj, "T1", held)
         assert not _queued_by_holder(proj, "T1", SimpleNamespace(holder="someone-else"))
+
+
+def test_passing_a_pipeline_does_not_start_a_process_per_gate(proj, monkeypatch):
+    """Btests-merge-queue-420s: a CLI start is seconds of CPU, and 27 of the 45 in the three-knob
+    test were gate records, which passed its 420 s limit on a busy host. Counted, not timed."""
+    import _cli_helpers as H
+
+    run_cli(proj, "task", "add", "T1", "--title", "one", "--globs", "knobs/t1.txt")
+    starts, real = [], subprocess.run
+    monkeypatch.setattr(H.subprocess, "run", lambda *a, **kw: starts.append(a) or real(*a, **kw))
+    pass_pipeline(proj, "T1", omit=("ci", "merge"))
+    monkeypatch.undo()
+    assert len(starts) == 2, "one asks for the pipeline, one records all of it"
+    gates = json.loads(run_cli(proj, "--json", "show", "T1")[1])["gates"]
+    passed = {g for g, r in gates.items() if r.get("outcome") == "passed"}
+    assert passed == {
+        "research", "rules", "implement", "rubber_duck", "critic", "standards", "unit_tests",
+        "bug_hunt", "dedupe",
+    }  # fmt: skip
