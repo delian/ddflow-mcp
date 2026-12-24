@@ -18,6 +18,7 @@ from .gates.deferred_outcome import awaits_deferred_run
 from .gates.defs import GateDef
 from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
+from .suite_judge import cannot_judge
 from .testselect import Selected, run_command, select
 from .unit_scope import Scope
 
@@ -77,10 +78,16 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     or a promotion) or the caller (``--force``, `api.gates._run`) asks for it. One that is only a
     fallback -- whatever the ci gate said, a FAILED one included -- is left to the scheduled run:
     the tests the change reaches run now and the gate is partial
-    (B-unit-tests-gate-defaults-to-whole-suite)."""
+    (B-unit-tests-gate-defaults-to-whole-suite) -- unless that run could never judge it
+    (`suite_judge`): then the project's own command runs here (B3467436066)."""
     scope = _unit_tests_scope(cfg, st, it, command, tree)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
+    whole = scope.scope == "full" and not scope.needs_ci
+    if (whole or over) and _unasked(cfg, it, command):
+        if blocked := cannot_judge(cfg, it, command, tree):  # left to nobody: it runs here
+            full = _with_the_cut(scope, command, tree) if over else scope
+            return replace(full, why=f"{full.why}; {blocked}, so it runs here")
     if (
         (scope.scope == "full" or over)
         and cfg.gates.unit_tests_scope == "selected"
@@ -99,7 +106,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
             "([ci].full_suite_interval_s), as the ci gate left it",
             changed_lines=scope.changed_lines,
         )
-    if ((scope.scope == "full" and not scope.needs_ci) or over) and _unasked(cfg, it, command):
+    if (whole or over) and _unasked(cfg, it, command):
         return _named_only(cfg, st, it, command, tree, scope)
     return _with_the_cut(scope, command, tree) if over else scope
 

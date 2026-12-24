@@ -147,6 +147,7 @@ def test_covered_by_a_full_ci_needs_a_pytest_summary(monkeypatch, tmp_path):
             promote_to="",
             fixes=["B1"],
             base="main",
+            branch="ddflow/T1",  # its merge requests the scheduled run
             gates={"ci": NS(outcome="passed", evidence=evidence)},
         )
 
