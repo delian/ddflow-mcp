@@ -247,3 +247,20 @@ def test_a_reap_with_nothing_else_to_clean_is_not_reported_as_nothing_to_do(proj
     monkeypatch.setattr(OP, "reap_pass", lambda *a, **kw: ["stopped 1 process"])
     out = api.cleanup(proj, apply=True, agent="bot")
     assert out.kind != "nothing" and "stopped 1 process" in out.data["performed"]
+
+
+def test_a_full_pass_reaches_the_inbox_whole_in_chunks(tmp_path, monkeypatch):
+    from ddflow.api import cleanup_procs as CP
+
+    log, table, clock = _world(count=20)
+    sent = []
+    monkeypatch.setattr(
+        CP.IB, "send", lambda repo, to, text, **kw: (sent.append(text), (object(), ""))[1]
+    )
+    out = CP.reap_pass(
+        tmp_path, _cfg("auto", max_per_pass=20), log, agent="impl", table=table, clock=clock
+    )
+    body = "\n".join(sent)
+    assert len(sent) > 1 and all(len(t) <= 1800 for t in sent)
+    assert body == "\n".join(out)  # nothing lost, nothing cut
+    assert body.count("terminated") == 20

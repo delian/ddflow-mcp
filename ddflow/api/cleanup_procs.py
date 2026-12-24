@@ -19,6 +19,21 @@ from ..adapters import proccontrol as PC
 from ..services import inbox as IB
 from ..services.procs import autoreap as AR
 
+_INBOX_CHUNK = 1800  # under the inbox's default 2000-character body
+
+
+def _chunks(text: str, limit: int) -> list[str]:
+    """``text`` as pieces of whole lines, each at most ``limit`` characters (a longer line alone)."""
+    out: list[str] = []
+    cur = ""
+    for line in text.splitlines():
+        if cur and len(cur) + 1 + len(line) > limit:
+            out.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    return [*out, cur] if cur else out
+
 
 def reap_pass(
     repo: Path,
@@ -36,9 +51,11 @@ def reap_pass(
     def tell(text: str) -> None:
         told.append(text)
         if agent:  # advisory: a full inbox never undoes a stop that already happened
-            msg, why = IB.send(repo, agent, text, reason="message", sender="ddflow-reaper")
-            if msg is None:  # a refusal (full inbox) is reported, never silent
-                undelivered.append(f"the inbox message to {agent} was not delivered: {why}")
+            for part in _chunks(text, _INBOX_CHUNK):  # whole lines, so nothing is cut
+                msg, why = IB.send(repo, agent, part, reason="message", sender="ddflow-reaper")
+                if msg is None:  # a refusal (full inbox) is reported, never silent
+                    undelivered.append(f"the inbox message to {agent} was not delivered: {why}")
+                    break
 
     res = AR.run_pass(
         log,
