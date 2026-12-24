@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "bug.stopped_failing"
+why = "A bug is closed as failed at one commit, passing at another, no fix identified."
+impact = "additive"

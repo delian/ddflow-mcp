@@ -86,7 +86,7 @@ def _task(i) -> dict:
 
 
 def _bugs(st) -> list[dict]:
-    open_ = [b for b in st.bugs.values() if not b.fixed_at and not b.invalid_at]
+    open_ = [b for b in st.bugs.values() if b.open]
     open_.sort(key=lambda b: (_SEVERITY.get(b.severity, 4), b.found_at))
     return [
         {
