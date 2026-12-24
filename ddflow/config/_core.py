@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config_sections import SECTION_MODULES  # noqa: F401 -- imports every section
-from ..config_sections._docs import KNOB_DOCS, RENAMED, SECTION_CLASSES
+from ..config_sections._docs import KNOB_DOCS, SECTION_CLASSES
 from ..config_sections._layers import layer_exists, layer_path, read_toml, read_toml_lines
 from ..config_sections.export import _export_table_problem, export_table_keys
 from ..config_sections.schedule import ORDER_PIN, SIGNALS, merge_pin, merge_signals
@@ -24,6 +24,7 @@ from ._decls import (
     _TOLERANT_VALUES,
     strictest,
 )
+from ._env import apply as _apply_env
 from ._errors import InvalidValue
 from ._packaged import apply_packaged
 from ._tree import _is_code_tree
@@ -77,6 +78,7 @@ _NOT_SECTIONS = (
     "file_format",
     "_fallback_notes",
     "_bad_values",
+    "_env_below",
     "root",
 )
 
@@ -187,6 +189,8 @@ class Config(_SectionFields):
     #: code does not know (skipped, not replaced): `invalid_value_indices` reads them, so
     #: doctor never calls such a key unknown (Bf3566bbacd). Shared shallowly, as above.
     _bad_values: list[int] = field(default_factory=list, repr=False, compare=False)
+    #: For each knob the environment set, the (value, source) the files gave it (`_env.settle`).
+    _env_below: dict[str, tuple[Any, str]] = field(default_factory=dict, repr=False, compare=False)
 
     # -- loading ------------------------------------------------------------------
     @classmethod
@@ -202,7 +206,6 @@ class Config(_SectionFields):
         # layer is read under ``root``'s machine-local one.
         cfg = cls()
         cfg.root = Path(root) if root is not None else None
-        env = os.environ if env is None else env
         for sec in cfg._sections():
             for f in fields(getattr(cfg, sec)):
                 cfg.sources[f"{sec}.{f.name}"] = "default"
@@ -228,18 +231,7 @@ class Config(_SectionFields):
                 if with_origin:
                     cfg._record_origins(local)
 
-        envdata: dict[str, dict[str, Any]] = {}
-        for old in RENAMED:  # an old key's variable still works (D-compat); the new one wins
-            osec, _, oknob = old.partition(".")
-            if (key := f"DDFLOW_{osec.upper()}_{oknob.upper()}") in env:
-                envdata.setdefault(osec, {})[oknob] = env[key]
-        for sec in cfg._sections():
-            for f in fields(getattr(cfg, sec)):
-                key = f"DDFLOW_{sec.upper()}_{f.name.upper()}"
-                if key in env:
-                    envdata.setdefault(sec, {})[f.name] = env[key]
-        if envdata:
-            cfg._apply(envdata, "env")
+        _apply_env(cfg, os.environ if env is None else env, own=env is None)
         if root is not None:
             _warn_unknown(
                 cfg.unknown_knobs, Path(root), cfg.fallback_entries(), cfg.ignored_members
