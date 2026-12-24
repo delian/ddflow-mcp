@@ -709,6 +709,27 @@ def test_a_pin_changed_while_it_was_checked_is_not_vouched_for(proj, tree, monke
     assert "not on record" in out.data["note"] and _events(proj) == []
 
 
+def test_content_that_was_there_only_for_a_moment_is_not_vouched_for(proj, tree, monkeypatch):
+    from ddflow.api import pin_files as PF
+    from ddflow.api import pin_vouch as PV
+
+    _code(tree, [*LINES, "new"])
+    real, reads = PV.owed, []
+
+    def owed(*a):
+        pin = tree / "snap.txt"
+        good = pin.read_text()
+        if not reads:  # another writer, for the first read alone
+            pin.write_text("transient\n")
+        reads.append(real(*a))
+        pin.write_text(good)
+        return reads[-1]
+
+    monkeypatch.setattr(PV, "owed", owed)
+    out = PF.pins_regenerate(proj, start=tree, only="golden-snapshots")
+    assert "not on record" in out.data["note"] and _events(proj) == []
+
+
 def test_two_files_never_share_a_recorded_name():
     from ddflow.services import pins_cover as PC
 

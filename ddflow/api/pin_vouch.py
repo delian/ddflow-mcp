@@ -150,6 +150,20 @@ def _answered_for(
     return PW.snapshot(repo, [o.path]).get(o.path) == wrote.get(o.path)
 
 
+def _stable(  # noqa: PLR0913, PLR0917 -- what `settle` was given
+    primary: Path, repo: Path, agent: str, rep: PN.Report, before, seen: list[PC.Owed]
+) -> list[PC.Owed]:
+    """Of ``seen``, what the run answers for and still reads the same once that was checked: a
+    file that changed in between, even one put back since, is left out."""
+    known = PN.load_recipes(repo, Config.load(repo))
+    found = [o for o in seen if _answered_for(repo, o, rep, before, known)]
+    try:
+        again = owed(primary, repo, agent, [p.name for p in rep.pins]) if found else []
+    except PC.CannotTell:
+        return []
+    return [o for o in found if o in again]
+
+
 def _left_out(seen: list[PC.Owed], found: list[PC.Owed]) -> str:
     left = ", ".join(PC.named(o.path) for o in seen if o not in found)
     why = (
@@ -198,9 +212,7 @@ def settle(
         )
     if not seen:
         return "", False
-    known = PN.load_recipes(repo, Config.load(repo))
-    # asked after the content was read, so what changed since is left out
-    found = [o for o in seen if _answered_for(repo, o, rep, before, known)]
+    found = _stable(primary, repo, agent, rep, before, seen)
     said = _left_out(seen, found)
     if not found:
         return said, False
