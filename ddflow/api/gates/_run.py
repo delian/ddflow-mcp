@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -31,6 +32,7 @@ from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
+from ...services.gates import suite_shape as SS
 from ...services.identity import agent_marker
 from .._base import _load
 from ..gate_guard import guard_record
@@ -80,6 +82,9 @@ from ._vet import (
 #: A command gate's outcome -> the exit code the caller sees. `unavailable` and `partial`
 #: are 2: the gate could not report, which is not a pass and not a failure of the work.
 OUTCOME_EXIT = {o.value: o.exit for o in GateOutcome}
+
+#: `ddflow ci run --full`: the ci gate's own way to ask for the whole suite.
+CI_FULL = re.compile(r"\bci\s+run\b.*\s--full(?=\s|$)", re.S)
 
 #: How many additional times recording a gate outcome is retried after the event-log lock
 #: times out, and the pause between attempts. Each attempt already waited the lock's own
@@ -246,6 +251,7 @@ def run(
         scope, gdef, covered = _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced)
         if covered is not None:
             return covered
+        _announce_whole_suite(gdef, scope)
         started_on = G.tree_identity(cwd)
         marker, start_refusal = _start_marker_and_record(
             repo, item, gate, started_on, log, forced, _expected_s(cfg, gdef)
@@ -494,6 +500,19 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
     if scope.scope == "covered":
         return scope, gdef, _covered_by_ci(log, cfg, repo, it, gdef.id, cwd, scope, gates, forced)
     return scope, replace(gdef, command=scope.command) if scope.command else gdef, None
+
+
+def _announce_whole_suite(gdef, scope, say: Callable[[str], None] = _say_progress) -> None:
+    """Say that ``gdef`` is about to start a WHOLE suite, and why, before it does: such a run
+    takes a large share of the host for a long time, so it is never started silently."""
+    if gdef.id == "ci":
+        asked = CI_FULL.search(gdef.command or "") is not None
+        why = "--full asks for it"
+    else:
+        asked = scope is not None and scope.scope == "full" and SS._runs_whole_suite(gdef)
+        why = scope.why if scope is not None else ""
+    if asked:
+        say(f"ddflow gate run {gdef.id}: starting the WHOLE suite ({why}): {gdef.command}")
 
 
 def _left_to_the_run(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:

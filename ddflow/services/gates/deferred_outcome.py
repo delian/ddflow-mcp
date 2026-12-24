@@ -52,6 +52,20 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     return outcome, ""
 
 
+def settle_unit_tests(outcome: str, scope: Any, evidence: dict[str, Any]) -> tuple[str, str]:
+    """``(outcome, reason)`` of a unit_tests run of ``scope`` (`testscope.Scope`, None for a gate
+    without one). A pass of tests that stood in for the whole suite is partial and marked
+    ``deferred`` in ``evidence``: the scheduled run settles it. Every other outcome is kept and
+    not marked, a baseline-red partial included (that one is a person's to accept)."""
+    if outcome != "passed" or scope is None or not getattr(scope, "deferred", False):
+        return outcome, ""
+    evidence["deferred"] = True
+    return (
+        "partial",
+        f"the tests it could name passed; it awaits the scheduled whole-suite run: {scope.why}",
+    )
+
+
 def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     """Whether ``item``'s ``gate`` (ci or unit_tests) is a deferred partial: it awaits the
     scheduled whole-suite run (only such an item requests one)."""
@@ -61,7 +75,8 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     ev = rec.evidence or {}
     if gate == "ci":
         return is_deferred(LB.value(ev, "ci_scope"))
-    return ev.get("scope") == "deferred"
+    # ran nothing and left it all, or passed the tests it could name and left the rest
+    return ev.get("scope") == "deferred" or ev.get("deferred") is True
 
 
 #: The record of a red-main proof that deferred the suite of an item whose ci did not run: not

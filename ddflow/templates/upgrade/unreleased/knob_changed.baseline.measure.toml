@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "baseline.measure"
+old = '"auto"'
+new = '"off"'
+why = "A gate that met a new failure started a whole-suite run on a copy of the base that nobody asked for, beside the scheduled one (B-unit-tests-gate-defaults-to-whole-suite)."
+effect = "A gate no longer starts a whole-suite measurement of the base. The failing tests are still run alone on the base, so a new failure is still told from one the base already has, and existing records are still read. A project that wants the full measurement switches it back on with `ddflow config baseline.measure auto`."

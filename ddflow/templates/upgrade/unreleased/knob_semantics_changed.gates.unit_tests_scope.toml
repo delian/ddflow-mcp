@@ -1,0 +1,5 @@
+[[change]]
+kind = "knob_semantics_changed"
+key = "gates.unit_tests_scope"
+why = "The unit_tests gate fell back to the whole suite although the lane did not ask for it (B-unit-tests-gate-defaults-to-whole-suite)."
+effect = "With the default 'selected', a fallback no longer starts the whole suite: the tests the change reaches run, a pass is recorded partial, and the scheduled whole-suite run settles it. A project whose test command cannot be narrowed runs nothing in this gate until that run; to keep the whole suite in the gate set `ddflow config gates.unit_tests_scope full`. With [ci].full_suite_interval_s = 0 the whole suite still runs here."

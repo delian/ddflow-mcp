@@ -1,0 +1,232 @@
+"""B-unit-tests-gate-defaults-to-whole-suite: a gate run never starts a whole suite nobody asked for.
+
+Seen 2026-12-24 08:45: the item's selected ci FAILED on two guards, its change touched a hub, and
+the unit_tests gate widened to the whole suite; the same failure had started a second whole suite
+on a copy of the base. Both now need the project's configuration or the caller to ask. Otherwise
+the gate runs the tests it can name and is `partial`, left to the scheduled run, never `passed`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+from conftest import run_cli
+from helpers import git_quiet as _git
+
+from ddflow.api.gates import _run as GRUN
+from ddflow.config import Config
+from ddflow.core.model import GateRecord, Item
+from ddflow.services import testscope as TSC
+from ddflow.services.gates import deferred_outcome as DO
+from ddflow.services.testselect import Selected, Selection
+
+SUITE = "pytest -q tests"
+HUB = "a hub module changed: ddflow.services.gates (261 importing files)"
+
+
+@pytest.fixture
+def scope_of(monkeypatch, tmp_path):
+    """The unit_tests scope of a bug fix with a stubbed selection and tree."""
+    monkeypatch.setattr(TSC, "changed_lines", lambda *a: 400)
+    monkeypatch.setattr(TSC, "_trivial_kind", lambda *a: "")
+    monkeypatch.setattr(TSC, "_is_trivial", lambda *a: False)
+    monkeypatch.setattr(TSC, "_pipeline", lambda *a: ["ci", "unit_tests"])
+    monkeypatch.setattr(TSC.G, "tree_identity", lambda t: "abc+clean")
+    monkeypatch.setattr(TSC.W, "repo_root", lambda t: tmp_path)
+
+    def scope(ci, sel, *, fixes=("B1",), interval=14400, knob="selected", command=SUITE, **item):
+        monkeypatch.setattr(TSC, "select", lambda *a, **k: sel)
+        cfg = Config()
+        cfg.gates.unit_tests_scope = knob
+        cfg.ci.full_suite_interval_s = interval
+        it = Item(id="T1", kind=item.pop("kind", "task"), title="t", fixes=list(fixes), base="main")
+        if ci is not None:
+            it.gates["ci"] = ci
+        st = NS(bugs={"B1": NS(regression_tests=["tests/test_reg.py::test_r"])}, items={})
+        return TSC.unit_tests_scope(cfg, st, it, command, tmp_path)
+
+    return scope
+
+
+def _ci(outcome: str, scope: str = "selected", **more) -> GateRecord:
+    ran = {"scope": scope, "sha": "abc", **more}
+    return GateRecord("ci", outcome=outcome, evidence={"ci_scope": ran, "tree_sha": "abc+clean"})
+
+
+def _hub(*tests: str) -> Selection:
+    return Selection("main", tests=[Selected(t, "imports it") for t in tests], full=HUB)
+
+
+# --- which tests ----------------------------------------------------------------------------
+
+
+def test_a_failed_ci_and_a_hub_change_run_the_selection_never_the_whole_suite(scope_of):
+    """The 08:45 case: ci deferred its suite but FAILED, so nothing said `partial` yet."""
+    sc = scope_of(_ci("failed", deferred=True), _hub("tests/test_a.py"))
+    assert (sc.scope, sc.deferred) == ("selected", True), sc
+    assert "tests/test_a.py" in sc.command and "tests/test_reg.py::test_r" in sc.command
+    assert sc.command.split()[-1] != "tests" and HUB in sc.why
+
+
+SELECTIONS = {
+    "git-cannot-say": None,
+    "hub": _hub("tests/test_a.py"),
+    "hub-no-test": _hub(),
+    "nothing-reached": Selection("main"),
+    "over-budget": Selection(
+        "main", tests=[Selected("tests/test_a.py", "")], cut=[Selected("tests/test_far.py", "")]
+    ),
+}
+CIS = {
+    "none": None,
+    "failed-selected": _ci("failed"),
+    "failed-deferred": _ci("failed", deferred=True),
+    "failed-full": _ci("failed", "full"),
+    "partial": _ci("partial"),
+    "partial-deferred": _ci("partial", deferred=True),
+    "passed-selected": _ci("passed"),
+    "passed-full-no-summary": _ci("passed", "full"),
+    "unavailable": _ci("unavailable"),
+}
+
+
+@pytest.mark.parametrize("fixes", [("B1",), ()], ids=["bug-fix", "larger-task"])
+@pytest.mark.parametrize("command", [SUITE, "make check"])
+@pytest.mark.parametrize("sel", SELECTIONS)
+@pytest.mark.parametrize("ci", CIS)
+def test_no_ci_state_and_no_selection_leads_to_an_unasked_whole_suite(
+    scope_of, ci, sel, command, fixes
+):
+    sc = scope_of(CIS[ci], SELECTIONS[sel], command=command, fixes=fixes)
+    # `full` with needs_ci is the refusal (`gate run` starts nothing and says to rerun ci)
+    assert sc.scope != "full" or sc.needs_ci, sc
+    if sc.scope == "selected":
+        assert sc.command and sc.command != command, sc
+
+
+def test_with_no_test_to_name_nothing_runs_and_the_gate_awaits_the_run(scope_of):
+    sc = scope_of(_ci("failed"), _hub(), fixes=())
+    assert sc.scope == "deferred" and "scheduled run" in sc.why and not sc.command
+
+
+def test_a_failed_ci_over_the_budget_does_not_run_the_cut_tests_too(scope_of):
+    sc = scope_of(_ci("failed"), SELECTIONS["over-budget"], fixes=())
+    assert "tests/test_far.py" not in sc.command and sc.deferred
+    assert [t.path for t in sc.cut] == ["tests/test_far.py"]
+
+
+@pytest.mark.parametrize(
+    "asked", [{"knob": "full"}, {"interval": 0}, {"kind": "phase"}], ids=["knob", "off", "phase"]
+)
+def test_a_whole_suite_the_project_asks_for_still_runs(scope_of, asked):
+    assert scope_of(_ci("failed"), _hub("tests/test_a.py"), **asked).scope == "full"
+
+
+def test_a_command_that_is_no_suite_still_runs_as_written(scope_of):
+    assert scope_of(_ci("failed"), _hub(), fixes=(), command="true").scope == "full"
+
+
+# --- what is recorded -----------------------------------------------------------------------
+
+
+def test_only_a_pass_of_the_named_tests_becomes_partial_and_awaits_the_run():
+    part = TSC.Scope("selected", "x", command="pytest a.py", deferred=True)
+    ev: dict = {}
+    outcome, reason = DO.settle_unit_tests("passed", part, ev)
+    assert outcome == "partial" and "scheduled" in reason and ev["deferred"] is True
+    for other in ("failed", "unavailable", "partial"):  # a baseline-red partial is a person's
+        ev = {}
+        assert DO.settle_unit_tests(other, part, ev) == (other, "") and not ev
+    whole = TSC.Scope("selected", "x", command="pytest a.py")
+    assert DO.settle_unit_tests("passed", whole, {}) == ("passed", "")
+    assert DO.settle_unit_tests("passed", None, {}) == ("passed", "")
+
+
+def test_the_partial_awaits_the_scheduled_run_and_a_baseline_red_one_does_not():
+    it = Item(id="T1", kind="task", title="t")
+    it.gates["unit_tests"] = GateRecord(
+        "unit_tests", outcome="partial", evidence={"scope": "selected", "deferred": True}
+    )
+    assert DO.awaits_deferred_run(it, "unit_tests")
+    it.gates["unit_tests"].evidence = {"scope": "selected"}
+    assert not DO.awaits_deferred_run(it, "unit_tests")
+
+
+# --- said before it starts ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("gate", "command", "scope", "said"),
+    [
+        ("unit_tests", SUITE, TSC.Scope("full", "the knob says full"), True),
+        ("unit_tests", SUITE, TSC.Scope("selected", "x", command="pytest a.py"), False),
+        ("unit_tests", "true", TSC.Scope("full", "x"), False),
+        ("ci", "ddflow ci run --full", None, True),
+        ("ci", "ddflow ci run", None, False),
+    ],
+)
+def test_a_whole_suite_run_is_announced_before_it_starts(gate, command, scope, said):
+    heard: list[str] = []
+    GRUN._announce_whole_suite(NS(id=gate, command=command), scope, heard.append)
+    assert bool(heard) is said
+    if said:
+        assert "WHOLE suite" in heard[0] and command in heard[0]
+
+
+# --- end to end -----------------------------------------------------------------------------
+
+RUNNER = """#!/bin/sh
+echo "$*" >> "$(dirname "$0")/../ran.log"
+echo "1 passed in 0.01s"
+"""
+
+
+def test_the_gate_run_after_a_failed_ci_starts_no_whole_suite(tmp_path, repo, monkeypatch):
+    bin_ = tmp_path / "fakebin" / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "pytest").write_text(RUNNER)
+    (bin_ / "pytest").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    run_cli(repo, "init")
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "hub.py").write_text("A = 1\n")
+    for i in range(3):
+        (repo / "tests" / f"test_{i}.py").write_text("import hub\n\ndef test_x():\n    pass\n")
+    (repo / "tests" / "test_far.py").write_text("def test_far():\n    pass\n")
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[gates]\ntask_pipeline = ["ci", "unit_tests", "merge"]\nunit_tests_hub_importers = 2\n'
+        f'[gate.unit_tests]\ncommand = "{SUITE}"\n'
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "project")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "hub.py")
+    assert run_cli(repo, "claim", "T1")[0] == 0
+    tree = Path(json.loads(run_cli(repo, "--json", "show", "T1")[1])["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    (tree / "hub.py").write_text("A = 2\n")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "a hub change")
+    monkeypatch.setattr(TSC, "_ci_failed_selected", lambda it: True)
+    from ddflow.api import gates as AG
+
+    done = AG.run(repo, "T1", "unit_tests")
+    ran = (tmp_path / "fakebin" / "ran.log").read_text().splitlines()
+    ran = [r for r in ran if r != "--version"]  # the probe that asks whether pytest is there
+    assert ran and all("tests/test_0.py" in r and "test_far" not in r for r in ran), ran
+    assert done.exit == 2 and done.data["outcome"] == "partial", done.data
+    rec = json.loads(run_cli(repo, "--json", "show", "T1")[1])["gates"]["unit_tests"]
+    assert rec["outcome"] == "partial" and "scheduled" in rec["reason"], rec
+
+
+# --- the base -------------------------------------------------------------------------------
+
+
+def test_no_whole_suite_measures_the_base_unless_the_project_says_so(monkeypatch):
+    monkeypatch.delenv("DDFLOW_BASELINE_MEASURE", raising=False)
+    assert Config().baseline.measure == "off"

@@ -15,6 +15,8 @@ from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial, tests_reading, trivial_kind, unit_tests_runs
 from .gates.deferred_outcome import awaits_deferred_run
+from .gates.defs import GateDef
+from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
 
@@ -40,6 +42,9 @@ class Scope:
     needs_ci: bool = False
     #: extra evidence keys of a covered scope (the run that covered it)
     via: dict[str, object] = field(default_factory=dict)
+    #: The tests here stand in for a whole suite nobody asked for: a pass is PARTIAL, the whole
+    #: suite is left to the scheduled run (`deferred_outcome.settle_unit_tests`).
+    deferred: bool = False
 
     def evidence(self) -> dict[str, object]:
         ev: dict[str, object] = {"scope": self.scope, "scope_why": self.why}
@@ -106,8 +111,12 @@ def awaits_run(cfg, it) -> bool:
 
 
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
-    """The unit_tests scope of ``it``; a whole suite that its deferred partial ci left to the
-    scheduled run is not run here either: the gate is partial, awaiting that run."""
+    """The unit_tests scope of ``it``. A whole suite is started only when the project's
+    configuration (`[gates].unit_tests_scope = "full"`, `[ci].full_suite_interval_s = 0`, a phase
+    or a promotion) or the caller (``--force``, `api.gates._run`) asks for it. One that is only a
+    fallback -- whatever the ci gate said, a FAILED one included -- is left to the scheduled run:
+    the tests the change reaches run now and the gate is partial
+    (B-unit-tests-gate-defaults-to-whole-suite)."""
     scope = _unit_tests_scope(cfg, st, it, command, tree)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
@@ -129,7 +138,61 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
             "([ci].full_suite_interval_s), as the ci gate left it",
             changed_lines=scope.changed_lines,
         )
+    if (scope.scope == "full" and not scope.needs_ci or over) and _unasked(cfg, it, command):
+        return _named_only(cfg, st, it, command, tree, scope)
     return _with_the_cut(scope, command, tree) if over else scope
+
+
+def _unasked(cfg, it, command: str) -> bool:
+    """Whether nobody asked for the whole suite ``command`` starts, and a scheduled run is there
+    to owe it to. A command that starts no suite (`true`, one that names its test files, a
+    `ddflow ci run`, which has a scope of its own) has nothing to leave."""
+    try:
+        scheduled = cfg.ci.full_suite_interval_s > 0
+    except AttributeError:  # a config double with no `[ci]`
+        return False
+    return (
+        scheduled
+        and cfg.gates.unit_tests_scope == "selected"
+        and it.kind != "phase"
+        and not it.promote_to
+        and _runs_whole_suite(GateDef(id="unit_tests", command=command))
+    )
+
+
+def _named_only(cfg, st, it, command: str, tree: Path, scope: Scope) -> Scope:
+    """``scope``'s whole suite replaced by the tests ddflow can name: what the change reaches
+    within the budget and the item's regression tests. ``deferred``: a pass of them is partial. With
+    none to name, or a command that cannot be narrowed to them, nothing runs."""
+    left = (
+        "the whole suite is left to the scheduled run ([ci].full_suite_interval_s); to run it "
+        'here, ask for it: [gates].unit_tests_scope = "full"'
+    )
+    if scope.scope == "selected":  # a selection over the budget: its cut tests await the run
+        return replace(scope, why=f"{scope.why}; {left}", deferred=True)
+    try:
+        base = it.base or cfg.worktree.base_ref or W.default_branch(W.repo_root(tree))
+        sel = select(tree, base, **limits(cfg))
+    except W.GitError:  # no base to compare with: only the regression tests can be named
+        sel = None
+    near, over = (sel.tests, sel.cut) if sel is not None else ([], [])
+    extra, wanted = _regression_beside(st, it, {t.path for t in near}, {t.path for t in over})
+    tests = [*near, *(Selected(t, "a regression test of the bug it fixes") for t in extra)]
+    cmd = run_command(command, [t.path for t in tests], tree) if tests else ""
+    if not cmd:
+        none = "no test to run in its place" if not tests else "the command cannot be narrowed"
+        return Scope("deferred", f"{scope.why}; {none}: {left}", changed_lines=scope.changed_lines)
+    return Scope(
+        "selected",
+        f"{scope.why}; {len(tests)} test(s) its change reaches run now, {left}",
+        command=cmd,
+        tests=tests,
+        changed_lines=scope.changed_lines,
+        cut=[t for t in over if t.path not in wanted],
+        cut_at=sel.cut_at if sel is not None else [],
+        max_files=cfg.gates.unit_tests_max_files,
+        deferred=True,
+    )
 
 
 def _with_the_cut(scope: Scope, command: str, tree: Path) -> Scope:
