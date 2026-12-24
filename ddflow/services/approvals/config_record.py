@@ -8,7 +8,7 @@ guard would have refused.
 
 What the record can and cannot show: it shows THAT a protected value changed outside ddflow. It
 does not show who changed it, and it proves nothing against a process that also rewrites the record
-(same user, same rights). The first record is the state it was made from: nothing before it is
+(same user, same rights). A record that cannot be read is said, never taken for "no change". The first record is the state it was made from: nothing before it is
 vouched for. It reports; it never changes which value applies.
 """
 
@@ -20,7 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ...adapters.fsio import LockTimeout, atomic_write, file_lock
+from ...adapters.fsio import LockTimeout, atomic_write, file_lock, read_text
 from ...adapters.toml import TomlLibIo
 from ...config import RENAMED, Config
 from ...config_sections._layers import read_toml
@@ -111,7 +111,7 @@ def loosened(before: Said, now: Said) -> list[str]:
 def _read(repo: Path) -> dict[str, Any] | None:
     """The record, {} when there is none yet, None when it cannot be read."""
     try:
-        data = json.loads(path_of(repo).read_text(encoding="utf-8"))
+        data = json.loads(read_text(path_of(repo)))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -174,6 +174,12 @@ def wrote(
 
 def note(repo: Path) -> str:
     """The one line doctor and the brief carry, "" when nothing changed outside ddflow."""
+    if _read(repo) is None:
+        return (
+            "may have changed outside ddflow: .ddflow/local/config-record.json cannot be read, so "
+            "nothing can be compared. The operator checks the config files, then deletes the record "
+            "from their own shell; the next look starts a new one."
+        )
     found = drift(repo)
     if not found:
         return ""

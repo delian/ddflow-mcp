@@ -7,6 +7,9 @@ edit that loosens nothing goes through.
 
 Only THIS project's files in force count: the primary checkout's committed and machine-local ones.
 A lane's own copy takes effect when it is merged, and another project's files are not this guard's.
+Ports and adapters: a service; files are read through `adapters.fsio`, the judgement is
+`approvals.config_guard`'s by way of `config_record`, and no new port is introduced.
+
 Not read: an interpreter's own file calls (`python -c`), a path held in a variable. What gets past
 is named by doctor and the brief (`approvals.config_record`).
 """
@@ -20,6 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fsio
 from .approvals import config_record as CR
 from .forbidden_discard import Refusal, _head
 
@@ -29,6 +33,8 @@ _REDIRECTS = re.compile(r"(?:>>?|>\||&>>?|>&)")
 _WRITERS = frozenset({"tee", "rm", "unlink", "shred", "truncate"})
 _COPIERS = frozenset({"cp", "mv", "install", "ln", "rsync"})
 _IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place.*")
+#: `-t DIR`, `-tDIR`, `-ft DIR`, `--target-directory DIR`, `--target-directory=DIR` (and a prefix).
+_INTO = re.compile(r"-[A-Za-su-z]*t(.*)|--t[a-z-]*(?:=(.*))?")
 _EDITORS = frozenset({"sed", "gsed", "perl", "ruby"})
 #: The names an edit tool gives its arguments, across harnesses.
 _CONTENT = ("content", "contents", "file_text")
@@ -60,10 +66,17 @@ def _targets(words: list[str]) -> list[str]:
 
 def _copied(name: str, args: list[str], operands: list[str]) -> list[str]:
     """What a copy writes: its destination and, where that is a directory, the file it gets there;
-    for `mv` also the source, which is gone afterwards."""
-    into = operands[-1:] + [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
-    there = [f"{d}/{posixpath.basename(src)}" for d in into for src in operands]
-    return [*(operands[:-1] if name == "mv" else []), *into, *there]
+    for `mv` also the source, which is gone afterwards. `-t DIR` names the directory first, in any
+    of its spellings; every other operand is then a source."""
+    into: list[str] = []
+    for i, a in enumerate(args):
+        if (got := _INTO.fullmatch(a)) is None:
+            continue
+        into.append(got[1] or got[2] or "".join(args[i + 1 : i + 2]))
+    sources = [o for o in operands if o not in into] if into else operands[:-1]
+    into = into or operands[-1:]
+    there = [f"{d}/{posixpath.basename(src)}" for d in into for src in sources]
+    return [*(sources if name == "mv" else []), *into, *there]
 
 
 def _in_force(root: Path) -> set[str]:
@@ -99,7 +112,10 @@ def _result(path: Path, args: Mapping[str, Any]) -> str | None:
         return whole
     many = args.get("edits")
     edits = many if isinstance(many, list) else [args]
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    try:
+        text = fsio.read_text(path, encoding="utf-8")
+    except FileNotFoundError:
+        text = ""
     for edit in edits:
         old, new = (
             (_first(edit, _OLD), _first(edit, _NEW)) if isinstance(edit, dict) else (None,) * 2

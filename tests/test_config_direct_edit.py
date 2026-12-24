@@ -46,8 +46,10 @@ def _config(repo, layer="file"):
 
 
 def _bash(repo, command, cwd=None):
-    _code, out, _err = _hook(repo, cwd or repo, "Bash", {"command": command})
-    return _denied(out)
+    code, out, err = _hook(repo, cwd or repo, "Bash", {"command": command})
+    why = _denied(out)
+    assert code == 0 and (why or (out, err) == ("", "")), out + err  # allowed is DECIDED: silent
+    return why
 
 
 # -- the shell -------------------------------------------------------------------------------
@@ -65,6 +67,10 @@ WRITES = [
     "echo '{}' > .ddflow/local/config-record.json",
     "cp /tmp/config.toml .ddflow/",
     "mv .ddflow/config.toml /tmp/x",
+    "cp -t .ddflow /tmp/config.toml",
+    "cp -ft .ddflow/local /tmp/a /tmp/config.toml",
+    "install --target-directory .ddflow /tmp/config.toml",
+    "mv --target-directory=.ddflow /tmp/config.toml",
 ]
 READS = [
     "cat .ddflow/config.toml",
@@ -74,6 +80,7 @@ READS = [
     "echo '> .ddflow/config.toml'",
     "echo x > config.toml",
     "cp notes.md .ddflow/local/",
+    "cp -t /tmp .ddflow/config.toml",
     "echo x > .ddflow/local/notes.log 2>&1",
     "ddflow config lease.ttl_s 60",
 ]
@@ -215,9 +222,15 @@ def test_an_agents_own_write_does_not_settle_another_change(proj):
     assert not done.error and _record().drift(proj) == ["approvals.auto_approve_after_retries"]
 
 
-def test_an_unreadable_file_or_record_is_no_finding_and_no_crash(proj):
+def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj):
     _doctor(proj)
+    _config(proj, "local").write_text(LOOSE)
     _record().path_of(proj).write_text("not json")
-    assert _record().drift(proj) == []
+    for text in (_doctor(proj), run_cli(proj, "brief")[1]):
+        assert "outside ddflow" in text and "config-record.json" in text
+
+
+def test_an_unreadable_config_file_is_its_own_finding(proj):
+    _doctor(proj)
     _config(proj, "local").write_text("not [toml")
     assert _record().drift(proj) == []
