@@ -747,6 +747,7 @@ stale_gate_evidence = "refuse"
 fresh_gates = ["ci", "unit_tests", "@reviewers"]
 pending_asks = "refuse"
 stale_pins = "warn"
+unapproved_pins = "refuse"
 tree_guards = "warn"
 fix_known_red = "tolerate"
 red_reconfirm_tries = 1

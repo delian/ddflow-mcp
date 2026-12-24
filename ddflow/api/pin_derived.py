@@ -6,13 +6,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import clock
 from ..core import outcome as O
 from ..services import pins as PN
 from ..services import pins_derived as PD
 from ..services import pins_written as PW
 from . import pin_evidence as PEV
-from ._base import _load
+from . import pin_vouch as PV
 
 
 @dataclass(frozen=True)
@@ -135,26 +134,9 @@ def route(
             True,
         )
     PW.record(primary, PW.written(repo, digests, files))
-    _record(primary, agent, redone, sorted(k for k, v in after.items() if before.get(k) != v))
+    changed = sorted(k for k, v in after.items() if before.get(k) != v)
+    PV.record_event(primary, agent, redone, changed, "check")
     return Derived(O.ok("pins", pins=_rows(rep), derived=redone), done)
-
-
-def _record(primary: Path, agent: str, names: list[str], changed: list[str]) -> None:
-    """The `pins.regenerated` event, on the agent's one claimed item (else `pins`)."""
-    log, cfg, st = _load(primary, agent)
-    now = clock.now_utc().timestamp()
-    held = [
-        i.id
-        for i in st.items.values()
-        if i.lease is not None
-        and i.lease.holder == log.agent_id
-        and i.lease.live(now, cfg.lease.grace_s)
-    ]
-    log.append(
-        "pins.regenerated",
-        held[0] if len(held) == 1 else "pins",
-        {"recipes": names, "files": changed, "proved": "check", "agent": log.agent_id},
-    )
 
 
 def agent_route(verb: str, check: bool, after_merge: bool, by_agent: bool) -> bool:

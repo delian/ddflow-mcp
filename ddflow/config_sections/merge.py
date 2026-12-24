@@ -45,6 +45,12 @@ class MergeConfig:
         choices=("warn", "refuse"),
         strictest=("refuse", "a merge whose tree carries a stale pin is refused naming it"),
     )
+    unapproved_pins: str = knob(
+        "refuse",
+        doc="What `ddflow merge` does when the branch changed a BEHAVIOURAL pin file (`[pins].behavioural`, or a recipe in neither list) to content no approval or person's run of `ddflow pins regenerate` put on record: the pin's test run with DDFLOW_UPDATE_GOLDEN=1 or `pytest --snapshot-update`, or an edit by hand. Pin files are left out of review staleness, so that approval is the only check on them. 'refuse' (default): the merge, and the completion of an item whose branch was landed by hand, are refused naming the files and the command (`ddflow pins regenerate --only NAME --approval request`), which also covers content already in the tree. 'warn': it lands and says so. What the branch got from its base (a sync, a clean merge or rebase of an approved change) is not counted. The pins and recipes are the target's, joined with the branch's. Strictest first: refuse, warn. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        choices=("warn", "refuse"),
+        strictest=("refuse", "a behavioural pin nobody approved does not land"),
+    )
     tree_guards: str = knob(
         "warn",
         doc="What `ddflow merge` does with the whole-tree checks (`[ci].tree_guards`, `[ci].tree_guards_command`) on the tree that would land, the branch merged with its target as it is now. They run before any git action, unless the item's ci already passed them on that same tree; a failure the target shows too, with the same text, is named and does not count. The outcome is recorded on the item as `tree_guards`. 'warn' (default): the branch lands and the progress lines name what failed. 'refuse': a check that failed, or that could not run, refuses the merge with the next command. 'off': they do not run. A merge queue landing is covered by the queue's own ci run while the target stands where that run found it. A merge that only opens a pull request runs none.",

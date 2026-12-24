@@ -1071,9 +1071,12 @@
   "pins.regenerated": {
    "fields": {
     "agent": ["str"],
+    "approval": ["str"],
     "files": ["list"],
     "proved": ["str"],
-    "recipes": ["list"]
+    "recipes": ["list"],
+    "shown": ["dict"],
+    "vouched": ["dict"]
    },
    "v": 1
   },

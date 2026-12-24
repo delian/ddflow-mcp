@@ -213,17 +213,25 @@ def test_a_list_without_the_word_checks_only_the_gates_it_names(repo):
     assert code == 0, text
 
 
+def _ask_for_pins(top, agent):
+    """``agent`` files a pin request: only a behavioural pin needs one, and the fixture's is
+    derived, so it is behavioural for this call alone."""
+    assert run_cli(top, "config", "pins.derived", "[]", "--local")[0] == 0
+    run_cli(top, "pins", "regenerate", "--approval", "request", agent=agent)
+    assert run_cli(top, "config", "pins.derived", '["demo"]', "--local")[0] == 0
+
+
 def test_a_released_queue_entry_waits_for_its_filers_pin_request(rp):  # noqa: F811
     """Bfc85d019fe: a release ends the lease, so the entry remembers who released it; that
     agent's pending pin re-record request parks the landing and is named."""
     _finish(rp, "T1")
     code, out, err = run_cli(rp, "--json", "queue", "add", "T1", "--release", agent="t1")
     assert code == 0 and json.loads(out)["released"] is True, out + err
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="someone-else")
+    _ask_for_pins(rp, "someone-else")
     asks = lambda: list(asks_of(fold(EventLog(rp).read_all(), strict=False)).values())  # noqa: E731
     theirs = [r["id"] for r in asks() if r["requested_by"] == "someone-else"]
     assert len(theirs) == 1, asks()
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
+    _ask_for_pins(rp, "t1")
     mine = [r["id"] for r in asks() if r["requested_by"] == "t1"]
     assert len(mine) == 1 and len(asks()) == 2, asks()
     code, out, err = run_cli(rp, "--json", "queue", "run", agent="integrator")
@@ -238,7 +246,7 @@ def test_a_new_holder_does_not_hide_the_releasing_agents_pin_request(rp):  # noq
     holds the landing, by that agent's own `merge` too."""
     _finish(rp, "T1")
     assert run_cli(rp, "queue", "add", "T1", "--release", agent="t1")[0] == 0
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
+    _ask_for_pins(rp, "t1")
     rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
     mine = [r["id"] for r in rows if r["requested_by"] == "t1"]
     assert len(mine) == 1, rows
@@ -252,7 +260,7 @@ def test_a_new_holder_does_not_hide_the_releasing_agents_pin_request(rp):  # noq
 def test_another_agents_pin_request_does_not_park_a_released_entry(rp):  # noqa: F811
     _finish(rp, "T1")
     assert run_cli(rp, "queue", "add", "T1", "--release", agent="t1")[0] == 0
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="someone-else")
+    _ask_for_pins(rp, "someone-else")
     rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
     assert [r["requested_by"] for r in rows] == ["someone-else"], rows
     code, out, err = run_cli(rp, "queue", "run", agent="integrator")
