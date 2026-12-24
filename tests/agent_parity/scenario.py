@@ -112,9 +112,10 @@ def step_stop(proj, worker):
 
 
 def _tokens_only(st: dict) -> bool:
-    """The stream reported its usage and no USD with it, so no budget stop can come: the stream's own
-    answer, where the time that has passed only measures the host (Bae094e6ff3)."""
-    usage = [e for e in st.get("events", []) if e["event"] in ("usage", "settled")]
+    """The stream reported a token count and no USD with it, so no budget stop can come: the stream's
+    own answer, where the time that has passed only measures the host (Bae094e6ff3). Prose settles
+    too (kilo, opencode) and says nothing about usage: an event without tokens is not an answer."""
+    usage = [e for e in st.get("events", []) if "tokens" in e["fields"]]
     return bool(usage) and not any("cost" in e["fields"] for e in usage)
 
 

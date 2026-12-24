@@ -58,7 +58,8 @@ def test_a_failed_assertion_is_a_failed_cell_not_a_pass(proj):  # noqa: F811
 
 class LateLane(Proj):
     """A lane on a loaded host, with no process: the clock is virtual, one status call costs 4 s,
-    ``events`` are visible from the start and the budget stop lands at ``ends_at``."""
+    ``events`` are what one status call shows after another (the last one stays), and the budget
+    stop lands at ``ends_at``."""
 
     def __init__(self, tmp_path, monkeypatch, events, ends_at=float("inf")):
         super().__init__(tmp_path, tmp_path)
@@ -85,7 +86,8 @@ class LateLane(Proj):
     def status(self, lane):
         self._pass(4.0)
         state = "ended" if self.clock >= self.ends_at else "running"
-        return {"state": state, "events": self.events, "resumes": self.resumed}
+        shown = self.events.pop(0) if len(self.events) > 1 else self.events[0]
+        return {"state": state, "events": shown, "resumes": self.resumed}
 
     def ended(self, lane):
         return [{"class": "budget_stopped"}] if self.clock >= self.ends_at else []
@@ -96,19 +98,26 @@ def _event(name, **fields):
 
 
 def test_a_budget_stop_that_lands_late_is_still_played(tmp_path, monkeypatch):
-    late = LateLane(tmp_path, monkeypatch, [_event("usage", cost=5.0)], ends_at=100.0)
+    late = LateLane(tmp_path, monkeypatch, [[_event("usage", tokens=7, cost=5.0)]], ends_at=100.0)
     assert S.play(late, "kilo", "quota-pause-resume") == (P.FAKE_RUN, "")
     assert late.resumed == 1
 
 
+def test_prose_seen_before_the_usage_is_not_a_token_only_stream(tmp_path, monkeypatch):
+    prose = _event("settled", text="working")
+    seen = [[prose], [prose, _event("usage", tokens=7, cost=5.0)]]
+    late = LateLane(tmp_path, monkeypatch, seen, ends_at=30.0)
+    assert S.play(late, "kilo", "quota-pause-resume") == (P.FAKE_RUN, "")
+
+
 @pytest.mark.parametrize("name", ["usage", "settled"])
 def test_a_token_only_stream_is_not_run_as_soon_as_it_says_so(tmp_path, monkeypatch, name):
-    lane = LateLane(tmp_path, monkeypatch, [_event(name, tokens=50_000_000)])
+    lane = LateLane(tmp_path, monkeypatch, [[_event(name, tokens=50_000_000)]])
     assert S.play(lane, "hermes", "quota-pause-resume")[0] == P.NOT_RUN
     assert lane.clock < 16, "waited for a time although the stream had already answered"
 
 
 def test_a_budget_stop_that_never_comes_is_a_failed_cell(tmp_path, monkeypatch):
-    lane = LateLane(tmp_path, monkeypatch, [_event("usage", cost=5.0)])
+    lane = LateLane(tmp_path, monkeypatch, [[_event("usage", tokens=7, cost=5.0)]])
     state, note = S.play(lane, "kilo", "quota-pause-resume")
     assert state == P.FAILED and "budget stop" in note, note
