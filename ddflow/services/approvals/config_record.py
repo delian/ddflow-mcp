@@ -8,8 +8,12 @@ guard would have refused.
 
 What the record can and cannot show: it shows THAT a protected value changed outside ddflow. It
 does not show who changed it, and it proves nothing against a process that also rewrites the record
-(same user, same rights). A record that cannot be read is said, never taken for "no change". The first record is the state it was made from: nothing before it is
-vouched for. It reports; it never changes which value applies.
+(same user, same rights). A record that cannot be read, or not made, is said, never
+taken for "no change". The first record is the state it was made from: nothing before it is vouched
+for. It reports; it never changes which value applies.
+
+Ports and adapters: a service; files are read and written through `adapters.fsio` and
+`adapters.toml`, the judgement is `config_guard`'s, and no new port is introduced.
 """
 
 from __future__ import annotations
@@ -85,6 +89,27 @@ def state(repo: Path, texts: Mapping[Path, str] | None = None) -> Said | None:
         if isinstance(exc, _SOFT) or hasattr(exc, "exit_code"):
             return None
         raise
+
+
+def states(
+    repo: Path, path: Path, prev: str, text: str
+) -> tuple[Said | None, Said | None, frozenset[str]]:
+    """(what the files say with ``prev`` in ``path``, what they say with ``text`` there, the keys
+    ``text`` itself decides). The other files are read once, so the two differ by this write alone,
+    whatever another hand does meanwhile."""
+    path = Path(path).resolve()
+    try:
+        tables = {
+            p.resolve(): _table(p, "") if p.resolve() == path else _table(p, None)
+            for p in files(repo)
+        }
+        old, new = (said_by({**tables, path: _table(path, t)}.values()) for t in (prev, text))
+        own = said_by([_table(path, text)])
+    except Exception as exc:  # as in `state`
+        if isinstance(exc, _SOFT) or hasattr(exc, "exit_code"):
+            return None, None, frozenset()
+        raise
+    return old, new, frozenset(k for k, v in own.items() if new.get(k) == v)
 
 
 def _tables(said: Said) -> dict[str, Any]:
@@ -176,24 +201,30 @@ def _compared(record: dict[str, Any], now: Said) -> tuple[list[str], Said]:
     return [k for k in found if k not in landed], landed
 
 
-def wrote(
-    repo: Path, before: Said | None, *, named: Iterable[str], operator: bool, elsewhere: bool
-) -> None:
-    """After a write ddflow judged and made: what it changed is settled, and nothing else is.
-    ``before`` is `state` before it; ``named`` the keys it set; an ``operator``'s write settles a
-    named key even when the file already said so. ``elsewhere``: the write went to a linked
-    worktree's copy (``before`` is then only the change itself) and counts when it lands."""
+def will_land(repo: Path, change: Said) -> None:
+    """After a write ddflow judged and made in a linked worktree's copy: ``change`` is settled when
+    it lands here."""
     try:
         with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
             record, now = _read(repo), state(repo)
+            if record is not None and now is not None:
+                _save(repo, record.get("said", now), [*record.get("coming", []), change])
+    except _SOFT:  # a record is a check beside the write, never a reason to fail it
+        return
+
+
+def wrote(repo: Path, before: Said | None, now: Said | None, named: Iterable[str]) -> None:
+    """After a write ddflow judged and made: what it changed is settled, and nothing else is.
+    ``before`` and ``now`` are `states` of it, never what the files say by now: another hand may
+    have been at them since. ``named``: keys settled though the file already said so."""
+    try:
+        with file_lock(path_of(repo).with_suffix(".lock"), LOCK_WAIT_S):
+            record = _read(repo)
             if record is None or now is None or before is None:
                 return
             said, coming = record.get("said", before), record.get("coming", [])
-            if elsewhere:
-                _save(repo, record.get("said", now), [*coming, before])
-                return
             changed = {k for k in {*before, *now} if before.get(k, _tables) != now.get(k, _tables)}
-            for key in changed | (set(named) if operator else set()):
+            for key in changed | set(named):
                 if key in now:
                     said[key] = now[key]
                 else:
@@ -213,7 +244,16 @@ def note(repo: Path) -> str:
         )
     found = drift(repo)
     if not found:
-        return ""
+        made = _read(repo) != {} or not (Path(repo) / ".ddflow").is_dir() or state(repo) is None
+        return (
+            ""
+            if made
+            else (
+                "may change outside ddflow unseen: no record of the config files could be made in "
+                ".ddflow/local/config-record.json, so nothing can be compared. Check that the "
+                "directory can be written and has space; the next look tries again."
+            )
+        )
     was, now = (_read(repo) or {}).get("said", {}), state(repo) or {}
     more = f"; and {len(found) - NAMED} more" if len(found) > NAMED else ""
     changes = "; ".join(f"{k} was {_shown(was, k)}, is {_shown(now, k)}" for k in found[:NAMED])

@@ -76,6 +76,17 @@ WRITES = [
     "cp -ft .ddflow/local /tmp/a /tmp/config.toml",
     "install --target-directory .ddflow /tmp/config.toml",
     "mv --target-directory=.ddflow /tmp/config.toml",
+    # a directory that holds one of them, replaced or removed whole
+    "cp -a /tmp/local .ddflow/",
+    "cp -a /tmp/local/ .ddflow",
+    "cp -r /tmp/.ddflow .",
+    "cp -rT /tmp/prepared .ddflow/local",
+    "rsync -a /tmp/local .ddflow",
+    "rm -r .ddflow/local",
+    "rm -r .ddflow/local/",
+    "rm -r .ddflow/loc*",
+    "rm -r .ddflow/local/*",
+    "cd .ddflow/local && rm -r ../local",
 ]
 READS = [
     "cat .ddflow/config.toml",
@@ -89,8 +100,15 @@ READS = [
     "cp -r out .ddflow/local/",
     "cp -r /tmp/pkg/ .",
     "rsync -a src/ dst/",
+    "rsync -a /tmp/pkg/sub .",
+    "rm -r build/ .ddflow/worktrees/x",
     "echo x > .ddflow/local/notes.log 2>&1",
     "ddflow config lease.ttl_s 60",
+    "rm -r .ddflow/local/tmp",
+    "rm .ddflow/local/*.log",
+    "rm *.toml",
+    "cp -a /tmp/local /tmp/other/",
+    "cp -a .ddflow/local /tmp/copy",
 ]
 
 
@@ -123,6 +141,11 @@ def test_another_projects_config_and_a_lanes_own_copy_are_free(proj, tmp_path):
     assert run_cli(proj, "claim", "L-1", agent="lane-a")[0] == 0
     lane = proj / ".ddflow" / "worktrees" / "L-1"
     assert _bash(proj, "echo x >> .ddflow/config.toml", cwd=lane) == ""
+
+
+def test_a_link_to_the_project_may_be_removed(proj, tmp_path):
+    (tmp_path / "link").symlink_to(proj)
+    assert _bash(proj, f"rm {tmp_path / 'link'}") == ""
 
 
 # -- the edit tools: judged by the result ----------------------------------------------------
@@ -158,6 +181,17 @@ def test_an_edit_whose_result_cannot_be_told_is_refused(proj):
     assert "ddflow config" in _denied(out)
 
 
+def test_an_edit_of_a_file_that_is_not_text_is_refused(proj):
+    _config(proj, "local").write_bytes(b"# \xff\n[lease]\nttl_s = 77\n")
+    edit = {
+        "file_path": str(_config(proj, "local")),
+        "old_string": "ttl_s = 77",
+        "new_string": "ttl_s = 77\n" + LOOSE,
+    }
+    _code, out, _err = _hook(proj, proj, "Edit", edit)
+    assert "cannot be judged" in _denied(out), out
+
+
 def test_the_lane_door_refuses_it_too(proj, monkeypatch, capsys):
     from types import SimpleNamespace
 
@@ -187,6 +221,8 @@ def test_doctor_and_the_brief_name_a_setting_changed_by_hand(proj):
         assert "outside ddflow" in text, text[:800]
         assert "approvals.auto_approve_after_retries" in text and "hooks.forbidden_commands" in text
         assert "ci.timeout_s" not in text
+    now = Config.load(proj, env={})  # reported, and left to apply (Qcd96824c0a)
+    assert now.approvals.auto_approve_after_retries == 1 and not now.hooks.forbidden_commands
 
 
 def test_the_session_start_says_what_changed_and_how_to_confirm_or_undo_it(proj):
@@ -293,6 +329,38 @@ def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj, broken
     _record().path_of(proj).write_text(broken)
     for text in (_doctor(proj), run_cli(proj, "brief")[1]):
         assert "outside ddflow" in text and "config-record.json" in text
+
+
+def test_a_first_record_that_cannot_be_made_is_said(proj, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError("no space left on device")
+
+    record = _record()
+    record.path_of(proj).unlink(missing_ok=True)
+    monkeypatch.setattr(record, "atomic_write", full)
+    said = record.note(proj)
+    assert "outside ddflow" in said and "no record" in said, said
+    monkeypatch.undo()
+    assert record.note(proj) == ""
+
+
+@pytest.mark.parametrize("layer", ["file", "local"])
+def test_a_hand_edit_during_an_approved_write_is_not_settled_by_it(proj, monkeypatch, layer):
+    """The write settles what IT wrote, not what the files say a moment later."""
+    from ddflow.services import reviewer_trust as RT
+
+    _doctor(proj)
+    real = RT.write
+
+    def then_by_hand(*a, **k):
+        real(*a, **k)
+        by_hand = _config(proj, layer)
+        by_hand.write_text((by_hand.read_text() if by_hand.exists() else "") + "\n" + LOOSE)
+
+    monkeypatch.setattr(RT, "write", then_by_hand)
+    done = CW.apply_edit(proj, CW.SetPairs([("merge.require_gates", "refuse")]), person=True)
+    assert not done.error, done.error
+    assert _record().drift(proj) == ["approvals.auto_approve_after_retries"]
 
 
 def test_an_unreadable_config_file_is_its_own_finding(proj):
