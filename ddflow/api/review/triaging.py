@@ -53,7 +53,7 @@ from .triaging_settle import (  # noqa: F401  (the names this module's callers a
     _held_and_settled,
     _hold_shape,
     _movement_is_confirmed_fix,
-    _record_settled,
+    _record_refutation_pass,
     _release_settled,
     _revoke_refutation_pass,
     _settle_after_cap,
@@ -542,27 +542,6 @@ def _moved_for(repo: Path, cfg, st, item: str, gate: str) -> list[str] | None:
         return []
     wt, _held = item_tree(repo, cfg, st, it, None)
     return _filtered_moved(repo, it, wt, ev, cfg)
-
-
-def _record_refutation_pass(log, cfg, it, gate: str, rec, counts: dict[str, int]) -> None:
-    """Record ``gate``'s failed round ``rec`` passed ON REFUTATION, each probe as evidence."""
-    mine = it.triage.get(gate, {})
-    found = LB.full(rec.evidence or {}).get("chunk_findings") or []
-    refutations = [
-        {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
-        for n, f in enumerate(found, 1)
-        if mine.get(f["digest"], {}).get("verdict") == "refuted"
-    ]
-    mark = {
-        "passed_on_refutation": {
-            "refuted": counts["refuted"],
-            "confirmed": counts["confirmed"],
-            "rounds": _rounds_used(it, gate),
-            "max_rounds": cfg.review.max_rounds,
-            "refutations": refutations,
-        }
-    }
-    _record_settled(log, cfg, it, gate, {**(rec.evidence or {}), **mark}, rec.by)
 
 
 def _pass_on_refutation(

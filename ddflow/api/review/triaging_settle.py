@@ -6,6 +6,7 @@ from typing import Any
 
 from ...core import outcome as O
 from ...services import gates as GD
+from ...services import logblobs as LB
 from ...services.gates.failed_review import _complete_full_review, _findings_payload
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -65,6 +66,27 @@ def _settle_mark(counts: dict[str, int], used: int, cap: int) -> dict[str, Any]:
 def _record_settled(log, cfg, it, gate: str, evidence: dict[str, Any], by: str) -> None:
     """Record ``gate`` passed on its settled triage, credited to ``by``, the round's reviewer."""
     GD.record(log, cfg, it.id, gate, "passed", reason="", evidence=evidence, by=by)
+
+
+def _record_refutation_pass(log, cfg, it, gate: str, rec, counts: dict[str, int]) -> None:
+    """Record ``gate``'s failed round ``rec`` passed ON REFUTATION, each probe as evidence."""
+    mine = it.triage.get(gate, {})
+    found = LB.full(rec.evidence or {}).get("chunk_findings") or []
+    refutations = [
+        {"finding": n, "digest": f["digest"], "probe": mine[f["digest"]].get("probe", "")}
+        for n, f in enumerate(found, 1)
+        if mine.get(f["digest"], {}).get("verdict") == "refuted"
+    ]
+    mark = {
+        "passed_on_refutation": {
+            "refuted": counts["refuted"],
+            "confirmed": counts["confirmed"],
+            "rounds": _rounds_used(it, gate),
+            "max_rounds": cfg.review.max_rounds,
+            "refutations": refutations,
+        }
+    }
+    _record_settled(log, cfg, it, gate, {**(rec.evidence or {}), **mark}, rec.by)
 
 
 def _release_settled(
