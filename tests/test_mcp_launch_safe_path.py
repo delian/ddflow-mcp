@@ -141,7 +141,7 @@ def _argvs(source: str) -> list[list[str]]:
     """The literal argument lists in ``source`` that start Python on ddflow."""
     out = []
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.List):
+        if isinstance(node, (ast.List, ast.Tuple)):
             words = [e.value if isinstance(e, ast.Constant) else "" for e in node.elts]
             text = [w for w in words if isinstance(w, str)]
             for flag, code in (("-m", ("ddflow",)), ("-c", ("from ddflow", "import ddflow"))):
@@ -189,8 +189,19 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
         ({"command": sys.executable, "args": ["-P", "-m", "ddflow.surfaces.mcp"]}, False),
         ({"command": sys.executable, "args": ["-EP", "-m", "ddflow"]}, False),
         ({"command": sys.executable, "args": ["-I", "-m", "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-Pm", "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-W", "ignore", "-m", "ddflow"]}, True),
+        ({"command": sys.executable, "args": ["-WIgnore", "-X", "P", "-m", "ddflow"]}, True),
+        ({"command": sys.executable, "args": ["-W", "ignore", "-P", "-m", "ddflow"]}, False),
+        (
+            {"command": "python3", "args": ["--check-hash-based-pycs", "always", "-m", "ddflow"]},
+            True,
+        ),
+        ({"command": sys.executable, "args": ["-c", "x", "-m", "ddflow"]}, False),
+        ({"command": sys.executable, "args": ["-m"]}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": "1"}}, False),
         ({**OLD, "env": {"PYTHONSAFEPATH": ""}}, True),
+        ({"command": "python", "args": ["-E", *OLD["args"]], "env": {"PYTHONSAFEPATH": "1"}}, True),
         ({"command": "uvx", "args": ["ddflow-mcp"]}, False),
         ({"command": "/venv/bin/ddflow-mcp", "args": ["-m", "x"]}, False),
         ({"command": sys.executable, "args": ["-m", "other"]}, False),
@@ -202,6 +213,40 @@ def test_a_new_line_that_starts_ddflow_is_safe_or_says_why():
 )
 def test_an_unsafe_entry_is_recognised(entry, unsafe):
     assert LA.runs_cwd_code(entry) is unsafe
+
+
+@pytest.mark.parametrize("safe_env", ["", "1"], ids=["plain", "PYTHONSAFEPATH"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        [],
+        ["-P"],
+        ["-u"],
+        ["-W", "ignore"],
+        ["-WIgnore"],
+        ["-X", "utf8"],
+        ["-W", "ignore", "-P"],
+        ["-E"],
+        ["-EP"],
+        ["-I"],
+        ["--check-hash-based-pycs", "always"],
+    ],
+    ids=" ".join,
+)
+def test_the_verdict_is_what_python_does(lane, options, safe_env):
+    """The predicate against the interpreter, not against a reading of its manual."""
+    tree, marker = lane
+    args = [*options, "-m", "ddflow"]
+    env = {"PYTHONPATH": str(ROOT), "PYTHONSAFEPATH": safe_env}
+    subprocess.run(
+        [sys.executable, *args, "--version"],
+        cwd=tree,
+        env={**_env(), **env},
+        capture_output=True,
+        timeout=120,
+    )
+    said = LA.runs_cwd_code({"command": sys.executable, "args": args, "env": env})
+    assert said is marker.exists()
 
 
 def _write(repo: Path, entry: dict) -> Path:

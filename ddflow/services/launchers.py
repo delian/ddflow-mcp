@@ -180,21 +180,39 @@ def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
         yield rel, entry
 
 
+def _module_run(args: list[str]) -> tuple[str, str]:
+    """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
+    ("", "") when they run something else."""
+    flags, rest = "", iter(args)
+    for word in rest:
+        if word in ("-", "--") or not word.startswith("-"):
+            break  # a script, or its standard input
+        if word.startswith("--"):
+            if word == "--check-hash-based-pycs":
+                next(rest, "")
+            continue
+        for at, letter in enumerate(word[1:], 2):
+            if letter in "mcWX":  # takes the rest of the word, or the next one
+                value = word[at:] or next(rest, "")
+                if letter in "mc":
+                    return (value, flags) if letter == "m" else ("", "")
+                break
+            flags += letter
+    return "", ""
+
+
 def runs_cwd_code(entry: Any) -> bool:
     """Whether an MCP entry starts Python on ddflow without keeping the working directory off
     its path: the server then runs whatever `ddflow` lies in the folder the agent stands in
     (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off."""
     argv = _launch_of(entry)
-    if argv is None or "-m" not in argv[1]:
+    if argv is None or "python" not in Path(argv[0]).name.lower():
         return False
-    args = argv[1]
-    at = args.index("-m")
-    module = args[at + 1] if at + 1 < len(args) else ""
-    if module.partition(".")[0] != "ddflow" or not all(a.startswith("-") for a in args[:at]):
+    module, flags = _module_run(argv[1])
+    if module.partition(".")[0] != "ddflow" or set(flags) & {"P", "I"}:
         return False
-    if any(set(a) & {"P", "I"} for a in args[:at] if not a.startswith("--")):
-        return False
-    return not _entry_parts(entry)[1].get(SAFE_PATH)
+    # With `-E` Python reads none of its environment variables, this one included.
+    return "E" in flags or not _entry_parts(entry)[1].get(SAFE_PATH)
 
 
 def _written_by_us(entry: Any) -> bool:
