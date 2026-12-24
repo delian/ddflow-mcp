@@ -2607,13 +2607,16 @@
           tests-gate-defaults-to-whole-suite): with no such ci the gate refuses and
           says to rerun ci, and where only a fallback would take the whole suite (a
           larger task, a failed ci, a changed hub module, no test reaches the change,
-          git cannot say what changed, a command that cannot be narrowed) the tests
-          the change reaches run now, a pass is recorded PARTIAL, never passed, and
-          the whole suite is left to the scheduled run. It runs here only for 'full',
-          for a phase or a promotion, with `[ci].full_suite_interval_s = 0` (no
-          scheduled run) or for a caller's recorded --force, and says so before it
-          starts. Change it for the project (`ddflow config gates.unit_tests_scope
-          full`), for this machine (add --local), per run
+          git cannot say what changed, a command that cannot be narrowed) and the
+          scheduled run can judge the suite, the tests the change reaches run now, a
+          pass is recorded PARTIAL, never passed, and the whole suite is left to the
+          scheduled run. It runs here only for 'full', for a phase or a promotion,
+          with `[ci].full_suite_interval_s = 0` (no scheduled run), for a suite the
+          scheduled run cannot judge (no `[test_runner]` adapter reads the command,
+          such as `make check` or `npm test`; a command or test config that leaves
+          tests out; an item with no branch to merge) or for --force on the run, and
+          says so before it starts. Change it for the project (`ddflow config
+          gates.unit_tests_scope full`), for this machine (add --local), per run
           (DDFLOW_GATES_UNIT_TESTS_SCOPE), or over MCP with `ddflow_configure`. An
           unrecognised value in a config file is warned about, reported by `doctor`
           and falls back to 'full', the strictest (runs the whole suite at the gate,
