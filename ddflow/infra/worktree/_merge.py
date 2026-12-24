@@ -125,8 +125,11 @@ def _merge_into(
         )
     wt_root = (root / cfg.worktree.root).resolve()
     where = checked_out_at(root, target)
-    if where is not None and _clear_own_throwaway(root, wt_root, where, target):
-        where = checked_out_at(root, target)
+    if where is not None:
+        kept = _clear_own_throwaway(root, wt_root, where, target)
+        if kept:
+            return G.GitResult(GIT_REFUSED, "", kept, attempted=False)
+        where = where if kept is None else checked_out_at(root, target)
     if where is not None and where.resolve() != root.resolve():
         return G.GitResult(
             GIT_REFUSED,

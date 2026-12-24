@@ -24,7 +24,7 @@ def _attempt(
     """One recorded run of git's merge: its result, and how to recognise what it leaves."""
     token = _new_merge_attempt()
     try:
-        begun = LEFT.begin(tree, token, source, start)
+        begun = LEFT.begin(tree, token, source, start, longest_s=_longest(cfg))
     except LEFT.CannotRecord as exc:
         refused = G.GitResult(
             GIT_REFUSED,
@@ -36,6 +36,14 @@ def _attempt(
         return refused, _observe_merge_attempt(tree, token, source, squash=squash)
     r = _merge_retrying_stash(tree, _merge_attempt_args(args, token), cfg)
     return r, replace(_observe_merge_attempt(tree, token, source, squash=squash), begun=begun)
+
+
+def _longest(cfg: Config) -> float:
+    """The longest one recorded attempt may keep git busy: every retry of the merge and the commit
+    that concludes a squash at git's timeout each, with the pauses in between."""
+    tries = max(1, cfg.worktree.stash_retries)
+    pauses = cfg.worktree.stash_retry_pause_s * 2**tries
+    return (tries + 1) * G.GIT_TIMEOUT + pauses
 
 
 def _put_back(tree: Path, source: str, start: str, *, provenance: object):
@@ -57,15 +65,22 @@ def _put_back_failed(tree: Path, r: G.GitResult, problems: list[str]) -> G.GitRe
     )
 
 
+def _contains(tree: Path, commit: str, source: str) -> bool | None:
+    """Is ``source`` in ``commit``'s history? None when git cannot say, which is not "no"."""
+    r = _W.git(tree, "merge-base", "--is-ancestor", source, commit)
+    return {0: True, 1: False}.get(r.code)
+
+
 def _recorded_without_files(tree: Path, source: str, start: str) -> G.GitResult | None:
     """A refusal when a commit made while this merge ran took ``source`` as a parent but not all
     its files (Bf355bd43db): git would answer "Already up to date" and the work would be lost. A
     peer that landed the same branch whole is no such commit."""
-    if _W.git(tree, "merge-base", "--is-ancestor", source, start).ok:
+    if _contains(tree, start, source) is True:
         return None
-    if not _W.git(tree, "merge-base", "--is-ancestor", source, "HEAD").ok:
+    here = _contains(tree, "HEAD", source)
+    if here is False:
         return None
-    missing = LEFT.missing_from_head(tree, source, start)
+    missing = LEFT.missing_from_head(tree, source, start) if here else None
     if missing == []:
         return None
     what = (
@@ -156,14 +171,20 @@ def _throwaway_prefix(target: str) -> str:
     return f".merge-{_W.safe_name(target)}-"
 
 
-def _clear_own_throwaway(root: Path, wt_root: Path, where: Path, target: str) -> bool:
+def _clear_own_throwaway(root: Path, wt_root: Path, where: Path, target: str) -> str | None:
     """Remove the temporary worktree a killed merge into ``target`` left: it keeps the branch
     checked out, so every later merge into it would be refused. Only ddflow makes one of that
-    name, only while it holds this repository's merge lock, and the lock is ours now. True when
-    there was one; its directory holds nothing but the checkout of ``target``."""
+    name, only while it holds this repository's merge lock, and the lock is ours now. None when
+    ``where`` is not such a one, "" when it was removed, else why it was kept: its git still runs,
+    or somebody changed files in it since."""
     if where.parent.resolve() != wt_root or not where.name.startswith(_throwaway_prefix(target)):
-        return False
+        return None
+    if kept := LEFT.recover(where):
+        return kept
+    changed = G.parse_status(_W.git(where, "status", "--porcelain", z=True))
+    if changed is None or any(set(entry.xy) - set(" D") for entry in changed):
+        return f"{where}, left by a killed merge into {target}, holds changes, so it was kept"
     _W.git(root, "worktree", "remove", "--force", "--force", str(where))
     fsio.rmtree(where)  # before the prune, which drops only what has no directory any more
     _W.git(root, "worktree", "prune")
-    return True
+    return ""

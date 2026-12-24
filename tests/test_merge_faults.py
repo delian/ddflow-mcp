@@ -16,6 +16,7 @@ import pytest
 from test_merge_leaves_nothing import DELETES, dirty_repo, killed, merge, snapshot
 from test_merge_two_at_once import hook, landed, run
 
+from ddflow.adapters import procscan
 from ddflow.config import Config
 from ddflow.infra import fsio as RFS
 from ddflow.infra import git as G
@@ -252,3 +253,68 @@ def test_a_worktree_somebody_works_in_is_never_cleared_for_a_merge(tmp_path):
     r = W.merge_into(repo, Config(), "develop", "a", message="merge a")
     assert not r.ok and "is checked out in the worktree" in r.err
     assert theirs.is_dir()
+
+
+def test_the_temporary_worktree_is_kept_while_its_git_runs_or_somebody_edits_it(
+    tmp_path, monkeypatch
+):
+    repo = dirty_repo(tmp_path)
+    run(repo, "branch", "develop", "main")
+    left = repo / ".ddflow" / "worktrees" / ".merge-develop-x1"
+    run(repo, "worktree", "add", "-q", str(left), "develop")
+    LEFT.begin(left, "0" * 32, "a", run(repo, "rev-parse", "develop"))
+    alive = procscan.ProcInfo(4242, 1, "git", ("git", "merge", "0" * 32), 0)
+    table = {"available": lambda self: True, "snapshot": lambda self: [alive]}
+    monkeypatch.setattr(procscan, "DEFAULT", type("Table", (), table)())
+    r = W.merge_into(repo, Config(), "develop", "a", message="m")
+    assert not r.ok and "still finishing" in r.err and left.is_dir()
+    monkeypatch.undo()
+    (left / "code.py").write_text("resolved by a person\n")
+    r = W.merge_into(repo, Config(), "develop", "a", message="m")
+    assert not r.ok and "holds changes" in r.err
+    assert (left / "code.py").read_text() == "resolved by a person\n"
+
+
+@pytest.mark.parametrize("open_", ["staged", "nothing"])
+def test_a_damaged_record_is_dropped_only_when_nothing_is_left(tmp_path, open_):
+    repo = dirty_repo(tmp_path)
+    if open_ == "staged":
+        killed(repo)
+    record = repo / ".git" / LEFT.RECORD
+    record.write_text("{")
+    before = snapshot(repo)
+    r = merge(repo, "b")
+    if open_ == "nothing":
+        assert r.ok and not record.exists()
+        return
+    assert not r.ok and str(record) in r.err and "cannot be read" in r.err
+    assert snapshot(repo) == before and record.exists()
+
+
+def test_an_ancestry_git_cannot_answer_is_not_a_landing(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergeattempt as MA
+
+    repo = dirty_repo(tmp_path)
+    start = run(repo, "rev-parse", "HEAD")
+    real = W.git
+    monkeypatch.setattr(
+        W, "git", lambda t, *a, **k: TIMED_OUT if a[-1] == "HEAD" else real(t, *a, **k)
+    )
+    refused = MA._recorded_without_files(repo, "a", start)
+    assert refused is not None and not refused.ok and "could not say" in refused.err
+
+
+def test_an_event_commit_whose_ref_moved_before_the_timeout_is_made(tmp_path, monkeypatch):
+    from ddflow.services import eventcommit as EC
+
+    repo = dirty_repo(tmp_path)
+    real = W.git
+
+    def git(tree, *a, **kw):
+        r = real(tree, *a, **kw)
+        return TIMED_OUT if a[:1] == ("update-ref",) else r
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha == run(repo, "rev-parse", "HEAD") and note == ""
+    assert run(repo, "diff", "--cached", "--name-only") == ""

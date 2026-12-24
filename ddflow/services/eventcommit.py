@@ -360,9 +360,9 @@ def _commit_on_head(
         if not new.ok:
             return "", (new.err or new.out).strip()[-300:]
         moved = W.git(repo, "update-ref", "-m", "commit: event log", "HEAD", new.out, base)
-        if moved.ok:
+        now = "" if moved.ok else W.rev(repo, "HEAD")
+        if moved.ok or now == new.out:  # git may move HEAD and still run out of time
             return note, ""
-        now = W.rev(repo, "HEAD")
         if now == base:
             return "", (moved.err or moved.out).strip()[-300:]
         theirs = W.git(repo, "diff", "--name-only", "--no-renames", base, now, z=True).paths()

@@ -424,7 +424,7 @@ def test_a_host_without_a_process_table_waits_the_old_git_out(tmp_path, monkeypa
     assert not r.ok and not r.attempted and "cannot say" in r.err
     assert snapshot(repo) == before
     record = repo / ".git" / LEFT.RECORD
-    long_ago = record.stat().st_mtime - 2 * G.GIT_TIMEOUT - 1
+    long_ago = record.stat().st_mtime - LEFT.recorded(repo).longest_s - 1
     os.utime(record, (long_ago, long_ago))
     assert merge(repo, "b").ok and landed(repo, "b")
 
@@ -443,7 +443,7 @@ def test_a_record_with_a_malformed_token_is_unreadable(tmp_path, token):
     repo = dirty_repo(tmp_path)
     oid = run(repo, "rev-parse", "HEAD")
     row = {"token": token, "start": oid, "source": run(repo, "rev-parse", "a")}
-    row |= {"name": "a", "before": [], "squash_msg": None}
+    row |= {"name": "a", "before": [], "squash_msg": None, "longest_s": 600.0}
     (repo / ".git" / LEFT.RECORD).write_text(json.dumps(row))
     assert LEFT.recorded(repo) is None
     assert merge(repo).ok

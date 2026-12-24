@@ -50,6 +50,8 @@ class Attempt:
     before: tuple[str, ...] | None
     #: SQUASH_MSG's identity before it: a squash staged by somebody else since has another one.
     squash_msg: tuple[int, ...] | None = None
+    #: The longest its git may run, for a host that cannot list processes.
+    longest_s: float = 2.0 * G.GIT_TIMEOUT
 
 
 def _record_path(tree: Path) -> Path | None:
@@ -75,7 +77,9 @@ def _own_beforehand(tree: Path, start: str, oid: str) -> list[str] | None:
     return own
 
 
-def begin(tree: Path, token: str, source: str, start: str) -> Attempt:
+def begin(
+    tree: Path, token: str, source: str, start: str, *, longest_s: float = 2.0 * G.GIT_TIMEOUT
+) -> Attempt:
     """Record the attempt that is about to run; the record outlives a killed process."""
     oid = MP._commit_oid(tree, source)
     listed = _W.git(tree, "status", "--porcelain", "--untracked-files=all", z=True)
@@ -88,12 +92,15 @@ def begin(tree: Path, token: str, source: str, start: str) -> Attempt:
         dirty = {p for entry in changed for p in entry.paths}
         before = tuple(p for p in own if p in dirty)
     squash = MP._path_identity(MP._git_path(tree, "SQUASH_MSG"))
-    attempt = Attempt(token, start, oid, source, before, squash)
+    attempt = Attempt(token, start, oid, source, before, squash, longest_s)
     where = _record_path(tree)
     if where is None:
         raise CannotRecord("git could not say where its state is kept")
+    body = json.dumps(asdict(attempt))
+    if len(body.encode()) > MP._MERGE_MSG_MAX_BYTES:
+        raise CannotRecord("too many of the merge's own paths are changed here already")
     try:
-        RFS.atomic_write(where, json.dumps(asdict(attempt)), mode=0o600)
+        RFS.atomic_write(where, body, mode=0o600)
     except OSError as exc:
         raise CannotRecord(f"the merge record could not be written ({exc})") from exc
     return attempt
@@ -127,6 +134,7 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
             str(raw["name"]),
             None if before is None else tuple(map(str, before)),
             None if squash is None else tuple(map(int, squash)),
+            float(raw["longest_s"]),
         )
     except (ValueError, KeyError, TypeError):
         return where, None
@@ -334,8 +342,8 @@ def _drop_markers(tree: Path, attempt: Attempt) -> list[str]:
 
 def _still_running(tree: Path, attempt: Attempt) -> str:
     """Why the attempt's git may still be at work although its ddflow is gone, or "". A host
-    that lists no processes cannot say, so there it is waited out: ddflow never lets a merge's
-    git run longer than `GIT_TIMEOUT`, and twice that is taken as its end."""
+    that lists no processes cannot say, so there it is waited out: the longest the attempt may
+    run is in its record."""
     if procscan.DEFAULT.available():
         pids = [
             p.pid for p in procscan.DEFAULT.snapshot() if any(attempt.token in a for a in p.argv)
@@ -350,12 +358,30 @@ def _still_running(tree: Path, attempt: Attempt) -> str:
         age = CLOCK.wall() - where.stat().st_mtime if where is not None else 0.0
     except OSError:
         age = 0.0
-    left = 2 * G.GIT_TIMEOUT - age
+    left = attempt.longest_s - age
     if left <= 0:
         return ""
     return (
         f"a merge was interrupted in {tree} {max(0, int(age))}s ago and this host cannot say "
         f"whether its git still runs (that is taken to have ended in {int(left) + 1}s)"
+    )
+
+
+def _without_record(tree: Path, where: Path) -> str:
+    """No attempt can be read. Without a file there was none. With one that is damaged, what it
+    described may still be here: it is thrown away only when nothing is staged and no merge is
+    open, and else kept and named."""
+    if not where.exists():
+        return ""
+    if _listed(tree, "--cached", "--no-renames") == set() and not MP._commit_oid(
+        tree, "MERGE_HEAD"
+    ):
+        where.unlink(missing_ok=True)
+        return ""
+    return (
+        f"an earlier merge was interrupted in {tree}, its record {where} cannot be read, and files "
+        f"are staged or a merge is open there; nothing was touched. Look at `git -C {tree} "
+        f"status`, settle what is staged, delete {where}, then run the merge again."
     )
 
 
@@ -369,8 +395,7 @@ def recover(tree: Path) -> str:
             "merged. Run the merge again."
         )
     if attempt is None:
-        where.unlink(missing_ok=True)
-        return ""
+        return _without_record(tree, where)
     if busy := _still_running(tree, attempt):
         return f"{busy}; nothing was touched. Run the merge again once it has ended."
     head = MP._commit_oid(tree, "MERGE_HEAD")
