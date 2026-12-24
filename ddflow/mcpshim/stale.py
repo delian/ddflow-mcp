@@ -10,6 +10,7 @@ worker when anything did. A swap does not replace the shim itself, so its own fi
 A change is a change of CONTENT: a rewrite that keeps size and mtime counts (its ctime moved),
 a touch or a new hard link does not. A look costs one stat per known file and directory;
 directories are listed only when one of them was written, files read only when their stat moved.
+What was written in the last seconds (`SETTLE_NS`) is listed and read at every look until it settles.
 Windows has no such ctime: there a rewrite that keeps size and mtime is not seen.
 
 Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
