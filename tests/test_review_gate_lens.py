@@ -105,8 +105,8 @@ def test_each_gate_is_asked_its_own_question(repo, endpoint, calls):
     assert gates["rubber_duck"].outcome == gates["critic"].outcome == "passed"
     said = [gates[g].evidence["review_sources"][0] for g in ("rubber_duck", "critic")]
     assert said[0]["questions"] and said[0]["questions"] != said[1]["questions"]
-    assert said[0]["replies"] == ["gemini-2.5-pro:chatcmpl-1@1001"] and said[1]["replies"] == [
-        "gemini-2.5-pro:chatcmpl-2@1002"
+    assert said[0]["replies"] == ["fake:chatcmpl-1@1001"] and said[1]["replies"] == [
+        "fake:chatcmpl-2@1002"
     ]
 
 
@@ -154,11 +154,12 @@ def test_the_same_question_to_a_reviewer_without_reply_ids_is_no_second_review(
 
 
 def test_two_servers_that_hand_out_the_same_id_gave_two_replies(repo, endpoint, monkeypatch):
-    """An id is its server's own, so an equal one from another server is another reply (roborev 8004)."""
+    """An id is its server's own, so an equal one from another server, with the same model too, is
+    another reply (roborev 8004, 8008)."""
     order = (
         '[review]\ncombined_under_lines = 0\ngate_order = ["rubber_duck=fake", "critic=other"]\n'
     )
-    other = _reviewer("other", '"critic"').replace("gemini-2.5-pro", "gemini-3")
+    other = _reviewer("other", '"critic"').replace("example.invalid", "second.invalid")
     _setup(repo, order + other)
 
     def always_one(*args):
@@ -266,8 +267,8 @@ def test_a_retry_on_another_reviewer_is_kept_under_its_own_name(repo, endpoint, 
 
     kept = _gates(repo)["critic"].evidence["review_sources"]
     assert [s["reviewer"] for s in kept] == ["fake", "other"], kept
-    assert all(r.startswith("gemini-2.5-pro:") for r in kept[0]["replies"]) and kept[0]["replies"]
-    assert all(r.startswith("gemini-3:") for r in kept[1]["replies"]) and kept[1]["replies"]
+    assert all(r.startswith("fake:") for r in kept[0]["replies"]) and kept[0]["replies"]
+    assert all(r.startswith("other:") for r in kept[1]["replies"]) and kept[1]["replies"]
 
 
 def test_a_gates_own_earlier_answer_stays_its_answer_and_is_named(repo, endpoint):
