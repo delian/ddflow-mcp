@@ -11,10 +11,10 @@ What is applied, in order, all of it inherited by every child and impossible to 
 * standard input, output and error must be pipes or ``/dev/null`` (an open descriptor is
   judged by no rule); every other inherited descriptor is closed;
 * **Landlock** (ABI 4 or newer): files are written only under the policy's ``write`` folders;
-  in each ``write_except`` folder only the entries that exist now, are no symlink, are not named
-  and hold no file with a second hard link are writable, and nothing can be created or removed
-  directly in it; reads are granted everywhere except the ``deny`` paths (``allow`` adds some
-  back); TCP ``connect`` only to the policy's ``ports``, ``bind`` to none;
+  in each ``write_except`` folder only the entries that exist now, are not hidden, are no
+  symlink, are not named and hold no file with a second hard link are writable, and nothing can be created or removed
+  directly in it; reads are granted everywhere except the ``deny`` paths and the hidden entries of the
+  ``deny_hidden`` folders (``allow`` adds some back); TCP ``connect`` only to the policy's ``ports``, ``bind`` to none and nothing may ``listen``;
 * **seccomp**: sockets only for IPv4/IPv6 TCP and UDP and for netlink (so no Unix socket, by path
   or abstract name); ``socketpair`` only for connected streams; no ``MSG_FASTOPEN`` (it connects
   without a ``connect``), no io_uring (it makes sockets past this filter), no System V or POSIX
@@ -25,7 +25,7 @@ timestamps and extended attributes; UDP; signals to the user's other processes; 
 allowed port reaches; reading whatever is not denied.
 
 The policy (JSON): ``write`` [dir], ``write_except`` [[dir, [name...]]], ``deny`` [path],
-``allow`` [path], ``ports`` [int], ``canary`` (a path outside every write folder, which must
+``deny_hidden`` [dir], ``allow`` [path], ``ports`` [int], ``canary`` (a path outside every write folder, which must
 be impossible to create once confined).
 """
 
@@ -75,6 +75,8 @@ _DENIED = {
     64: _EACCES, 65: _EACCES, 66: _EACCES, 220: _EACCES,  # semget, semop, semctl, semtimedop
     68: _EACCES, 69: _EACCES, 70: _EACCES, 71: _EACCES,  # msgget, msgsnd, msgrcv, msgctl
     240: _EACCES, 241: _EACCES,  # mq_open, mq_unlink
+    # listen on an unbound socket takes a port with no bind for Landlock to judge
+    43: _EACCES, 50: _EACCES, 288: _EACCES,  # accept, listen, accept4
     248: _EACCES, 249: _EACCES, 250: _EACCES,  # add_key, request_key, keyctl
     438: _EACCES,  # pidfd_getfd
     # ptrace, process_vm_readv/writev: Landlock already keeps a lane to its own processes; said
@@ -208,9 +210,12 @@ def _landlock(libc, policy: dict) -> None:
     for folder, excluded in policy["write_except"]:
         with os.scandir(folder) as entries:
             for e in sorted(entries, key=lambda e: e.name):
-                if e.name not in excluded and not e.is_symlink() and not _linked(e.path):
+                hidden = e.name.startswith(".")  # judged now, not when the policy was made
+                if not (hidden or e.name in excluded or e.is_symlink() or _linked(e.path)):
                     rules.path(e.path, ALL_FS, required=False)
     deny = {str(Path(p).absolute()) for p in policy["deny"]}
+    for folder in policy["deny_hidden"]:  # listed now: an entry made since the policy counts
+        deny |= {str(p.absolute()) for p in Path(folder).iterdir() if p.name.startswith(".")}
     deny |= {str(Path(p).resolve()) for p in deny}  # a hidden symlink hides its target too
     # /proc is granted with the rest, yet another process's environ and mem stay closed: opening
     # them is a ptrace access check, and Landlock refuses that for every process outside this
@@ -340,7 +345,7 @@ def _verify(libc, canary: str) -> None:
     if ctypes.get_errno() != _EACCES:  # some other failure proves nothing
         raise Refused(f"whether a Unix socket is refused cannot be told: {_why()}")
     try:
-        os.close(os.open(canary, os.O_WRONLY | os.O_CREAT, 0o600))
+        os.close(os.open(canary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except PermissionError:
         return  # only a refusal is proof; any other error would leave the question open
     Path(canary).unlink()

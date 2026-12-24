@@ -281,3 +281,48 @@ def test_another_processs_environment_is_closed_by_the_confinement_not_the_host(
     for name in ("environ", "mem"):  # both are opened through the kernel's ptrace access check
         got = _run(tmp_path, _policy(tmp_path), read.replace("environ", name))
         assert got.stdout == "" and "PermissionError" in got.stderr, (name, got.stderr)
+
+
+@linux
+def test_an_existing_canary_is_neither_proof_nor_touched(tmp_path):
+    (tmp_path / "own").mkdir()
+    canary = tmp_path / "own" / "canary"
+    canary.write_text("mine")
+    got = _run(tmp_path, _policy(tmp_path, canary=str(canary)), "print('RAN')")
+    assert got.returncode == X.REFUSED and "RAN" not in got.stdout
+    assert canary.read_text() == "mine"
+
+
+@linux
+def test_hidden_entries_made_after_the_policy_are_still_protected(tmp_path):
+    home, tree = tmp_path / "home", tmp_path / "tree"
+    home.mkdir()
+    tree.mkdir()
+    (tree / "plain").write_text("")
+    file = _policy(tmp_path, deny_hidden=(str(home),), write_except=((str(tree), ()),))
+    (home / ".newservice").write_text("FAKE")  # both appear after the policy is written
+    (tree / ".claude").mkdir()
+    code = (
+        f"open({str(tree / 'plain')!r}, 'a').write('x'); print('OK')\n"
+        "for path, mode in ((%r, 'r'), (%r, 'a')):\n"
+        "    try:\n"
+        "        open(path, mode); print('OPENED', path)\n"
+        "    except PermissionError:\n"
+        "        print('REFUSED')\n"
+    ) % (str(home / ".newservice"), str(tree / ".claude" / "settings.json"))
+    got = _run(tmp_path, file, code)
+    assert got.stdout.split() == ["OK", "REFUSED", "REFUSED"], (got.stdout, got.stderr)
+
+
+@linux
+def test_no_socket_can_be_made_to_listen(tmp_path):
+    code = (
+        "import socket\n"
+        "s = socket.socket()\n"
+        "try:\n"
+        "    s.listen(1); print('LISTENING', s.getsockname())\n"
+        "except PermissionError:\n"
+        "    print('REFUSED')\n"
+    )
+    got = _run(tmp_path, _policy(tmp_path), code)
+    assert got.stdout.split() == ["REFUSED"], (got.stdout, got.stderr)

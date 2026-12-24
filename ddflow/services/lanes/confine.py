@@ -121,17 +121,15 @@ def policy(
     own = [private / "user", private / "tmp", agent_home]
     for folder in own:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    hidden = sorted(str(p) for p in real_home.iterdir() if p.name.startswith("."))
     ports = set(PROVIDER_PORTS)
     ports.update(C.url_port(url) for url in urls if url)
     return C.Policy(
         write=tuple(str(p) for p in own),
-        # hidden entries stay read only: the .git pointer, ddflow's records, and settings and hooks
-        # that the trusted session would run
-        write_except=(
-            (str(worktree), tuple(sorted(p.name for p in worktree.iterdir() if p.name[0] == "."))),
-        ),
-        deny=(*hidden, "/run/user"),
+        # hidden entries of the worktree stay read only (the wrapper's rule): the .git pointer,
+        # ddflow's records, and settings and hooks that the trusted session would run
+        write_except=((str(worktree), ()),),
+        deny=("/run/user",),
+        deny_hidden=(str(real_home),),
         allow=tuple(_readable_exceptions(real_home, repo, programs)),
         ports=tuple(sorted(ports)),
         canary=str(private / "canary"),

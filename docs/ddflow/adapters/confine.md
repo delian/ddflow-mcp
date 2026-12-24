@@ -5,7 +5,8 @@ Port: **Confinement**, declared in `ddflow/adapters/confine.py` and marked `@por
 `wrap(policy_file, argv)` is the argv that runs `argv` confined by the operating system;
 `problem(policy_file)` is why that cannot be done here, found by running a trial child, or "".
 A `Policy` names the writable folders, the folders whose existing entries are writable but which
-nothing can be created in, the unreadable paths, the TCP ports that can be connected to and a
+nothing can be created in (hidden entries stay read only), the unreadable paths and the folders
+whose hidden entries are unreadable, the TCP ports that can be connected to and a
 canary path that must be impossible to create.
 
 - **Default adapter:** `LandlockConfinement` (`ddflow/adapters/confine_exec.py`, Linux x86_64,

@@ -34,8 +34,9 @@ class Policy:
 
     write: tuple[str, ...]  #: folders written in full
     canary: str  #: a path outside them that must be impossible to create
-    write_except: tuple[tuple[str, tuple[str, ...]], ...] = ()  #: (folder, entries kept read only)
+    write_except: tuple[tuple[str, tuple[str, ...]], ...] = ()  #: (folder, more read only names)
     deny: tuple[str, ...] = ()  #: paths that cannot be read
+    deny_hidden: tuple[str, ...] = ()  #: folders whose hidden entries cannot be read
     allow: tuple[str, ...] = ()  #: paths readable although under a denied one
     ports: tuple[int, ...] = ()  #: the TCP ports that can be connected to
 
