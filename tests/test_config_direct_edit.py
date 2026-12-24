@@ -252,11 +252,13 @@ def test_an_agents_own_write_does_not_settle_another_change(proj):
     assert not done.error and _record().drift(proj) == ["approvals.auto_approve_after_retries"]
 
 
-@pytest.mark.parametrize("text", ["not json", '{"said": {}, "coming": null}', '{"said": 1}', "[]"])
-def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj, text):
+@pytest.mark.parametrize(
+    "broken", ["not json", '{"said": {}, "coming": null}', '{"said": 1}', "[]"]
+)
+def test_an_unreadable_record_is_said_and_never_taken_for_no_change(proj, broken):
     _doctor(proj)
     _config(proj, "local").write_text(LOOSE)
-    _record().path_of(proj).write_text(text)
+    _record().path_of(proj).write_text(broken)
     for text in (_doctor(proj), run_cli(proj, "brief")[1]):
         assert "outside ddflow" in text and "config-record.json" in text
 
