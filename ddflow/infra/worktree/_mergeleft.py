@@ -30,7 +30,6 @@ from . import _mergeroll as RB
 
 RECORD = "ddflow-merge-attempt.json"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
-_RECORD_MAX_BYTES = 16 * 1024 * 1024
 #: Most paths a message names before it says how many more there are.
 _NAMED = 10
 
@@ -84,7 +83,7 @@ def recorded(tree: Path) -> Attempt | None:
     nothing is ever put back on a guess)."""
     where = _record_path(tree)
     body = RFS.read_regular_file_nofollow(where) if where is not None else None
-    if not body or len(body) > _RECORD_MAX_BYTES:
+    if not body:
         return None
     try:
         raw = json.loads(body)
