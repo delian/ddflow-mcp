@@ -164,48 +164,27 @@ class Status:
 
 #: The global options of `ddflow` that take their value as the next word.
 _GLOBAL_VALUES = frozenset({"--repo", "--agent", "--reason"})
-#: What may stand right before the program a command runs.
-_RUNS_NEXT = frozenset({"&&", "||", "|", "&", "(", "-m", "run", "exec", "env", "nohup", "time"})
-_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
-#: A job's command may be a script handed to one of these.
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 #: `ddflow review <verb>` that reads or settles a round and records none.
 _REVIEW_READS = frozenset({"show", "status", "triage"})
 
 
-def _starts_command(before: list[str]) -> bool:
-    """Whether the word after ``before`` is run, not passed as data (`echo ddflow review X`): it
-    is the first word, or follows a separator, a variable or a program that runs what follows."""
-    last = before[-1] if before else ""
-    return (
-        not before
-        or last.endswith(";")
-        or last in _RUNS_NEXT
-        or bool(_ASSIGNMENT.match(last))
-        or (Path(before[0]).name == "timeout" and last[:1].isdigit())
-    )
-
-
 def runs_review(command: str) -> bool:
-    """Whether a job's ``command`` is a `ddflow review` that records a round: what
-    `review --detach` launches, or the same typed into `job run`. Any other job, a pytest run or a
-    training, says nothing about a review of its item."""
+    """Whether a job's ``command`` IS one `ddflow review` that records a round: the shape
+    `review --detach` launches (`python -m ddflow ... review ...`), or `ddflow review ...` given to
+    `job run`. Anything else, a script or wrapper around a review included, is an ordinary job:
+    what a shell line would do is not guessed from its words, and its log says how it ended."""
     try:
         words = shlex.split(command)
     except ValueError:
-        words = command.split()
-    if words and Path(words[0]).name in _SHELLS:  # `sh -c '... ddflow review X'`: its script
-        return any(runs_review(w) for w in words[1:])
-    for at, word in enumerate(words):
-        if Path(word).name != "ddflow" or not _starts_command(words[:at]):
-            continue
-        rest = words[at + 1 :]
-        while rest and rest[0].startswith("-"):  # global options, and the value one may take
-            takes_value = "=" not in rest[0] and rest[0] in _GLOBAL_VALUES
-            rest = rest[2 if takes_value else 1 :]
-        if rest[:1] == ["review"] and not _REVIEW_READS.intersection(rest[1:2]):
-            return True
-    return False
+        return False
+    if words[1:3] == ["-m", "ddflow"]:
+        words = words[2:]
+    if not words or Path(words[0]).name != "ddflow":
+        return False
+    rest = words[1:]
+    while rest and rest[0].startswith("-"):  # global options, and the value one may take
+        rest = rest[2 if rest[0] in _GLOBAL_VALUES else 1 :]
+    return rest[:1] == ["review"] and not _REVIEW_READS.intersection(rest[1:])
 
 
 def alive(pid: int) -> bool:
