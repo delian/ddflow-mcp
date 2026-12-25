@@ -106,9 +106,21 @@ def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
 
 def person_sets(repo, section: str, line: str):
     """A guarded setting as a person writes it, in the machine-local file: an agent's `ddflow
-    config` and its environment may not change one (`approvals.env_guard`). Returns the file."""
+    config` and its environment may not change one (`approvals.env_guard`). Merged into what the
+    file already holds. Returns a call that puts the file back as it was."""
+    from ddflow.adapters import toml as TOML
+
     local = Path(repo) / ".ddflow" / "local" / "config.toml"
+    before = local.read_text() if local.exists() else None
+    doc = TOML.DEFAULT.loads(before or "")
+    doc.setdefault(section, {}).update(TOML.DEFAULT.loads(line))
     local.parent.mkdir(parents=True, exist_ok=True)
-    with local.open("a") as config:
-        config.write(f"\n[{section}]\n{line}\n")
-    return local
+    local.write_text(TOML.DEFAULT.dumps(doc))
+
+    def undo() -> None:
+        if before is None:
+            local.unlink()
+        else:
+            local.write_text(before)
+
+    return undo
