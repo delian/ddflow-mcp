@@ -55,7 +55,7 @@ from ..core import clock
 from ..core import jobdue as JD
 from ..core import jobwhen as JW
 from ..core import schedule_fire as SF
-from ..core.model import Schedule, State, fold, strict_refuses
+from ..core.model import Schedule, State, fold
 from ..infra.log import EventLog
 from . import jobdue as JDS
 from . import jobfacts as JF
@@ -66,6 +66,7 @@ from . import schedule_spec as SP
 from . import ticks as TK
 from .logview import in_log_view, log_view, strict_view
 from .schedule_clock import AtClock  # noqa: F401  (callers read it here)
+from .schedule_load import Loaded
 
 TICK_NAME = "schedule.tick"
 
@@ -99,9 +100,8 @@ class TickEnv:
     #: Builds the facts a job's condition reads: (env, state, job, now) -> `jobfacts.FactCtx`. None:
     #: `default_fact_ctx` (the Git port, the log's events, main's state, each read only when needed).
     fact_ctx: Callable[[TickEnv, State, Schedule, float], JF.FactCtx] | None = None
-    #: (state, events) of the command this tick rides on: a stage may judge from it that there is
-    #: nothing to do. It never changes it, and what it writes is decided from the log.
-    loaded: tuple[State, list[Any]] | None = None
+    #: The load of the command this tick rides on (`schedule_load`).
+    loaded: Loaded | None = None
     #: Is the budget the command gives this tick spent? Asked between the stages.
     expired: Callable[[], bool] = lambda: False
 
@@ -243,10 +243,9 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 
 
 def judged(env: TickEnv) -> tuple[State, list[Any]] | None:
-    """`TickEnv.loaded` when a stage may judge from it; None: it reads the log."""
-    if env.loaded is None or env.dry_run or env.log.skipped_lines or strict_refuses(env.loaded[0]):
-        return None
-    return env.loaded
+    """The command's load when a stage may judge from it; None: it reads the log."""
+    held = env.loaded
+    return (held.state, held.events) if held and not env.dry_run and held.usable() else None
 
 
 def _jobs_idle(env: TickEnv, now: float) -> bool:

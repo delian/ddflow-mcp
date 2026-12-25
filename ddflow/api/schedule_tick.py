@@ -142,9 +142,8 @@ def lazy(
         if not _worth_ticking(Path(repo), cfg, st):
             return
         events = events_of(st)
-        env = ST.TickEnv(
-            Path(repo), cfg, log, CLOCK, via=via, loaded=None if events is None else (st, events)
-        )
+        held = None if events is None else ST.Loaded(log, st, events)
+        env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via, loaded=held)
 
         def target(ctx: TK.TickCtx) -> str | None:
             # When the command stops waiting: that may be before `tick_budget_s` is over.

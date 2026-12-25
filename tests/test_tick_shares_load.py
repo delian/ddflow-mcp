@@ -105,7 +105,7 @@ def _triggers(repo) -> None:
     (repo / ".ddflow" / "triggers").mkdir()
     assert schedule_define(repo, "fix", {"cadence": {"every_days": 9}, "enabled": False}).exit == 0
     (repo / ".ddflow" / "triggers" / "t1.toml").write_text(
-        'event = "gate.failed"\ncount = 3\nwindow = 60\nkey = "{subject}"\n[action]\njob = "fix"\n'
+        'enabled = true\nevent = "gate.failed"\ncount = 3\nwindow = 60\nkey = "{subject}"\n[action]\njob = "fix"\n'
     )
 
 
@@ -379,6 +379,32 @@ def test_a_job_that_waited_for_the_log_past_the_deadline_is_not_claimed(proj, ra
     env.deadline = None
     ST.run(env)
     assert ran == ["audit"], "the next tick runs it"
+
+
+def test_a_trigger_on_a_job_the_tick_ran_fires_with_the_next_tick(proj, ran):
+    """Triggers are judged at the instant the tick began, so what it wrote itself is later."""
+    _triggers(proj)
+    (proj / ".ddflow" / "triggers" / "t1.toml").write_text(
+        'enabled = true\nevent = "schedule.fire.finished"\ncount = 1\nwindow = 3600\n'
+        'key = "{subject}"\n[action]\njob = "fix"\n'
+    )
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    fired = []
+    for _ in range(3):
+        _due_again(proj)
+        API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+        fired.append([e.kind for e in EventLog(proj).read_all()].count("trigger.fired"))
+    assert (ran, fired) == (["audit"], [0, 1, 1])
+
+
+def test_a_stage_after_one_that_wrote_does_not_judge_from_the_load(proj):
+    """Another lane's event is no reason: it is as if it came a moment after the tick."""
+    log, cfg, st = _load(proj, ME)
+    env = ST.TickEnv(proj, cfg, log, FakeClock(), loaded=ST.Loaded(log, st, []))
+    EventLog(proj, "lane-b").append("session.note", "s", {"text": "x"})
+    assert ST.judged(env) is not None
+    log.append("session.note", "s", {"text": "x"})
+    assert ST.judged(env) is None
 
 
 def test_a_state_that_moves_is_never_given_to_a_tick(proj, monkeypatch):
