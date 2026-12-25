@@ -149,7 +149,8 @@ def batch(
                 "say": "where your driver delta says ddflow reads typed answers, post what "
                 f"`ddflow approvals show {r['id']}` prints, keep working, and the person types "
                 f"`approve {r['id']} <first {cfg.approvals.min_digest_chars}+ digest characters>` "
-                f"(or `deny ...`) in their own chat. {hints.TYPED_ONLY_ELSEWHERE}",
+                f"(or `deny ...`) in their own chat; then run `ddflow approvals relay --attest`, "
+                f"which records it. {hints.TYPED_ONLY_ELSEWHERE}",
             }
             for r in typed
         ],

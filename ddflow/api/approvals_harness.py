@@ -103,7 +103,7 @@ def _users(row, cid: str) -> str:
     """Why another session does not relay a user-run session's ask."""
     rid = row["id"]
     cmd = (
-        f"`ddflow approvals answer {rid}`"
+        f"`ddflow approvals answer {rid} --text ANSWER`"
         if row["type"] == Q.QUESTION
         else f"`ddflow approvals approve {rid} --digest DIGEST`"
     )

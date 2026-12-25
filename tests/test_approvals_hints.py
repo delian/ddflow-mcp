@@ -442,4 +442,6 @@ def test_a_typed_only_act_names_the_way_out_where_no_typed_answer_is_read(
     for name, text in said.items():
         assert "driver delta says ddflow reads typed answers" in text, name
         assert H.TYPED_ONLY_ELSEWHERE in text, name
+        typed = text.index("`approve ")
+        assert typed < re.search(r"`ddflow approvals (attest|relay --attest)", text).start(), name
     assert "themselves" in H.TYPED_ONLY_ELSEWHERE and "own terminal" in H.TYPED_ONLY_ELSEWHERE
