@@ -78,6 +78,8 @@ WRITERS_EXEMPT: dict[str, str] = {
     "api/bug_reopen.py:refile_reported": "attaches a fix task to an existing bug (same id)",
     "api/cirun_deferred.py:absorb": "a further sighting of an existing open bug (same id): the "
     "deferred run's answer to its own duplicate, so nothing new is defined",
+    "api/cirun_deferred.py:file_flaky": "a further sighting of the open bug that names the flaky "
+    "test (same id); a test no bug names is filed through bug_found, which runs the check",
     "services/watches/__init__.py:_observe": "an upstream-change proposal built from a watch's evidence "
     "(old and new value, source, time): its id carries the new value's digest, so the same value is "
     "never filed twice, and add_task still runs its own id, glob and parent checks",
