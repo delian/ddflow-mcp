@@ -121,7 +121,7 @@ def in_tree(path):
     installed = any(os.sep + d + os.sep in full for d in ("site-packages", "dist-packages")) or (
         prefix != HERE and prefix.startswith(HERE) and full.startswith(prefix)
     )
-    return full.startswith(HERE) and not installed
+    return (full + os.sep).startswith(HERE) and not installed
 
 class NoTree:
     "Refuses an import that resolves into the tree, whoever makes it."

@@ -302,3 +302,15 @@ def test_a_command_that_does_not_check_hashes_is_never_warmed(tmp_path, flag):
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
     command = f"{sys.executable} {flag} -m pytest"
     assert PW._warm_for_gate(Config(), command, tmp_path, env, "p", FakePyCompiler()) == {}
+
+
+def test_the_optimization_of_a_wrapped_python_behind_wrapper_options(tmp_path):
+    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("")
+    fake = FakePyCompiler()
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    command = "uv run --no-sync python -O -m pytest"
+    PW._warm_for_gate(Config(), command, tmp_path, env, "p", fake)
+    assert fake.envs[-1]["PYTHONOPTIMIZE"] == "1"

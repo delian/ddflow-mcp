@@ -360,3 +360,15 @@ def test_a_result_with_no_error_text_is_no_error(tmp_path):
         sys.executable, cwd=_tree(tmp_path), env=env, modules=("nuller",), timeout_s=120
     )
     assert got.compiled == 1 and got.error == "", got
+
+
+def test_a_project_folder_that_is_itself_the_package_is_the_tree(tmp_path):
+    tree = tmp_path / "own_root"
+    tree.mkdir()
+    (tree / "__init__.py").write_text("open('ran', 'w').close()\n")
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": "", "PYTHONPATH": str(tmp_path)}
+    from ddflow.adapters.pycompile import DEFAULT
+
+    got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("own_root",), timeout_s=120)
+    assert got.compiled and not got.error, got
+    assert not (tree / "ran").exists(), "the warm-up executed the project's own package"

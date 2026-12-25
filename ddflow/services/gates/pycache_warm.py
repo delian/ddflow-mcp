@@ -102,6 +102,10 @@ def _interpreter_options(words: list[str]) -> tuple[int, str]:
 def _optimization(words: list[str]) -> str:
     """ "1" or "2" for the `-O`s given to the python the command names, else ""."""
     at = python_word(words)
+    head = next((i for i, w in enumerate(words) if "=" not in w), len(words))
+    if at is None and words[head + 1 : head + 2] == ["run"]:  # past the wrapper's options
+        here = _command_at(words, head)
+        at = here if here < len(words) and Path(words[here]).name.startswith("python") else None
     level = _interpreter_options(words[at + 1 :])[0] if at is not None else 0
     return str(min(level, 2)) if level else ""
 
