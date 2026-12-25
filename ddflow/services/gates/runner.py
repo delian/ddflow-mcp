@@ -417,8 +417,7 @@ def _run_command_gate_uncached(
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
             isolate_regression_code_roots(full_env, cwd)
-        # Hash-checked pycs in the private prefix, or each process recompiles. Evidence only.
-        warmed = _warm_for_gate(conf, gdef.command, cwd, full_env, str(no_cache))
+        warmed = _warm_for_gate(conf, gdef, cwd, full_env, str(no_cache))  # evidence only
         # CommandRunner tells a missing binary from a suite's exit 127, ticks on this thread
         # (unlocked process bookkeeping; roborev 827), kills the group on timeout (Bed0f5b6d99).
         try:

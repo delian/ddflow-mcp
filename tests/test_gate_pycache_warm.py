@@ -2,7 +2,8 @@
 
 The gate keeps a fresh, empty PYTHONPYCACHEPREFIX and writes no bytecode, so every process it
 started compiled every import again (measured: 3.4-4.2 against 1.7 CPU s for one ddflow start, host load 58-96). It now
-compiles `[gates].pycache_warm` into that private prefix first, with CHECKED_HASH pycs: the
+compiles `[gates].pycache_warm` into that private prefix first, for a gate that names its
+interpreter in `gate.<id>.pycache_python`,, with CHECKED_HASH pycs: the
 source is hashed on every load, so a precompiled module can never be stale.
 
 GOVERNS: ddflow/services/gates/pycache_warm.py ddflow/adapters/pycompile.py
@@ -10,15 +11,14 @@ GOVERNS: ddflow/services/gates/pycache_warm.py ddflow/adapters/pycompile.py
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
 import pytest
+from conftest import run_cli
 
 from ddflow.config import Config
 from ddflow.services.gates import GateDef, run_command_gate
-from ddflow.services.gates import pycache_warm as PW
 
 # Says what the gate's own process finds in the private cache for `probe_pkg.<name>`.
 LOOK = """
@@ -57,14 +57,17 @@ def tree(tmp_path, monkeypatch):
 def _cfg(**gates) -> Config:
     cfg = Config()
     cfg.gates.pycache_warm = ["probe_pkg.used"]
-    cfg.gates.pycache_warm_commands = [Path(sys.executable).name]
     for key, value in gates.items():
         setattr(cfg.gates, key, value)
     return cfg
 
 
-def _run(tree: Path, script: str, cfg: Config, **gate) -> tuple[str, dict]:
-    g = GateDef(id="probe", command=f"{sys.executable} {script}", cwd="repo", **gate)
+def _run(
+    tree: Path, args: str, cfg: Config, python: str = sys.executable, **gate
+) -> tuple[str, dict]:
+    g = GateDef(
+        id="probe", command=f"{sys.executable} {args}", cwd="repo", pycache_python=python, **gate
+    )
     return run_command_gate(g, tree, cfg=cfg)
 
 
@@ -78,21 +81,6 @@ def test_the_gate_finds_checked_hash_pycs_in_its_private_prefix(tree):
     assert not list(tree.rglob("*.pyc")), "the warm-up wrote bytecode into the tree"
 
 
-def test_a_module_named_like_a_test_is_compiled_and_a_test_directory_is_not(tree):
-    """`test_runner.py` in a package is product code; `tests/` is left to pytest's rewriter."""
-    (tree / "probe_pkg" / "test_runner.py").write_text("R = 1\n")
-    (tree / "probe_pkg" / "tests").mkdir()
-    (tree / "probe_pkg" / "tests" / "test_it.py").write_text("T = 1\n")
-    (tree / "which.py").write_text(
-        "import importlib.util, pathlib\n"
-        "for p in ('probe_pkg/test_runner.py', 'probe_pkg/tests/test_it.py'):\n"
-        "    print(p, pathlib.Path(importlib.util.cache_from_source(str(pathlib.Path(p).resolve()))).is_file())\n"
-    )
-    outcome, ev = _run(tree, "which.py", _cfg())
-    assert outcome == "passed", ev
-    assert "test_runner.py True" in ev["tail"] and "test_it.py False" in ev["tail"], ev["tail"]
-
-
 def test_an_edit_after_precompiling_is_what_the_gate_runs(tree):
     """Same size, same mtime: a timestamp pyc would run "old"."""
     outcome, ev = _run(tree, "edit.py", _cfg())
@@ -101,20 +89,46 @@ def test_an_edit_after_precompiling_is_what_the_gate_runs(tree):
     assert "value new" in ev["tail"], f"the gate ran the precompiled old source: {ev['tail']!r}"
 
 
+def test_the_interpreter_is_the_one_the_gate_names_relative_to_where_it_runs(tree):
+    venv = tree / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(sys.executable)
+    outcome, ev = _run(tree, "-c pass", _cfg(), python=".venv/bin/python")
+    assert outcome == "passed", ev
+    assert ev["pycache_warm"]["compiled"] >= 2, ev["pycache_warm"]
+
+
 @pytest.mark.parametrize(
-    "gates,env",
+    "python,gates,env",
     [
-        ({"pycache_warm": []}, {}),
-        ({"pycache_warm_timeout_s": 0}, {}),
-        ({"pycache_warm_commands": ["pytest"]}, {}),  # the command runs none of them
-        ({}, {"PYTHONPYCACHEPREFIX": ""}),  # the gate turned the private prefix off
+        ("", {}, {}),  # the gate names none: nothing is read from its command
+        (sys.executable, {"pycache_warm": []}, {}),
+        (sys.executable, {"pycache_warm_timeout_s": 0}, {}),
+        (sys.executable, {}, {"PYTHONPYCACHEPREFIX": ""}),  # the private prefix turned off
     ],
-    ids=["no-modules", "no-time", "no-python-command", "prefix-overridden"],
+    ids=["no-interpreter", "no-modules", "no-time", "prefix-overridden"],
 )
-def test_no_precompiling_when_there_is_nothing_to_gain(tree, gates, env):
-    outcome, ev = _run(tree, "-c pass", _cfg(**gates), env=env)
+def test_no_precompiling_unless_the_gate_asks_for_it(tree, python, gates, env):
+    outcome, ev = _run(tree, "-c pass", _cfg(**gates), python=python, env=env)
     assert outcome == "passed", ev
     assert "pycache_warm" not in ev, ev["pycache_warm"]
+
+
+@pytest.mark.parametrize(
+    "option", ["--check-hash-based-pycs never", '--check-hash-based-pycs ne""ver']
+)
+def test_a_command_that_mentions_hash_checking_is_left_cold(tree, option):
+    """`never` trusts a hash-based pyc unread: a module edited after the warm-up would run old.
+    The command is not parsed: naming the option at all is enough."""
+    outcome, ev = _run(tree, f"{option} -c pass", _cfg())
+    assert outcome == "passed", ev
+    assert ev["pycache_warm"] == {"skipped": "the command sets how pycs are checked"}, ev
+
+
+def test_an_interpreter_that_is_not_there_changes_no_outcome(tree):
+    outcome, ev = _run(tree, "-c pass", _cfg(), python=".venv/bin/python")
+    assert outcome == "passed", ev
+    assert ev["pycache_warm"]["error"] and not ev["pycache_warm"]["compiled"], ev
 
 
 def test_a_compile_failure_is_recorded_and_changes_no_outcome(tree):
@@ -169,148 +183,32 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
     assert not (tree / "ran-lazy").exists(), "a function-local import was loaded"
 
 
-@pytest.mark.parametrize(
-    "command,runs",
-    [
-        ("pytest -q", True),
-        ("uv run --with x pytest -n 4", True),
-        ("python -m pytest", True),
-        ("DDFLOW_X=1 ddflow ci run", True),
-        ("true && pytest", True),
-        ("echo pytest", False),
-        ("grep -r pytest docs", False),
-        ("make check", False),
-        ("echo -m pytest", False),
-        ("echo run pytest", False),
-        ("uv run echo pytest", False),
-        ("uv run --frozen pytest", True),
-        ("uv run python -m pytest", True),
-        ("python -c 'pass' -m pytest", False),
-        ("python script.py -m pytest", False),
-        ("python -W error -m pytest", True),
-        ("set -e\npytest -q", True),
-        ("uv run --python python3.12 pytest", True),
-        ("echo ';' pytest", False),
-        ("echo \\; pytest", False),
-        ("echo '\\' ; pytest", True),
-        ('pytest -k "a or b"', True),
-        ("uv run --unknown value pytest", False),
-        ("# run pytest\nmake check", False),
-        ("poetry run pytest", True),
-        ("uv run --with pytest echo hi", False),
-    ],
-)
-def test_only_a_command_that_starts_a_runner_is_warmed(tmp_path, command, runs):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    cfg = Config()
-    fake = FakePyCompiler()
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    ev = PW._warm_for_gate(cfg, command, tmp_path, env, "p", fake)
-    assert bool(ev) is runs, ev
-
-
-@pytest.mark.parametrize(
-    "flag,level",
-    [
-        ("-O", "1"),
-        ("-OO", "2"),
-        ("-O -O", "2"),
-        ("-BO", "1"),
-        ("-W error -O", "1"),
-        ("--check-hash-based-pycs always -O", "1"),
-    ],
-)
-def test_the_commands_optimization_level_is_the_one_compiled(tmp_path, flag, level):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    fake = FakePyCompiler()
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    PW._warm_for_gate(Config(), f"{sys.executable} {flag} -m pytest", tmp_path, env, "p", fake)
-    assert fake.envs[-1]["PYTHONOPTIMIZE"] == level
-
-
 def test_a_failing_gate_still_fails_with_the_cache_warmed(tree):
     outcome, ev = _run(tree, "-c 'raise SystemExit(1)'", _cfg())
     assert outcome == "failed", ev
 
 
-def test_the_interpreter_is_chosen_from_the_command_that_starts_the_runner():
-    """`true && pytest`: the head is that segment's, not the whole line's."""
-    assert PW._runner("true && pytest -q", ["pytest"]) == (["pytest", "-q"], "pytest")
-    words, runner = PW._runner("cd x; uv run pytest", ["pytest"])
-    assert (words, runner) == (["uv", "run", "pytest"], "pytest")
-
-
-def test_a_flag_after_the_module_belongs_to_the_runner_not_to_python(tmp_path):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    fake = FakePyCompiler()
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    PW._warm_for_gate(Config(), f"{sys.executable} -m pytest -O", tmp_path, env, "p", fake)
-    assert "PYTHONOPTIMIZE" not in fake.envs[-1]
-
-
-def test_a_flag_of_a_runner_script_is_not_pythons(tmp_path):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    cfg = Config()
-    cfg.gates.pycache_warm_commands = ["myrunner"]
-    fake = FakePyCompiler()
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    (tmp_path / ".venv" / "bin").mkdir(parents=True)
-    (tmp_path / ".venv" / "bin" / "python").write_text("")
-    for n, command in enumerate(("myrunner -O", "myrunner python -O"), 1):
-        PW._warm_for_gate(cfg, command, tmp_path, env, "p", fake)
-        assert len(fake.envs) == n, f"{command}: not warmed, so nothing was checked"
-        assert "PYTHONOPTIMIZE" not in fake.envs[-1], command
-
-
-def test_an_unreadable_path_folder_changes_no_outcome(tree, tmp_path_factory, monkeypatch):
-    """`Path.is_file` raises PermissionError there (Python 3.11); the gate must still run."""
-    locked = tmp_path_factory.mktemp("path") / "locked"
-    locked.mkdir()
-    locked.chmod(0o000)
-    try:
-        monkeypatch.setenv("PATH", f"{locked}:{os.environ['PATH']}")
-        cfg = _cfg(pycache_warm_commands=["true"])
-        g = GateDef(id="probe", command="true", cwd="repo")
-        outcome, ev = run_command_gate(g, tree, cfg=cfg)
-    finally:
-        locked.chmod(0o755)
+def test_a_module_named_like_a_test_is_compiled_and_a_test_directory_is_not(tree):
+    """`test_runner.py` in a package is product code; `tests/` is left to pytest's rewriter."""
+    (tree / "probe_pkg" / "test_runner.py").write_text("R = 1\n")
+    (tree / "probe_pkg" / "tests").mkdir()
+    (tree / "probe_pkg" / "tests" / "test_it.py").write_text("T = 1\n")
+    (tree / "which.py").write_text(
+        "import importlib.util, pathlib\n"
+        "for p in ('probe_pkg/test_runner.py', 'probe_pkg/tests/test_it.py'):\n"
+        "    print(p, pathlib.Path(importlib.util.cache_from_source(str(pathlib.Path(p).resolve()))).is_file())\n"
+    )
+    outcome, ev = _run(tree, "which.py", _cfg())
     assert outcome == "passed", ev
-    assert ev["pycache_warm"]["compiled"] >= 1, ev["pycache_warm"]
+    assert "test_runner.py True" in ev["tail"] and "test_it.py False" in ev["tail"], ev["tail"]
 
 
-def test_a_warm_up_that_raises_is_recorded_and_the_gate_still_runs(tmp_path):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+def test_the_gates_interpreter_is_a_config_setting(repo):
+    """`gate.<id>.pycache_python` in the project's file reaches the gate definition."""
+    from ddflow.services.gates import load_gates
 
-    class Refused(FakePyCompiler):
-        def interpreter(self, words, runner, cwd, env):
-            raise PermissionError(13, "Permission denied")
-
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    ev = PW._warm_for_gate(Config(), "pytest", tmp_path, env, "p", Refused())
-    assert "Permission denied" in ev["pycache_warm"]["error"], ev
-
-
-@pytest.mark.parametrize("flag", ["--check-hash-based-pycs never", "--check-hash-based-pycs=never"])
-def test_a_command_that_does_not_check_hashes_is_never_warmed(tmp_path, flag):
-    """`never` trusts a hash-based pyc unread: a module edited after the warm-up would run old."""
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    command = f"{sys.executable} {flag} -m pytest"
-    assert PW._warm_for_gate(Config(), command, tmp_path, env, "p", FakePyCompiler()) == {}
-
-
-def test_the_optimization_of_a_wrapped_python_behind_wrapper_options(tmp_path):
-    from ddflow.adapters.fakes.pycompile import FakePyCompiler
-
-    (tmp_path / ".venv" / "bin").mkdir(parents=True)
-    (tmp_path / ".venv" / "bin" / "python").write_text("")
-    fake = FakePyCompiler()
-    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    command = "uv run --no-sync python -O -m pytest"
-    PW._warm_for_gate(Config(), command, tmp_path, env, "p", fake)
-    assert fake.envs[-1]["PYTHONOPTIMIZE"] == "1"
+    run_cli(repo, "init")
+    run_cli(repo, "config", "--set", "gate.unit_tests.pycache_python", ".venv/bin/python")
+    gates = load_gates(repo, Config.load(repo))
+    assert gates["unit_tests"].pycache_python == ".venv/bin/python"
+    assert gates["ci"].pycache_python == ""

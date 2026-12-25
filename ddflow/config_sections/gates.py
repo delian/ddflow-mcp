@@ -214,11 +214,7 @@ class GatesConfig:
     )
     pycache_warm: list[str] = knob(
         factory=lambda: ["pytest"],
-        doc="Modules a command gate precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. A module of the tree is never imported (no project code runs before the command): its whole package is compiled, together with what those sources import from outside the tree. Installed modules are imported once to learn what they load. Name your project's main packages and the test runner here. Only for a command that names one of `[gates].pycache_warm_commands`; recorded in the gate evidence (`pycache_warm`), and never changes the outcome. Empty turns it off.",
-    )
-    pycache_warm_commands: list[str] = knob(
-        factory=lambda: ["pytest", "tox", "nox", "ddflow"],
-        doc="Command names that mark a gate command as running Python: a word of the command with one of these base names makes the gate precompile `[gates].pycache_warm` first. Add your own runner (for example `make`) when it starts Python.",
+        doc="Modules a command gate that names its interpreter (`gate.<id>.pycache_python`) precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. A module of the tree is never imported: its whole package is compiled, together with what those sources import from outside the tree. Installed modules are imported once to learn what they load, so their top-level code runs before the command. Name your project's main packages and the test runner here. A command that mentions `check-hash-based-pycs` is left cold. Recorded in the gate evidence (`pycache_warm`); never changes the outcome. Empty turns it off.",
     )
     pycache_warm_timeout_s: int = knob(
         180,

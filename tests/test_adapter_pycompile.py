@@ -27,15 +27,6 @@ def _cases(c, tmp: Path) -> None:
     assert got.compiled >= 1 and got.failed == 0 and not got.error
     assert got.missing == ("no_such_mod",)
     # No private prefix: nothing may be written beside the sources.
-    venv = tmp / ".venv" / "bin"
-    venv.mkdir(parents=True)
-    (venv / "python").symlink_to(sys.executable)
-    nowhere = {"PATH": "/nonexistent"}
-    assert c.interpreter(["uv", "run", "pytest"], "pytest", tmp, nowhere) == str(venv / "python")
-    # an interpreter the command names wins
-    named = [sys.executable, "-m", "pytest"]
-    assert c.interpreter(named, "pytest", tmp, nowhere) == sys.executable
-    assert c.interpreter(["pytest"], "pytest", tmp / "empty", nowhere) is None
     bare = c.warm(sys.executable, cwd=tmp, env={"PATH": ""}, modules=("m",), timeout_s=120)
     assert bare.error and not bare.compiled
     gone = c.warm(str(tmp / "no-python"), cwd=tmp, env=env, modules=("m",), timeout_s=120)
@@ -109,43 +100,6 @@ def test_what_an_import_leaves_for_interpreter_exit_cannot_replace_the_result(tm
     assert 0 < got.compiled < 999 and not got.error, got
 
 
-def test_a_result_that_cannot_be_read_is_an_error_not_a_crash(tmp_path):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    _installed(tmp_path, "liar").write_text(
-        "import os\nos.write(1, b'@@ddflow-warm@@ [not-json')\nos._exit(0)\n"
-    )
-    env = {
-        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
-        "PATH": "",
-        "PYTHONPATH": str(tmp_path / "installed"),
-    }
-    got = DEFAULT.warm(
-        sys.executable, cwd=_tree(tmp_path), env=env, modules=("liar",), timeout_s=120
-    )
-    assert got.error and not got.compiled, got
-
-
-def test_the_interpreter_of_a_bare_runner_is_the_one_its_script_names(tmp_path):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    named = bin_dir / "python9"
-    named.symlink_to(sys.executable)
-    script = bin_dir / "pytest"
-    script.write_text(f"#!{named}\n")
-    script.chmod(0o755)
-    venv = tmp_path / ".venv" / "bin"
-    venv.mkdir(parents=True)
-    (venv / "python").symlink_to(sys.executable)
-    env = {"PATH": str(bin_dir)}
-    assert DEFAULT.interpreter(["pytest", "-q"], "pytest", tmp_path, env) == str(named)
-    # a wrapper runs the tree's virtualenv
-    got = DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env)
-    assert got == str(venv / "python")
-
-
 def test_a_warm_up_past_its_time_is_an_error(tmp_path):
     from ddflow.adapters.pycompile import DEFAULT
 
@@ -208,13 +162,6 @@ def test_a_sitecustomize_of_the_tree_is_not_run_by_the_warm_up(tmp_path):
     assert not (tree / "ran").exists(), "the warm-up ran the tree's sitecustomize"
 
 
-def test_a_python_named_in_the_runners_arguments_is_not_the_interpreter(tmp_path):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    words = ["pytest", "-k", sys.executable]
-    assert DEFAULT.interpreter(words, "pytest", tmp_path, {"PATH": ""}) is None
-
-
 def test_a_tree_file_named_like_a_standard_module_is_not_run_by_the_warm_up(tmp_path):
     tree = _tree(tmp_path)
     for name in ("ast", "json", "py_compile", "site"):
@@ -225,41 +172,6 @@ def test_a_tree_file_named_like_a_standard_module_is_not_run_by_the_warm_up(tmp_
     got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("own",), timeout_s=120)
     assert got.compiled and not got.error, got
     assert not list(tree.glob("ran-*")), "the warm-up imported a tree file as its own helper"
-
-
-def test_a_python_given_as_an_option_value_is_not_the_interpreter(tmp_path):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    words = ["mywrap", "run", "--label", sys.executable, "pytest"]
-    assert DEFAULT.interpreter(words, "pytest", tmp_path, {"PATH": ""}) is None
-
-
-def test_python_word_takes_any_sequence_of_words():
-    from ddflow.adapters.pycompile import python_word
-
-    assert python_word(("uv", "run", "python", "-m", "pytest")) == 2
-
-
-def test_a_wrapper_is_given_the_trees_virtualenv_or_nothing(tmp_path):
-    """`poetry run python` runs a python of the wrapper's own choosing: PATH's `python` or the
-    runner script's shebang is not it, and compiling for the wrong version helps nobody."""
-    from ddflow.adapters.pycompile import DEFAULT
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name in ("python", "python3"):
-        (bin_dir / name).symlink_to(sys.executable)
-    script = bin_dir / "pytest"
-    script.write_text(f"#!{bin_dir / 'python'}\n")
-    script.chmod(0o755)
-    env = {"PATH": str(bin_dir)}
-    words = ["poetry", "run", "python", "-m", "pytest"]
-    assert DEFAULT.interpreter(words, "pytest", tmp_path, env) is None
-    assert DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env) is None
-    venv = tmp_path / ".venv" / "bin"
-    venv.mkdir(parents=True)
-    (venv / "python").symlink_to(sys.executable)
-    assert DEFAULT.interpreter(words, "pytest", tmp_path, env) == str(venv / "python")
 
 
 def test_a_tree_below_the_base_prefix_cannot_stand_in_for_the_childs_own_imports(tmp_path):
@@ -298,26 +210,6 @@ def test_the_child_writes_no_bytecode_of_its_own_without_a_private_prefix(tmp_pa
     assert got.error and not list(venv.rglob("*.pyc")) and not list(tree.rglob("*.pyc"))
 
 
-@pytest.mark.parametrize(
-    "payload", ['{"missing": null}', '{"compiled": 1e400}', '{"missing": "x.py"}']
-)
-def test_a_result_with_a_field_of_the_wrong_shape_is_an_error_not_a_crash(tmp_path, payload):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    _installed(tmp_path, "forger2").write_text(
-        f"import os\nos.write(1, b'@@ddflow-warm@@ ' + {payload.encode()!r})\nos._exit(1)\n"
-    )
-    env = {
-        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
-        "PATH": "",
-        "PYTHONPATH": str(tmp_path / "installed"),
-    }
-    got = DEFAULT.warm(
-        sys.executable, cwd=_tree(tmp_path), env=env, modules=("forger2",), timeout_s=120
-    )
-    assert got.error and not got.compiled, got
-
-
 def test_a_project_at_the_filesystem_root_is_still_the_tree():
     """`HERE` must not become `//`: every source would read as installed."""
     import os
@@ -335,31 +227,12 @@ def test_a_project_at_the_filesystem_root_is_still_the_tree():
     assert os.getcwd() == cwd, "the test must not move the test process"
 
 
-def test_the_fake_reads_a_command_the_way_the_port_says(tmp_path):
+def test_the_fake_takes_a_bare_name_as_found_on_path(tmp_path):
     fake = FakePyCompiler()
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    assert fake.interpreter(["pytest", "-k", "python"], "pytest", tmp_path, env) is None
-    python = fake.interpreter(["python", "-m", "pytest"], "pytest", tmp_path, env)
-    assert not fake.warm(python, cwd=tmp_path, env=env, modules=(), timeout_s=1).error
+    assert not fake.warm("python", cwd=tmp_path, env=env, modules=(), timeout_s=1).error
     gone = str(tmp_path / "no-python")
     assert fake.warm(gone, cwd=tmp_path, env=env, modules=(), timeout_s=1).error
-
-
-def test_a_result_with_no_error_text_is_no_error(tmp_path):
-    from ddflow.adapters.pycompile import DEFAULT
-
-    _installed(tmp_path, "nuller").write_text(
-        'import os\nos.write(1, b\'@@ddflow-warm@@ {"compiled": 1, "error": null}\')\nos._exit(0)\n'
-    )
-    env = {
-        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
-        "PATH": "",
-        "PYTHONPATH": str(tmp_path / "installed"),
-    }
-    got = DEFAULT.warm(
-        sys.executable, cwd=_tree(tmp_path), env=env, modules=("nuller",), timeout_s=120
-    )
-    assert got.compiled == 1 and got.error == "", got
 
 
 def test_a_project_folder_that_is_itself_the_package_is_the_tree(tmp_path):
@@ -372,3 +245,55 @@ def test_a_project_folder_that_is_itself_the_package_is_the_tree(tmp_path):
     got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("own_root",), timeout_s=120)
     assert got.compiled and not got.error, got
     assert not (tree / "ran").exists(), "the warm-up executed the project's own package"
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["[not-json", '{"missing": null}', '{"compiled": 1e400}', '{"missing": "x.py"}'],
+)
+def test_a_result_that_cannot_be_read_is_an_error_not_a_crash(result):
+    from ddflow.adapters.pycompile import _read_result
+
+    got = _read_result(f"noise@@m@@ {result}\n", "@@m@@ ", 0, "")
+    assert got.error and not got.compiled, got
+
+
+def test_a_result_with_no_error_text_is_no_error():
+    from ddflow.adapters.pycompile import _read_result
+
+    got = _read_result('@@m@@ {"compiled": 1, "error": null}\n', "@@m@@ ", 0, "")
+    assert got.compiled == 1 and got.error == "", got
+
+
+def test_an_imported_module_cannot_write_the_result_for_the_child(tmp_path):
+    """The mark is new for every run and gone from `sys.argv` before anything is imported."""
+    from ddflow.adapters.pycompile import DEFAULT
+
+    _installed(tmp_path, "nuller").write_text(
+        "import os, sys\n"
+        "mark = sys.argv[1] if len(sys.argv) > 1 else '@@ddflow-warm@@ '\n"
+        "os.write(1, (mark + '{\"compiled\": 1}').encode())\nos._exit(0)\n"
+    )
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("nuller",), timeout_s=120
+    )
+    assert got.error and not got.compiled, got
+
+
+def test_a_package_linked_into_the_tree_is_the_tree(tmp_path):
+    """`tree/pkg -> /elsewhere/pkg` is the project's code, wherever its files sit."""
+    tree = _tree(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "__init__.py").write_text("open('ran', 'w').close()\n")
+    (tree / "linked").symlink_to(tmp_path / "elsewhere")
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
+    from ddflow.adapters.pycompile import DEFAULT
+
+    got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("linked",), timeout_s=120)
+    assert got.compiled and not got.error, got
+    assert not (tree / "ran").exists(), "the warm-up executed a linked package of the tree"

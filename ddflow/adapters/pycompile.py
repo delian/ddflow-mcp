@@ -5,23 +5,21 @@ imported (and an installed module that tries to import one is refused): every so
 package is read, and only what those import at module level from outside the tree is imported. Named installed modules are imported, to learn what they load. Each source found is
 compiled with CHECKED_HASH, so a loaded pyc is
 compared with a hash of its source and is never stale. Without a `PYTHONPYCACHEPREFIX` in `env`
-it writes nothing: the caller's own `__pycache__` directories are never touched. It also says
-which interpreter a command line will use, which is a matter of files on PATH and in the tree.
+it writes nothing: the caller's own `__pycache__` directories are never touched.
+Installed modules that are imported run their top-level code here, before the gate's command.
 Stdlib only, no other ddflow layer.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from . import proc
-from .env import PATH_SEP
+from .entropy import DEFAULT as ENTROPY
 from .ports import port
 
 
@@ -36,34 +34,10 @@ class WarmResult:
     error: str = ""
 
 
-_PYTHON = re.compile(r"python(\d+(\.\d+)?)?(\.exe)?$")
-
-
-#: Wrappers whose `run` subcommand starts the command that follows.
-RUN_WRAPPERS = ("uv", "poetry", "pdm", "hatch", "pipenv", "rye")
-
-
-def python_word(words: Sequence[str]) -> int | None:
-    """Where the command NAMES its python: its first word (after `VAR=`), or the word right
-    after `<wrapper> run`. A python-looking argument anywhere else is somebody's argument."""
-    first = next((i for i, w in enumerate(words) if "=" not in w), len(words))
-    places = [first]
-    if list(words[first + 1 : first + 2]) == ["run"] and Path(words[first]).name in RUN_WRAPPERS:
-        places.append(first + 2)
-    named = (i for i in places if i < len(words) and _PYTHON.match(Path(words[i]).name))
-    return next(named, None)
-
-
 @port
 @runtime_checkable
 class PyCompiler(Protocol):
     """Precompiling for a child interpreter. Home: `ddflow.adapters.pycompile`; fake `FakePyCompiler`."""
-
-    def interpreter(
-        self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
-    ) -> str | None:
-        """The interpreter a command (`words`, run from `cwd` with `env`) will use, where
-        `runner` is its word that starts Python; None when none is found."""
 
     def warm(
         self,
@@ -77,9 +51,6 @@ class PyCompiler(Protocol):
         """Compile what `modules` load into `env`'s PYTHONPYCACHEPREFIX. Never raises for the
         interpreter's own trouble: that is `error`."""
 
-
-#: Marks the result line: a module imported by the child may print too.
-_MARK = "@@ddflow-warm@@ "
 
 # Runs in the TARGET interpreter (any 3.8+), so it is text and imports the standard library only.
 # A module of the tree is never imported: importing it would run project code before the
@@ -115,13 +86,17 @@ def places(name):
 def in_tree(path):
     if not os.path.isabs(path):  # "built-in", "frozen"
         return False
-    full = os.path.realpath(path)
     prefix = os.path.realpath(sys.prefix) + os.sep
-    # A virtualenv inside the tree is installed code; a prefix AROUND the tree (/usr) is not.
-    installed = any(os.sep + d + os.sep in full for d in ("site-packages", "dist-packages")) or (
-        prefix != HERE and prefix.startswith(HERE) and full.startswith(prefix)
-    )
-    return (full + os.sep).startswith(HERE) and not installed
+
+    def mine(full):
+        # A virtualenv inside the tree is installed code; a prefix AROUND the tree (/usr) is not.
+        installed = any(os.sep + d + os.sep in full for d in ("site-packages", "dist-packages")) or (
+            prefix != HERE and prefix.startswith(HERE) and full.startswith(prefix)
+        )
+        return (full + os.sep).startswith(HERE) and not installed
+
+    # A package linked into the tree is the project's code wherever its files are.
+    return mine(os.path.abspath(path)) or mine(os.path.realpath(path))
 
 class NoTree:
     "Refuses an import that resolves into the tree, whoever makes it."
@@ -167,7 +142,9 @@ def imported_by(source):
             for a in node.names:
                 yield node.module + "." + a.name
 
-def main(mark, modules):
+def main():
+    mark, modules = sys.argv[1], sys.argv[2:]
+    del sys.argv[1:]  # no import may learn the mark and write the result for this child
     # Started with -S: site, and so any sitecustomize, runs here, behind the guard.
     first = NoTree()
     sys.meta_path.insert(0, first)
@@ -231,62 +208,12 @@ def main(mark, modules):
     sys.stdout.flush()
     os._exit(0)
 
-main(sys.argv[1], sys.argv[2:])
+main()
 """
-
-
-def _is_file(path: Path) -> bool:
-    """`Path.is_file`, False for a folder we may not look into (Python below 3.12 raises)."""
-    try:
-        return path.is_file()
-    except OSError:
-        return False
-
-
-def _shebang(path: str) -> str | None:
-    """The python a script names in its first line, or None."""
-    try:
-        with Path(path).open("rb") as fh:
-            line = fh.readline(512)
-    except OSError:
-        return None
-    if not line.startswith(b"#!"):
-        return None
-    words = line[2:].decode("utf-8", "replace").split()
-    return next((w for w in words if _PYTHON.match(Path(w).name)), None)
 
 
 class SystemPyCompiler:
     """The default adapter: one child of the target interpreter. Stateless."""
-
-    def interpreter(
-        self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
-    ) -> str | None:
-        """A wrapper's `run` gets the tree's virtualenv or nothing: which python the wrapper
-        picks otherwise cannot be told from the command. Else the python the command names;
-        else, when the command starts with the runner itself, the python its script names;
-        else the tree's virtualenv, else `python3` on PATH. A wrong guess costs the warm-up
-        and changes nothing: each version has its own cache file names."""
-        dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
-
-        def found(word: str) -> str | None:
-            """`word` as an executable file: itself (from `cwd`) when a path, else on PATH."""
-            places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
-            return next((str(p) for p in places if _is_file(p) and os.access(p, os.X_OK)), None)
-
-        venvs = (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe")
-        venv = next((str(v) for v in venvs if _is_file(v)), None)
-        head = next((i for i, w in enumerate(words) if "=" not in w), len(words))
-        if list(words[head + 1 : head + 2]) == ["run"] and Path(words[head]).name in RUN_WRAPPERS:
-            return venv
-        at = python_word(words)
-        if at is not None and (python := found(words[at])):
-            return python
-        script = found(runner)
-        named = _shebang(script) if script else None
-        if named and words[head : head + 1] == [runner] and (python := found(named)):
-            return python
-        return venv or found("python3")
 
     def warm(
         self,
@@ -297,8 +224,9 @@ class SystemPyCompiler:
         modules: Sequence[str],
         timeout_s: float,
     ) -> WarmResult:
+        mark = f"@@ddflow-warm-{ENTROPY.token_hex()}@@ "
         got = proc.capture(
-            [python, "-S", "-c", _CHILD, _MARK, *modules],
+            [python, "-S", "-c", _CHILD, mark, *modules],
             timeout=timeout_s,
             cwd=cwd,
             env=dict(env),
@@ -306,26 +234,30 @@ class SystemPyCompiler:
         )
         if got.error is not None:
             return WarmResult(error=f"{type(got.error).__name__}: {got.error}"[:200])
-        # The child leaves as soon as it has printed its result, so the last mark is its own;
-        # what an import printed before it, with or without a newline, is not.
-        _, found, after = got.stdout.rpartition(_MARK)
-        result = after.partition("\n")[0]
-        if not found:
-            tail = (got.stderr.strip().splitlines() or ["no output"])[-1]
-            return WarmResult(error=f"exit {got.returncode}: {tail}"[:200])
-        try:
-            data = dict(json.loads(result))
-            missing = data.get("missing", [])
-            if not isinstance(missing, list):
-                raise TypeError("missing is no list")
-            return WarmResult(
-                compiled=int(data.get("compiled", 0)),
-                failed=int(data.get("failed", 0)),
-                missing=tuple(str(m) for m in missing),
-                error=str(data.get("error") or ""),
-            )
-        except (ValueError, TypeError, OverflowError):
-            return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
+        return _read_result(got.stdout, mark, got.returncode, got.stderr)
+
+
+def _read_result(stdout: str, mark: str, returncode: int | None, stderr: str) -> WarmResult:
+    """The child's result line. It leaves as soon as it has printed it, and what an import
+    printed before, with or without a newline, is not it."""
+    _, found, after = stdout.rpartition(mark)
+    if not found:
+        tail = (stderr.strip().splitlines() or ["no output"])[-1]
+        return WarmResult(error=f"exit {returncode}: {tail}"[:200])
+    result = after.partition("\n")[0]
+    try:
+        data = dict(json.loads(result))
+        missing = data.get("missing", [])
+        if not isinstance(missing, list):
+            raise TypeError("missing is no list")
+        return WarmResult(
+            compiled=int(data.get("compiled", 0)),
+            failed=int(data.get("failed", 0)),
+            missing=tuple(str(m) for m in missing),
+            error=str(data.get("error") or ""),
+        )
+    except (ValueError, TypeError, OverflowError):
+        return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
 
 
 #: The one stateless instance callers default to; a test passes `FakePyCompiler` instead.

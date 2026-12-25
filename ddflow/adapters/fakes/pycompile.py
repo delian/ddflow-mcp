@@ -18,15 +18,6 @@ class FakePyCompiler:
         self.calls: list[tuple[str, tuple[str, ...]]] = []
         self.envs: list[dict[str, str]] = []
 
-    def interpreter(
-        self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
-    ) -> str | None:
-        """The command's first word when it names a python, else the tree's
-        `.venv/bin/python` when that file exists."""
-        head = words[0] if words and Path(words[0]).name.startswith("python") else ""
-        venv = cwd / ".venv" / "bin" / "python"
-        return head or (str(venv) if venv.is_file() else None)
-
     def warm(
         self,
         python: str,
