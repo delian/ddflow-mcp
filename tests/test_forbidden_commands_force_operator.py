@@ -26,7 +26,7 @@ def test_a_refused_ddflow_force_names_the_operators_own_terminal():
     r = _check('ddflow complete RM-x --force --reason "operator authorised"')
     assert r is not None and r.entry == "--force"
     assert "own terminal" in r.instead, r.instead
-    assert r.message().count("DDFLOW_HOOKS_ALLOW") == 1, r.message()  # the lift, named once
+    assert "DDFLOW_HOOKS_ALLOW" not in r.message(), r.message()  # the switch is the operator's
 
 
 def test_a_launcher_does_not_change_the_route():
@@ -39,7 +39,7 @@ def test_a_non_ddflow_force_keeps_the_plain_advice():
     assert r is not None and "own terminal" not in r.instead, r.instead
 
 
-def test_the_session_lift_the_message_names_really_lifts_it():
+def test_the_operators_session_lift_really_lifts_it():
     cmd = "ddflow complete RM-x --force"
     assert (
         FB.check(cmd, Config(), env={"DDFLOW_HOOKS_ALLOW": "--force"}, cwd="/nonexistent") is None

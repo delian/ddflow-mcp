@@ -113,8 +113,7 @@ class Refusal:
             )
         return (
             f"ddflow refused `{self.command}`: it matches [hooks].forbidden_commands "
-            f"`{self.entry}`. Instead: {self.instead}. "
-            "(The operator can lift it: DDFLOW_HOOKS_ALLOW in the session, or the config list.)"
+            f"`{self.entry}`. Instead: {self.instead}. (Only the operator can allow it.)"
         )
 
 

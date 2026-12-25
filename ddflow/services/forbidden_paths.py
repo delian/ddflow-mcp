@@ -46,7 +46,7 @@ _VALUE_FLAGS = {
 _EVENTS = "events"
 _INSTEAD = (
     "`.ddflow/` holds the event log, the source of truth: change it through ddflow commands "
-    "(an operator who means it runs the line themselves, or lifts it: DDFLOW_HOOKS_ALLOW=ddflow-dir)"
+    "(an operator who means it runs the line themselves)"
 )
 
 

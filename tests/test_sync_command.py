@@ -228,6 +228,8 @@ def test_gate_status_marks_a_gate_sync_reported_stale(repo):
         "passed",
         "--evidence",
         "ran",
+        "--model",
+        "gemini-2.5-pro",
         "--agent",
         ME,
     )
@@ -279,7 +281,10 @@ def test_a_sync_of_unrelated_main_work_leaves_the_judged_gates_valid(repo):
     _git(wt, "add", "src/mine.py")
     _git(wt, "commit", "-qm", "mine")
     for gate in ("standards", "critic"):
-        r = run_cli(wt, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", "ran")
+        r = run_cli(
+            wt, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", "ran",
+            "--model", "gemini-2.5-pro",
+        )  # fmt: skip
         assert r[0] == 0, r
     _land(repo, "docs/elsewhere.md")
     out = sync(repo, item="T1", agent=ME)
@@ -296,7 +301,10 @@ def test_a_test_added_after_the_gate_does_not_make_it_stale_at_sync(repo):
     (wt / "src" / "mine.py").write_text("x = 1\n")
     _git(wt, "add", "src/mine.py")
     _git(wt, "commit", "-qm", "mine")
-    r = run_cli(wt, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "ran")
+    r = run_cli(
+        wt, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "ran",
+        "--model", "gemini-2.5-pro",
+    )  # fmt: skip
     assert r[0] == 0, r
     (wt / "tests").mkdir(exist_ok=True)
     (wt / "tests" / "test_mine.py").write_text("def test_x():\n    pass\n")
