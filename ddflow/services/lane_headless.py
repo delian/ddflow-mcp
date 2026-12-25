@@ -101,6 +101,7 @@ def _read_stdout(run: _Run) -> None:
                     run.iolog.frame(
                         "meta", "marker", f"a stdout line over {cap} chars: its rest is not kept"
                     )
+                mapper.lost()
                 with run.cond:
                     run.skipped += 1
                 continue

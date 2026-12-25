@@ -265,3 +265,33 @@ def test_a_field_carried_from_settled_does_not_outlive_its_turn():
     )  # fmt: skip
     got = list(SM.map_stream(('{"type":"done","text":"old"}', '{"type":"done"}'), rules))
     assert "text" not in got[1].fields
+
+
+@pytest.mark.parametrize("read", ["mapped", "headless lane"])
+def test_a_dropped_overlong_line_leaves_no_older_message_as_the_answer(tmp_path, read):
+    """The line that was too long to read may have been the answer: none is better than stale."""
+    rules, _ = _rules(tmp_path, "codex")
+    huge = json.dumps(
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "x" * 70_000}}
+    )
+    lines = (_CODEX_TURN[2], huge, _CODEX_TURN[-1])
+    if read == "mapped":
+        got = list(SM.map_stream(lines, rules))
+    else:
+        (tmp_path / "lines").write_text("\n".join(lines) + "\n")
+        child = tmp_path / "fake_codex.py"
+        child.write_text(f"print(open({str(tmp_path / 'lines')!r}).read(), end='')\n")
+        spec = LaunchSpec(
+            name="cx",
+            argv=(sys.executable, str(child)),
+            cwd=str(tmp_path),
+            env={"PATH": "PATH"},
+            stream_rules=rules,
+        )
+        lane = LH.ProcessHeadless()
+        handle = lane.start(spec)
+        try:
+            got = list(lane.events(handle, idle_s=30))
+        finally:
+            lane.stop(handle)
+    assert got[-1].event == "settled" and "text" not in got[-1].fields

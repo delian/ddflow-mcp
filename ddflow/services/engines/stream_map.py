@@ -185,7 +185,13 @@ class Mapper:
         self._wanted = {(e, n) for r in rules for n, e in r.carry.items()}
         self._held: dict[tuple[str, str], Any] = {}
 
+    def lost(self) -> None:
+        """A line was dropped unread: what is held may no longer be the newest, so none is."""
+        self._held.clear()
+
     def line(self, line: str) -> tuple[Event, ...]:
+        if len(line) > self._limits.max_line_chars:
+            self.lost()
         got = _match_line(line, self._rules, self._limits)
         if got is None:
             return ()
