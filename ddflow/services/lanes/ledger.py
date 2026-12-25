@@ -431,14 +431,15 @@ def _free_lane(
     last: float,
     session_ended_at: float,
     proven_end: bool,
-    works: bool,
+    resumed: bool,
 ) -> Lane:
-    """A lane without a lease. One that goes on after its session ended works on what it had, or,
-    when another lane holds that now, is there and free: not stopped, nothing to resume."""
+    """A lane without a lease. One ``resumed`` after an end (of its session, or of a recorded run)
+    works on what it had, or, when another lane holds that now, is there and free: not stopped,
+    nothing to resume. Without such an end it gave the item back itself."""
     detail = "its last session ended" if session_ended_at else "its recorded run ended"
-    ended = proven_end or (bool(session_ended_at) and not works)
+    ended = proven_end or (bool(session_ended_at) and not resumed)
     lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
-    if session_ended_at and works and _left_alone(st, f.item):
+    if resumed and _left_alone(st, f.item):
         why = f"it works on {f.item} with no lease: ddflow claim {f.item}"
         return replace(lane, state=S.WORKING, detail=why, ready=(), stalls=())
     return lane
@@ -519,7 +520,9 @@ def _lane(
         probe=probe,
     )
     if held is None or held.lease is None:
-        lane = _free_lane(name, f, st, plan, cfg, now, last, ended_at, proven_end, works)
+        run_goes_on = run_end is not None and epoch(f.work.begun_ts) > epoch(run_end[0])
+        resumed = works and (bool(ended_at) or run_goes_on)
+        lane = _free_lane(name, f, st, plan, cfg, now, last, ended_at, proven_end, resumed)
     else:
         # Only a unique current item claim can bind a run end to a still-held lease. A
         # delayed predecessor end remains ambiguous after a repeated claim of the same item.

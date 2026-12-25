@@ -163,6 +163,37 @@ def test_a_lane_resumed_after_its_recorded_end_works(held):
     assert lane.state == S.WORKING and lane.end_class == ""
 
 
+@pytest.mark.parametrize("starts_session", [False, True])
+def test_a_lane_resumed_after_a_recorded_end_and_a_release_works_with_no_ended_session(
+    starts_session,
+):
+    """No session of it ever ended: only the supervisor's record says that a run did."""
+    g = _claimed()
+    g.beat("lane", "L", NOW - 900)
+    g.release("lane", "L", NOW - 640)
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    assert _lane(g).state == S.STOPPED_ENDED
+    if starts_session:
+        g.session("lane", "s2", NOW - 400)
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    lane = _lane(g)
+    assert lane.state == S.WORKING and lane.item == "L" and lane.ready == ()
+    assert "ddflow claim L" in lane.detail
+
+
+@pytest.mark.parametrize("ended_before", [False, True])
+def test_a_lane_that_gave_its_item_back_itself_is_free(ended_before):
+    """Also when an earlier run of it was recorded as ended: the release is the newest word."""
+    g = _claimed()
+    g.beat("lane", "L", NOW - 900)
+    if ended_before:
+        end = {"class": EN.OK}
+        g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **end)
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    g.release("lane", "L", NOW - 200)
+    assert _lane(g).state in S.FREE
+
+
 @pytest.mark.parametrize("kind", ["item.merged", "item.completed", "merge.recorded"])
 def test_settling_the_item_after_a_recorded_end_is_no_new_run(kind):
     g = _claimed()
