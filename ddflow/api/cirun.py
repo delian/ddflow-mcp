@@ -20,7 +20,6 @@ from ..services import mainwatch as MW
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
-from ..services.ci import member_probe as MP
 from ..services.ci import member_report as MR
 from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
@@ -34,7 +33,13 @@ from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
-from .cirun_deferred import SuiteRun, open_failures, record_deferred_outcome, record_unavailable
+from .cirun_deferred import (  # noqa: F401 -- record_deferred_outcome: re-exported, callers read it here
+    SuiteRun,
+    item_recorder,
+    open_failures,
+    record_deferred_outcome,
+    record_unavailable,
+)
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
 from .gates import Evidence, record
@@ -518,25 +523,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
             return suite_run.execute(gate, tree)
 
-    def search(failing):
-        oldest = D.covered(pending, is_ancestor)
-        base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
-        member = MP.command_runner(command, cfg, timeout_s=0)
-        cap = cfg.ci.full_suite_probe_max
-        if not base or cap <= 0:
-            why = (
-                "no search: [ci].full_suite_probe_max is 0"
-                if cap <= 0
-                else "no search: no commit before the oldest pending merge"
-            )
-            return suite_run.searched(MP.Culprit(MP.UNAVAILABLE, why, suspects=()))
-        found = D.default_search(repo, base, oldest, cap, member, cfg.ci.tail_chars)(failing)
-        return suite_run.searched(found)
-
-    landed = {r.item: r.sha for r in pending}  # each covered request's own landing
-
-    def record_item(item: str, state: str, verdict) -> None:
-        record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
+    covered = D.covered(pending, is_ancestor)
+    record_item = item_recorder(repo, head, [*pending, *covered], agent)
 
     result = DR.tick(
         now=now,
@@ -549,7 +537,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         runner=runner,
         is_ancestor=is_ancestor,
         execute=execute,
-        search=search,
+        search=suite_run.member_search(command, covered),
         record=record_item,
         file_bug=lambda plan: suite_run.file_bug(plan, agent),
         absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
@@ -573,6 +561,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
+        "not_recorded": list(result.not_recorded),
         "sighted": suite_run.sighted,
         "reopened": suite_run.reopened,
         "closed": suite_run.closed,

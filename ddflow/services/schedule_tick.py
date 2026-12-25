@@ -499,10 +499,21 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
         outcome, reason = SF.FAILED, f"{type(exc).__name__}: {exc}"
     _finish(env, d.job.id, key, outcome, reason, env.clock.wall(), env.clock.monotonic() - began)
     if outcome in SF.RECORDED_AS_RUN:
-        SP.switch_off_if_one_shot(
-            env.log, d
-        )  # a one-shot has run: it switches itself off (SJ-time-spec)
+        _switch_off_when_finished(env, d)
     p.rep.rows.append(Row(d.job.id, key, outcome, reason))
+
+
+def _switch_off_when_finished(env: TickEnv, d: SV.Defined) -> None:
+    """A one-shot with no time left to run switches itself off (SJ-time-spec), judged on the log with
+    the run just recorded in it."""
+    if not SP.is_one_shot(d.job):
+        return
+    st = read_state(env.log)
+    if st is None:
+        return  # it cannot be told: the job stays on, and the evaluator says `done` all the same
+    defs = SV.definitions(env.repo, env.cfg, st)
+    if JDS.is_finished(env.cfg, st, defs, d.job.id, env.clock.wall()):
+        SP.switch_off_if_one_shot(env.log, d)
 
 
 def fire_now(

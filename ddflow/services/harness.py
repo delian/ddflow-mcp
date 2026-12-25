@@ -18,6 +18,7 @@ B-uni-dead-code removed them; the onboard prompt describes both steps for the op
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,12 @@ SETTINGS_REL = ".claude/settings.json"
 MCP_REL = ".mcp.json"
 ENABLED_KEY = "enabledMcpjsonServers"
 DISABLED_KEY = "disabledMcpjsonServers"
+#: The one server onboarding approves by itself, and the scripts that start it.
+OWN = "ddflow"
+_SCRIPTS = frozenset({"ddflow", "ddflow-mcp"})
+_PYTHON = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?[tw]?")
+#: `docker run IMAGE`: the fewest words that run anything.
+_RUN_AND_IMAGE = 2
 
 
 class HarnessError(ValueError):
@@ -84,6 +91,77 @@ def registered_entry(repo: Path, name: str = "ddflow", *, mcp_rel: str = MCP_REL
     return project_servers(repo, mcp_rel=mcp_rel).get(name)
 
 
+def starts_ddflow(entry: object) -> bool:
+    """Whether a stored server entry starts ddflow, in one of the ways `ddflow adopt` writes: its
+    script (also as `uvx ddflow-mcp`), `python -m ddflow...`, or `docker run` of its image with
+    nothing but the options adopt uses. Judged by position, never by the word appearing somewhere;
+    the name an entry is filed under says nothing. The code behind the name (whose image, which
+    PYTHONPATH) cannot be told from the entry."""
+    launch = _launch_of(entry)
+    if launch is None:
+        return False
+    command, args = Path(launch[0]).name.removesuffix(".exe"), launch[1]
+    first = Path(args[0]).name if args else ""
+    if command in _SCRIPTS:
+        return True
+    if command == "uvx":
+        return re.split("[=@<>~!]", first)[0] in _SCRIPTS
+    if command == "docker":
+        return _runs_ddflow_image(args)
+    module = args[1] if first == "-m" and len(args) > 1 else ""
+    return _PYTHON.fullmatch(command) is not None and module.split(".")[0] == OWN
+
+
+def _runs_ddflow_image(args: list[str]) -> bool:
+    """`run [adopt's options] IMAGE` with IMAGE named ddflow, and no command after it."""
+    if args[:1] != ["run"] or len(args) < _RUN_AND_IMAGE:
+        return False
+    options, valued = args[1:-1], False
+    for option in options:
+        if valued:  # the volume of a `-v`
+            valued = False
+        elif option == "-v":
+            valued = True
+        elif option not in ("-i", "--rm") and not option.startswith("--add-host="):
+            return False
+    return not valued and Path(args[-1]).name.partition(":")[0] == OWN
+
+
+def _not_ours(servers: dict[str, Any], mcp_rel: str, enabled_key: str, where: str) -> str:
+    """Why the entry named ddflow is not approved, "" when it starts ddflow or is not there."""
+    if OWN not in servers or starts_ddflow(servers[OWN]):
+        return ""
+    return (
+        f"the server named {OWN} in {mcp_rel} starts `{_starts(servers[OWN])}`, which is not a "
+        f"launch ddflow writes, so it is not approved; write its entry again with `ddflow adopt`, "
+        f"or, for a wrapper of their own, the operator adds {OWN} to {enabled_key} in {where}"
+    )
+
+
+def _starts(entry: object) -> str:
+    """What an entry starts, for the operator: its first words, which name the program (a later
+    argument may be a secret)."""
+    launch = _launch_of(entry)
+    return " ".join((launch[0], *launch[1][:2]))[:120] if launch else "a remote or unreadable entry"
+
+
+def _others(servers: dict[str, Any], known: list[str], enabled_key: str, where: str) -> list[str]:
+    """One line per server that is not ddflow's and that nobody decided on yet, and one when the
+    name ddflow is approved and its entry starts something else."""
+    lines = [
+        f"NOT approved, yours to decide: {name} (starts `{_starts(entry)}`). To start it, the "
+        f"operator adds its name to {enabled_key} in {where}"
+        for name, entry in servers.items()
+        if name != OWN and name not in known
+    ]
+    if OWN in servers and OWN in known and not starts_ddflow(servers[OWN]):
+        lines.append(
+            f"check this: {OWN} is approved in {where}, and its entry starts "
+            f"`{_starts(servers[OWN])}`, which is not a launch ddflow writes"
+        )
+    return lines
+
+
 def enable_project_servers(
     repo: Path,
     *,
@@ -93,7 +171,12 @@ def enable_project_servers(
     disabled_key: str = DISABLED_KEY,
     shape: str = SHAPE_MCP_SERVERS,
 ) -> list[str]:
-    """Approve every registered server in the committed project settings.
+    """Approve ddflow's own server in the committed project settings, and only that one (operator
+    decision Qc068875a8f): a server another entry of the project file brings in would run with the
+    operator's rights, so each is listed for them to decide.
+
+    Ports and adapters: a service; the project file is read with `project_servers` (infra
+    `read_json`) and the settings are read and written by `claudehooks`; no new port.
 
     Returns action lines; a server the operator put in `disabledMcpjsonServers` is a
     `Refused`, because that list "blocks it in every permission mode" and silently
@@ -103,9 +186,10 @@ def enable_project_servers(
     or holds a non-list where these keys belong: rewriting such a file would drop
     whatever the operator was halfway through writing.
     """
-    names = list(project_servers(repo, mcp_rel=mcp_rel, shape=shape))
-    if not names:
+    servers = project_servers(repo, mcp_rel=mcp_rel, shape=shape)
+    if not servers:
         return [f"no servers registered in {mcp_rel}; nothing to approve"]
+    names = [OWN] if OWN in servers else []
     path = Path(repo) / settings_rel
     data = _read(path)
     # `.get(KEY, [])`, NOT `.get(KEY) or []`: a falsy non-list (`{}`, `""`, `false`)
@@ -116,6 +200,11 @@ def enable_project_servers(
     for key, value in ((enabled_key, enabled), (disabled_key, denied)):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{path}: `{key}` is not a list of names; not touching it")
+    others = _others(servers, [*enabled, *denied], enabled_key, settings_rel)
+    if OWN not in [*enabled, *denied] and (
+        why := _not_ours(servers, mcp_rel, enabled_key, settings_rel)
+    ):
+        return [Refused(why), *others]
     add = [n for n in names if n not in enabled and n not in denied]
     refused = [
         Refused(
@@ -133,10 +222,12 @@ def enable_project_servers(
             f"may still show its one-time workspace-trust dialog in a folder it has not trusted"
         )
     elif refused:
-        done = f"nothing added in {settings_rel}: every registered server is disabled there"
+        done = f"nothing added in {settings_rel}: {OWN} is disabled there"
+    elif names:
+        done = f"{OWN} is already approved in {settings_rel}"
     else:
-        done = f"every server in {mcp_rel} is already approved in {settings_rel}"
-    return [done, *refused]
+        done = f"no {OWN} server in {mcp_rel}; nothing to approve"
+    return [done, *refused, *others]
 
 
 def mcp_registered(repo: Path, h: Any) -> bool | None:
@@ -235,6 +326,36 @@ def onboard_steps(repo: Path, h: Any, *, apply: bool) -> list[dict[str, str]]:
     return steps
 
 
+def _proposed_approval(repo: Path, m: Any) -> dict[str, str]:
+    """The approve step as it stands, nothing written. ``m``: the descriptor's MCP section. Whatever
+    its status, the servers left to the operator are listed.
+
+    Ports and adapters: a service; the settings are read by `claudehooks`, the project file by
+    `project_servers` (infra `read_json`); no new port."""
+    path = Path(repo) / m.approve_file
+    data = _read(path)
+    for key in [m.approve_key, *([m.deny_key] if m.deny_key else [])]:
+        value = data.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(f"{path}: `{key}` is not a list of names")
+    approved, denied = data.get(m.approve_key, []), data.get(m.deny_key or "", [])
+    servers = project_servers(repo, mcp_rel=m.path, shape=m.shape)
+    if OWN in denied:
+        status, said = (
+            "refused",
+            f"{OWN} is listed in {m.deny_key} in {m.approve_file}, which rejects it "
+            "in every permission mode; remove it there first",
+        )
+    elif OWN in approved:
+        status, said = "done", f"{m.approve_key} in {m.approve_file}"
+    elif why := _not_ours(servers, m.path, m.approve_key, m.approve_file):
+        status, said = "refused", why
+    else:
+        status, said = "todo", f"{m.approve_key} in {m.approve_file}"
+    others = _others(servers, [*approved, *denied], m.approve_key, m.approve_file)
+    return _step("approve", status, "; ".join([said, *others]))
+
+
 def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[str, str]:
     m = h.mcp
     if not m.approve_file:
@@ -245,24 +366,7 @@ def _approval(repo: Path, h: Any, registered: bool | None, apply: bool) -> dict[
         )
     try:
         if not apply:
-            path = Path(repo) / m.approve_file
-            data = _read(path)
-            keys = [m.approve_key, *([m.deny_key] if m.deny_key else [])]
-            for key in keys:
-                value = data.get(key, [])
-                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                    raise SettingsError(f"{path}: `{key}` is not a list of names")
-            if m.deny_key and "ddflow" in data.get(m.deny_key, []):
-                return _step(
-                    "approve",
-                    "refused",
-                    f"ddflow is listed in {m.deny_key} in {m.approve_file}, which rejects it "
-                    "in every permission mode; remove it there first",
-                )
-            on = "ddflow" in data.get(m.approve_key, [])
-            return _step(
-                "approve", "done" if on else "todo", f"{m.approve_key} in {m.approve_file}"
-            )
+            return _proposed_approval(repo, m)
         lines = enable_project_servers(
             repo,
             mcp_rel=m.path,
