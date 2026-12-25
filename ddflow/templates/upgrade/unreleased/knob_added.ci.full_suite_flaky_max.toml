@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.full_suite_flaky_max"
+new = "5"
+why = "One test that failed under load and passed on its own kept every waiting merge unsettled for ever."
+effect = "The scheduled whole-suite run repeats its failing tests at the same commit. Up to 5 that each pass twice alone are named flaky and filed, and the waiting merges settle all the same, except one that added or changed such a test. 0 restores the old rule: any failing test leaves every merge waiting."
+impact = "additive"
