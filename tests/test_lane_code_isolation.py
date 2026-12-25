@@ -438,8 +438,20 @@ def test_a_checkout_named_apart_is_what_counts(lane):
         "g('reset', '--hard', cwd=L/'o6', env={**os.environ, 'GIT_CONFIG_COUNT': '1', "
         "'GIT_CONFIG_KEY_0': 'core.worktree', 'GIT_CONFIG_VALUE_0': str(P)})",
         "g('-c', 'include.path=x', 'reset', '--hard', cwd=L/'o6')",
+        "g('config', 'core.worktree', str(P), cwd=L/'o6'); g('config', 'other.worktree', 'x', "
+        "cwd=L/'o6'); g('reset', '--hard', cwd=L/'o6')",
+        "(L/'o6/.git/config').write_text('[core]\\nworktree = %s # x\\n' % P); "
+        "g('reset', '--hard', cwd=L/'o6')",
+        "g('clone', '-q', '-c', 'core.worktree=' + str(P), str(L/'o6'), str(L/'o6c'))",
     ],
-    ids=["an included file", "variables", "an included file by option"],
+    ids=[
+        "an included file",
+        "variables",
+        "an included file by option",
+        "another section",
+        "a comment",
+        "a clone",
+    ],
 )
 def test_a_checkout_that_settings_may_name_is_not_trusted(lane, setting):
     git = "g = lambda *a, **k: subprocess.run(['git', *a], check=True, capture_output=True, **k); "
@@ -447,10 +459,20 @@ def test_a_checkout_that_settings_may_name_is_not_trusted(lane, setting):
     assert _run(lane, git + setting).startswith("UnreviewedWrite")
 
 
-@pytest.mark.parametrize("option", ["'--file', str({})", "'-f', str({})", "'--file=' + str({})"])
+@pytest.mark.parametrize(
+    "option",
+    [
+        "'--file', str({})",
+        "'-f', str({})",
+        "'--file=' + str({})",
+        "'-f' + str({})",
+        "'--fil', str({})",
+        "'-f', str({}), '--fixed-value'",
+    ],
+)
 def test_a_setting_is_not_written_into_the_project_from_elsewhere(lane, option):
     make = "subprocess.run(['git', 'init', '-q', str(L/'o7')], check=True); "
-    put = "subprocess.run(['git', 'config', {}, 'user.name', 'y'], cwd=L/'o7', check=True)"
+    put = "subprocess.run(['git', 'config', {}, 'user.name', 'y', 'z'], cwd=L/'o7', check=True)"
     shared, own = "P/'.ddflow/local/shared.json'", "L/'o7/own'"
     before = _files(lane[0])
     assert _run(lane, make + put.format(option.format(shared))).startswith("UnreviewedWrite")

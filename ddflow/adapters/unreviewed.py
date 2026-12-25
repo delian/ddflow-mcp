@@ -57,7 +57,7 @@ _CHANGES: dict[str, tuple[tuple[int, int | None], ...]] = {
 _FOLLOWS = ("os.truncate", "os.utime", "os.chmod", "os.chown", "os.setxattr", "os.removexattr")
 
 #: git commands that only read, with any argument but those of `_GIT_CHANGING`; a file they are
-#: told to write is judged by itself (`_written_file`).
+#: told to write is judged by itself (`_written_files`).
 _GIT_READS = frozenset(
     "annotate archive blame cat-file check-attr check-ignore check-mailmap check-ref-format cherry "
     "count-objects describe diff diff-files diff-index diff-tree fmt-merge-msg for-each-ref grep "
@@ -432,15 +432,15 @@ class Guard:
         for name, value in options:
             if name == "-C":
                 place = place / value
-        written = _written_file(verb, rest)
-        if written and not self.allows(_resolved(place / written)):
-            raise self._refuse(f"git {verb} into {_resolved(place / written)}")
+        for written in _written_files(verb, rest):
+            if not self.allows(_resolved(place / written)):
+                raise self._refuse(f"git {verb} into {_resolved(place / written)}")
         named = _sent_to(options, env, "--git-dir", "GIT_DIR")
         files = _sent_to(options, env, "--work-tree", "GIT_WORK_TREE")
         others = [files, *(_sent_to([], env, "", name) for name in _GIT_PLACES)]
         strange = any(_strange(n, v) for n, v in options) or _set_by_variables(env)
         if verb in ("init", "clone"):
-            strange = strange or not _known_making(rest)
+            strange = strange or not _known_making(rest) or any(map(_redirects, rest))
             place, apart = _made_at(place, verb, rest)
             others.append(apart)
             if not (strange or named or any(others)) and self._new_repository(place):
@@ -567,29 +567,31 @@ def _set_checkout(place: Path, named: str) -> str:
         return ""
     if re.search(r"^\s*\[\s*include", text, re.I | re.M):
         return _UNKNOWN
-    values = re.findall(r'^\s*worktree\s*=\s*"?([^"\n]*)', text, re.I | re.M)
-    return str(gitdir / values[-1].strip()) if values else ""
+    core = "\n".join(re.findall(r"^\s*\[core\]([^\[]*)", text, re.I | re.M))
+    values = re.findall(r"^\s*worktree\s*=(.*)", core, re.I | re.M)
+    if not values:
+        return ""
+    plain = re.fullmatch(r'\s*("?)([^"#;\\]+)\1\s*', values[-1])
+    return str(gitdir / plain[2].strip()) if plain else _UNKNOWN
 
 
 #: A checkout that cannot be told.
 _UNKNOWN = "?"
 
 
-def _written_file(verb: str, rest: list[str]) -> str:
-    """The file a git command is told to write, its answer or a setting; "" for none."""
-    if verb == "config" and not _git_reads(verb, rest):
-        named = [n for n, w in enumerate(rest) if w.startswith(("-f", "--f"))]
-        word = rest[named[-1]] if named else ""
-        if word in ("-f", "--file"):
-            return "".join(rest[named[-1] + 1 : named[-1] + 2])
-        return word.partition("=")[2] if "=" in word else word[2:]
+def _written_files(verb: str, rest: list[str]) -> list[str]:
+    """The files a git command is told to write, its answer or a setting."""
+    if verb == "config":
+        starts = () if _git_reads(verb, rest) else ("-f", "--f")
+    else:
+        starts = ("-o", "--o") if verb == "archive" else ()
+    files = []
     for at, word in enumerate(rest):
         name, attached, value = word.partition("=")
-        if name == "--output" or (verb == "archive" and name.startswith(("-o", "--o"))):
-            if attached:
-                return value
-            return word[2:] if word[:2] == "-o" and word != "-o" else "".join(rest[at + 1 : at + 2])
-    return ""
+        if name == "--output" or (starts and name.startswith(starts)):
+            # Attached to the option, or the next word: which of them, git's spelling decides.
+            files += [value] if attached else [*rest[at + 1 : at + 2], word[2:]]
+    return [f for f in files if f and not f.startswith("-")]
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
