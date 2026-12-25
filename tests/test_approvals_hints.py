@@ -15,12 +15,14 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import run_cli
 from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixtures, used by name
 
 from ddflow.adapters import notify as NOTIFY
 from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_relay as RELAY
 from ddflow.api import spawn_any as SPAWN
+from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
@@ -272,8 +274,7 @@ DOCS = Path(P.__file__).parents[2] / "docs" / "ddflow"
 
 @pytest.mark.parametrize("harness", ["claude-code", "opencode", "kilo-cline"])
 def test_a_driver_delta_never_stops_the_loop_at_the_question(harness):
-    text = " ".join((DELTAS / f"{harness}.md").read_text().split())
-    asking = text[text.index("**Asking the operator.**") :][:2000]
+    asking = _asking(harness)
     assert "keep working" in asking
     assert harness == "opencode" or "only when nothing else is left to do" in asking
     assert "subagent" in asking and "parent" in asking
@@ -320,7 +321,8 @@ def test_the_claude_delta_attests_the_typed_line():
 
 def _asking(harness: str) -> str:
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
-    return text[text.index("**Asking the operator.**") :][:2000]
+    asking = text[text.index("**Asking the operator.**") :]
+    return re.split(r" \d+\. \*\*", asking)[0]  # up to the next numbered item
 
 
 def test_the_kilo_delta_attests_the_question_tools_answer():
@@ -473,7 +475,6 @@ READ = {"claude-code", "codex-cli", "kilo-cline"}
 def test_no_harness_note_stops_the_work_at_a_question(harness):
     """Every note, so a harness added later cannot ship with the opposite advice."""
     asking = _asking(harness)
-    asking = re.split(r" \d+\. \*\*", asking)[0]
     assert "keep working" in asking and "ddflow wait --approval ID" in asking
     assert not re.search(r"(?i)\b(ask|text)[^.]{0,30} (and|then) stop\b|stop and ask", asking)
     if harness not in READ:
@@ -492,7 +493,7 @@ def _said(repo, log, cfg) -> dict[str, str]:
         "ask": AH.approvals_ask(repo, filed["id"], agent="lead").data["text"],
         "relay": RELAY._batch_text(data, []),
     }
-    return out | {f.stem: re.split(r" \d+\. \*\*", _asking(f.stem))[0] for f in DELTAS.glob("*.md")}
+    return out | {f.stem: _asking(f.stem) for f in DELTAS.glob("*.md")}
 
 
 def test_a_posted_request_never_waits_out_of_sight(log, cfg, repo):
@@ -661,3 +662,18 @@ def test_the_saved_resume_command_reaches_the_same_log(root, monkeypatch):
         assert saved[-2:] == ["--repo", root] and pause[-2:] == ["--repo", root]
         assert saved.count("--repo") == 1
     assert "--repo" not in H.route(GOOD)
+
+
+@pytest.mark.parametrize(("verb", "outcome"), [("approve", "approved"), ("deny", "denied")])
+def test_the_advertised_terminal_commands_are_accepted_as_printed(
+    log, cfg, repo, verb, outcome, monkeypatch
+):
+    """Both forms, digest included, parse and answer: what the operator copies has to work."""
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    row = _file(log, cfg)
+    printed = H.terminal_answer(row["id"], row["min_level"]).strip("`")
+    args = shlex.split(printed.replace("DIGEST", row["digest"][:8]).replace("approve", verb))
+    code, out, err = run_cli(repo, *args[1:])
+    assert "unrecognized" not in err and "no such option" not in err.lower(), err
+    assert code == 0, out + err
+    assert asks_of(fold(log.read_all(), strict=False))[row["id"]]["outcome"] == outcome
