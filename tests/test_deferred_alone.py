@@ -80,6 +80,11 @@ def test_no_answer_alone_is_no_pass(second):
     assert got.why and not got.flaky
 
 
+def test_a_failing_test_the_first_rerun_says_nothing_of_settles_nothing():
+    got = FR.rerun(Path("."), ["a", "b"], _answers(PASS_A), 5)
+    assert "no answer for b" in got.why and not got.flaky
+
+
 def test_a_failure_already_seen_again_is_kept_when_a_later_run_gives_no_answer():
     fails = Seen(failed=frozenset({"a"}))
     got = FR.rerun(Path("."), ["a", "b"], _answers(BOTH, fails, Seen(why="killed")), 5)

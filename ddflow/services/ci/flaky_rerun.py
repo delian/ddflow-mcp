@@ -43,7 +43,8 @@ def rerun(tree: Path, failing: Sequence[str], look: Look, limit: int) -> Rerun:
 
 def _judge(tree: Path, failing: Sequence[str], look: Look, limit: int) -> Rerun:
     first = look(tree, failing)
-    lost = first.why or ("a failing test is not there" if first.absent else "")
+    silent = [i for i in failing if i not in first.passed and i not in first.failed]
+    lost = first.why or (f"no answer for {', '.join(silent)}" if silent else "")
     if lost:
         return Rerun(why=f"the failing tests could not be run again: {lost}")
     maybe = [i for i in failing if i in first.passed]
