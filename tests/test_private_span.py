@@ -196,6 +196,87 @@ def test_a_longer_word_is_no_mark():
     assert strip_private(text) == (text, 0)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "crash in <private/qobject_p.h> when the list is empty",
+        "paste the <private key> here, then restart",
+        "< private notes > are kept too",
+        "List<Private, Public> and a </private/x.h> path",
+    ],
+)
+def test_a_tag_that_says_more_than_private_is_text(text):
+    """B585da0f38d: a header or a placeholder counted as an unclosed mark and deleted the rest."""
+    assert strip_private(text) == (text, 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "clean", "n"),
+    [
+        # no `>` before the next `<` or the end of the line: a mark cut off, which still hides
+        (f"keep <private {SECRET}\nnext line -> more", "keep ", 1),
+        (f"keep <private\n{SECRET}\n-> more", "keep ", 1),
+        (f"keep <private {SECRET}</private> tail", "keep  tail", 1),
+        (f"{SECRET} </private tail\n-> more", "", 1),
+        # a mark with words in it opens nothing, so its close is a stray one: fail closed
+        (f"keep <private why>{SECRET}</private> tail", " tail", 1),
+    ],
+)
+def test_a_mark_cut_off_before_its_end_still_hides(text, clean, n):
+    assert strip_private(text) == (clean, n)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("bug", "found", "--summary"),
+        ("task", "add", "T9", "--title"),
+        ("phase", "add", "P9", "--title"),
+        ("decision", "add", "--title", "t", "--decision"),
+        ("research", "add", "--question"),
+    ],
+    ids=lambda a: " ".join(a[:2]),
+)
+def test_every_write_says_that_a_span_was_left_out(repo, argv):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    tail = ("--verdict", "THEORETICAL") if argv[0] == "research" else ()
+    code, out, err = run_cli(repo, *argv, f"it fails <private>{SECRET}</private> here", *tail)
+    assert code == 0, out + err
+    assert (out + err).count("private span(s) stripped") == 1, out + err
+    assert SECRET not in _stored(repo)
+    code, out, err = run_cli(repo, "status")
+    assert "stripped" not in out + err
+
+
+def test_a_command_that_counts_its_spans_says_it_once(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "memory", "add", f"fact <private>{SECRET}</private> here")
+    assert code == 0 and (out + err).count("private span(s) stripped") == 1, out + err
+
+
+def test_over_mcp_a_write_says_it_and_the_next_call_does_not(repo):
+    from conftest import run_cli
+
+    from ddflow.surfaces.mcp import Server
+
+    run_cli(repo, "init")
+    server = Server(repo)
+
+    def call(tool, **args):
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+        got = server.handle({**msg, "params": {"name": tool, "arguments": args}})["result"]
+        assert not got.get("isError"), got
+        return "\n".join(c["text"] for c in got["content"])
+
+    said = call("ddflow_bug_found", summary=f"it fails <private>{SECRET}</private> here")
+    assert "private span(s) stripped" in said and SECRET not in said
+    assert "stripped" not in call("ddflow_status")
+
+
 def test_a_private_span_in_the_session_id_is_not_stored(repo):
     out = A.session_note(repo, f"s-<private>{SECRET}</private>", "plain note", agent="a")
     assert out.exit == 0

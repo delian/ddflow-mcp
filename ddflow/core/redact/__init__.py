@@ -61,6 +61,8 @@ _SUBMODULE_OF = {
     "Redactor": "profiles",
     "redact_argv": "profiles",
     # private
+    "PRIVATE_LEFT_OUT": "private",
+    "noting_private": "private",
     "private_note": "private",
     "strip_private": "private",
     "strip_private_fields": "private",
