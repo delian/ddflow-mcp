@@ -35,9 +35,7 @@ from ..schedule_tick import lazy as _schedule_tick
 from ._common import _require
 from .merge_landing import (
     _ci_fields,
-    _commit_shards_before_merge,
     _dispose_tree,
-    _failed_landing_outcome,
     _gate_blockers,
     _kept_reason,
     _patient,
@@ -71,6 +69,7 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_turn import _land_in_turn
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -102,11 +101,6 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
         "",
         O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.unmet)),
     )
-
-
-def _landed_note(repo: Path, wt, landed_before: str, branch_head: str, r) -> str:
-    """ "" for a clean merge; else the note `_landed_anyway` has for a failure that landed."""
-    return "" if r.ok else _landed_anyway(repo, wt, landed_before, branch_head, r)
 
 
 def _queued_by_holder(repo: Path, item: str, held) -> bool:
@@ -318,40 +312,13 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
     if unproved is not None:
         return unproved
-    # The primary keeps its event shards uncommitted between doors; a branch that also
-    # changes a shard (an older/newer copy of an agent's log) then makes git refuse the
-    # merge with 'local changes would be overwritten', leaving the operator to hand-commit
-    # a shard first (B6b7e47955e). Commit the shards HERE, before git merges, so they are
-    # not the uncommitted work git refuses to overwrite.
-    #
-    # ``check_after_merge``'s ``since`` is "the base the merge started from" (ddflow/api/ci.py):
-    # the target's HEAD before the landing's own shard commit, so the tripwire range is the
-    # merge the caller asked for and not every file. Read it BEFORE EC.commit_at below, which
-    # also moves the base by landing the event shards (B6b7e47955e); the range a caller saw
-    # must not skip that commit and start from a base the caller never held (Be40e9c84d5).
-    merge_since = W.rev(repo, wt.base)
-    _commit_shards_before_merge(log, cfg, item, wt.branch, wt.base)
-    # Capture the pre-merge base AFTER the shard commit above, when one was made: that
-    # commit moves the base (it lands the event shards on the primary), so a landing check
-    # against a rev read before it would misread a refused git merge the shard commit caused
-    # as "landed anyway". Under ff-only the helper commits nothing, so `landed_before` equals
-    # `merge_since`: still the right read for `_landed_anyway`, just with no shard commit stepped.
-    landed_before = W.rev(repo, wt.base)
-    (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
-    renew()
-    r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}")
-    if moved is not None:
-        return moved
-    landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
-    if (
-        failed := _failed_landing_outcome(
-            repo, cfg, log, it, wt, item, landed_note, r, borrowed=borrowed
-        )
-    ) is not None:
-        return failed
-    # What the base now points at: the landing. Falls back to the branch head only if
-    # the base cannot be read back, which a merge that just succeeded makes unlikely.
-    landed_after = W.rev(repo, wt.base)
+    landing = _land_in_turn(
+        _land, repo, cfg, log, it, wt, proof, message, branch_head, renew,
+        on_progress=on_progress, borrowed=borrowed,
+    )  # fmt: skip
+    if isinstance(landing, O.Outcome):
+        return landing
+    merge_since, landed_before, landed_after, landed_note = landing
     sha = landed_after or branch_head
     # Git has landed: from here every record outlasts a busy events lock (B352f5d8f05).
     log = _patient(log, cfg)
