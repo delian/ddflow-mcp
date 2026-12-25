@@ -9,6 +9,7 @@ from typing import Any
 import ddflow.api._dedupe as DD
 
 from ...config import csv_list
+from ...core import globspec as GS
 from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.corrections import corrected as _corrected
@@ -39,7 +40,7 @@ class LessonDraft:
 
     `tags`, `seen_in`, `supersedes` and `globs` are comma-separated strings because that is
     what an argparse flag and a JSON string field both give you; `csv_list` is the ONE
-    parser for that notation.
+    parser for that notation (`globspec.parse` for paths, which also takes a JSON array).
     """
 
     title: str
@@ -88,6 +89,9 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         return O.failed(
             "lesson.recorded", "a lesson needs a title (nothing is left once private spans go)"
         )
+    globs = GS.parse(draft.globs)
+    if why := GS.problem(globs):
+        return O.failed("lesson.recorded", why)
     minted = IDS.mint(
         cfg, st, "lesson", events=log.read_all, given=draft.id, hash_parts=(draft.title, draft.rule)
     )
@@ -106,15 +110,14 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         data["summary"] = draft.summary
     sites: list[str] = []
     if draft.pattern:
-        globlist = csv_list(draft.globs)
         try:
-            sites = INV.scan(repo, draft.pattern, globlist)
+            sites = INV.scan(repo, draft.pattern, globs)
         except INV.PatternError as exc:
             # REFUSED, not recorded with an empty inventory. A lesson whose pattern does not
             # compile would store zero sites, read as "the code is clean", and ratchet every
             # real occurrence away the first time anybody ran the check.
             return O.failed("lesson.pattern_invalid", str(exc), pattern=draft.pattern)
-        data |= {"pattern": draft.pattern, "globs": globlist, "sites": sites}
+        data |= {"pattern": draft.pattern, "globs": globs, "sites": sites}
     chk = DD.check_add(
         repo,
         log,
@@ -132,7 +135,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     if chk.refusal is not None:
         return chk.refusal
     if chk.extension:
-        out = DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        out = DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=globs)
         out.data["scanned"] = False  # an extension appends text: no pattern was scanned here
         if spans:
             out.data["private_spans"] = spans

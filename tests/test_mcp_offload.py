@@ -31,6 +31,7 @@ from conftest import run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 DEADLINE_S = 30
+SLOW_S = 120  # several new processes on a busy host; only a failure waits this long
 pytestmark = pytest.mark.skipif(
     not Path("/proc/self/task").is_dir(), reason="finds the worker through /proc"
 )
@@ -297,14 +298,19 @@ def _shim_worker(proc) -> int:
     return 0
 
 
-def _slow_gate(repo: Path, seconds: float) -> None:
+def _held_gate(repo: Path) -> Path:
+    """An item whose unit_tests gate runs until the returned file exists: how long the test itself
+    takes on a busy host then decides nothing (B49197599b9)."""
     run_cli(repo, "init")
+    go = repo / "go"
+    held = f"while [ ! -e {go} ]; do sleep 0.1; done"
     (repo / ".ddflow" / "gates.toml").write_text(
-        f'[gate.unit_tests]\ncommand = "sleep {seconds}"\ncwd = "repo"\n'
+        f'[gate.unit_tests]\ncommand = "{held}"\ncwd = "repo"\n'
     )
     run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "src/**")
     run_cli(repo, "task", "add", "P1.T1", "--title", "t", "--phase", "P1", "--globs", "src/a.py")
     run_cli(repo, "--agent", "offload-test", "claim", "P1.T1", "--no-worktree")
+    return go
 
 
 def _unit_tests_outcome(repo: Path) -> str:
@@ -318,7 +324,7 @@ def test_a_run_behind_the_shim_outlives_whoever_goes_away(repo, end):
     """B469ba6143b: the same promise for the default entry. The shim gives its worker
     `[mcp].shim_drain_timeout_s` and then kills it; the gate ran inside that worker, so it kept a
     start marker and no outcome."""
-    _slow_gate(repo, 6)
+    go = _held_gate(repo)
     with (repo / ".ddflow" / "config.toml").open("a", encoding="utf-8") as config:
         config.write("\n[mcp]\nshim_drain_timeout_s = 0.5\n")
     first = _server(
@@ -326,16 +332,18 @@ def test_a_run_behind_the_shim_outlives_whoever_goes_away(repo, end):
     )  # the shim reads its limits from what a session before it left
     _start(first)
     kept = repo / ".ddflow" / "local" / "mcp-interface.json"
-    limits = _until(lambda: kept.exists() and json.loads(kept.read_text("utf-8")).get("limits"))
+    limits = _until(
+        lambda: kept.exists() and json.loads(kept.read_text("utf-8")).get("limits"), SLOW_S
+    )
     assert limits and limits["drain_timeout_s"] == 0.5, limits
     _stop(first)
     proc = _server(repo, entry=SHIM)
     try:
         _start(proc)
         _send(proc, "tools/call", _call("ddflow_gate_run", id="P1.T1", gate="unit_tests"), 2)
-        worker = _until(lambda: _shim_worker(proc))
-        assert worker and _until(lambda: _children(worker)), "the gate never started"
-        assert _until(lambda: "gate.started" in _log_text(repo)), "the gate never started"
+        worker = _until(lambda: _shim_worker(proc), SLOW_S)
+        assert worker and _until(lambda: _children(worker), SLOW_S), "the gate never started"
+        assert _until(lambda: "gate.started" in _log_text(repo), SLOW_S), "the gate never started"
         if end == "worker-killed":
             os.kill(worker, signal.SIGKILL)
             assert proc.poll() is None
@@ -344,10 +352,12 @@ def test_a_run_behind_the_shim_outlives_whoever_goes_away(repo, end):
         else:
             proc.stdin.close()
         if end != "worker-killed":
-            proc.wait(timeout=DEADLINE_S)
-        assert _unit_tests_outcome(repo) == "", "the run was over before anybody went away"
-        assert _until(lambda: _unit_tests_outcome(repo)) == "passed"
+            proc.wait(timeout=SLOW_S)
+        assert _unit_tests_outcome(repo) == "", "the gate ended although nothing let it go"
+        go.touch()
+        assert _until(lambda: _unit_tests_outcome(repo), SLOW_S) == "passed"
     finally:
+        go.touch()
         _stop(proc)
 
 
@@ -357,17 +367,19 @@ def _log_text(repo: Path) -> str:
 
 def test_a_long_call_behind_the_shim_is_answered_as_before(repo):
     """The answer of the process that runs it reaches the client, and other calls do not wait."""
-    _slow_gate(repo, 3)
+    go = _held_gate(repo)
     proc = _server(repo, entry=SHIM)
     try:
         _start(proc)
         _send(proc, "tools/call", _call("ddflow_gate_run", id="P1.T1", gate="unit_tests"), 2)
         _send(proc, "tools/call", _call("ddflow_show", id="P1.T1"), 3)
-        got = _frames(proc, {2, 3})
-        assert [f["id"] for f in got] == [3, 2], got
-        text = json.dumps(got[1]["result"])
-        assert "passed" in text and not got[1]["result"].get("isError"), text
+        assert [f["id"] for f in _frames(proc, {3}, SLOW_S)] == [3], "the short call waited"
+        go.touch()
+        (late,) = _frames(proc, {2}, SLOW_S)
+        text = json.dumps(late["result"])
+        assert "passed" in text and not late["result"].get("isError"), text
     finally:
+        go.touch()
         _stop(proc)
 
 

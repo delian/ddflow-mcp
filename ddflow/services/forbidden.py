@@ -41,6 +41,7 @@ from .forbidden_compound import (
     shell_heredocs,
     strip_openers,
 )
+from .forbidden_config import refusal as config_refusal
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
     _DURATION,
@@ -616,7 +617,11 @@ def load_config(repo: Path) -> tuple[Config, Exception | None]:
         words = [*cfg.hooks.forbidden_commands, *cfg.hooks.allowed_commands]
         if not all(isinstance(w, str) for w in words):
             raise ValueError("[hooks] forbidden_commands or allowed_commands is no list of words")
-    return (cfg, None) if read.error is None else (Config(), read.error)
+    if read.error is None:
+        return cfg, None
+    cfg = Config()
+    cfg.root = Path(repo)
+    return cfg, read.error
 
 
 def built_in_note(why: Exception) -> str:
@@ -667,6 +672,7 @@ def _guards(
             continue
         for raw in entries:
             yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
+        yield partial(config_refusal, words, cfg.root, places, lifted)
         yield from _data_guards(words, cwd, lifted, env, places, adrift)
 
 

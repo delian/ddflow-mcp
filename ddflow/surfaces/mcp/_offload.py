@@ -106,7 +106,7 @@ def _offload(srv: Server, msg: dict[str, Any], send: Callable[[dict[str, Any]], 
     err = _worker_stderr(srv.repo)
     try:
         p = PROC.popen(
-            [sys.executable, "-c", "from ddflow.surfaces.mcp import _worker_main as m; m()"],
+            [sys.executable, "-P", "-c", "from ddflow.surfaces.mcp import _worker_main as m; m()"],
             stdin=PROC.PIPE,
             stdout=PROC.PIPE,
             stderr=err,
