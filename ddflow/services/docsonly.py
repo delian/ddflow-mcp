@@ -123,18 +123,20 @@ def _own_fork(item: Item, tree: Path, base: str) -> str:
     when the tree cannot show it. Judged against the tip of the base instead, a change that is on
     the base by then read as unchanged, however it got there (B42815fb116). "" once the item
     landed, in the primary checkout on a branch other than the item's, when HEAD is inside the
-    base, and when git cannot answer: the change is then not trivial."""
+    base, when part of the branch is on the base or its start is unknown, and when git cannot
+    answer: the change is then not trivial."""
     if item.merged_sha or item.landed_after:
         return ""
     if not item.worktree:
         branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
         if not (branch.ok and item.branch and branch.out == item.branch):
             return ""
-    if item.base_sha:  # work of this branch that is on the base already, with more on top of it
-        own = ("rev-list", "--first-parent", "--count", "HEAD", f"^{item.base_sha}")
-        every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
-        if not (every.ok and left.ok and every.out == left.out):
-            return ""  # part of it landed unrecorded: what is left is not the whole change
+    if not item.base_sha:  # an adopted or imported tree: where its work began is not on record
+        return ""
+    own = ("rev-list", "--first-parent", "--count", "HEAD", f"^{item.base_sha}")
+    every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
+    if not (every.ok and left.ok and every.out == left.out):
+        return ""  # part of it is on the base unrecorded: what is left is not the whole change
     head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
     return fork.out if head.ok and fork.ok and fork.out != head.out else ""
 

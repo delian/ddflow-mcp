@@ -117,6 +117,15 @@ def test_a_comment_after_an_unrecorded_landing_does_not_excuse_the_landed_logic(
     assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
 
 
+def test_an_item_whose_start_is_not_on_record_keeps_its_review(repo):
+    """An adopted or imported tree: nothing tells whether part of its work landed already."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
+    it.base_sha = ""
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
 def test_a_comment_only_change_stays_trivial_after_a_sync(repo):
     """Merging the base into the branch lands nothing: the change is still only a comment."""
     it = _claimed(repo)
@@ -148,6 +157,7 @@ def test_a_format_only_change_on_the_items_own_branch_is_still_trivial(repo):
     _git(repo, "checkout", "-qb", "feat")
     it = _claimed(repo, "--no-worktree")
     it.branch, it.base = "feat", W.default_branch(repo)
+    it.base_sha = W.rev(repo, "HEAD")
     _git(repo, "branch", "-f", it.base, "HEAD")
     _commit(repo, PATH, "x  =  1\n")
     _git(repo, "add", "-A")
