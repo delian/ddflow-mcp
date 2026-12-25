@@ -538,6 +538,8 @@ def test_whoever_names_the_terminal_command_says_where_it_does_not_work():
     for name, text in texts.items():
         if "`ddflow approvals approve ID --digest DIGEST`" in text:
             assert "A tier-3 act cannot be approved this way" in text, name
+            assert "run the refused act" in text or "runs the refused act" in text, name
+            assert "`ddflow approvals show ID` names it" in text, name
 
 
 def _t3_texts(repo, log, cfg) -> dict[str, str]:
