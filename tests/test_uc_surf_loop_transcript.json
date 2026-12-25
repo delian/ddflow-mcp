@@ -850,9 +850,9 @@
    "merge",
    "T3"
   ],
-  3,
-  "{\n  \"refusal\": {\n    \"reason\": \"T3 was claimed without a worktree, so it has no branch of its own. Name the branch that holds its commits -- `ddflow merge T3 --branch <branch>` -- or run merge from the worktree it was worked in.\",\n    \"outcome\": \"refused\",\n    \"exit\": 3\n  },\n  \"schema\": \"merge@1\"\n}\n",
-  "T3 was claimed without a worktree, so it has no branch of its own. Name the branch that holds its commits -- `ddflow merge T3 --branch <branch>` -- or run merge from the worktree it was worked in.\n"
+  2,
+  "{\n  \"refusal\": {\n    \"reason\": \"T3 is already merged into main as <hex>: nothing to merge. What is left is `ddflow complete T3` (`ddflow gate status T3` shows what it still needs). To land another branch for it, name that with --branch.\",\n    \"outcome\": \"nothing\",\n    \"exit\": 2\n  },\n  \"schema\": \"merge@1\"\n}\n",
+  "T3 is already merged into main as <hex>: nothing to merge. What is left is `ddflow complete T3` (`ddflow gate status T3` shows what it still needs). To land another branch for it, name that with --branch.\n"
  ],
  [
   [
