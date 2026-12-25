@@ -185,6 +185,9 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
         ("uv run echo pytest", False),
         ("uv run --frozen pytest", True),
         ("uv run python -m pytest", True),
+        ("python -c 'pass' -m pytest", False),
+        ("python script.py -m pytest", False),
+        ("python -W error -m pytest", True),
         ("set -e\npytest -q", True),
         ("uv run --python python3.12 pytest", True),
         ("echo ';' pytest", False),
@@ -289,3 +292,13 @@ def test_a_warm_up_that_raises_is_recorded_and_the_gate_still_runs(tmp_path):
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
     ev = PW._warm_for_gate(Config(), "pytest", tmp_path, env, "p", Refused())
     assert "Permission denied" in ev["pycache_warm"]["error"], ev
+
+
+@pytest.mark.parametrize("flag", ["--check-hash-based-pycs never", "--check-hash-based-pycs=never"])
+def test_a_command_that_does_not_check_hashes_is_never_warmed(tmp_path, flag):
+    """`never` trusts a hash-based pyc unread: a module edited after the warm-up would run old."""
+    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    command = f"{sys.executable} {flag} -m pytest"
+    assert PW._warm_for_gate(Config(), command, tmp_path, env, "p", FakePyCompiler()) == {}

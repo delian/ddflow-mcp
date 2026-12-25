@@ -240,19 +240,26 @@ def test_python_word_takes_any_sequence_of_words():
     assert python_word(("uv", "run", "python", "-m", "pytest")) == 2
 
 
-def test_a_wrapper_without_a_virtualenv_is_not_given_the_runners_own_python(tmp_path):
+def test_a_wrapper_is_given_the_trees_virtualenv_or_nothing(tmp_path):
+    """`poetry run python` runs a python of the wrapper's own choosing: PATH's `python` or the
+    runner script's shebang is not it, and compiling for the wrong version helps nobody."""
     from ddflow.adapters.pycompile import DEFAULT
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python9").symlink_to(sys.executable)
-    (bin_dir / "python3").symlink_to(sys.executable)
+    for name in ("python", "python3"):
+        (bin_dir / name).symlink_to(sys.executable)
     script = bin_dir / "pytest"
-    script.write_text(f"#!{bin_dir / 'python9'}\n")
+    script.write_text(f"#!{bin_dir / 'python'}\n")
     script.chmod(0o755)
     env = {"PATH": str(bin_dir)}
-    got = DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env)
-    assert got == str(bin_dir / "python3"), got
+    words = ["poetry", "run", "python", "-m", "pytest"]
+    assert DEFAULT.interpreter(words, "pytest", tmp_path, env) is None
+    assert DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env) is None
+    venv = tmp_path / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(sys.executable)
+    assert DEFAULT.interpreter(words, "pytest", tmp_path, env) == str(venv / "python")
 
 
 def test_a_tree_below_the_base_prefix_cannot_stand_in_for_the_childs_own_imports(tmp_path):

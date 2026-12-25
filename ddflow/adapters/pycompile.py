@@ -262,9 +262,11 @@ class SystemPyCompiler:
     def interpreter(
         self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
     ) -> str | None:
-        """The python the command names; else, when the command starts with the runner itself,
-        the python its script names; else the tree's own virtualenv, else `python3` on PATH. A wrong guess costs the warm-up and changes nothing: each version
-        has its own cache file names."""
+        """A wrapper's `run` gets the tree's virtualenv or nothing: which python the wrapper
+        picks otherwise cannot be told from the command. Else the python the command names;
+        else, when the command starts with the runner itself, the python its script names;
+        else the tree's virtualenv, else `python3` on PATH. A wrong guess costs the warm-up
+        and changes nothing: each version has its own cache file names."""
         dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
 
         def found(word: str) -> str | None:
@@ -272,19 +274,19 @@ class SystemPyCompiler:
             places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
             return next((str(p) for p in places if _is_file(p) and os.access(p, os.X_OK)), None)
 
+        venvs = (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe")
+        venv = next((str(v) for v in venvs if _is_file(v)), None)
+        head = next((i for i, w in enumerate(words) if "=" not in w), len(words))
+        if list(words[head + 1 : head + 2]) == ["run"] and Path(words[head]).name in RUN_WRAPPERS:
+            return venv
         at = python_word(words)
         if at is not None and (python := found(words[at])):
             return python
         script = found(runner)
         named = _shebang(script) if script else None
-        scripted = found(named) if named else None
-        head = next((w for w in words if "=" not in w), "")
-        if scripted and head == runner:  # `pytest ...`, not a wrapper such as `uv run pytest`
-            return scripted
-        for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
-            if _is_file(venv):
-                return str(venv)
-        return found("python3")
+        if named and words[head : head + 1] == [runner] and (python := found(named)):
+            return python
+        return venv or found("python3")
 
     def warm(
         self,

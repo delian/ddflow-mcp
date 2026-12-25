@@ -14,6 +14,7 @@ gate's own mapping, handed in.
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -73,27 +74,35 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
             continue
         if Path(segment[at]).name in names:
             return segment, segment[at]
-        if Path(segment[at]).name.startswith("python") and "-m" in segment[at:]:
-            module = segment[segment.index("-m", at) + 1 :][:1]
-            if module and module[0] in names:
-                return segment, module[0]
+        if Path(segment[at]).name.startswith("python"):
+            module = _interpreter_options(segment[at + 1 :])[1]
+            if module in names:
+                return segment, module
     return [], ""
 
 
-def _optimization(words: list[str]) -> str:
-    """ "1" or "2" for the `-O`s given to the python the command names: the option words right
-    after it (clustered or repeated), before `-m`, `-c`, a script or anything else."""
-    at = python_word(words)
+def _interpreter_options(words: list[str]) -> tuple[int, str]:
+    """What CPython takes from the words after its name: how many `-O`, and the module of
+    `-m` ("" when it runs a script, `-c` or nothing)."""
     level, skip = 0, False
-    for word in words[at + 1 :] if at is not None else []:
+    for i, word in enumerate(words):
         if skip:
             skip = False
+        elif word == "-m":
+            return level, "".join(words[i + 1 : i + 2])
         elif word in ("-W", "-X", "--check-hash-based-pycs"):
             skip = True
-        elif word.startswith("-") and not word.startswith("--") and word not in ("-m", "-c"):
+        elif word.startswith("-") and not word.startswith("--") and word != "-c":
             level += word.count("O") if word[1:].isalpha() else 0
         else:
             break
+    return level, ""
+
+
+def _optimization(words: list[str]) -> str:
+    """ "1" or "2" for the `-O`s given to the python the command names, else ""."""
+    at = python_word(words)
+    level = _interpreter_options(words[at + 1 :])[0] if at is not None else 0
     return str(min(level, 2)) if level else ""
 
 
@@ -106,11 +115,13 @@ def _warm_for_gate(
     compiler: PyCompiler = DEFAULT,
 ) -> dict[str, Any]:
     """Warm `prefix` for `command` and return the evidence, `{}` when there is nothing to gain:
-    no modules or time configured, the gate set another prefix, or no configured command in it."""
+    no modules or time configured, the gate set another prefix, no configured command in it, or it turns the hash check off."""
     g = cfg.gates
     if not g.pycache_warm or g.pycache_warm_timeout_s <= 0:
         return {}
     if env.get("PYTHONPYCACHEPREFIX") != prefix:
+        return {}
+    if re.search(r"check-hash-based-pycs\W+never", command):  # a stale pyc would run
         return {}
     words, runner = _runner(command, g.pycache_warm_commands)
     if not runner:
