@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import signal
 
+from _cli_helpers import person_sets
+
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.proccontrol import FakeProcControl
 from ddflow.adapters.proccontrol import ProcState
@@ -275,7 +277,7 @@ def test_reap_is_refused_when_the_knob_is_off(tmp_path, monkeypatch):
     from ddflow import api
 
     table = _project(tmp_path, monkeypatch)
-    monkeypatch.setenv("DDFLOW_PROCS_REAP", "off")
+    person_sets(tmp_path, "procs", 'reap = "off"')
     out = api.run_procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert out.exit == 3 and table.signals == []
 
