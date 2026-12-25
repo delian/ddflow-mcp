@@ -1385,10 +1385,20 @@
           `full_suite_interval_s`). The max wait does not override it: an overdue
           request never starts the next whole suite back to back.
       ci.full_suite_probe_max = 40   [default]
-          At most this many probe runs the member search of a failed deferred run may
-          spend narrowing the failing test ids over the covered merges (default 40; 0
-          = no search: every covered merge stays awaiting and is named a suspect). A
-          runner that cannot narrow by test id never searches.
+          At most this many test runs a failed deferred run may spend on finding the
+          merge each failing test starts to fail at, on commits of main (default 40;
+          about 7 runs place a failure among 120 merges, and 3 more confirm it; 0 = no
+          search: every covered merge stays awaiting and is named a suspect). A runner
+          that cannot narrow by test id never searches.
+      ci.full_suite_flaky_max = 5   [default]
+          How many flaky tests a deferred whole-suite run may have and still settle
+          the merges it covered (default 5; 0 = none: one flaky test leaves every
+          merge waiting). A failing test of the run is run again at the same commit:
+          one that then passes twice alone is flaky, named in the record and filed as
+          a bug of its own; one that fails again is a real failure and keeps main red.
+          More flaky tests than this settle nothing. A merge that added or changed one
+          of the flaky tests keeps waiting whatever the number. It decides what counts
+          as green, so an agent needs a person's approval to change it.
       ci.full_suite_bug_max = 5   [default]
           At most this many bugs one failed deferred whole-suite run files (default
           5), one per failing test file; the failures of the files left out are named
