@@ -420,7 +420,11 @@ def test_a_forged_answer_wakes_nobody_when_a_real_one_does(repo, cfg, chat):
     assert _inbox(repo, "zed") and not _inbox(repo, "ann")
 
 
-@pytest.mark.parametrize("claims", [{}, {"policy": True}], ids=["person", "person-and-rule"])
+@pytest.mark.parametrize(
+    "claims",
+    [{}, {"policy": True}, {"policy": True, "via": "policy"}, {"via": "policy"}],
+    ids=["person", "person-and-rule", "both-over-policy", "person-over-policy"],
+)
 def test_a_forged_winner_wakes_neither_its_asker_nor_the_request_it_closed(repo, cfg, chat, claims):
     run_cli(repo, "init")
     log = EventLog(repo, "bot")
@@ -429,7 +433,8 @@ def test_a_forged_winner_wakes_neither_its_asker_nor_the_request_it_closed(repo,
     _forge(log, forged, "approved", supersedes=[twin], **claims)
     assert _row(log, twin)["state"] == "superseded", "the premise: the forged answer closed it"
     chat[other] = "approved"
-    AS.approvals_settle(repo, [other], agent="bot")
+    out = AS.approvals_settle(repo, [other, forged], agent="bot")
+    assert out.data["id"] == [other] and [r["id"] for r in out.data["refused"]] == [forged]
     assert _inbox(repo, "bob") and not _inbox(repo, "zed") and not _inbox(repo, "ann")
 
 

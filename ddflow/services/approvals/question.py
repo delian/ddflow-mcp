@@ -272,8 +272,11 @@ PROVING_CHANNELS = ("harness", "signed")
 
 
 def unproven(row: dict[str, Any], cfg: Config) -> str:
-    """Why an answered row cannot be shown to be a person's answer, or ""."""
-    if not row["human"] or row["source"] not in E.ANSWER_SOURCES:
+    """Why an answered row cannot be shown to be a person's answer, or "". An answer given at a
+    terminal is taken at its word (level 1): no record of it exists to check, here or where it is
+    spent, so this tells apart only what claims a channel that keeps a proof."""
+    by_rule = row.get("policy") or row["via"] == "policy"  # a standing rule's row is no person's
+    if by_rule or not row["human"] or row["source"] not in E.ANSWER_SOURCES:
         return f"the answer to {row['id']} is not recorded as a person's"
     if row["via"] in PROVING_CHANNELS and row["via"] not in E.LEVEL_VERIFIERS:
         # Deferred: importing the channel registers its check. The gates first: the channel
