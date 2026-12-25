@@ -347,7 +347,8 @@ def _proven_run_end(
     kept_beat: float = 0.0,
 ) -> bool:
     """Whether ``end`` proves THIS ownership epoch ended. ``unchecked`` is not an end, and a
-    later acquisition, heartbeat or live lane/session activity starts a newer epoch. A release,
+    later acquisition, heartbeat, live lane/session activity or work an agent starts begins a newer
+    epoch. A release,
     completion or merge may legally follow the supervisor's end record and is not live activity.
     ``include_unchecked`` is only for annotating an already stopped lane, never for stopping one.
     ``kept_beat`` is a heartbeat this clone kept in its liveness file instead of the log (`leaseclock`):
@@ -358,7 +359,10 @@ def _proven_run_end(
         return False  # a delayed end belongs to its recorded item, never to a replacement claim
     if f.claims.get(item, 0) != 1:
         return False  # a repeated same-item claim has no attempt id linking it to this end
-    ownership = max((epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts), default=0.0)
+    ownership = max(
+        (epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts, f.work.begun_ts) if ts),
+        default=0.0,
+    )
     return epoch(end[0]) >= max(ownership, kept_beat)
 
 

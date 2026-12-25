@@ -10,7 +10,8 @@ starts a second agent in its worktree. So what the lane itself wrote afterwards 
   A gate that was running in the background reports its outcome later and proves nothing;
 * either way: a process recorded for its item that still runs (the caller's probe).
 
-A run end the supervisor recorded (`lane.ended`) is no sign but a fact: it is not judged here.
+A run end the supervisor recorded (`lane.ended`) is no sign but a fact. Only what an agent starts
+after it (`Work.begun_ts`) shows another run; `ledger._proven_run_end` asks for that.
 Unknown event kinds count as work: a lane wrongly shown working costs a wait, one wrongly shown
 stopped costs the work of two agents.
 
@@ -25,6 +26,8 @@ from dataclasses import dataclass
 from ...core.clock import epoch
 from ...core.events import Event
 
+#: What settles an item after its run: done from outside, or left to the end. Work, but no new run.
+_SETTLING = ("item.", "merge.")
 #: What is written about a lane, or by a machine under its name: no sign that it works.
 _BOOKKEEPING = (
     "session.ended",
@@ -51,7 +54,7 @@ def note(work: Work, e: Event, outcomes: tuple[str, ...]) -> None:
     if e.kind.startswith(_BOOKKEEPING):
         return
     work.any_ts = max(work.any_ts, e.ts)
-    if e.kind not in outcomes:
+    if e.kind not in outcomes and not e.kind.startswith(_SETTLING):
         work.begun_ts = max(work.begun_ts, e.ts)
 
 

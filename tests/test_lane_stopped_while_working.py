@@ -148,6 +148,30 @@ def test_a_recorded_run_end_stands():
     assert _lane(g, probe=lambda _item: True).state in S.STOPPED
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_a_lane_resumed_after_its_recorded_end_works(held):
+    """What only an agent starts, after the end the supervisor saw: another run of it."""
+    g = _claimed()
+    g.beat("lane", "L", NOW - 900)
+    if not held:
+        g.session("lane", "s2", NOW - 890, ended=NOW - 650)
+        g.release("lane", "L", NOW - 640)
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    assert _lane(g).state == S.STOPPED_ENDED
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    lane = _lane(g)
+    assert lane.state == S.WORKING and lane.end_class == ""
+
+
+@pytest.mark.parametrize("kind", ["item.merged", "item.completed", "merge.recorded"])
+def test_settling_the_item_after_a_recorded_end_is_no_new_run(kind):
+    g = _claimed()
+    g.beat("lane", "L", NOW - 900)
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    g.add(kind, "L", "lane", NOW - 300, sha="abc")
+    assert _lane(g).state in S.STOPPED
+
+
 def test_a_finished_item_is_done_not_working():
     g = _claimed(ended=NOW - 600)
     g.complete("lane", "L", NOW - 700)
