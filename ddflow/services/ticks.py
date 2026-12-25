@@ -16,7 +16,8 @@ What the primitive promises, and the tests pin:
   it, and the lock is not held while the tick runs. A tick that dies mid-run is not
   retried before its next due time: this is opportunistic work, not a job queue.
 - **Budgeted.** Each tick has a time budget and the whole pass has one. A tick runs in a
-  worker thread; one that overruns is CUT -- the command goes on without it -- and the
+  worker thread; one that overruns is CUT: it is told to stop, the command waits up to
+  `STOP_GRACE_S` more for it to end and then goes on without it, and the
   overrun is recorded (`status: cut`, with what it took) where `status()` and a later
   doctor line can show it. A tick not reached before the pass budget is spent is
   DEFERRED (not marked as run), so the next command picks it up.
@@ -274,7 +275,8 @@ class _Run:
 
 
 def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
-    """Run ``t`` in a worker thread for at most ``wait_s``: (status, detail)."""
+    """Run ``t`` in a worker thread: (status, detail). Waits ``wait_s`` for it, then up to
+    `STOP_GRACE_S` more for one that is stopping; returns as soon as it ends."""
     run = _Run()
 
     def work() -> None:
