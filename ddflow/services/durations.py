@@ -88,46 +88,34 @@ def _throttled(mark: float | None) -> bool:
 
 @dataclass(frozen=True)
 class Usable:
-    """The samples of a row to judge a cost by."""
+    """The samples of a row to judge a cost by, and what was set aside for them."""
 
     seconds: list[float]
-    left_out: int = 0  #: throttled samples not among them, the ones already dropped included
-    only_throttled: bool = (
-        False  #: every sample was throttled: they count, for want of a better one
-    )
+    #: throttled samples not among them, the ones already dropped from the store included
+    left_out: int = 0
+    #: samples set aside because nothing says whether their run was throttled
+    unmarked: int = 0
+    #: every sample was throttled: they count, for want of a better one
+    only_throttled: bool = False
 
 
 def usable(row: Any) -> Usable:
-    """The unthrottled samples of ``row``; all of them when it has none (never nothing for a test
-    that was measured: a cost nobody can vouch for is still a cost)."""
+    """The samples of ``row`` known to be unthrottled; without one, those nobody marked (a host with
+    no quota, an older ddflow); without either, the throttled ones: a measured test always has a cost.
+    What is set aside is counted."""
     samples = row.get("s") if isinstance(row, dict) else None
     if not samples:
         return Usable([])
-    marks = row.get("t") or [None] * len(samples)
-    good = [s for s, m in zip(samples, marks, strict=True) if m is not None and not _throttled(m)]
-    if not good:
-        return Usable(samples, row.get("out", 0), all(_throttled(m) for m in marks))
-    return Usable(good, sum(map(_throttled, marks)) + row.get("out", 0))
-
-
-def load(repo: Path | str) -> dict[str, Any]:
-    """The store, or an empty one when it is absent or corrupt (a bad file or row never blocks a
-    run): only well-formed rows survive."""
-    try:
-        data = json.loads(path(repo).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return _empty()
-    if not (isinstance(data, dict) and isinstance(data.get("tests"), dict)):
-        return _empty()
-    if not isinstance(data.get("files"), dict):
-        return _empty()
-    run = data.get("run")
-    return {
-        "schema": SCHEMA,
-        "run": run if isinstance(run, int) and not isinstance(run, bool) else 0,
-        "tests": _clean_rows(data["tests"]),
-        "files": _clean_rows(data["files"]),
-    }
+    pairs = list(zip(samples, row.get("t") or [None] * len(samples), strict=True))
+    gone = row.get("out", 0)
+    good = [s for s, m in pairs if m is not None and not _throttled(m)]
+    unmarked = [s for s, m in pairs if m is None]
+    busy = len(pairs) - len(good) - len(unmarked)
+    if good:
+        return Usable(good, busy + gone, len(unmarked))
+    if unmarked:
+        return Usable(unmarked, busy + gone)
+    return Usable(samples, gone, only_throttled=True)
 
 
 def _size(data: dict[str, Any]) -> int:

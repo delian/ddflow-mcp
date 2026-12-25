@@ -108,8 +108,13 @@ def test_samples_without_a_mark_count_until_there_is_an_unthrottled_one(tree, cf
     _runs(tree, cfg, (40, None), (44, None))
     assert _cost(tree, cfg) == 42
     assert "throttled" not in "\n".join(GD.listing(_tier(tree, cfg)))
+    _runs(tree, cfg, (90, 0.8))
+    got = _tier(tree, cfg)
+    assert _cost(tree, cfg) == 42 and got.evidence()["throttled_left_out"] == 1
     _runs(tree, cfg, (20, 0.0))
-    assert _cost(tree, cfg) == 20
+    got = _tier(tree, cfg)
+    assert _cost(tree, cfg) == 20 and got.evidence()["unmarked_left_out"] == 2
+    assert "2 older sample(s) left out" in "\n".join(GD.listing(got))
 
 
 def test_a_row_whose_marks_do_not_fit_is_read_as_unmarked(tree, cfg):

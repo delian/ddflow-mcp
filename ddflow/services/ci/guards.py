@@ -73,6 +73,8 @@ class Tier:
     unmeasured: list[str] = field(default_factory=list)
     #: guard -> how many of its samples were left out because the host was throttled
     throttled: dict[str, int] = field(default_factory=dict)
+    #: samples set aside for better ones because no share was recorded with them
+    unmarked: int = 0
     #: guards with throttled samples only: those count, and the cost may be too high
     only_throttled: list[str] = field(default_factory=list)
     #: the scanners the change woke, run beside the guards and charged to no budget
@@ -99,6 +101,8 @@ class Tier:
         }
         if self.throttled:
             ev["throttled_left_out"] = sum(self.throttled.values())
+        if self.unmarked:
+            ev["unmarked_left_out"] = self.unmarked
         if self.only_throttled:
             ev["only_throttled"] = self.only_throttled[:LEFT_OUT_SHOWN]
         if self.left_out:
@@ -289,6 +293,7 @@ def _note_throttled(got: Tier, data: dict) -> None:
     """Which guards had samples left out as throttled, and which have no others."""
     for g in got.guards:
         said = DU.usable((data.get("files") or {}).get(g.path))
+        got.unmarked += said.unmarked
         if said.only_throttled:
             got.only_throttled.append(g.path)
         elif said.left_out:
@@ -302,6 +307,11 @@ def _busy_host(got: Tier) -> list[str]:
         lines.append(
             f"{sum(got.throttled.values())} throttled sample(s) of {len(got.throttled)} guard(s) "
             "left out: the lanes were out of their CPU quota while they ran"
+        )
+    if got.unmarked:
+        lines.append(
+            f"{got.unmarked} older sample(s) left out: nothing says whether the host was throttled, "
+            "and their guards have one from a run that was not"
         )
     if got.only_throttled:
         shown = got.only_throttled[:MOVE_SHOWN]
