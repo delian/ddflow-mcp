@@ -8,6 +8,7 @@ from test_subagent_lane_identity import _claim, proj  # noqa: F401 -- `proj` is 
 
 from ddflow.config import Config
 from ddflow.core.model import fold
+from ddflow.infra import log as L
 from ddflow.infra.log import EventLog
 from ddflow.services import identity as ID
 from ddflow.surfaces.mcp import Server
@@ -63,6 +64,17 @@ def test_another_action_of_the_same_family_still_acts_as_the_lane(lane_server, p
 def test_the_lane_itself_still_ends_its_claim(lane_server, proj, tool):  # noqa: F811
     said = _call(lane_server, tool, **ENDS[tool], as_agent="lane-a")
     assert _item(proj).lease is None, said
+
+
+def test_a_claim_made_without_a_name_is_ended_without_one(proj, monkeypatch):  # noqa: F811
+    """A lane that never named itself holds its claim under the derived name: the unnamed caller is
+    that holder, as on the command line, and must be able to leave."""
+    L._AGENT_ID_CACHE.clear()
+    server = Server(proj)
+    assert not _call(server, "ddflow_claim", id="L-1", no_worktree=True)["result"].get("isError")
+    assert _item(proj).lease is not None
+    _call(server, "ddflow_release", id="L-1", note="t")
+    assert _item(proj).lease is None
 
 
 def test_the_next_call_of_the_server_is_the_lane_again(lane_server, proj):  # noqa: F811

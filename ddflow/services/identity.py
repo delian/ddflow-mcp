@@ -179,7 +179,8 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
 
 #: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
 #: lane's tree names the holder for every other command; for these the caller keeps the
-#: tree-derived identity, which holds nothing. The CLI (`Ctx`) and the MCP server both read it.
+#: tree-derived identity, which holds nothing unless the claim itself was made without a name: then
+#: the unnamed caller IS the recorded holder, and may end its own claim. The CLI (`Ctx`) and the MCP server both read it.
 ENDS_A_HOLD = frozenset({"stop", "pause", "release"})
 
 #: Whether this call resolves the lane-tree rule. Every CLI invocation sets it (`Ctx`) and every
