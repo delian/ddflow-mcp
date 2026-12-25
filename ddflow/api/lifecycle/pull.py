@@ -22,7 +22,6 @@ from ...core.admission import shared_globs
 from ...core.defaults import DEFAULT_NEXT_KIND
 from ...core.model import RUNNING, State
 from ...core.schedule import Caps, caps, critical_path, needs_tree, open_slots
-from ...services import flowstate as FL
 from ...services import modelreg
 from ...services.lanes import launch as LN
 from ...services.lanes import launch_template as T
@@ -35,7 +34,7 @@ from ...services.swarm.score_config import Weights
 from ...services.ticks import TickCtx
 from .._base import _load
 from ..model_cmds import LOCAL
-from .planning import plan_for_offer
+from .planning import limit_now, plan_for_offer
 from .ready import _clean_tags, _unknown_phase, _unknown_tag
 
 
@@ -225,7 +224,7 @@ def next_lane(
         phase_only=phase_only,
         tags=tags,
     )
-    parallel = FL.limit_for(repo, cfg, st, log.read_all)
+    parallel = limit_now(repo, log, cfg, st)
     live = st.active_leases(now, cfg.lease.grace_s)
     c = caps(st, cfg, live, parallel)
     ids = _candidates(p, st, cfg, c, live)
@@ -309,7 +308,7 @@ def _launch_due(ctx: TickCtx) -> str | None:
     live = st.active_leases(now, cfg.lease.grace_s)
     me = cfg.agent.id or log.agent_id
     p = plan_for_offer(repo, log, cfg, st, kind=DEFAULT_NEXT_KIND, phase="", agent=me, now=now)
-    parallel = FL.limit_for(repo, cfg, st, log.read_all)
+    parallel = limit_now(repo, log, cfg, st)
     c = caps(st, cfg, live, parallel)
     ids = _candidates(p, st, cfg, c, live)
     w = Weights.from_config(cfg)
