@@ -307,18 +307,30 @@ def test_an_ancestry_git_cannot_answer_is_not_a_landing(tmp_path, monkeypatch):
     assert refused is not None and not refused.ok and "could not say" in refused.err
 
 
-def test_an_event_commit_whose_ref_moved_before_the_timeout_is_made(tmp_path, monkeypatch):
+@pytest.mark.parametrize("then", ["nothing", "a peer commits on top", "git cannot say"])
+def test_an_event_commit_whose_ref_moved_before_the_timeout_is_made(tmp_path, monkeypatch, then):
     from ddflow.services import eventcommit as EC
 
     repo = dirty_repo(tmp_path)
-    real = W.git
+    real, made = W.git, []
 
     def git(tree, *a, **kw):
+        if then == "git cannot say" and made and a[:1] == ("merge-base",):
+            return TIMED_OUT
         r = real(tree, *a, **kw)
-        return TIMED_OUT if a[:1] == ("update-ref",) else r
+        if a[:1] != ("update-ref",):
+            return r
+        made.append(run(repo, "rev-parse", "HEAD"))
+        if then == "a peer commits on top":
+            run(repo, "commit", "-qm", "peer", "--allow-empty")
+        return TIMED_OUT
 
     monkeypatch.setattr(W, "git", git)
     sha, note = EC.commit_shards(repo, "door")
+    assert len(made) == 1, "it is never made twice"
+    if then == "git cannot say":
+        assert sha == "" and "did not say whether it was made" in note and made[0][:12] in note
+        return
     assert sha == run(repo, "rev-parse", "HEAD") and note == ""
     assert run(repo, "diff", "--cached", "--name-only") == ""
 

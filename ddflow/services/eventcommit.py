@@ -351,6 +351,12 @@ def _changed_since(repo: Path, taken: dict[str, bytes], read_at: str, base: str)
     return theirs is None or bool(set(theirs) & set(taken))
 
 
+def _landed(repo: Path, made: str) -> bool | None:
+    """Does HEAD hold the commit ``made``, perhaps under a later one? None: git cannot say."""
+    r = W.git(repo, "merge-base", "--is-ancestor", made, "HEAD")
+    return {0: True, 1: False}.get(r.code)
+
+
 def _commit_on_head(
     repo: Path, taken: dict[str, bytes], index: Path, message: str, read_at: str
 ) -> tuple[str, str]:
@@ -386,10 +392,14 @@ def _commit_on_head(
         if not new.ok:
             return "", (new.err or new.out).strip()[-300:]
         moved = W.git(repo, "update-ref", "-m", "commit: event log", "HEAD", new.out, base)
-        now = "" if moved.ok else W.rev(repo, "HEAD")
-        if moved.ok or now == new.out:  # git may move HEAD and still run out of time
+        landed = moved.ok or _landed(repo, new.out)  # git may move HEAD and then run out of time
+        if landed:
             return note, ""
-        if now == base:
+        if landed is None:
+            return "", (
+                f"git did not say whether it was made ({new.out[:12]}): look at `git -C {repo} log`"
+            )
+        if W.rev(repo, "HEAD") == base:
             return "", (moved.err or moved.out).strip()[-300:]
         note = "a commit landed just before the event-log commit: it was made again on top of it"
     return "", f"other commits landed first {_REMADE} times"
