@@ -502,6 +502,23 @@ def test_a_changed_tool_list_is_announced_after_the_restart(client):
     assert c.recv()["method"] == "notifications/tools/list_changed"
 
 
+def test_a_swap_tells_the_client_once_however_long_the_old_worker_takes(client, tmp_path):
+    go = tmp_path / "drained"
+    c = client(RS.OFF, {"DRAIN_HOLD": str(go)})
+    c.call("initialize", **INIT)
+    c.call()
+    c.digest.write_text("e" * 64)
+    (c.pkg / "surfaces" / "other.py").write_text("")
+    c.call()
+    time.sleep(1.0)  # far longer than notifications are held back to be sent as one
+    assert c.replies.empty(), "told before the swap is done, and then told again"
+    go.write_text("")
+    assert c.recv()["method"] == "notifications/tools/list_changed"
+    assert c.recv()["method"] == "notifications/prompts/list_changed"
+    time.sleep(1.0)
+    assert c.replies.empty()
+
+
 def test_a_listen_stream_goes_on_after_the_restart(client):
     c = client()
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
@@ -821,33 +838,84 @@ def test_a_refusal_without_a_worker_reaches_the_record(tmp_path):
     assert "OSError" in after["refused"] and after["stamp"] == before["stamp"]
 
 
+def _worker(digest):
+    return type("W", (), {"digest": digest})()
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """How often the client was to be told of a changed tool list."""
+    out = []
+    monkeypatch.setattr(RS.AN.Announcer, "request", lambda self: out.append(1))
+    monkeypatch.setattr(RS.AN.Announcer, "capability", lambda self: "honours")
+    return out
+
+
 def test_a_restart_called_off_after_the_drain_still_knows_what_the_client_was_told(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, asked
 ):
     shim = _shim(tmp_path)
     r = shim.restart
-    worker = type("W", (), {"digest": "told"})()
     monkeypatch.setattr(RS.RT, "retire", lambda s, old: s.retiring.remove(old))
     monkeypatch.setattr(RS.os, "execve", lambda *_a: pytest.fail("the code changed since"))
-    shim.worker, r.wanted = worker, True
+    shim.worker, r.wanted = _worker("told"), True
+    RS.new_worker(shim, shim.worker)
     r.replace("another stamp")
     assert shim.worker is None and r.state()["digest"] == "told", "a later restart hands it on"
-    asked = []
-    monkeypatch.setattr(RS.AN.Announcer, "request", lambda self: asked.append(1))
-    monkeypatch.setattr(RS.AN.Announcer, "capability", lambda self: "honours")
-    RS.new_worker(shim, type("W", (), {"digest": "told"})())
+    RS.new_worker(shim, _worker("told"))
     assert asked == [], "the same tools: nothing to say"
-    shim.worker = worker
-    r.replace("another stamp")
-    RS.new_worker(shim, type("W", (), {"digest": "new"})())
-    assert asked == [1], "the next worker has other tools, and the client hears of it"
+    RS.new_worker(shim, _worker("new"))
+    assert asked == [1], "other tools, and the client hears of it"
+
+
+def test_a_worker_that_died_before_the_restart_is_remembered(tmp_path, asked):
+    shim = _shim(tmp_path)
+    RS.new_worker(shim, _worker("told"))
+    shim.worker = None  # it crashed: nobody can be asked for its digest any more
+    state = shim.restart.state()
+    assert state["digest"] == "told"
+    for digest, count in (("told", 0), ("new", 1)):
+        after = _shim(tmp_path)
+        after.restart.adopt(state)
+        RS.new_worker(after, _worker(digest))
+        assert len(asked) == count
+
+
+def test_the_first_worker_of_a_connection_is_no_change_and_a_swap_tells_for_itself(tmp_path, asked):
+    shim = _shim(tmp_path)
+    RS.new_worker(shim, _worker("a"))
+    assert asked == [], "the client was told nothing before"
+    RS.new_worker(shim, _worker("b"), swapped=True)
+    assert asked == [], "`hot_swap` announces its own change, once"
+    assert shim.restart.state()["digest"] == "b"
+
+
+def test_no_thread_for_the_early_worker_does_not_end_the_connection(
+    tmp_path, pipe, monkeypatch, capfd
+):
+    old = _shim(tmp_path)
+    RS.new_worker(old, _worker("told"))
+    shim = _shim(tmp_path)
+
+    class NoThread(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(RS.threading, "Thread", NoThread)
+    stdin = os.fdopen(os.dup(pipe[0]))
+    try:
+        got = RS.start(shim, old.restart.state(), stdin, io.StringIO())
+    finally:
+        stdin.close()
+    assert got is shim.restart.input is not None
+    assert "the next call starts one" in capfd.readouterr().err
 
 
 def test_the_early_worker_starts_when_everything_it_may_need_is_there(tmp_path, pipe, monkeypatch):
     """It looks at the shim's code and may announce at once: with no input armed its request was
     refused as "off" and never made again, with no output its announcement was lost."""
     old = _shim(tmp_path)
-    old.worker = type("W", (), {"digest": "told"})()
+    RS.new_worker(old, _worker("told"))
     state = {**old.restart.state(), "form": RS.FORM}
     shim = _shim(tmp_path)
     monkeypatch.setattr(ST, "own_scan", lambda _root: {"changed since": (1, 1)})

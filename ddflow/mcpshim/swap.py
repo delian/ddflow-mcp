@@ -130,7 +130,7 @@ def _switch(
             if old is not None:
                 shim.retiring.append(old)
     ST.record_worker(shim, new)
-    RS.new_worker(shim, new)
+    RS.new_worker(shim, new, swapped=old is not None)
     log("swap: new worker is current")
     result: dict[str, Any] = {
         "ok": True,

@@ -87,7 +87,8 @@ class Restart:
         self.done: deque[float] = deque()  # when this connection restarted (across the execs)
         self.refused = ""
         self.trial = False
-        self.digest: str | None = None  # adopted: the interface the client was last told of
+        #: The digest of the interface the client was last told of; None: of none yet, "": unknown.
+        self.told: str | None = None
 
     # -- asking -------------------------------------------------------------------------------
 
@@ -230,7 +231,6 @@ class Restart:
                 old, s.worker = s.worker, None
                 if old is not None:
                     s.retiring.append(old)
-                    self.digest = old.digest  # called off below: the next worker is compared too
             if old is not None:
                 RT.retire(s, old)
             state["done"] = [*state["done"], time.monotonic()]
@@ -254,13 +254,12 @@ class Restart:
         """What the client negotiated and was told: all that must outlive this process."""
         s, a = self.shim, AN.of(self.shim)
         with a.lock, s.lock:
-            digest = s.worker.digest if s.worker is not None else self.digest or ""
             return {
                 "form": FORM,
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": digest,
+                "digest": self.told or "",
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,
@@ -294,7 +293,7 @@ class Restart:
         }
         s.protocol, s.connection = data["protocol"], data["connection"]
         s.client_info = dict(data["client_info"])
-        self.digest, self.done = data["digest"], deque(float(t) for t in data["done"])
+        self.told, self.done = data["digest"], deque(float(t) for t in data["done"])
         a.modern, a.info, a.session = bool(ann["modern"]), dict(ann["info"]), ann["session"]
         a.watching, a.unacknowledged = bool(ann["watching"]), bool(ann["unacknowledged"])
         a.subs = streams
@@ -342,11 +341,14 @@ def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) ->
             log("hard restart: the connection's state could not be taken over: restart your agent")
         else:
             ST.forget(shim.repo)  # the record names the code of the process before
-            early = not r.trial and bool(r.digest)
+            early = not r.trial and bool(r.told)
     shim.out = stdout
     lines = _arm(shim, stdin)
     if early:  # it had a worker: start one now, not at the next call. Last: it may ask or announce
-        threading.Thread(target=shim.ensure_worker, daemon=True).start()
+        try:
+            threading.Thread(target=shim.ensure_worker, daemon=True).start()
+        except RuntimeError:
+            log("no worker could be started early: the next call starts one")
     return lines
 
 
@@ -368,11 +370,12 @@ def _arm(shim: Shim, stdin: Any) -> Any:
     return r.input
 
 
-def new_worker(shim: Shim, w: Worker) -> None:
+def new_worker(shim: Shim, w: Worker, *, swapped: bool = False) -> None:
     """A worker became current. It started on the files of now, so it cannot tell that the shim's
-    own code changed before: look here. The first one after a restart is compared with what the
-    client was last told of: another interface (or an unknown one) is announced as after a swap."""
+    own code changed before: look here. When it has another interface than the client was last told
+    of (the first one after a restart, or one that follows a worker that died), announce it;
+    `swapped`: `hot_swap` does that itself."""
     ST.note_own(shim)
-    told, shim.restart.digest = shim.restart.digest, None
-    if told is not None:
+    told, shim.restart.told = shim.restart.told, w.digest
+    if told is not None and not swapped:
         AN.of(shim).on_swap({"ok": True, "digest_changed": w.digest != told})
