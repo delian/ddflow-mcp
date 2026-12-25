@@ -95,8 +95,8 @@ before committing.
 * without `full_access`: the git pre-commit lease check and the merge and complete gates;
 * the supervisor's idle stop (`[lanes].run_idle_s`).
 
-A lane has no final message in `spawn status --result` (bug B87e0cab8a5), and no steering,
-resume, `max_turns`, `effort` or cost figure.
+A lane's final message in `spawn status --result` is the last agent message of its turn. A lane
+has no steering, resume, `max_turns`, `effort` or cost figure.
 
 ## Not verified
 
