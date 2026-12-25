@@ -136,12 +136,14 @@ def test_a_failure_newer_than_every_waiting_merge_clears_them_all(repo, project)
     assert out.data["state"] == "failed" and _all(repo, "P Q") == {"P": "passed", "Q": "passed"}
 
 
-def test_a_checkout_that_failed_without_a_reason_clears_nobody():
+@pytest.mark.parametrize("why", ["", None])
+def test_a_checkout_that_failed_without_a_reason_clears_nobody(why):
     """No tree means nothing ran; a missing reason must not read as "no test failed"."""
     got = walk(
-        "h", ["a", "b"], ["t"], lambda _tree, _ids: Seen(), lambda _c: nullcontext((None, ""))
+        "h", ["a", "b"], ["t"], lambda _tree, _ids: Seen(), lambda _c: nullcontext((None, why))
     )
     assert not got.decided and got.cleared == 0 and got.lost
+    assert "no tree could be made" in got.why
 
 
 def test_a_failure_that_names_no_test_is_undecided():

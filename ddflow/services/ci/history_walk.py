@@ -64,7 +64,7 @@ class _Main:
             got = (
                 self.look(tree, ids)
                 if tree is not None
-                else Seen(why=str(why) or "no tree could be made")
+                else Seen(why=str(why or "no tree could be made"))
             )
         if got.why:
             self.lost.append((commit, got.why))
