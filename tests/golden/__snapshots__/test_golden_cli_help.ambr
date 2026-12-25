@@ -1429,6 +1429,19 @@
   
   '''
 # ---
+# name: test_help[ddflow gate cancel]
+  '''
+  usage: ddflow gate cancel [-h] id gate
+  
+  positional arguments:
+    id
+    gate
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow gate list]
   '''
   usage: ddflow gate list [-h] [--refuted] [--overrides] [--since SINCE]
@@ -1558,13 +1571,15 @@
 # ---
 # name: test_help[ddflow gate]
   '''
-  usage: ddflow gate [-h] {status,list,run,verify,record,skip} ...
+  usage: ddflow gate [-h] {status,list,run,verify,cancel,record,skip} ...
   
   positional arguments:
-    {status,list,run,verify,record,skip}
+    {status,list,run,verify,cancel,record,skip}
       list                the gates this project defines; --refuted: passed on refutation;
                           --overrides: set aside
       verify              break what this gate guards and require it to notice (exit 1 = it cannot)
+      cancel              end your own running gate run; it is recorded unavailable, never passed or
+                          failed
   
   options:
     -h, --help            show this help message and exit
@@ -4937,8 +4952,9 @@
     --asks {mine,all}    a control session's watch: return when a lane you started (mine) or any
                          agent (all) has a new question or approval for the operator; run it in the
                          background, its exit is the wake
-    --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
-                         or approval: until its process is over and its round is recorded
+    --job JOB            wait for a job instead of an item, lease or approval, until it is over: a
+                         detached review's run handle (ready once its round is recorded) or any
+                         other job id
     --token TOKEN        resume token from an earlier wait
     --notify NOTIFY      how to reach this waiter when its wake fires: empty (poll ddflow wait),
                          `send_message:<session-id>` (harness session to resume) or `watch:<url>`
@@ -5399,6 +5415,7 @@
     'ddflow flow choose',
     'ddflow flow show',
     'ddflow gate',
+    'ddflow gate cancel',
     'ddflow gate list',
     'ddflow gate record',
     'ddflow gate run',
