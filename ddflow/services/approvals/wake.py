@@ -189,7 +189,10 @@ def _believed(rows: dict[str, dict[str, Any]], row: dict[str, Any] | None, cfg) 
             return False  # only an approval closes an equivalent request
         if not same_command_request(closed, row):
             return False
-    if row is None or row["state"] != ANSWERED or row["policy"]:
+    if row is None or row["state"] != ANSWERED:
+        return True
+    # a standing rule's own record claims no person and no other channel (`record_policy`)
+    if row["policy"] and not row["human"] and row["via"] == row["source"] == "policy":
         return True
     return not unproven(row, cfg)
 
