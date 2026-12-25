@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+import ddflow.services.lanes.activity as AC
 import ddflow.services.lanes.exit_report as XR
 import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
@@ -129,6 +130,7 @@ class _Facts:
     activity_ts: str = ""  #: latest session/live-lane activity, excluding queue-end bookkeeping
     released_ts: str = ""
     beat_ts: str = ""
+    work: AC.Work = field(default_factory=AC.Work)
 
 
 def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
@@ -162,6 +164,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
         if e.ts >= f.last_ts:  # the newest event by timestamp names the step a stop left off
             f.last_ts, f.last_kind = e.ts, e.kind
         _note_activity(f, e)
+        AC.note(f.work, e, _GATE_OUTCOMES)
         if not e.kind.startswith(_LANE_KINDS):
             continue
         f.lane = True
@@ -359,6 +362,17 @@ def _proven_run_end(
     return epoch(end[0]) >= max(ownership, kept_beat)
 
 
+def _finished(st: State, item: str) -> bool:
+    it = st.items.get(item)
+    return it is None or it.terminal
+
+
+def _left_alone(st: State, item: str) -> bool:
+    """Unfinished, and no lane holds it: who goes on with it needs no other name."""
+    it = st.items.get(item)
+    return it is not None and not it.terminal and it.lease is None
+
+
 def _free(
     name: str,
     f: _Facts,
@@ -370,8 +384,7 @@ def _free(
     now: float,
     detail: str = "its last session ended",
 ) -> Lane:
-    it = st.items.get(f.item)
-    finished = it is None or it.terminal
+    finished = _finished(st, f.item)
     since = max(epoch(f.released_ts), last) if f.released_ts else last
     base: dict[str, Any] = {
         "name": name,
@@ -404,6 +417,74 @@ def _free(
     return Lane(state=S.IDLE, **base)
 
 
+def _free_lane(
+    name: str,
+    f: _Facts,
+    st: State,
+    plan: Plan,
+    cfg: Config,
+    now: float,
+    last: float,
+    session_ended_at: float,
+    proven_end: bool,
+    works: bool,
+) -> Lane:
+    """A lane without a lease. One that goes on after its session ended works on what it had."""
+    detail = "its last session ended" if session_ended_at else "its recorded run ended"
+    ended = proven_end or (bool(session_ended_at) and not works)
+    lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
+    if session_ended_at and works and _left_alone(st, f.item):
+        why = f"it works on {f.item} with no lease: ddflow claim {f.item}"
+        return replace(lane, state=S.WORKING, detail=why, ready=(), stalls=())
+    return lane
+
+
+def _held_lane(
+    name: str,
+    held: Item,
+    cfg: Config,
+    now: float,
+    last: float,
+    session_ended_at: float,
+    run_ended_at: float,
+    proven_end: bool,
+    works: bool,
+) -> Lane:
+    """A lane with a lease, live or lapsed, on an unfinished item."""
+    ls = held.lease
+    assert ls is not None  # `_lane` asked
+    stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
+    ended_at = max(session_ended_at, run_ended_at)
+    live = ls.live(now, cfg.lease.grace_s)
+    state = S.held_state(
+        age_s=now - ls.renewed_at,
+        stale_after_s=stale_after,
+        lapsed=not live,
+        session_ended=bool(session_ended_at) and ended_at >= ls.renewed_at,
+    )
+    if proven_end and live:
+        state = S.STOPPED_ENDED
+    detail = ls.note if state == S.WORKING else ""
+    if works and state in S.UNFINISHED:
+        state = S.WORKING
+        detail = ls.note if live else f"its lease ran out: ddflow heartbeat {held.id}"
+    began = {
+        S.WORKING: ls.acquired_at,
+        S.STALE: ls.renewed_at + stale_after,
+        S.STOPPED_ENDED: ended_at,
+    }
+    return Lane(
+        name=name,
+        item=held.id,
+        state=state,
+        since=began.get(state, ls.renewed_at + ls.ttl_s),
+        heartbeat=ls.renewed_at,
+        last_event=last,
+        worktree=ls.worktree or held.worktree,
+        detail=detail,
+    )
+
+
 def _lane(
     name: str,
     f: _Facts,
@@ -413,6 +494,7 @@ def _lane(
     plan: Plan,
     mid_gates: dict[str, str],
     run_end: tuple[str, dict[str, Any]] | None,
+    probe: Callable[[str], bool] | None = None,
 ) -> Lane:
     sess = st.sessions.get(f.session)
     session_ended = bool(sess and sess.ended_at)
@@ -421,42 +503,22 @@ def _lane(
     held_live = held if (held is not None and held.lease is not None) else None
     displayed_item = held.id if held is not None and held.lease is not None else f.item
     proven_end = _proven_run_end(f, run_end, displayed_item, kept_beat=_kept_beat(held_live))
+    ended_at = epoch(sess.ended_at) if session_ended and sess else 0.0
+    works = not proven_end and AC.still_works(
+        f.work,
+        session_ended_at=ended_at,
+        now=now,
+        stale_after_s=cfg.lanes.stale_after_s or cfg.lease.ttl_s,
+        item=displayed_item if held_live or _left_alone(st, displayed_item) else "",
+        probe=probe,
+    )
     if held is None or held.lease is None:
-        ended = session_ended or proven_end
-        detail = "its last session ended" if session_ended else "its recorded run ended"
-        lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
+        lane = _free_lane(name, f, st, plan, cfg, now, last, ended_at, proven_end, works)
     else:
-        ls = held.lease
-        stale_after = cfg.lanes.stale_after_s or cfg.lease.ttl_s
         # Only a unique current item claim can bind a run end to a still-held lease. A
         # delayed predecessor end remains ambiguous after a repeated claim of the same item.
-        ended_at = max(
-            epoch(sess.ended_at) if session_ended and sess else 0.0,
-            epoch(run_end[0]) if proven_end and run_end else 0.0,
-        )
-        state = S.held_state(
-            age_s=now - ls.renewed_at,
-            stale_after_s=stale_after,
-            lapsed=not ls.live(now, cfg.lease.grace_s),
-            session_ended=session_ended and ended_at >= ls.renewed_at,
-        )
-        if proven_end and ls.live(now, cfg.lease.grace_s):
-            state = S.STOPPED_ENDED
-        began = {
-            S.WORKING: ls.acquired_at,
-            S.STALE: ls.renewed_at + stale_after,
-            S.STOPPED_ENDED: ended_at,
-        }
-        lane = Lane(
-            name=name,
-            item=held.id,
-            state=state,
-            since=began.get(state, ls.renewed_at + ls.ttl_s),
-            heartbeat=ls.renewed_at,
-            last_event=last,
-            worktree=ls.worktree or held.worktree,
-            detail=ls.note if state == S.WORKING else "",
-        )
+        run_ended = epoch(run_end[0]) if proven_end and run_end else 0.0
+        lane = _held_lane(name, held, cfg, now, last, ended_at, run_ended, proven_end, works)
     return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""), now)
 
 
@@ -559,7 +621,7 @@ def build(
     probe: Callable[[str], bool] | None = None,
 ) -> list[Lane]:
     """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name.
-    ``probe`` is the liveness probe `with_no_claim` asks (none: no process is known)."""
+    ``probe`` says whether a live process is recorded for an item (none: no process is known)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
     ends = ends_by_lane_item(events)
@@ -589,7 +651,7 @@ def build(
                 wait_rows = WG.rows(st, cfg, now)
             displayed_item = held.id if held is not None and held.lease is not None else f.item
             end = ends.get(name, {}).get(displayed_item)
-            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
+            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end, probe)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
             lane = replace(
                 lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())

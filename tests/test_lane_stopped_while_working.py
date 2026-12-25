@@ -1,0 +1,152 @@
+"""B-lane-shown-stopped-while-working: what a lane does after its lease or session ended counts.
+
+`impl-contain` and `impl-pinguard` were resumed, spent approvals and ran gates without renewing
+their old lease, and `ddflow lanes` showed them stopped for hours. Whoever believes that starts a
+second agent in the same worktree.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lanes_fixture import T0, Log, build_inputs
+
+from ddflow.services import lanes as LN
+from ddflow.services.lanes import ended as EN
+from ddflow.services.lanes import states as S
+
+HOUR = 3600
+#: Long after the claim: the lease (1800 s) has lapsed and the last heartbeat is stale.
+NOW = T0 + 9 * HOUR
+
+
+def _lane(g: Log, now: float = NOW, probe=None):
+    st, cfg, plan = build_inputs(g.events, now)
+    lanes = LN.build(g.events, st, cfg, now, plan, probe=probe)
+    return next(ln for ln in lanes if ln.name == "lane")
+
+
+def _claimed(*, ended: float = 0.0) -> Log:
+    g = Log()
+    g.task("L", "l.py")
+    g.session("lane", "s1", T0 - 10, ended=ended, tool="claude-code", model="opus")
+    g.claim("lane", "L", T0, "l.py")
+    return g
+
+
+def test_a_lane_that_did_nothing_since_its_lease_ran_out_is_stopped():
+    assert _lane(_claimed()).state == S.STOPPED_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "gate.passed",
+        "gate.started",
+        "review.triaged",
+        "ask.consumed",
+        "session.prompt",
+        "bug.found",
+    ],
+)
+def test_a_lane_whose_lease_ran_out_works_while_it_does_something(kind):
+    g = _claimed()
+    g.add(kind, "L", "lane", NOW - 300, gate="ci", id="Q1", text="go on", summary="s")
+    lane = _lane(g)
+    assert lane.state == S.WORKING
+    assert "ddflow heartbeat L" in lane.detail, "and is told that its lease is gone"
+    assert lane.exit_report == "" and lane.remedy == ""
+
+
+def test_work_that_is_long_ago_revives_nothing():
+    g = _claimed()
+    g.add("gate.passed", "L", "lane", T0 + HOUR, gate="ci")
+    assert _lane(g).state == S.STOPPED_UNKNOWN
+
+
+@pytest.mark.parametrize("claimed_again", [False, True])
+def test_a_lane_resumed_after_its_session_ended_works(claimed_again):
+    g = _claimed(ended=T0 + 100)
+    if not claimed_again:
+        g.release("lane", "L", T0 + 100)
+    assert _lane(g).state in (S.STOPPED_ENDED, S.GONE)
+    g.add("session.prompt", "s1", "lane", NOW - 300, text="go on")
+    lane = _lane(g)
+    assert lane.state == S.WORKING and lane.item == "L"
+
+
+@pytest.mark.parametrize("kind", ["gate.passed", "gate.failed", "gate.partial"])
+def test_a_gate_that_finishes_after_the_session_ended_is_no_resume(kind):
+    """It ran in the background and says nothing about the agent."""
+    g = _claimed(ended=NOW - 600)
+    g.beat("lane", "L", NOW - 700)
+    g.add(kind, "L", "lane", NOW - 300, gate="ci")
+    assert _lane(g).state == S.STOPPED_ENDED
+
+
+@pytest.mark.parametrize(
+    ("kind", "agent"),
+    [
+        ("lease.released", "lane"),
+        ("lane.exit_reported", "lane"),
+        ("item.paused", "lane"),
+        ("controller.heartbeat", "lane"),
+        ("task.updated", "lane"),
+        ("gate.passed", "another"),
+    ],
+)
+def test_bookkeeping_and_other_agents_revive_nothing(kind, agent):
+    g = _claimed(ended=NOW - 600)
+    g.add(kind, "L", agent, NOW - 300, gate="ci", holder="lane", lane="lane", items=[], title="t")
+    assert _lane(g).state in S.STOPPED
+
+
+def test_a_process_that_still_runs_for_the_item_keeps_the_lane_working():
+    g = _claimed()
+    assert _lane(g, probe=lambda item: item == "L").state == S.WORKING
+    assert _lane(g, probe=lambda item: False).state == S.STOPPED_UNKNOWN
+
+
+@pytest.mark.parametrize("does_something", [False, True])
+def test_a_lane_that_lost_its_item_to_another_does_not_work_on_it(does_something):
+    """The process that runs for the item is the other lane's."""
+    g = _claimed(ended=NOW - 900)
+    g.release("lane", "L", NOW - 900)
+    g.claim("other", "L", NOW - 800, "l.py")
+    if does_something:
+        g.add("session.prompt", "s1", "lane", NOW - 300, text="go on")
+    assert _lane(g, probe=lambda item: item == "L").state != S.WORKING
+
+
+def test_a_recorded_run_end_stands():
+    """The supervisor saw the run end: a gate it left behind does not bring it back."""
+    g = _claimed()
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    g.add("gate.passed", "L", "lane", NOW - 300, gate="ci")
+    assert _lane(g, probe=lambda _item: True).state in S.STOPPED
+
+
+def test_a_finished_item_is_done_not_working():
+    g = _claimed(ended=NOW - 600)
+    g.complete("lane", "L", NOW - 700)
+    g.release("lane", "L", NOW - 650)
+    assert _lane(g).state == S.STOPPED_DONE
+    g.add("bug.found", "B1", "lane", NOW - 300, summary="s")
+    assert _lane(g).state != S.WORKING
+
+
+def test_the_advice_offers_nobody_the_item_of_a_lane_that_works():
+    from ddflow.services.lanes.advise import advise
+
+    def offers(lane):
+        return [m for m in advise([lane], None, max_moves=9) if "claim L" in str(m)]
+
+    g = _claimed()
+    assert offers(_lane(g))
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    assert offers(_lane(g)) == [], "a second agent in the same worktree is what this is about"

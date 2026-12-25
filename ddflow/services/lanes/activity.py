@@ -1,0 +1,71 @@
+"""Does a lane whose lease ran out, or whose session ended, still work? (B-lane-shown-stopped-while-working)
+
+A lapsed lease and an ended session are only signs of a stop. A lane that was resumed and spends
+approvals, reviews or runs gates without renewing its lease works, and whoever reads "stopped"
+starts a second agent in its worktree. So what the lane itself wrote afterwards decides:
+
+* its lease ran out: any work it wrote within the stale time;
+* its session ended: only what an agent starts (a prompt, a claim, a gate's start), after that end.
+  A gate that was running in the background reports its outcome later and proves nothing;
+* either way: a process recorded for its item that still runs (the caller's probe).
+
+A run end the supervisor recorded (`lane.ended`) is no sign but a fact: it is not judged here.
+Unknown event kinds count as work: a lane wrongly shown working costs a wait, one wrongly shown
+stopped costs the work of two agents.
+
+Pure: events, times and the probe are arguments. Ports and adapters: none.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from ...core.clock import epoch
+from ...core.events import Event
+
+#: What is written about a lane, or by a machine under its name: no sign that it works.
+_BOOKKEEPING = (
+    "session.ended",
+    "lane.",  # its end, its exit report, its queue
+    "lease.",  # a renewal moves the lease itself; a release or expiry is an end
+    "item.paused",
+    "controller.",
+    "task.updated",  # stamps and settled fields
+    "ask.answered",  # the person's or the policy's act
+    "cadence.",
+)
+
+
+@dataclass
+class Work:
+    """The newest work of one lane: anything, and what only an agent starts."""
+
+    any_ts: str = ""
+    begun_ts: str = ""
+
+
+def note(work: Work, e: Event, outcomes: tuple[str, ...]) -> None:
+    """Count ``e``, written by the lane itself. ``outcomes``: the kinds that end a gate's run."""
+    if e.kind.startswith(_BOOKKEEPING):
+        return
+    work.any_ts = max(work.any_ts, e.ts)
+    if e.kind not in outcomes:
+        work.begun_ts = max(work.begun_ts, e.ts)
+
+
+def still_works(
+    work: Work,
+    *,
+    session_ended_at: float,
+    now: float,
+    stale_after_s: float,
+    item: str,
+    probe: Callable[[str], bool] | None,
+) -> bool:
+    """Whether the lane works although its lease ran out or its session ended at
+    ``session_ended_at`` (0: it did not)."""
+    newest = epoch(work.begun_ts if session_ended_at else work.any_ts)
+    if newest > session_ended_at and now - newest < stale_after_s:
+        return True
+    return bool(probe is not None and item and probe(item))
