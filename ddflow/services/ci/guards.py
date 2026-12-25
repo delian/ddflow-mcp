@@ -71,6 +71,10 @@ class Tier:
     measured: bool = False
     #: guards no run has measured: the budget cannot vouch for them (a missing time is not a zero)
     unmeasured: list[str] = field(default_factory=list)
+    #: guard -> how many of its samples were left out because the host was throttled
+    throttled: dict[str, int] = field(default_factory=dict)
+    #: guards with throttled samples only: those count, and the cost may be too high
+    only_throttled: list[str] = field(default_factory=list)
     #: the scanners the change woke, run beside the guards and charged to no budget
     scans: list[Guard] = field(default_factory=list)
     #: ``(path, why)`` of the scanners the change would have woken that do not run
@@ -93,6 +97,10 @@ class Tier:
             "serial_s": round(self.serial_s, 1),
             "budget_s": self.budget_s,
         }
+        if self.throttled:
+            ev["throttled_left_out"] = sum(self.throttled.values())
+        if self.only_throttled:
+            ev["only_throttled"] = self.only_throttled[:LEFT_OUT_SHOWN]
         if self.left_out:
             ev["left_out_tests"] = [list(entry) for entry in self.left_out[:LEFT_OUT_SHOWN]]
         if self.scans:
@@ -106,11 +114,11 @@ class Tier:
 
 
 def _seconds(data: dict, path: str) -> float | None:
-    """The file's cost: the median of its recorded runs (``None`` when no run measured it). Not the
-    newest run (a loaded host inflates one) and not the least (that would hide a persistent
-    slowdown): the median shrugs off a spike and still follows a real change."""
-    row = (data.get("files") or {}).get(path)
-    samples = row.get("s") if isinstance(row, dict) else None
+    """The file's cost: the median of its recorded runs (``None`` when no run measured it), the
+    throttled ones left out while there are others (`durations.usable`). Not the newest run (a
+    loaded host inflates one) and not the least (that would hide a persistent slowdown): the median
+    shrugs off a spike and still follows a real change."""
+    samples = DU.usable((data.get("files") or {}).get(path)).seconds
     return statistics.median(samples) if samples else None
 
 
@@ -120,8 +128,7 @@ def _worst_test(data: dict, path: str) -> float | None:
     prefix = path.removesuffix(".py").replace("/", ".") + "."
     worst: float | None = None
     for key, row in (data.get("tests") or {}).items():
-        samples = row.get("s") if isinstance(row, dict) else None
-        if key.startswith(prefix) and samples:
+        if key.startswith(prefix) and (samples := DU.usable(row).seconds):
             worst = max(worst or 0.0, statistics.median(samples))
     return worst
 
@@ -273,8 +280,32 @@ def tier(
         unmeasured=[g.path for g in guards if g.seconds is None],
         scanners=SC.scanners(tree, sorted(set(index) - held), index),
     )
+    for g in guards:
+        said = DU.usable((data.get("files") or {}).get(g.path))
+        if said.only_throttled:
+            got.only_throttled.append(g.path)
+        elif said.left_out:
+            got.throttled[g.path] = said.left_out
     _scanning(cfg, tree, data, got, changed or [])
     return got
+
+
+def _busy_host(got: Tier) -> list[str]:
+    """What the host's CPU quota did to the measurements: nothing is left out unsaid."""
+    lines = []
+    if got.throttled:
+        lines.append(
+            f"{sum(got.throttled.values())} throttled sample(s) of {len(got.throttled)} guard(s) "
+            "left out: the lanes were out of their CPU quota while they ran"
+        )
+    if got.only_throttled:
+        shown = got.only_throttled[:MOVE_SHOWN]
+        more = " ..." if len(got.only_throttled) > len(shown) else ""
+        lines.append(
+            f"only throttled samples ({len(got.only_throttled)}), counted as they are: "
+            f"{', '.join(shown)}{more}"
+        )
+    return lines
 
 
 def move_advice(got: Tier, *, timings: bool = True) -> str:
@@ -317,6 +348,7 @@ def listing(got: Tier) -> list[str]:
             f"unmeasured ({len(got.unmeasured)}): no run has timed these, so the budget cannot "
             f"vouch for them: {', '.join(shown)}{more}"
         )
+    lines += _busy_host(got)
     if got.budget_s > 0 and got.serial_s > got.budget_s:
         lines.append(move_advice(got))
     if got.left_out:
