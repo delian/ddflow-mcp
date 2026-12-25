@@ -4,9 +4,10 @@ one-shot's self-disable (SJ-time-spec).
 A run is a `cadence.ran` event under the job's id, as the built-in passes always were. What this adds:
 the evidence carries the RUN KEY of the occurrence the run answered (so that occurrence is done, however
 the clock moves), and a one-shot (`at` / `in` only) with no time left to run is switched off (`enabled =
-false`; its runs stay in the log). A job defined by a file or `[cadence]` cannot be rewritten by an event without
-replacing its whole definition, so it is not touched: the evaluator reports a one-shot that ran `done`
-and never due again either way.
+false`; its runs stay in the log). A job defined by a file or `[cadence]` cannot be rewritten by an event
+without
+replacing its whole definition, so it is not touched: the evaluator judges each of its times by itself and
+reports it `done` once every one was run (a run by hand answers none of them).
 """
 
 from __future__ import annotations
