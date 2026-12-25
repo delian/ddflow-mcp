@@ -212,6 +212,18 @@ class GatesConfig:
         factory=list,
         doc='Variables a gate command keeps although `scrub_env` removes them, e.g. `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling agent. Empty by default. `[ci].keep_env` does the same for the CI command alone.',
     )
+    pycache_warm: list[str] = knob(
+        factory=lambda: ["pytest"],
+        doc="Modules a command gate precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. They are imported once to learn what they load; a package among them that lives in the tree is compiled whole. Name your project's main modules here. Only for a command that names one of `[gates].pycache_warm_commands`; recorded in the gate evidence (`pycache_warm`), and never changes the outcome. Empty turns it off.",
+    )
+    pycache_warm_commands: list[str] = knob(
+        factory=lambda: ["pytest", "tox", "nox", "ddflow"],
+        doc="Command names that mark a gate command as running Python: a word of the command with one of these base names makes the gate precompile `[gates].pycache_warm` first. Add your own runner (for example `make`) when it starts Python.",
+    )
+    pycache_warm_timeout_s: int = knob(
+        180,
+        doc="The longest the precompiling of `[gates].pycache_warm` may take, in seconds, before it is cut and the command runs as without it. 0 turns it off.",
+    )
     scrub_secret_names: str = knob(
         "warn",
         doc="What a gate command and the CI command do about secret-shaped variables in the caller's environment (names matching `[gates].secret_name_patterns`: reviewer and provider keys exported into the shell). 'warn' (default) leaves them and records their NAMES, never a value, in the gate's evidence (`env_secret_names`, with `env_secret_mode`) and `ddflow doctor` notes them; 'on' removes them from the child (`[gates].keep_env`, and `[ci].keep_env` for CI, preserve one); 'off' does neither. A gate's command is project code and its output is kept in the committed log, so 'on' stops it reading a key at all; a command that needs one (a nested `ddflow review` with `GEMINI_API_KEY`) lists it in `keep_env`. the environment variable of a knob (`DDFLOW_GATES_SCRUB_SECRET_NAMES`) never matches. Change it for the project (`ddflow config --set gates.scrub_secret_names on`), for this machine (add --local), per run (DDFLOW_GATES_SCRUB_SECRET_NAMES), or over MCP with `ddflow_configure`.",

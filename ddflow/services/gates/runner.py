@@ -35,6 +35,7 @@ from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
+from .pycache_warm import warm as warm_pycache
 from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
@@ -399,9 +400,9 @@ def _run_command_gate_uncached(
     # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
     # is insufficient: an empty PYTHONPYCACHEPREFIX also prevents reading one (see
     # tests/test_gates.py::test_a_gate_never_runs_a_stale_pyc_someone_else_wrote). Defaults
-    # override the ambient shell but yield to the gate's deliberate env override. Compiling
-    # every import has a cost, and installers may record this temporary prefix; setting the
-    # gate override to empty accepts that stale-cache hazard knowingly.
+    # override the ambient shell but yield to the gate's deliberate env override. Installers
+    # may record this temporary prefix; setting the gate override to empty accepts the
+    # stale-cache hazard knowingly.
     head = W.rev(cwd, "HEAD") or ""  # before the command can move it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
@@ -417,6 +418,9 @@ def _run_command_gate_uncached(
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
             isolate_regression_code_roots(full_env, cwd)
+        # Compile into the private prefix now, hash-checked, or every process of the command
+        # compiles every import again (TS-gate-pycache). Evidence only; never the outcome.
+        warmed = warm_pycache(conf, gdef.command, cwd, full_env, str(no_cache))
         # CommandRunner tells a missing binary from a suite's exit 127, ticks on this thread
         # (unlocked process bookkeeping; roborev 827), kills the group on timeout (Bed0f5b6d99).
         try:
@@ -444,6 +448,7 @@ def _run_command_gate_uncached(
         return "unavailable", ev
     out = p.output
     ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait, conf)
+    ev.update(warmed)
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)

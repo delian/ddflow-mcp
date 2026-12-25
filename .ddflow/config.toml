@@ -129,6 +129,9 @@ new = "import json\nimport math\nimport re\n"
 
 [gates]
 task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "standards", "ci", "unit_tests", "bug_hunt", "dedupe", "merge"]
+# What a gate precompiles (hash-checked) before a command that starts Python: the CLI and the
+# whole `ddflow` package of the tree (a package among them is compiled whole), and the runner.
+pycache_warm = ["ddflow.surfaces.cli", "ddflow.api", "pytest", "xdist", "pytest_timeout"]
 
 [review]
 max_rounds = 4

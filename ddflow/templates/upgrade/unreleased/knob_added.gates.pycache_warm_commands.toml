@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.pycache_warm_commands"
+new = "[\"pytest\", \"tox\", \"nox\", \"ddflow\"]"
+why = "The command names that mark a gate command as running Python, so the precompiling runs for it."
+impact = "additive"
