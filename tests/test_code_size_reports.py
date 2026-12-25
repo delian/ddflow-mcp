@@ -155,10 +155,14 @@ def test_listing_another_package_reaches_its_modules(call):
     assert found == set()
 
 
-def test_listing_a_foreign_package_of_the_same_last_name_reaches_nothing_of_ours():
+@pytest.mark.parametrize(
+    "imported, listed", [("third.plugins", "third.plugins"), ("plugins as p", "p")]
+)
+def test_listing_a_foreign_package_of_the_same_last_name_reaches_nothing_of_ours(imported, listed):
+    entry = f"import {imported}\ndef main():\n    pkgutil.iter_modules({listed}.__path__)\n"
     found = _report(
         {
-            ENTRY: "import third.plugins\ndef main():\n    pkgutil.iter_modules(third.plugins.__path__)\n",
+            ENTRY: entry,
             "ddflow/plugins/__init__.py": "",
             "ddflow/plugins/one.py": "X = 1\n",
         }

@@ -113,7 +113,7 @@ class _Collector:
             if isinstance(arg, ast.Attribute) and arg.attr == "__path__":
                 head, dot, rest = _dotted(arg.value).partition(".")
                 full = f"{self.bound.get(head, head)}{dot}{rest}"
-                found |= {m for m in self.known if f".{m}".endswith(f".{full}")}
+                found |= {full} & self.known  # exact: another `plugins` is not ours
         return found
 
     def _import(self, node: ast.Import | ast.ImportFrom, refs: Refs) -> None:
