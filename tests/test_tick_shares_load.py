@@ -8,6 +8,7 @@ all its stages, and a tick that overran its budget ends before the command goes 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import functools
@@ -21,6 +22,7 @@ import pytest
 from _cli_helpers import run_setup
 
 import ddflow.api.schedule_tick as API
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import lifecycle
 from ddflow.api._base import _load
 from ddflow.api.knowledge import sessions
@@ -353,6 +355,43 @@ def test_no_job_starts_after_the_command_went_on(proj, monkeypatch):
     finally:
         ST.RUNNERS.unregister("note")
     assert started == ["a1"]
+
+
+def test_a_job_that_waited_for_the_log_past_the_deadline_is_not_claimed(proj, ran, monkeypatch):
+    """Another lane held the log: nothing is written, so the occurrence stays due."""
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    log, cfg, _st = _load(proj, ME)
+    clk = FakeClock(wall=time.time() + 5)
+    env = ST.TickEnv(proj, cfg, log, clk, deadline=clk.monotonic() + 5)
+    real = EventLog.decide_then_append
+
+    @contextlib.contextmanager
+    def after_a_wait(self, decide):
+        with real(self, decide) as decided:
+            clk.advance(10)
+            yield decided
+
+    with monkeypatch.context() as m:
+        m.setattr(EventLog, "decide_then_append", after_a_wait)
+        ST.run(env)
+    assert ran == []
+    assert not [e for e in EventLog(proj).read_all() if e.kind.startswith("schedule.fire")]
+    env.deadline = None
+    ST.run(env)
+    assert ran == ["audit"], "the next tick runs it"
+
+
+def test_a_state_that_moves_is_never_given_to_a_tick(proj, monkeypatch):
+    """Inside a log view the State is brought forward in place, by this thread, while a cut tick
+    may still read it: there the tick reads for itself."""
+    _watches(proj)
+    given = []
+    monkeypatch.setattr(ST, "run", lambda env: given.append(env.loaded) or ST.TickReport(0, "test"))
+    API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+    _due_again(proj)
+    with log_view():
+        API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+    assert [g is None for g in given] == [False, True]
 
 
 def test_the_automatic_call_cuts_its_tick(proj, monkeypatch):

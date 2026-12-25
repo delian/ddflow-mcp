@@ -17,7 +17,7 @@ reads a clock, a file or the log: the caller hands `now` (the Clock port's readi
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from ..adapters.digest import content_digest
@@ -112,6 +112,16 @@ def stale_claims(fires: Fires, now: float) -> list[tuple[str, Mapping[str, Any]]
         for e in fires[job]
         if e.get("state") == CLAIMED and not is_live(e, now)
     ]
+
+
+def hourly_trigger_fires(fires: Mapping[str, Sequence[Mapping[str, Any]]], now: float) -> int:
+    """Trigger fires recorded in the hour before ``now``, counted beside `hourly_claims`."""
+    return sum(
+        1
+        for tail in fires.values()
+        for f in tail
+        if now - clock.epoch(str(f.get("at", "")), default=0.0) < HOUR_S
+    )
 
 
 def hourly_claims(fires: Fires, now: float) -> int:

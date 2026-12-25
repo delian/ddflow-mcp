@@ -1,8 +1,8 @@
 """The schedule tick: lazy, bounded, idempotent evaluation of due jobs (SJ-tick).
 
-ddflow has no daemon (D-sched-no-daemon-r2), so "a job is due" is acted on by whatever ddflow call
-comes next -- brief, session start, merge, complete -- through ONE entry, `run`, or from an external
-timer through `ddflow schedule tick`. The semantics are the operator's (D-schedule-semantics-2026-11-23)
+With no daemon (D-sched-no-daemon-r2), "a job is due" is acted on by whatever ddflow call comes
+next -- brief, session start, merge, complete -- through ONE entry, `run`, or from an external timer
+through `ddflow schedule tick`. The semantics are the operator's (D-schedule-semantics-2026-11-23)
 and `core.jobdue` does the due arithmetic (kinds, run key, jitter, missed policy, needs); this module
 decides what to DO with a due occurrence:
 
@@ -104,6 +104,10 @@ class TickEnv:
     loaded: tuple[State, list[Any]] | None = None
     #: Is the budget the command gives this tick spent? Asked between the stages.
     expired: Callable[[], bool] = lambda: False
+
+    def left_s(self) -> float:
+        """Seconds of the tick's budget left."""
+        return float("inf") if self.deadline is None else self.deadline - self.clock.monotonic()
 
 
 @dataclass
@@ -292,15 +296,6 @@ def _read(log: EventLog) -> tuple[State | None, list[Any]]:
         return None, events
 
 
-def _trigger_fires_in_hour(st: State, now: float) -> int:
-    return sum(
-        1
-        for fires in st.trigger_fires.values()
-        for f in fires
-        if now - clock.epoch(str(f.get("at", "")), default=0.0) < SF.HOUR_S
-    )
-
-
 # -- the writes -----------------------------------------------------------------------------------
 
 
@@ -335,6 +330,8 @@ def _claim(
     with log_view(), env.log.decide_then_append(free) as is_free:
         if not is_free:
             return why["text"] or "not claimed"
+        if env.left_s() <= 0:  # the wait for the log took it: the occurrence stays due
+            return SPENT
         env.log.append(
             "schedule.fire.claimed",
             job,
@@ -402,17 +399,12 @@ class _Pass:
     #: The job-independent sources the conditions read, read at most once in this pass.
     reads: SharedReads | None = None
 
-    def left_s(self) -> float:
-        if self.env.deadline is None:
-            return float("inf")
-        return self.env.deadline - self.env.clock.monotonic()
-
     def cap_reason(self) -> str:
         cfg = self.env.cfg
         if self.claimed >= cfg.scheduler.max_fires_per_tick:
             return f"[scheduler].max_fires_per_tick = {cfg.scheduler.max_fires_per_tick}"
         used = SF.hourly_claims(self.st.schedule_fires, self.now) + self.claimed
-        used += _trigger_fires_in_hour(self.st, self.now)
+        used += SF.hourly_trigger_fires(self.st.trigger_fires, self.now)
         if used >= cfg.triggers.max_fires_per_hour:
             return f"[triggers].max_fires_per_hour = {cfg.triggers.max_fires_per_hour} ({used} in the last hour)"
         return ""
@@ -504,7 +496,7 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     p.running.add(d.job.id)
     began = env.clock.monotonic()
     try:
-        result = runner(FireCtx(env, d.job, v, key, p.left_s()))
+        result = runner(FireCtx(env, d.job, v, key, p.env.left_s()))
         outcome, reason = result.outcome, result.reason
         if outcome not in (SF.RAN, SF.FAILED, SF.AWAITING_APPROVAL, SF.UNAVAILABLE):
             outcome, reason = SF.FAILED, f"the runner answered {result.outcome!r}, not an outcome"
@@ -604,7 +596,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if (stop := p.cap_reason()) and not p.env.dry_run:
         p.rep.stopped = f"cap: {stop}"
         return False
-    if p.left_s() <= 0:
+    if p.env.left_s() <= 0:
         p.rep.stopped = SPENT
         return False
     if v.run_key in SF.claimed_keys(p.st.schedule_fires.get(v.job, ())):
@@ -646,7 +638,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if verdict.decision != JG.FIRE:
         _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
         return True
-    if p.left_s() <= 0:  # the condition took it
+    if p.env.left_s() <= 0:  # the condition took it
         p.rep.stopped = SPENT
         return False
     _fire(p, d, v, runner)
