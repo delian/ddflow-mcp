@@ -22,9 +22,8 @@ __version__ = "0.2.16"
 FORMAT_LEVEL = 1
 
 # Before anything else of ddflow is imported: code in a linked worktree of ddflow (a branch nobody
-# has reviewed) must not write to the project it was branched from (bug B273df54c32). Only such a
-# tree has a `.git` FILE beside the package, so everyone else pays for one look at the disk.
-if __import__("os").path.isfile(f"{__path__[0]}/../.git"):
-    from .adapters import unreviewed as _unreviewed
+# has reviewed) must not write to the project it was branched from (bug B273df54c32). It does
+# nothing for any other code.
+from .adapters import unreviewed as _unreviewed  # noqa: E402 -- after the version, before the rest
 
-    _unreviewed.install()
+_unreviewed.install()

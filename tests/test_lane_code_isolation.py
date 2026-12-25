@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -122,6 +123,26 @@ SHARED = {
     "mode": "os.chmod(P/'.ddflow/local/shared.json', 0o600)",
     "database": "sqlite3.connect(P/'.ddflow/local/q.db').execute('insert into t values(1)')",
     "source": "(P/'ddflow/__init__.py').write_text('x')",
+    "mode of an open file": "os.chmod(os.open(P/'.ddflow/local/shared.json', os.O_RDONLY), 0o600)",
+    "open by directory": (
+        "os.write(os.open('shared.json', os.O_WRONLY, dir_fd=os.open(P/'.ddflow/local', "
+        "os.O_RDONLY)), b'x')"
+    ),
+    "open a link by directory": (
+        "(L/'k').symlink_to(P/'.ddflow/local/shared.json'); "
+        "os.open('k', os.O_WRONLY, dir_fd=os.open(L, os.O_RDONLY))"
+    ),
+    "a database by another spelling": (
+        "sqlite3.connect('file:' + str(P/'.ddflow/local/q.db').replace('q', '%71') + '?mode=rw', "
+        "uri=True).execute('insert into t values(1)')"
+    ),
+    "a database on this host": (
+        "sqlite3.connect('file://localhost%s?mode=rw' % (P/'.ddflow/local/q.db'), uri=True)"
+        ".execute('insert into t values(1)')"
+    ),
+    "a database in two modes": (
+        "sqlite3.connect('file:%s?mode=ro&mode=rw' % (P/'.ddflow/local/q.db'), uri=True)"
+    ),
     "another lane": "(P/'.ddflow/local/tmp/lane-b/theirs').unlink()",
     "up from the lane": "(L/'..'/'..'/'shared.json').write_text('x')",
     "a link to a file": (
@@ -226,6 +247,12 @@ def test_a_lane_folder_that_is_a_link_is_none(lane):
         "stash list",
         "tag",
         "archive HEAD .gitignore",
+        "ls-files -o",
+        "branch --list x --format %(refname)",
+        "config --type=bool --get core.bare",
+        "tag -l --format=%(contents)",
+        "remote -v",
+        "--no-pager status -s",
     ],
 )
 def test_git_may_ask(lane, words):
@@ -258,6 +285,17 @@ def test_git_may_ask(lane, words):
         "gc",
         "init -q -b x",
         "archive -o {P}/x HEAD",
+        "archive -o{P}/x HEAD",
+        "branch --del ddflow/T1",
+        "branch -f ddflow/T1 HEAD~0",
+        "config --unset user.name",
+        "config --replace-al user.name y",
+        "for-each-repo --config=x status",
+        "worktree add --detach -bx {L}/ci",
+        "worktree add --detach --orphan=x {L}/ci",
+        "remote add x y",
+        "reflog expire --all",
+        "--strange status2 x",
         "clone -q . {P}/copy",
         "push origin main",
         "hash-object -w ddflow/__init__.py",
@@ -302,7 +340,14 @@ def test_the_lane_makes_uses_and_removes_a_temporary_worktree(lane):
 
 
 @pytest.mark.parametrize(
-    "words", [["branch", "x"], ["checkout", "-b", "x", "--"], ["tag", "x"], ["stash"]]
+    "words",
+    [
+        ["branch", "x"],
+        ["checkout", "-b", "x", "--"],
+        ["checkout", "--detach", "-Bx"],
+        ["tag", "x"],
+        ["stash"],
+    ],
 )
 def test_a_temporary_worktree_is_no_way_to_shared_names(lane, words):
     primary = lane[0]
@@ -312,6 +357,27 @@ def test_a_temporary_worktree_is_no_way_to_shared_names(lane, words):
         assert _git(primary, "for-each-ref") == refs
     finally:
         _git(primary, "worktree", "remove", "--force", str(lane[2] / "ci"))
+
+
+def test_another_repository_is_no_way_to_the_projects_files(lane):
+    make = "subprocess.run(['git', 'init', '-q', str(L/'o')], check=True); "
+    run = "subprocess.run(['git', '--git-dir', str(L/'o/.git'), {}'checkout', '-f']{})"
+    by_option = run.format("'--work-tree', str(P), ", "")
+    by_variable = run.format("", ", env={**os.environ, 'GIT_WORK_TREE': str(P)}")
+    assert _run(lane, make + by_option).startswith("UnreviewedWrite")
+    assert _run(lane, "pass; " + by_variable).startswith("UnreviewedWrite")
+
+
+def test_asking_git_leaves_the_index_as_it_is(lane):
+    index = lane[0] / ".git/index"
+    os.utime(lane[0] / ".gitignore")
+    before = index.stat()
+    ask = "subprocess.run(['git', {!r}], cwd=P, env={}, check=True, capture_output=True)"
+    for verb in ("status", "diff"):
+        for env in ("None", "{'PATH': os.environ['PATH']}"):
+            assert _run(lane, ask.format(verb, env)) == "done"
+    after = index.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
 
 
 def test_a_repository_of_its_own_is_free(lane):
@@ -345,6 +411,15 @@ def _says(tree: Path) -> str:
     return done.stdout.strip()
 
 
+def test_a_checkout_of_its_own_with_a_git_file_is_not_guarded(tmp_path):
+    """A submodule and `--separate-git-dir` have a `.git` file too, and no primary checkout."""
+    keep = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(ROOT / "ddflow", tmp_path / "own" / "ddflow", ignore=keep)
+    where = ["--separate-git-dir", str(tmp_path / "elsewhere.git"), str(tmp_path / "own")]
+    subprocess.run(["git", "init", "-q", *where], check=True)
+    assert (tmp_path / "own/.git").is_file() and _says(tmp_path / "own") == "None"
+
+
 def test_only_code_in_a_linked_worktree_is_guarded(made, tmp_path):
     primary, tree = made
     assert _says(tree) == str(tree.resolve()) and _says(primary) == "None"
@@ -356,7 +431,10 @@ def test_only_code_in_a_linked_worktree_is_guarded(made, tmp_path):
 
 def test_no_variable_is_read_by_the_guard():
     text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
-    assert text.count("ENV.get(") == 1, "one use only: where git itself is told to look"
+    assert set(re.findall(r'"(GIT_[A-Z_]+)', text)) == {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
+        "GIT_CONFIG_VALUE_",
+    }  # fmt: skip
     assert "environ" not in text.replace("environment", "") and "DDFLOW_" not in text
 
 

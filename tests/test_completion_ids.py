@@ -185,7 +185,7 @@ def _heavy(mods: set[str]) -> list[str]:
         "ddflow.completion_fast",
         "ddflow.services",
         "ddflow.services.completion_ids",
-        # the guard of unreviewed code, which only a linked worktree loads
+        # the guard of unreviewed code, which comes before everything else
         "ddflow.adapters",
         "ddflow.adapters.unreviewed",
     }

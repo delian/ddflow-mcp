@@ -113,7 +113,6 @@ def write_beneath(
             if same and (st.st_dev, st.st_ino) == (refuse_same.st_dev, refuse_same.st_ino):
                 raise FileExistsError(errno.EEXIST, "the file's place is the source itself", name)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-        check_at(dfd, tmp)
         fd = os.open(tmp, flags, 0o600, dir_fd=dfd)
         try:
             view = memoryview(data)

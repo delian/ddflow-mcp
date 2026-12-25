@@ -65,13 +65,13 @@ def _note_real_project(event: str, args: tuple) -> None:
     guard = unreviewed.active()
     if guard is None or event not in ("open", "sqlite3.connect") or isinstance(args[0], int):
         return
-    text = os.fsdecode(args[0])
-    data = str(guard.primary / ".ddflow") + os.sep
-    if not text.removeprefix("file:").startswith(data):
+    path = unreviewed.database_file(args[0])[0] if event != "open" else os.fsdecode(args[0])
+    if not path:
         return
-    real = guard.resolve(text.removeprefix("file:").partition("?")[0])
+    real, data = guard.resolve(path), guard.primary / ".ddflow"
     own = real.is_relative_to(guard.tree) or real.is_relative_to(guard.temps)
-    if not own and real.name != "lease-snapshot.json":  # which the guard itself asks for the lane
+    # The guard itself asks the lease snapshot for the lane.
+    if real.is_relative_to(data) and not own and real != data / "local/lease-snapshot.json":
         REAL_PROJECT_OPENED.append(str(real))
 
 

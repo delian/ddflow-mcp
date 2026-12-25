@@ -15,9 +15,8 @@ The one allowance (operator, Q6def0fabc0): the lane's own folder below `.ddflow/
 temporary detached git worktrees inside it, which the lane's `ci` needs. It is fixed here: no
 setting and no environment variable widens it or switches the guard off.
 
-What it cannot see: a program that is not Python (other than how git is started), code in C, a
-file opened before the import, and `os.open` with ``dir_fd``, whose event does not say so: the
-two modules of ddflow that use it call `check_at`. It guards against accidents, not intent.
+What it cannot see: what another program does (only how git is started), code in C, and a file
+opened before the import. It guards against accidents, not intent.
 
 It runs before everything else, so it imports nothing of ddflow until a decision needs it.
 """
@@ -54,51 +53,89 @@ _CHANGES: dict[str, tuple[tuple[int, int | None], ...]] = {
 #: Those that act on what a final symlink points to, not on the link.
 _FOLLOWS = ("os.truncate", "os.utime", "os.chmod", "os.chown", "os.setxattr", "os.removexattr")
 
-#: git commands that only read, whatever their arguments.
+#: git commands that only read, with any argument but those of `_GIT_TO_FILE`.
 _GIT_READS = frozenset(
     "annotate archive blame cat-file check-attr check-ignore check-mailmap check-ref-format cherry "
-    "count-objects describe diff diff-files diff-index diff-tree fmt-merge-msg for-each-ref "
-    "for-each-repo grep help interpret-trailers log ls-files ls-remote ls-tree merge-base name-rev patch-id range-diff rev-list "
-    "rev-parse shortlog show show-branch show-ref status var version whatchanged".split()
+    "count-objects describe diff diff-files diff-index diff-tree fmt-merge-msg for-each-ref grep "
+    "help interpret-trailers log ls-files ls-remote ls-tree merge-base name-rev patch-id "
+    "range-diff rev-list rev-parse shortlog show show-branch show-ref status var version "
+    "whatchanged".split()
 )
-#: Options that make one of them write a file.
-_GIT_TO_FILE = frozenset({"--output", "-o", "--in-place"})
-#: git commands that only read when they are asked in one of these ways (a first word, or an
-#: option), or, for "", when they are given nothing but options.
-_GIT_ASKS: dict[str, tuple[str, ...]] = {
-    "branch": ("--list", "-l", "--show-current", "--contains", "--merged", "--no-merged", ""),
-    "config": (
-        "--get",
-        "--get-all",
-        "--get-regexp",
-        "--get-urlmatch",
-        "--list",
-        "-l",
-        "get",
-        "list",
+#: The beginnings of options that make one of them write a file (git takes `--outp` as well).
+_GIT_TO_FILE = {"archive": ("-o", "--o"), "interpret-trailers": ("--in", "--trim")}
+_TO_FILE = ("--out",)
+#: git commands that read or write: a question is a call whose every option is listed here ("="
+#: after a name: it takes the next word unless its value is attached) and whose words fit
+#: `_question`. Any other form is refused, one this list does not know included.
+_GIT_ASKS: dict[str, frozenset[str]] = {
+    "branch": frozenset(
+        "--list -l --show-current --contains= --no-contains= --merged= --no-merged= --points-at= "
+        "--format= --sort= -a --all -r --remotes -v -vv --verbose --no-color --no-column".split()
     ),
+    "config": frozenset(
+        "--get --get-all --get-regexp --get-urlmatch --list -l -z --null --name-only --show-origin "
+        "--show-scope --type= --bool --int --path --local --global --system --worktree --file= -f= "
+        "--default= --includes --no-includes".split()
+    ),
+    "notes": frozenset(["--ref="]),
+    "reflog": frozenset("--format= --pretty= --date= -n= --all --no-abbrev".split()),
+    "remote": frozenset("-v --verbose --all --push -n".split()),
+    "stash": frozenset("--format= --pretty= --date= -p --stat --name-only --name-status".split()),
+    "submodule": frozenset("--recursive --cached --quiet -q".split()),
+    "symbolic-ref": frozenset("--short -q --quiet --recurse --no-recurse".split()),
+    "tag": frozenset(
+        "--list -l --contains= --no-contains= --merged= --no-merged= --points-at= --format= "
+        "--sort= -n --no-color --no-column".split()
+    ),
+    "worktree": frozenset("--porcelain -z -v --verbose".split()),
+}
+#: For those that name what they do by their first word: the words that ask.
+_FIRST_WORD = {
     "notes": ("list", "show"),
-    "reflog": ("show", "exists", ""),
-    "remote": ("get-url", "show", ""),
+    "reflog": ("show", "exists"),
+    "remote": ("get-url", "show"),
     "stash": ("list", "show"),
-    "submodule": ("status", ""),
-    "symbolic-ref": ("--short",),
-    "tag": ("--list", "-l", "--points-at", "--contains", "--merged", "--no-merged", ""),
+    "submodule": ("status",),
     "worktree": ("list",),
 }
-#: Options that make a command of `_GIT_ASKS` write although it also asks.
-_GIT_CHANGES = frozenset(
-    "-d -D --delete -m -M --move -c -C --copy -f --force -u --set-upstream-to --unset-upstream "
-    "--edit-description -a --annotate -s --sign --unset --unset-all --add --replace-all "
-    "--rename-section --remove-section --edit -e".split()
-)
-#: What git may do inside a temporary detached worktree of the lane: it moves that worktree's
-#: own HEAD, index and files, and no name (branch, tag, stash) the other checkouts share.
+#: What makes `branch NAME`, `tag NAME` or `config KEY VALUE` a question and not a change.
+_ASKED = {
+    "branch": (
+        "--list",
+        "-l",
+        "--contains",
+        "--no-contains",
+        "--merged",
+        "--no-merged",
+        "--points-at",
+    ),
+    "tag": (
+        "--list",
+        "-l",
+        "--contains",
+        "--no-contains",
+        "--merged",
+        "--no-merged",
+        "--points-at",
+    ),
+    "config": ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"),
+}
+#: What git may do inside a temporary detached worktree of the lane: it moves that worktree's own
+#: HEAD, index and files, and no name (branch, tag, stash) the other checkouts share.
 _GIT_IN_SCRATCH = frozenset(
     "add apply clean commit merge read-tree reset rm update-index write-tree".split()
 )
-#: git's own options that take the next word as their value.
-_GIT_VALUED = frozenset("-C -c --git-dir --work-tree --namespace --exec-path --config-env".split())
+#: The options `git checkout`, `worktree add` and `worktree remove` may have there; one that is not
+#: listed may make a branch, in one of several spellings.
+_SCRATCH_OPTIONS = frozenset("--detach --quiet -q --force -f --no-checkout --".split())
+#: git's own options: those that take the next word, and those that change nothing. A call with
+#: any other is refused: where it works could not be told.
+_GIT_VALUED = frozenset("-C -c --git-dir --work-tree --namespace --config-env".split())
+_GIT_PLAIN = frozenset(
+    "--no-pager -P -p --paginate --no-optional-locks --literal-pathspecs --no-replace-objects "
+    "--glob-pathspecs --noglob-pathspecs --icase-pathspecs --bare --version --help -h -v "
+    "--exec-path --html-path --info-path --man-path --no-lazy-fetch".split()
+)
 
 
 class UnreviewedWrite(PermissionError):
@@ -132,6 +169,42 @@ def _resolved(path: Path) -> Path:
         return path.resolve()
     except (OSError, RuntimeError):
         return path
+
+
+def _decoded(text: str) -> str:
+    """``text`` with "%41" and the like replaced by the byte they stand for."""
+    raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), os.fsencode(text))
+    return os.fsdecode(raw)
+
+
+def database_file(name: Any) -> tuple[str, bool]:
+    """(the file `sqlite3.connect` opens for ``name``, "" for none; whether it is opened to read
+    only). A `file:` name is read as sqlite reads it: no host, "%41" decoded."""
+    if isinstance(name, int):
+        return "", True
+    text = os.fsdecode(name)
+    if text in ("", ":memory:"):
+        return "", True
+    if not text.startswith("file:"):
+        return text, False
+    path, _, query = text[len("file:") :].partition("#")[0].partition("?")
+    if path.startswith("//"):
+        path = "/" + path[2:].partition("/")[2]
+    path = _decoded(path)
+    options = [tuple(map(_decoded, o.partition("=")[::2])) for o in query.split("&")]
+    modes = {value for key, value in options if key == "mode"}
+    if modes == {"memory"}:
+        return "", True
+    return path, modes == {"ro"} or (("immutable", "1") in options and not modes)
+
+
+def _opened(fd: int) -> Path:
+    """The path of the open file ``fd``. Where the system does not tell (it has no /proc), the
+    root: it belongs to no project, so only a path that names the project itself is refused."""
+    try:
+        return Path(f"/proc/self/fd/{fd}").readlink()
+    except OSError:
+        return Path("/")
 
 
 def _here() -> Path:
@@ -242,10 +315,12 @@ class Guard:
     def resolve(path: Any, fd: Any = None, *, follow: bool = True) -> Path:
         """``path`` with symlinks and ".." resolved; the last part stays as it is when the
         operation acts on a link and not on its target."""
+        if isinstance(path, int):
+            return _opened(path)  # a file opened to read can still get another mode or time
         text = os.fsdecode(path)
         named = Path(text)
         if isinstance(fd, int) and fd >= 0 and not named.is_absolute():
-            named = Path(f"/proc/self/fd/{fd}").readlink() / named
+            named = _opened(fd) / named
         named = _here() / named
         if follow or text.rstrip("/").endswith("..") or not named.name:
             return _resolved(named)
@@ -274,11 +349,8 @@ class Guard:
 
     def check_change(self, event: str, args: tuple) -> None:
         for at, fd_at in _CHANGES[event]:
-            path = args[at]
-            if isinstance(path, int):
-                continue  # an open file: it was checked when it was opened
             fd = args[fd_at] if fd_at is not None and len(args) > fd_at else None
-            real = self.resolve(path, fd, follow=event in _FOLLOWS)
+            real = self.resolve(args[at], fd, follow=event in _FOLLOWS)
             if not self.allows(real) and not self._harmless(event, real):
                 raise self._refuse(f"{event.partition('.')[2]} {real}")
 
@@ -299,17 +371,9 @@ class Guard:
             raise self._refuse(f"open {real} for writing")
 
     def check_database(self, name: Any) -> None:
-        if isinstance(name, int):
-            return
-        text = os.fsdecode(name)
-        if text in ("", ":memory:"):
-            return
-        if text.startswith("file:"):
-            text, _, options = text[len("file:") :].partition("?")
-            if {"mode=ro", "immutable=1", "mode=memory"} & set(options.split("&")):
-                return
-        if not self.allows(self.resolve(text)):
-            raise _database_refusal(str(self._refuse(f"open the database {text}")))
+        path, only_reads = database_file(name)
+        if path and not only_reads and not self.allows(self.resolve(path)):
+            raise _database_refusal(str(self._refuse(f"open the database {path}")))
 
     def check_process(self, argv: Any, cwd: Any, env: Any) -> None:
         if isinstance(argv, (str, bytes, os.PathLike)):
@@ -327,11 +391,16 @@ class Guard:
             place = place / _made_at(verb, rest)  # what it makes, not where it is called from
             if self.allows(_resolved(place)) and not _there(place / ".git"):
                 return  # a new repository of its own
-        named = next((v for n, v in options if n == "--git-dir"), "") or _git_dir(env)
-        if self._works_on_ours(place, named) and not self.git_allowed(
-            place, verb, rest, elsewhere=bool(named)
-        ):
+        named = _sent_to(options, env, "--git-dir", "GIT_DIR")
+        files = _sent_to(options, env, "--work-tree", "GIT_WORK_TREE")
+        strange = any(n not in _GIT_VALUED and n not in _GIT_PLAIN for n, _v in options)
+        ours = strange or self._works_on_ours(place, named)
+        ours = ours or (bool(files) and not self.allows(_resolved(place / files)))
+        elsewhere = strange or bool(named) or bool(files)
+        if ours and not self.git_allowed(place, verb, rest, elsewhere=elsewhere):
             raise self._refuse(f"git {verb} in {_resolved(place)}")
+        if ours and verb in ("status", "diff"):
+            _leave_the_index(env)
 
     def _works_on_ours(self, place: Path, named: str) -> bool:
         """Whether a git command standing in ``place`` works on the real project's repository."""
@@ -343,13 +412,15 @@ class Guard:
     def git_allowed(self, place: Path, verb: str, rest: list[str], *, elsewhere: bool) -> bool:
         if not verb or _git_reads(verb, rest):
             return True
+        if elsewhere:
+            return False
         if verb == "worktree":
             return self._scratch_worktree(place, rest)
-        if elsewhere or not self._in_lane(_resolved(place)) or not _detached(place):
+        if not self._in_lane(_resolved(place)) or not _detached(place):
             return False
         if verb == "checkout":
-            names = {"-b", "-B", "--orphan", "-t", "--track"} & {w.partition("=")[0] for w in rest}
-            return not names and ("--detach" in rest or "--" in rest)
+            known = all(w in _SCRATCH_OPTIONS for w in _options(rest))
+            return known and ("--detach" in rest or "--" in rest)
         return verb in _GIT_IN_SCRATCH
 
     def _scratch_worktree(self, place: Path, rest: list[str]) -> bool:
@@ -359,7 +430,9 @@ class Guard:
         named = [w for w in rest[1:] if not w.startswith("-")]
         if not named or rest[0] not in ("add", "remove"):
             return False
-        if rest[0] == "add" and ("--detach" not in rest or {"-b", "-B", "--orphan"} & set(rest)):
+        if any(w not in _SCRATCH_OPTIONS for w in _options(rest)):
+            return False
+        if rest[0] == "add" and "--detach" not in rest:
             return False
         return self._in_lane(_resolved(place / named[0]))
 
@@ -374,13 +447,25 @@ class Guard:
             self.check_process(args[1], args[2], args[3])
 
 
-def _git_dir(env: Any) -> str:
-    """The repository a child's environment sends git to ("" for none)."""
-    if env is None:
-        from .env import DEFAULT as ENV
+def _env() -> Any:
+    from .env import DEFAULT
 
-        return ENV.get("GIT_DIR") or ""
-    return next((os.fsdecode(v) for k, v in env.items() if os.fsdecode(k) == "GIT_DIR"), "")
+    return DEFAULT
+
+
+def _sent_to(options: list[tuple[str, str]], env: Any, option: str, variable: str) -> str:
+    """Where git is sent by its ``option``, or by the environment it gets; "" for nowhere."""
+    if given := next((v for n, v in options if n == option), ""):
+        return given
+    if env is None:
+        return _env().get(variable) or ""
+    return next((os.fsdecode(v) for k, v in env.items() if os.fsdecode(k) == variable), "")
+
+
+def _options(words: list[str]) -> list[str]:
+    """The options among ``words``: what follows "--" is no option."""
+    end = words.index("--") if "--" in words else len(words)
+    return [w for w in words[:end] if w.startswith("-")]
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
@@ -416,22 +501,36 @@ def _made_at(verb: str, rest: list[str]) -> str:
 
 def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb in _GIT_READS:
-        return not _GIT_TO_FILE & {w.partition("=")[0] for w in rest}
+        return not any(w.startswith(_GIT_TO_FILE.get(verb, _TO_FILE)) for w in _options(rest))
     if verb == "hash-object":
-        return "-w" not in rest
-    asks = _GIT_ASKS.get(verb)
-    if asks is None or _GIT_CHANGES & {w.partition("=")[0] for w in rest}:
-        return False
-    plain = [w for w in rest if not w.startswith("-")]
-    if verb in ("symbolic-ref", "config") and len(plain) == 1:
-        return True  # a name alone asks for its value
+        return all(w in ("--stdin", "--no-filters", "-t") for w in _options(rest))
+    known = _GIT_ASKS.get(verb)
+    return known is not None and _question(verb, rest, known)
+
+
+def _question(verb: str, rest: list[str], known: frozenset[str]) -> bool:
+    """Whether every option is known to ask, and the words left are those of a question."""
+    asked, words, left = set(), [], iter(rest)
+    for word in left:
+        name, attached, _value = word.partition("=")
+        if not word.startswith("-"):
+            words.append(word)
+        elif f"{name}=" in known:
+            asked.add(name)
+            if not attached:
+                next(left, "")
+        elif word in known:
+            asked.add(word)
+        else:
+            return False
+    if verb in _FIRST_WORD:
+        return words[0] in _FIRST_WORD[verb] if words else verb not in ("stash", "worktree")
     if verb == "symbolic-ref":
-        return False
-    if not plain and "" in asks:
+        return len(words) == 1
+    if asked & set(_ASKED[verb]):
         return True
-    return bool(rest) and (
-        rest[0] in asks or any(w.startswith("-") and w.partition("=")[0] in asks for w in rest)
-    )
+    # A key alone asks for its value; the name of a branch or a tag alone makes it.
+    return len(words) == 1 if verb == "config" else not words
 
 
 def _detached(place: Path) -> bool:
@@ -468,7 +567,32 @@ def install(add: Callable[[Callable[[str, tuple]], None]] = sys.addaudithook) ->
     guard = _find(Path(__file__).resolve().parents[2])
     if guard is not None:
         _ACTIVE.append(guard)
+        os.open = _open_checked(os.open)
         add(guard)
+
+
+def _leave_the_index(env: Any) -> None:
+    """`git status` and `git diff` write what they learned about unchanged files back into the
+    index. The one about to start with ``env`` (this process's own for None) does not."""
+    get, put = (env.get, env.__setitem__) if env is not None else (_env().get, _env().set)
+    put("GIT_OPTIONAL_LOCKS", "0")
+    count = int(get("GIT_CONFIG_COUNT") or 0)
+    if all(get(f"GIT_CONFIG_KEY_{n}") != "diff.autoRefreshIndex" for n in range(count)):
+        put(f"GIT_CONFIG_KEY_{count}", "diff.autoRefreshIndex")
+        put(f"GIT_CONFIG_VALUE_{count}", "false")
+        put("GIT_CONFIG_COUNT", str(count + 1))
+
+
+def _open_checked(system_open: Callable[..., int]) -> Callable[..., int]:
+    """`os.open`, asking first when a path is relative to an open directory: its audit event says
+    neither that there is one nor which."""
+
+    def checked(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if dir_fd is not None and flags & _WRITES:
+            check_at(dir_fd, path, follow=not flags & getattr(os, "O_NOFOLLOW", 0))
+        return system_open(path, flags, mode, dir_fd=dir_fd)
+
+    return checked
 
 
 def active() -> Guard | None:
@@ -482,12 +606,12 @@ def own_home(root: Path) -> Path:
     return guard.tree if guard is not None and Path(root).resolve() == guard.primary else root
 
 
-def check_at(fd: int, name: str | Path) -> None:
-    """For `os.open` with ``dir_fd`` and for a call into C, which no audit event describes:
-    refuse to write ``name`` in the open directory ``fd`` when unreviewed code may not."""
+def check_at(fd: int, name: Any, *, follow: bool = False) -> None:
+    """Refuse to write ``name`` in the open directory ``fd`` when unreviewed code may not. For what
+    no audit event describes: `os.open` with ``dir_fd``, and a call into C."""
     guard = active()
     if guard is None:
         return
-    real = guard.resolve(name, fd, follow=False)
+    real = guard.resolve(name, fd, follow=follow)
     if not guard.allows(real):
         raise guard._refuse(f"write {real}")
