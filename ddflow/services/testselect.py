@@ -214,6 +214,8 @@ class _Picks:
         #: Not a spelled identifier, a listed name, a shared phrase or a name guess.
         self.routed: set[str] = set()
         self.led: set[str] = set()
+        #: Tests that declare (`GOVERNS`) they check a changed path: never cut (B50a14f2239).
+        self.governors: set[str] = set()
         self.reach: Counter[str] = (
             Counter()
         )  #: changed names a test spells; a tie-break: a spelled name beats a directory-only guess
@@ -281,13 +283,17 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
 
 def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
     """Fill ``sel.tests`` from the picks, nearest first (`_Picks.tier`); the farthest past
-    ``max_files`` go to ``sel.cut`` (a changed test is never one of them)."""
+    ``max_files`` go to ``sel.cut``. Never one of them: a changed test, and a test that declares it
+    governs a changed path, which runs on top of the budget -- the guard written for this very
+    change is the last one to leave out."""
     ordered = sorted(picks.by, key=lambda t: (picks.tier(t), -picks.reach[t], t))
     keep = ordered
-    if max_files > 0 and len(ordered) > max_files:
-        floor = sum(1 for t in ordered if picks.by[t][1] == RANK_CHANGED)
-        keep = ordered[: max(max_files, floor)]
-        sel.cut = [Selected(t, *picks.by[t]) for t in ordered[len(keep) :]]
+    bound = [t for t in ordered if t not in picks.governors]
+    if max_files > 0 and len(bound) > max_files:
+        floor = sum(1 for t in bound if picks.by[t][1] == RANK_CHANGED)
+        near = max(max_files, floor)
+        keep = [*bound[:near], *picks.governors]
+        sel.cut = [Selected(t, *picks.by[t]) for t in bound[near:]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
     sel.backed = set(picks.routed)
 
@@ -346,7 +352,9 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
 
     _by_name(changed, tests, pick)
     pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED, routed=True)
-    pick.many(governed(tree, changed, tests), RANK_DECLARED, routed=True)
+    governors = governed(tree, changed, tests)
+    pick.many(governors, RANK_DECLARED, routed=True)
+    pick.governors.update(governors)
     if idents is None:
         idents = TI.changed_identifiers(tree, base, [c for c in changed if c in py])
     if membership is None:

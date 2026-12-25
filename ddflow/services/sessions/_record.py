@@ -137,7 +137,7 @@ def _recorded_recently(
     capture within the window is treated as the copy; the capture holds the same words, so
     no text is lost.
     """
-    for ev in log.read_all():
+    for ev in view_events(log):
         if ev.kind != "session.prompt" or ev.data.get("text") != clean:
             continue
         if abs(_age_s(ev.ts, now)) > window:

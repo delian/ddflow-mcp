@@ -315,4 +315,4 @@ def test_a_name_word_is_a_guess_the_budget_cuts_after_the_direct_importers(repo)
     assert "tests/test_zz_imports.py" in got, "a direct importer outranks a name guess"
     assert got >= {"tests/test_gate_0.py", "tests/test_gate_1.py"}, got
     assert "tests/test_a_gate.py" in {t.path for t in sel.cut}, "a name in the middle goes first"
-    assert len(got) == 5 and len(sel.cut) == 5
+    assert len(got) == 5 + 2 and len(sel.cut) == 3  # the two that govern it are on top of the bound

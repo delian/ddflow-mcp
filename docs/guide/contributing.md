@@ -775,7 +775,10 @@ changed, a command that cannot be narrowed -- the gate runs the tests it can nam
 `partial`, never `passed`: the scheduled whole-suite run settles it
 ([deferred full suite](deferred-full-suite.md)). The whole suite runs in `unit_tests` only for
 `gates.unit_tests_scope = "full"`, a phase or a promotion, `ci.full_suite_interval_s = 0` (no
-scheduled run), or a caller's recorded `--force`, and the gate says so before it starts.
+scheduled run), `gate run <id> unit_tests --force`, or a suite the scheduled run cannot judge, and
+the gate says so before it starts. That run cannot judge a command no `[test_runner]` adapter reads
+(`make check`, `npm test`), a command or test config that leaves tests out (`--ignore`), or an item
+with no branch to merge: the gate then runs the project's own command, because nothing else would.
 `scope_why` names the reason.
 
 A new failure is judged against the base by running only the failing tests there. Measuring the
@@ -789,7 +792,8 @@ whole base suite is off by default; `ddflow config baseline.measure auto` switch
 **Running the whole suite in ci.** An item's `ci` gate takes only the tests its change reaches
 plus the always-run guards (`[ci].tests_scope = "selected"`, the default). For a hub, a conftest or
 a change nothing selects it leaves the whole suite to the scheduled run when a guard can run in its
-place, and widens itself to the whole suite when none can. To ask for the whole suite
+place and that run can judge the suite (as for `unit_tests` above), and widens itself to the whole
+suite when not. To ask for the whole suite
 yourself there are three ways, safest first:
 
 | way | reaches | note |
