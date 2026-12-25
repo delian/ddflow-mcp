@@ -208,6 +208,42 @@ def test_cron_with_both_day_fields_restricted_is_an_or_and_warns():
     assert SS.parse("cron", "0 9 1 * *").warnings == ()
 
 
+def _days(text, n, after=None):
+    first = at(2026, 11, 1) if after is None else after
+    return [local(i, UTC).strftime("%m-%d") for i in seq("cron", text, first, n, tz=UTC)]
+
+
+def test_a_step_in_a_day_field_is_kept():
+    """B6b281bf8c0: such a job fired every day."""
+    assert _days("0 9 */2 * *", 4) == ["11-01", "11-03", "11-05", "11-07"]
+    assert _days("0 9 */10 * *", 5) == ["11-01", "11-11", "11-21", "12-01", "12-11"]
+    # 2026-11-01 is a Sunday; cron counts it as day 0
+    assert _days("0 9 * * */2", 5) == ["11-01", "11-03", "11-05", "11-07", "11-08"]
+    assert _days("0 9 * * */3", 4) == ["11-01", "11-04", "11-07", "11-08"]
+
+
+@pytest.mark.parametrize("step", [2, 3, 7, 10, 31])
+def test_a_star_step_is_the_whole_range_with_that_step(step):
+    assert _days(f"0 9 */{step} * *", 12) == _days(f"0 9 1-31/{step} * *", 12)
+    if step <= 7:
+        assert _days(f"0 9 * * */{step}", 12) == _days(f"0 9 * * 0-7/{step}", 12)
+
+
+def test_a_star_step_beside_the_other_day_field_must_match_too():
+    """Vixie: the two day fields are an OR only when neither starts with a star."""
+    spec = SS.parse("cron", "0 9 */2 * mon")
+    assert not spec.days.either and spec.warnings == ()
+    assert _days("0 9 */2 * mon", 3) == ["11-09", "11-23", "12-07"]  # odd days that are Mondays
+    assert _days("0 9 1-31/2 * mon", 3) == ["11-01", "11-02", "11-03"]  # odd days, or Mondays
+
+
+def test_a_star_that_leaves_nothing_out_restricts_nothing():
+    for text in ("0 9 * * *", "0 9 */1 * *", "0 9 * * */1", "0 9 */1 * */1"):
+        rule = SS.parse("cron", text).days
+        assert (rule.dom, rule.dow, rule.either) == (None, None, False), text
+    assert _days("0 9 1-31 * mon", 3) == ["11-01", "11-02", "11-03"]  # no star: still an OR
+
+
 def test_cron_day_31_skips_short_months_and_feb_29_waits_for_a_leap_year():
     months = [local(i, SOFIA).month for i in seq("cron", "0 0 31 * *", at(2026, 1, 1), 5)]
     assert months == [1, 3, 5, 7, 8]
