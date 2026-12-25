@@ -9,7 +9,6 @@ leave a file behind if it were, and none may.
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
 from conftest import run_cli
@@ -53,8 +52,7 @@ def proj(repo, monkeypatch):
     assert run_cli(repo, "init")[0] == 0
     path = repo / ".ddflow" / "config.toml"
     path.write_text(
-        path.read_text()
-        + f'\n[hooks]\nforbidden_commands = ["{WORD}", "git reset --hard @primary"]\n'
+        path.read_text() + f'\n[hooks]\nforbidden_commands = ["{WORD}", "onlythere @primary"]\n'
     )
     assert run_cli(repo, "task", "add", "T1", "--title", "a", "--globs", "a/*")[0] == 0
     assert run_cli(repo, "claim", "T1", agent=AGENT)[0] == 0
@@ -119,9 +117,10 @@ def test_the_command_is_judged_where_it_would_run(proj):
     """An @primary entry holds in the primary checkout and not in the item's own tree."""
     cfg = Config.load(proj)
     tree = proj / ".ddflow" / "worktrees" / "T1"
-    assert "git reset" in _refused("git reset --hard", cfg, agent=AGENT, cwd=proj)
-    subprocess.run(["git", "-C", str(tree), "status"], check=True, capture_output=True)
-    assert "forbidden_commands" not in _refused("git reset --hard", cfg, agent=AGENT, cwd=tree)
+    assert tree.is_dir()
+    assert "onlythere" in _refused("onlythere x", cfg, agent=AGENT, cwd=proj)
+    assert _refused("onlythere x", cfg, agent=AGENT, cwd=tree) == ""
+    assert WORD in _refused(BAD, cfg, agent=AGENT, cwd=tree)  # any other entry holds there too
 
 
 def test_a_check_that_cannot_run_refuses(proj, monkeypatch):
