@@ -310,6 +310,19 @@ def test_the_mcp_notice_keeps_an_error_reply_and_reads_no_words_as_a_count():
     assert said() and not said("details", '{"private_spans":1}')
 
 
+@pytest.mark.parametrize("stdout", ["claimed T1", ""])
+def test_a_write_in_a_fresh_process_passes_the_notice_on(repo, monkeypatch, stdout):
+    from types import SimpleNamespace
+
+    from ddflow.core.redact import PRIVATE_LEFT_OUT
+    from ddflow.surfaces import mcp_codeskew as CS
+
+    monkeypatch.setattr(CS, "changed", lambda: ["ddflow/x.py"])
+    monkeypatch.setattr(CS, "fresh_cli", lambda *a: (0, stdout, f"ddflow: {PRIVATE_LEFT_OUT}\n"))
+    out = CS.fresh_write(SimpleNamespace(repo=repo), "ddflow_claim", {"id": "T1"}, "bot")
+    assert "\n".join(c["text"] for c in out["content"]).count(PRIVATE_LEFT_OUT) == 1
+
+
 def test_a_private_span_in_the_session_id_is_not_stored(repo):
     out = A.session_note(repo, f"s-<private>{SECRET}</private>", "plain note", agent="a")
     assert out.exit == 0
