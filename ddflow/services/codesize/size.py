@@ -86,6 +86,20 @@ def _new_raises(repo: Path, base: str) -> list[Path]:
     return [p for p in sorted((repo / RAISES).glob("*.toml")) if f"{RAISES}/{p.name}" not in old]
 
 
+def item_of(repo: Path, base: str) -> str:
+    """The item whose branch is measured: the one `ddflow/<id>` branch at HEAD or at a parent
+    of a merge (a ci scratch tree is detached); "<item id>" when that does not name one."""
+    for rev in ("HEAD", "HEAD^1", "HEAD^2"):
+        sha = G.commit_of(repo, rev)
+        if not sha or sha == base:  # a branch just claimed points at its base too
+            continue
+        r = G.run(repo, "for-each-ref", "--points-at", sha, "--format=%(refname)", "refs/heads")
+        found = [ref for ref in r.out.split() if ref.startswith("refs/heads/ddflow/")]
+        if len(found) == 1:
+            return found[0].removeprefix("refs/heads/ddflow/")
+    return "<item id>"
+
+
 def raised(repo: Path, base: str) -> tuple[int, list[str]]:
     """(bytes the change's new raise files allow, what is wrong with them)."""
     total, bad = 0, []
@@ -106,6 +120,24 @@ def raised(repo: Path, base: str) -> tuple[int, list[str]]:
     return total, bad
 
 
+def _refusal(repo: Path, base: str, before: int, now: int, allowed: int) -> str:
+    """The growth, the raise file to write and its exact content."""
+    name = f"{RAISES}/{item_of(repo, base)}.toml"
+    own = 0  # what that file already allows: the new content replaces it, not adds to it
+    for path in _new_raises(repo, base):
+        if f"{RAISES}/{path.name}" == name:
+            try:
+                own = max(TOML.DEFAULT.read(path).get("bytes", 0), 0)
+            except (OSError, ValueError, TypeError):
+                own = 0
+    return (
+        f"{SOURCE}/**/*.py grew by {now - before} bytes ({before} -> {now}); this change may "
+        f"add {allowed}. Delete or reuse code, or raise it on purpose: write {name} with "
+        f"exactly these two lines, saying why in place of <why> (at least two words):\n"
+        f'bytes = {now - before - allowed + own}\nreason = "<why>"'
+    )
+
+
 def problems(repo: Path, base: str = "") -> list[str]:
     """What breaks the ratchet for the work tree against ``base`` (default: `base_commit`);
     [] when it holds."""
@@ -113,9 +145,5 @@ def problems(repo: Path, base: str = "") -> list[str]:
     before, now = base_total(repo, base), tree_total(repo)
     allowed, bad = raised(repo, base)
     if now - before > allowed:
-        bad.append(
-            f"{SOURCE}/**/*.py grew by {now - before} bytes ({before} -> {now}); this change may "
-            f"add {allowed}. Delete or reuse code, or raise it on purpose: add "
-            f'{RAISES}/<item id>.toml with `bytes = {now - before}` and `reason = "..."`.'
-        )
+        bad.append(_refusal(repo, base, before, now, allowed))
     return bad

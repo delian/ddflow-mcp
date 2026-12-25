@@ -49,7 +49,8 @@ def repo(tmp_path):
 def test_growth_is_refused_and_the_message_says_how_to_raise_it(repo):
     _write(repo, "ddflow/new.py", "z = 3\n" * 5)  # untracked counts too
     [message] = size.problems(repo, size.base_commit(repo))
-    assert "grew by 30 bytes" in message and f"{size.RAISES}/<item id>.toml" in message
+    assert "grew by 30 bytes" in message and f"write {size.RAISES}/<item id>.toml" in message
+    assert message.endswith('\nbytes = 30\nreason = "<why>"')
 
 
 def test_moving_and_deleting_code_passes_and_other_files_do_not_count(repo):
@@ -124,3 +125,37 @@ def test_a_local_main_left_behind_does_not_charge_the_change_for_others(repo):
     _git(repo, "checkout", "-qb", "mine")
     assert size.problems(repo, size.base_commit(repo, ("main", "remote"))) == []
     assert size.base_commit(repo, ("remote", "main")) == size.base_commit(repo, ("main", "remote"))
+
+
+def _content(message: str) -> str:
+    return "\n".join(message.splitlines()[-2:]) + "\n"
+
+
+def test_the_refusal_names_the_items_raise_file_and_content_that_then_passes(repo):
+    _git(repo, "checkout", "-qb", "ddflow/T1")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)
+    _git(repo, "commit", "-qam", "grow")
+    base = size.base_commit(repo)
+    [message] = size.problems(repo, base)
+    assert f"write {size.RAISES}/T1.toml" in message
+    _write(repo, f"{size.RAISES}/T1.toml", _content(message))
+    assert size.problems(repo, base), "the placeholder is not a reason"
+    _write(repo, f"{size.RAISES}/T1.toml", _content(message).replace("<why>", "the door needs it"))
+    assert size.problems(repo, base) == []
+    _write(repo, "ddflow/a.py", "x = 1\n" * 25)  # grown further: the same file, a new total
+    [message] = size.problems(repo, base)
+    assert f"{size.RAISES}/T1.toml" in message and "\nbytes = 90\n" in message
+
+
+def test_a_detached_merge_still_names_the_item(repo):
+    _git(repo, "checkout", "-qb", "ddflow/T2")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)
+    _git(repo, "commit", "-qam", "grow")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "other.txt", "moved\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main moved")
+    _git(repo, "checkout", "-q", "--detach")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "scratch", "ddflow/T2")
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"{size.RAISES}/T2.toml" in message
