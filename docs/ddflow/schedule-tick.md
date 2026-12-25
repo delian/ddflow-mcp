@@ -103,3 +103,15 @@ finding once, through the wake sink (`services/schedule_doctor.alerts_stage`).
   a file's job again with the same triggers does not start its clock again.
 - A one-shot that is overdue because nothing ran ddflow meanwhile runs once at the next tick, and its
   record says how late it was. Past `expires_at` it does not run: one `skipped` record says so.
+
+## Who made a job, and who ran it
+
+`ddflow schedule show ID` answers from the log; `--json` has the same under `observed`:
+
+- **created** and **changed**: when and by whom, and which fields the last change touched. A job in a file
+  shows the first tick that saw it, and the first that saw its present triggers, because the log does not
+  know who wrote the file. A `[cadence]` pass is a setting; nobody is on record for it.
+- **history**, newest last: when each occurrence was due and started, its outcome, who ran it, how long it
+  took and through which call (`via`). `last_fire` is the newest one; `schedule list` shows it too.
+- A run without an outcome shows its age against its limit (`[scheduler] claim_ttl_s`). Past the limit it
+  reads `no outcome after`, and the next tick records it `interrupted`.
