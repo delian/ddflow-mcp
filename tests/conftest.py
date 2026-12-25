@@ -162,6 +162,14 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _standards_rule_as_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[gates].standards_needs_reviewer` stays at its default: a value the runner's shell carries
+    would loosen it for a person's command, and be dropped with a warning from an agent's
+    (B9cca7478fe). A test that hand-records a `standards` pass names a reviewer."""
+    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
     a failure on a sha with no record; a test that fails a gate must not leave one running.
