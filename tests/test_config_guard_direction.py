@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from conftest import run_cli
 
+from ddflow.config import Config
 from ddflow.services import configwrite as CW
 
 REFUSED = 3
@@ -25,8 +26,9 @@ def _set(repo, key, value, **kw):
 @pytest.mark.parametrize(
     "key,value",
     [
-        # a comma string is a list to the loader; unit_tests stays
-        ("gates.task_pipeline", "implement,unit_tests,merge"),
+        # a comma string is a list to the loader; every gate stays, one is added (Q7dde2c396e:
+        # taking ANY gate out decides what runs, so it needs a person)
+        ("gates.task_pipeline", ",".join([*Config().gates.task_pipeline, "ci"])),
         # absent from the file: the shipped value is in force, and these only add
         ("gates.required", ["implement", "unit_tests", "merge", "standards"]),
         ("enforce.commit_without_lease", "block"),
@@ -83,7 +85,7 @@ def test_a_local_override_does_not_hide_a_committed_loosening(repo):
     """A committed write is judged alone: every clone gets it without this machine's layer."""
     run_cli(repo, "init")
     kept = _set(
-        repo, "gates.task_pipeline", "implement,unit_tests,merge", layer="local", agent="bot"
+        repo, "gates.task_pipeline", "implement,unit_tests,merge", layer="local", approved=True
     )
     assert not kept.error, kept.error
     before = _file(repo).read_text()

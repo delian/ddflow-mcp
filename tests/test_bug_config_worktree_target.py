@@ -261,11 +261,11 @@ def test_the_writer_judges_a_worktree_write_as_it_judges_the_primary(proj, tree)
     assert isinstance(in_tree.error, CW.KeyRefused)
     assert "review.max_rounds" in in_tree.error
     assert _committed(tree).read_text("utf-8") == SEED
-    raised = CW.apply_edit(
-        proj, CW.SetPairs([("review.max_rounds", CW.Spelled("5"))]), agent="bot", tree=tree
+    free = CW.apply_edit(
+        proj, CW.SetPairs([("lease.ttl_s", CW.Spelled("77"))]), agent="bot", tree=tree
     )
-    assert raised.error == "" and raised.path == _committed(tree)
-    assert _data(tree)["review"]["max_rounds"] == 5
+    assert free.error == "" and free.path == _committed(tree)
+    assert _data(tree)["lease"]["ttl_s"] == 77
     assert _committed(proj).read_text("utf-8") == SEED
 
 
