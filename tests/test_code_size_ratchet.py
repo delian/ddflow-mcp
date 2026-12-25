@@ -19,11 +19,10 @@ ALWAYS = True
 
 
 def test_this_change_does_not_grow_the_source_without_saying_why():
-    try:
-        base = size.base_commit(ROOT)
-    except RuntimeError as exc:
-        pytest.skip(f"not measured: {exc}")  # a shallow or branchless checkout
-    assert size.problems(ROOT, base) == []
+    shallow = G.run(ROOT, "rev-parse", "--is-shallow-repository")
+    if not shallow.ok or shallow.out.strip() == "true":
+        pytest.skip("not measured: no history to compare with (an export or a shallow clone)")
+    assert size.problems(ROOT) == []  # no base with full history is a failure, not a pass
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -115,3 +114,13 @@ def test_growth_on_a_base_that_stores_crlf_is_still_growth(repo):
     (repo / "ddflow/a.py").write_bytes(b"x = 1\r\n" * 10 + b"z = 3\n")
     [message] = size.problems(repo, "HEAD")
     assert "grew by 6 bytes" in message
+
+
+def test_a_local_main_left_behind_does_not_charge_the_change_for_others(repo):
+    _git(repo, "checkout", "-qb", "remote", "main")
+    _write(repo, "ddflow/theirs.py", "w = 4\n" * 50)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "landed by another")
+    _git(repo, "checkout", "-qb", "mine")
+    assert size.problems(repo, size.base_commit(repo, ("main", "remote"))) == []
+    assert size.base_commit(repo, ("remote", "main")) == size.base_commit(repo, ("main", "remote"))

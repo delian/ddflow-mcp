@@ -15,9 +15,6 @@ from dataclasses import dataclass, field
 
 from . import refs as R
 
-#: The console scripts of pyproject.toml, as (module, function).
-ENTRY_POINTS = (("ddflow.surfaces.startup", "main"), ("ddflow.mcpshim.shim", "main"))
-
 
 @dataclass(frozen=True)
 class Finding:
@@ -88,17 +85,19 @@ class _Walk:
 
 
 def analyse(
-    sources: dict[str, str], outside: dict[str, str], data: dict[str, str]
+    sources: dict[str, str], outside: dict[str, str], data: dict[str, str], entries: list[str]
 ) -> tuple[dict[str, R.Module], set[str], set[tuple[str, int]], set[str]]:
     """(modules, loaded module names, live definitions, name prefixes). ``sources`` are the package's
-    `.py` files, ``outside`` Python that runs it (`scripts/`), ``data`` its other files."""
+    `.py` files, ``outside`` Python that runs it (`scripts/`), ``data`` its other files,
+    ``entries`` the console scripts (`module:function`, as pyproject.toml lists them)."""
     known = frozenset(R.module_name(p) for p in sources)
     modules = {m.name: m for m in (R.parse(p, t, known) for p, t in sources.items())}
     walk = _Walk(modules)
     for module in modules.values():
         for alias, name in module.aliases.items():
             walk.aliases.setdefault(alias, set()).add(name)
-    for module, function in ENTRY_POINTS:
+    for entry in entries:
+        module, _, function = entry.partition(":")
         walk.load(module)
         walk.names.add(function)
     for name in modules:
@@ -139,14 +138,19 @@ def report(
     outside: dict[str, str],
     data: dict[str, str],
     tests: dict[str, str],
+    entries: list[str],
 ) -> list[Finding]:
     """What nothing reaches, the biggest first."""
-    modules, loaded, live, prefixes = analyse(sources, outside, data)
+    modules, loaded, live, prefixes = analyse(sources, outside, data, entries)
     mentioned: set[str] = set()
     for text in tests.values():
         mentioned.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
     out = []
-    read: set[str] = set()
+    known = frozenset(modules)
+    read: set[str] = set()  # names live code mentions; a data file naming a knob reads nothing
+    for path, text in outside.items():
+        script = R.parse(path, text, known)
+        read |= script.body.names.union(*(d.refs.names for d in script.definitions))
     for name, module in modules.items():
         stem = name.rpartition(".")[2]
         if name not in loaded:

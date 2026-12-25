@@ -27,12 +27,18 @@ RAISES = "tests/code_size_raises"
 
 
 def base_commit(repo: Path, branches: tuple[str, ...] = ("main", "origin/main")) -> str:
-    """Where this change forked from the main branch; RuntimeError when git cannot say."""
+    """Where this change forked from the main branch; RuntimeError when git cannot say.
+
+    Of several answers the newest wins: a local branch left behind its remote would
+    otherwise charge this change for what others landed since."""
+    found = ""
     for branch in branches:
         r = G.run(repo, "merge-base", "HEAD", branch)
-        if r.ok and r.out.strip():
-            return r.out.strip()
-    raise RuntimeError(f"cannot measure: no merge base with any of {', '.join(branches)}")
+        if r.ok and r.out.strip() and (not found or G.is_ancestor(repo, found, r.out.strip())):
+            found = r.out.strip()
+    if not found:
+        raise RuntimeError(f"cannot measure: no merge base with any of {', '.join(branches)}")
+    return found
 
 
 def _measured(content: bytes) -> int:

@@ -25,6 +25,8 @@ _SKIPPED = (
     tokenize.DEDENT,
     tokenize.ENDMARKER,
 )
+#: A string, and on Python 3.12+ the literal parts of an f-string.
+_TEXT = (tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING))
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,7 @@ def _normal(source: str) -> tuple[str, ...]:
             continue
         if tok.type == tokenize.NAME and not keyword.iskeyword(tok.string):
             out.append(tok.string if previous == "." else "N")
-        elif tok.type == tokenize.STRING:
+        elif tok.type in _TEXT:
             out.append("S")
         elif tok.type == tokenize.NUMBER:
             out.append("0")

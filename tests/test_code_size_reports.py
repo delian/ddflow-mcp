@@ -7,6 +7,7 @@ import pytest
 from ddflow.services.codesize import clones, unused
 
 ENTRY = "ddflow/surfaces/startup.py"
+ENTRIES = ["ddflow.surfaces.startup:main"]
 
 TWIN_A = """
 def total_open(rows):
@@ -32,6 +33,13 @@ def test_functions_that_differ_only_in_names_and_literals_are_renamed_clones():
     assert group.kind == "renamed"
     assert sorted(f.name for f in group.members) == ["sum_live", "total_open"]
     assert 0 < group.extra < sum(f.size for f in group.members)
+
+
+def test_f_strings_that_differ_in_text_are_the_same_function_on_every_python():
+    one = 'def a(x):\n    y = x.strip()\n    return f"hello {y} and {x}"\n'
+    two = one.replace("def a", "def b").replace("hello", "goodbye")
+    [group] = clones.groups({"a.py": one, "b.py": two}, min_tokens=10)
+    assert group.kind == "renamed"
 
 
 def test_a_small_difference_is_a_near_clone_and_a_different_function_is_neither():
@@ -60,7 +68,7 @@ def test_a_closure_is_not_reported_as_a_clone_of_the_function_holding_it():
 def _report(sources: dict[str, str], outside=None, data=None, tests=None) -> set[tuple[str, str]]:
     sources.setdefault("ddflow/__init__.py", "")
     sources.setdefault("ddflow/surfaces/__init__.py", "")
-    found = unused.report(sources, outside or {}, data or {}, tests or {})
+    found = unused.report(sources, outside or {}, data or {}, tests or {}, ENTRIES)
     return {(f.kind, f.name) for f in found}
 
 
@@ -120,14 +128,16 @@ def test_scripts_are_roots_tests_are_not_and_an_unread_setting_is_reported():
         ENTRY: "from ddflow import config\ndef main():\n    config.Cfg().read_one\n",
         "ddflow/config.py": (
             "class Cfg:\n    read_one: int = knob(default=1)\n    never: int = knob(default=2)\n"
+            "    by_script: int = knob(default=3)\n"
         ),
         "ddflow/tool.py": "def from_script():\n    pass\ndef from_test():\n    pass\n",
     }
     found = unused.report(
         sources | {"ddflow/__init__.py": "", "ddflow/surfaces/__init__.py": ""},
-        {"scripts/x": "from ddflow import tool\ntool.from_script()\n"},
+        {"scripts/x": "from ddflow import tool\ntool.from_script()\nprint(cfg.by_script)\n"},
         {},
         {"tests/test_x.py": "from ddflow.tool import from_test\n"},
+        ENTRIES,
     )
     assert {(f.kind, f.name, f.tested) for f in found} == {
         ("function", "from_test", True),

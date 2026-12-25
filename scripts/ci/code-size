@@ -12,6 +12,7 @@ Exit 2: it could not be measured.
 
 import argparse
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,7 +82,8 @@ def show_unused(args: argparse.Namespace) -> int:
         if p.endswith(".py") or t.startswith("#!/usr/bin/env python")
     }
     tests = {p: t for p, t in read("tests").items() if p.endswith(".py")}
-    found = unused.report(sources, outside, data, tests)
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
+    found = unused.report(sources, outside, data, tests, list(project["scripts"].values()))
     for kind in ("module", "function", "setting"):
         mine = [f for f in found if f.kind == kind]
         only = [f for f in mine if f.tested]
