@@ -290,18 +290,17 @@ def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
         worker.start()
     except RuntimeError as exc:  # no thread to be had on this host
         return FAILED, f"RuntimeError: {exc}"
-    if not run.done.wait(max(0.0, wait_s)):
-        # A tick that asks `expired` between its steps ends now: wait for that, so that no tick
-        # thread runs beside what the command does next (an append took 4 s beside one).
-        if run.done.wait(STOP_GRACE_S):
-            return CUT, f"stopped at its next step after {wait_s:g}s"
+    # A tick that asks `expired` between its steps ends within the grace: wait for that, so that no
+    # tick thread runs beside what the command does next (an append took 4 s beside one).
+    if not (run.done.wait(max(0.0, wait_s)) or run.done.wait(STOP_GRACE_S)):
         return CUT, f"still running after {wait_s:g}s; the command went on without it"
-    if isinstance(run.error, TickUnavailable):
-        return UNAVAILABLE, str(run.error)
-    if run.error is not None:
+    unavailable = isinstance(run.error, TickUnavailable)
+    if run.error is not None and not unavailable:
         return FAILED, f"{type(run.error).__name__}: {run.error}"
-    if ctx.told_to_stop:  # just before this wait ended: it left the rest
-        return CUT, run.note or f"stopped at its next step after {wait_s:g}s"
+    if ctx.told_to_stop:  # it left the rest
+        return CUT, str(run.error or run.note or f"stopped at its next step after {wait_s:g}s")
+    if unavailable:
+        return UNAVAILABLE, str(run.error)
     return RAN, run.note or ""
 
 

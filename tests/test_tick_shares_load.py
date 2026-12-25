@@ -477,3 +477,46 @@ def test_the_automatic_call_cuts_its_tick(proj, monkeypatch):
     cfg.scheduler.tick_budget_s = 1
     API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
     assert (seen, _threads()) == (["slow"], [])
+
+
+@pytest.mark.parametrize(
+    ("ends", "status"),
+    [("raises", TK.FAILED), ("finishes", TK.RAN), ("was told", TK.CUT), ("cannot tell", TK.CUT)],
+)
+def test_how_a_tick_ended_just_after_the_wait_is_what_is_recorded(proj, monkeypatch, ends, status):
+    monkeypatch.setattr(TK, "STOP_GRACE_S", 60)  # not what is tested: a loaded host is slow
+
+    def tick(ctx):
+        time.sleep(0.3)  # past the wait of 0 s
+        if ends == "raises":
+            raise ValueError("broken")
+        if ends != "finishes":
+            assert ctx.expired()
+        if ends == "cannot tell":
+            raise TK.TickUnavailable("the sample was cut")
+        return "done"
+
+    ctx = TK.TickCtx(proj, Config.load(proj), None, deadline=0.0)
+    got = TK._call(TK.Tick("late", 0, 1.0, tick), ctx, 0.0)
+    assert got[0] == status, got
+
+
+def test_a_load_whose_shard_is_gone_is_not_judged_from(proj):
+    log, _cfg, st = _load(proj, ME)
+    log.append("session.note", "s", {"text": "x"})
+    log, _cfg, st = _load(proj, ME)
+    held = events_of(st)
+    assert ST.Loaded(log, st, held).usable()
+    log.shard.write_text("")
+    assert not ST.Loaded(log, st, held).usable()
+
+
+def test_a_load_whose_shard_cannot_be_looked_at_is_not_judged_from(proj, monkeypatch):
+    log, _cfg, st = _load(proj, ME)
+
+    class NoShard:
+        def stat(self):
+            raise PermissionError("no")
+
+    monkeypatch.setattr(EventLog, "shard", NoShard())
+    assert not ST.Loaded(log, st, events_of(st)).usable()
