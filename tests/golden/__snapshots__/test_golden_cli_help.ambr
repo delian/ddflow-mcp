@@ -4952,8 +4952,9 @@
     --asks {mine,all}    a control session's watch: return when a lane you started (mine) or any
                          agent (all) has a new question or approval for the operator; run it in the
                          background, its exit is the wake
-    --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
-                         or approval: until its process is over and its round is recorded
+    --job JOB            wait for a job instead of an item, lease or approval, until it is over: a
+                         detached review's run handle (ready once its round is recorded) or any
+                         other job id
     --token TOKEN        resume token from an earlier wait
     --notify NOTIFY      how to reach this waiter when its wake fires: empty (poll ddflow wait),
                          `send_message:<session-id>` (harness session to resume) or `watch:<url>`
