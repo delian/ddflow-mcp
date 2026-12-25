@@ -90,7 +90,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     heredoc_substitutions,
 )
 from .forbidden_venv import refusal as venv_refusal
-from .gates.cancel import owner_of
+from .gates.cancel import run_owner
 from .guard_runs import Attempt, first_refusal
 
 #: One question about one command: its refusal, or None.
@@ -525,7 +525,7 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
         return None
     pid, m = hit
     instead = f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`"
-    if owner_of(m) is not None:
+    if run_owner(m) is not None:
         instead += (
             f"; if it is your own, `ddflow gate cancel {m.item} {m.gate}` ends it and records it"
         )

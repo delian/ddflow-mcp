@@ -25,7 +25,6 @@ from ...services import flakes as FK
 from ...services import gates as G
 from ...services import suitelock as SL
 from ...services import testscope as TSC
-from ...services.gates import cancel as CAN
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
@@ -37,7 +36,7 @@ from ...services.settlement import is_settlement
 from .._base import _load
 from ..gate_guard import guard_record
 from . import skip_findings as SKF
-from ._cancel import caller
+from ._cancel import may_be_cancelled
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -421,7 +420,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
-            _cancellable(marker, log, cfg),
+            may_be_cancelled(marker, log, cfg),
             _run_identity(gate == "ci"),
             _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
@@ -429,12 +428,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
-        by = CAN.cancelled_by(marker)
-        reason = (
-            f"the run was cancelled by {by} (`ddflow gate cancel`) before its command finished"
-            if by
-            else f"the run was terminated by {stop.signame} before its command finished"
-        )
+        reason = G.why_ended(marker, stop.signame)
         _log, _cfg, now = _load(repo, agent)
         rec = now.items[item].gates.get(gate) if item in now.items else None
         if _recorded_since(rec, started_at):
@@ -487,14 +481,6 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         )
     finally:
         RUN.clear_started(marker)
-
-
-def _cancellable(marker: RUN.Marker | None, log, cfg):
-    """`gate cancel` may end this run while `RUN.terminating` catches a signal, which it does on
-    the main thread only: a run inside a shared server is nobody's to cancel."""
-    if marker is None or threading.current_thread() is not threading.main_thread():
-        return nullcontext()
-    return CAN.cancellable(marker, caller(log, cfg))
 
 
 #: What a unit_tests run would have done without ``--force``, by its scope.

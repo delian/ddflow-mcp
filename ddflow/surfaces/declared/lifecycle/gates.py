@@ -173,11 +173,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_gate_verify",
         description="Break what a gate guards and require it to NOTICE: applies each mutation "
         "registered on the gate, runs it, requires a non-zero exit, restores the "
-        "file. A gate that cannot fail reports success on every change. Exit 1: "
-        "the gate did NOT catch its mutation, or none is registered. Exit 3 on a "
-        "HUMAN-approval gate (nothing to mutate). A mutation whose `old` text is "
-        "absent or ambiguous is a FAILURE, not a skip: the gate ran on pristine "
-        "source.",
+        "file. Exit 1: uncaught, none registered, or `old` text absent or ambiguous. Exit 3: a "
+        "HUMAN-approval gate.",
         call=lambda repo, a, agent: _api().gate_verify(repo, a["id"], a["gate"], agent=agent),
         payload=("gate", "reason", "results", "verified"),
         render=L.verify_text,
@@ -195,12 +192,11 @@ COMMANDS: tuple[Command, ...] = (
         family="ddflow_gate",
         action="cancel",
         description="End YOUR OWN live gate run (a superseded ci, say) so it frees its suite slot. "
-        "Only the run's process is signalled; it ends its children and records `unavailable` with "
-        "who cancelled it. Exit 2: no such run here, or it has not ended yet. Exit 3: another "
-        "agent's run, one whose owner is not known, or a call from inside it.",
+        "Recorded `unavailable`. Exit 2: no run, or not ended yet. Exit 3: not yours.",
         call=lambda repo, a, agent: _api().gate_cancel(repo, a["id"], a["gate"], agent=agent),
         payload=("gate", "outcome", "pids", "killed", "left", "others"),
         render=L.cancel_text,
+        cli=CliPolicy(shown=(OK,), body_always=True, body=L.cancel_body),
         params=(
             Param("id", help="Item id.", cli_help="", positional=True),
             Param("gate", help="Gate id.", cli_help="", positional=True),
@@ -211,9 +207,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_gate_record",
         flag_exempt={"--force": _OVERRIDE},
         description="Record the outcome of a gate you performed (research, a review, a bug hunt). "
-        "outcome is one of passed/failed/unavailable/partial/skipped. "
         "If a reviewer or tool could not run, record 'unavailable' with a reason, "
-        "never 'passed'. Pass the reviewer's model for the family check.",
+        "never 'passed'.",
         call=lambda repo, a, agent, called_from=None: _api().gate_record(
             repo,
             a["id"],
@@ -336,7 +331,7 @@ COMMANDS: tuple[Command, ...] = (
             "--output-file": "nothing ran",
             "--model": "no reviewer performed it",
         },
-        description="Skip a gate ON THE RECORD, with a mandatory reason: the auditable escape hatch. `gates.require_outcome` means a silent gate BLOCKS completion, so the alternative to a skip is forcing past everything at once; a skip names the single step dropped and why, permanently in the log. A gate in `gates.required` still blocks when skipped.",
+        description="Skip a gate ON THE RECORD, with a mandatory reason: the auditable escape hatch. A silent gate BLOCKS completion (`gates.require_outcome`); a skip names the one step dropped and why. A gate in `gates.required` still blocks when skipped.",
         call=lambda repo, a, agent: _api().gate_record(
             repo,
             a["id"],

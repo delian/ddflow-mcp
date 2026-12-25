@@ -237,10 +237,10 @@ def test_the_owner_stands_beside_the_marker_which_older_versions_still_read(tmp_
     m = R.mark_started(tmp_path, "T1", "ci")
     try:
         with C.cancellable(m, ME):
-            assert C.owner_of(m) == ME
+            assert C.run_owner(m) == ME
             assert set(json.loads(Path(m.path).read_text())) == set(R.Marker.__dataclass_fields__)
             assert [x.pid for x in R.live_runs(tmp_path, "T1")] == [os.getpid()]
-        assert C.owner_of(m) is None  # no handler any more: a signal would end it unrecorded
+        assert C.run_owner(m) is None  # no handler any more: a signal would end it unrecorded
     finally:
         R.clear_started(m)
 
@@ -248,8 +248,8 @@ def test_the_owner_stands_beside_the_marker_which_older_versions_still_read(tmp_
 def test_an_owner_file_of_a_reused_pid_names_nobody(tmp_path):
     m = _marker(tmp_path)
     with C.cancellable(m, ME):
-        assert C.owner_of(m) == ME
-        assert C.owner_of(R.Marker(**{**m.__dict__, "pid_start": "later"})) is None
+        assert C.run_owner(m) == ME
+        assert C.run_owner(R.Marker(**{**m.__dict__, "pid_start": "later"})) is None
 
 
 # -- end to end: a run this test started ---------------------------------------------------
@@ -293,7 +293,7 @@ def test_another_lanes_run_of_the_same_gate_does_not_hold_ones_own_back(tmp_path
     mine, theirs = _marker(tmp_path, pid=RUN), _marker(tmp_path, pid=OTHER)
     owners = {RUN: ME, OTHER: C.Owner("lane-b", True)}
     monkeypatch.setattr(A.RUN, "live_runs", lambda _r, _i: [theirs, mine])
-    monkeypatch.setattr(A.C, "owner_of", lambda m: owners[m.pid])
+    monkeypatch.setattr(A.C, "run_owner", lambda m: owners[m.pid])
     stopped = []
     monkeypatch.setattr(
         A, "_stop", lambda _r, m, _by: stopped.append(m.pid) or (m, C.Stopped(True, True, True))

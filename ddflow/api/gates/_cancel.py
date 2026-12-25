@@ -6,6 +6,8 @@ environment adapters; the outcome is recorded by the run itself, or here when it
 
 from __future__ import annotations
 
+import threading
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -29,6 +31,14 @@ def caller(log, cfg) -> C.Owner:
     return C.Owner(log.agent_id, named, session)
 
 
+def may_be_cancelled(marker: RUN.Marker | None, log, cfg) -> AbstractContextManager[None]:
+    """While active `cancel` may end this run. To be entered while `RUN.terminating` catches a
+    signal, which it does on the main thread only: a run inside a shared server is nobody's."""
+    if marker is None or threading.current_thread() is not threading.main_thread():
+        return nullcontext()
+    return C.cancellable(marker, caller(log, cfg))
+
+
 def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
     """End the caller's own live run of ``gate`` on ``item``. Its outcome is `unavailable`, with
     who cancelled it: never a pass, never a failure of the work."""
@@ -40,7 +50,6 @@ def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
         return O.nothing(
             "gate.cancel",
             f"{what}no run of {gate} on {item} is going on this host: nothing to cancel",
-            id=item,
             gate=gate,
         )
     me, person = caller(log, cfg), not agent_marker(agent)
@@ -51,7 +60,6 @@ def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
             "gate.cancel",
             f"not cancelling the run of {gate} on {item} (pid {m.pid}, since {m.at}): {whys[0]}. "
             "It ends by itself; ask its owner or the operator if it must end now.",
-            id=item,
             gate=gate,
         )
     mine = [m for m, why in zip(runs, whys, strict=True) if not why]
@@ -62,7 +70,7 @@ def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
 def _why_not(m: RUN.Marker, me: C.Owner, person: bool) -> str:
     if m.pid == PROCESSES.own_pid() or descends(PROCESSES, PROCESSES.own_pid(), {m.pid}):
         return "this call comes from inside that run; end the command instead"
-    return C.not_the_owner(C.owner_of(m), me, person=person)
+    return C.not_the_owner(C.run_owner(m), me, person=person)
 
 
 def _stop(repo: Path, m: RUN.Marker, by: str) -> tuple[RUN.Marker, C.Stopped]:
@@ -91,7 +99,6 @@ def _ended(
     sweep_dead_runs(repo, agent, item, gate)  # a run that died before it could record
     left = sorted({pid for _m, d in stopped for pid in d.left})
     data = {
-        "id": item,
         "gate": gate,
         "pids": [m.pid for m, _d in stopped],
         "killed": sorted({pid for _m, d in stopped for pid in d.killed}),

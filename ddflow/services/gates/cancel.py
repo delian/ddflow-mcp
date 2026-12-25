@@ -85,7 +85,7 @@ def cancellable(m: Marker | None, owner: Owner) -> Iterator[None]:
         _beside(m, "owner").unlink(missing_ok=True)
 
 
-def owner_of(m: Marker) -> Owner | None:
+def run_owner(m: Marker) -> Owner | None:
     """Who may cancel ``m``'s run, None when that is not known."""
     d = _noted(m, "owner")
     try:
@@ -121,6 +121,13 @@ def cancelled_by(m: Marker | None) -> str:
     return str(_noted(m, "cancel").get("by", "")) if m is not None and m.path else ""
 
 
+def why_ended(m: Marker | None, signame: str) -> str:
+    """The reason recorded for a run that a signal ended."""
+    if by := cancelled_by(m):
+        return f"the run was cancelled by {by} (`ddflow gate cancel`) before its command finished"
+    return f"the run was terminated by {signame} before its command finished"
+
+
 @dataclass
 class Stopped:
     #: Whether the signal was sent; not sent when the process is not the run any more, or cannot
@@ -147,7 +154,7 @@ def _over(m: Marker) -> bool:
     return False
 
 
-def _same(ctl: ProcControl, pid: int, start: str) -> bool:
+def _is_still(ctl: ProcControl, pid: int, start: str) -> bool:
     now = ctl.inspect(pid)
     return bool(start) and now is not None and now.start == start
 
@@ -185,7 +192,7 @@ def stop(
     """End the run of ``m`` as the module says, and wait up to ``grace_s`` for it."""
     done = Stopped()
     below = _below(m.pid, ctl, table, spare)
-    if m.pid == ctl.own_pid() or not _same(ctl, m.pid, m.pid_start):
+    if m.pid == ctl.own_pid() or not _is_still(ctl, m.pid, m.pid_start):
         return done
     if by:
         with contextlib.suppress(OSError):  # the outcome then says SIGTERM alone
@@ -195,7 +202,7 @@ def stop(
         return done
     until = clock.monotonic() + grace_s
     while True:
-        done.gone = not _same(ctl, m.pid, m.pid_start)
+        done.gone = not _is_still(ctl, m.pid, m.pid_start)
         if not done.ended and (done.gone or _over(m)):
             done.ended = True
             until = min(until, clock.monotonic() + EXIT_S)
