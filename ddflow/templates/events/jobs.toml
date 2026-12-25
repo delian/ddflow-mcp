@@ -23,9 +23,9 @@ exempt = "a machine observation or run record, not authored text"
 [[kind]]
 name = "schedule.defined"
 doc = "A scheduled job was defined."
-fields = { "action" = ["dict"], "cadence" = ["dict"], "concurrency_group" = ["str"], "enabled" = ["bool"], "expires_at" = ["str"], "grace_s" = ["int"], "limits" = ["dict"], "max_runs" = ["int"], "misfire" = ["str"], "needs" = ["list"], "on_fold" = ["str"], "on_gap" = ["str"], "overlap" = ["str"], "owner" = ["str"], "retry" = ["dict"], "scope_globs" = ["list"], "tags" = ["list"], "timeout_s" = ["int"], "title" = ["str"], "triggers" = ["list"], "tz" = ["str"], "when" = ["dict"] }
+fields = { "action" = ["dict"], "cadence" = ["dict"], "concurrency_group" = ["str"], "due" = ["dict"], "enabled" = ["bool"], "expires_at" = ["str"], "grace_s" = ["int"], "limits" = ["dict"], "max_runs" = ["int"], "misfire" = ["str"], "needs" = ["list"], "on_fold" = ["str"], "on_gap" = ["str"], "overlap" = ["str"], "owner" = ["str"], "retry" = ["dict"], "scope_globs" = ["list"], "tags" = ["list"], "timeout_s" = ["int"], "title" = ["str"], "triggers" = ["list"], "tz" = ["str"], "when" = ["dict"] }
 text = ["title", "action"]
-lookup = { "cadence" = "numbers and cron words", "concurrency_group" = "a group id", "expires_at" = "a UTC instant compared with now", "limits" = "caps compared with the run history", "misfire" = "a policy word", "on_fold" = "a policy word", "on_gap" = "a policy word", "overlap" = "a policy word", "retry" = "a retry count compared with the attempt number", "owner" = "an agent or person id", "scope_globs" = "globs", "triggers" = "trigger kinds, event names and time specs the evaluator reads", "tz" = "an IANA zone name", "when" = "fact names and operators the evaluator reads" }
+lookup = { "cadence" = "numbers and cron words", "concurrency_group" = "a group id", "due" = "the due instant of each `in` trigger, compared with the clock", "expires_at" = "a UTC instant compared with now", "limits" = "caps compared with the run history", "misfire" = "a policy word", "on_fold" = "a policy word", "on_gap" = "a policy word", "overlap" = "a policy word", "retry" = "a retry count compared with the attempt number", "owner" = "an agent or person id", "scope_globs" = "globs", "triggers" = "trigger kinds, event names and time specs the evaluator reads", "tz" = "an IANA zone name", "when" = "fact names and operators the evaluator reads" }
 exempt = "a scheduled job's definition: a document keyed by its id (defining an id again replaces it) and validated by api.schedule; the authoring surfaces that add a duplicate check are B-sched-author"
 
 [[kind]]
@@ -69,6 +69,13 @@ doc = "A control session claimed one occurrence of a scheduled job (job + schedu
 fields = { "digest" = ["str"], "job" = ["str"], "key" = ["str"], "now" = ["float"], "scheduled" = ["str"], "session" = ["str"], "ttl_s" = ["int"], "via" = ["str"] }
 lookup = { "digest" = "the job definition's digest, compared with the current one so a failure streak belongs to one definition", "scheduled" = "the occurrence's scheduled UTC instant, compared with the clock", "job" = "a job id", "key" = "the run key: job id and scheduled instant, the idempotency key", "now" = "the epoch second the claim was made at (the tick's Clock port reading), compared with the ttl", "session" = "the claiming control session's id", "ttl_s" = "seconds after which an unfinished claim is taken as interrupted", "via" = "the call site: tick, brief, session_start, merge, complete" }
 exempt = "a machine record of a fire claim: ids, an instant and a ttl, no authored text"
+
+[[kind]]
+name = "schedule.seen"
+doc = "A tick saw a job that a file in .ddflow/schedules defines for the first time (or with other triggers): since when its times count, and whose tick it was."
+fields = { "digest" = ["str"], "due" = ["dict"], "now" = ["float"] }
+lookup = { "digest" = "the digest of the job's time triggers and zone, compared with the file's present ones", "due" = "the due instant of each `in` trigger, compared with the clock", "now" = "the epoch second of the sighting (the tick's Clock port reading), compared with the scheduled instants" }
+exempt = "a machine record of a sighting: a digest and instants, no authored text"
 
 [[kind]]
 name = "schedule.fire.finished"

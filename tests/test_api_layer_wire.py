@@ -170,11 +170,6 @@ def test_a_migrated_tool_reproduces_its_CLI_json_exactly(
         repo, {c.id: (c.id != "optmem", f"fixed for {c.id}") for c in companions.load(repo)}
     )
 
-    if tool == "ddflow_configure":
-        # A person's CLI may loosen this in the environment, an agent's MCP call may not
-        # (`approvals.env_guard`): the same caller is compared with itself, without it.
-        monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
-
     argv, arguments = MIGRATED_WIRE_SHAPES[tool]
     # `--json` is passed for the JSON tools only. A text-bodied tool ignores it today,
     # but passing it would encode "these are the same kind of thing" into the check that

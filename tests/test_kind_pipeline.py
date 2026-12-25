@@ -255,7 +255,9 @@ def test_complete_and_verify_do_not_wait_on_a_gate_that_does_not_apply(repo):
     cfg = Config.load(repo)
     for gate in cfg.gates.task_pipeline:
         if gate != "dedupe":
-            run_cli(repo, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", "test")
+            by = ["--model", "gemini-2.5-pro"] if gate == "standards" else []
+            passed = ["--outcome", "passed", "--evidence", "test", *by]
+            run_cli(repo, "gate", "record", "T1", gate, *passed)
     s = G.status(fold(EventLog(repo).read_all()), cfg, "T1", G.load_gates(repo, cfg))
     assert s.complete and s.silent == [] and list(s.not_applicable) == ["dedupe"]
     assert run_cli(repo, "complete", "T1", "--force", "--reason", "test")[0] == 0
