@@ -234,6 +234,12 @@ def a_worker(digest):
 
 
 @pytest.fixture
+def quiet_files(monkeypatch):
+    """The test's directory was made just now: without this a restart would wait two seconds."""
+    monkeypatch.setattr(ST, "own_settled", lambda _root: True)
+
+
+@pytest.fixture
 def asked(monkeypatch):
     """How often the client was to be told of a changed tool list."""
     out = []

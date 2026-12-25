@@ -126,6 +126,7 @@ def test_the_state_leaves_the_environment_and_garbage_is_no_state():
     assert RS.take({RS.STATE_ENV: "nonsense"}) == {}
 
 
+@pytest.mark.usefixtures("quiet_files")
 def test_a_failed_exec_leaves_the_old_shim_serving(tmp_path, monkeypatch, capfd):
     shim = new_shim(tmp_path)
     shim.out = sys.stdout
@@ -216,6 +217,7 @@ def test_a_whole_state_of_another_form_is_not_taken_over(tmp_path):
         new_shim(tmp_path).restart.adopt({**state, "form": 2})
 
 
+@pytest.mark.usefixtures("quiet_files")
 def test_a_try_that_dies_still_counts(tmp_path, monkeypatch):
     """Its thread is gone and nothing was proved: without a count it would be tried for ever."""
     shim = new_shim(tmp_path, restart_max=2)
@@ -332,6 +334,27 @@ def test_a_connection_that_never_had_a_worker_hands_that_on(tmp_path, asked):
     assert asked == [1]
 
 
+def test_a_client_served_from_the_snapshot_is_told_once_after_a_restart(tmp_path, asked):
+    """Its lists came from a file, and that file's digest is of one tier while a worker's is of
+    all: nobody can say whether they are still right, so the client is asked to list again."""
+    shim = new_shim(tmp_path)
+    shim.snapshot = {"digest": "of one tier", "tools": [], "prompts": []}
+    shim.out = io.StringIO()
+    shim.route({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert json.loads(shim.out.getvalue())["result"]["tools"] == [], "no worker was started"
+    for before in ([], [a_worker("the first worker is no news")]):
+        for w in before:
+            RS.new_worker(shim, w)
+        assert asked == [], "without a restart nothing changes"
+        after = new_shim(tmp_path)
+        after.restart.adopt(json.loads(RS.dumps(shim.restart.state())))
+        RS.new_worker(after, a_worker("the first worker is no news"))
+        assert asked == [1]
+        RS.new_worker(after, a_worker("the first worker is no news"))
+        assert asked == [1], "once: from here on the digests can be compared"
+        asked.clear()
+
+
 def test_the_first_worker_of_a_connection_is_no_change_and_a_swap_tells_for_itself(tmp_path, asked):
     shim = new_shim(tmp_path)
     RS.new_worker(shim, a_worker("a"))
@@ -392,7 +415,20 @@ def test_the_early_worker_starts_when_everything_it_may_need_is_there(tmp_path, 
     assert got is shim.restart.input and shim.restart.wanted, "the request is kept"
 
 
+def test_a_client_served_from_the_snapshot_gets_its_worker_early_too(tmp_path, pipe, monkeypatch):
+    old, shim, started = new_shim(tmp_path), new_shim(tmp_path), threading.Event()
+    old.snapshot = {"tools": [], "prompts": []}
+    monkeypatch.setattr(shim, "ensure_worker", started.set)
+    stdin = os.fdopen(os.dup(pipe[0]))
+    try:
+        RS.start(shim, old.restart.state(), stdin, io.StringIO())
+    finally:
+        stdin.close()
+    assert started.wait(10), "else it hears of a change only at its next call"
+
+
 @pytest.mark.parametrize("where", ["start_try", "busy", "replace"])
+@pytest.mark.usefixtures("quiet_files")
 def test_an_error_in_the_restart_never_ends_the_connection(tmp_path, pipe, monkeypatch, where):
     """No thread to be had, for one: the reader must go on as if no restart had been asked for."""
     shim = new_shim(tmp_path)
@@ -446,6 +482,23 @@ def test_a_file_time_in_the_future_does_not_put_the_restart_off_for_ever(tmp_pat
     assert ST.own_settled(tmp_path / "missing")
 
 
+@pytest.mark.parametrize("removed", ["mcpshim/old.py", "__init__.py"])
+def test_a_file_just_removed_is_not_settled_either(tmp_path, monkeypatch, removed):
+    """An upgrade may remove a module first and write the others after it: the files that are
+    left look old, only the directory shows that somebody is at work."""
+    (tmp_path / "mcpshim").mkdir()
+    kept = tmp_path / "mcpshim" / "shim.py"
+    for path in (kept, tmp_path / removed):
+        path.write_text("S = 1")
+    time.sleep(0.1)
+    (tmp_path / removed).unlink()
+    now = kept.stat().st_ctime_ns + ST.SETTLE_NS
+    monkeypatch.setattr(ST.time, "time_ns", lambda: now)
+    assert not ST.own_settled(tmp_path)
+    monkeypatch.setattr(ST.time, "time_ns", lambda: now + ST.SETTLE_NS)
+    assert ST.own_settled(tmp_path)
+
+
 def test_a_check_that_starts_as_the_client_leaves_is_ended_too(tmp_path):
     shim = new_shim(tmp_path)
     r = shim.restart
@@ -457,6 +510,7 @@ def test_a_check_that_starts_as_the_client_leaves_is_ended_too(tmp_path):
     r.close()  # and again does no harm
 
 
+@pytest.mark.usefixtures("quiet_files")
 def test_a_version_that_failed_for_good_is_not_asked_for_again(tmp_path, monkeypatch, capfd):
     """With the worker swap off the shim looks at its code again and again: one refusal is enough."""
     shim = new_shim(tmp_path, restart_max=2)

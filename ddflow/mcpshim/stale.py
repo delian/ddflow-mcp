@@ -156,9 +156,10 @@ def own_scan(root: Path | str) -> Scan:
 
 def own_settled(root: Path | str) -> bool:
     """Whether the shim's own code has been left alone for `SETTLE_NS`. A merge writes many files
-    in a row: a shim that starts in between would import half of it."""
+    in a row: a shim that starts in between would import half of it. The directories count too: a
+    removed file shows nowhere else."""
     top = Path(root)
-    sigs = [_seen(top / rel) for rel in own_scan(root)]
+    sigs = [_seen(top / rel) for rel in ("", OWN_DIR, *own_scan(root))]
     newest = max((sig[2] for sig in sigs if sig is not None), default=0)
     return not 0 <= time.time_ns() - newest < SETTLE_NS  # (a time in the future is no news)
 

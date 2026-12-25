@@ -93,7 +93,8 @@ class Restart:
         self.done: deque[float] = deque()  # when this connection restarted (across the execs)
         self.refused = ""
         self.trial = False
-        #: The digest of the interface the client was last told of; None: it had no worker yet.
+        #: The digest of the interface the client was last told of; None: it had no worker yet;
+        #: "": its lists came from a snapshot, whose digest cannot be compared with a worker's.
         self.told: str | None = None
 
     # -- asking -------------------------------------------------------------------------------
@@ -294,7 +295,7 @@ class Restart:
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": self.told,
+                "digest": "" if s.snapshot else self.told,
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,
@@ -372,10 +373,10 @@ def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) ->
             log("hard restart: the connection's state could not be taken over: restart your agent")
         else:
             ST.forget(shim.repo)  # the record names the code of the process before
-            early = not r.trial and bool(r.told)
+            early = not r.trial and r.told is not None  # the client knows an interface
     shim.out = stdout
     lines = _arm(shim, stdin)
-    if early:  # it had a worker: start one now, not at the next call. Last: it may ask or announce
+    if early:  # start a worker now, not at the next call. Last: it may ask or announce
         try:
             threading.Thread(target=shim.ensure_worker, daemon=True).start()
         except RuntimeError:
