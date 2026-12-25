@@ -44,19 +44,25 @@ def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
             gate=gate,
         )
     me, person = caller(log, cfg), not agent_marker(agent)
-    for m in runs:
-        why = C.not_the_owner(C.owner_of(m), me, person=person)
-        if m.pid == PROCESSES.own_pid() or descends(PROCESSES, PROCESSES.own_pid(), {m.pid}):
-            why = "this call comes from inside that run; end the command instead"
-        if why:
-            return O.refused(
-                "gate.cancel",
-                f"not cancelling the run of {gate} on {item} (pid {m.pid}, since {m.at}): {why}. "
-                "It ends by itself; ask its owner or the operator if it must end now.",
-                id=item,
-                gate=gate,
-            )
-    return _ended(repo, agent, item, gate, [_stop(repo, m, me.agent) for m in runs])
+    whys = [_why_not(m, me, person) for m in runs]
+    if all(whys):
+        m = runs[0]
+        return O.refused(
+            "gate.cancel",
+            f"not cancelling the run of {gate} on {item} (pid {m.pid}, since {m.at}): {whys[0]}. "
+            "It ends by itself; ask its owner or the operator if it must end now.",
+            id=item,
+            gate=gate,
+        )
+    mine = [m for m, why in zip(runs, whys, strict=True) if not why]
+    others = [m.pid for m, why in zip(runs, whys, strict=True) if why]
+    return _ended(repo, agent, item, gate, [_stop(repo, m, me.agent) for m in mine], others)
+
+
+def _why_not(m: RUN.Marker, me: C.Owner, person: bool) -> str:
+    if m.pid == PROCESSES.own_pid() or descends(PROCESSES, PROCESSES.own_pid(), {m.pid}):
+        return "this call comes from inside that run; end the command instead"
+    return C.not_the_owner(C.owner_of(m), me, person=person)
 
 
 def _stop(repo: Path, m: RUN.Marker, by: str) -> tuple[RUN.Marker, C.Stopped]:
@@ -79,7 +85,9 @@ def _is_a_run(repo: Path, pid: int) -> bool:
         return True
 
 
-def _ended(repo: Path, agent: str, item: str, gate: str, stopped: list) -> O.Outcome:
+def _ended(
+    repo: Path, agent: str, item: str, gate: str, stopped: list, others: list[int]
+) -> O.Outcome:
     sweep_dead_runs(repo, agent, item, gate)  # a run that died before it could record
     left = sorted({pid for _m, d in stopped for pid in d.left})
     data = {
@@ -88,6 +96,7 @@ def _ended(repo: Path, agent: str, item: str, gate: str, stopped: list) -> O.Out
         "pids": [m.pid for m, _d in stopped],
         "killed": sorted({pid for _m, d in stopped for pid in d.killed}),
         "left": left,
+        "others": others,  # runs of this gate that are not the caller's, still going
     }
     if unsure := [m.pid for m, d in stopped if not d.signalled]:
         return O.nothing(

@@ -14,7 +14,7 @@ The owner is a file of its own: an older ddflow refuses a marker with a field it
 would then see no run at all.
 
 Ports and adapters: a service. Processes are read and signalled through `ProcControl` and listed
-through `ProcTable`, time is the `Clock` port, files go through `infra.fsio`; no new port.
+through `ProcTable`, time is the `Clock` port, files are read and written through `fsio`; no new port.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ...adapters.clock import Clock
+from ...adapters.fsio import read_text
 from ...adapters.proccontrol import ProcControl, ProcState
 from ...adapters.procscan import ProcTable
 from ...infra import fsio
@@ -62,7 +63,7 @@ def _note(m: Marker, what: str, data: dict) -> None:
 def _noted(m: Marker, what: str) -> dict:
     """What `_note` wrote for this very process, {} when there is none to be read."""
     try:
-        data = json.loads(_beside(m, what).read_text(encoding="utf-8"))
+        data = json.loads(read_text(_beside(m, what)))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) and data.get("pid_start") == m.pid_start else {}
@@ -131,8 +132,19 @@ class Stopped:
     gone: bool = False
     #: Descendants killed because the run left them.
     killed: list[int] = field(default_factory=list)
-    #: Descendants still there that could not be identified.
+    #: Descendants still there: not to be identified, or not to be signalled.
     left: list[int] = field(default_factory=list)
+
+
+def _over(m: Marker) -> bool:
+    """Whether the run is over: it cleared its marker."""
+    try:
+        read_text(m.path)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        pass  # there, though not to be read
+    return False
 
 
 def _same(ctl: ProcControl, pid: int, start: str) -> bool:
@@ -184,7 +196,7 @@ def stop(
     until = clock.monotonic() + grace_s
     while True:
         done.gone = not _same(ctl, m.pid, m.pid_start)
-        if not done.ended and (done.gone or not Path(m.path).exists()):
+        if not done.ended and (done.gone or _over(m)):
             done.ended = True
             until = min(until, clock.monotonic() + EXIT_S)
         if done.gone or clock.monotonic() >= until:
@@ -198,11 +210,16 @@ def stop(
 def _end_leftovers(
     done: Stopped, below: dict[int, ProcState | None], ctl: ProcControl, table: ProcTable
 ) -> None:
-    alive = {p.pid for p in table.snapshot()}
+    unsure = []
     for pid, was in sorted(below.items()):
         now = ctl.inspect(pid)
-        if now is None or was is None:
-            if pid in alive:
-                done.left.append(pid)
-        elif now.start == was.start and ctl.signal(pid, signal.SIGKILL):
-            done.killed.append(pid)
+        if was is not None and now is not None:
+            if now.start != was.start:
+                continue  # the child is gone, another process has its number
+            if ctl.signal(pid, signal.SIGKILL):
+                done.killed.append(pid)
+                continue
+        unsure.append(pid)
+    if unsure:  # looked at last, so one that ended meanwhile is not said to be there
+        alive = {p.pid for p in table.snapshot()}
+        done.left += [pid for pid in unsure if pid in alive]

@@ -199,7 +199,7 @@ COMMANDS: tuple[Command, ...] = (
         "who cancelled it. Exit 2: no such run here, or it has not ended yet. Exit 3: another "
         "agent's run, one whose owner is not known, or a call from inside it.",
         call=lambda repo, a, agent: _api().gate_cancel(repo, a["id"], a["gate"], agent=agent),
-        payload=("gate", "outcome", "pids", "killed", "left"),
+        payload=("gate", "outcome", "pids", "killed", "left", "others"),
         render=L.cancel_text,
         params=(
             Param("id", help="Item id.", cli_help="", positional=True),

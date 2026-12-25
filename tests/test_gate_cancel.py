@@ -133,6 +133,29 @@ def test_a_child_that_cannot_be_read_again_is_listed_not_killed(tmp_path):
     assert done.left == [CHILD] and [s[0] for s in ctl.signals] == [RUN]
 
 
+def test_a_child_that_cannot_be_signalled_is_listed(tmp_path):
+    class NotOurs(FakeProcControl):
+        def signal(self, pid, sig, *, group=False):
+            return super().signal(pid, sig, group=group) if pid == RUN else False
+
+    ctl = NotOurs([_state(RUN, 1), _state(CHILD, RUN)])
+    done = _stop(_marker(tmp_path), ctl)
+    assert done.killed == [] and done.left == [CHILD]
+
+
+def test_a_child_that_ends_while_it_is_looked_at_is_not_listed(tmp_path):
+    class Ending(FakeProcControl):
+        def inspect(self, pid):
+            found = super().inspect(pid)
+            if pid == CHILD and self.signals:
+                self.table.pop(CHILD, None)
+                return None
+            return found
+
+    done = _stop(_marker(tmp_path), Ending([_state(RUN, 1), _state(CHILD, RUN)]))
+    assert done.killed == [] and done.left == []
+
+
 def test_a_child_whose_pid_was_reused_is_left_alone(tmp_path):
     class Reuse(FakeProcControl):
         def signal(self, pid, sig, *, group=False):
@@ -262,6 +285,23 @@ def test_a_lane_cancels_its_own_run_and_it_is_recorded_unavailable(running):
     gate = _gate(repo)
     assert gate["outcome"] == "unavailable" and "cancelled by lane-a" in gate["reason"], gate
     assert not list((repo / ".ddflow" / "runs").rglob("*.json"))
+
+
+def test_another_lanes_run_of_the_same_gate_does_not_hold_ones_own_back(tmp_path, monkeypatch):
+    from ddflow.api.gates import _cancel as A
+
+    mine, theirs = _marker(tmp_path, pid=RUN), _marker(tmp_path, pid=OTHER)
+    owners = {RUN: ME, OTHER: C.Owner("lane-b", True)}
+    monkeypatch.setattr(A.RUN, "live_runs", lambda _r, _i: [theirs, mine])
+    monkeypatch.setattr(A.C, "owner_of", lambda m: owners[m.pid])
+    stopped = []
+    monkeypatch.setattr(
+        A, "_stop", lambda _r, m, _by: stopped.append(m.pid) or (m, C.Stopped(True, True, True))
+    )
+    assert run_cli(tmp_path, "init")[0] == OK
+    out = A.cancel(tmp_path, "T1", "ci", agent="lane-a")
+    assert stopped == [RUN] and out.exit == OK and out.data["pids"] == [RUN], out
+    assert out.data["others"] == [OTHER]
 
 
 def test_with_no_run_there_is_nothing_to_cancel(repo, tmp_path):

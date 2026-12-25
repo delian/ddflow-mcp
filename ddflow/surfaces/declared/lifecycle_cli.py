@@ -268,7 +268,9 @@ def cancel_text(out, a) -> str | None:
     if out.data["killed"]:
         lines.append(f"  processes it left behind, killed: {out.data['killed']}")
     if out.data["left"]:
-        lines.append(f"  still there and not to be identified, not touched: {out.data['left']}")
+        lines.append(f"  still there, not identified or not ours to end: {out.data['left']}")
+    if out.data["others"]:
+        lines.append(f"  not yours and still running: {out.data['others']}")
     return "\n".join(lines)
 
 
