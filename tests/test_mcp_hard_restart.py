@@ -253,19 +253,33 @@ def test_a_change_that_lands_while_the_new_shim_starts_is_not_missed(client):
             time.sleep(0.2)
 
 
-def test_a_change_during_the_import_of_the_shim_is_not_missed(client):
+@pytest.mark.parametrize(
+    ("file", "line"),
+    [
+        ("announce.py", "import secrets\n"),
+        ("limits.py", "import math\n"),
+        ("snapshot.py", "import copy\n"),
+    ],
+)
+def test_a_change_during_the_import_of_the_shim_is_not_missed(client, file, line):
     """A module that rewrites another file as it is imported puts the change in that very moment."""
     late = (
-        "import secrets\n",
-        "import secrets\nfrom pathlib import Path\n"
-        "_F = Path(__file__).with_name('notice.py')\n"
+        "from pathlib import Path as _P\n_F = _P(__file__).with_name('notice.py')\n"
         "if 'LATE' not in _F.read_text():\n"
-        "    _F.write_text(_F.read_text() + '\\nLATE = 1\\n')\n",
-        "announce.py",
+        "    _F.write_text(_F.read_text() + '\\nLATE = 1\\n')\n"
     )
-    c = client(edit=late)
+    c = client(edit=(line, line + late, file))
     c.call()
     c.said(DONE)
+
+
+def test_only_two_modules_are_imported_before_the_baseline_is_taken():
+    """A change of any other one while the shim starts is then seen."""
+    code = "import sys, ddflow.mcpshim as m; print(*[n for n in sys.modules if n.startswith(m.__name__ + '.')])"
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True
+    )
+    assert set(out.stdout.split()) == {"ddflow.mcpshim.stale", "ddflow.mcpshim.wire"}
 
 
 def test_a_change_before_the_first_worker_starts_is_not_missed(client):

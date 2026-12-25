@@ -16,7 +16,8 @@ Windows has no such ctime: there a rewrite that keeps size and mtime is not seen
 Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
 must stay small), so its filesystem, pid and PATH reads are direct, as `wire`, `clientstore` and
 `child` already do; the doctor service reaches them only through this module.
-Stdlib only (the shim imports this module); a scan never raises: what it cannot stat is skipped.
+Stdlib only (the shim imports this module, and before its baseline is taken: it imports no other
+shim module than `wire`, `mcpshim/__init__.py`); a scan never raises: what it cannot stat is skipped.
 `stamp` is a short digest of a scan, for logs, swap results and the registry doctor reads.
 """
 
@@ -28,7 +29,6 @@ import time
 import zlib
 from pathlib import Path
 
-from .limits import RESTART_AUTO
 from .wire import log
 
 #: At most this many python files are looked at (the package has ~1.9k): a bound, never a quota.
@@ -287,7 +287,7 @@ def note_own(shim) -> bool:
     """Whether the shim's own code changed since it started (logged once): a worker swap cannot
     bring that in, so the client must start a new shim."""
     old = stamp(own_scan(shim.src_root)) != stamp(shim.own)
-    auto = shim.lim["hard_restart"] == RESTART_AUTO
+    auto = shim.restart.auto()
     if old and not shim.own_said:
         todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
         log(f"the shim's own code changed: {todo}")
