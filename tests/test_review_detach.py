@@ -222,7 +222,8 @@ def test_detach_relaunches_the_review_as_the_resolved_holder(monkeypatch):
 
     called: dict = {}
 
-    def fake_detach(repo, item, command, *, cwd="", log_file="", agent=""):
+    def fake_detach(repo, item, command, *, cwd="", log_file="", agent="", role=""):
+        assert role == "review", "the wait on the job judges it by its round"
         called.update(item=item, command=command, agent=agent)
         return SimpleNamespace(exit=0, data={"id": "j", "pid": 1, "log": "/tmp/l"}, reason="")
 
@@ -281,7 +282,8 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
 
     captured: dict = {}
 
-    def fake_detach(repo, item, command, *, cwd="", log_file="", agent=""):
+    def fake_detach(repo, item, command, *, cwd="", log_file="", agent="", role=""):
+        assert role == "review", "the wait on the job judges it by its round"
         return SimpleNamespace(
             exit=0, data={"id": "j", "pid": 2618834, "log": "/tmp/review.log"}, reason=""
         )

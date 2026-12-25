@@ -31,13 +31,14 @@ from ...core.handlers.asks import (
     SUPERSEDED,
     WITHDRAWN,
     asks_of,
+    same_command_request,
     status,
 )
 from ...core.slug import safe_filename
 from ...infra.fsio import file_lock
 from ...infra.tomlcfg import atomic_write
 from .. import inbox as IB
-from .question import record_of
+from .question import record_of, unproven
 
 REASON = "approval"
 MARKERS = Path(".ddflow") / "local" / "asknotify"
@@ -169,9 +170,31 @@ def _marker(repo: Path, note: Notice) -> Path:
     return Path(repo) / MARKERS / safe_filename(f"{note.ask}-{note.outcome}", repl="_", max=120)
 
 
-def unsent(repo: Path, notes: list[Notice]) -> list[Notice]:
-    """The ones no message has carried yet."""
-    return [n for n in notes if not _marker(repo, n).exists()]
+def unsent(repo: Path, notes: list[Notice], st, cfg) -> list[Notice]:
+    """The ones no message has carried yet, without those whose answer nobody can be shown to
+    have given. That proof is read (from a harness transcript) only here, for a notice that is
+    new, never for each ask `owed` looks at."""
+    rows = asks_of(st)
+    new = [n for n in notes if not _marker(repo, n).exists()]
+    return [n for n in new if _believed(rows, rows.get(n.ask), cfg)]
+
+
+def _believed(rows: dict[str, dict[str, Any]], row: dict[str, Any] | None, cfg) -> bool:
+    """Whether the answer that settled ``row`` holds, or there is none to doubt: a hand-written
+    event must not send its asker, or the asker of a request it closed, to spend it
+    (Ba51d7f6f4d). A standing rule's answer to an equivalent request is no person's and no forgery."""
+    if row is not None and row["state"] == SUPERSEDED:
+        closed, row = row, rows.get(row.get("superseded_by", ""))
+        if row is None or row["state"] != ANSWERED or row["outcome"] != APPROVED:
+            return False  # only an approval closes an equivalent request
+        if not same_command_request(closed, row):
+            return False
+    if row is None or row["state"] != ANSWERED:
+        return True
+    # a standing rule's own record claims no person and no other channel (`record_policy`)
+    if row["policy"] and not row["human"] and row["via"] == row["source"] == "policy":
+        return True
+    return not unproven(row, cfg)
 
 
 def mark(repo: Path, note: Notice) -> None:
@@ -201,7 +224,7 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
     folder.mkdir(parents=True, exist_ok=True)
     sent = []
     with file_lock(folder / "send.lock"):  # two callers must not both send one notice
-        for note in unsent(repo, notes):
+        for note in unsent(repo, notes, st, cfg):
             if _in_inbox(repo, cfg, note):  # sent, and its marker was not written
                 mark(repo, note)
                 continue

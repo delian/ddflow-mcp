@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...core import blobref as B
+from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import review as RV
 from ...services.gates.outcomes import _review_evidence
@@ -111,14 +112,34 @@ def _finding_field(f, key: str) -> str:
     return f.get(key, "") if isinstance(f, dict) else (getattr(f, key, "") or "")
 
 
-def _link_refuted(log, it, gate: str, findings) -> list[str]:
+def _write_verdict(log, it, data: dict[str, Any], say) -> bool:
+    """Append one carried-over verdict; False when the events lock stayed busy.
+
+    The reviewers have answered and the gate's outcome is not recorded yet, so a verdict that
+    cannot be written must not end the run and lose the review (Bcd7e75839a). Its finding stays
+    untriaged, which can only hold the gate, never pass it. The caller stops at the first one:
+    each further try would wait for the same lock again, and the outcome waits longer."""
+    try:
+        log.append("review.triaged", it.id, data)
+    except AppendLockTimeout:
+        if say is not None:
+            say(
+                f"→ an earlier verdict for {it.id}.{data['gate']} could not be written (the events "
+                "lock is busy): this review is recorded without it, so triage what is left open"
+            )
+        return False
+    return True
+
+
+def _link_refuted(log, it, gate: str, findings, say=None) -> list[str]:
     """Auto-link this round's findings byte-identical to one the item already REFUTED on any
     gate to that triage (bug B74d5c39e6e): one claim is refuted once, and a second gate
     raising it word-for-word must not ask the author to record the same refutation again.
 
     Appends the item's refuted triage -- the verdict and its probe -- to ``gate`` for each
     such digest ``gate`` has no verdict on. Returns the digests linked (none when ``it`` is
-    unreadable, the findings cannot be read, or nothing matches).
+    unreadable, the findings cannot be read, or nothing matches); a verdict a busy events lock
+    kept out is not among them (`_write_verdict`).
     """
     if it is None or not isinstance(findings, list):
         return []
@@ -134,9 +155,9 @@ def _link_refuted(log, it, gate: str, findings) -> list[str]:
         digest = str(_finding_field(f, "digest") or "")
         if not digest or digest not in refuted or digest in mine:
             continue
-        log.append(
-            "review.triaged",
-            it.id,
+        written = _write_verdict(
+            log,
+            it,
             {
                 "gate": gate,
                 "finding": n,
@@ -147,7 +168,10 @@ def _link_refuted(log, it, gate: str, findings) -> list[str]:
                 "title": _finding_field(f, "title"),
                 "location": _finding_field(f, "location"),
             },
+            say,
         )
+        if not written:
+            break
         mine = {**mine, digest: refuted[digest]}
         linked.append(digest)
     return linked
@@ -297,13 +321,12 @@ def _carry_delta_verdicts(log, it, gate: str, kept, mine, say) -> dict:
         digest = str(_finding_field(f, "digest") or "")
         if not digest or digest in prior_digests:
             continue
-        point = _design_point(_finding_field(f, "location"))
-        t = by_point.get((point, _claim_text(f)))
-        if not point or t is None:
+        t = by_point.get((_design_point(_finding_field(f, "location")), _claim_text(f)))
+        if t is None:  # no such point, or no place cited (`by_point` holds none without one)
             continue
-        log.append(
-            "review.triaged",
-            it.id,
+        written = _write_verdict(
+            log,
+            it,
             {
                 "gate": gate,
                 "finding": n,
@@ -314,7 +337,10 @@ def _carry_delta_verdicts(log, it, gate: str, kept, mine, say) -> dict:
                 "title": _finding_field(f, "title"),
                 "location": _finding_field(f, "location"),
             },
+            say,
         )
+        if not written:
+            break
         carried[digest] = t
     if carried:
         say(
