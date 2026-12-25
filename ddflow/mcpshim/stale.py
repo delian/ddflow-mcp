@@ -168,10 +168,16 @@ REGISTRY = Path(".ddflow") / "local" / "mcp-servers"
 MAX_RECORDS = 64
 
 
+def _pid_of(name: str) -> int:
+    """The process a record file is named after, 0 when it is named after none."""
+    stem = name.removesuffix(".json")
+    return int(stem) if stem != name and stem.isascii() and stem.isdecimal() else 0
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # (a number no process can have)
         return False
     except OSError:
         return True  # exists, another user's
@@ -186,7 +192,7 @@ def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own:
     try:
         where.mkdir(parents=True, exist_ok=True)
         for old in sorted(where.glob("*.json"))[:MAX_RECORDS]:
-            if old.stem.isdigit() and not _alive(int(old.stem)):
+            if (pid := _pid_of(old.name)) and not _alive(pid):
                 old.unlink(missing_ok=True)
         data = {
             "pid": os.getpid(),
@@ -210,27 +216,51 @@ def forget(repo: Path | str) -> None:
         pass
 
 
-def records(repo: Path | str) -> list[dict]:
-    """The records of the shims still running (a dead pid, or a malformed file, is skipped)."""
-    out: list[dict] = []
-    for path in sorted((Path(repo) / REGISTRY).glob("*.json"))[:MAX_RECORDS]:
+def _read(path: Path, pid: int) -> dict | None:
+    """The record of `pid` in `path`, or None when it is not one."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(data, dict) and data.get("pid") == pid
+    texts = ok and isinstance(data.get("stamp"), str) and isinstance(data.get("src_root"), str)
+    return data if texts else None
+
+
+def survey(repo: Path | str) -> tuple[list[dict], list[int], int]:
+    """What the registry says of the shims that run now: their records, the pids of those whose
+    record is damaged or cannot be read, and how many were not looked at (at most `MAX_RECORDS`
+    are). No registry is no shim; one that cannot be listed raises OSError."""
+    where = Path(repo) / REGISTRY
+    try:
+        with os.scandir(where) as entries:
+            pids = [_pid_of(e.name) for e in entries]
+    except FileNotFoundError:
+        return [], [], 0
+    running = sorted(p for p in pids if p and _alive(p))
+    found: list[dict] = []
+    unread: list[int] = []
+    for pid in running[:MAX_RECORDS]:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        ok = isinstance(data, dict) and isinstance(data.get("pid"), int)
-        if ok and isinstance(data.get("stamp"), str) and isinstance(data.get("src_root"), str):
-            if _alive(data["pid"]):
-                out.append(data)
-    return out
+            data = _read(where / f"{pid}.json", pid)
+        except FileNotFoundError:
+            continue  # it ended just now
+        if data is None:
+            unread.append(pid)
+        else:
+            found.append(data)
+    return found, unread, max(0, len(running) - MAX_RECORDS)
 
 
-def unreadable(repo: Path | str) -> list[int]:
-    """The pids of running shims whose record `records` skipped: damaged, or not to be read."""
-    told = {r["pid"] for r in records(repo)}
-    names = sorted((Path(repo) / REGISTRY).glob("*.json"))[:MAX_RECORDS]
-    pids = [int(p.stem) for p in names if p.stem.isdigit()]
-    return [p for p in pids if p not in told and _alive(p)]
+def records(repo: Path | str) -> list[dict]:
+    """The records of the shims still running, for a courtesy: what cannot be read is left out,
+    and nothing raises (`survey` tells the difference)."""
+    try:
+        return survey(repo)[0]
+    except OSError:
+        return []
 
 
 def record_worker(shim, worker) -> None:

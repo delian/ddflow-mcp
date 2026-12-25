@@ -102,15 +102,65 @@ def test_a_running_server_whose_record_cannot_be_read_is_unknown_not_left_out(tm
     assert UL.servers(tmp_path) == [], "the damaged record of a server that is gone is no server"
 
 
+def _crowd(tmp_path, src, monkeypatch, n):
+    """`n` running servers with a record each; only this process is real."""
+    data = json.loads(_record(tmp_path, src).read_text())
+    for pid in range(1, n):
+        (tmp_path / ST.REGISTRY / f"{pid}.json").write_text(json.dumps({**data, "pid": pid}))
+    monkeypatch.setattr(ST, "_alive", lambda _pid: True)
+
+
 def test_the_source_is_read_once_however_many_servers_run_from_it(tmp_path, src, monkeypatch):
-    first = json.loads(_record(tmp_path, src).read_text())
-    monkeypatch.setattr(
-        ST, "records", lambda _repo: [{**first, "pid": first["pid"] + n} for n in range(8)]
-    )
+    _crowd(tmp_path, src, monkeypatch, 8)
     scans, real = [], ST.scan
     monkeypatch.setattr(ST, "scan", lambda *a: (scans.append(a), real(*a))[1])
     assert len(UL.servers(tmp_path)) == 8
     assert len([a for a in scans if Path(a[0]) == src]) == 1
+
+
+def test_servers_past_the_bound_are_said_not_dropped(tmp_path, src, monkeypatch):
+    _crowd(tmp_path, src, monkeypatch, ST.MAX_RECORDS + 3)
+    rows = UL.servers(tmp_path)
+    assert len([r for r in rows if r["pid"]]) == ST.MAX_RECORDS
+    assert rows[-1]["class"] == UL.UNKNOWN and "3 more" in rows[-1]["why"]
+    text = UL.render(rows)
+    assert f"at least {ST.MAX_RECORDS}" in text[0]
+    assert any("[unknown]" in ln and "3 more" in ln for ln in text)
+
+
+@pytest.mark.parametrize("name", ["21474836480", "9" * 40, "0", "\u00b2", "abc", "-5"])
+def test_a_file_named_after_no_process_is_no_server_and_no_crash(tmp_path, src, name):
+    path = _record(tmp_path, src)
+    path.with_name(f"{name}.json").write_text("{")
+    assert _one(tmp_path)["class"] == UL.CURRENT
+    ST.record(tmp_path, src, ST.scan(src), True, ST.own_scan(src))  # its clean-up meets it too
+    assert _one(tmp_path)["class"] == UL.CURRENT
+
+
+def test_a_registry_that_cannot_be_listed_is_unknown_not_empty(tmp_path):
+    assert UL.servers(tmp_path) == [], "there is no registry: nothing runs"
+    (tmp_path / ST.REGISTRY).parent.mkdir(parents=True)
+    (tmp_path / ST.REGISTRY).write_text("a file where the directory belongs")
+    [row] = UL.servers(tmp_path)
+    assert row["class"] == UL.UNKNOWN and row["pid"] == 0
+    assert ST.records(tmp_path) == [], "for doctor it stays a courtesy that never raises"
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads all")
+def test_a_registry_without_permission_is_unknown(tmp_path, src):
+    folder = _record(tmp_path, src).parent
+    folder.chmod(0)
+    try:
+        [row] = UL.servers(tmp_path)
+    finally:
+        folder.chmod(0o755)
+    assert row["class"] == UL.UNKNOWN
+
+
+def test_a_server_that_ends_during_the_look_is_no_server(tmp_path, src, monkeypatch):
+    path = _record(tmp_path, src)
+    monkeypatch.setattr(ST, "_alive", lambda _pid: path.unlink(missing_ok=True) or True)
+    assert UL.servers(tmp_path) == []
 
 
 def test_the_text_groups_the_servers_and_names_what_to_do():
@@ -157,11 +207,9 @@ def test_status_and_apply_carry_the_list_and_the_text(project, src):
         assert "1 soft" in out.data["text"]
 
 
-def test_a_broken_registry_never_costs_the_upgrade(project, monkeypatch):
-    def broken(_repo):
-        raise OSError("unreadable")
-
-    monkeypatch.setattr(ST, "records", broken)
+def test_a_broken_registry_never_costs_the_upgrade(project):
+    (project / ST.REGISTRY).parent.mkdir(parents=True, exist_ok=True)
+    (project / ST.REGISTRY).write_text("a file where the directory belongs")
     out = api.upgrade(project, status=True)
     [row] = out.data["servers"]
     assert row["class"] == UL.UNKNOWN, "unknown is said, never shown as none"

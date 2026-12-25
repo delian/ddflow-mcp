@@ -36,6 +36,7 @@ SHOWN = 8
 #: Characters of a reason a record gives: it is a file's text, not ours.
 REASON_CHARS = 160
 
+_FIRST = (UNKNOWN, HARD, SOFT, CURRENT)
 _TODO = {
     CURRENT: "nothing to do",
     SOFT: "no restart needed",
@@ -67,36 +68,48 @@ def servers(repo: Path) -> list[dict[str, Any]]:
         return ST.stamp(ST.scan(root)), ST.stamp(ST.own_scan(root))
 
     try:
+        found, unread, cut = ST.survey(repo)
         out = []
-        for rec in ST.records(repo):
+        for rec in found:
             kind, why = _judge(rec, stamps)
             out.append({"pid": rec["pid"], "class": kind, "why": why})
-        why = "its record could not be read"
-        return out + [{"pid": p, "class": UNKNOWN, "why": why} for p in ST.unreadable(repo)]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         why = f"the records of the running MCP servers could not be read ({type(exc).__name__})"
         return [{"pid": 0, "class": UNKNOWN, "why": why}]
+    out += [{"pid": p, "class": UNKNOWN, "why": "its record could not be read"} for p in unread]
+    if cut:
+        why = f"{cut} more running server(s) were not looked at (at most {ST.MAX_RECORDS} are)"
+        out.append({"pid": 0, "class": UNKNOWN, "why": why})
+    return out
+
+
+def _headline(rows: list[dict[str, Any]]) -> str:
+    """How many servers run, by class. A row without a pid stands for an unknown number."""
+    known = [r for r in rows if r["pid"]]
+    if not known:
+        return "running MCP servers of this project: how many is unknown"
+    count = {k: sum(r["class"] == k for r in known) for k in _TODO}
+    total = ", ".join(f"{n} {k}" for k, n in count.items() if n)
+    least = "at least " if len(known) < len(rows) else ""
+    return f"running MCP servers of this project: {least}{len(known)} ({total})"
+
+
+def _line(kind: str, why: str, pids: list[int]) -> str:
+    named = ", ".join(str(p) for p in pids[:SHOWN] if p)
+    more = f", +{len(pids) - SHOWN} more" if len(pids) > SHOWN else ""
+    return f"  [{kind}] {why}: {_TODO[kind]}" + (f" (pid {named}{more})" if named else "")
 
 
 def render(rows: list[dict[str, Any]]) -> list[str]:
-    """The servers as text lines, one per class and reason; none when there is no server."""
+    """The servers as text lines, one per class and reason, what needs a person first; none when
+    there is no server."""
     if not rows:
         return []
     groups: dict[tuple[str, str], list[int]] = {}
-    for kind in (HARD, UNKNOWN, SOFT, CURRENT):  # what needs a person first
-        for r in rows:
-            if r["class"] == kind:
-                groups.setdefault((kind, r["why"]), []).append(r["pid"])
-    known = sum(r["pid"] > 0 for r in rows)
-    count = {k: sum(r["class"] == k and r["pid"] > 0 for r in rows) for k in _TODO}
-    total = ", ".join(f"{n} {k}" for k, n in count.items() if n)
-    how_many = f"{known} ({total})" if known else "how many is unknown"
-    lines = [f"running MCP servers of this project: {how_many}"]
-    for (kind, why), pids in list(groups.items())[:SHOWN]:
-        named = ", ".join(str(p) for p in pids[:SHOWN] if p)
-        more = f", +{len(pids) - SHOWN} more" if len(pids) > SHOWN else ""
-        who = f" (pid {named}{more})" if named else ""
-        lines.append(f"  [{kind}] {why}: {_TODO[kind]}{who}")
+    for r in sorted(rows, key=lambda r: _FIRST.index(r["class"])):
+        groups.setdefault((r["class"], r["why"]), []).append(r["pid"])
+    lines = [_headline(rows)]
+    lines += [_line(kind, why, pids) for (kind, why), pids in list(groups.items())[:SHOWN]]
     if len(groups) > SHOWN:
         lines.append(f"  +{len(groups) - SHOWN} more reason(s): `ddflow --json upgrade --status`")
     return lines
