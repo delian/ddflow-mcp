@@ -294,7 +294,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "approval",
                 help="An operator approval id (Q...) for this exact override; a refusal names it.",
-                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve`",
+                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve ID --digest DIGEST`",
                 default="",
             ),
             Param(
@@ -384,7 +384,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "approval",
                 help="An operator approval id (Q...) for this exact override; a refusal names it.",
-                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve`",
+                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve ID --digest DIGEST`",
                 default="",
             ),
             Param(

@@ -618,6 +618,22 @@ def test_the_chat_channel_names_the_request_and_what_watches_it():
     text = chat.relay(NOTIFY.Approval(GOOD, "t", "d" * 16)).detail
     assert GOOD in text and "d" * 12 in text and f"`ddflow wait --approval {GOOD}`" in text
     assert "repeat it at the end of your turn" in text
+    # the payload has no deadline in it: say where it is
+    assert f"what `ddflow approvals show {GOOD}` prints (its expiry is there)" in text
+
+
+def test_no_help_text_offers_the_bare_command():
+    """`a person answers it with ...`: copied as printed, it must say which request and that it was read."""
+    root = Path(P.__file__).parents[1] / "surfaces" / "declared"
+    offers = [
+        (f.name, m[1])
+        for f in root.rglob("*.py")
+        for m in re.finditer(
+            r"answers? (?:it )?with `(ddflow approvals [^`]*)`", f.read_text("utf-8")
+        )
+    ]
+    assert len(offers) >= 3
+    assert [o for o in offers if "ID --digest DIGEST" not in o[1]] == []
 
 
 @pytest.mark.parametrize("harness", ["devin", "github-copilot"])
