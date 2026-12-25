@@ -26,12 +26,15 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
 2. **Subagents.** Use `task` for long work only if `ddflow spawn --plan` selects `native`
    after verified nonblocking facts and an effective background argument make that route safe;
    otherwise execute the returned background process route. Worktree isolation applies where supported.
-3. **Asking the operator.** The `question` tool. ddflow does not read a typed answer from
-   this harness: post the request in a plain message so the operator sees it, keep working,
-   wait in the background with `ddflow wait --approval ID`, and open the question tool only
-   when nothing else is left to do. After the answer run
-   `ddflow approvals attest ID`, which records it. A subagent hands the request to its
-   parent, which does the same.
+3. **Asking the operator.** The `question` tool. ddflow does not read a typed answer from this
+   harness. Post the request at once in a plain message with the command the operator can run in
+   their own terminal, `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn. Open the question tool only when nothing else is
+   left to do; after its answer run `ddflow approvals attest ID`, which records it. A subagent
+   hands the request to its parent, which does the same.
 4. **File references.** `@path`.
 5. **Commands.** Invoke the standard `implement` MCP prompt. An MCP prompt is not a
    slash-command file, so Kilo needs no command file for it. `ddflow adopt` writes no

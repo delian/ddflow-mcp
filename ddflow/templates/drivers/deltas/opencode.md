@@ -19,12 +19,14 @@ Only the items below differ.
 2. **Subagents.** Follow the planner, not the subagent feature's label: an opencode
    `task`/`subtask` loop is not presumed nonblocking, and the generic long-work route remains a
    detached supervised/headless process while its blocking facts are `yes` or uncertain.
-3. **Asking the operator.** ddflow does not read a typed answer or a question tool answer
-   from this harness, so do not wait for one. Post the request in a plain message with the
-   command the operator runs in their own terminal, `ddflow approvals approve ID --digest
-   DIGEST` (or `deny`, with the first characters of the digest shown; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait in the background with
-   `ddflow wait --approval ID`. A subagent hands the request to its parent, which does the same.
+3. **Asking the operator.** ddflow does not read a typed answer or a question tool answer from
+   this harness. Post the request at once in a plain message with the command the operator runs
+   in their own terminal, `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a
+   question `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it,
+   and keep working. Wait in the background with `ddflow wait --approval ID`; with no background
+   jobs, never wait in the foreground: look at `ddflow approvals show ID` between steps. While
+   it is open, repeat it at the end of your turn. A subagent hands the request to its parent,
+   which does the same.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
 

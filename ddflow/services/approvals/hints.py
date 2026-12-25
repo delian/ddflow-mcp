@@ -41,12 +41,21 @@ TYPED_ONLY_ELSEWHERE = (
 )
 
 
+#: What goes with a posted request, whoever posts it: its deadline and what waits (r-no-silent-limbo),
+#: and how to learn of the answer without stopping. The `route` sections say the same.
+WHILE_OPEN = (
+    "Say when it expires and what waits for it. Wait in the background with "
+    "`ddflow wait --approval {id}`; with no background jobs, never wait in the foreground: look at "
+    "`ddflow approvals show {id}` between steps. While it is open, repeat it at the end of your turn."
+)
+
+
 #: Used when no template renders: a refusal is never left without its route. The same steps, in
 #: the same order, as the shipped `route` section.
 _FALLBACK = (
     "This is the operator's act, not yours. `--approval request` files the ask if none exists. Run "
     "`ddflow approvals ask {id}` (MCP: `ddflow_session action=ask`), post what it returns in a "
-    "plain message, keep working, and wait in the background with `ddflow wait --approval {id}`. "
+    "plain message and keep working. " + WHILE_OPEN + " A subagent hands it to its parent. "
     "Open your question tool only when nothing else is left to do and your driver delta says ddflow "
     "reads its answers. After an answer in the chat run "
     "`ddflow approvals attest {id}`, which records it, then re-run this command with "

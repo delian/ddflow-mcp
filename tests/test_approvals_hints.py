@@ -270,7 +270,7 @@ DOCS = Path(P.__file__).parents[2] / "docs" / "ddflow"
 @pytest.mark.parametrize("harness", ["claude-code", "opencode", "kilo-cline"])
 def test_a_driver_delta_never_stops_the_loop_at_the_question(harness):
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
-    asking = text[text.index("**Asking the operator.**") :][:1200]
+    asking = text[text.index("**Asking the operator.**") :][:2000]
     assert "keep working" in asking
     assert harness == "opencode" or "only when nothing else is left to do" in asking
     assert "subagent" in asking and "parent" in asking
@@ -317,7 +317,7 @@ def test_the_claude_delta_attests_the_typed_line():
 
 def _asking(harness: str) -> str:
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
-    return text[text.index("**Asking the operator.**") :][:1300]
+    return text[text.index("**Asking the operator.**") :][:2000]
 
 
 def test_the_kilo_delta_attests_the_question_tools_answer():
@@ -384,7 +384,7 @@ def test_a_typed_only_act_keeps_the_work_going_too(log, cfg, repo, monkeypatch):
     text = AH.approvals_ask(repo, ask, agent="lead").data["text"]
     assert text.index("plain message") < text.index("ddflow wait --approval") < text.index("attest")
     assert "keep working" in text and "AskUserQuestion answer is not accepted" in text
-    assert f"post what `ddflow approvals show {ask}` prints" in text
+    assert f"what `ddflow approvals show {ask}` prints" in text
 
 
 def test_the_batched_relay_posts_first_and_opens_the_dialog_last():
@@ -476,3 +476,54 @@ def test_no_harness_note_stops_the_work_at_a_question(harness):
     if harness not in READ:
         assert "`ddflow approvals approve ID --digest DIGEST`" in asking
         assert "approvals attest" not in asking, "ddflow reads no chat answer here"
+
+
+def _said(repo, log, cfg) -> dict[str, str]:
+    """What an agent is told to do with a request, wherever it reads it."""
+    filed = _file(log, cfg)
+    data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
+    out = {
+        "route": H.route(GOOD),
+        "route_new": H.route(),
+        "fallback": H._FALLBACK.format(id=GOOD),
+        "ask": AH.approvals_ask(repo, filed["id"], agent="lead").data["text"],
+        "relay": RELAY._batch_text(data, []),
+    }
+    return out | {f.stem: re.split(r" \d+\. \*\*", _asking(f.stem))[0] for f in DELTAS.glob("*.md")}
+
+
+def test_a_posted_request_never_waits_out_of_sight(log, cfg, repo):
+    """r-no-silent-limbo: shown at once with its deadline and what waits, repeated while open, and
+    never a foreground wait where a harness has no background jobs."""
+    for name, text in _said(repo, log, cfg).items():
+        for must in ("when it expires", "what waits for it", "repeat it at the end of your turn"):
+            assert must in text, f"{name}: {must}"
+        assert "no background jobs" in text and "`ddflow approvals show" in text, name
+
+
+def test_the_ask_says_when_this_request_expires(log, cfg, repo):
+    row = _file(log, cfg)
+    text = AH.approvals_ask(repo, row["id"], agent="lead").data["text"]
+    assert row["expires_at"][:19] in text
+
+
+def test_the_route_re_runs_only_once_an_answer_is_recorded():
+    for text in (H.route(GOOD), H.route()):
+        assert "Once the answer is recorded, re-run this command" in text
+
+
+@pytest.mark.parametrize(
+    ("harness", "first"),
+    [("devin", "In the cloud"), ("github-copilot", "The cloud agent"), ("dsh", "Headless")],
+)
+def test_a_mode_with_its_own_answerer_or_none_comes_first(harness, first):
+    asking = _asking(harness)
+    assert asking.index(first) < asking.index("own terminal")
+
+
+def test_kilo_names_the_terminal_answer_beside_the_question_tool():
+    assert "`ddflow approvals approve ID --digest DIGEST`" in _asking("kilo-cline")
+
+
+def test_opencode_is_told_to_wait_for_the_terminal_answer_only():
+    assert "do not wait for one" not in _asking("opencode")

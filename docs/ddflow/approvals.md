@@ -43,8 +43,9 @@ dedupe and `approvals withdraw` are per requester too.
 A lane's open question (not a gated command) takes the same channels: `ddflow approvals question`
 files it, and `ddflow wait --approval ID` returns the answer. See [question-relay.md](question-relay.md).
 
-**A request never stops the work** (decision `D105d35364c`). An agent posts it in a plain message
-and takes other work while it waits in the background; it opens a question dialog only when nothing
+**A request never stops the work** (decision `D105d35364c`). An agent posts it at once in a plain
+message with its id, digest, expiry and what waits for it, repeats it at the end of its turn while it
+is open, and takes other work while it waits in the background; it opens a question dialog only when nothing
 else is left to do. A subagent hands its request to its parent. How you answer in the chat depends
 on what ddflow can read there: in Claude Code you type `approve ID DIGEST` or `deny ID DIGEST`, the
 line the message ends with; in Kilo and Codex you answer in the question tool; from opencode and
@@ -81,8 +82,8 @@ them) and flags an approval whose proof does not hold as an anomaly;
 ## Relaying to a control agent
 
 A control agent posts the waiting requests in a plain message and keeps working; it puts them in a
-question dialog only when nothing else is left to do. `ddflow approvals relay` prints every waiting request
-and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
+question dialog only when nothing else is left to do. For that dialog `ddflow approvals relay` prints
+every waiting request and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
 each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
 --attest` attests each answered one from the transcript, tidies, and prints the next batch. The
 tidy step withdraws, with the reason recorded, a request that an identical already-approved

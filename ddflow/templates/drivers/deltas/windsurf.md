@@ -12,11 +12,13 @@ Only the items below differ.
    to the next request.
 3. **Subagents.** None with worktree isolation. Open a second window or run another agent
    in a terminal; ddflow's leases coordinate processes.
-4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
-   plain message with the command the operator runs in their own terminal,
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait with
-   `ddflow wait --approval ID`, in the background where you can.
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn.
 5. **Where the rules live.** `AGENTS.md` (or `agents.md`, matched case-insensitively) is
    discovered automatically and fed into the same rules engine as `.devin/rules/` and the
    legacy `.windsurf/rules/` / `.windsurfrules`. So ddflow's `AGENTS.md` binds directly —

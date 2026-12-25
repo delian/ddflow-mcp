@@ -15,11 +15,14 @@ Only the items below differ.
    its own checkout, so set `worktree.enabled = false` for those runs: the isolation is
    already there, and a worktree inside an ephemeral clone is a directory the merge step
    cannot reach. The lease still stops the cloud agent and a local one taking one item.
-4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
-   plain message with the command the operator runs in their own terminal,
+4. **Asking the operator.** The cloud agent leaves the request in the PR. In the CLI ddflow
+   reads no chat answer from this harness. Post the request at once in a plain message with the
+   command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait with
-   `ddflow wait --approval ID`, in the background where you can. The cloud agent leaves it in the PR.
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn.
 5. **Where the rules live.** `AGENTS.md`, or `.github/copilot-instructions.md`. The CLI
    also reads `CLAUDE.md` and follows `@relative/path` includes.
 6. **Copilot Fusion (`copilot --model fusion`).** Fusion can route a task across

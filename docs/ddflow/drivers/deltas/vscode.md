@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=e517feb94177 -->
+<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=ba62113086fd -->
 # Delta: VS Code (any agent)
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -25,11 +25,13 @@ Only the items below differ.
 3. **Subagents.** None with worktree isolation. For parallelism open a second window on
    the same repo, or run another agent in a terminal; ddflow's leases coordinate
    *processes*, so each claims its own item and gets its own worktree.
-4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
-   plain message with the command the operator runs in their own terminal,
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait with
-   `ddflow wait --approval ID`, in the background where you can.
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn.
 5. **Where the rules live.** `AGENTS.md`. VS Code has no rules format of its own.
 
 ## MCP registration

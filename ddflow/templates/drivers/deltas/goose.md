@@ -8,11 +8,13 @@ Only the items below differ.
    you or nothing is ready. Across sessions the handoff is the printed `ddflow next`
    and `ddflow cadence`.
 2. **Subagents.** One claimed item each where Goose runs several.
-3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
-   plain message with the command the operator runs in their own terminal,
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait with
-   `ddflow wait --approval ID`, in the background where you can.
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** Goose reads **`AGENTS.md`** and then **`.goosehints`** by
    default. `ddflow adopt` writes the managed block into both, because `CONTEXT_FILE_NAMES`

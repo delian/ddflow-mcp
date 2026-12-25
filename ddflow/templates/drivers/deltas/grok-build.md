@@ -10,11 +10,13 @@ items below differ. Grok Build is xAI's terminal agent (binary `grok`), not the 
 2. **Subagents.** Grok runs subagents as child sessions and reads definitions from
    `.grok/agents/`. Worktree isolation is not documented (`grok -w` is 3p): give each task
    its own ddflow claim, whose lease coordinates processes.
-3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
-   plain message with the command the operator runs in their own terminal,
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`), keep working, and wait with
-   `ddflow wait --approval ID`, in the background where you can.
+   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
+   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
+   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
+   open, repeat it at the end of your turn.
 4. **Instructions.** Grok reads `AGENTS.md` (also `Agents.md`, `AGENT.md`) from the current
    directory up to the repo root, and Claude Code's instruction files, so `CLAUDE.md` works.
 5. **MCP.** `.grok/config.toml`, a `[mcp_servers.ddflow]` table (`grok mcp add --scope
