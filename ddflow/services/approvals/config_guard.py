@@ -16,6 +16,9 @@ from typing import Any
 
 from ...config import RENAMED
 
+#: The config sections the comparisons below read (and every `[gate.<id>]` table).
+SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge", "review", "premerge")
+
 ON = "accept_chat_for_t3"
 FORBID = "forbid_chat_for_t3"
 UNIT_TESTS = "unit_tests"
