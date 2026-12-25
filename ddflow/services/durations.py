@@ -36,9 +36,6 @@ from ddflow.services.perf import testtimes
 
 NAME = "durations.json"
 SCHEMA = "durations@1"
-#: From this throttled share on a run's times say how busy the host was, not what a test costs. Of 101
-#: timings of one guard the 78 below it were all within 1.25 times the usual, and none above 1.25 was.
-THROTTLED_FROM = 0.005
 _MB = 1024 * 1024
 _ERRORS = (OSError, ValueError, SyntaxError)  # ElementTree.ParseError is a SyntaxError
 
@@ -82,8 +79,10 @@ def _clean_marks(row: dict[str, Any], samples: int) -> dict[str, Any]:
     return {"t": marks, **({"out": gone} if counted else {})}
 
 
-def _throttled(mark: float | None) -> bool:
-    return mark is not None and mark >= THROTTLED_FROM
+def _throttled(mark: float | None, cut: float) -> bool:
+    """Whether a share says how busy the host was rather than what a test costs: it reaches ``cut``
+    (`[ci].guard_throttled_from`; 0 = never)."""
+    return mark is not None and 0 < cut <= mark
 
 
 @dataclass(frozen=True)
@@ -99,16 +98,16 @@ class Usable:
     only_throttled: bool = False
 
 
-def usable(row: Any) -> Usable:
+def usable(row: Any, cut: float) -> Usable:
     """The samples of ``row`` known to be unthrottled; without one, those nobody marked (a host with
     no quota, an older ddflow); without either, the throttled ones: a measured test always has a cost.
-    What is set aside is counted."""
+    What is set aside is counted. ``cut`` is `[ci].guard_throttled_from`."""
     samples = row.get("s") if isinstance(row, dict) else None
     if not samples:
         return Usable([])
     pairs = list(zip(samples, row.get("t") or [None] * len(samples), strict=True))
     gone = row.get("out", 0)
-    good = [s for s, m in pairs if m is not None and not _throttled(m)]
+    good = [s for s, m in pairs if m is not None and not _throttled(m, cut)]
     unmarked = [s for s, m in pairs if m is None]
     busy = len(pairs) - len(good) - len(unmarked)
     if good:
@@ -155,7 +154,13 @@ def _trim(data: dict[str, Any], max_bytes: int) -> None:
 
 
 def _fold_in(
-    data: dict[str, Any], kind: str, key: str, seconds: float, keep: int, share: float | None
+    data: dict[str, Any],
+    kind: str,
+    key: str,
+    seconds: float,
+    keep: int,
+    share: float | None,
+    cut: float,
 ) -> None:
     """Add a sample. Over ``keep`` the oldest that is not known to be unthrottled goes first, so a
     busy day cannot push out the good ones; with only good ones, the oldest."""
@@ -164,8 +169,8 @@ def _fold_in(
     kept = list(zip([*map(float, row["s"]), round(seconds, 4)], marks, strict=True))
     gone = row.get("out", 0)
     while len(kept) > keep:
-        doubtful = [i for i, (_, m) in enumerate(kept) if m is None or _throttled(m)]
-        gone += _throttled(kept.pop(doubtful[0] if doubtful else 0)[1])
+        doubtful = [i for i, (_, m) in enumerate(kept) if m is None or _throttled(m, cut)]
+        gone += _throttled(kept.pop(doubtful[0] if doubtful else 0)[1], cut)
     data[kind][key] = {"s": [s for s, _ in kept], "at": data["run"]}
     if any(m is not None for _, m in kept) or gone:
         data[kind][key] |= {"t": [m for _, m in kept], **({"out": gone} if gone else {})}
@@ -187,6 +192,7 @@ def record_cases(
     for c in timed:
         per_test[c.test_id] += c.duration_s
         per_file[c.file] += c.duration_s
+    cut = float(cfg.ci.guard_throttled_from)
     keep, max_bytes = int(cfg.suites.durations_keep), int(float(cfg.suites.durations_max_mb) * _MB)
     target = path(repo)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -194,9 +200,9 @@ def record_cases(
         data = load(repo)
         data["run"] = int(data.get("run", 0)) + 1
         for key, seconds in per_test.items():
-            _fold_in(data, "tests", key, seconds, keep, throttled)
+            _fold_in(data, "tests", key, seconds, keep, throttled, cut)
         for key, seconds in per_file.items():
-            _fold_in(data, "files", key, seconds, keep, throttled)
+            _fold_in(data, "files", key, seconds, keep, throttled, cut)
         _trim(data, max_bytes)
         fsio.replace_text(target, json.dumps(data, separators=(",", ":")), fsync=False)
     return {"status": "recorded", "tests": len(per_test), "files": len(per_file)}

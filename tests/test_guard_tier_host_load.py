@@ -11,10 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _cli_helpers import run_cli
 
 from ddflow.config import Config
 from ddflow.infra import hostprobe as HP
 from ddflow.services import durations as DU
+from ddflow.services.approvals.config_free import is_free
 from ddflow.services.ci import guards as GD
 from ddflow.services.perf.testtimes import TestCase
 
@@ -164,3 +166,20 @@ def test_a_run_records_the_share_of_its_own_time(tree, cfg, tmp_path, monkeypatc
         )
         DU.stage_env()  # a later stage does not start the clock again
     assert DU.load(tree)["files"][GUARD]["t"] == [0.4]
+
+
+def test_the_cut_off_is_a_setting_and_nought_counts_every_run(tree, cfg):
+    _runs(tree, cfg, (20, 0.01), (60, 0.5), (22, 0.01))
+    assert _tier(tree, cfg).only_throttled == [GUARD]
+    cfg.ci.guard_throttled_from = 0.02
+    assert _cost(tree, cfg) == 21
+    cfg.ci.guard_throttled_from = 0.0
+    assert _cost(tree, cfg) == 22 and not _tier(tree, cfg).throttled
+
+
+def test_only_a_person_may_change_the_cut_off(repo):
+    run_cli(repo, "init")
+    assert not is_free("ci.guard_throttled_from")
+    code, out, err = run_cli(repo, "config", "ci.guard_throttled_from", "0.5", agent="bot")
+    assert code == 3, out + err
+    assert Config.load(repo).ci.guard_throttled_from == 0.005

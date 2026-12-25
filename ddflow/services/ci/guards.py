@@ -117,22 +117,26 @@ class Tier:
         return ev
 
 
-def _seconds(data: dict, path: str) -> float | None:
+def _cut(cfg) -> float:
+    return float(cfg.ci.guard_throttled_from)
+
+
+def _seconds(data: dict, path: str, cut: float) -> float | None:
     """The file's cost: the median of its recorded runs (``None`` when no run measured it), the
     throttled ones left out while there are others (`durations.usable`). Not the newest run (a
     loaded host inflates one) and not the least (that would hide a persistent slowdown): the median
     shrugs off a spike and still follows a real change."""
-    samples = DU.usable((data.get("files") or {}).get(path)).seconds
+    samples = DU.usable((data.get("files") or {}).get(path), cut).seconds
     return statistics.median(samples) if samples else None
 
 
-def _worst_test(data: dict, path: str) -> float | None:
+def _worst_test(data: dict, path: str, cut: float) -> float | None:
     """The slowest single test of ``path``, each by the median of its recorded runs (``None`` when
     none was measured)."""
     prefix = path.removesuffix(".py").replace("/", ".") + "."
     worst: float | None = None
     for key, row in (data.get("tests") or {}).items():
-        if key.startswith(prefix) and (samples := DU.usable(row).seconds):
+        if key.startswith(prefix) and (samples := DU.usable(row, cut).seconds):
             worst = max(worst or 0.0, statistics.median(samples))
     return worst
 
@@ -165,7 +169,7 @@ def _declared(
     for path in CS.always_tests(cfg, tree):
         if path in whole:
             continue  # a tree guard has its own stage: not run twice, not charged to this budget
-        sec = _seconds(data, path)
+        sec = _seconds(data, path, _cut(cfg))
         if budget > 0 and sec is not None and sec > budget:
             out.append(
                 (
@@ -187,7 +191,7 @@ def _automatic(
     out: list[tuple[str, str]] = []
     for path in sorted(set(index) - taken):
         why = _shared_read(index[path])
-        sec, worst = _seconds(data, path), _worst_test(data, path)
+        sec, worst = _seconds(data, path, _cut(cfg)), _worst_test(data, path, _cut(cfg))
         if not why or sec is None or worst is None:
             continue  # reads nothing shared, or never measured: not a candidate
         if worst > cap:
@@ -238,7 +242,7 @@ def _scanning(cfg, tree: Path, data: dict, got: Tier, changed: list[str]) -> Non
                 (path, f"[gates].unit_tests_reads_index is off (scans {hit})")
             )
         else:
-            got.scans.append(Guard(path, f"scans {hit}", _seconds(data, path)))
+            got.scans.append(Guard(path, f"scans {hit}", _seconds(data, path, _cut(cfg))))
 
 
 def tier(
@@ -284,15 +288,15 @@ def tier(
         unmeasured=[g.path for g in guards if g.seconds is None],
         scanners=SC.scanners(tree, sorted(set(index) - held), index),
     )
-    _note_throttled(got, data)
+    _note_throttled(got, data, _cut(cfg))
     _scanning(cfg, tree, data, got, changed or [])
     return got
 
 
-def _note_throttled(got: Tier, data: dict) -> None:
+def _note_throttled(got: Tier, data: dict, cut: float) -> None:
     """Which guards had samples left out as throttled, and which have no others."""
     for g in got.guards:
-        said = DU.usable((data.get("files") or {}).get(g.path))
+        said = DU.usable((data.get("files") or {}).get(g.path), cut)
         got.unmarked += said.unmarked
         if said.only_throttled:
             got.only_throttled.append(g.path)
