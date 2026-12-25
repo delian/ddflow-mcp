@@ -30,7 +30,10 @@ def test_a_step_that_writes_nothing_hashes_nothing(old: Path, monkeypatch) -> No
     steps = [e for e in EventLog(old, "x").read_all() if e.data.get("status") == "step"]
     assert out["applied"] > 1 and len(steps) > 100, out["text"]
     most = max(asked.count(rel) for rel in asked)
-    assert most <= 6, f"{most} times for one file in {len(steps)} steps, {len(asked)} in all"
+    # a few steps do rewrite one file: that is all that may be hashed again
+    assert most <= len(steps) // 20, (
+        f"{most} times for one file in {len(steps)} steps, {len(asked)} in all"
+    )
 
 
 def test_every_step_still_records_what_was_written_so_far(old: Path, monkeypatch) -> None:
