@@ -263,7 +263,8 @@ class Guard:
         if get_ident() in _ASKED_ALREADY:
             return  # `_open_checked` knows the directory this path is relative to
         real = self.resolve(path)
-        if not self.allows(real):
+        # A folder is opened to write only for a nameless file in it (`tempfile.TemporaryFile`).
+        if not self.allows(real) and real != self.lane_folder():
             raise self.refuse(f"open {real} for writing")
 
     def check_database(self, name: Any) -> None:

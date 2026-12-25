@@ -25,8 +25,8 @@ from .unreviewed_words import (
 
 #: The variables that send git to other files, besides its repository and its checkout.
 _GIT_PLACES = ("GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
-#: Those that name the files `git config --global` and `--system` write.
-_GIT_SETTINGS = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+#: The scope `git config` writes to -> the variable that names its file.
+_GIT_SETTINGS = {"--global": "GIT_CONFIG_GLOBAL", "--system": "GIT_CONFIG_SYSTEM"}
 
 
 def _there(path: Path) -> bool:
@@ -78,6 +78,8 @@ def _checkout(place: Path) -> tuple[Path, Path] | None:
     for folder in (here, *here.parents):
         if _there(folder / ".git"):
             return _pointer(folder)
+        if (folder / "HEAD").is_file() and (folder / "objects").is_dir():
+            return folder, folder  # a repository without a checkout, or a `.git` itself
     return None
 
 
@@ -154,9 +156,10 @@ class GitJudge:
         if verb in ("init", "clone"):
             strange = strange or not _known_making(rest) or any(map(_redirects, rest))
             place, apart = _made_at(place, verb, rest)
-            others.append(apart)
-            if not (strange or named or any(others)) and self._new_repository(place):
+            elsewhere = strange or named or any(others) or self._touches_ours(place, [apart])
+            if not elsewhere and self._new_repository(place):
                 return False
+            others.append(apart)
         return self._judge(place, verb, rest, (strange, named, others))
 
     def _judge_files(self, place: Path, verb: str, rest: list[str], env: dict[str, str]) -> bool:
@@ -165,9 +168,10 @@ class GitJudge:
         for real in told:
             if not self.guard.allows(real):
                 raise self.guard.refuse(f"git {verb} into {real}")
-        settings = [_sent_to([], env, "", name) for name in _GIT_SETTINGS]
-        if self._touches_ours(place, settings) and not (told or _git_reads(verb, rest)):
-            raise self.guard.refuse(f"git {verb} with settings kept there")
+        if verb == "config" and not told and not _git_reads(verb, rest):
+            for option, name in _GIT_SETTINGS.items():
+                if option in rest and self._touches_ours(place, [env.get(name, "")]):
+                    raise self.guard.refuse(f"git config {option} into {env[name]}")
         return bool(told) and verb == "config"
 
     def _judge(self, place: Path, verb: str, rest: list[str], sent: tuple) -> bool:
