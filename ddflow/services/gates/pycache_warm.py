@@ -25,8 +25,8 @@ from ...config import Config
 
 
 def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
-    """The command's words and the first one that STARTS a command of `names` (or ""): the
-    head of a command (after any `VAR=`), the word after `-m`, or any word after `run`
+    """The words of the first simple command that STARTS one of `names`, and that word (or ""):
+    the head of a command (after any `VAR=`), the word after `-m`, or any word after `run`
     (`uv run --with x pytest`). `echo pytest` starts nothing; a runner started another way is
     only run without the warm-up."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
@@ -35,17 +35,31 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
         words = list(lexer)
     except ValueError:
         return [], ""
-    head, after_run, before = True, False, ""
+    segments: list[list[str]] = [[]]
     for word in words:
         if word and set(word) <= set("();<>|&"):
-            head, after_run, before = True, False, ""
-            continue
-        if (head or after_run or before == "-m") and Path(word).name in names:
-            return words, word
-        head = head and "=" in word
-        after_run = after_run or word == "run"
-        before = word
-    return words, ""
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    for segment in segments:
+        head, after_run, before = True, False, ""
+        for word in segment:
+            if (head or after_run or before == "-m") and Path(word).name in names:
+                return segment, word
+            head = head and "=" in word
+            after_run = after_run or word == "run"
+            before = word
+    return [], ""
+
+
+def _optimization(words: list[str]) -> str:
+    """ "1" or "2" for an -O or -OO the interpreter itself takes: one after `-m` is the module's."""
+    for word in words:
+        if word == "-m":
+            break
+        if word in ("-O", "-OO"):
+            return str(len(word) - 1)
+    return ""
 
 
 def _warm_for_gate(
@@ -69,8 +83,7 @@ def _warm_for_gate(
     python = compiler.interpreter(words, runner, cwd, env)
     if python is None:
         return {"pycache_warm": {"error": "no python interpreter found"}}
-    level = {"-O": "1", "-OO": "2"}.get(next((w for w in words if w in ("-O", "-OO")), ""))
-    if level:  # an optimized interpreter reads other cache files
+    if level := _optimization(words):  # an optimized interpreter reads other cache files
         env = {**env, "PYTHONOPTIMIZE": level}
     began = CLOCK.monotonic()
     got = compiler.warm(

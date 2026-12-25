@@ -1,8 +1,8 @@
 """The `PyCompiler` port: precompile modules into ANOTHER interpreter's private bytecode cache.
 
 The default adapter runs that interpreter once. A named module that lives under `cwd` is never
-imported: every source of its package is read, and only what those import at module level from
-outside the tree is imported. Named installed modules are imported, to learn what they load. Each source found is
+imported (and an installed module that tries to import one is refused): every source of its
+package is read, and only what those import at module level from outside the tree is imported. Named installed modules are imported, to learn what they load. Each source found is
 compiled with CHECKED_HASH, so a loaded pyc is
 compared with a hash of its source and is never stale. Without a `PYTHONPYCACHEPREFIX` in `env`
 it writes nothing: the caller's own `__pycache__` directories are never touched. It also says
@@ -88,11 +88,29 @@ def places(name):
     return [spec.origin or ""]
 
 def in_tree(path):
+    if not os.path.isabs(path):  # "built-in", "frozen"
+        return False
     full = os.path.realpath(path)
-    installed = os.sep + "site-packages" + os.sep in full or full.startswith(
-        os.path.realpath(sys.prefix) + os.sep
+    prefix = os.path.realpath(sys.prefix) + os.sep
+    # A virtualenv inside the tree is installed code; a prefix AROUND the tree (/usr) is not.
+    installed = any(os.sep + d + os.sep in full for d in ("site-packages", "dist-packages")) or (
+        prefix.startswith(HERE) and full.startswith(prefix)
     )
-    return os.path.isabs(path) and full.startswith(HERE) and not installed
+    return full.startswith(HERE) and not installed
+
+class NoTree:
+    "Refuses an import that resolves into the tree, whoever makes it."
+
+    def find_spec(self, name, path=None, target=None):
+        for finder in sys.meta_path:
+            find = None if finder is self else getattr(finder, "find_spec", None)
+            spec = find(name, path, target) if find else None
+            if spec is not None:
+                where = list(spec.submodule_search_locations or []) or [spec.origin or ""]
+                if any(in_tree(p) for p in where):
+                    raise ImportError("not imported while warming: " + name)
+                return None
+        return None
 
 def tree_sources(where):
     if os.path.isfile(where):
@@ -129,7 +147,7 @@ def main(mark, modules):
         print(mark + json.dumps({"error": "no private pycache prefix"}))
         return
     missing, sources, seen, wanted = [], set(), set(), list(modules)
-    local = {}
+    local, guard = {}, NoTree()
     while wanted:
         name = wanted.pop()
         if name in seen or name == "*":
@@ -147,11 +165,21 @@ def main(mark, modules):
             if name in modules:
                 missing.append(name)
         elif not local[top]:
+            sys.meta_path.insert(0, guard)
             try:
                 importlib.import_module(name)
             except BaseException:
                 if name in modules:
                     missing.append(name)
+            finally:
+                sys.meta_path.remove(guard)
+        elif name in modules and name != top:
+            rest = name.split(".")[1:]
+            if not any(
+                os.path.isdir(os.path.join(w, *rest)) or os.path.isfile(os.path.join(w, *rest) + ".py")
+                for w in local[top]
+            ):
+                missing.append(name)
     sources.update(
         os.path.abspath(f)
         for m in list(sys.modules.values())

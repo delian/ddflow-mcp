@@ -204,3 +204,19 @@ def test_the_commands_optimization_level_is_the_one_compiled(tmp_path, flag, lev
 def test_a_failing_gate_still_fails_with_the_cache_warmed(tree):
     outcome, ev = _run(tree, "-c 'raise SystemExit(1)'", _cfg())
     assert outcome == "failed", ev
+
+
+def test_the_interpreter_is_chosen_from_the_command_that_starts_the_runner():
+    """`true && pytest`: the head is that segment's, not the whole line's."""
+    assert PW._runner("true && pytest -q", ["pytest"]) == (["pytest", "-q"], "pytest")
+    words, runner = PW._runner("cd x; uv run pytest", ["pytest"])
+    assert (words, runner) == (["uv", "run", "pytest"], "pytest")
+
+
+def test_a_flag_after_the_module_belongs_to_the_runner_not_to_python(tmp_path):
+    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+
+    fake = FakePyCompiler()
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    PW._warm_for_gate(Config(), f"{sys.executable} -m pytest -O", tmp_path, env, "p", fake)
+    assert "PYTHONOPTIMIZE" not in fake.envs[-1]

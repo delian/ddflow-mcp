@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -149,3 +150,45 @@ def test_a_warm_up_past_its_time_is_an_error(tmp_path):
     env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
     got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("json",), timeout_s=0.001)
     assert got.error and not got.compiled, got
+
+
+def _warm(tmp_path: Path, python: str, cwd: Path, *modules: str):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    return DEFAULT.warm(python, cwd=cwd, env=env, modules=modules, timeout_s=120)
+
+
+def test_a_tree_below_the_interpreters_prefix_is_still_the_tree(tmp_path):
+    """`/usr/bin/python3` with the project under /usr: its modules are not "installed"."""
+    venv = tmp_path / "v"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    tree = venv / "src"
+    (tree / "pkg").mkdir(parents=True)
+    (tree / "pkg" / "__init__.py").write_text("")
+    (tree / "pkg" / "used.py").write_text("open('ran', 'w').close()\n")
+    got = _warm(tmp_path, str(venv / "bin" / "python"), tree, "pkg.used")
+    assert got.compiled >= 2 and not got.error and not got.missing, got
+    assert not (tree / "ran").exists(), "the warm-up executed code of the tree"
+
+
+def test_an_installed_module_cannot_pull_the_tree_into_the_warm_up(tmp_path):
+    _installed(tmp_path, "plugin").write_text("import own\n")
+    tree = _tree(tmp_path)
+    (tree / "own.py").write_text("open('ran', 'w').close()\n")
+    got = _warm(tmp_path, sys.executable, tree, "plugin")
+    assert not got.error, got
+    assert not (tree / "ran").exists(), "an installed module's import ran code of the tree"
+
+
+def test_a_missing_submodule_of_a_tree_package_is_named(tmp_path):
+    tree = _tree(tmp_path)
+    (tree / "pkg").mkdir()
+    (tree / "pkg" / "__init__.py").write_text("")
+    (tree / "pkg" / "there.py").write_text("")
+    got = _warm(tmp_path, sys.executable, tree, "pkg.there", "pkg.typo", "own")
+    assert got.missing == ("pkg.typo",), got
