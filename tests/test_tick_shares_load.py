@@ -281,6 +281,20 @@ def test_a_cut_tick_has_ended_when_the_command_goes_on(proj, monkeypatch):
     assert (got.status, _threads()) == (TK.CUT, [])
 
 
+def test_a_tick_that_stopped_itself_just_in_time_is_still_cut(proj):
+    """It saw its deadline before the command's wait ended: its work is not done all the same."""
+    now = [0.0]
+
+    def stops(ctx):
+        now[0] = 100.0
+        return "left the rest" if ctx.expired() else "all of it"
+
+    tick = TK.Tick("own", every_s=0, budget_s=50, target=stops)
+    ctx = TK.TickCtx(proj, Config.load(proj), None)
+    (got,) = TK.run_due(ctx, ticks=[tick], pass_budget_s=60, mono=lambda: now[0])
+    assert (got.status, got.detail) == (TK.CUT, "left the rest")
+
+
 def test_a_tick_that_never_looks_does_not_hold_the_command(proj):
     over = threading.Event()
     (got,) = _pass(proj, lambda ctx: over.wait(300) and None)

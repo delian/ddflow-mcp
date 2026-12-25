@@ -494,7 +494,7 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     p.claimed += 1
     p.running.add(d.job.id)
     began = env.clock.monotonic()
-    try:
+    try:  # claimed is started, whatever time is left: a claim is never taken again
         result = runner(FireCtx(env, d.job, v, key, p.env.left_s()))
         outcome, reason = result.outcome, result.reason
         if outcome not in (SF.RAN, SF.FAILED, SF.AWAITING_APPROVAL, SF.UNAVAILABLE):

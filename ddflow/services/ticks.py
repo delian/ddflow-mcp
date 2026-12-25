@@ -80,6 +80,8 @@ class TickCtx:
     events: Callable[[], list[Any]] = lambda: []
     deadline: float | None = None
     mono: Callable[[], float] = time.monotonic
+    #: `expired` has answered True: whatever the tick returns then, it is cut, not done.
+    told_to_stop: bool = False
 
     def log_events(self) -> list[Any]:
         return self.events()
@@ -90,7 +92,8 @@ class TickCtx:
 
     def expired(self) -> bool:
         """A tick that loops checks this between steps and stops cleanly when True."""
-        return self.remaining() <= 0
+        self.told_to_stop = self.told_to_stop or self.remaining() <= 0
+        return self.told_to_stop
 
 
 @dataclass(frozen=True)
@@ -297,6 +300,8 @@ def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
         return UNAVAILABLE, str(run.error)
     if run.error is not None:
         return FAILED, f"{type(run.error).__name__}: {run.error}"
+    if ctx.told_to_stop:  # just before this wait ended: it left the rest
+        return CUT, run.note or f"stopped at its next step after {wait_s:g}s"
     return RAN, run.note or ""
 
 
