@@ -4,8 +4,8 @@ from .early import BEFORE, PACKAGE, before  # first: it notes the files before t
 from .stale import own_scan, package_root
 
 #: The shim's own code as this process found it, taken before the modules it runs are imported: a
-#: change that lands meanwhile is then seen as one (at worst a restart that was not needed), never
-#: missed. Only `early`, `stale` and `wire` are read before; `BEFORE` covers a change of theirs.
+#: change that lands meanwhile is then seen as one (at worst a restart that was not needed; `early` says
+#: what about a millisecond still leaves open). Only `early`, `stale` and `wire` are read before; `BEFORE` covers a change of theirs.
 STARTED_ON = own_scan(package_root())
 if BEFORE and before(PACKAGE) != BEFORE:
     STARTED_ON["(changed while it was imported)"] = (-1, 0)
