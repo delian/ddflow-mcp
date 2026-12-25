@@ -520,3 +520,27 @@ def test_a_load_whose_shard_cannot_be_looked_at_is_not_judged_from(proj, monkeyp
 
     monkeypatch.setattr(EventLog, "shard", NoShard())
     assert not ST.Loaded(log, st, events_of(st)).usable()
+
+
+def test_a_tick_whose_jobs_used_up_its_time_is_recorded_as_cut(proj, monkeypatch):
+    """The first job ends within the grace, the second is left: that tick is not done."""
+    for jid in ("a1", "a2"):
+        assert schedule_define(proj, jid, JOB).exit == 0
+    monkeypatch.setattr(TK, "STOP_GRACE_S", 60)  # not what is tested: a loaded host is slow
+    log, cfg, st = _load(proj, ME)
+    clk = FakeClock(wall=time.time() + 5)
+    monkeypatch.setattr(API, "CLOCK", clk)
+    started = []
+
+    def slow(ctx):
+        started.append(ctx.job.id)
+        clk.advance(1000)
+        return ST.FireResult(SF.RAN, "")
+
+    ST.RUNNERS.register(slow, "note")
+    try:
+        API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
+    finally:
+        ST.RUNNERS.unregister("note")
+    row = json.loads((proj / ".ddflow" / "local" / "ticks.json").read_text())["ticks"][ST.TICK_NAME]
+    assert (started, row["status"], row["cut"]) == (["a1"], TK.CUT, 1)

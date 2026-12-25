@@ -150,6 +150,8 @@ def lazy(
             env.deadline, env.expired = ctx.deadline, ctx.expired
             with log_view():  # its own, in the tick's thread: opened by the first stage that acts
                 rep = ST.run(env)
+            if rep.stopped == ST.SPENT:  # by its own clock, which may be all that looked
+                ctx.told_to_stop = True
             return f"{len(rep.rows)} row(s)" + (f"; stopped: {rep.stopped}" if rep.stopped else "")
 
         TK.run_due(
