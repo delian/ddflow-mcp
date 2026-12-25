@@ -38,15 +38,25 @@ def lane_server(proj, monkeypatch):  # noqa: F811
 
 @pytest.mark.parametrize("tool", sorted(ENDS))
 def test_an_unnamed_caller_does_not_end_the_lanes_claim(lane_server, proj, tool):  # noqa: F811
-    _call(lane_server, tool, **ENDS[tool])
+    said = _call(lane_server, tool, **ENDS[tool])["result"]
+    assert not said.get("isError"), said  # it ran, and answered that it holds nothing
     it = _item(proj)
     assert it.lease is not None and it.lease.holder == "lane-a", it.lease
     assert not it.paused
 
 
 def test_nor_through_the_family_tool(lane_server, proj):  # noqa: F811
-    _call(lane_server, "ddflow_lease", action="pause", id="L-1", note="t")
+    said = _call(lane_server, "ddflow_lease", action="pause", id="L-1", note="t")["result"]
+    assert not said.get("isError") and "held by lane-a" in str(said), said
     assert _item(proj).lease is not None
+
+
+def test_another_action_of_the_same_family_still_acts_as_the_lane(lane_server, proj):  # noqa: F811
+    """The rule is the member's (`pause`), not the family's: a block is the lane's own act."""
+    said = _call(lane_server, "ddflow_lease", action="block", id="L-2", reason="waits")["result"]
+    assert not said.get("isError"), said
+    wrote = [e.agent for e in EventLog(proj).read_all() if e.subject == "L-2"]
+    assert wrote[-1] == "lane-a", wrote
 
 
 @pytest.mark.parametrize("tool", sorted(ENDS))
