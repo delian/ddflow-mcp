@@ -13,6 +13,7 @@ from pathlib import Path
 from ..config import CONFIG_FORMAT, Config, _is_code_tree
 from ..infra import tomlcfg as TC
 from . import install_info as II
+from .approvals import config_record as CR
 from .companions import Companion
 from .gates.defs import GateDef
 from .macros import Macro
@@ -68,6 +69,8 @@ def report(repo: Path, cfg: Config, problems: list[str], notes: list[str]) -> No
     ]
     notes += [f"config: {m}; the rest of the setting applies" for m in cfg.ignored_members]
     notes += [f"config: {m} (r-tighten-only)" for m in cfg.dropped_members]
+    if direct := CR.note(repo):
+        notes.append(f"config: {direct}")
     if cfg.file_format > CONFIG_FORMAT:
         notes.append(
             f"config is format {cfg.file_format}, newer than the format {CONFIG_FORMAT} this "
