@@ -207,6 +207,16 @@ def test_a_load_with_an_event_nobody_here_understands_is_not_judged_from(proj):
     assert "unreadable" in _tick_row(proj)
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["the-commands-load", "a-load-of-its-own"])
+def test_a_damaged_line_is_still_said(proj, held):
+    """It leaves no trace in the State, and what it held may be the job that is due."""
+    _watches(proj)
+    with EventLog(proj, "lane-b").shard.open("a") as fh:
+        fh.write("{damaged\n")
+    API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME) if held else None)
+    assert "unreadable" in _tick_row(proj)
+
+
 def test_an_ended_pause_is_still_lifted(proj, ran):
     _done_job(proj)
     pause = {"paused_until": "2026-01-01T00:00:00Z", "paused_by": "someone"}

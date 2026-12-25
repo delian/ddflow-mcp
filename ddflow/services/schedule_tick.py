@@ -79,7 +79,7 @@ WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
 CONDITION_FALSE = "condition-false"
 #: Row states that never land in the log.
 UNWRITTEN = (WOULD_FIRE, NO_RUNNER, BLOCKED, CONDITION_FALSE)
-SPENT = "budget: the tick's time budget is spent"
+SPENT = "budget: the time this tick had is spent"
 
 
 @dataclass
@@ -239,8 +239,8 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 
 
 def judged(env: TickEnv) -> tuple[State, list[Any]] | None:
-    """`TickEnv.loaded` when a stage may judge from it; None: it must read the log."""
-    if env.loaded is None or env.dry_run or strict_refuses(env.loaded[0]):
+    """`TickEnv.loaded` when a stage may judge from it; None: it reads the log."""
+    if env.loaded is None or env.dry_run or env.log.skipped_lines or strict_refuses(env.loaded[0]):
         return None
     return env.loaded
 
@@ -251,7 +251,7 @@ def _jobs_idle(env: TickEnv, now: float) -> bool:
         return False
     st = held[0]
     return not (
-        pending(env.repo, env.cfg, st, now)
+        pending(env.repo, env.cfg, st, now)  # also a dead claim
         or SF.clock_behind_s(st.schedule_fires, now, env.cfg.scheduler.clock_skew_s)
         or any(j.paused_until and j.paused_by for j in st.schedules.values())
     )
@@ -646,7 +646,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if verdict.decision != JG.FIRE:
         _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
         return True
-    if p.left_s() <= 0:  # the condition took what was left
+    if p.left_s() <= 0:  # the condition took it
         p.rep.stopped = SPENT
         return False
     _fire(p, d, v, runner)
@@ -699,7 +699,7 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
     if env.deadline is None:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
-        if env.expired():  # cut: the command has gone on, and a later tick does the rest
+        if env.expired():  # cut: a later tick does the rest
             rep.stopped = SPENT
             break
         try:
