@@ -420,9 +420,12 @@ class Guard:
             return
         words = [os.fsdecode(w) for w in argv]
         # What runs is the program; the first word is only what it is told its name is.
-        run = Path(os.fsdecode(program or words[0])) if words else Path()
-        if "git" in (run.stem, _resolved(run).stem if run.is_absolute() else ""):
-            self.check_git(words[1:], self.resolve(cwd) if cwd else _here(), env)
+        run = os.fsdecode(program or words[0]) if words else ""
+        place = self.resolve(cwd) if cwd else _here()
+        # A path may be a link to git; a bare name is looked up, and is what it says.
+        target = _resolved(place / run).stem if Path(run).name != run else ""
+        if "git" in (Path(run).stem, target):
+            self.check_git(words[1:], place, env)
 
     def check_git(self, words: list[str], place: Path, env: Any) -> None:
         options, verb, rest = _git_words(words)
@@ -573,10 +576,16 @@ _UNKNOWN = "?"
 
 
 def _written_file(verb: str, rest: list[str]) -> str:
-    """The file a git command that reads is told to write its answer to; "" for none."""
+    """The file a git command is told to write, its answer or a setting; "" for none."""
+    if verb == "config" and not _git_reads(verb, rest):
+        named = [n for n, w in enumerate(rest) if w.startswith(("-f", "--f"))]
+        word = rest[named[-1]] if named else ""
+        if word in ("-f", "--file"):
+            return "".join(rest[named[-1] + 1 : named[-1] + 2])
+        return word.partition("=")[2] if "=" in word else word[2:]
     for at, word in enumerate(rest):
         name, attached, value = word.partition("=")
-        if name.startswith("--out") or (verb == "archive" and name.startswith("-o")):
+        if name == "--output" or (verb == "archive" and name.startswith(("-o", "--o"))):
             if attached:
                 return value
             return word[2:] if word[:2] == "-o" and word != "-o" else "".join(rest[at + 1 : at + 2])

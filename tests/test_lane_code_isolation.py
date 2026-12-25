@@ -240,6 +240,9 @@ def test_without_a_lease_no_folder_is_the_lanes(lane):
 def test_a_database_sqlite_opens_to_read_is_read(lane, query):
     db = f"'file:%s?{query}' % (P/'.ddflow/local/q.db')"
     assert _run(lane, f"sqlite3.connect({db}, uri=True).execute('select * from t')") == "done"
+    before = _files(lane[0])
+    said = _run(lane, f"sqlite3.connect({db}, uri=True).execute('insert into t values(1)')")
+    assert "readonly database" in said and _files(lane[0]) == before
 
 
 def test_a_lane_folder_that_is_a_link_is_none(lane):
@@ -269,6 +272,7 @@ def test_a_lane_folder_that_is_a_link_is_none(lane):
         "tag",
         "archive HEAD .gitignore",
         "ls-files -o",
+        "diff --output-indicator-new=+ HEAD",
         "branch --list x --format %(refname)",
         "config --type=bool --get core.bare",
         "tag -l --format=%(contents)",
@@ -309,6 +313,7 @@ def test_git_may_ask(lane, words):
         "init -q -b x",
         "archive -o {P}/x HEAD",
         "archive -o{P}/x HEAD",
+        "archive --o={P}/x HEAD",
         "branch --del ddflow/T1",
         "branch -f ddflow/T1 HEAD~0",
         "config --unset user.name",
@@ -442,6 +447,17 @@ def test_a_checkout_that_settings_may_name_is_not_trusted(lane, setting):
     assert _run(lane, git + setting).startswith("UnreviewedWrite")
 
 
+@pytest.mark.parametrize("option", ["'--file', str({})", "'-f', str({})", "'--file=' + str({})"])
+def test_a_setting_is_not_written_into_the_project_from_elsewhere(lane, option):
+    make = "subprocess.run(['git', 'init', '-q', str(L/'o7')], check=True); "
+    put = "subprocess.run(['git', 'config', {}, 'user.name', 'y'], cwd=L/'o7', check=True)"
+    shared, own = "P/'.ddflow/local/shared.json'", "L/'o7/own'"
+    before = _files(lane[0])
+    assert _run(lane, make + put.format(option.format(shared))).startswith("UnreviewedWrite")
+    assert _files(lane[0]) == before
+    assert _run(lane, "pass; " + put.format(option.format(own))) == "done"
+
+
 def test_an_answer_is_not_written_into_the_project_from_elsewhere(lane):
     ask = "(L/'p').write_text('1'); (L/'q').write_text('2'); "
     ask += "subprocess.run(['git', 'diff', '--no-index', '--output=' + str({}), 'p', 'q'], cwd=L)"
@@ -457,8 +473,19 @@ def test_a_clone_goes_where_its_last_word_says(lane, option):
 
 
 def test_git_through_a_link_is_git(lane):
-    code = "(L/'g').symlink_to(shutil.which('git')); subprocess.run([str(L/'g'), 'branch', 'x'], cwd=P)"
-    assert _run(lane, code).startswith("UnreviewedWrite")
+    link = "(L/'g').symlink_to(shutil.which('git')); "
+    assert _run(lane, link + "subprocess.run([str(L/'g'), 'branch', 'x'], cwd=P)").startswith(
+        "Unrev"
+    )
+    near = "subprocess.run(['./g', '-C', str(P), 'branch', 'x'], cwd=L)"
+    assert _run(lane, near).startswith("UnreviewedWrite")
+
+
+def test_a_variable_that_names_the_project_stops_no_question(lane):
+    env = "{**os.environ, 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.worktree', "
+    env += "'GIT_CONFIG_VALUE_0': str(P)}"
+    ask = f"subprocess.run(['git', 'status', '-s'], cwd=P, env={env}, check=True, capture_output=True)"
+    assert _run(lane, ask) == "done"
 
 
 def test_a_program_by_another_name_is_still_git(lane):
