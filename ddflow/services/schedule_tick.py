@@ -42,9 +42,9 @@ later wake-up delivery and bound moments) register in `STAGES`: ONE dispatch, no
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +55,7 @@ from ..core import clock
 from ..core import jobdue as JD
 from ..core import jobwhen as JW
 from ..core import schedule_fire as SF
-from ..core.model import Schedule, State, fold
+from ..core.model import Schedule, State, fold, strict_refuses
 from ..infra.log import EventLog
 from . import jobdue as JDS
 from . import jobfacts as JF
@@ -65,6 +65,7 @@ from . import schedule as SV
 from . import schedule_spec as SP
 from . import ticks as TK
 from .logview import in_log_view, log_view, strict_view
+from .schedule_clock import AtClock  # noqa: F401  (callers read it here)
 
 TICK_NAME = "schedule.tick"
 
@@ -97,6 +98,11 @@ class TickEnv:
     #: Builds the facts a job's condition reads: (env, state, job, now) -> `jobfacts.FactCtx`. None:
     #: `default_fact_ctx` (the Git port, the log's events, main's state, each read only when needed).
     fact_ctx: Callable[[TickEnv, State, Schedule, float], JF.FactCtx] | None = None
+    #: (state, events) of the command this tick rides on: a stage may judge from it that there is
+    #: nothing to do. It never changes it, and what it writes is decided from the log.
+    loaded: tuple[State, list[Any]] | None = None
+    #: Is the budget the command gives this tick spent? Asked between the stages.
+    expired: Callable[[], bool] = lambda: False
 
 
 @dataclass
@@ -178,29 +184,6 @@ Stage = Callable[[TickEnv, TickReport], None]
 STAGES: Registry[Stage] = Registry("tick stage", order="registered")
 
 
-class AtClock:
-    """A Clock whose wall time is a given instant (`ddflow schedule tick --now`, a what-would-fire
-    question); monotonic time and sleeping are the base clock's."""
-
-    def __init__(self, base: Clock, wall: float) -> None:
-        self._base, self._wall = base, float(wall)
-
-    def wall(self) -> float:
-        return self._wall
-
-    def wall_ns(self) -> int:
-        return round(self._wall * 1_000_000_000)
-
-    def monotonic(self) -> float:
-        return self._base.monotonic()
-
-    def now_utc(self) -> datetime:
-        return datetime.fromtimestamp(self._wall, UTC)
-
-    def sleep(self, seconds: float) -> None:
-        self._base.sleep(seconds)
-
-
 # -- helpers --------------------------------------------------------------------------------------
 
 
@@ -254,6 +237,25 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
     return False
 
 
+def judged(env: TickEnv) -> tuple[State, list[Any]] | None:
+    """`TickEnv.loaded` when a stage may judge from it; None: it must read the log."""
+    if env.loaded is None or env.dry_run or strict_refuses(env.loaded[0]):
+        return None
+    return env.loaded
+
+
+def _jobs_idle(env: TickEnv, now: float) -> bool:
+    """Does the command's load already say the jobs stage would do nothing at all?"""
+    if (held := judged(env)) is None:
+        return False
+    st = held[0]
+    return not (
+        pending(env.repo, env.cfg, st, now)
+        or SF.clock_behind_s(st.schedule_fires, now, env.cfg.scheduler.clock_skew_s)
+        or any(j.paused_until and j.paused_by for j in st.schedules.values())
+    )
+
+
 def read_state(log: EventLog) -> State | None:
     """The state as read now; None when the log holds what this ddflow cannot read (what a
     strict `fold` refuses, or a damaged line): deciding without it could fire an occurrence
@@ -269,6 +271,17 @@ def read_state(log: EventLog) -> State | None:
 def _read(log: EventLog) -> tuple[State | None, list[Any]]:
     """`read_state`, and the events it folded (the jobs stage hands them to the conditions' facts, so
     a tick reads the log once for both)."""
+    if in_log_view():
+        try:
+            st, events = strict_view(log)
+        except ValueError:
+            return None, []
+        # This stage keeps notes in these two, and the view's State follows what it writes: with
+        # copies no fire is noted twice.
+        st = copy.copy(st)
+        st.schedules = copy.deepcopy(st.schedules)
+        st.schedule_fires = copy.deepcopy(st.schedule_fires)
+        return st, events
     events = list(log.read_all())
     if log.skipped_lines:
         return None, events
@@ -638,6 +651,8 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
 
 def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     """Recover dead claims, then claim and run every due occurrence inside the caps."""
+    if _jobs_idle(env, rep.now):
+        return
     st, events = _read(env.log)
     if st is None:
         rep.stopped = (
@@ -680,6 +695,9 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
     if env.deadline is None:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
+        if env.expired():  # cut: the command has gone on, and a later tick does the rest
+            rep.stopped = "budget: the command went on without this tick"
+            break
         try:
             STAGES[name](env, rep)
         except NONFATAL as exc:

@@ -1,0 +1,309 @@
+"""The scheduler tick a command runs on the way costs that command nothing when nothing is due
+(PP-tick-shares-load): it judges from the load the command made, only reading it.
+
+A tick runs in a thread, which has neither the command's read memo nor its view, so each of its
+stages used to read and fold the whole log. Now one that finds something to do reads it once, for
+all its stages, and a tick that overran its budget ends before the command goes on.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import sys
+import threading
+import time
+import types
+
+import pytest
+from _cli_helpers import run_setup
+
+import ddflow.api.schedule_tick as API
+from ddflow.api import lifecycle
+from ddflow.api._base import _load
+from ddflow.api.knowledge import sessions
+from ddflow.api.schedule import schedule_define
+from ddflow.config import Config
+from ddflow.core import model
+from ddflow.core import schedule_fire as SF
+from ddflow.core.events import Event
+from ddflow.infra import signals as SIG
+from ddflow.infra.log import EventLog, _read
+from ddflow.services import flowstate as FL
+from ddflow.services import schedule_tick as ST
+from ddflow.services import ticks as TK
+from ddflow.services.logview import log_view, view_state
+
+ME = "me"
+JOB = {
+    "cadence": {"every_days": 1}, "misfire": "run_once", "action": {"kind": "note", "text": "x"},
+}  # fmt: skip
+
+
+@pytest.fixture
+def proj(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_AGENT", ME)
+    run_setup(repo, ["init"], ["task", "add", "T1", "--title", "T1", "--globs", "a.py"])
+    return repo
+
+
+@pytest.fixture
+def ran():
+    """The runs of `note` jobs."""
+    seen: list[str] = []
+
+    def runner(ctx: ST.FireCtx) -> ST.FireResult:
+        seen.append(ctx.job.id)
+        return ST.FireResult(SF.RAN, "did it")
+
+    ST.RUNNERS.register(runner, "note")
+    yield seen
+    ST.RUNNERS.unregister("note")
+
+
+@pytest.fixture
+def cost(monkeypatch):
+    """Whole-log reads and folds, by any thread; ``ticked`` counts the scheduler ticks run."""
+    n = {"reads": 0, "folds": 0, "ticked": 0}
+    cls, real_fold, real_run = _read._ReadMixin, model.fold, ST.run
+    real_read = cls._read_all_uncached
+
+    def read(self, *a, **k):
+        n["reads"] += 1
+        return real_read(self, *a, **k)
+
+    def fold(*a, **k):
+        n["folds"] += 1
+        return real_fold(*a, **k)
+
+    def run(*a, **k):
+        n["ticked"] += 1
+        return real_run(*a, **k)
+
+    monkeypatch.setattr(cls, "_read_all_uncached", read)
+    monkeypatch.setattr(ST, "run", run)
+    for name, mod in list(sys.modules.items()):
+        if name.split(".")[0] == "ddflow" and getattr(mod, "fold", None) is real_fold:
+            monkeypatch.setattr(mod, "fold", fold)
+    return n
+
+
+def _due_again(repo) -> None:
+    """The throttle is over."""
+    (repo / ".ddflow" / "local" / "ticks.json").unlink(missing_ok=True)
+
+
+def _watches(repo) -> None:
+    (repo / ".ddflow" / "watches").mkdir()
+
+
+def _triggers(repo) -> None:
+    (repo / ".ddflow" / "triggers").mkdir()
+    assert schedule_define(repo, "fix", {"cadence": {"every_days": 9}, "enabled": False}).exit == 0
+    (repo / ".ddflow" / "triggers" / "t1.toml").write_text(
+        'event = "gate.failed"\ncount = 3\nwindow = 60\nkey = "{subject}"\n[action]\njob = "fix"\n'
+    )
+
+
+def _done_job(repo) -> None:
+    """A job that ran a moment ago, beside a reason to tick at all."""
+    _watches(repo)
+    assert schedule_define(repo, "audit", JOB).exit == 0
+    API.lazy(repo, via="test", agent=ME)
+
+
+CALLS = {
+    "brief": lambda r: lifecycle.brief(r, agent=ME),
+    "session start": lambda r: sessions.session_start(r, model="claude-opus", agent=ME),
+}
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("why", [_watches, _triggers, _done_job], ids=lambda f: f.__name__[1:])
+def test_a_tick_with_nothing_due_costs_the_command_nothing(proj, ran, monkeypatch, cost, why, call):
+    why(proj)
+    CALLS[call](proj)  # what only a first call does is done
+    spent = []
+    for tick in (True, False):
+        _due_again(proj)
+        if not tick:
+            monkeypatch.setattr(ST, "run", lambda env: pytest.fail("ticked"))
+            monkeypatch.setattr(API, "_worth_ticking", lambda *a: False)
+        before = dict(cost)
+        assert CALLS[call](proj).exit == 0
+        spent.append({k: cost[k] - before[k] for k in ("reads", "folds", "ticked")})
+    with_tick, without = spent
+    assert (with_tick.pop("ticked"), without.pop("ticked")) == (1, 0)
+    assert with_tick == without
+
+
+def test_a_due_job_fires_once_for_one_read_whatever_else_the_tick_does(proj, ran, cost):
+    _triggers(proj)
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    assert schedule_define(proj, "sweep", JOB).exit == 0
+    log, cfg, st = _load(proj, ME)
+    _due_again(proj)
+    before = dict(cost)
+    API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
+    assert sorted(ran) == ["audit", "sweep"]
+    assert (cost["reads"] - before["reads"], cost["folds"] - before["folds"]) == (1, 1)
+    API.lazy(proj, via="test", agent=ME)
+    _due_again(proj)
+    API.lazy(proj, via="test", agent=ME)
+    assert sorted(ran) == ["audit", "sweep"], "fired twice"
+
+
+def test_the_tick_leaves_the_commands_state_alone(proj, ran):
+    """Also the parts a tick keeps its own notes in: fires, pauses."""
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    log, cfg, st = _load(proj, ME)
+    before = copy.deepcopy(vars(st))
+    API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
+    assert ran == ["audit"]
+    assert vars(st) == before
+
+
+def test_a_job_filed_since_the_load_is_fired_by_the_next_tick(proj, ran):
+    """The judgement is as old as the command's load, never older: the next tick sees it."""
+    _watches(proj)
+    loaded = _load(proj, ME)
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    API.lazy(proj, via="test", agent=ME, loaded=loaded)
+    assert ran == []
+    _due_again(proj)
+    API.lazy(proj, via="test", agent=ME)
+    assert ran == ["audit"]
+
+
+def test_a_log_this_ddflow_cannot_read_fires_nothing(proj, ran):
+    assert schedule_define(proj, "audit", JOB).exit == 0
+    with EventLog(proj, "lane-b").shard.open("a") as fh:
+        fh.write("{damaged\n")
+    API.lazy(proj, via="test", agent=ME)
+    assert ran == []
+
+
+def _tick_row(repo) -> str:
+    rows = json.loads((repo / ".ddflow" / "local" / "ticks.json").read_text())["ticks"]
+    return rows[ST.TICK_NAME]["detail"]
+
+
+def test_a_load_with_an_event_nobody_here_understands_is_not_judged_from(proj):
+    """A newer ddflow's event may be the very fire: the tick says it cannot tell, as before."""
+    _watches(proj)
+    ev = Event("gate.from_the_future", "T1", {}, "lane-b", 10**6, "2026-01-01T00:00:00Z")
+    line = json.dumps({**dataclasses.asdict(ev), "id": ev.compute_id()})
+    (EventLog(proj).dir / "lane-b.jsonl").write_text(line + "\n")
+    API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+    assert "unreadable" in _tick_row(proj)
+
+
+def test_an_ended_pause_is_still_lifted(proj, ran):
+    _done_job(proj)
+    pause = {"paused_until": "2026-01-01T00:00:00Z", "paused_by": "someone"}
+    EventLog(proj, ME).append("schedule.updated", "audit", pause)
+    _due_again(proj)
+    API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+    assert _load(proj, ME)[2].schedules["audit"].paused_by == ""
+
+
+def test_the_jobs_stage_keeps_its_notes_out_of_the_view(proj):
+    """A skip is written and noted: the view adds the written one, so a shared note is a second."""
+    log = EventLog(proj, ME)
+    with log_view():
+        st, _events = ST._read(log)
+        st.schedule_fires.setdefault("audit", []).append({"key": "k", "state": SF.SKIPPED})
+        st.schedules["noted"] = None
+        held = view_state(log)
+        assert "audit" not in held.schedule_fires and "noted" not in held.schedules
+
+
+# -- a tick that overran -------------------------------------------------------------------------
+
+
+def _threads() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name.startswith("tick:") and t.is_alive()]
+
+
+def _pass(proj, target, budget=0.2):
+    ctx = TK.TickCtx(proj, Config.load(proj), None)
+    return TK.run_due(ctx, ticks=[TK.Tick("slow", every_s=0, budget_s=budget, target=target)])
+
+
+def test_a_cut_tick_has_ended_when_the_command_goes_on(proj):
+    """It looks at its budget between steps; the command waits that moment, so the thread is
+    gone before the next append."""
+
+    def steps(ctx):
+        while not ctx.expired():
+            time.sleep(0.3)  # a step longer than what is left of the budget
+
+    (got,) = _pass(proj, steps)
+    assert (got.status, _threads()) == (TK.CUT, [])
+
+
+def test_a_tick_that_never_looks_does_not_hold_the_command(proj):
+    over = threading.Event()
+    began = time.monotonic()
+    (got,) = _pass(proj, lambda ctx: over.wait(30) and None)
+    assert got.status == TK.CUT and "still running" in got.detail
+    assert time.monotonic() - began < 15
+    over.set()
+
+
+@pytest.mark.parametrize("at", ["the host", "the log"])
+def test_the_flow_sample_stops_at_its_next_step(proj, monkeypatch, at):
+    """Cut while it reads the host, it does not go on to the log; cut there, it writes nothing."""
+    steps = []
+    late = {"now": False}
+
+    class Host:
+        reasons = types.MappingProxyType({})
+
+        def sample(self):
+            steps.append("host")
+            late["now"] = at == "the host"
+            return {}
+
+    def rates(_events, _now):
+        steps.append("log")
+        late["now"] = True
+        return {}
+
+    monkeypatch.setattr(FL, "_log_signals", rates)
+    monkeypatch.setattr(SIG, "controller_signals", lambda raw: raw)
+    ctx = FL.FlowCtx(proj, Config.load(proj), model.State(), (), expired=lambda: late["now"])
+    FL.ring_path(proj).unlink(missing_ok=True)
+    got = FL.sample_if_due(ctx, Host())
+    assert not got.written and "budget" in got.reason
+    assert steps == (["host"] if at == "the host" else ["host", "log"])
+    assert not FL.ring_path(proj).exists()
+
+
+def test_a_cut_schedule_tick_starts_no_further_stage(proj, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        ST, "STAGES", {"one": lambda e, r: seen.append(1), "two": lambda e, r: seen.append(2)}
+    )
+    log, cfg, _st = _load(proj, ME)
+    from ddflow.adapters.clock import DEFAULT
+
+    env = ST.TickEnv(proj, cfg, log, DEFAULT, expired=lambda: bool(seen))
+    assert ST.run(env).stopped.startswith("budget") and seen == [1]
+
+
+def test_the_automatic_call_cuts_its_tick(proj, monkeypatch):
+    """The command's budget reaches the stages: what is left waits for a later tick."""
+    _watches(proj)
+    seen = []
+
+    def slow(_env, _rep):
+        seen.append("slow")
+        time.sleep(1.3)
+
+    monkeypatch.setattr(ST, "STAGES", {"slow": slow, "next": lambda e, r: seen.append("next")})
+    log, cfg, st = _load(proj, ME)
+    cfg.scheduler.tick_budget_s = 1
+    API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
+    assert (seen, _threads()) == (["slow"], [])

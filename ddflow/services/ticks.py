@@ -259,6 +259,10 @@ def _record(path: Path, t: Tick, result: TickResult, *, live_at: float | None = 
         _write(path, rows)
 
 
+#: How long a tick that was cut may take to reach its next `expired` check.
+STOP_GRACE_S = 1.0
+
+
 @dataclass
 class _Run:
     note: str | None = None
@@ -284,6 +288,10 @@ def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
     except RuntimeError as exc:  # no thread to be had on this host
         return FAILED, f"RuntimeError: {exc}"
     if not run.done.wait(max(0.0, wait_s)):
+        # A tick that asks `expired` between its steps ends now: wait for that, so that no tick
+        # thread runs beside what the command does next (an append took 4 s beside one).
+        if run.done.wait(STOP_GRACE_S):
+            return CUT, f"stopped at its next step after {wait_s:g}s"
         return CUT, f"still running after {wait_s:g}s; the command went on without it"
     if isinstance(run.error, TickUnavailable):
         return UNAVAILABLE, str(run.error)
@@ -430,7 +438,13 @@ def flow_sample(ctx: TickCtx) -> str | None:
     never samples."""
     signals = importlib.import_module("ddflow.infra.signals")
     flowstate = importlib.import_module("ddflow.services.flowstate")
-    fctx = flowstate.FlowCtx(repo=Path(ctx.repo), cfg=ctx.cfg, state=ctx.state, events=ctx.events)
+    fctx = flowstate.FlowCtx(
+        repo=Path(ctx.repo),
+        cfg=ctx.cfg,
+        state=ctx.state,
+        events=ctx.events,
+        expired=ctx.expired,
+    )
     result = flowstate.sample_if_due(fctx, signals.HostSignals(ctx.repo))
     if result.unavailable:
         raise TickUnavailable(result.reason)

@@ -435,6 +435,16 @@ def trigger_evaluate(
     return O.ok("trigger.evaluated", **data)
 
 
+def triggers_idle(repo: Path, cfg, st, events: list, now: str) -> bool:
+    """Would a quiet `trigger_evaluate` at ``now`` decide nothing, judged from a load somebody
+    already made? Read-only. A trigger file that does not load says so there, not here."""
+    trigs, errors = TR.load(repo, SV.definitions(repo, cfg, st).jobs)
+    at = TR.ts(now)
+    if errors or at is None:
+        return False
+    return not TR.evaluate(st, events, trigs, at, max_per_hour=cfg.triggers.max_fires_per_hour)
+
+
 def _apply(log, cfg, st, defs, trigs, decisions, at, errors) -> None:
     """Write what `decisions` decided: each fire's item and `trigger.fired`, each
     suppression, then the run. The caller holds the log lock."""

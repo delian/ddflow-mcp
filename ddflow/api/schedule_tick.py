@@ -27,8 +27,9 @@ from ..services import ticks as TK
 from ..services import triggers as TR
 from ..services import watches as _watch  # registers the watch stage
 from ..services.ci import deferred_run as DR
-from ._base import _load
-from .schedule import trigger_evaluate
+from ..services.logview import log_view
+from ._base import _load, events_of
+from .schedule import trigger_evaluate, triggers_idle
 
 #: What else the automatic call starts, `(repo, cfg, state, log)`: registered by modules that
 #: import this one (the periodic status report), so none is imported from here.
@@ -45,6 +46,9 @@ def _has_triggers(repo: Path) -> bool:
 def triggers_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """Evaluate the event triggers (`trigger.fired` files their items). Quiet when nothing is met."""
     if not _has_triggers(env.repo):
+        return
+    held = ST.judged(env)
+    if held is not None and triggers_idle(env.repo, env.cfg, *held, clock.iso_at(rep.now)):
         return
     out = trigger_evaluate(
         env.repo,
@@ -97,7 +101,8 @@ def schedule_tick(
     log, cfg, _st = _load(repo, agent)
     base = CLOCK if now is None else ST.AtClock(CLOCK, now)
     env = ST.TickEnv(Path(repo), cfg, log, base, via=via, dry_run=dry_run, force=True)
-    rep = ST.run(env)
+    with log_view():  # one read, for every stage
+        rep = ST.run(env)
     data = rep.data()
     if rep.rows or any(rep.stages.values()) or rep.stopped or rep.notes:
         return O.ok("schedule.tick", **data)
@@ -123,7 +128,8 @@ def lazy(
 ) -> None:
     """The automatic call: tick if `[scheduler].tick = lazy`, a tick could do something and this
     machine's throttle allows it (never on a ``dry_run``). Never raises; a caller that holds its (log, config, state) passes
-    them so nothing is folded again."""
+    them so nothing is folded again: the tick then judges from that load whether anything is due,
+    without changing it, and reads the log only to act."""
     try:
         if dry_run or not (Path(repo) / ".ddflow").is_dir():
             return
@@ -135,10 +141,15 @@ def lazy(
             AUTOMATIC[name](Path(repo), cfg, st, log)
         if not _worth_ticking(Path(repo), cfg, st):
             return
-        env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via)
+        events = events_of(st)
+        env = ST.TickEnv(
+            Path(repo), cfg, log, CLOCK, via=via, loaded=None if events is None else (st, events)
+        )
 
-        def target(_ctx: TK.TickCtx) -> str | None:
-            rep = ST.run(env)
+        def target(ctx: TK.TickCtx) -> str | None:
+            env.expired = ctx.expired
+            with log_view():  # its own, in the tick's thread: opened by the first stage that acts
+                rep = ST.run(env)
             return f"{len(rep.rows)} row(s)" + (f"; stopped: {rep.stopped}" if rep.stopped else "")
 
         TK.run_due(
