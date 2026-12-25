@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/eventcommit.py:_INDEX_PAUSE_S" = "the pause between those tries: short enough to be unnoticed, long enough not to spin"
