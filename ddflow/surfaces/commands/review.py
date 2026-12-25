@@ -393,6 +393,7 @@ def _detach(a, c: Ctx) -> int:
         shlex.join([sys.executable, "-P", "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
+        role=AJ.J.REVIEW_ROLE,
     )
     if out.exit != OK:
         print(out.reason, file=sys.stderr)

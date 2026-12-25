@@ -50,6 +50,7 @@ def _state(round_at: str | None):
         host=J.host(),
         log="jobs/j.log",
         started_at="2026-01-01T00:00:00Z",
+        role=J.REVIEW_ROLE,
     )
     return st
 
@@ -69,6 +70,7 @@ def test_a_job_wait_blocks_while_running_then_wakes_ready_with_next_actions(repo
             "pid": 1,
             "host": J.host(),
             "log": "jobs/j.log",
+            "role": J.REVIEW_ROLE,
         },
     )
     running = {"on": True}
@@ -154,14 +156,8 @@ def test_job_wait_refuses_an_item_with_it(repo):
 
 def _plain(command: str = "uv run pytest -q", round_at: str | None = None) -> State:
     st = _state(round_at)
-    st.jobs["J1"].command = command
+    st.jobs["J1"].command, st.jobs["J1"].role = command, ""
     return st
-
-
-def test_a_job_that_only_prints_the_words_is_a_plain_job(monkeypatch):
-    monkeypatch.setattr(J, "status", lambda job: J.Status("exited", "exited 0 (from its log)", 0))
-    v = WA._judge_job(_plain("echo ddflow review fix-X"), "J1", 0.0)
-    assert v["status"] == "ready", v["why"]
 
 
 @pytest.mark.parametrize("round_at", [None, "2026-01-02T00:00:00Z"], ids=["no-round", "a-round"])
@@ -195,57 +191,17 @@ def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, 
     assert out.data["next_actions"] == ["read the job's output in its log: tail jobs/j.log"]
 
 
-@pytest.mark.parametrize(
-    ("command", "reviews"),
-    [
-        # what `review --detach` launches, with the global options it may carry
-        ("/usr/bin/python3 -m ddflow review fix-X", True),
-        ("/usr/bin/python3 -m ddflow --agent lane-a --json review fix-X --gate critic", True),
-        ("python3 -m ddflow review fix-X --intent 'what the change does'", True),
-        ("/opt/bin/ddflow --agent=lane-a review fix-X", True),
-        ("python3.12 -m ddflow review fix-X --intent show", True),
-        ("/usr/bin/python3 -P -m ddflow --agent=lane-a review fix-X", True),
-        ("python3 train.py -m ddflow review fix-X", False),
-        ("python3 -c 'pass' -m ddflow review fix-X", False),
-        ("ddflow --agent review review fix-X", True),
-        ("ddflow review --gate critic show fix-X", False),
-        # reads or settles a round, records none
-        ("ddflow review show fix-X", False),
-        ("ddflow review --json show fix-X", False),
-        ("ddflow review triage fix-X --gate critic --finding 1", False),
-        # another command, or words that are only data
-        ("ddflow gate run fix-X ci", False),
-        ("ddflow note review", False),
-        ("pytest tests/test_ddflow_review.py -k review", False),
-        ("echo ddflow review fix-X", False),
-        ("echo -m ddflow review fix-X", False),
-        ("ddflow review fix-X && make train", False),
-        ("echo run ddflow review fix-X", False),
-        ("echo A=1 ddflow review fix-X", False),
-        ("git commit -m 'run ddflow review fix-X first'", False),
-        # a line for a shell is an ordinary job: its log says how it ended
-        ("cd /x && ddflow review fix-X", False),
-        ("sh -c 'ddflow review fix-X'", False),
-        ("echo 'an open quote", False),
-        ("", False),
-    ],
-)
-def test_a_review_job_is_known_by_its_command(command, reviews):
-    assert J.runs_review(command) is reviews
+def test_a_plain_job_without_a_log_says_that_none_is_recorded(monkeypatch):
+    monkeypatch.setattr(J, "status", lambda job: J.Status("ended", "ended, exit 1", 1))
+    st = _plain()
+    st.jobs["J1"].log = ""
+    v = WA._judge_job(st, "J1", 0.0)
+    assert WA._job_advice(v, "J1", st.jobs["J1"]).endswith("no log of it is recorded")
+    assert WA._job_actions(st.jobs["J1"]) == []
 
 
-def test_the_options_that_take_a_value_are_the_parsers():
-    import argparse
-
-    from ddflow.surfaces.cli import build_parser
-
-    top = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
-    review = top.choices["review"]
-    takes = {
-        o
-        for a in review._actions
-        if a.nargs != 0 and a.option_strings
-        for o in a.option_strings
-        if o not in J._GLOBAL_VALUES or o == "--reason"
-    }
-    assert takes == J._REVIEW_VALUES
+def test_a_review_typed_into_job_run_is_an_ordinary_job(monkeypatch):
+    """Only `review --detach` promises a round: the words of a command line prove nothing."""
+    monkeypatch.setattr(J, "status", lambda job: J.Status("exited", "exited 0 (from its log)", 0))
+    v = WA._judge_job(_plain("python3 -m ddflow review fix-X"), "J1", 0.0)
+    assert v["status"] == "ready", v["why"]

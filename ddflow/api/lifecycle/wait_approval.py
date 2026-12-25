@@ -378,7 +378,7 @@ def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
             "why": f"{job_id} runs on {j.host}, which cannot be checked from here; "
             "wait there instead",
         }
-    if j.item and J.runs_review(j.command) and (it := st.items.get(j.item)) is not None:
+    if j.item and j.role == J.REVIEW_ROLE and (it := st.items.get(j.item)) is not None:
         if _round_recorded_after(st, it, j.started_at):
             return {
                 **out,
@@ -404,7 +404,7 @@ def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
 def _job_actions(j) -> list[str]:
     """What to do once the job is over: read the round a detached review recorded, then act on
     its outcome (merge, or fix the findings); read the log of any other job."""
-    if not J.runs_review(j.command):
+    if j.role != J.REVIEW_ROLE:
         return [f"read the job's output in its log: tail {j.log}"] if j.log else []
     if getattr(j, "item", ""):
         return [
@@ -416,12 +416,13 @@ def _job_actions(j) -> list[str]:
     return ["read the review's recorded answer"]
 
 
-def _job_advice(v: dict[str, Any], job_id: str, plain: bool = False) -> str:
-    """What to do on a job wait's end: read the recorded round (or, ``plain``, how the job
+def _job_advice(v: dict[str, Any], job_id: str, j=None) -> str:
+    """What to do on a job wait's end: read the recorded round (or how a plain job ``j``
     ended), or keep waiting. Nothing to claim -- the job already ran; only its result needs
     reading."""
-    if v["status"] == "ready" and plain:
-        return f"{v['why']}: read its output (see next_actions)"
+    if v["status"] == "ready" and j is not None and j.role != J.REVIEW_ROLE:
+        read = "read its output (see next_actions)" if j.log else "no log of it is recorded"
+        return f"{v['why']}: {read}"
     if v["status"] == "ready":
         return f"{job_id} was recorded: read its round and act on it (see next_actions)"
     if v["status"] == "hopeless":
@@ -507,7 +508,7 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
             waited_s=round(waited),
             freed_by=freed,
             wake={"reason": v["status"], "token": "", "messages": []},
-            advice=_job_advice(v, job, plain=j is not None and not J.runs_review(j.command)),
+            advice=_job_advice(v, job, j=j),
             # "read the round" is an action only once a round IS recorded: it is NOT
             # next_actions while the job is still running (blocked) or never recorded one
             # (hopeless), or the CLI would print "ddflow review show X" for a round that
