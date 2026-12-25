@@ -58,6 +58,9 @@ OFF, ON_UPGRADE, AUTO = RESTART_OFF, RESTART_ON_UPGRADE, RESTART_AUTO
 MAX_STATE_BYTES = 65536
 #: How often a wanted restart looks again whether the shim is idle.
 TICK_S = 0.25
+#: What a step of the restart may raise: no thread or process to be had, a file or pipe gone, a
+#: state of another shape. `Restart.idle` turns each into a refusal.
+_GOES_WRONG = (OSError, RuntimeError, ValueError, LookupError, TypeError, AttributeError)
 _ERROR = re.compile(r"^([A-Za-z_.]*(?:Error|Exception|Interrupt|Exit))\b")
 
 
@@ -94,9 +97,17 @@ class Restart:
     # -- the main loop's part -----------------------------------------------------------------
 
     def idle(self) -> float | None:
-        """Called with no input in hand. Does not return when the shim was replaced."""
+        """Called with no input in hand. Does not return when the shim was replaced. Nothing that
+        goes wrong here may reach the reader: that would end the client's connection."""
         if not self.wanted:
             return None
+        try:
+            return self._advance()
+        except _GOES_WRONG as exc:
+            self.refuse(f"it failed ({type(exc).__name__})")
+            return None
+
+    def _advance(self) -> float | None:
         now = ST.stamp(ST.own_scan(self.shim.src_root))
         if now == ST.stamp(self.shim.own):
             self.wanted = False  # the code on disk is the code that runs
@@ -157,7 +168,7 @@ class Restart:
             self.refused = why
             log(f"hard restart: {why}")
         else:
-            self.proved = now
+            self.proved, self.refused = now, ""
         if self.input is not None:
             self.input.wake()
 
@@ -304,10 +315,10 @@ def in_place() -> bool:
     return os.name == "posix"
 
 
-def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any) -> Any:
+def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) -> Any:
     """At the shim's start: take over a handed-on connection, and arm the restart when it is on.
     Returns what to read the client from: `stdin` itself unless it is on."""
-    r = shim.restart
+    r, early = shim.restart, False
     if handed is not None:
         r.trial = handed.get("trial") is True
         try:
@@ -316,8 +327,16 @@ def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any) -> Any:
             log("hard restart: the connection's state could not be taken over: restart your agent")
         else:
             ST.forget(shim.repo)  # the record names the code of the process before
-            if not r.trial and r.digest:  # it had a worker: start one now, not at the next call
-                threading.Thread(target=shim.ensure_worker, daemon=True).start()
+            early = not r.trial and bool(r.digest)
+    shim.out = stdout
+    lines = _arm(shim, stdin)
+    if early:  # it had a worker: start one now, not at the next call. Last: it may ask or announce
+        threading.Thread(target=shim.ensure_worker, daemon=True).start()
+    return lines
+
+
+def _arm(shim: Shim, stdin: Any) -> Any:
+    r = shim.restart
     if shim.lim["hard_restart"] == OFF:
         return stdin
     if not in_place():

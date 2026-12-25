@@ -7,6 +7,7 @@ restarts a server it did not start.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import queue
@@ -591,7 +592,7 @@ def _shim(tmp_path, **limits):
 def test_a_system_without_exec_in_place_refuses_and_reads_as_before(tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(RS, "in_place", lambda: False)
     shim = _shim(tmp_path)
-    assert RS.start(shim, None, sys.stdin) is sys.stdin
+    assert RS.start(shim, None, sys.stdin, sys.stdout) is sys.stdin
     shim.restart.request()
     err = capfd.readouterr().err
     assert "cannot replace a process in place" in err and KEPT in err
@@ -805,3 +806,64 @@ def test_a_restart_called_off_after_the_drain_still_knows_what_the_client_was_to
     r.replace("another stamp")
     RS.new_worker(shim, type("W", (), {"digest": "new"})())
     assert asked == [1], "the next worker has other tools, and the client hears of it"
+
+
+def test_the_early_worker_starts_when_everything_it_may_need_is_there(tmp_path, pipe, monkeypatch):
+    """It looks at the shim's code and may announce at once: with no input armed its request was
+    refused as "off" and never made again, with no output its announcement was lost."""
+    old = _shim(tmp_path)
+    old.worker = type("W", (), {"digest": "told"})()
+    state = {**old.restart.state(), "form": RS.FORM}
+    shim = _shim(tmp_path)
+    monkeypatch.setattr(ST, "own_scan", lambda _root: {"changed since": (1, 1)})
+    out, seen = io.StringIO(), []
+
+    def ensure_worker():
+        seen.append((shim.out is out, shim.restart.input is not None))
+        RS.new_worker(shim, type("W", (), {"digest": "told"})())
+
+    monkeypatch.setattr(shim, "ensure_worker", ensure_worker)
+
+    class AtOnce(threading.Thread):
+        def start(self):
+            self.run()
+
+    monkeypatch.setattr(RS.threading, "Thread", AtOnce)
+    stdin = os.fdopen(os.dup(pipe[0]))
+    try:
+        got = RS.start(shim, state, stdin, out)
+    finally:
+        stdin.close()
+    assert seen == [(True, True)]
+    assert got is shim.restart.input and shim.restart.wanted, "the request is kept"
+
+
+@pytest.mark.parametrize("where", ["start_try", "busy", "replace"])
+def test_an_error_in_the_restart_never_ends_the_connection(tmp_path, pipe, monkeypatch, where):
+    """No thread to be had, for one: the reader must go on as if no restart had been asked for."""
+    shim = _shim(tmp_path)
+    r = shim.restart
+    monkeypatch.setattr(ST, "own_scan", lambda _root: {"new": (1, 1)})
+    if where != "start_try":
+        r.proved = ST.stamp({"new": (1, 1)})
+
+    def fail(*_a):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(r, where, fail)
+    r.wanted = True
+    r.input = LineInput(pipe[0], r.idle)
+    os.write(pipe[1], b"next\n")
+    assert r.input.readline(100) == "next\n"
+    assert not r.wanted and "RuntimeError" in r.refused
+
+
+def test_a_reason_is_gone_once_a_try_succeeds(tmp_path, monkeypatch):
+    shim = _shim(tmp_path)
+    r = shim.restart
+    monkeypatch.setattr(r, "_try", lambda _now: "the new shim stopped with SyntaxError")
+    r.try_new("a")
+    assert "SyntaxError" in r.refused and r.proved == ""
+    monkeypatch.setattr(r, "_try", lambda _now: "")
+    r.try_new("b")
+    assert r.proved == "b" and r.refused == ""

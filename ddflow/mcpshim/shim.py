@@ -392,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = find_repo(start, {"DDFLOW_REPO": str(start)})
     argv_w = [sys.executable, "-P", "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
     shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start, own=STARTED_ON)
-    return shim.run(RS.start(shim, handed, sys.stdin), sys.stdout)
+    return shim.run(RS.start(shim, handed, sys.stdin, sys.stdout), sys.stdout)
 
 
 if __name__ == "__main__":
