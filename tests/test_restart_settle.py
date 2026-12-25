@@ -89,7 +89,9 @@ def _events(repo: Path, kind: str) -> list[dict]:
 
 
 def _settle(repo: Path, now: float | None = None):
-    return RS.settle(repo, EventLog(repo, "ddflow"), Config.load(repo), now=now or BOOT + 120)
+    return RS.settle(
+        repo, EventLog(repo, "ddflow"), Config.load(repo), now=BOOT + 120 if now is None else now
+    )
 
 
 def test_no_restart_record_settles_nothing(proj):
