@@ -549,3 +549,14 @@ def test_a_tick_whose_jobs_used_up_its_time_is_recorded_as_cut(proj, monkeypatch
         ST.RUNNERS.unregister("note")
     row = json.loads((proj / ".ddflow" / "local" / "ticks.json").read_text())["ticks"][ST.TICK_NAME]
     assert (started, row["status"], row["cut"]) == (["a1"], TK.CUT, 1)
+
+
+def test_a_cut_tick_still_says_which_cap_stopped_its_jobs(proj, monkeypatch):
+    def capped(env, rep):
+        rep.stopped = "cap: one job a tick"
+        env.clock.advance(1000)
+
+    monkeypatch.setattr(ST, "STAGES", {"jobs": capped, "after": lambda e, r: None})
+    log, cfg, _st = _load(proj, ME)
+    rep = ST.run(ST.TickEnv(proj, cfg, log, FakeClock()))
+    assert (rep.stopped, rep.notes) == (ST.SPENT, ["cap: one job a tick"])

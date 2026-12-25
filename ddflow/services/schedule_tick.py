@@ -677,6 +677,7 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
         if env.left_s() <= 0:  # cut: a later tick does the rest
+            rep.notes += [rep.stopped] if rep.stopped else []  # a cap the jobs met
             rep.stopped = SPENT
             break
         try:
