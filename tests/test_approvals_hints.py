@@ -395,7 +395,12 @@ def test_the_batched_relay_posts_first_and_opens_the_dialog_last():
 def _advertised(repo, log, cfg) -> dict[str, str]:
     """Every text that names a terminal command to the operator."""
     out = {f.name: f.read_text() for f in DELTAS.glob("*.md")}
-    out["guide"] = (DOCS / "approvals.md").read_text()
+    for page in (
+        *DOCS.parent.glob("guide/*.md"),
+        DOCS / "approvals.md",
+        DOCS / "question-relay.md",
+    ):
+        out[page.name] = page.read_text()
     out["ask"] = AH.approvals_ask(repo, _file(log, cfg)["id"], agent="lead").data["text"]
     data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
     out["relay"] = RELAY._batch_text(data, [])
