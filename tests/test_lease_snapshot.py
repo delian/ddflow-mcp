@@ -7,6 +7,7 @@ import statistics
 import threading
 import time
 
+from _cli_helpers import person_sets
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -167,14 +168,14 @@ def test_concurrent_processes_all_land(repo):
     assert snap.generation >= len(names)  # every claim advanced the counter
 
 
-def test_a_missed_event_is_rebuilt_not_refreshed(repo, monkeypatch):
+def test_a_missed_event_is_rebuilt_not_refreshed(repo):
     _claimed(repo)
     run_cli(repo, "task", "add", "T2", "--title", "t", "--globs", "b.py")
     run_cli(repo, "task", "add", "T3", "--title", "t", "--globs", "c.py")
     # T2's claim runs in a process that never registered the hook: the snapshot misses it.
-    monkeypatch.setenv("DDFLOW_LOCKS_SNAPSHOT", "0")
+    local = person_sets(repo, "locks", "snapshot = false")
     assert run_cli(repo, "claim", "T2", agent="other")[0] == 0
-    monkeypatch.delenv("DDFLOW_LOCKS_SNAPSHOT")
+    local.unlink()
     assert "T2" not in H.read(repo).leases
     assert run_cli(repo, "claim", "T3", agent="third")[0] == 0
     assert {"T1", "T2", "T3"} <= set(H.read(repo).leases)

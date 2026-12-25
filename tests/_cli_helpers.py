@@ -102,3 +102,13 @@ def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     except subprocess.TimeoutExpired as exc:  # say WHICH command, with what it printed
         seen = f"stdout={_text(exc.stdout)!r} stderr={_text(exc.stderr)!r}"
         raise AssertionError(f"`ddflow {said}` did not finish within {limit:.0f}s: {seen}") from exc
+
+
+def person_sets(repo, section: str, line: str):
+    """A guarded setting as a person writes it, in the machine-local file: an agent's `ddflow
+    config` and its environment may not change one (`approvals.env_guard`). Returns the file."""
+    local = Path(repo) / ".ddflow" / "local" / "config.toml"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    with local.open("a") as config:
+        config.write(f"\n[{section}]\n{line}\n")
+    return local
