@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ddflow.services.codesize import clones, unused
 
 ENTRY = "ddflow/surfaces/startup.py"
@@ -133,13 +135,13 @@ def test_scripts_are_roots_tests_are_not_and_an_unread_setting_is_reported():
     }
 
 
-def test_listing_another_package_reaches_its_modules():
+@pytest.mark.parametrize(
+    "call", ["iter_modules(plugins.__path__)", "walk_packages(path=plugins.__path__)"]
+)
+def test_listing_another_package_reaches_its_modules(call):
     found = _report(
         {
-            ENTRY: (
-                "from ddflow import plugins\n"
-                "def main():\n    pkgutil.iter_modules(plugins.__path__)\n"
-            ),
+            ENTRY: (f"from ddflow import plugins\ndef main():\n    pkgutil.{call}\n"),
             "ddflow/plugins/__init__.py": "",
             "ddflow/plugins/one.py": "X = 1\n",
         }

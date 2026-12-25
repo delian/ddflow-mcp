@@ -107,7 +107,7 @@ class _Collector:
         """The packages an `iter_modules(x.__path__)` may list: this one, and any named `x`."""
         named = {
             arg.value.id if isinstance(arg.value, ast.Name) else getattr(arg.value, "attr", "")
-            for arg in node.args
+            for arg in [*node.args, *(k.value for k in node.keywords)]
             if isinstance(arg, ast.Attribute) and arg.attr == "__path__"
         }
         named |= {self.aliases[n] for n in named if n in self.aliases}

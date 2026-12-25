@@ -106,3 +106,12 @@ def test_what_cannot_be_measured_is_an_error_not_a_pass(repo):
 def test_a_crlf_checkout_of_an_unchanged_tree_has_not_grown(repo):
     (repo / "ddflow/a.py").write_bytes(b"x = 1\r\n" * 10)
     assert size.problems(repo, size.base_commit(repo)) == []
+
+
+def test_growth_on_a_base_that_stores_crlf_is_still_growth(repo):
+    _git(repo, "config", "core.autocrlf", "false")
+    (repo / "ddflow/a.py").write_bytes(b"x = 1\r\n" * 10)
+    _git(repo, "commit", "-qam", "stored with CRLF")
+    (repo / "ddflow/a.py").write_bytes(b"x = 1\r\n" * 10 + b"z = 3\n")
+    [message] = size.problems(repo, "HEAD")
+    assert "grew by 6 bytes" in message

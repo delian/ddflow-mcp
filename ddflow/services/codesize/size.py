@@ -35,22 +35,28 @@ def base_commit(repo: Path, branches: tuple[str, ...] = ("main", "origin/main"))
     raise RuntimeError(f"cannot measure: no merge base with any of {', '.join(branches)}")
 
 
+def _measured(content: bytes) -> int:
+    """Bytes with line ends counted as LF, the same on both sides: neither a CRLF checkout
+    nor a CRLF blob can then look like growth or hide it."""
+    return len(content.replace(b"\r\n", b"\n"))
+
+
 def base_total(repo: Path, base: str) -> int:
     """Bytes of the source at ``base``."""
-    r = G.run(repo, "ls-tree", "-r", "-l", "-z", base, "--", SOURCE, binary=False)
-    if not r.ok:
-        raise RuntimeError(f"cannot measure: git cannot list {base!r}: {r.err.strip()}")
-    total = 0
-    for entry in filter(None, r.out.split("\0")):
-        meta, _, path = entry.partition("\t")
-        if path.endswith(".py"):
-            total += int(meta.split()[3])
-    return total
+    try:
+        shas = [
+            sha
+            for _mode, sha, path, _size in G.tree_entries(repo, base)
+            if path.startswith(f"{SOURCE}/") and path.endswith(".py")
+        ]
+        blobs = G.read_blobs(repo, shas)
+    except G.GitError as exc:
+        raise RuntimeError(f"cannot measure: git cannot read {base!r}: {exc}") from exc
+    return sum(_measured(blobs[sha]) for sha in shas)
 
 
 def tree_total(repo: Path) -> int:
-    """Bytes of the source in the work tree (tracked, and new but not ignored), line ends
-    counted as git stores them, so a CRLF checkout measures like its base."""
+    """Bytes of the source in the work tree (tracked, and new but not ignored)."""
     listed = G.files(repo, pathspec=(SOURCE,))
     if listed is None:
         raise RuntimeError(f"cannot measure: git cannot list the files of {repo}")
@@ -59,7 +65,7 @@ def tree_total(repo: Path) -> int:
         if not rel.endswith(".py"):
             continue
         try:
-            total += len((repo / rel).read_bytes().replace(b"\r\n", b"\n"))
+            total += _measured((repo / rel).read_bytes())
         except FileNotFoundError:  # listed, deleted in the work tree
             continue
     return total
