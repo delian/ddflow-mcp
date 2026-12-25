@@ -368,7 +368,7 @@ class Shim:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if os.environ.get(FALLBACK_ENV) == "0":  # one-line fallback to the previous entry
-        os.execv(sys.executable, [sys.executable, "-m", "ddflow.surfaces.mcp", *args])
+        os.execv(sys.executable, [sys.executable, "-P", "-m", "ddflow.surfaces.mcp", *args])
         return 1  # preserved for mocked execv and legacy callers; real execv never returns
     if "--version" in args:
         sys.stdout.write(__version__ + "\n")
@@ -386,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     env = dict(os.environ)
     start = Path(repo_arg or env.get("DDFLOW_REPO") or Path.cwd())
     repo = find_repo(start, {"DDFLOW_REPO": str(start)})
-    argv_w = [sys.executable, "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
+    argv_w = [sys.executable, "-P", "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
     shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start, own=own)
     return shim.run(sys.stdin, sys.stdout)
 

@@ -12,6 +12,7 @@ layers own filesystem, runner-specific collection and subprocess work; no new ad
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -77,19 +78,38 @@ class _Observation:
     unavailable: str = ""
 
 
+#: pytest's exit when it collected nothing.
+_NOTHING_COLLECTED = 5
+
+
+def _holds_no_test(module: Path, test: str) -> bool:
+    """Whether a module in which pytest collected nothing did not hold ``test`` either. A module that skips
+    itself collects nothing as well, and pytest does not say so: only one that neither names the test
+    (its class or its function) nor speaks of skipping is without it
+    (B-landed-new-test-in-empty-module)."""
+    text = module.read_text(encoding="utf-8", errors="replace")
+    names = [part.split("[", 1)[0] for part in test.split("::")[1:]]
+    return "skip" not in text.lower() and not any(
+        re.search(rf"\b{re.escape(name)}\b", text) for name in names
+    )
+
+
 def _listing_proves_absent(repo: Path, cfg, command: str, tree: Path, test: str, reader) -> bool:
-    """Only a completed, non-empty collection can settle a parametrized or inherited node."""
+    """Only a completed collection can settle a parametrized or inherited node: one that lists other
+    tests, or one that found the module and no test in it (`_holds_no_test`)."""
     listing = reader.collect_command(command, [reader.file_of(test)], tree)
     if not listing:
         return False
     seen: list[str] = []
-    outcome, _ = G.run_command_gate(
+    outcome, ev = G.run_command_gate(
         G.GateDef(id="regression_check", title="regression test collection", command=listing),
         tree,
         cfg=cfg,
         code_root=repo,
         keep_output=lambda out: seen.append(out) or "",
     )
+    if reader is TR.PYTEST and ev.get("exit") == _NOTHING_COLLECTED:
+        return _holds_no_test(tree / reader.file_of(test), test)
     listed = reader.listed_ids("".join(seen)) if outcome == "passed" else set()
     if not listed or test in listed:
         return False
@@ -187,6 +207,47 @@ def _failure_attribution_why(
             "--verify-reason '<why this attribution was reviewed>'."
         )
     return ""
+
+
+def _landed_after(repo: Path, cfg, landed: str, tests: list[str]) -> list[str]:
+    """Those of ``tests`` the commit ``landed`` does not hold, which then landed after it (Bebd0a49eab): a
+    new case of an old test counts, as does a new test of an old class. A commit that cannot be asked
+    holds them all: the ordinary check then says why it cannot run."""
+    defn = G.load_gates(repo, cfg).get("unit_tests")
+    later = []
+    with CI.merge_tree(repo, landed, "") as (tree, _why):
+        for test in tests if tree is not None else ():
+            command = TS.run_command(defn.command if defn else "", [test], tree)
+            reader = TR.reader_for(command, cfg) if command else None
+            if not (tree / test.split("::", 1)[0]).is_file() or (
+                reader is not None
+                and _listing_proves_absent(repo, cfg, command, tree, test, reader)
+            ):
+                later.append(test)
+    return later
+
+
+def _verify_on_landing(
+    repo: Path, cfg, landing: tuple[str, str], tests: list[str], mutation: dict[str, str] | None
+) -> tuple[str, dict[str, Any]]:
+    """`verify_regression_test` on the landing and its first parent. Each test comes from where it landed:
+    one the landing holds, from the landing; a later one, from the base's head. Every one must hold up."""
+    after, before = landing
+    later = _landed_after(repo, cfg, after, tests)
+    head = W.rev(repo, cfg.worktree.base_ref or W.default_branch(repo)) if later else ""
+    held = [t for t in tests if t not in later]
+    status, ev = "", {}
+    for named, tests_from in ((held, ""), (later, head or "")):
+        if not named:
+            continue
+        status, found = G.verify_regression_test(
+            repo, cfg, tree=repo, base=before, tests=named, after=after,
+            mutation=mutation, tests_from=tests_from,
+        )  # fmt: skip
+        ev = {**ev, "later_tests": found} if ev else found
+        if status not in (G.REGRESSION_VERIFIED, G.VERIFIED_BY_MUTATION):
+            return status, found
+    return status, ev
 
 
 def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:

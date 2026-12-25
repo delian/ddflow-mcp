@@ -24,7 +24,7 @@ install works without the system interpreter:
 [[mcp_servers]]
 name = "ddflow"
 command = "<ddflow's python>"
-args = ["-m", "ddflow.surfaces.mcp"]
+args = ["-P", "-m", "ddflow.surfaces.mcp"]
 env = { PYTHONPATH = "<the package dir>" }
 ```
 

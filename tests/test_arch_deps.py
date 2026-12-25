@@ -105,7 +105,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.companions.model",
         "ddflow.services.companions.probe",
         "ddflow.services.enforce.hooks",
-        "ddflow.services.gates.mutation",
         "ddflow.services.gates.regression_testfix",
         "ddflow.services.lane_headless",
         "ddflow.services.lanes.opencode",
