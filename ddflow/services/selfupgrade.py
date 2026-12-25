@@ -169,7 +169,7 @@ def _record(log: Any, frm: str, to: str, rollback: bool, method: str, reason: st
 def _follow(repo: Path, cfg: Config, runner: Runner, *, rollback: bool) -> tuple[str, str]:
     """Let the NEW code show the project plan (and apply the safe categories under
     ``[upgrade].auto = safe``): `(plan text, what it applied)`. Best effort."""
-    base = [sys.executable, "-m", "ddflow", "--repo", str(repo)]
+    base = [sys.executable, "-P", "-m", "ddflow", "--repo", str(repo)]
     plan = runner([*base, "upgrade", "--plan"], PLAN_TIMEOUT_S)
     # The plan exits 1 while it has items: that is its finding, not a failure.
     shown = plan.ran and plan.returncode in (0, 1)
@@ -192,7 +192,7 @@ def _follow(repo: Path, cfg: Config, runner: Runner, *, rollback: bool) -> tuple
 def _installed_version(run_: Runner, fallback: str) -> str:
     """The version now installed, asked of the NEW code in a fresh process; ``fallback`` when
     it cannot be told."""
-    done = run_([sys.executable, "-m", "ddflow", "--version"], 30.0)
+    done = run_([sys.executable, "-P", "-m", "ddflow", "--version"], 30.0)
     words = done.stdout.split() if done.ran and done.returncode == 0 else []
     return words[-1] if words and version_key(words[-1]) else fallback
 

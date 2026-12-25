@@ -180,7 +180,7 @@ def execute(srv, replace: Callable[[str, list[str], dict[str, str]], None]) -> N
     }
     env = dict(os.environ)
     env[HANDOFF_ENV] = json.dumps(state)
-    argv = [sys.executable, "-m", "ddflow.surfaces.mcp", "--repo", str(srv.repo)]
+    argv = [sys.executable, "-P", "-m", "ddflow.surfaces.mcp", "--repo", str(srv.repo)]
     try:
         sys.stdout.flush()
         sys.stderr.flush()
