@@ -447,7 +447,7 @@ def flow_sample(ctx: TickCtx) -> str | None:
         cfg=ctx.cfg,
         state=ctx.state,
         events=ctx.events,
-        expired=ctx.expired,
+        out_of_time=ctx.expired,
     )
     result = flowstate.sample_if_due(fctx, signals.HostSignals(ctx.repo))
     if result.unavailable:

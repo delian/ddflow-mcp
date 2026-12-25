@@ -337,7 +337,7 @@ def test_the_flow_sample_stops_at_its_next_step(proj, monkeypatch, at):
 
     monkeypatch.setattr(FL, "_log_signals", rates)
     monkeypatch.setattr(SIG, "controller_signals", lambda raw: raw)
-    ctx = FL.FlowCtx(proj, Config.load(proj), model.State(), (), expired=lambda: late["now"])
+    ctx = FL.FlowCtx(proj, Config.load(proj), model.State(), (), out_of_time=lambda: late["now"])
     FL.ring_path(proj).unlink(missing_ok=True)
     got = FL.sample_if_due(ctx, Host())
     assert not got.written and "budget" in got.reason
@@ -353,7 +353,7 @@ def test_a_cut_schedule_tick_starts_no_further_stage(proj, monkeypatch):
     log, cfg, _st = _load(proj, ME)
     from ddflow.adapters.clock import DEFAULT
 
-    env = ST.TickEnv(proj, cfg, log, DEFAULT, expired=lambda: bool(seen))
+    env = ST.TickEnv(proj, cfg, log, DEFAULT, out_of_time=lambda: bool(seen))
     assert ST.run(env).stopped.startswith("budget") and seen == [1]
 
 

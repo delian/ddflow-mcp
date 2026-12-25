@@ -103,7 +103,7 @@ class TickEnv:
     #: The load of the command this tick rides on (`schedule_load`).
     loaded: Loaded | None = None
     #: Is the budget the command gives this tick spent? Asked between the stages.
-    expired: Callable[[], bool] = lambda: False
+    out_of_time: Callable[[], bool] = lambda: False
 
     def left_s(self) -> float:
         """Seconds of the tick's budget left."""
@@ -678,7 +678,7 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
     if env.deadline is None:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
-        if env.expired():  # cut: a later tick does the rest
+        if env.out_of_time():  # cut: a later tick does the rest
             rep.stopped = SPENT
             break
         try:

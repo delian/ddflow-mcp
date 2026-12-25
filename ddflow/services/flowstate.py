@@ -68,7 +68,7 @@ class FlowCtx:
     state: State
     events: Events = field(default_factory=tuple)
     #: Has the caller stopped waiting? Asked between the steps of a sample.
-    expired: Callable[[], bool] = lambda: False
+    out_of_time: Callable[[], bool] = lambda: False
 
     def log_events(self) -> Sequence[Event]:
         return self.events() if callable(self.events) else self.events
@@ -294,12 +294,12 @@ def _sample_if_due(ctx: FlowCtx, source: SIG.SignalSource, clock: Clock) -> Samp
     if (why := _due(rows, now, interval)) is not None:
         return why
     raw = source.sample()
-    if ctx.expired():
+    if ctx.out_of_time():
         return OVERRAN
     signals = _enabled(
         ctx.cfg, {**SIG.controller_signals(raw), **_log_signals(ctx.log_events(), now)}
     )
-    if ctx.expired():
+    if ctx.out_of_time():
         return OVERRAN
     flying = in_flight(ctx.state, ctx.cfg, now)
     limit = _fold(ctx, rows, now, fresh=False).limit
