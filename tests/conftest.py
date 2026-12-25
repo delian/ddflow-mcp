@@ -30,10 +30,11 @@ _gitquiet.quiet_git(os.environ)
 # `.ddflow/local/tmp/<lane>`). A fixture directory below it must not find the enclosing project's git
 # repository (its `origin`, its hooks, its config): git stops looking at the temp root. Inherited by
 # every git process the suite starts.
-_ceiling = os.path.realpath(tempfile.gettempdir())
+# pytest's own root (`PYTEST_DEBUG_TEMPROOT`) is one too: it may be set without `TMPDIR` (B5255e1e141).
+_roots = [tempfile.gettempdir(), os.environ.get("PYTEST_DEBUG_TEMPROOT", "")]
 _have = [c for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if c]
-if _ceiling not in _have:
-    os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([_ceiling, *_have])
+_ceilings = dict.fromkeys([*(os.path.realpath(r) for r in _roots if r), *_have])
+os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_ceilings)
 
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
