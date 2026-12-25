@@ -309,7 +309,9 @@ def test_the_scheduled_run_settles_only_the_gates_left_to_it(monkeypatch, state,
     st = NS(items={"T1": _landed(ci)})
     monkeypatch.setattr(CD, "_load", lambda *a: (None, None, st))
     monkeypatch.setattr(
-        CD, "record", lambda r, i, gate, *, outcome, **k: wrote.append((gate, outcome))
+        CD,
+        "record",
+        lambda r, i, gate, *, outcome, **k: wrote.append((gate, outcome)) or NS(ok=True),
     )
     CD.record_deferred_outcome(Path("."), "T1", state, NS(why="", failing=(), evidence={}))
     assert wrote == [(gate, state) for gate in settled]
