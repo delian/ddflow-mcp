@@ -259,6 +259,7 @@ def _take_first(repo: Path, cfg: Config, log: EventLog) -> tuple[list, State, tu
     if now is None:
         return None
     events, st, skipped = now
+    log.skipped_lines = skipped
     seed_read(log.dir, signature, events, skipped)
     return events, st, signature
 
@@ -291,6 +292,9 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
             signature = tlog.read_signature() if scoped else None
             events, st = _read_state(tlog)
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
+        log.skipped_lines = (
+            tlog.skipped_lines
+        )  # of the read `st` comes from: the State has no trace
     else:
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
         signature = log.read_signature() if scoped else None
