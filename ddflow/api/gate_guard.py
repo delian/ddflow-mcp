@@ -61,7 +61,16 @@ def wrong_tree_refusal(repo: Path, st, it, called_from: Path | None) -> str:
 
 
 def guard_record(
-    log, cfg, st, it, *, force: bool, reason: str, what: str, gate: str = ""
+    log,
+    cfg,
+    st,
+    it,
+    *,
+    force: bool,
+    reason: str,
+    what: str,
+    gate: str = "",
+    settles: bool = False,
 ) -> tuple[str, str]:
     """(refusal, forced-by) for recording or running a gate on ``it``: a finished item, then
     another clone's live lease. Either may be overridden with ``--force --reason``.
@@ -70,8 +79,10 @@ def guard_record(
 
     A finished item whose REQUIRED ``gate`` was skipped and is owed a re-run by its open
     follow-up (B909b7e2666) is not "finished" for that gate: the re-run is the debt's
-    settlement, so it needs no ``--force``."""
-    owed = (
+    settlement, so it needs no ``--force``. Nor does ``settles`` (`services.settlement`):
+    the scheduled whole-suite run's result for a gate the item was completed on the promise of
+    (Be2e5635e6f). Another clone's live lease still refuses either."""
+    owed = settles or (
         bool(gate)
         and it is not None
         and any(f.followup_gate == gate for f in SF.owed_for(st, cfg, it.id))
