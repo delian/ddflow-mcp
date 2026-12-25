@@ -39,6 +39,7 @@ from . import schedule as SV
 from . import schedule_tick as ST
 from . import triggers as TR
 from . import watches as SW
+from .logview import view_events
 from .wake import sinks
 
 PROBLEM, NOTE = "problem", "note"
@@ -341,16 +342,21 @@ def alerts_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     ]
     if not subscribers:
         return
+
+    def undelivered(st: State, events: list) -> list:
+        found = findings(env.repo, env.cfg, st, rep.now)
+        sent = {(e.subject, (e.data or {}).get("reason")) for e in events if e.kind == "wake.sent"}
+        return [
+            (a, f) for f in found for a in subscribers if (a, f"{WAKE_KEY} {f.key}") not in sent
+        ]
+
+    held = ST.judged(env)
+    if held is not None and not undelivered(*held):
+        return
     st = ST.read_state(env.log)
     if st is None:
         return
-    found = findings(env.repo, env.cfg, st, rep.now)
-    sent = {
-        (e.subject, (e.data or {}).get("reason"))
-        for e in env.log.read_all()
-        if e.kind == "wake.sent"
-    }
-    todo = [(a, f) for f in found for a in subscribers if (a, f"{WAKE_KEY} {f.key}") not in sent]
+    todo = undelivered(st, view_events(env.log))
     if env.dry_run:
         rep.stages["alerts"] = f"{len(todo)} to deliver"
         return
