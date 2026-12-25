@@ -270,26 +270,16 @@ def _approvals_changed(prev: dict[str, Any], now: dict[str, Any]) -> list[str]:
 
 
 def _rounds_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
-    """`[review].max_rounds` lowered (D-skip-at-round-cap-default): the round-cap skip rule
-    answers once the cap is reached, so a lower cap reaches it sooner. 0 is unlimited, the
-    highest budget; a value whose direction cannot be told counts as lowering."""
+    """`[review].max_rounds` changed. Lower, and the round-cap skip rule, which answers once the cap
+    is reached, answers sooner (D-skip-at-round-cap-default); higher or 0, unlimited, and the
+    extra rounds the operator approves one at a time need no approval (Qc2b66dc53e)."""
     before, after = _value(prev, "review", "max_rounds"), _value(now, "review", "max_rounds")
     if not _differs(before, after):
         return ""
-
-    def budget(v: object) -> float | None:
-        if type(v) is not int or v < 0:
-            return None
-        return float("inf") if v == 0 else float(v)
-
-    old, new = budget(before), budget(after)
-    if old is not None and new is not None and new >= old:
-        return ""
     return (
-        "lowering [review.max_rounds] needs the operator: the standing round-cap skip rule "
-        "answers once the cap is reached. Raising it is allowed; when the direction cannot be "
-        "established the edit is refused. Re-run with `--approval request`, then spend the "
-        "answered ID."
+        "changing [review.max_rounds] needs the operator: a lower cap lets the standing round-cap "
+        "skip rule answer sooner, a higher one skips the approvals of extra review rounds. Re-run "
+        "with `--approval request`, then spend the answered ID."
     )
 
 

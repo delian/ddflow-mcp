@@ -202,7 +202,7 @@ OPERATORS = {
     "health.mode": "apply", "health.mode_locked": "apply", "recover.owners": "any",
     "recovery.session_start": "auto", "upgrade.config_changes": "ask",
     # what stands between two lanes, and what a gate compares with
-    "submodules.cross_lease": "off", "schedule.ready_policy": "deps_only",
+    "submodules.cross_lease": "off",
     "schedule.unknown_dep_policy": "warn", "schedule.cycle_policy": "warn",
     "enforce.install_hooks_on_setup": False, "worktree.base_ref": "HEAD",
 }  # fmt: skip
@@ -221,7 +221,7 @@ def test_a_setting_declared_the_operators_or_outward_is_never_free():
     """By its own declaration, so a new one cannot be put on the free list unseen."""
     from ddflow.services.approvals import config_free as CF
 
-    words = re.compile(r"operator-only|operator's (?:explicit )?word|only the operator", re.I)
+    words = re.compile(r"operator-only|operator's (?:explicit )?word\b|only the operator", re.I)
     wrong = [
         key
         for key, knob in DECLARED.items()

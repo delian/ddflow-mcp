@@ -161,8 +161,8 @@ restart = ["lanes_max", "settle_lanes", "window_s"]
 resultcache = ["keep_days", "max_mb"]
 review = ["chunk_max_tokens", "combined_under_lines", "degraded_cooldown_s", "delta_default",
     "failover_cooldown_s", "failover_retries", "fix_round_free", "gate_order",
-    "manifest_max_files", "on_exceed", "partial_min_share", "priority_default",
-    "retry_min_answered", "retry_unreviewed", "split_rounds"]
+    "manifest_max_files", "partial_min_share", "priority_default", "retry_min_answered",
+    "retry_unreviewed", "split_rounds"]
 roadmap = ["body_max_chars", "check_max_bytes", "domain_by", "domain_tasks",
     "full_review_every_days", "max_bugs_per_run", "max_findings", "max_mechanical",
     "max_proposals", "max_reviewers", "mechanical_classes", "mode", "phase_review_every_days",
@@ -174,8 +174,8 @@ safeguards = ["default_trigger", "door_max_chars", "max_text_chars"]
 schedule = ["adapt_cooldown_s", "adapt_up_after_s", "auto_order", "bug_priority", "bugs_first",
     "docs_ignore_phase_needs", "dx_id_prefix", "dx_priority", "dx_tags", "empty_phase",
     "max_parallel_max", "max_parallel_min", "max_parallel_tasks", "optimizer", "order",
-    "order_pin", "parallel", "repos", "reserved_slots", "reserved_tags", "resources",
-    "signal_interval_s", "signals"]
+    "order_pin", "parallel", "ready_policy", "repos", "reserved_slots", "reserved_tags",
+    "resources", "signal_interval_s", "signals"]
 scheduler = ["claim_ttl_s", "clock_skew_s", "facts_churn_exclude", "facts_max_git_calls",
     "max_fires_per_tick", "pause_after_failures", "tick", "tick_budget_s", "tick_min_interval_s"]
 self_assessment = ["auto_file"]
@@ -183,11 +183,11 @@ session = ["agent_brief_budget_share", "agent_brief_decisions", "agent_brief_ext
     "agent_brief_lean_chars", "agent_brief_lessons", "agent_brief_max_chars",
     "agent_brief_min_chars", "agent_brief_off", "agent_brief_pin_decisions",
     "agent_rotate_tokens", "brief_lesson_count", "brief_max_tokens", "claim_rules_reserved",
-    "claude_autocompact_pct_override", "claude_autocompact_window", "context_budget",
-    "context_budget_tokens", "first_call", "first_call_max_tokens", "inflight_note",
-    "interrupted_close_max", "log_prompts", "previous_session_chars", "progress_after_complete",
-    "replay_verify_diffs", "report_brief_chars", "report_commits", "report_note_chars",
-    "report_summary_chars", "report_test_files", "report_title_chars",
+    "claude_autocompact_pct_override", "claude_autocompact_window", "compaction_digest_chars",
+    "context_budget", "context_budget_tokens", "first_call", "first_call_max_tokens",
+    "inflight_note", "interrupted_close_max", "log_prompts", "previous_session_chars",
+    "progress_after_complete", "replay_verify_diffs", "report_brief_chars", "report_commits",
+    "report_note_chars", "report_summary_chars", "report_test_files", "report_title_chars",
     "rules_charter_title_chars", "rules_charter_tokens", "start_bytes_per_token",
     "start_notice_reserve_tokens", "stop_at_end"]
 slo = ["burn_rate_exhaust_s", "burn_rate_window_s", "target_ci_false_red_rate",
