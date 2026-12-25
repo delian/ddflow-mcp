@@ -424,7 +424,7 @@ translates, and a write echoes the next five fire times, in the job's zone and i
 | form | text | fires |
 |---|---|---|
 | `at` | `2026-12-01T09:00 Europe/Sofia`, `...Z`, `...+02:00` | once |
-| `in` | `15m`, `2h30m`, `1d` (from the job's creation) | once |
+| `in` | `15m`, `2h30m`, `1d` (from the last time the job was enabled or its triggers changed; a job in a file: from the first tick that saw it) | once |
 | `every` | `15m`, `6h` (elapsed); `3d`, `3w` (calendar steps, the wall time holds across DST); `... from <anchor>` | every N units from an anchor |
 | `cron` | `30 4 * * mon` (five fields; both day fields set = OR, and the preview warns) | on the calendar |
 | `calendar` | `daily 09:00`, `weekly mon,thu 18:30`, `monthly last 23:00`, `monthly 3rd fri 09:00`, `yearly 01-01` | on the calendar |

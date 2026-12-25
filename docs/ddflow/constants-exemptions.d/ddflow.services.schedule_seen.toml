@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/schedule_seen.py:LATE_SAID_S" = "from how many seconds on the record of a one-shot says that it started late (wording of a record, not a workload setting; the lateness itself is always computed)"

@@ -25,6 +25,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from ..core.gcpause import paused
+
 
 def read_text_or_empty(path: Path) -> str:
     """The text of ``path`` (undecodable bytes replaced), or "" when it cannot be read: the one
@@ -202,22 +204,21 @@ def build(tree: Path, py: list[str], changed: list[str]) -> Graph:
     g = Graph(names=set(known) | gone)
     homes = _bare_homes(py)
     facades = {m for m, p in known.items() if p.endswith("__init__.py")}
-    parsed: dict[str, ast.Module] = {}
-    for p in py:
-        try:
-            parsed[p] = ast.parse((tree / p).read_text(encoding="utf-8", errors="replace"))
-        except (OSError, SyntaxError, ValueError):
-            g.unparsed.append(p)
-            continue
-        for n in _imports(p, parsed[p]):
-            mod = _bare(n, p, homes) or resolve(n, g.names)
-            if mod and known.get(mod) != p:
-                g.importers.setdefault(mod, set()).add(p)
-    for p, mod_ast in parsed.items():
-        if p.endswith("__init__.py"):
-            g.exports[module_name(p)] = reexports(p, mod_ast, lambda n: resolve(n, g.names))
-        if used := facade_uses(p, mod_ast, facades):
-            g.uses[p] = used
+    with paused():  # thousands of trees, none kept past its own turn (B8f77e6375f)
+        for p in py:
+            try:
+                parsed = ast.parse((tree / p).read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError, ValueError):
+                g.unparsed.append(p)
+                continue
+            for n in _imports(p, parsed):
+                mod = _bare(n, p, homes) or resolve(n, g.names)
+                if mod and known.get(mod) != p:
+                    g.importers.setdefault(mod, set()).add(p)
+            if p.endswith("__init__.py"):
+                g.exports[module_name(p)] = reexports(p, parsed, lambda n: resolve(n, g.names))
+            if used := facade_uses(p, parsed, facades):
+                g.uses[p] = used
     return g
 
 
