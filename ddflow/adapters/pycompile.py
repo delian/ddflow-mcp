@@ -235,6 +235,14 @@ main(sys.argv[1], sys.argv[2:])
 """
 
 
+def _is_file(path: Path) -> bool:
+    """`Path.is_file`, False for a folder we may not look into (Python below 3.12 raises)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _shebang(path: str) -> str | None:
     """The python a script names in its first line, or None."""
     try:
@@ -262,7 +270,7 @@ class SystemPyCompiler:
         def found(word: str) -> str | None:
             """`word` as an executable file: itself (from `cwd`) when a path, else on PATH."""
             places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
-            return next((str(p) for p in places if p.is_file() and os.access(p, os.X_OK)), None)
+            return next((str(p) for p in places if _is_file(p) and os.access(p, os.X_OK)), None)
 
         at = python_word(words)
         if at is not None and (python := found(words[at])):
@@ -274,7 +282,7 @@ class SystemPyCompiler:
         if scripted and head == runner:  # `pytest ...`, not a wrapper such as `uv run pytest`
             return scripted
         for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
-            if venv.is_file():
+            if _is_file(venv):
                 return str(venv)
         return found("python3")
 

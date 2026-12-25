@@ -115,7 +115,10 @@ def _warm_for_gate(
     words, runner = _runner(command, g.pycache_warm_commands)
     if not runner:
         return {}
-    python = compiler.interpreter(words, runner, cwd, env)
+    try:
+        python = compiler.interpreter(words, runner, cwd, env)
+    except OSError as exc:  # whatever goes wrong here, the command still runs
+        return {"pycache_warm": {"error": str(exc)[:200]}}
     if python is None:
         return {"pycache_warm": {"error": "no python interpreter found"}}
     if level := _optimization(words):  # an optimized interpreter reads other cache files

@@ -10,6 +10,7 @@ GOVERNS: ddflow/services/gates/pycache_warm.py ddflow/adapters/pycompile.py
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -260,3 +261,31 @@ def test_a_flag_of_a_runner_script_is_not_pythons(tmp_path):
         PW._warm_for_gate(cfg, command, tmp_path, env, "p", fake)
         assert len(fake.envs) == n, f"{command}: not warmed, so nothing was checked"
         assert "PYTHONOPTIMIZE" not in fake.envs[-1], command
+
+
+def test_an_unreadable_path_folder_changes_no_outcome(tree, tmp_path_factory, monkeypatch):
+    """`Path.is_file` raises PermissionError there (Python 3.11); the gate must still run."""
+    locked = tmp_path_factory.mktemp("path") / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        monkeypatch.setenv("PATH", f"{locked}:{os.environ['PATH']}")
+        cfg = _cfg(pycache_warm_commands=["true"])
+        g = GateDef(id="probe", command="true", cwd="repo")
+        outcome, ev = run_command_gate(g, tree, cfg=cfg)
+    finally:
+        locked.chmod(0o755)
+    assert outcome == "passed", ev
+    assert ev["pycache_warm"]["compiled"] >= 1, ev["pycache_warm"]
+
+
+def test_a_warm_up_that_raises_is_recorded_and_the_gate_still_runs(tmp_path):
+    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+
+    class Refused(FakePyCompiler):
+        def interpreter(self, words, runner, cwd, env):
+            raise PermissionError(13, "Permission denied")
+
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    ev = PW._warm_for_gate(Config(), "pytest", tmp_path, env, "p", Refused())
+    assert "Permission denied" in ev["pycache_warm"]["error"], ev
