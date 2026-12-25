@@ -16,8 +16,8 @@ translates; every write echoes the next fire times to confirm). A trigger names 
   weeks (the wall time of the anchor holds across a DST change, so ``every 3w`` is the same 09:00 of
   the right calendar week). The anchor is ``at``'s text; without one, the job's creation.
 * ``cron`` -- five fields ``minute hour day-of-month month day-of-week`` (``*``, lists, ranges, steps,
-  month and weekday names); when BOTH day fields are restricted a day matches either one (Vixie OR),
-  and `warnings` says so.
+  month and weekday names); when NEITHER day field starts with ``*`` a day matches either one (Vixie
+  OR), and `warnings` says so; ``*/2`` is a star with a step, and a day must match both fields.
 * ``calendar`` -- ``daily [at] HH:MM``, ``weekly mon,thu HH:MM``, ``monthly 1 HH:MM``,
   ``monthly last HH:MM``, ``monthly 3rd fri HH:MM`` (``1st`` .. ``5th``, ``last``), ``yearly 01-01 [HH:MM]``.
 
@@ -243,8 +243,9 @@ def _parse_cron(text: str, zone: str) -> Spec:
         )
     rule = DayRule(
         months=months,
-        dom=None if dom_star else doms,
-        dow=None if dow_star else dows,
+        # a leading star chooses AND or OR; only one without a step leaves no day out (B6b281bf8c0)
+        dom=None if dom_star and len(doms) == MAX_DOM else doms,
+        dow=None if dow_star and len(dows) == len(_DOW) else dows,
         either=not dom_star and not dow_star,
     )
     times = tuple(sorted((h, m) for h in hours for m in minutes))
