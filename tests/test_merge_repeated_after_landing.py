@@ -76,8 +76,11 @@ def test_a_named_branch_still_lands_after_a_first_merge(landed):
     assert git(landed, "show", "main:more.py") == "more"
 
 
-def test_a_repeated_merge_of_a_named_branch_says_the_same(landed):
+@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
+def test_a_repeated_merge_of_a_named_branch_says_the_same(landed, strategy):
     """An item without a worktree of its own: the very same command again, its reply was lost."""
+    assert run_cli(landed, "config", "--set", "worktree.merge_strategy", strategy)[0] == 0
+    git(landed, "commit", "-qam", "config", "--allow-empty")
     assert run_cli(landed, "task", "add", "T4", "--title", "T4 fixture")[0] == 0
     assert run_cli(landed, "claim", "T4", "--no-worktree")[0] == 0
     git(landed, "checkout", "-q", "-b", "feature")
@@ -86,9 +89,19 @@ def test_a_repeated_merge_of_a_named_branch_says_the_same(landed):
     git(landed, "commit", "-qm", "feature")
     git(landed, "checkout", "-q", "main")
     assert run_cli(landed, "merge", "T4", "--branch", "feature")[0] == 0
+    head = git(landed, "rev-parse", "main")
     code, out, err = run_cli(landed, "merge", "T4", "--branch", "feature")
     assert code == 2 and "already merged into main as " in out + err
     assert "ddflow complete T4" in out + err
+    assert git(landed, "rev-parse", "main") == head
+    git(landed, "checkout", "-q", "feature")  # and more work on that branch still lands
+    (landed / "later.py").write_text("later\n")
+    git(landed, "add", "later.py")
+    git(landed, "commit", "-qm", "later")
+    git(landed, "checkout", "-q", "main")
+    code, out, err = run_cli(landed, "merge", "T4", "--branch", "feature")
+    assert code == 0, out + err
+    assert git(landed, "show", "main:later.py") == "later"
 
 
 def test_a_branch_with_nothing_new_is_no_landing_of_an_item_never_merged(landed):

@@ -104,8 +104,11 @@ def _branch_to_land(
             dirty=[],
         )
     ahead = W.git(repo, "rev-list", "--count", f"{target}..{branch}")
-    if ahead.ok and ahead.out.strip() == "0" and it.merged_sha:
-        return _already_landed(it, target)  # the same call again, or from the same tree
+    # the same call again, or from the same tree; a squash landing leaves the branch "ahead" for
+    # good, so the head that landed is compared too
+    same = bool(it.merged_head) and W.rev(repo, branch) == it.merged_head
+    if it.merged_sha and (same or (ahead.ok and ahead.out.strip() == "0")):
+        return _already_landed(it, target)
     if ahead.ok and ahead.out.strip() == "0":
         return O.nothing(
             "worktree.merged",
