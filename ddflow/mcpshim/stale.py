@@ -169,9 +169,11 @@ MAX_RECORDS = 64
 
 
 def _pid_of(name: str) -> int:
-    """The process a record file is named after, 0 when it is named after none."""
+    """The process a record file is named after, 0 when it is named after none. Only the name
+    `record` gives it counts, so a process has one file."""
     stem = name.removesuffix(".json")
-    return int(stem) if stem != name and stem.isascii() and stem.isdecimal() else 0
+    pid = int(stem) if stem.isascii() and stem.isdecimal() else 0
+    return pid if name == f"{pid}.json" else 0
 
 
 def _alive(pid: int) -> bool:
@@ -222,11 +224,14 @@ def _read(path: Path, pid: int) -> dict | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    ok = isinstance(data, dict) and data.get("pid") == pid
-    texts = ok and isinstance(data.get("stamp"), str) and isinstance(data.get("src_root"), str)
-    return data if texts else None
+    if not isinstance(data, dict) or type(data.get("pid")) is not int or data["pid"] != pid:
+        return None
+    # `shim` and `refused` came later: a record without them is an older shim's, not a damaged one
+    late = all(isinstance(data.get(k, ""), str) for k in ("shim", "refused"))
+    texts = all(isinstance(data.get(k), str) for k in ("stamp", "src_root"))
+    return data if late and texts and isinstance(data.get("swap"), bool) else None
 
 
 def survey(repo: Path | str) -> tuple[list[dict], list[int], int]:

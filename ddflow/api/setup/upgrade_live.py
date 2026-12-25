@@ -69,13 +69,16 @@ def servers(repo: Path) -> list[dict[str, Any]]:
 
     try:
         found, unread, cut = ST.survey(repo)
-        out = []
-        for rec in found:
-            kind, why = _judge(rec, stamps)
-            out.append({"pid": rec["pid"], "class": kind, "why": why})
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except OSError as exc:
         why = f"the records of the running MCP servers could not be read ({type(exc).__name__})"
         return [{"pid": 0, "class": UNKNOWN, "why": why}]
+    out = []
+    for rec in found:
+        try:
+            kind, why = _judge(rec, stamps)
+        except (OSError, ValueError) as exc:  # this one's source; the others are still judged
+            kind, why = UNKNOWN, f"its source could not be read ({type(exc).__name__})"
+        out.append({"pid": rec["pid"], "class": kind, "why": why})
     out += [{"pid": p, "class": UNKNOWN, "why": "its record could not be read"} for p in unread]
     if cut:
         why = f"{cut} more running server(s) were not looked at (at most {ST.MAX_RECORDS} are)"

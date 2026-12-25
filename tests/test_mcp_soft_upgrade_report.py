@@ -91,7 +91,7 @@ def test_a_server_that_is_gone_is_not_listed(tmp_path, src):
     assert UL.servers(tmp_path) == [] and UL.render([]) == []
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"pid": "x"}', "{}", "\udcff"])
+@pytest.mark.parametrize("text", ["{", "[]", '{"pid": "x"}', "{}", "\udcff", "[" * 200_000])
 def test_a_running_server_whose_record_cannot_be_read_is_unknown_not_left_out(tmp_path, src, text):
     path = _record(tmp_path, src)
     path.write_bytes(text.encode("utf-8", "surrogateescape"))
@@ -100,6 +100,40 @@ def test_a_running_server_whose_record_cannot_be_read_is_unknown_not_left_out(tm
     assert "unknown" in "\n".join(UL.render([row]))
     path.rename(path.with_name("999999999.json"))
     assert UL.servers(tmp_path) == [], "the damaged record of a server that is gone is no server"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"swap": "false"},
+        {"swap": 1},
+        {"swap": None},
+        {"shim": 5},
+        {"refused": ["x"]},
+        {"stamp": 5},
+        {"src_root": 5},
+        {"src_root": "a\0b"},
+        {"pid": True},
+    ],
+    ids=str,
+)
+def test_a_record_that_is_wrong_in_one_field_is_unknown_never_soft(
+    tmp_path, src, change, monkeypatch
+):
+    path = _record(tmp_path, src)
+    other = path.with_name("1.json")
+    other.write_text(json.dumps({**json.loads(path.read_text()), "pid": 1}))
+    monkeypatch.setattr(ST, "_alive", lambda _pid: True)
+    (src / "mod.py").write_text("X = 22\n")
+    _patch(path, **change)
+    rows = {r["pid"]: r["class"] for r in UL.servers(tmp_path)}
+    assert rows == {1: UL.SOFT, os.getpid(): UL.UNKNOWN}, "and the other server is still judged"
+
+
+def test_a_server_is_listed_once_whatever_other_names_its_file_has(tmp_path, src):
+    path = _record(tmp_path, src)
+    path.with_name(f"0{path.name}").write_text(path.read_text())
+    assert len(UL.servers(tmp_path)) == 1 and len(ST.records(tmp_path)) == 1
 
 
 def _crowd(tmp_path, src, monkeypatch, n):
