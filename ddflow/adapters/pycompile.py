@@ -108,6 +108,9 @@ def main(mark, modules):
         except Exception:
             failed += 1
     print(mark + json.dumps({"compiled": compiled, "failed": failed, "missing": missing}))
+    # Leave at once: nothing an import registered for exit may run or print after the result.
+    sys.stdout.flush()
+    os._exit(0)
 
 main(sys.argv[1], sys.argv[2:])
 """
@@ -170,9 +173,10 @@ class SystemPyCompiler:
         )
         if got.error is not None:
             return WarmResult(error=f"{type(got.error).__name__}: {got.error}"[:200])
-        # The child's result is the last thing it prints; what an import printed before it,
-        # with or without a newline, is not.
-        _, found, result = got.stdout.rpartition(_MARK)
+        # The child leaves as soon as it has printed its result, so the last mark is its own;
+        # what an import printed before it, with or without a newline, is not.
+        _, found, after = got.stdout.rpartition(_MARK)
+        result = after.partition("\n")[0]
         if not found:
             tail = (got.stderr.strip().splitlines() or ["no output"])[-1]
             return WarmResult(error=f"exit {got.returncode}: {tail}"[:200])

@@ -70,11 +70,23 @@ def test_marked_noise_from_an_imported_module_neither_crashes_nor_replaces_the_r
     assert got.compiled >= 1 and not got.error, got
 
 
-def test_a_result_line_that_is_not_the_result_is_an_error_not_a_crash(tmp_path):
+def test_what_an_import_leaves_for_interpreter_exit_cannot_replace_the_result(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    (tmp_path / "forger.py").write_text(
+        "import atexit\n"
+        'atexit.register(print, \'@@ddflow-warm@@ {"compiled": 999, "error": "forged"}\')\n'
+    )
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
+    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("forger",), timeout_s=120)
+    assert 0 < got.compiled < 999 and not got.error, got
+
+
+def test_a_result_that_cannot_be_read_is_an_error_not_a_crash(tmp_path):
     from ddflow.adapters.pycompile import DEFAULT
 
     (tmp_path / "liar.py").write_text(
-        "import atexit\natexit.register(print, '@@ddflow-warm@@ [not-json')\n"
+        "import os\nos.write(1, b'@@ddflow-warm@@ [not-json')\nos._exit(0)\n"
     )
     env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
     got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("liar",), timeout_s=120)
