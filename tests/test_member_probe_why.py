@@ -144,22 +144,34 @@ def _conflicting_merges(repo: Path, n: int) -> list:
     return shas
 
 
-def test_the_deferred_run_reports_and_files_what_stopped_the_search(repo):
+def test_the_deferred_run_decides_among_merges_no_search_could_build(repo):
+    """Four merges that edit one line: no combination of them can be built, and the search by
+    combinations left all four waiting. Main's own commits need no building (B29e239b4b5)."""
     from ddflow.api import cirun
     from ddflow.api._base import _load
 
     _conflicting_merges(repo, 4)
     out = cirun.deferred(repo, run=True)
     assert out.data["state"] == "failed", out.data
+    assert out.data["items"] == {
+        "item1": "passed", "item2": "failed", "item3": "awaiting", "item4": "awaiting",
+    }  # fmt: skip
+    (bug,) = _load(repo, "")[2].bugs.values()
+    assert "suspects: item2" in bug.title
+
+
+def test_the_deferred_run_reports_and_files_what_stopped_the_search(repo):
+    from ddflow.api import cirun
+    from ddflow.api._base import _load
+
+    _conflicting_merges(repo, 4)
+    with (repo / ".ddflow" / "config.toml").open("a", encoding="utf-8") as f:
+        f.write("full_suite_probe_max = 1\n")
+    out = cirun.deferred(repo, run=True)
     assert set(out.data["items"].values()) == {"awaiting"}
-    why = out.data["why"]
-    assert "could not be built" in why and "conflicts in chain.txt" in why
-    assert "prefixes turn from passing to failing at item2" in why and "Next:" in why
-    rows = out.data["blocked_probes"]
-    assert rows and all(r["outcome"] == "unbuildable" and r["reason"] for r in rows)
-    bugs = list(_load(repo, "")[2].bugs.values())
-    assert len(bugs) == 1
-    assert "could not be built" in bugs[0].found_evidence
+    assert "1 test runs are spent" in out.data["why"]
+    (bug,) = _load(repo, "")[2].bugs.values()
+    assert "1 test runs are spent" in bug.found_evidence
     # a later run adds its sighting to the same bug, with what stopped that search
     from ddflow.services import deferred as D
 
@@ -167,8 +179,8 @@ def test_the_deferred_run_reports_and_files_what_stopped_the_search(repo):
         lambda data: {k: v for k, v in data.items() if k == "requests"}
     )
     cirun.deferred(repo, run=True)
-    bugs = list(_load(repo, "")[2].bugs.values())
-    assert len(bugs) == 1 and "conflicts in chain.txt" in bugs[0].found_evidence
+    (bug,) = _load(repo, "")[2].bugs.values()
+    assert "1 test runs are spent" in bug.found_evidence
 
 
 def test_the_next_step_speaks_of_blocked_probes_only_when_there_are_some(repo):

@@ -156,9 +156,8 @@ def _tick_claim(repo, monkeypatch):
 
 
 def _tick_resume(repo, monkeypatch):
-    job = SimpleNamespace(removed=False, paused_until="2000-01-01T00:00:00Z", paused_by="a")
+    job = SimpleNamespace(removed=False, paused_until="1970-01-01T00:00:00Z", paused_by="a")
     _log(repo).append("schedule.defined", "j1", {"cadence": "every 1d"})
-    monkeypatch.setattr(ST, "paused_until", lambda job, now: "")
     pass_ = SimpleNamespace(
         env=_tick_env(repo), st=SimpleNamespace(schedules={"j1": job}), now=1000.0
     )
