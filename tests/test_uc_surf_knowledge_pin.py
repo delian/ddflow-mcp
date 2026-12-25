@@ -182,11 +182,7 @@ def _table(repo: Path) -> dict[str, list]:
     return rows
 
 
-def test_the_executor_commands_print_what_the_handwritten_ones_did(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # conftest's value is one an agent's command drops with a warning (`approvals.env_guard`)
-    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
+def test_the_executor_commands_print_what_the_handwritten_ones_did(repo: Path) -> None:
     got = _table(repo)
     if os.environ.get("U1_PIN_RECORD"):
         TABLE.parent.mkdir(exist_ok=True)
