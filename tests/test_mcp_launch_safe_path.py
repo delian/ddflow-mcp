@@ -15,6 +15,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections import Counter
@@ -139,7 +140,7 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
     offload = ROOT / "ddflow/surfaces/mcp/_offload.py"
     seen += _argvs(offload.read_text(encoding="utf-8"))
     MU.execute(server, lambda _exe, argv, _env: seen.append(argv))
-    seen.append(MT._worker_command(repo, repo / "job.json").split()[1:])
+    seen.append(shlex.split(MT._worker_command(repo, repo / "job.json"))[1:])
     monkeypatch.setenv(SH.FALLBACK_ENV, "0")
     monkeypatch.setattr(os, "execv", lambda _exe, argv: seen.append(argv))
     SH.main(["--repo", str(repo)])
@@ -148,40 +149,41 @@ def test_the_processes_a_server_starts_are_safe(repo, monkeypatch):
         assert _safe(argv), argv
 
 
-def _safe(argv: list[str]) -> bool:
-    """`-P` counts before `-m` or `-c`; after it, it is the module's own argument."""
-    words = iter(argv)
-    for word in words:
-        if word in ("-X", "-W"):
-            next(words, "")  # its value, whatever it looks like
-        elif word in ("-P", "-m", "-c"):
-            return word == "-P"
-    return False
-
-
 #: An element that is an interpreter, by whatever name it is held.
 PYTHON = re.compile(r"sys\.executable|python|interpreter", re.I)
 
 
+def _start(words: list[str]) -> tuple[str, str]:
+    """(what the list starts: a ddflow module, `-c`, or a <name> that holds one; the options that
+    Python takes before it), read with the parser `doctor` uses; ("", "") for another program."""
+    for at in range(len(words) + 1):
+        ran, flags = LA._module_run(words[at:])
+        if ran.partition(".")[0] == "ddflow":
+            return ran, flags
+        if ran == "-c" and any(w.startswith(("from ddflow", "import ddflow")) for w in words):
+            return ran, flags
+        # A name may hold any module: it counts after an interpreter, or after names alone, which
+        # may hold one. After a word (`git commit -m <text>`) it is another program's.
+        if ran.startswith("<") and at:
+            if PYTHON.search(words[at - 1]) or all(w.startswith("<") for w in words[:at]):
+                return ran, flags
+    return "", ""
+
+
+def _safe(argv: list[str]) -> bool:
+    ran, flags = _start(argv)
+    return bool(ran) and bool({"P", "I"} & set(flags))
+
+
 def _argvs(source: str) -> list[list[str]]:
-    """The argument lists in ``source`` that start Python on ddflow, or an interpreter with `-m`
-    on a module only a variable names."""
-    out = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, (ast.List, ast.Tuple)):
-            words = [e.value if isinstance(e, ast.Constant) else "" for e in node.elts]
-            text = [w for w in words if isinstance(w, str)]
-            for flag, code in (("-m", ("ddflow",)), ("-c", ("from ddflow", "import ddflow"))):
-                if flag in text[:-1] and text[text.index(flag) + 1].startswith(code):
-                    out.append(text)
-            if "-m" in words[:-1] and words[words.index("-m") + 1] == "":
-                # only names before the options: an interpreter held in one; a word there
-                # (`git commit -m`) is another program
-                head = [w for w in words[: words.index("-m")] if not str(w).startswith("-")]
-                named = bool(head) and not any(head)
-                if named or any(PYTHON.search(ast.unparse(e)) for e in node.elts):
-                    out.append(text)
-    return out
+    """The lists in ``source`` that start ddflow, or a module only a name holds; an element that
+    is no literal is written <as it stands there>."""
+    lists = [n for n in ast.walk(ast.parse(source)) if isinstance(n, (ast.List, ast.Tuple))]
+    words = [
+        [str(e.value) if isinstance(e, ast.Constant) else f"<{ast.unparse(e)}>" for e in n.elts]
+        for n in lists
+    ]
+    return [w for w in words if _start(w)[0]]
 
 
 #: How many starts without `-P` each module may have: children that run in the project's primary
@@ -422,9 +424,26 @@ def test_an_old_entry_of_every_agent_is_repaired_to_what_adopt_writes(repo, monk
     assert LA.check_mcp(repo) == []
 
 
-def test_the_scan_wants_the_flag_before_the_module():
-    lines = """[sys.executable, "-m", "ddflow", "-P"], (sys.executable, "-P", "-m", MODULE),
-    [sys.executable, "-X", "-P", "-m", "ddflow"], [interpreter, "-m", module],
-    [exe, "-m", module], [sys.executable, "-X", "-W", "-P", "-m", "ddflow"],
-    ["git", "commit", "-m", text], ["commit-tree", tree, "-m", text]"""
-    assert [_safe(a) for a in _argvs(f"x = [{lines}]")] == [False, True, False, False, False, True]
+@pytest.mark.parametrize(
+    ("line", "safe"),
+    [
+        ('[sys.executable, "-m", "ddflow", "-P"]', False),
+        ('(sys.executable, "-P", "-m", MODULE)', True),
+        ('[sys.executable, "-X", "-P", "-m", "ddflow"]', False),
+        ('[sys.executable, "-X", "-W", "-P", "-m", "ddflow"]', True),
+        ('[interpreter, "-m", module]', False),
+        ('[executable, "-X", "dev", "-m", module]', False),
+        ('[executable, "-X", "dev", "-P", "-m", module]', True),
+        ('[sys.executable, "-Pc", "import ddflow"]', True),
+        ('[sys.executable, "-Ec", "import ddflow"]', False),
+        ('["env", f"PYTHONPATH={root}", sys.executable, "-m", MODULE]', False),
+        ('["-P", "-m", "ddflow.mcpshim.shim"]', True),
+        ('["git", "commit", "-m", text]', None),
+        ('["commit-tree", tree, "-m", text]', None),
+        ('[sys.executable, "-m", "pytest"]', None),
+    ],
+)
+def test_the_scan_reads_a_line_as_python_does(line, safe):
+    """None: the line starts neither ddflow nor a module only a name holds."""
+    found = [_safe(argv) for argv in _argvs(f"x = {line}")]
+    assert found == ([] if safe is None else [safe])
