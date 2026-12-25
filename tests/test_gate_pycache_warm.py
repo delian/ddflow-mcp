@@ -17,7 +17,6 @@ import pytest
 
 from ddflow.config import Config
 from ddflow.services.gates import GateDef, run_command_gate
-from ddflow.services.gates import pycache_warm as PW
 
 # Says what the gate's own process finds in the private cache for `probe_pkg.<name>`.
 LOOK = """
@@ -121,16 +120,3 @@ def test_a_warm_up_that_hangs_is_cut_and_changes_no_outcome(tree):
 def test_a_failing_gate_still_fails_with_the_cache_warmed(tree):
     outcome, ev = _run(tree, "-c 'raise SystemExit(1)'", _cfg())
     assert outcome == "failed", ev
-
-
-def test_the_trees_own_virtualenv_is_the_interpreter_for_a_runner(tmp_path):
-    venv = tmp_path / ".venv" / "bin"
-    venv.mkdir(parents=True)
-    (venv / "python").symlink_to(sys.executable)
-    env = {"PATH": "/nonexistent"}
-    assert PW.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env) == str(venv / "python")
-    # an interpreter the command names wins
-    assert (
-        PW.interpreter([sys.executable, "-m", "pytest"], "pytest", tmp_path, env) == sys.executable
-    )
-    assert PW.interpreter(["pytest"], "pytest", tmp_path / "empty", env) is None

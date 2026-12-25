@@ -24,6 +24,15 @@ def _cases(c, tmp: Path) -> None:
     assert got.compiled >= 1 and got.failed == 0 and not got.error
     assert got.missing == ("no_such_mod",)
     # No private prefix: nothing may be written beside the sources.
+    venv = tmp / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(sys.executable)
+    nowhere = {"PATH": "/nonexistent"}
+    assert c.interpreter(["uv", "run", "pytest"], "pytest", tmp, nowhere) == str(venv / "python")
+    # an interpreter the command names wins
+    named = [sys.executable, "-m", "pytest"]
+    assert c.interpreter(named, "pytest", tmp, nowhere) == sys.executable
+    assert c.interpreter(["pytest"], "pytest", tmp / "empty", nowhere) is None
     bare = c.warm(sys.executable, cwd=tmp, env={"PATH": ""}, modules=("m",), timeout_s=120)
     assert bare.error and not bare.compiled
     gone = c.warm(str(tmp / "no-python"), cwd=tmp, env=env, modules=("m",), timeout_s=120)
@@ -48,3 +57,25 @@ def test_the_default_adapter_passes_the_pycompile_cases(tmp_path, monkeypatch):
 
 def test_the_fake_passes_the_pycompile_cases():
     pycompile_cases(FakePyCompiler())
+
+
+def test_marked_noise_from_an_imported_module_neither_crashes_nor_replaces_the_result(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    (tmp_path / "noisy.py").write_text(
+        "import sys\nsys.stdout.write('@@ddflow-warm@@ not-json\\nno newline ')\n"
+    )
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
+    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("noisy",), timeout_s=120)
+    assert got.compiled >= 1 and not got.error, got
+
+
+def test_a_result_line_that_is_not_the_result_is_an_error_not_a_crash(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    (tmp_path / "liar.py").write_text(
+        "import atexit\natexit.register(print, '@@ddflow-warm@@ [not-json')\n"
+    )
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
+    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("liar",), timeout_s=120)
+    assert got.error and not got.compiled, got

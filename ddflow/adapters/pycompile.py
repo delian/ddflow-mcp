@@ -4,19 +4,23 @@ The default adapter runs that interpreter once. It imports the named modules to 
 they load, adds every file of a named package that lives under `cwd` (imports made later, inside
 a command, are only there), and compiles each source with CHECKED_HASH, so a loaded pyc is
 compared with a hash of its source and is never stale. Without a `PYTHONPYCACHEPREFIX` in `env`
-it writes nothing: the caller's own `__pycache__` directories are never touched.
+it writes nothing: the caller's own `__pycache__` directories are never touched. It also says
+which interpreter a command line will use, which is a matter of files on PATH and in the tree.
 Stdlib only, no other ddflow layer.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from . import proc
+from .env import PATH_SEP
 from .ports import port
 
 
@@ -31,10 +35,19 @@ class WarmResult:
     error: str = ""
 
 
+_PYTHON = re.compile(r"python(\d+(\.\d+)?)?(\.exe)?$")
+
+
 @port
 @runtime_checkable
 class PyCompiler(Protocol):
     """Precompiling for a child interpreter. Home: `ddflow.adapters.pycompile`; fake `FakePyCompiler`."""
+
+    def interpreter(
+        self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
+    ) -> str | None:
+        """The interpreter a command (`words`, run from `cwd` with `env`) will use, where
+        `runner` is its word that starts Python; None when none is found."""
 
     def warm(
         self,
@@ -100,8 +113,44 @@ main(sys.argv[1], sys.argv[2:])
 """
 
 
+def _shebang(path: str) -> str | None:
+    """The python a script names in its first line, or None."""
+    try:
+        with Path(path).open("rb") as fh:
+            line = fh.readline(512)
+    except OSError:
+        return None
+    if not line.startswith(b"#!"):
+        return None
+    words = line[2:].decode("utf-8", "replace").split()
+    return next((w for w in words if _PYTHON.match(Path(w).name)), None)
+
+
 class SystemPyCompiler:
     """The default adapter: one child of the target interpreter. Stateless."""
+
+    def interpreter(
+        self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
+    ) -> str | None:
+        """The python the command names, else the tree's own virtualenv, else the python the
+        runner's script names, else `python3` on PATH. A wrong guess costs the warm-up and
+        changes nothing: each version has its own cache file names."""
+        dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
+
+        def found(word: str) -> str | None:
+            """`word` as an executable file: itself (from `cwd`) when a path, else on PATH."""
+            places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
+            return next((str(p) for p in places if p.is_file() and os.access(p, os.X_OK)), None)
+
+        for word in words:
+            if _PYTHON.match(Path(word).name) and (python := found(word)):
+                return python
+        for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
+            if venv.is_file():
+                return str(venv)
+        script = found(runner)
+        named = _shebang(script) if script else None
+        return (found(named) if named else None) or found("python3")
 
     def warm(
         self,
@@ -121,11 +170,16 @@ class SystemPyCompiler:
         )
         if got.error is not None:
             return WarmResult(error=f"{type(got.error).__name__}: {got.error}"[:200])
-        line = next((ln for ln in got.stdout.splitlines() if ln.startswith(_MARK)), "")
-        if not line:
+        # The child's result is the last thing it prints; what an import printed before it,
+        # with or without a newline, is not.
+        _, found, result = got.stdout.rpartition(_MARK)
+        if not found:
             tail = (got.stderr.strip().splitlines() or ["no output"])[-1]
             return WarmResult(error=f"exit {got.returncode}: {tail}"[:200])
-        data = json.loads(line[len(_MARK) :])
+        try:
+            data = dict(json.loads(result))
+        except (ValueError, TypeError):
+            return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
         return WarmResult(
             compiled=data.get("compiled", 0),
             failed=data.get("failed", 0),
