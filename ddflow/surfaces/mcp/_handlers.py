@@ -42,6 +42,7 @@ from ._core import (
     RESOURCE_BY_URI,
     RESOURCES,
     _default_agent,
+    _identity,
     _modern_identify_note,
     _surf,
     busy_after_s,
@@ -430,7 +431,9 @@ class _Handlers:
             except surf.AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
             # a fresh process gets what is left, not a bound of its own (0 would mean "none")
-            with noting_private() as left_out:
+            # a lane's tree does not make an unnamed caller the lane that ends (Bc77e8fc65a)
+            tree = _identity().tree_identity(call.name.removeprefix("ddflow_"))
+            with tree, noting_private() as left_out:
                 reply = self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
             return _say_left_out(reply) if left_out else reply
 
