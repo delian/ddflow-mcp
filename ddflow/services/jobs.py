@@ -164,10 +164,26 @@ class Status:
 
 #: The global options of `ddflow` that take their value as the next word.
 _GLOBAL_VALUES = frozenset({"--repo", "--agent", "--reason"})
+#: What may stand right before the program a command runs.
+_RUNS_NEXT = frozenset({"&&", "||", "|", "&", "(", "-m", "run", "exec", "env", "nohup", "time"})
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 #: A job's command may be a script handed to one of these.
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 #: `ddflow review <verb>` that reads or settles a round and records none.
 _REVIEW_READS = frozenset({"show", "status", "triage"})
+
+
+def _starts_command(before: list[str]) -> bool:
+    """Whether the word after ``before`` is run, not passed as data (`echo ddflow review X`): it
+    is the first word, or follows a separator, a variable or a program that runs what follows."""
+    last = before[-1] if before else ""
+    return (
+        not before
+        or last.endswith(";")
+        or last in _RUNS_NEXT
+        or bool(_ASSIGNMENT.match(last))
+        or (Path(before[0]).name == "timeout" and last[:1].isdigit())
+    )
 
 
 def runs_review(command: str) -> bool:
@@ -181,7 +197,7 @@ def runs_review(command: str) -> bool:
     if words and Path(words[0]).name in _SHELLS:  # `sh -c '... ddflow review X'`: its script
         return any(runs_review(w) for w in words[1:])
     for at, word in enumerate(words):
-        if Path(word).name != "ddflow":
+        if Path(word).name != "ddflow" or not _starts_command(words[:at]):
             continue
         rest = words[at + 1 :]
         while rest and rest[0].startswith("-"):  # global options, and the value one may take

@@ -458,10 +458,11 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     agent: str,
     on_progress,
 ) -> O.Outcome:
-    """Block the caller (a lane) until ``job`` (a detached review's run handle) is over,
-    renewing its own leases all the while. Ready when the job's process has finished --
-    a detached review records its round before it exits, so "finished" means "recorded" --
-    with ``next_actions`` naming what to do with the round. Refused up front, and never
+    """Block the caller (a lane) until ``job`` (a detached review's run handle, or any other
+    recorded job) is over, renewing its own leases all the while. A review of an item is ready
+    when it is over AND recorded a round since it started, with ``next_actions`` naming what to
+    do with the round; any other job is ready when it is over, whatever its exit code, and
+    ``next_actions`` points at its log. Refused up front, and never
     slept on, when the job is unknown or runs on another host, or when the deadline
     passes with it still running.
     """

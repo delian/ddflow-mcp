@@ -158,6 +158,12 @@ def _plain(command: str = "uv run pytest -q", round_at: str | None = None) -> St
     return st
 
 
+def test_a_job_that_only_prints_the_words_is_a_plain_job(monkeypatch):
+    monkeypatch.setattr(J, "status", lambda job: J.Status("exited", "exited 0 (from its log)", 0))
+    v = WA._judge_job(_plain("echo ddflow review fix-X"), "J1", 0.0)
+    assert v["status"] == "ready", v["why"]
+
+
 @pytest.mark.parametrize("round_at", [None, "2026-01-02T00:00:00Z"], ids=["no-round", "a-round"])
 @pytest.mark.parametrize(
     "over",
@@ -198,6 +204,11 @@ def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, 
         ("sh -c 'cd /x && ddflow review fix-X'", True),
         ("python3 -m ddflow review fix-X --intent 'what the change does'", True),
         ("git commit -m 'run ddflow review fix-X first'", False),
+        ("cd /x; A=1 ddflow review fix-X", True),
+        ("timeout 600 ddflow review fix-X", True),
+        ("uv run ddflow review fix-X", True),
+        ("echo ddflow review fix-X", False),
+        ("printf '%s\\n' ddflow review fix-X", False),
         ("ddflow review show fix-X", False),
         ("ddflow gate run fix-X ci", False),
         ("ddflow note review", False),
