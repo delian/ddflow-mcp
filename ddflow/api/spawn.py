@@ -79,7 +79,9 @@ def _route(repo: Path, spec: P.Spec) -> P.RouteInfo | None:
     if not isinstance(ep, E.Endpoint):
         return P.RouteInfo(spec.route, "", problem=str(getattr(ep, "reason", "") or "unavailable"))
     key_ok = bool(E.resolve_key(ep)) if ep.api_key_env else True  # a keyless endpoint needs none
-    return P.RouteInfo(spec.route, E.model_arg(ep), ep.api_key_env, key_ok)
+    return P.RouteInfo(
+        spec.route, E.model_arg(ep), ep.api_key_env, key_ok, own_endpoint=bool(ep.base_url)
+    )
 
 
 def _item_and_brief(

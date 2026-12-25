@@ -167,9 +167,7 @@ def test_the_session_off_phrase_turns_it_off_for_that_session_only(proj):
     assert _stop(proj, sid="s-1").get("decision") == "block"
 
 
-def test_a_stop_without_a_session_id_is_never_continued(proj, monkeypatch):
-    # conftest's value is one an agent's command drops with a warning (`approvals.env_guard`)
-    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
+def test_a_stop_without_a_session_id_is_never_continued(proj):
     code, out, err = _hook(proj, "stop", {"stop_hook_active": False})
     # the hook contract for a stop with nothing to attribute it to is silence on both streams
     # (tests/test_hook_core.py::test_events_without_a_handler_yet_are_accepted_and_silent)
