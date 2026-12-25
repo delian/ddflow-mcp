@@ -30,10 +30,19 @@ from ddflow.services.lanes import registry as REG
 from ddflow.services.leases import lifecycle as LC
 
 #: The claims of `proj` are made now, so the machine came up after them: "now" here is the future.
-BOOT = time.time() + 1000.0
+#: `_boot` sets it for each test.
+BOOT = 0.0
 
 
-def _write_restart(repo: Path, previous="aaaaaaaa-1", cur="bbbbbbbb-2", boot=BOOT) -> None:
+@pytest.fixture(autouse=True)
+def _boot(monkeypatch):
+    """Taken when the test starts, not when pytest imports this file: in a suite that runs for more
+    than 1000 s the claims were made after such a boot, and a lease as new as that is kept."""
+    monkeypatch.setattr(sys.modules[__name__], "BOOT", time.time() + 1000.0)
+
+
+def _write_restart(repo: Path, previous="aaaaaaaa-1", cur="bbbbbbbb-2", boot=None) -> None:
+    boot = BOOT if boot is None else boot
     p = repo / ".ddflow" / "local" / "restart.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(
@@ -79,8 +88,8 @@ def _events(repo: Path, kind: str) -> list[dict]:
     return out
 
 
-def _settle(repo: Path, now: float = BOOT + 120):
-    return RS.settle(repo, EventLog(repo, "ddflow"), Config.load(repo), now=now)
+def _settle(repo: Path, now: float | None = None):
+    return RS.settle(repo, EventLog(repo, "ddflow"), Config.load(repo), now=now or BOOT + 120)
 
 
 def test_no_restart_record_settles_nothing(proj):
