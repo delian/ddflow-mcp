@@ -460,8 +460,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return lanes_log(Path(repo), lane, cfg, log.read_all(), iolog)
     at = time.time() if now is None else now
     events = log.read_all()
-    limit = limit_now(Path(repo), log, cfg, st, events)
-    offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at, events=events)
+    limit = limit_now(Path(repo), log, cfg, st)
+    offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
     ledger = LN.build(events, st, cfg, at, offer, probe=_live_run(Path(repo)))
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
