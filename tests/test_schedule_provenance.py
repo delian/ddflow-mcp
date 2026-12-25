@@ -62,7 +62,7 @@ def test_a_file_job_names_who_saw_it_first_and_who_saw_its_triggers_change(proj,
     assert code == 0 and "made by" not in line and "  changed by" not in line, (line, err)
     assert "first seen by lane-a" in line and "new triggers first seen by lane-b" in line
     text = run_cli(proj, "schedule", "show", "yearly")[1]
-    assert "by lane-b (triggers, first seen by a tick)" in text
+    assert "by lane-b (triggers, these were first seen by a tick)" in text
 
 
 def test_a_file_job_never_shows_an_older_sighting_as_its_last_change(proj, runs):  # noqa: F811
@@ -195,3 +195,26 @@ def test_a_file_job_without_a_time_trigger_promises_no_sighting(proj):  # noqa: 
     o = _shown(proj, "sweep", now_clock())
     assert o["created"] == {"how": "in a file; nothing records who wrote it"}
     assert o["changed"] == {}
+
+
+def test_an_outcome_whose_claim_is_not_here_yet_keeps_its_end_and_duration(proj):  # noqa: F811
+    """The claim can be in another clone's shard: the run did start."""
+    define(proj, "audit")
+    EventLog(proj, "lane-a").append(
+        "schedule.fire.finished",
+        "audit",
+        {"job": "audit", "key": "audit@y", "outcome": "ran", "now": 1000.0, "took_s": 7.0},
+    )
+    h = _shown(proj, "audit", now_clock())["last_fire"]
+    assert h["started"] == "" and h["ended"] and h["took_s"] == 7.0
+
+
+def test_triggers_changed_to_and_fro_claim_no_last_change(proj, runs):  # noqa: F811
+    """A, B, A, B: the second B is in no record, so the row speaks of the first sighting only."""
+    clk = now_clock()
+    for every, agent in (("1d", "a"), ("2d", "b"), ("1d", "c"), ("2d", "d")):
+        _file_job(proj, "yearly", f'every = "{every}"')
+        _tick(proj, clk, f"lane-{agent}")
+        clk.advance(MINUTE)
+    changed = _shown(proj, "yearly", clk)["changed"]
+    assert changed["by"] == "lane-b" and changed["how"] == "these were first seen by a tick"

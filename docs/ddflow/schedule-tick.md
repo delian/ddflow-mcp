@@ -111,7 +111,8 @@ finding once, through the wake sink (`services/schedule_doctor.alerts_stage`).
 - **created** and **changed**: when and by whom, and which fields the last change touched. For a job in a
   file the log does not know who wrote it. With a time trigger it shows the first tick that saw it, and the
   first that saw its present triggers; the list then says `first seen by`, never `made by`. Triggers changed
-  back to earlier ones, or not yet seen by a tick, show no time. Without a time trigger no tick records it,
+  back to earlier ones, or not yet seen by a tick, show no time. Only the first sighting of each set of
+  triggers is recorded, so after changes to and fro the row is older than the last change. Without a time trigger no tick records it,
   and the row says so. A `[cadence]` pass is a setting; nobody is on record for it.
 - **history**, newest last: when each occurrence was due and started, its outcome, who ran it, how long it
   took and through which call (`via`). `last_fire` is the newest one; `schedule list` shows it too.

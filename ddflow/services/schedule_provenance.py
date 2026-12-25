@@ -18,6 +18,7 @@ from . import schedule as SV
 from . import schedule_spec as SP
 
 FIRST_SEEN = "first seen by a tick"
+THESE_SEEN = "these were first seen by a tick"
 UNSEEN = "not seen by a tick yet"
 IN_A_FILE = "in a file; nothing records who wrote it"
 CHANGED_BACK = "changed back to earlier triggers; when is not recorded"
@@ -52,13 +53,22 @@ def _sighting(e: Mapping[str, Any]) -> dict[str, Any]:
 
 def _file_change(seen: Mapping[str, Any], first: Mapping[str, Any], d: SV.Defined) -> dict:
     """What is known of the last change of a file job's triggers. Only the first sighting of each set
-    of triggers is recorded, so a set that came back, or that no tick saw yet, has no time."""
+    of triggers is recorded: a set that came back, or that no tick saw yet, has no time, and one that
+    was changed to and fro shows its first sighting, which the row says."""
     present = seen.get(SP.trigger_digest(d.job))
     if present is None:
         return {"fields": ["triggers"], "how": UNSEEN}
     if any(e["now"] > present["now"] for e in seen.values()):
         return {"fields": ["triggers"], "how": CHANGED_BACK}
-    return {} if present is first else {**_sighting(present), "fields": ["triggers"]}
+    return (
+        {}
+        if present is first
+        else {
+            **_sighting(present),
+            "fields": ["triggers"],
+            "how": THESE_SEEN,
+        }
+    )
 
 
 def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
@@ -67,7 +77,7 @@ def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
     never started (a skip) has neither a start nor an end. ``at`` is when the outcome was recorded."""
     state, began = e.get("state", ""), e.get("claimed_now")
     # an interrupted run is closed by the tick that noticed it: when it ended, nobody knows
-    ended = bool(began) and state not in (SF.CLAIMED, SF.INTERRUPTED)
+    ended = state not in (SF.CLAIMED, SF.INTERRUPTED) and (bool(began) or state != SF.SKIPPED)
     row: dict[str, Any] = {
         "key": e.get("key", ""),
         "state": state,
