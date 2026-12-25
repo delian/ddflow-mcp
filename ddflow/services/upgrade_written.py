@@ -43,24 +43,46 @@ def _stored_id(repo: Path, rel: str) -> str | None:
     return out if r.ok and out else None
 
 
-def digests(repo: Path, paths: Iterable[Path]) -> dict[str, str | None]:
+#: What was hashed before in one run: path -> (SHA-256 of the bytes then, the digest they gave).
+Known = dict[str, tuple[str, str]]
+
+
+def _digest_of(repo: Path, path: Path, rel: str, known: Known | None) -> str:
+    """The digest of ``path``. With ``known``, git is asked again only when the bytes changed since
+    (judged by the bytes: size and time can both stay the same)."""
+    raw = digest(path.read_bytes())
+    if known is not None and rel in known and known[rel][0] == raw:
+        return known[rel][1]
+    found = _stored_id(repo, rel) or raw
+    if known is not None:
+        known[rel] = (raw, found)
+    return found
+
+
+def digests(repo: Path, paths: Iterable[Path], known: Known | None = None) -> dict[str, str | None]:
     """``{repo-relative path: digest, or None when it is absent}``. The digest is the blob id git
     would store for the file (so a clean filter or autocrlf, which change the bytes on `git add`,
-    do not make the output look edited); the SHA-256 of the bytes when git cannot say."""
+    do not make the output look edited); the SHA-256 of the bytes when git cannot say.
+
+    ``known`` is for a caller that asks after every step of one run: one git process per file and
+    change, not per step (B5ec4e53701). It does not see a git attribute that changes in between, so
+    the run's closing record is made without it."""
     out: dict[str, str | None] = {}
     for p in paths:
         rel = _rel(repo, p)
         if rel is None:
             continue
         try:
-            out[rel] = (_stored_id(repo, rel) or digest(p.read_bytes())) if p.is_file() else None
+            out[rel] = _digest_of(repo, p, rel, known) if p.is_file() else None
         except OSError:
             out[rel] = None
     return out
 
 
-def written(repo: Path, before: Mapping[str, str | None]) -> dict[str, str]:
+def written(
+    repo: Path, before: Mapping[str, str | None], known: Known | None = None
+) -> dict[str, str]:
     """The files named in ``before`` (path -> digest then) that exist now with other bytes
     (absent counts as different), with their digests now."""
-    now = digests(repo, [Path(repo) / rel for rel in before])
+    now = digests(repo, [Path(repo) / rel for rel in before], known)
     return {rel: d for rel, d in sorted(now.items()) if d is not None and before.get(rel) != d}

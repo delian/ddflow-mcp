@@ -292,8 +292,10 @@ def _stepper(
     everything the run has written so far, so a run that is interrupted (and never reaches its
     closing event) still leaves the digests of the files it changed."""
 
+    known: UW.Known = {}  # most steps write nothing: only a changed file is hashed again
+
     def on_step(rec: dict[str, Any]) -> None:
-        _step(log, run, rec, watch.progress, UW.written(repo, before))
+        _step(log, run, rec, watch.progress, UW.written(repo, before, known))
 
     return on_step
 
