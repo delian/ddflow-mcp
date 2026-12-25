@@ -16,7 +16,6 @@ derives and sends (services); `api/ask_wake` adds the resume (api)."""
 
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -176,16 +175,17 @@ def unsent(repo: Path, notes: list[Notice], st, cfg) -> list[Notice]:
     new, never for each ask `owed` looks at."""
     rows = asks_of(st)
     new = [n for n in notes if not _marker(repo, n).exists()]
-    return [n for n in new if _believed(rows.get(n.ask), cfg)]
+    return [n for n in new if _believed(rows, rows.get(n.ask), cfg)]
 
 
-def _believed(row: dict[str, Any] | None, cfg) -> bool:
-    """Whether the answer in ``row`` holds, or there is none to doubt: a hand-written event must
-    not send its asker to spend it (Ba51d7f6f4d)."""
-    if row is None or row["state"] != ANSWERED:
+def _believed(rows: dict[str, dict[str, Any]], row: dict[str, Any] | None, cfg) -> bool:
+    """Whether the answer that settled ``row`` holds, or there is none to doubt: a hand-written
+    event must not send its asker, or the asker of a request it closed, to spend it
+    (Ba51d7f6f4d). A standing rule's answer to an equivalent request is no person's and no forgery."""
+    if row is not None and row["state"] == SUPERSEDED:
+        row = rows.get(row.get("superseded_by", ""))
+    if row is None or row["state"] != ANSWERED or row["policy"]:
         return True
-    for channel in ("harness", "signed"):  # deferred: they register their proof check, and a
-        importlib.import_module(f"{__package__}.{channel}")  # heartbeat with no news needs none
     return not unproven(row, cfg)
 
 
