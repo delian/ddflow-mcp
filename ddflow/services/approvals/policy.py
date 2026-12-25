@@ -17,6 +17,7 @@ operator on every use (`refusals` -> `_approved` with `notify`)."""
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -272,54 +273,56 @@ RULES: dict[str, Rule] = {
 }
 
 
-def _chose_window(row: dict[str, Any], cfg: Config) -> bool:
-    """Whether a person chose the standing window in this answer, and the channel still proves it:
-    the claim alone re-opened the window for a hand-written row (B490cd320a8)."""
-    return bool(row["opened_window"]) and not Q.unproven(row, cfg)
-
-
-#: How a standing rule's answer is recorded: `policy:<id>`.
-def window_start(state, cfg: Config, *, pins: bool = False) -> float:
-    """The start of the standing window: 0.0 before any IN-SCOPE standing rule has fired, else
-    the epoch of the LATEST in-scope standing auto-approval's ``answered_at`` -- the most
-    recent fire. In-scope means the answer's verb is inside `[approvals].standing_verbs`,
-    so a stale answer from a verb the window no longer covers cannot anchor it.     ``max``, never
-    the first: the window stays open for `[approvals].standing_window_s` after the newest fire,
-    re-anchoring on each new one so a later fire keeps it open past the opening fire's lapse
-    (the first-fire anchor would leave it permanently closed once `standing_window_s` passed and
-    no fire followed). A window the OPERATOR re-opened (an answer that picked the standing-window
-    choice in `approvals attest`) anchors it the same way, so a lapsed window can be re-opened
-    by the operator instead of being closed for good (B6e5e17ccda): the anchor is the newest of
-    the standing fires and the operator's re-opens. The fold KEEPS every ask row for the life of
-    the log (`use_ttl_s` bounds spending, not retention), so the anchor persists past an answer
-    TTL, and `approvals log`/`doctor` show what fired within it. The `pins.regenerate` rule has a
-    window of its OWN (``pins``): its fires anchor only it and the generic window ignores them, so
-    an agent's regenerations can never keep the window of `complete.force` and the like open; the
-    operator's re-open anchors both."""
-    starts = [
-        clock.epoch(r["answered_at"], default=0.0)
+def window_start(state, cfg: Config, *, at: float = math.inf) -> float:
+    """When the operator last opened the standing window (by ``at``): the epoch of the newest answer that
+    picked the standing-window choice, 0.0 when there is none. Only that proven choice opens it
+    (operator, Q2bc417a97d): an automatic approval neither opens nor extends it, so the window ends
+    `[approvals].standing_window_s` after the choice however much it is used (Be779453216), and a
+    record of an automatic approval, which carries no proof, is worth nothing here
+    (B74e98af992), nor is a claimed choice whose proof does not hold (B490cd320a8). Which verbs the open window covers is `[approvals].standing_verbs`,
+    whatever verb the choice was made on.
+    The fold keeps every ask row for the life of the log, so the start outlives the answer's TTL."""
+    chosen = [
+        (clock.epoch(r["answered_at"], default=0.0), r)
         for r in asks_of(state).values()
-        if r["answered_at"]
-        and r["verb"] in cfg.approvals.standing_verbs
-        and (_chose_window(r, cfg) or (r["policy"] and (r["verb"] == PINS_VERB) == pins))
-        and r["answered_by"] != f"policy:{RETRY_RULE_ID}"  # the retry rule never opens the window
+        if r["opened_window"] and r["answered_at"]
     ]
-    return max(starts, default=0.0)
+    # newest first, so only the choices that could count have their proof read
+    newest = sorted((c for c in chosen if c[0] <= at), key=lambda c: c[0], reverse=True)
+    return next((when for when, r in newest if not Q.unproven(r, cfg)), 0.0)
+
+
+def window_until(state, cfg: Config) -> float:
+    """When the window the operator last opened ends, 0.0 when none was ever opened."""
+    start = window_start(state, cfg)
+    return start + cfg.approvals.standing_window_s if start > 0.0 else 0.0
+
+
+def window_line(state, cfg: Config, now: float) -> str:
+    """The open window in one line for doctor, `approvals log` and the brief: when it ends and how
+    many automatic approvals it gave; "" when it is closed or no rule is switched on."""
+    until = window_until(state, cfg)
+    if not cfg.approvals.policy or now >= until:
+        return ""
+    since = until - cfg.approvals.standing_window_s
+    given = sum(
+        1
+        for r in asks_of(state).values()
+        if r["policy"]
+        and r["answered_by"] != f"policy:{RETRY_RULE_ID}"
+        and clock.epoch(r["answered_at"], default=0.0) >= since
+    )
+    return (
+        f"standing approval window: open until {clock.iso_at(until, timespec='seconds')}, "
+        f"{given} automatic approval(s) since the operator opened it"
+    )
 
 
 def _window_open(canon: Canon, state, cfg: Config, now: float) -> bool:
-    """Is the standing window open now, for ``canon``'s verb?
-
-    Open only when the verb is inside `[approvals].standing_verbs` (the generic T2 scope the
-    operator pre-authorised) and either the window has not opened yet -- this fire opens it,
-    anchored at ``now`` -- or the most recent in-scope standing fire was fewer than
+    """Is the standing window open now, for ``canon``'s verb? The verb must be inside
+    `[approvals].standing_verbs` and the operator must have opened the window less than
     `[approvals].standing_window_s` seconds ago."""
-    if canon.verb not in cfg.approvals.standing_verbs:
-        return False
-    start = window_start(state, cfg, pins=canon.verb == PINS_VERB)
-    if start <= 0.0:
-        return True
-    return now < start + cfg.approvals.standing_window_s
+    return canon.verb in cfg.approvals.standing_verbs and now < window_until(state, cfg)
 
 
 _WORK_ITEM_PREFIX = "  work item: "

@@ -20,6 +20,7 @@ from approvals_policy_support import (  # noqa: F401
     _proj_fixture,
     _record,
     _state,
+    open_window,
 )
 
 from ddflow.config import Config
@@ -49,8 +50,9 @@ def test_a_windowed_rule_stops_the_instant_the_window_lapses_and_a_person_is_ask
         policy_max_uses=99,
         standing_window_s=120,  # window below use_ttl_s (3600): lapse must be the WINDOW, not the TTL
     )
+    open_window(proj, cfg)
     first = C.operator_gate(log, cfg, canon)
-    assert first.ok  # opens the window, anchored now
+    assert first.ok
     # `claim_unavailable` answers a vanished/lapsed HOLDER (B-claim-unavailable-fires-past-deps):
     # give T1 a lapsed lease (holder gone, TTL long past) so this claim.force is the takeover the
     # rule documents -- never a no-holder item, which the rule must refuse, not auto-approve.
@@ -70,14 +72,18 @@ def test_a_windowed_rule_stops_the_instant_the_window_lapses_and_a_person_is_ask
     assert after.ask_id != first.ask_id  # a NEW, still-unanswered ask, not the opening one
 
 
-def test_a_later_standing_fire_reopens_a_window_the_opening_fire_has_lapsed(
-    proj,
-    monkeypatch,
-):
-    """B06c0d7b617: the window anchors at the LATEST in-scope standing fire, not the first. A
-    second standing fire still within the window re-anchors it, so once the OPENING fire is past
-    `standing_window_s` the window is open at the second fire's anchor -- the old ``min`` anchor
-    would have left it permanently closed."""
+def test_a_window_the_operator_never_opened_answers_nothing(proj):
+    """Q2bc417a97d: only the operator opens the window; the first use of a rule no longer does."""
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    got = C.operator_gate(EventLog(proj, "bot"), _cfg(policy=["complete_unavailable"]), canon)
+    assert not got.ok and got.ask_id
+    assert PO.window_start(_state(proj), _cfg()) == 0.0
+
+
+def test_use_never_extends_the_window(proj, monkeypatch):
+    """Be779453216: every automatic approval started the window again, so in use it never ended. It
+    ends at a fixed time counted from the operator's choice, and that time is said."""
     from datetime import timedelta
 
     frozen = _frozen_clock(monkeypatch)
@@ -85,22 +91,52 @@ def test_a_later_standing_fire_reopens_a_window_the_opening_fire_has_lapsed(
     _only_unavailable_gate(proj, "unavailable")
     canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
     cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
-    first = C.operator_gate(log, cfg, canon)
-    assert first.ok  # the opening fire opens the window, anchored now
-    frozen[0] = frozen[0] + timedelta(seconds=60)  # still within standing_window_s
-    second = C.operator_gate(log, cfg, canon)
-    assert second.ok  # a later fire re-anchors the window (max anchored), never locked at the first
-    # Past standing_window_s of the OPENING fire, but within it of the second: the window is
-    # open at the latest fire (so this fires) and would have lapsed at the first (min would fail).
-    frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s - 30)
-    got = C.operator_gate(log, cfg, canon)
-    assert got.ok and got.stamp["via"] == "policy"
+    open_window(proj, cfg)
+    for used in (1, 2):  # at 0 s and at 119 s
+        assert C.operator_gate(log, cfg, canon).ok
+        line = PO.window_line(_state(proj), cfg, frozen[0].timestamp())
+        assert "open until 2026-01-01T00:02:00" in line and f" {used} automatic" in line, line
+        assert line in AU.findings(_state(proj), cfg, now=frozen[0].timestamp())
+        assert line in AU.expiring_brief(_state(proj), cfg, now=frozen[0].timestamp())
+        frozen[0] = frozen[0] + timedelta(seconds=119 if used == 1 else 1)
+    assert not C.operator_gate(log, cfg, canon).ok, "120 s after the choice, used or not"
+    assert PO.window_line(_state(proj), cfg, frozen[0].timestamp()) == ""
+
+
+def test_a_hand_written_automatic_approval_never_reopens_the_window(proj, monkeypatch):
+    """B74e98af992: such a row carries no proof, so it must not count for anything."""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    _only_unavailable_gate(proj, "unavailable")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    open_window(proj, cfg)
+    assert C.operator_gate(log, cfg, canon).ok
+    frozen[0] = frozen[0] + timedelta(seconds=121)
+    ask_id = C.operator_gate(log, cfg, canon).ask_id
+    digest = asks_of(_state(proj))[ask_id]["digest"]
+    log.append(
+        "ask.answered",
+        ask_id,
+        {
+            "id": ask_id, "digest": digest, "by": "policy:complete_unavailable", "human": False,
+            "policy": True, "level": 1, "outcome": "approved", "via": "policy",
+            "source": "policy", "role": "policy", "coded": False,
+        },
+    )  # fmt: skip
+    assert asks_of(_state(proj))[ask_id]["policy"], "the premise"
+    other = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s2")
+    got = C.operator_gate(log, cfg, other)
+    assert not got.ok and got.ask_id, "a person is asked"
 
 
 def test_standing_verbs_scopes_what_the_window_covers(proj, monkeypatch):
     _frozen_clock(monkeypatch)
     log = EventLog(proj, "bot")
     canon = Canon(verb="complete.force", agent="bot", item="T1", state="s")
+    open_window(proj)
     cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_verbs=["claim.force"])
     assert not C.operator_gate(log, cfg, canon).ok  # complete.force is outside the window's scope
 
@@ -111,7 +147,8 @@ def test_skip_after_unavailable_is_window_gated_too(proj, monkeypatch):
     frozen = _frozen_clock(monkeypatch)
     log = EventLog(proj, "bot")
     cfg = _cfg(policy=["skip_after_unavailable"], policy_max_uses=99)
-    assert C.operator_gate(log, cfg, _canon(proj, log)).ok  # opens the window
+    open_window(proj, cfg)
+    assert C.operator_gate(log, cfg, _canon(proj, log)).ok
     frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
     after = C.operator_gate(log, cfg, _canon(proj, log))
     assert not after.ok and after.ask_id  # skip_after_unavailable lapsed too
@@ -207,9 +244,7 @@ def test_a_retry_answer_does_not_open_the_standing_window(proj, monkeypatch):
 
 
 def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
-    """B6e5e17ccda: ``window_start`` anchored ONLY on the latest policy fire, so once
-    ``standing_window_s`` passed with no fire the window was closed for good and no operator
-    action re-opened it. Answering with the standing-window choice (``approvals attest`` of the
+    """B6e5e17ccda: a lapsed window is not closed for good. Answering with the standing-window choice (``approvals attest`` of the
     window option) re-opens the window, so the operator can re-arm a lapsed window and the
     standing rules fire again."""
     from datetime import timedelta
@@ -219,8 +254,8 @@ def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
     _only_unavailable_gate(proj, "unavailable")
     canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
     cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
-    first = C.operator_gate(log, cfg, canon)
-    assert first.ok  # the opening fire opens the window, anchored now
+    open_window(proj, cfg)
+    assert C.operator_gate(log, cfg, canon).ok
     frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
     after = C.operator_gate(log, cfg, canon)
     assert not after.ok and after.ask_id  # lapsed: a person is asked
@@ -253,6 +288,7 @@ def test_a_plain_approve_never_reopens_the_window(proj, monkeypatch):
     _only_unavailable_gate(proj, "unavailable")
     canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
     cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    open_window(proj, cfg)
     first = C.operator_gate(log, cfg, canon)
     assert first.ok
     frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)
@@ -283,6 +319,7 @@ def test_a_hand_written_window_choice_never_reopens_the_window(proj, monkeypatch
     _only_unavailable_gate(proj, "unavailable")
     canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
     cfg = _cfg(policy=["complete_unavailable"], policy_max_uses=99, standing_window_s=120)
+    open_window(proj, cfg)
     assert C.operator_gate(log, cfg, canon).ok
     opened = PO.window_start(_state(proj), cfg)
     frozen[0] = frozen[0] + timedelta(seconds=cfg.approvals.standing_window_s + 1)

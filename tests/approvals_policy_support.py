@@ -14,9 +14,12 @@ from ddflow.config import Config
 from ddflow.core import clock
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services import actors as A
 from ddflow.services import approval as AP
 from ddflow.services.approvals import gate_skip as GS
+from ddflow.services.approvals import request as R
 from ddflow.services.approvals.canon import Canon
+from ddflow.services.ask import engine as E
 
 
 @pytest.fixture(autouse=True, name="_a_person")
@@ -27,6 +30,11 @@ def _a_person_fixture(monkeypatch):
 
 @pytest.fixture(name="proj")
 def _proj_fixture(repo):
+    """T1 with a failed review; no standing window was ever opened."""
+    return _t1_with_a_failed_review(repo)
+
+
+def _t1_with_a_failed_review(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")
     for _ in range(3):
@@ -37,6 +45,25 @@ def _proj_fixture(repo):
         == 0
     )
     return repo
+
+
+@pytest.fixture(name="proj")
+def _open_proj_fixture(repo):
+    """`proj` with the standing window open, as the operator's own choice leaves it."""
+    _t1_with_a_failed_review(repo)
+    open_window(repo)
+    return repo
+
+
+def open_window(repo, cfg=None):
+    """The operator answers a request of a generic verb with `Approve + standing window`, the only
+    thing that opens the window (Q2bc417a97d). Its item is none of the tests' own."""
+    cfg = cfg or Config.load(repo)
+    log = EventLog(repo, "bot")
+    canon = Canon(verb="complete.force", agent="bot", item="W0", target="w", state="w")
+    asked = R.file(log, cfg, _state(repo), canon, reason="opens the window")
+    person = A.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    E.answer(log, cfg, asked.id, "approved", actor=person, digest=canon.digest(), window=True)
 
 
 def _state(repo):
@@ -113,6 +140,7 @@ def _only_unavailable_repo(repo, unit):
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
     run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")
     _only_unavailable_gate(repo, unit)
+    open_window(repo)
 
 
 def _person_only_baseline_red(repo):
