@@ -396,10 +396,14 @@ def test_a_job_that_waited_for_the_log_past_the_deadline_is_not_claimed(proj, ra
             clk.advance(10)
             yield decided
 
-    with monkeypatch.context() as m:
-        m.setattr(EventLog, "decide_then_append", after_a_wait)
-        ST.run(env)
-    assert ran == []
+    ST.STAGES.register(lambda env, rep: ran.append("a later stage"), "after")
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(EventLog, "decide_then_append", after_a_wait)
+            rep = ST.run(env, stages=["jobs", "after"])
+    finally:
+        ST.STAGES.unregister("after")
+    assert (rep.stopped, rep.rows, ran) == (ST.SPENT, [], [])
     assert not [e for e in EventLog(proj).read_all() if e.kind.startswith("schedule.fire")]
     env.deadline = None
     ST.run(env)

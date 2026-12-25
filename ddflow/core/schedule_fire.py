@@ -193,3 +193,18 @@ def paused(entries: Iterable[Mapping[str, Any]], digest: str, limit: int) -> tup
         return 0, ""
     count, reason = failure_streak(entries, digest)
     return (count, reason) if count >= limit else (0, "")
+
+
+def pause_covers(job: Any, at: float) -> str:
+    """The pause instant when an occurrence at ``at`` falls before it, else "". The instant is kept after
+    the pause ends (only `paused_by` is cleared), so an occurrence scheduled INSIDE the pause and judged by
+    the first tick after it is still recorded skipped, never run late."""
+    if not job.paused_until:
+        return ""
+    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > at else ""
+
+
+def pause_over(job: Any, now: float) -> bool:
+    """Is there a pause to lift: one whose instant has passed?"""
+    held = not job.removed and job.paused_until and job.paused_by
+    return bool(held and not pause_covers(job, now))
