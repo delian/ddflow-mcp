@@ -31,6 +31,7 @@ from ..core import schedule_fields as SF
 from ..core import schedule_spec as SS
 from ..core.model import Schedule
 from ..services import identity as ID
+from ..services import jobdue as JDS
 from ..services import schedule as SV
 from ..services import schedule_spec as SP
 from ..services import schedule_tick as ST
@@ -186,12 +187,14 @@ def set_enabled(
     if reason.strip():
         data["reason"] = reason.strip()
     now, job = CLOCK.wall(), Schedule(**{**cur.__dict__, "enabled": enabled})
-    if SF.starts_clock(cur, job) and (due := SP.due_of(job, now)):
+    restarts = SF.starts_clock(cur, job)
+    if restarts and (due := SP.due_of(job, now)):
         data["due"] = due
     log.append("schedule.updated", jid, data)
     out = {"id": jid, "enabled": enabled, "why": reason.strip()}
     if enabled:
-        out.update(SP.preview_job(job, now))
+        started = now if restarts else JDS.clock_start(st, jid)
+        out.update(SP.preview_job(job, now, created=started))
     return O.ok(kind, **out)
 
 
@@ -290,11 +293,7 @@ def pause(
         paused_by=by,
         why=reason.strip(),
         # the fire times from the end of the pause on, counted from when the job's clock started
-        **SP.preview_job(
-            resumed,
-            instant,
-            created=clock.epoch(st.schedule_armed.get(jid, ""), default=0.0) or None,
-        ),
+        **SP.preview_job(resumed, instant, created=JDS.clock_start(st, jid)),
     )
 
 

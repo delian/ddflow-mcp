@@ -353,8 +353,13 @@ def _recurring(
 ) -> Reading:
     kw = {"zone": zone, "created": created, "on_gap": job.on_gap, "on_fold": job.on_fold}
     # an occurrence at or before this is behind us
-    since = f.defined_at.get(job.id, 0.0), f.first_seen.get(job.id, 0.0)
-    lower = max(*since, last.at if last else 0.0)
+    lower = max(
+        f.defined_at.get(job.id, 0.0),
+        f.first_seen.get(job.id, 0.0),
+        # a step counted from the clock's start: that instant itself is no occurrence
+        (created or 0.0) if spec.from_created else 0.0,
+        last.at if last else 0.0,
+    )
     newest = SS.prev_at_or_before(spec, f.now, **kw)
     if newest is not None and newest > lower:
         return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")

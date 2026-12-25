@@ -26,7 +26,7 @@ from ..core import jobwhen as JW
 from ..core import outcome as O
 from ..core import schedule_fields as SF
 from ..core import schedule_spec as SS
-from ..core.model import SCHEDULE_FIELDS, Schedule, State
+from ..core.model import SCHEDULE_FIELDS, Schedule
 from ..services import cadence as CAD
 from ..services import jobdue as JD
 from ..services import jobwhen_grammar as JG
@@ -252,7 +252,8 @@ def schedule_define(
         data["enabled"] = False  # an agent proposes; a person enables (SJ-fields)
     now = CLOCK.wall()
     after = Schedule(**{**asdict(job), "enabled": bool(data.get("enabled", job.enabled))})
-    if (cur is None or SF.starts_clock(cur, after)) and (due := SP.due_of(after, now)):
+    restarts = SF.starts_clock(cur, after)
+    if restarts and (due := SP.due_of(after, now)):
         data["due"] = due
     log.append("schedule.defined", jid, data)
     shadowed = defs.jobs.get(jid)
@@ -261,14 +262,10 @@ def schedule_define(
         id=jid,
         replaced=bool(shadowed and shadowed.source == SV.SOURCE_LOG),
         shadows=[shadowed.source] if shadowed and shadowed.source != SV.SOURCE_LOG else [],
-        **SP.preview_job(job, now, created=now),  # the next fire times in the job zone and UTC
+        # the next fire times in the job zone and UTC, counted from when the job's clock started
+        **SP.preview_job(job, now, created=now if restarts else JD.clock_start(st, jid)),
         **_when_echo(job),  # the condition as it was understood
     )
-
-
-def _clock_start(st: State, jid: str) -> float | None:
-    """When the recorded job's clock started, for the fire times an edit echoes."""
-    return clock.epoch(st.schedule_armed.get(jid, ""), default=0.0) or None
 
 
 def schedule_update(
@@ -302,7 +299,7 @@ def schedule_update(
         "schedule.updated",
         id=jid,
         changed=sorted(changed),
-        **SP.preview_job(job, now, created=now if restarts else _clock_start(st, jid)),
+        **SP.preview_job(job, now, created=now if restarts else JD.clock_start(st, jid)),
         **_when_echo(job),
     )
 

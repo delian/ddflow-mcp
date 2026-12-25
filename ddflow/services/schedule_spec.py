@@ -133,8 +133,9 @@ def switch_off_if_one_shot(log: Any, defined: Any) -> bool:
 def preview_job(
     job: Schedule, now: float, count: int = ECHO_COUNT, *, created: float | None = None
 ) -> dict[str, Any]:
-    """``created``: when the job's clock started (default: ``now``). What a write echoes for ``job``: its next fire times, local to its zone and UTC, and any warning
-    of the grammar. Nothing for a job with no time trigger; a problem named when a zone is missing."""
+    """What a write echoes for ``job``: its next fire times, local to its zone and UTC, and any warning
+    of the grammar. ``created``: when the job's clock started (default: ``now``). Nothing for a job
+    with no time trigger; a problem named when a zone is missing."""
     forms = triggers_of(job)
     if not forms:
         return {"next_fires": [], "warnings": []}

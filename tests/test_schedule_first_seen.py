@@ -201,3 +201,37 @@ def test_a_job_whose_events_store_no_due_instant_still_counts_from_the_change(pr
     at.advance(31 * MINUTE)
     _tick(proj, at)
     assert len(runs) == 1
+
+
+@pytest.mark.parametrize("every", ["30m", "1d"])
+@pytest.mark.parametrize("restart", ["enable", "trigger"])
+def test_every_waits_one_whole_step_after_the_clock_starts(proj, runs, at, every, restart):  # noqa: F811
+    """The instant of the enable or of the trigger change is not an occurrence itself."""
+    if restart == "enable":
+        define(proj, "often", triggers=[{"kind": "time", "every": every}], enabled=False)
+        assert SA.set_enabled(proj, "often", True).exit == 0
+    else:
+        define(proj, "often", triggers=[{"kind": "time", "every": "6w"}])
+        out = A.schedule_update(proj, "often", {"triggers": [{"kind": "time", "every": every}]})
+        assert out.exit == 0, out.reason
+    step = {"30m": 30 * MINUTE, "1d": DAY}[every]
+    _tick(proj, at)
+    at.advance(step - 5 * MINUTE)
+    _tick(proj, at)
+    assert runs == []
+    at.advance(6 * MINUTE)
+    _tick(proj, at)
+    assert len(runs) == 1
+
+
+def test_the_same_definition_again_echoes_the_clock_that_runs(proj, at):  # noqa: F811
+    spec = {"triggers": [{"kind": "time", "in": "30m"}], "action": NOTE}
+    first = A.schedule_define(proj, "soon", spec).data["next_fires"]
+    at.advance(20 * MINUTE)
+    again = A.schedule_define(proj, "soon", {**spec, "title": "another title"})
+    assert again.data["next_fires"] == first
+    assert "due" not in _events(proj, "schedule.defined")[-1].data
+    held = SA.pause(proj, "soon", until="5m", now=at.wall())
+    assert held.data["next_fires"] == first
+    ended = SA.set_enabled(proj, "soon", True)
+    assert ended.exit == 0 and ended.data["next_fires"] == first

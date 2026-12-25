@@ -125,6 +125,13 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
     )
 
 
+def clock_start(st: State, jid: str) -> float:
+    """When the clock of a job recorded in the log started (epoch seconds, 0 unknown): its last enable
+    or trigger change; for a state folded without that note, its creation."""
+    job = st.schedules.get(jid)
+    return clock.epoch(st.schedule_armed.get(jid) or (job.at if job else ""), default=0.0)
+
+
 def _clocks(st: State, defs: SV.Definitions, now: float) -> dict[str, dict]:
     """Since when each job's times count. A job in a file that no tick has seen yet counts from
     ``now``: it is not due before its first sighting is on record."""
@@ -133,7 +140,7 @@ def _clocks(st: State, defs: SV.Definitions, now: float) -> dict[str, dict]:
     seen_at: dict[str, float] = {}
     for jid, d in defs.jobs.items():
         if d.source == SV.SOURCE_LOG:
-            start[jid] = clock.epoch(st.schedule_armed.get(jid) or d.job.at, default=0.0)
+            start[jid] = clock_start(st, jid)
             stored = st.schedule_due.get(jid, {})
         elif d.source == SV.SOURCE_CADENCE:
             continue
