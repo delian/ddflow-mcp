@@ -31,6 +31,17 @@ class Release:
 #: confirming run"): the filing was the first, so the second one confirms.
 SIGHTINGS_THAT_CONFIRM = 2
 
+#: `Bug.resolution` of a bug whose tests stopped failing with no fix identified.
+STOPPED_FAILING = "stopped_failing"
+#: How few characters of a commit name it (a bug filed earlier recorded 12 of them).
+_SHA_MIN = 7
+
+
+def same_commit(a: str, b: str) -> bool:
+    """Whether two recorded shas, either possibly abbreviated, name one commit."""
+    n = min(len(a), len(b))
+    return n >= _SHA_MIN and a[:n] == b[:n]
+
 
 @dataclass
 class Bug:
@@ -54,6 +65,20 @@ class Bug:
     invalid_at: str = ""
     invalid_reason: str = ""
     evidence: str = ""
+    #: Closed because its tests stopped failing (`bug.stopped_failing`, Bab89950626): it failed
+    #: at ``failed_sha``, the ``passes`` runs passed up to ``passed_sha``, and nobody identified
+    #: the fix. Neither a repair (`fixed_at`) nor a false finding (`invalid_at`).
+    stopped_at: str = field(default="", metadata={"omit_empty": True})
+    passed_sha: str = field(default="", metadata={"omit_empty": True})
+    #: The last whole-suite failure on record (`bug.found` `suite_run`): its commit and run.
+    failed_sha: str = field(default="", metadata={"omit_empty": True})
+    failed_run: str = field(default="", metadata={"omit_empty": True})
+    #: The whole-suite runs that passed its tests since that failure (`bug.run_passed`), each
+    #: {sha, run, at}.
+    passes: list[dict[str, str]] = field(default_factory=list, metadata={"omit_empty": True})
+    #: Failed again after a pass, or passed on the very commit it failed at: it alternates, so
+    #: passes prove nothing and it stays open until somebody fixes it.
+    flaky: bool = field(default=False, metadata={"omit_empty": True})
     #: `bug found --evidence` (the MCP tool's agent-supplied "what showed the bug"):
     #: stored, never run. Kept apart from `evidence` (the `bug invalid` probe that showed
     #: the finding FALSE): the two claim different things and a found-evidence must not be
@@ -110,12 +135,27 @@ class Bug:
 
     @property
     def resolution(self) -> str:
-        """'fixed', 'invalid' or '' (open). A fix wins over an invalid closure whatever the
+        """'fixed', 'invalid', 'stopped_failing' or '' (open). A fix wins over an invalid closure whatever the
         fold order: a finding later shown real and fixed is fixed, and a shard merge that
         sorts the older `bug.invalid` last must not turn it back into a false finding."""
         if self.fixed_at:
             return "fixed"
-        return "invalid" if self.invalid_at else ""
+        if self.invalid_at:
+            return "invalid"
+        return STOPPED_FAILING if self.stopped_at else ""
+
+    @property
+    def failure(self) -> dict[str, str]:
+        """What passing runs must answer: the last recorded failure, and the last reopen (which
+        says the evidence before it proved nothing). A pass and a closure carry it, so one made
+        without knowing of either counts for nothing, wherever a merge of the logs sorts it."""
+        keys = ("failed_sha", "failed_run", "reopened_at")
+        return {k: getattr(self, k) for k in keys}
+
+    @property
+    def closed_at(self) -> str:
+        """When the closure `resolution` names was recorded, "" while open."""
+        return self.fixed_at or self.invalid_at or self.stopped_at
 
     @property
     def open(self) -> bool:

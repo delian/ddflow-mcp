@@ -10,6 +10,7 @@ worker when anything did. A swap does not replace the shim itself, so its own fi
 A change is a change of CONTENT: a rewrite that keeps size and mtime counts (its ctime moved),
 a touch or a new hard link does not. A look costs one stat per known file and directory;
 directories are listed only when one of them was written, files read only when their stat moved.
+What was written in the last seconds (`SETTLE_NS`) is listed and read at every look until it settles.
 Windows has no such ctime: there a rewrite that keeps size and mtime is not seen.
 
 Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
@@ -33,8 +34,9 @@ from .wire import log
 MAX_FILES = 5000
 #: Changed files named in a message; the rest is a count.
 SHOWN = 4
-#: A directory written this recently is listed again: within one tick of the filesystem's clock
-#: (up to 2 s on some) a second write leaves its mtime alone.
+#: What was written this recently is looked at again, a directory by listing it and a file by
+#: reading it: within one tick of the filesystem's clock (up to 2 s on some) a second write leaves
+#: the times alone.
 SETTLE_NS = 2_000_000_000
 #: The shim's own code below the package root: this directory and this file, nothing else.
 OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
@@ -56,6 +58,11 @@ def _seen(path: Path) -> _Seen | None:
     return st.st_mtime_ns, st.st_size, st.st_ctime_ns
 
 
+def _trusted(sig: _Seen) -> _Seen | None:
+    """`sig` as something to compare with later, or None: too young to show the next write."""
+    return sig if max(sig[0], sig[2]) < time.time_ns() - SETTLE_NS else None
+
+
 def _content(path: Path) -> tuple[int, int]:
     try:
         data = path.read_bytes()
@@ -74,7 +81,7 @@ class Source:
         self.dirs: dict[Path, int] = {}  # directory -> mtime_ns (-1: list it again)
         self.paths = self._list()  # the latest listing: path relative to the root -> where it is
         sigs = ((rel, _seen(path)) for rel, path in self.paths.items())
-        self.seen: dict[str, _Seen] = {rel: sig for rel, sig in sigs if sig is not None}
+        self.seen = {rel: _trusted(sig) for rel, sig in sigs if sig is not None}
         self.files: Scan = {rel: _content(self.paths[rel]) for rel in self.seen}
 
     def _list(self) -> dict[str, Path]:
@@ -124,7 +131,7 @@ class Source:
                 if _content(path) != self.files[rel]:
                     out.append(rel)
                 else:
-                    self.seen[rel] = sig  # touched, relinked: the same code, not read again
+                    self.seen[rel] = _trusted(sig)  # touched, relinked: not read again
         return sorted(out)
 
 

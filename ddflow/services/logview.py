@@ -183,6 +183,14 @@ def _current(log: EventLog) -> _View | None:
     return view
 
 
+def follow(log: EventLog, held: HeldLoad) -> None:
+    """Let this scope's view of ``log`` start from a load made just before it was opened, when it
+    has none yet; what was appended since is applied at the first question, as ever."""
+    views = _VIEWS.get()
+    if views is not None and Path(log.root) not in views and (view := held.take()) is not None:
+        views[Path(log.root)] = view
+
+
 class HeldLoad:
     """One read and fold of ``log`` that a later reader takes over (PP-identity-one-load): what
     was appended in between is applied to it, never a reason to load the log again. It is taken
@@ -197,10 +205,15 @@ class HeldLoad:
         """(events, state, unparseable lines) of ``log`` as it is now; None when what changed is
         not provably an append to the held load, or it was taken already: the caller must then
         read the log whole."""
-        view, self._view = self._view, None
+        view = self.take()
         if view is None or not view.catch_up(log):
             return None
         return list(view.events), view.hand_out(), view.skipped
+
+    def take(self) -> _View | None:
+        """The view itself, once."""
+        view, self._view = self._view, None
+        return view
 
 
 def view_state(log: EventLog) -> State:

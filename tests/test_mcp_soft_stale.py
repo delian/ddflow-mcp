@@ -14,6 +14,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -200,8 +201,6 @@ def test_the_registry_names_the_source_of_the_current_worker_only(conn):
 
 
 def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monkeypatch):
-    import time
-
     log = tmp_path / "fake.log"
     monkeypatch.setenv("FAKE_LOG", str(log))
     c = conn()
@@ -254,6 +253,32 @@ def test_an_unchanged_tree_is_looked_at_without_listing_its_directories(tmp_path
     assert src.changed() == ["b/c/new.py"]
     (tmp_path / "a/m.py").write_text("2")
     assert "a/m.py" in src.changed()
+
+
+def test_two_writes_in_one_clock_tick_are_told_apart(tmp_path, monkeypatch):
+    """B38ad4b6cbd: a second write of the same size within a tick of the filesystem's clock leaves
+    size, mtime and ctime as they were. A stat that young is not trusted: the content is read."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    tick = (time.time_ns(), 1, time.time_ns())
+    monkeypatch.setattr(ST, "_seen", lambda _path: tick)
+    src = ST.Source(tmp_path)
+    assert src.changed() == []
+    (tmp_path / "m.py").write_text("2")
+    assert src.changed() == ["m.py"]
+
+
+def test_a_settled_file_is_not_read_again(tmp_path, monkeypatch):
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    old = time.time_ns() - 2 * ST.SETTLE_NS
+    monkeypatch.setattr(ST, "_seen", lambda _path: (old, 1, old))
+    src, read = ST.Source(tmp_path), []
+    real = ST._content
+    monkeypatch.setattr(ST, "_content", lambda path: (read.append(path), real(path))[1])
+    assert src.changed() == [] and read == []
 
 
 def test_an_added_file_stays_a_change_on_every_later_look(tmp_path):

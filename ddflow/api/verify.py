@@ -64,7 +64,7 @@ def _file_sweep_bugs(repo: Path, st: Any, failing: list[Any], agent: str) -> lis
     already = {
         b.summary.split(" does not hold", 1)[0]
         for b in st.bugs.values()
-        if not b.fixed_at and not b.invalid_at and b.summary.startswith(_BUG_PREFIX)
+        if b.open and b.summary.startswith(_BUG_PREFIX)
     }
     for rep in failing:
         if f"{_BUG_PREFIX}{rep.item}" in already:

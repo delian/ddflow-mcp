@@ -73,7 +73,7 @@ def candidates(st, snap: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str
     rows: list[dict[str, Any]] = []
     notes: list[str] = []
     for bug in sorted(st.bugs.values(), key=lambda b: b.id):
-        if bug.fixed_at or bug.invalid_at or TAG not in bug.tags:
+        if not bug.open or TAG not in bug.tags:
             continue
         # The recorded field first (B1e7a0c907f); the summary parser only for an older bug.
         ids = list(bug.test_ids) or BSUM.ids_of_summary(bug.summary)
@@ -222,7 +222,7 @@ def open_bugs_by_task(st) -> list[dict[str, str]]:
     return [
         {"id": b.id, "target": b.fix_task}
         for b in sorted(st.bugs.values(), key=lambda b: b.id)
-        if b.fix_task and not (b.fixed_at or b.invalid_at)
+        if b.fix_task and b.open
     ]
 
 
