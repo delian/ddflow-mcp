@@ -57,7 +57,8 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
         return [], ""
     segments: list[list[str]] = [[]]
     for word in words:
-        if word and set(word) <= set(_SEPARATORS):
+        escaped = segments[-1][-1:] == ["\\"]  # `\;` is a word, not the end of a command
+        if word and not escaped and set(word) <= set(_SEPARATORS):
             segments.append([])
         elif len(word) > 1 and word[0] in "'\"" and word[-1] == word[0]:
             segments[-1].append(word[1:-1])

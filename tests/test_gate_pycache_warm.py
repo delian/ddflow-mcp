@@ -187,6 +187,7 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
         ("set -e\npytest -q", True),
         ("uv run --python python3.12 pytest", True),
         ("echo ';' pytest", False),
+        ("echo \\; pytest", False),
         ('pytest -k "a or b"', True),
         ("uv run --unknown value pytest", False),
         ("# run pytest\nmake check", False),
@@ -254,6 +255,7 @@ def test_a_flag_of_a_runner_script_is_not_pythons(tmp_path):
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
     (tmp_path / ".venv" / "bin").mkdir(parents=True)
     (tmp_path / ".venv" / "bin" / "python").write_text("")
-    for command in ("myrunner -O", "myrunner python -O"):
+    for n, command in enumerate(("myrunner -O", "myrunner python -O"), 1):
         PW._warm_for_gate(cfg, command, tmp_path, env, "p", fake)
+        assert len(fake.envs) == n, f"{command}: not warmed, so nothing was checked"
         assert "PYTHONOPTIMIZE" not in fake.envs[-1], command

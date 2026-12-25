@@ -21,10 +21,11 @@ class FakePyCompiler:
     def interpreter(
         self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
     ) -> str | None:
-        """A word naming a python, else the tree's `.venv/bin/python` when that file exists."""
-        named = next((w for w in words if Path(w).name.startswith("python")), "")
+        """The command's first word when it names a python, else the tree's
+        `.venv/bin/python` when that file exists."""
+        head = words[0] if words and Path(words[0]).name.startswith("python") else ""
         venv = cwd / ".venv" / "bin" / "python"
-        return named or (str(venv) if venv.is_file() else None)
+        return head or (str(venv) if venv.is_file() else None)
 
     def warm(
         self,
@@ -39,7 +40,7 @@ class FakePyCompiler:
         self.envs.append(dict(env))
         if not env.get("PYTHONPYCACHEPREFIX"):
             return WarmResult(error="no private pycache prefix")
-        if not Path(python).exists():
+        if Path(python).name != python and not Path(python).exists():  # a bare name is on PATH
             return WarmResult(error=f"FileNotFoundError: {python}")
         parts = {m: Path(cwd, *m.split(".")) for m in modules}
         missing = tuple(

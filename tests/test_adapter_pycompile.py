@@ -287,3 +287,40 @@ def test_the_child_writes_no_bytecode_of_its_own_without_a_private_prefix(tmp_pa
     env = {"PATH": ""}
     got = DEFAULT.warm(str(venv / "bin" / "python"), cwd=tree, env=env, modules=(), timeout_s=120)
     assert got.error and not list(venv.rglob("*.pyc")) and not list(tree.rglob("*.pyc"))
+
+
+def test_a_result_with_a_field_of_the_wrong_shape_is_an_error_not_a_crash(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    _installed(tmp_path, "forger2").write_text(
+        "import os\nos.write(1, b'@@ddflow-warm@@ {\"missing\": null}')\nos._exit(1)\n"
+    )
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("forger2",), timeout_s=120
+    )
+    assert got.error and not got.compiled, got
+
+
+def test_a_project_at_the_filesystem_root_is_still_the_tree():
+    """`HERE` must not become `//`: every source would read as installed."""
+    from ddflow.adapters.pycompile import _CHILD
+
+    line = next(ln for ln in _CHILD.splitlines() if ln.startswith("HERE ="))
+    scope: dict = {}
+    exec(f"import os\nos.getcwd = lambda: '/'\n{line}", scope)
+    assert scope["HERE"] == "/"
+
+
+def test_the_fake_reads_a_command_the_way_the_port_says(tmp_path):
+    fake = FakePyCompiler()
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    assert fake.interpreter(["pytest", "-k", "python"], "pytest", tmp_path, env) is None
+    python = fake.interpreter(["python", "-m", "pytest"], "pytest", tmp_path, env)
+    assert not fake.warm(python, cwd=tmp_path, env=env, modules=(), timeout_s=1).error
+    gone = str(tmp_path / "no-python")
+    assert fake.warm(gone, cwd=tmp_path, env=env, modules=(), timeout_s=1).error

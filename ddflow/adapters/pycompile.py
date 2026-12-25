@@ -99,7 +99,7 @@ sys.path[:] = [p for p in _path if (p + _lib[-1]).startswith(_lib) and "site-pac
 import ast, importlib, importlib.util, json, os, py_compile, site
 sys.path[:] = _path
 
-HERE = os.path.realpath(os.getcwd()) + os.sep
+HERE = os.path.join(os.path.realpath(os.getcwd()), "")
 
 def places(name):
     try:
@@ -305,14 +305,14 @@ class SystemPyCompiler:
             return WarmResult(error=f"exit {got.returncode}: {tail}"[:200])
         try:
             data = dict(json.loads(result))
+            return WarmResult(
+                compiled=int(data.get("compiled", 0)),
+                failed=int(data.get("failed", 0)),
+                missing=tuple(data.get("missing", ())),
+                error=str(data.get("error", "")),
+            )
         except (ValueError, TypeError):
             return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
-        return WarmResult(
-            compiled=data.get("compiled", 0),
-            failed=data.get("failed", 0),
-            missing=tuple(data.get("missing", ())),
-            error=data.get("error", ""),
-        )
 
 
 #: The one stateless instance callers default to; a test passes `FakePyCompiler` instead.
