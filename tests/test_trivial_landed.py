@@ -1,0 +1,112 @@
+"""A landed change is never excused as "no behavior change" by comparing the wrong trees
+(B42815fb116): once an item landed, the tree it is judged in is not its own branch."""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+from conftest import run_cli
+
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
+from ddflow.services import completion as CO
+from ddflow.services import gates as G
+from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_trivial
+
+PATH = "src/mod.py"
+
+
+def _git(tree, *args: str) -> None:
+    subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True)
+
+
+def _commit(tree, path: str, content: str) -> None:
+    f = tree / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(content)
+    _git(tree, "add", path)
+    _git(tree, "commit", "-qm", f"change {path}")
+
+
+def _state(repo):
+    return fold(EventLog(repo).read_all())
+
+
+def _claimed(repo, *flags: str):
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    _commit(repo, PATH, "x = 1\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    code, out, err = run_cli(repo, "claim", "T1", *flags, agent="a1")
+    assert code == 0, out + err
+    return _state(repo).items["T1"]
+
+
+def _judged(repo) -> tuple[bool, bool, list[str]]:
+    """(trivial, an independent reviewer is asked for, the pipeline) of T1 as `complete` sees it."""
+    cfg = Config.load(repo)
+    cfg.gates.task_pipeline = [*cfg.gates.task_pipeline, "ci"]
+    state = _state(repo)
+    it = state.items["T1"]
+    paths = CO.changed_paths(repo, it)
+    assert paths == [PATH]
+    status = G.status(state, cfg, "T1", None, diff=lambda: paths, repo=repo)
+    return (
+        diff_is_trivial(it, cfg, repo, paths),
+        CO.needs_independent_reviewer(it, cfg, paths, repo),
+        status.pipeline,
+    )
+
+
+def _assert_reviewed(repo) -> None:
+    trivial, reviewer, pipeline = _judged(repo)
+    assert not trivial
+    assert reviewer
+    assert set(TRIVIAL_EXCUSED_GATES) <= set(pipeline), pipeline
+
+
+@pytest.mark.parametrize("keep", [(), ("--keep",)], ids=["tree-removed", "tree-kept"])
+def test_a_landed_logic_change_keeps_its_review_whatever_branch_is_checked_out(repo, keep):
+    """The primary checkout on a side branch that holds the landing (or the kept worktree, whose
+    base moved past it) shows no difference from the base for the item's files."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 2\n")
+    code, out, err = run_cli(repo, "merge", "T1", *keep, agent="a1")
+    assert code == 0, out + err
+    _git(repo, "checkout", "-qb", "other")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    assert _state(repo).items["T1"].landed_after
+    _assert_reviewed(repo)
+
+
+def test_a_change_committed_without_a_worktree_keeps_its_review(repo):
+    """Work committed straight to the base records no landing, so only the checked-out branch
+    tells that the tree is not the item's own."""
+    _claimed(repo, "--no-worktree")
+    _commit(repo, PATH, "x = 2\n")
+    _git(repo, "commit", "--amend", "-qm", "T1: change")
+    _git(repo, "checkout", "-qb", "other")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    it = _state(repo).items["T1"]
+    assert not it.landed_after and not it.worktree
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_format_only_change_on_the_items_own_branch_is_still_trivial(repo):
+    """Work without a worktree, judged on the branch the item recorded, is the item's own."""
+    _git(repo, "checkout", "-qb", "feat")
+    it = _claimed(repo, "--no-worktree")
+    it.branch, it.base = "feat", W.default_branch(repo)
+    _git(repo, "branch", "-f", it.base, "HEAD")
+    _commit(repo, PATH, "x  =  1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])

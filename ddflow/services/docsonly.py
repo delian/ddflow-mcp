@@ -118,6 +118,21 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
     return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
+def _holds_own_change(item: Item, tree: Path, base: str) -> bool:
+    """Whether base-vs-HEAD in ``tree`` can show this item's change. Not once it landed: the base
+    then holds the change too, so its files read as unchanged, in the primary checkout on any
+    branch and in a kept worktree (B42815fb116). Not in the primary checkout either when it is on
+    a branch other than the item's. False, or a git that cannot answer, fails closed."""
+    if item.merged_sha or item.landed_after:
+        return False
+    if not item.worktree:
+        branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+        if not (branch.ok and item.branch and branch.out == item.branch):
+            return False
+    # HEAD already inside the base, landed by a plain git merge: 1 is git's "no", 0 its "yes"
+    return W.git(tree, "merge-base", "--is-ancestor", "HEAD", base).code == 1
+
+
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
     "comment" (format-only or comment-only code, beside any documents), "docstring" (as
@@ -151,12 +166,7 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     if st.tier == "docs":  # a source edit, a comment included, is code
         return ""
     base = item.base or W.default_branch(repo)
-    # A tree whose HEAD IS the base holds no committed change of this item to judge: the
-    # item already landed (the primary checkout after `merge`), so base-vs-HEAD is empty and
-    # reads as "AST unchanged". Fail closed: the landed logic change is not trivial.
-    head = W.git(tree, "rev-parse", "HEAD")
-    basecommit = W.git(tree, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-    if not head.ok or not basecommit.ok or head.out == basecommit.out:
+    if not _holds_own_change(item, tree, base):
         return ""
     if st.tier == "python":
         return _shipped_python_tier(tree, base, paths)
