@@ -27,6 +27,9 @@ from ddflow.services.approvals import harness as H_CHAT
 from ddflow.services.approvals import hints as H
 from ddflow.services.approvals import question as QUESTION
 from ddflow.services.approvals import relay as RL
+from ddflow.services.approvals import view as VIEW
+from ddflow.services.digest import collect_asks as COLLECT
+from ddflow.services.spawn import attention as ATTENTION
 
 GOOD = "Qe3eb76edfd"
 
@@ -405,6 +408,13 @@ def _advertised(repo, log, cfg) -> dict[str, str]:
     data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
     out["relay"] = RELAY._batch_text(data, [])
     out["refusal"] = C.route(GOOD, _canon(), new=True)
+    state = fold(log.read_all(), strict=False)
+    row = VIEW.waiting_for_a_person(state)[0]
+    out["pending"] = f"`{VIEW.answer_form(row)}` {VIEW.pending_line(state)}"
+    out["lane event"] = ATTENTION._ask_event("lane", "T1", row)[1]["next"]
+    out["digest"] = " ".join(
+        f"`{e.command}`" for e in COLLECT._entries(state, cfg, time.time(), COLLECT.kind_of(row))
+    )
     return out
 
 
@@ -417,7 +427,7 @@ def test_every_advertised_terminal_command_names_the_digest(log, cfg, repo):
         ):
             assert "--digest" in cmd, f"{name}: {cmd}"
             seen += 1
-    assert seen >= 5
+    assert seen >= 9
 
 
 def test_the_guides_for_the_control_session_keep_the_same_order():
@@ -450,3 +460,19 @@ def test_a_typed_only_act_names_the_way_out_where_no_typed_answer_is_read(
         typed = text.index("`approve ")
         assert typed < re.search(r"`ddflow approvals (attest|relay --attest)", text).start(), name
     assert "themselves" in H.TYPED_ONLY_ELSEWHERE and "own terminal" in H.TYPED_ONLY_ELSEWHERE
+
+
+#: Harnesses whose chat answers ddflow reads (docs/ddflow/question-relay.md), so their notes differ.
+READ = {"claude-code", "codex-cli", "kilo-cline"}
+
+
+@pytest.mark.parametrize("harness", sorted(f.stem for f in DELTAS.glob("*.md")))
+def test_no_harness_note_stops_the_work_at_a_question(harness):
+    """Every note, so a harness added later cannot ship with the opposite advice."""
+    asking = _asking(harness)
+    asking = re.split(r" \d+\. \*\*", asking)[0]
+    assert "keep working" in asking and "ddflow wait --approval ID" in asking
+    assert not re.search(r"(?i)\b(ask|text)[^.]{0,30} (and|then) stop\b|stop and ask", asking)
+    if harness not in READ:
+        assert "`ddflow approvals approve ID --digest DIGEST`" in asking
+        assert "approvals attest" not in asking, "ddflow reads no chat answer here"

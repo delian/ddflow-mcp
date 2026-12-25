@@ -9,7 +9,11 @@ Only the items below differ.
    and `ddflow cadence` at the end of each unit; that print is the handoff.
 2. **Subagents.** Where the IDE runs several agents, each must claim its own item — the
    lease is what keeps two of them off one file.
-3. **Asking the operator.** Ask in the agent surface and stop.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md` or `GEMINI.md` at the repo root, or
    `.agents/rules/` for workspace rules. ddflow writes `AGENTS.md`.

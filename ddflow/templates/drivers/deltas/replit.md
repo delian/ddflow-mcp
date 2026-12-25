@@ -11,7 +11,11 @@ Only the items below differ.
    worktrees inside it add a directory the merge step cannot reach. Set
    `worktree.enabled = false`.
 3. **Subagents.** None. The lease is what stops two sessions taking one item.
-4. **Asking the operator.** Ask in the chat and stop.
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 5. **Where the rules live.** **`replit.md`** at the project root — Replit's own
    convention, auto-detected, and it must be at the root. `ddflow adopt` writes the managed
    block into `replit.md` as well as `AGENTS.md`, preserving anything already in it, and

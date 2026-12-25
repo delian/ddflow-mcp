@@ -8,7 +8,11 @@ Only the items below differ.
    an ask stops you.
 2. **Subagents.** Vibe spawns subagents through its built-in task tool; custom subagents
    are `agents/*.toml` files.
-3. **Asking the operator.** Ask and stop.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`. Vibe reads `AGENTS.md` from the user home and
    the project directories up to the trust root; no separate rules surface is written.

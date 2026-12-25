@@ -71,7 +71,7 @@ def _entries(st, cfg, now, kind: str) -> list[N.Entry]:
                 command=(
                     f"ddflow approvals answer {rid} --text '<answer>'"
                     if is_q
-                    else f"ddflow approvals approve {rid}"
+                    else f"ddflow approvals approve {rid} --digest DIGEST"
                 ),
                 answer="" if is_q else f"approve or deny request {rid}",
                 blocks=[item] if item in st.items else [],

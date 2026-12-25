@@ -76,7 +76,7 @@ def answer_form(r: dict[str, Any]) -> str:
             f"ddflow approvals ask {r['id']} (then `ddflow approvals attest {r['id']}`), or a "
             f"person runs `ddflow approvals answer {r['id']} --text ANSWER`"
         )
-    return f"ddflow approvals approve {r['id']}"
+    return f"ddflow approvals approve {r['id']} --digest DIGEST"
 
 
 def _answer_form(r: dict[str, Any]) -> str:
@@ -121,7 +121,7 @@ def pending_line(
     return (
         f"{len(rows)} {noun} wait for the operator: {names}{more}. "
         "`ddflow approvals pending` lists them with their digests; a person answers an "
-        "approval with `ddflow approvals approve ID`, a question in chat (`ddflow approvals "
+        "approval with `ddflow approvals approve ID --digest DIGEST`, a question in chat (`ddflow approvals "
         "ask ID` surfaces it, `ddflow approvals attest ID` records the answer)." + expiring
     )
 

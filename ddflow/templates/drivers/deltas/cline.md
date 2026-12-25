@@ -9,7 +9,11 @@ Only the items below differ.
    `ddflow cadence` as the handoff. The one-request loop is the operator's; the
    within-request loop is yours.
 2. **Subagents.** Cline's `task` tool, one claimed item each.
-3. **Asking the operator.** The `question` tool.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 4. **File references.** `@path`.
 5. **Where the rules live.** `.clinerules/` — a directory of Markdown files at the repo
    root, version-controlled. `ddflow adopt` writes **`.clinerules/ddflow.md`** with the

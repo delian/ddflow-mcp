@@ -16,7 +16,11 @@ Only the items below differ.
    - run `cursor-agent` / another agent in a terminal on a different task.
    Each one claims its own item and gets its own worktree. Do not hand two tasks to one
    Cursor session and expect isolation — there is none.
-3. **Asking the operator.** Ask in the chat and stop.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 4. **File references.** `@file` / `@folder` in chat; plain paths in tool calls.
 5. **Where the rules live.** Cursor's precedence is
    *Team Rules > Project Rules > User Rules > `.cursorrules` > `AGENTS.md`*, so

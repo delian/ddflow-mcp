@@ -14,7 +14,11 @@ Only the items below differ.
    both at the end of every turn. Within the request, keep going through claim, the
    gates and the merge; the request ends when the merge lands or an ask stops you.
 2. **Subagents.** Where supported, one claimed item each.
-3. **Asking the operator.** Ask and stop.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`. ZCode's own instruction-file convention is not
    documented publicly at the time of writing, so `AGENTS.md` is what ddflow writes.

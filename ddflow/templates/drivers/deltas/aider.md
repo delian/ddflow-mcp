@@ -14,7 +14,11 @@ Only the items below differ.
    Aider itself has no loop or parallel worker, so keep it out of waves.
 3. **Subagents.** None. Parallelism means a second Aider process on a different item; the
    lease keeps them apart.
-4. **Asking the operator.** Stop and ask in the chat.
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request in a
+   plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait with
+   `ddflow wait --approval ID`, in the background where you can.
 5. **Where the rules live.** Aider has no `AGENTS.md` convention. It loads a read-only
    context file you name yourself:
 

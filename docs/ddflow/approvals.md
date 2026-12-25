@@ -47,9 +47,8 @@ files it, and `ddflow wait --approval ID` returns the answer. See [question-rela
 and takes other work while it waits in the background; it opens a question dialog only when nothing
 else is left to do. A subagent hands its request to its parent. How you answer in the chat depends
 on what ddflow can read there: in Claude Code you type `approve ID DIGEST` or `deny ID DIGEST`, the
-line the message ends with; in Kilo and Codex you answer in the question tool; from opencode no chat
-answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal. The other
-harnesses' notes still say to ask and stop. After a chat answer
+line the message ends with; in Kilo and Codex you answer in the question tool; from opencode and
+every other harness no chat answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal. After a chat answer
 the agent runs `ddflow approvals attest ID`, which records it. The typed line is for approvals only:
 a question that is not an approval has no typed form and is answered in the question tool or with
 `ddflow approvals answer ID --text ...`. The wording is the `approvals` prompt: `ddflow prompts show

@@ -249,7 +249,7 @@ def approvals_request(
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
-        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`{note}",
+        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id} --digest DIGEST`{note}",
     )  # fmt: skip
 
 
