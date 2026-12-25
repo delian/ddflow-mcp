@@ -35,6 +35,7 @@ from typing import Any
 
 # Eager so the sibling submodules stay REAL module attributes (``gates._query`` is
 # monkeypatched directly); the redundant aliases mark them as intentional re-exports.
+from . import _cancel as _cancel
 from . import _query as _query
 from . import _run as _run
 from . import _timeout as _timeout
@@ -53,6 +54,8 @@ _SUBMODULE_OF = {
     "_list_overrides": "_query",
     "_order_gate": "_query",
     "_load": "_query",
+    # cancel
+    "cancel": "_cancel",
     # run
     "OUTCOME_EXIT": "_run",
     "record": "_run",
@@ -117,6 +120,7 @@ def __dir__() -> list[str]:
 __all__ = [
     "OUTCOME_EXIT",
     "Evidence",
+    "cancel",
     "item_tree",
     "list_gates",
     "record",

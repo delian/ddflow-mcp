@@ -289,5 +289,5 @@ def _instead(top: Path, target: str) -> str:
         f"use this worktree's own environment: `uv run ...` / `uv sync` (the project .venv in "
         f"{top}), or name it (`uv pip install --python .venv ...`, `.venv/bin/pip ...`). "
         f"Installing into {where} repoints the shared editable install every agent's ddflow "
-        "runs from at this tree (lift: DDFLOW_HOOKS_ALLOW=shared-venv)"
+        "runs from at this tree"
     )
