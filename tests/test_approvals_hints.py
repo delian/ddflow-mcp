@@ -14,11 +14,13 @@ import time
 from pathlib import Path
 
 import pytest
-from test_approvals_harness import _file, cfg, log  # noqa: F401 -- fixtures, used by name
+from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixtures, used by name
 
 from ddflow.api import approvals_harness as AH
+from ddflow.api import approvals_relay as RELAY
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
+from ddflow.services.approvals import harness as H_CHAT
 from ddflow.services.approvals import hints as H
 from ddflow.services.approvals import question as QUESTION
 
@@ -254,6 +256,7 @@ def test_the_driver_line_keeps_the_loop_working_while_an_answer_is_out():
 
 
 DELTAS = Path(P.__file__).parents[1] / "templates" / "drivers" / "deltas"
+DOCS = Path(P.__file__).parents[2] / "docs" / "ddflow"
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "opencode", "kilo-cline"])
@@ -352,3 +355,40 @@ def test_the_codex_delta_keeps_working_while_an_answer_is_out():
     assert "then stop" not in asking and "keep working" in asking
     assert "`request_user_input`" in asking and "`ddflow approvals attest ID`" in asking
     assert "does not read a typed answer" in asking
+
+
+def test_the_fallback_keeps_the_same_steps_as_the_shipped_route(monkeypatch):
+    """Printed when no template renders: it must not send the agent back unattested."""
+    monkeypatch.setattr(H, "_render", lambda *a, **k: "")
+    text = H.route(GOOD)
+    order = ("`ddflow approvals ask", "plain message", "keep working", "`ddflow wait --approval")
+    at = [text.index(m) for m in (*order, "`ddflow approvals attest", f"with `--approval {GOOD}`")]
+    assert at == sorted(at)
+    assert "question tool only when nothing else is left to do" in text
+    assert "--approval request" in H.route()
+
+
+def test_a_typed_only_act_keeps_the_work_going_too(log, cfg, repo, monkeypatch):
+    monkeypatch.setattr(H_CHAT, "chat_t3", lambda cfg: True)
+    ask = _file(log, cfg, _canon(verb="config.reviewer_command", item="", target=""))["id"]
+    text = AH.approvals_ask(repo, ask, agent="lead").data["text"]
+    assert text.index("plain message") < text.index("ddflow wait --approval") < text.index("attest")
+    assert "keep working" in text and "AskUserQuestion answer is not accepted" in text
+
+
+def test_the_batched_relay_posts_first_and_opens_the_dialog_last():
+    data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
+    text = RELAY._batch_text(data, [])
+    assert text.index("plain message") < text.index("AskUserQuestion")
+    assert "keep working" in text and "only when nothing else is left to do" in text
+
+
+def test_the_guides_for_the_control_session_keep_the_same_order():
+    guide = " ".join((DOCS / "question-relay.md").read_text().split())
+    put = guide[guide.index("**Put it to the operator:**") :][:900]
+    assert (
+        put.index("plain message") < put.index("question tool") < put.index("approvals attest ID")
+    )
+    assert "keep working" in put and "only when nothing else is left to do" in put
+    readme = (DOCS.parents[1] / "README.md").read_text()
+    assert "is how an agent asks you for an approval" not in readme

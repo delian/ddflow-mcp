@@ -34,11 +34,15 @@ _ID = re.compile(r"Q[0-9a-f]{10}")
 _MUST_NAME = ("--approval", "ddflow approvals ask")
 
 
-#: Used when no template renders: a refusal is never left without its route.
+#: Used when no template renders: a refusal is never left without its route. The same steps, in
+#: the same order, as the shipped `route` section.
 _FALLBACK = (
-    "This is the operator's act, not yours. Ask them in chat with `ddflow approvals ask {id}` "
-    "(MCP: `ddflow_session action=ask`); `--approval request` files the ask if none exists. "
-    "Re-run this command with `--approval {id}` once they have answered."
+    "This is the operator's act, not yours. `--approval request` files the ask if none exists. Run "
+    "`ddflow approvals ask {id}` (MCP: `ddflow_session action=ask`), post what it returns in a "
+    "plain message, keep working, and wait in the background with `ddflow wait --approval {id}`. "
+    "Open your question tool only when nothing else is left to do. After an answer in the chat run "
+    "`ddflow approvals attest {id}`, which records it, then re-run this command with "
+    "`--approval {id}`."
 )
 
 

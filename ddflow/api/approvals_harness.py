@@ -49,8 +49,8 @@ def approvals_ask(
             text=_unadvised(row)
             + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
-                f"(rated L2-typed, no stronger than L2; every use is warned on). Show the person the "
-                f"request (`ddflow approvals show {ask_id}`); they type `approve {ask_id} <first "
+                f"(rated L2-typed, no stronger than L2; every use is warned on). {_post(ask_id)} The "
+                f"text to post is `ddflow approvals show {ask_id}`; they type `approve {ask_id} <first "
                 f"{digits}+ digest characters>` in their own chat, then run `ddflow approvals attest "
                 f"{ask_id}`. An AskUserQuestion answer is not accepted for this act."
             ),
@@ -197,6 +197,6 @@ def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
     return O.nothing(
         "approvals.attest",
         "no pending request has an answer yet, or none is pending: put `ddflow approvals ask "
-        "<id>` to the person with AskUserQuestion first, then run this again",
+        "<id>` to the person first, then run this again once they have answered",
         id=[],
     )

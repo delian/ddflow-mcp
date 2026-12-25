@@ -81,7 +81,8 @@ them) and flags an approval whose proof does not hold as an anomaly;
 
 ## Relaying to a control agent
 
-A control agent runs one command per round: `ddflow approvals relay` prints every waiting request
+A control agent posts the waiting requests in a plain message and keeps working; it puts them in a
+question dialog only when nothing else is left to do. `ddflow approvals relay` prints every waiting request
 and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
 each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
 --attest` attests each answered one from the transcript, tidies, and prints the next batch. The

@@ -36,8 +36,10 @@ def _batch_text(data: dict, lines: list[str]) -> str:
             f" {data['more']} more wait: run this again after the answers." if data["more"] else ""
         )
         out.append(
-            "Put `input` to the person with AskUserQuestion, unaltered (each question carries "
-            "its request id and digest), then run `ddflow approvals relay --attest` (it attests "
+            "Post these requests to the person in a plain message, unaltered (each question carries "
+            "its request id and digest), and keep working. Put `input` in AskUserQuestion only when "
+            "nothing else is left to do. After the answers run `ddflow approvals relay --attest` "
+            "(it attests "
             f"each answered one, tidies, and prints the next batch).{more}\n"
             + json.dumps(data["input"], indent=2, ensure_ascii=False)
         )
