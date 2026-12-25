@@ -166,6 +166,15 @@ class Status:
 _GLOBAL_VALUES = frozenset({"--repo", "--agent", "--reason"})
 #: `ddflow review <verb>` that reads or settles a round and records none.
 _REVIEW_READS = frozenset({"show", "status", "triage"})
+#: The options of `ddflow review` that take their value as the next word (a test compares them with
+#: the parser's), so a value such as `--intent show` is not read as the verb.
+_REVIEW_VALUES = frozenset(
+    "--gate --intent --context --base --commit --branch --chunk --exclude --reason --approval "
+    "--finding --probe --batch-limit --batch".split()
+)
+#: A word that only a shell reads: the command is a line of several, not one review.
+_SHELL_SYNTAX = re.compile(r"[;&|<>()`]+")
+_PYTHON = re.compile(r"python[\d.]*")
 
 
 def runs_review(command: str) -> bool:
@@ -177,14 +186,32 @@ def runs_review(command: str) -> bool:
         words = shlex.split(command)
     except ValueError:
         return False
-    if words[1:3] == ["-m", "ddflow"]:
-        words = words[2:]
+    if any(_SHELL_SYNTAX.fullmatch(w) for w in words):
+        return False
+    if words and _PYTHON.fullmatch(Path(words[0]).name):  # `python -P -m ddflow ...`
+        at = next((n for n, w in enumerate(words) if n and w in ("-m", "-c")), 0)
+        if not at or words[at] != "-m" or not all(w.startswith("-") for w in words[1:at]):
+            return False
+        words = words[at + 1 :]
     if not words or Path(words[0]).name != "ddflow":
         return False
-    rest = words[1:]
-    while rest and rest[0].startswith("-"):  # global options, and the value one may take
-        rest = rest[2 if rest[0] in _GLOBAL_VALUES else 1 :]
-    return rest[:1] == ["review"] and not _REVIEW_READS.intersection(rest[1:])
+    rest = _positionals(words[1:], _GLOBAL_VALUES)
+    if rest[:1] != ["review"]:
+        return False
+    at = words.index("review")
+    return not _REVIEW_READS.intersection(_positionals(words[at + 1 :], _REVIEW_VALUES)[:1])
+
+
+def _positionals(words: list[str], values: frozenset[str]) -> list[str]:
+    """``words`` without the options, and without the word after each option of ``values``."""
+    out: list[str] = []
+    skip = False
+    for w in words:
+        if skip or w.startswith("-"):
+            skip = not skip and w in values
+            continue
+        out.append(w)
+    return out
 
 
 def alive(pid: int) -> bool:

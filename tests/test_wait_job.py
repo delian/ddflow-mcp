@@ -203,6 +203,12 @@ def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, 
         ("/usr/bin/python3 -m ddflow --agent lane-a --json review fix-X --gate critic", True),
         ("python3 -m ddflow review fix-X --intent 'what the change does'", True),
         ("/opt/bin/ddflow --agent=lane-a review fix-X", True),
+        ("python3.12 -m ddflow review fix-X --intent show", True),
+        ("/usr/bin/python3 -P -m ddflow --agent=lane-a review fix-X", True),
+        ("python3 train.py -m ddflow review fix-X", False),
+        ("python3 -c 'pass' -m ddflow review fix-X", False),
+        ("ddflow --agent review review fix-X", True),
+        ("ddflow review --gate critic show fix-X", False),
         # reads or settles a round, records none
         ("ddflow review show fix-X", False),
         ("ddflow review --json show fix-X", False),
@@ -212,6 +218,8 @@ def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, 
         ("ddflow note review", False),
         ("pytest tests/test_ddflow_review.py -k review", False),
         ("echo ddflow review fix-X", False),
+        ("echo -m ddflow review fix-X", False),
+        ("ddflow review fix-X && make train", False),
         ("echo run ddflow review fix-X", False),
         ("echo A=1 ddflow review fix-X", False),
         ("git commit -m 'run ddflow review fix-X first'", False),
@@ -224,3 +232,20 @@ def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, 
 )
 def test_a_review_job_is_known_by_its_command(command, reviews):
     assert J.runs_review(command) is reviews
+
+
+def test_the_options_that_take_a_value_are_the_parsers():
+    import argparse
+
+    from ddflow.surfaces.cli import build_parser
+
+    top = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    review = top.choices["review"]
+    takes = {
+        o
+        for a in review._actions
+        if a.nargs != 0 and a.option_strings
+        for o in a.option_strings
+        if o not in J._GLOBAL_VALUES or o == "--reason"
+    }
+    assert takes == J._REVIEW_VALUES
