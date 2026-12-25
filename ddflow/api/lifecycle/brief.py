@@ -40,6 +40,7 @@ from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
 from ...services import waiting as WG
+from ...services.approvals import config_record as CR
 from ...services.approvals import view as V
 from ...services.brief_drift import block as drift_block
 from ...services.export import select as export_select
@@ -242,6 +243,12 @@ def _operator_lines(st, cfg, log) -> str:
     theirs = CA.users_own(cfg, log, askers)
     pending = V.pending_line(st, cfg=cfg, now=time.time(), agent=log.agent_id, leave=theirs)
     return _refuted_line(st) + ("\n" + pending if pending else "")
+
+
+def _direct_edits(repo: Path) -> str:
+    """The person-only settings changed outside ddflow, when there are any (B710499fb50)."""
+    direct = CR.note(repo)
+    return f"**Settings {direct}**\n\n" if direct else ""
 
 
 def _upgrade_notices(repo: Path, log, cfg, st, agent: str) -> str:
@@ -545,7 +552,7 @@ def brief(
             )
     # What the agent may have wrong about the code: the base moved, or the task text is older.
     text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
-    text = MW.brief_block(repo, cfg, st) + text
+    text = _direct_edits(repo) + MW.brief_block(repo, cfg, st) + text
     host_text = HL.brief_block(repo, cfg)  # beside the parallel line; only when the host is not ok
     text = inbox_text + paused_text + status_text + host_text + text  # warnings come first
     return O.ok(
