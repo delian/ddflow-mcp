@@ -305,7 +305,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
             )
             found = ev.get("chunk_findings")
             linked = _link_refuted(
-                log, st.items.get(item), g, found if isinstance(found, list) else []
+                log, st.items.get(item), g, found if isinstance(found, list) else [], say
             )
             if linked:
                 say(

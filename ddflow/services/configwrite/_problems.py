@@ -62,23 +62,34 @@ def _effective(repo: Path, text: str, local: bool):
     return data, cfg
 
 
-#: The sections `approvals.config_guard` compares.
-_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge", "review")
+def _committed(repo: Path) -> bool:
+    return config_file(repo).is_file()
 
 
 def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict, dict] | None:
-    """The guarded sections' values in force before and after the edit, judged as `_effective`
+    """Every section's values in force before and after the edit, judged as `_effective`
     judges them, or None when either side does not load (the guard then reads the file alone)."""
 
     def values(candidate: str) -> dict:
-        cfg = _effective(repo, candidate, local)[1]
-        held = {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        data, cfg = _effective(repo, candidate, local)
+        held = {name: asdict(getattr(cfg, name)) for name in cfg._sections()}
         # Per kind, the pipeline it RUNS: an override replaces its base, no override is it.
         gates = held["gates"]
         gates["kind_pipelines"] = {
             kind: gates["kind_pipelines"].get(kind, gates[spec.base])
             for kind, spec in KINDS.items()
         }
+        below = (
+            _parsed(config_file(repo).read_text(encoding="utf-8"))
+            if local and _committed(repo)
+            else {}
+        )
+        tables = [t.get("gate") for t in (below, data)]
+        held["gate"] = {}
+        for table in (t for t in tables if isinstance(t, dict)):
+            for gid, spec in table.items():
+                if isinstance(spec, dict):
+                    held["gate"][gid] = {**held["gate"].get(gid, {}), **spec}
         return held
 
     try:

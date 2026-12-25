@@ -43,6 +43,7 @@ from .. import git as G
 from .. import worktree as _W
 from ._mergeroll_git import (
     _OID,  # noqa: F401 -- re-exported
+    OWN_LOCK,
     _blob,
     _core_symlinks_disabled,
     _literal,
@@ -342,7 +343,7 @@ def _restore_owned_index(
     except OSError as exc:
         return f"could not choose a private index for protected put-back ({exc})"
     try:
-        RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
+        RFS.atomic_write(lock, OWN_LOCK, mode=0o600, exclusive=True, fsync=False)
     except OSError as exc:
         return f"could not lock the index for protected put-back ({exc})"
     problem = ""
@@ -454,17 +455,22 @@ def _finish_put_back(
     capture: tuple[Path, Path] | None,
     *,
     before_mutate: Callable[[], bool] | None = None,
+    disk_only: bool = False,
 ) -> str:
     """Commit the owned index transaction, then create HEAD's path without clobbering."""
-    problem = _restore_owned_index(
-        tree,
-        path,
-        result,
-        conflicted,
-        unmerged,
-        source,
-        bool(head.out),
-        before_mutate=before_mutate,
+    problem = (
+        ""  # the merge never staged it: the index already holds what it held
+        if disk_only
+        else _restore_owned_index(
+            tree,
+            path,
+            result,
+            conflicted,
+            unmerged,
+            source,
+            bool(head.out),
+            before_mutate=before_mutate,
+        )
     )
     if problem:
         reason = f"{path}: {problem}"
@@ -496,11 +502,13 @@ def _put_back_one(
     start: str,
     *,
     before_mutate: Callable[[], bool] | None = None,
+    disk_only: bool = False,
 ) -> str:
-    """Put back one of the merge's paths; the reason it could not, or ""."""
+    """Put back one of the merge's paths; the reason it could not, or "". ``disk_only``: git was
+    stopped after it wrote the file and before it staged it, so only the file goes back."""
     if before_mutate is not None and not before_mutate():
         return f"{path}: merge lineage changed before path validation; left as found"
-    if not _is_merge_output(tree, path, result, conflicted, start):
+    if not disk_only and not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
     unmerged = _unmerged_entries(tree, path) if conflicted else ()
     if conflicted and not unmerged:
@@ -526,5 +534,14 @@ def _put_back_one(
         )
         return _return_capture(tree, path, capture, reason)
     return _finish_put_back(
-        tree, path, result, conflicted, unmerged, source, head, capture, before_mutate=before_mutate
+        tree,
+        path,
+        result,
+        conflicted,
+        unmerged,
+        source,
+        head,
+        capture,
+        before_mutate=before_mutate,
+        disk_only=disk_only,
     )

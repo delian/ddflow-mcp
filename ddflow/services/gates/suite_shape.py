@@ -47,12 +47,17 @@ def _is_trivial(command: str) -> bool:
     return words[0].rsplit("/", 1)[-1] in _NO_SUITE
 
 
+#: The gates whose command is the project's whole suite: the `unit_tests` gate, the whole-suite run of
+#: a red-branch standalone proof (`red_proof`), and the scheduled run (`cirun.deferred`), which is the
+#: largest of them and used to hold no slot (B-deferred-slot).
+SUITE_GATES = ("unit_tests", "merge_standalone", "deferred_full")
+
+
 def _runs_whole_suite(gdef: GateDef) -> bool:
-    """Does this gate start a full test suite on this host? The `unit_tests` gate (and the
-    whole-suite run of a red-branch standalone proof, `red_proof`), unless its
+    """Does this gate start a full test suite on this host? One of `SUITE_GATES`, unless its
     command names test files (a narrowed run), is a known no-op (`true`), or is a `ddflow ci
     run`, which takes the lock itself (taking it here too would wait on ourselves)."""
-    if gdef.id not in ("unit_tests", "merge_standalone") or _runs_ddflow_ci(gdef.command):
+    if gdef.id not in SUITE_GATES or _runs_ddflow_ci(gdef.command):
         return False
     if WK.count_test_files(gdef.command) is not None:
         return False

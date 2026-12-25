@@ -28,6 +28,7 @@ from .. import suitelock as SL
 from .. import testrunner as TRN
 from ..gates.deferred_outcome import awaits_red_proof_run, leaves_suite_to_run
 from ..gates.defs import load_gates
+from ..harnessreg import LEGACY_SESSION_ENV
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,9 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     backoff_s: float = 0.0,
     clock: Callable[[], float] | None = None,
     credit: Callable[[], None] | None = None,
+    rerun: Callable[[list[str]], Any] | None = None,
+    touched: Callable[[Sequence[str]], set[str]] | None = None,
+    file_flaky: Callable[[Sequence[str]], None] | None = None,
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
 
@@ -129,7 +133,8 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     has one and returns the ids left to file (None: all of them). ``credit()`` runs after that, for
     a run that passed or failed: it credits the open bugs whose tests passed. ``backoff_s`` is the wait after a
     run that settled nothing for some merge (0: a quarter of the interval), counted from the run's
-    end read from ``clock`` (default: ``now``)."""
+    end read from ``clock`` (default: ``now``). ``rerun`` and ``touched`` are `D.run_full`'s;
+    ``file_flaky(ids)`` files the flaky tests of the run, whatever else it decided."""
     pending = store.requests()
     go, why = due_now(
         store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending,
@@ -141,10 +146,15 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     if not reqs:
         return Tick(False, "no pending merge is in the history of the tested head")
     verdict = D.run_full(
-        command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search
-    )
+        command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search,
+        rerun=rerun, touched=touched,
+    )  # fmt: skip
+    ended = clock() if clock else now
     plans: list[D.BugPlan] = []
-    verdict, not_recorded = _settle(store, verdict, record, now, clock, reqs)
+    if verdict.flaky and file_flaky:
+        with store.filing():
+            file_flaky(verdict.flaky)
+    verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
     if verdict.state == D.FAILED and runner is not None:
         suspects = verdict.culprits or verdict.suspects
         with store.filing():  # two runs at once must not both file a file's first bug
@@ -158,18 +168,38 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         with store.filing():
             credit()
     said = "; ".join([verdict.why or why, *not_recorded])
+    store.note_result(ended, _in_short(verdict))
     covered = tuple(dict.fromkeys(r.item for r in reqs))
     return Tick(True, said, verdict, covered, tuple(plans), not_recorded)
 
 
-def awaiting_line(requests: Sequence[D.Request], *, now: float, max_wait_s: float) -> str:
-    """The status line main shows while a full run is pending (empty when none is)."""
+def _in_short(verdict: D.Verdict) -> str:
+    """How a run ended, in a few words for main's status line."""
+    parts = [verdict.state]
+    if verdict.failing:
+        parts.append(f"{len(verdict.failing)} failing")
+    if verdict.flaky:
+        parts.append(f"{len(verdict.flaky)} flaky")
+    return ", ".join(parts)
+
+
+def awaiting_line(
+    requests: Sequence[D.Request],
+    *,
+    now: float,
+    max_wait_s: float,
+    last: tuple[float, str] = (0.0, ""),
+) -> str:
+    """The status line main shows while a full run is pending (empty when none is); ``last`` is how
+    the last run ended (`D.Store.last_result`)."""
     if not requests:
         return ""
+    at, said = last
+    past = f"; last run {max(0, int(now - at)) // 60} min ago: {said}" if said else ""
     if max_wait_s <= 0:
-        return f"unknown, full run pending ({len(requests)} merge(s), no deadline)"
+        return f"unknown, full run pending ({len(requests)} merge(s), no deadline{past})"
     left = max(0, int(min(r.at for r in requests) + max_wait_s - now))
-    return f"unknown, full run pending ({len(requests)} merge(s), due within {left} s)"
+    return f"unknown, full run pending ({len(requests)} merge(s), due within {left} s{past})"
 
 
 def store_for(repo: Path) -> D.Store:
@@ -240,6 +270,12 @@ def request_after_merge(
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
+#: Who the detached run is in the log: nobody's lane, so its temporary folder is its own too.
+RUN_AGENT = "deferred-run"
+#: What the run must not take from the lane that starts it: its name and its temporary folder
+#: (B-deferred-env). `api.tmp_scope` then gives it the folder of `RUN_AGENT`.
+_LANE_ENV = ("DDFLOW_AGENT", "DDFLOW_AGENT_FAMILY", *LEGACY_SESSION_ENV)
+_LANE_ENV += ("TMPDIR", "TMP", "TEMP", "PYTEST_DEBUG_TEMPROOT")
 
 
 def read_claim(path: Path) -> dict[str, Any] | None:
@@ -329,7 +365,8 @@ def start_if_due(
     if not go:
         return f"not due: {why}"
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
-    argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
+    argv = [sys.executable, "-m", "ddflow", "--agent", RUN_AGENT, "ci", "deferred", "--run"]
+    command = f"unset {' '.join(_LANE_ENV)}\n{shlex.join(argv)}"
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
     with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
@@ -343,7 +380,7 @@ def start_if_due(
             marker, json.dumps({"pid": proc.current_pid(), "host": jobs.host(), "at": now})
         )
         try:
-            pid = (spawn or jobs.launch)(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+            pid = (spawn or jobs.launch)(command, Path(repo), marker.with_name(RUN_LOG))
         except (OSError, RuntimeError):
             fsio.unlink(marker, missing_ok=True)
             raise
