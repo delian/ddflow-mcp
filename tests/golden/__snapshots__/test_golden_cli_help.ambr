@@ -630,6 +630,18 @@
   
   '''
 # ---
+# name: test_help[ddflow bug stopped-failing]
+  '''
+  usage: ddflow bug stopped-failing [-h] [id]
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow bug tag]
   '''
   usage: ddflow bug tag [-h] [--add ADD] [--remove REMOVE] id
@@ -646,10 +658,10 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,stopped-failing,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,stopped-failing,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
       search              full-text search of bug text (summary, title, scope, globs, tags) to
                           dedupe before filing
@@ -658,6 +670,8 @@
       status              how many open bugs: totals by severity and blocked vs unblocked
       duplicate           close a bug as a duplicate of a bug that is already FIXED (cites its test)
       invalid             close a bug as a FALSE finding (never as fixed), with why and the probe
+      stopped-failing     close a bug whose tests stopped failing (no fix identified), on recorded
+                          full runs
       tag                 add or remove tags on an existing bug, open or closed
       reopen              reopen a bug closed by mistake (fixed or invalid), saying why
       list                list bugs: the open ones unless --all or --state
@@ -5343,6 +5357,7 @@
     'ddflow bug search',
     'ddflow bug show',
     'ddflow bug status',
+    'ddflow bug stopped-failing',
     'ddflow bug tag',
     'ddflow cadence',
     'ddflow changes',

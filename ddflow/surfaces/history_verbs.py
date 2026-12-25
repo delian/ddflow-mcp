@@ -43,6 +43,8 @@ HISTORY_VERBS: dict[str, str] = {
     "bug.found": "BUG found",
     "bug.fixed": "bug fixed",
     "bug.invalid": "bug closed as invalid",
+    "bug.run_passed": "bug's tests passed in a full run",
+    "bug.stopped_failing": "bug closed: stopped failing, no fix identified",
     "bug.reopened": "BUG reopened",
     "bug.tagged": "bug tags changed",
     "bug.reported_upstream": "bug reported upstream",

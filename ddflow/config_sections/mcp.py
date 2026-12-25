@@ -31,6 +31,7 @@ MCP_RARE_TOOLS = (
     "ddflow_restart",
     "ddflow_kill",
     "ddflow_bug_duplicate",
+    "ddflow_bug_stopped_failing",
     "ddflow_paths",
     "ddflow_archdeps",
     "ddflow_constellation",
@@ -116,7 +117,7 @@ class McpConfig:
 
     rare_tools: list[str] = knob(
         factory=lambda: list(MCP_RARE_TOOLS),
-        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
+        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, bug_stopped_failing, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
         check=_rare_tools_problem,
     )
 
@@ -275,6 +276,15 @@ class McpConfig:
         21600.0,
         doc="The longest, in seconds, a replaced worker is left to the calls it still serves before the shim kills it and answers them with a typed `worker_lost` error, so a call that hangs cannot keep a worker forever. A replaced worker that serves nothing gets `shim_drain_timeout_s` to exit. The default is that of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling 86400, floor 1). Read by the shim from the interface snapshot.",
         check=_positive,
+    )
+    shim_stale_check_every_s: float = knob(
+        2.0,
+        doc="The least seconds between two looks of the shim at ddflow's python files on disk, made before it forwards a request: when they changed since its worker started, the worker is replaced first, so the call runs on the new code. A look costs one stat per file (a few milliseconds). 0 looks before every request; `on_upgrade = off` turns the look off (ceiling 3600). Not `stale_check_every_s`, which is the server's look at the installed version. Read by the shim from the interface snapshot, once per connection.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
+            else "must be a number, 0 or more, and finite"
+        ),
     )
     shim_max_line_bytes: int = knob(
         16777216,

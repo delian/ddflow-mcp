@@ -14,6 +14,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -200,8 +201,6 @@ def test_the_registry_names_the_source_of_the_current_worker_only(conn):
 
 
 def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monkeypatch):
-    import time
-
     log = tmp_path / "fake.log"
     monkeypatch.setenv("FAKE_LOG", str(log))
     c = conn()
@@ -215,3 +214,143 @@ def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monk
         time.sleep(0.05)
     assert "req notifications/progress" in log.read_text(), "the old worker never got it"
     assert log.read_text().count("start") == 1, "no new worker was started for a notification"
+
+
+# ---- B0215ea656a: the limits of the first detector ----------------------------------------------
+
+
+def test_a_rewrite_that_keeps_size_and_mtime_is_a_change(conn):
+    c = conn()
+    first = c.pid(1)
+    st = c.mod.stat()
+    c.mod.write_text("X = 7\n")
+    os.utime(c.mod, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert (c.mod.stat().st_mtime_ns, c.mod.stat().st_size) == (st.st_mtime_ns, st.st_size)
+    assert c.pid(2) != first, "the rewrite was invisible: old code served the call"
+
+
+def test_a_touched_file_with_the_same_content_keeps_the_worker(conn):
+    c = conn()
+    first = c.pid(1)
+    c.edit("X = 1\n")  # a checkout there and back: a new mtime, the same code
+    assert c.pid(2) == first
+
+
+def test_an_unchanged_tree_is_looked_at_without_listing_its_directories(tmp_path, monkeypatch):
+    from ddflow.mcpshim import stale as ST
+
+    for d in ("a", "b/c"):
+        (tmp_path / d).mkdir(parents=True)
+        (tmp_path / d / "m.py").write_text("1")
+    for d in ("a", "b/c", "b", "."):  # settled: a directory written just now is listed again
+        os.utime(tmp_path / d, ns=(10**18, 10**18))
+    src = ST.Source(tmp_path)
+    listed = []
+    real = os.scandir
+    monkeypatch.setattr(ST.os, "scandir", lambda p: (listed.append(p), real(p))[1])
+    assert src.changed() == [] and listed == []
+    (tmp_path / "b/c/new.py").write_text("1")
+    assert src.changed() == ["b/c/new.py"]
+    (tmp_path / "a/m.py").write_text("2")
+    assert "a/m.py" in src.changed()
+
+
+def test_two_writes_in_one_clock_tick_are_told_apart(tmp_path, monkeypatch):
+    """B38ad4b6cbd: a second write of the same size within a tick of the filesystem's clock leaves
+    size, mtime and ctime as they were. A stat that young is not trusted: the content is read."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    tick = (time.time_ns(), 1, time.time_ns())
+    monkeypatch.setattr(ST, "_seen", lambda _path: tick)
+    src = ST.Source(tmp_path)
+    assert src.changed() == []
+    (tmp_path / "m.py").write_text("2")
+    assert src.changed() == ["m.py"]
+
+
+def test_a_settled_file_is_not_read_again(tmp_path, monkeypatch):
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    old = time.time_ns() - 2 * ST.SETTLE_NS
+    monkeypatch.setattr(ST, "_seen", lambda _path: (old, 1, old))
+    src, read = ST.Source(tmp_path), []
+    real = ST._content
+    monkeypatch.setattr(ST, "_content", lambda path: (read.append(path), real(path))[1])
+    assert src.changed() == [] and read == []
+
+
+def test_an_added_file_stays_a_change_on_every_later_look(tmp_path):
+    """Its directory is settled after the first look: the listing must not be forgotten, or a
+    worker that could not be replaced would serve the call on old code the second time."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    os.utime(tmp_path, ns=(10**18, 10**18))
+    src = ST.Source(tmp_path)
+    (tmp_path / "new.py").write_text("1")
+    os.utime(tmp_path, ns=(10**18 + 1, 10**18 + 1))
+    assert [src.changed() for _ in range(3)] == [["new.py"]] * 3
+    (tmp_path / "new.py").unlink()
+    assert src.changed() == [], "gone again: the code is what the worker started on"
+
+
+def test_a_file_added_to_a_directory_written_a_moment_ago_is_seen(tmp_path):
+    """Two writes in one clock tick leave a directory's mtime alone: it is not trusted yet."""
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "m.py").write_text("1")
+    src = ST.Source(tmp_path)
+    st = tmp_path.stat()
+    (tmp_path / "new.py").write_text("1")
+    os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert src.changed() == ["new.py"]
+
+
+def _shim_code(c, text):
+    own = c.src / "mcpshim"
+    own.mkdir(exist_ok=True)
+    (own / "shim.py").write_text(text)
+
+
+def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapped(
+    conn, tmp_path, capfd
+):
+    from ddflow.api.reporting import mcpfresh as MF
+
+    (tmp_path / "pkg" / "mcpshim").mkdir(parents=True)
+    (tmp_path / "pkg" / "mcpshim" / "shim.py").write_text("S = 1\n")
+    c = conn()
+    first = c.pid(1)
+    assert MF._stale_shims(c.shim.repo) == []
+    _shim_code(c, "S = 22\n")
+    second = c.pid(2)
+    assert second != first, "the worker is swapped as for any change"
+    assert MF._stale_servers(c.shim.repo) == [], "the worker is current"
+    assert [r["pid"] for r in MF._stale_shims(c.shim.repo)] == [os.getpid()]
+    c.edit()
+    c.pid(3)
+    assert len(MF._stale_shims(c.shim.repo)) == 1, "still true after another swap"
+    assert capfd.readouterr().err.count("the shim's own code changed") == 1, "said once"
+    _shim_code(c, "S = 1\n")  # reverted: the running shim is the code on disk again
+    c.pid(4)
+    assert MF._stale_shims(c.shim.repo) == []
+
+
+def test_a_change_outside_the_shim_does_not_flag_the_shim(conn):
+    from ddflow.api.reporting import mcpfresh as MF
+
+    c = conn()
+    c.pid(1)
+    c.edit()
+    c.pid(2)
+    assert MF._stale_shims(c.shim.repo) == []
+
+
+def test_the_real_shim_watches_the_files_it_runs():
+    from ddflow.mcpshim import stale as ST
+
+    own = ST.own_scan(ST.package_root())
+    assert "mcpshim/shim.py" in own and "__init__.py" in own
+    assert all(k == "__init__.py" or k.startswith("mcpshim") for k in own)

@@ -22,6 +22,9 @@ from typing import Protocol
 
 from .ports import port
 
+#: `unpassed`'s answer where the run says nothing test by test: no evidence, never a pass.
+NO_RESULTS = "no per-test results"
+
 
 @dataclass(frozen=True)
 class Caps:
@@ -73,6 +76,15 @@ class TestRunner(Protocol):
 
     def failures(self, text: str) -> list[dict[str, str]]:
         """``[{"id", "why", "kind"}]`` for each failing test the output names."""
+
+    def report_env(self, env: Mapping[str, str], path: Path) -> dict[str, str]:
+        """What to add to ``env`` so the run also writes its per-test results to ``path``; {}
+        when the runner's own output is all there is."""
+
+    def unpassed(self, text: str, report: str, ids: Sequence[str]) -> dict[str, str]:
+        """Why each of ``ids`` did NOT pass in a finished run, by its output ``text`` and the
+        ``report`` it wrote: 'failed' (the id, or another test of its file), 'skipped', 'not
+        run', or `NO_RESULTS`. {} only when the run shows every one of them passed."""
 
     def ran_nothing(self, text: str) -> bool:
         """Whether a run that exited 0 and reports per-test counts ran no test at all (a narrowed

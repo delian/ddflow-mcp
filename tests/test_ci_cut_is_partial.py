@@ -36,6 +36,8 @@ BOTH = {"pkg/mod.py": "A = 2\n", "pkg/other.py": "B = 2\n"}  # reaches two test 
 
 
 def _config(repo: Path, text: str) -> None:
+    if "[gate.unit_tests]" not in text:  # what the scheduled run runs: else nothing is left to it
+        text += '\n[gate.unit_tests]\ncommand = "pytest -q tests"\n'
     (repo / ".ddflow" / "config.toml").write_text(text)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "cfg")

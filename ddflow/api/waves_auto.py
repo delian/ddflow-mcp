@@ -1,7 +1,8 @@
 """Stamping `wave:N` by default (`[waves].auto_stamp`): the guard around ONE command.
 
 It wraps EVERY command, reads included, so the work it adds to a read is a stat of the
-caller's own appends; the queue is folded only when the command appended events.
+caller's own appends; the queue is folded only when the command appended an event that can
+move a wave (`moves_waves`).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from ..config import Config
 from ..infra import paths as PATHS
 from ..infra.log import APPEND_HOOKS
 from ..services import identity as ID
+from ..services import waves as W
 from . import waves
 
 #: Re-entrancy guard: the restamp's own tag events must not trigger another restamp. A
@@ -32,22 +34,69 @@ _SCOPE = contextvars.ContextVar("ddflow_waves_auto_scope", default=None)
 #: needs, the parent/umbrella links, the kind and whether the item is open; "glob overlap is
 #: ignored"). An update that sets only these cannot move a wave.
 #: `written_at` is the commit a body or globs edit was written against (INT-written-at).
+#: `globs` is neutral only when the writer compared them with the old ones (`W.globs_edit`).
 WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title", "written_at"})
 
 
+def _kinds(family: str, names: str) -> set[str]:
+    return {f"{family}.{name}" for name in names.split()}
+
+
+#: Kinds that cannot move a wave whatever they carry: folding one changes nothing a wave comes
+#: from (above) on any item. Exact names, never a prefix: a kind this list does not know, a new
+#: one of a listed family included, counts as a graph change, so a gap here costs a restamp and
+#: never leaves a stale stamp. Add one only with its proof (tests/test_waves_auto_neutral.py folds
+#: each onto every shape of graph). NOT here although they look harmless: `item.started` (it takes
+#: a finished item out of DONE), `record.extended` (it widens globs) and `record.corrected` (it
+#: can replace any field). Gate, lease and worktree events are written for an item that exists.
+WAVE_NEUTRAL_KINDS = frozenset(
+    _kinds("session", "started prompt note ended updated")
+    | _kinds("gate", "started passed failed partial unavailable skipped out_of_order")
+    | _kinds("review", "triaged")
+    | _kinds("reviewer", "configured approved")
+    | _kinds("ask", "requested answered advised consumed withdrawn expired")
+    | _kinds("approval", "granted used")
+    | _kinds("lease", "acquired renewed released expired waiting")
+    | _kinds("item", "paused")
+    | _kinds("worktree", "created adopted merged removed")
+    | _kinds("branch", "synced")
+    | _kinds("merge", "forced reconciled")
+    | _kinds("pins", "regenerated")
+    | _kinds("controller", "started heartbeat ended handed_off")
+    | _kinds("lane", "owned assigned ended exit_reported foreign_id released_for_gate")
+    | _kinds("lane", "resume parked resumed discarded")
+    | _kinds("recovery", "resumed")
+    | _kinds("queue", "enqueued started finished parked")
+    | _kinds("job", "started ended")
+    | _kinds("ci", "result")
+    | _kinds("cadence", "ran")
+    | _kinds("bug", "found fixed invalid reopened tagged updated")
+    | _kinds("research", "recorded updated")
+    | _kinds("lesson", "recorded updated")
+    | _kinds("decision", "recorded superseded updated")
+    | _kinds("memory", "recorded forgotten redacted updated")
+    | _kinds("link", "recorded")
+    | _kinds("ddflow", "seen capabilities")
+    | _kinds("upgrade", "applied")
+    | _kinds("repair", "applied")
+)
+
+#: The item edits judged by the fields they set (`WAVE_NEUTRAL_FIELDS`).
+_ITEM_EDITS = frozenset({"task.updated", "phase.updated"})
+
+
 def moves_waves(ev) -> bool:
-    """Could ``ev`` change a wave? False only for what provably cannot: a lease event (a
-    claim's globs and resources are not the item's needs) and an `*.updated` that sets only
-    `WAVE_NEUTRAL_FIELDS`. Everything else counts, so a restamp is skipped never wrongly:
-    a glob-only `update --add-globs` folded and planned the whole queue again for nothing
-    (B-update-add-globs-slow)."""
+    """Could ``ev`` change a wave? False for a kind of `WAVE_NEUTRAL_KINDS` and for an item
+    edit that sets only `WAVE_NEUTRAL_FIELDS` (see its note on `globs`). Everything else counts,
+    so a restamp is never skipped for a kind nobody has judged: each one folds and plans the
+    whole queue (B-update-add-globs-slow, B-restamp-non-graph-events)."""
     kind = getattr(ev, "kind", "") or ""
-    if kind.startswith("lease."):
+    if kind in WAVE_NEUTRAL_KINDS:
         return False
-    if kind.endswith(".updated"):
+    if kind in _ITEM_EDITS:
         data = getattr(ev, "data", None)
         if isinstance(data, dict) and data and set(data) <= WAVE_NEUTRAL_FIELDS:
-            return False
+            return "globs" in data and not W.unmoved_by_globs(ev.subject)
     return True
 
 
@@ -86,7 +135,7 @@ def own_appends(root, who, counts=moves_waves, scope=_SCOPE):
 
 @contextlib.contextmanager
 def keep_stamped(repo: Path, cfg, log, agent: str = ""):
-    """Around a command: when it appended events and the knob is on, restamp the items
+    """Around a command: when it appended events that count and the knob is on, restamp the items
     whose wave changed (only those: an unchanged graph writes no event). "Appended" means
     appended by this process for the caller (the append hook), so a read verb never
     restamps because someone else wrote. Never raises."""

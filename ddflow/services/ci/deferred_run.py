@@ -108,11 +108,13 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     absorb: Callable[[Sequence[str], Sequence[str]], Sequence[str]] | None = None,
     backoff_s: float = 0.0,
     clock: Callable[[], float] | None = None,
+    credit: Callable[[], None] | None = None,
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
 
     ``absorb(failing, suspects)`` records a sighting on the open bug of each failing file that
-    has one and returns the ids left to file (None: all of them). ``backoff_s`` is the wait after a
+    has one and returns the ids left to file (None: all of them). ``credit()`` runs after that, for
+    a run that passed or failed: it credits the open bugs whose tests passed. ``backoff_s`` is the wait after a
     run that settled nothing for some merge (0: a quarter of the interval), counted from the run's
     end read from ``clock`` (default: ``now``)."""
     pending = store.requests()
@@ -137,6 +139,11 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
             plans = D.bug_plans(failing, runner, suspects=suspects, cap=bug_cap)
             for plan in plans:
                 file_bug(plan)
+            if credit:
+                credit()
+    elif verdict.state == D.PASSED and credit:
+        with store.filing():
+            credit()
     return Tick(True, verdict.why or why, verdict, tuple(r.item for r in reqs), tuple(plans))
 
 
