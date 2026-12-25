@@ -20,12 +20,13 @@ CHUNK = 65536
 
 class LineInput:
     """`readline(limit)` as `wire.read_line` uses it, counting BYTES. `idle()` is called each time
-    nothing is buffered and the next read would wait; it says in how many seconds to call it
+    nothing is buffered, the last line was handed out whole and the next read would wait; it says in how many seconds to call it
     again (None: only after more input or a `wake`)."""
 
     def __init__(self, fd: int, idle: Callable[[], float | None] | None = None):
         self.fd, self.idle = fd, idle
         self.buf = bytearray()
+        self.within = False  # the last piece handed out did not end its line
         self.wake_r, self.wake_w = os.pipe()  # not inherited by a child nor across an exec
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
@@ -51,6 +52,7 @@ class LineInput:
         return self._take(at + 1)
 
     def _take(self, n: int) -> str:
+        self.within = n > 0 and self.buf[n - 1] != ord("\n")
         line = self.buf[:n].decode("utf-8", "replace")
         del self.buf[:n]
         return line
@@ -58,7 +60,7 @@ class LineInput:
     def _fill(self) -> bool:
         """Read once, waiting for input; False at the end of it."""
         while True:
-            again = self.idle() if self.idle and not self.buf else None
+            again = self.idle() if self.idle and not self.buf and not self.within else None
             ready = self.poll.poll(None if again is None else math.ceil(max(again, 0) * 1000))
             fds = {fd for fd, _event in ready}
             if self.wake_r in fds:

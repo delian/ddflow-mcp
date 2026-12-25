@@ -309,6 +309,22 @@ def test_a_half_written_request_survives(client):
     assert c.call("ping") == {"new": True}
 
 
+def test_the_rest_of_an_oversized_request_is_never_taken_for_a_request(client):
+    """Its first part was read and refused; a restart now would make the new shim read the rest."""
+    c = client(max_line_bytes=2048)
+    c.call()
+    c.new_code()
+    c.send("tools/call")
+    c.raw(b"x" * 2049)  # as much as is read at once, and nothing is left in hand
+    got = [c.recv(), c.recv()]
+    assert sorted("error" in r for r in got) == [False, True]
+    time.sleep(LONG_ENOUGH)
+    assert DONE not in c.err.read_text(), "in the middle of a line"
+    c.raw(b'{"jsonrpc": "2.0", "id": "evil", "method": "tools/call"}\n')
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}, "and the rest was thrown away with its line"
+
+
 def test_a_running_call_is_finished_first(client, tmp_path):
     c = client()
     c.call()
@@ -633,6 +649,18 @@ def test_idle_is_called_only_with_nothing_in_hand_and_a_wake_calls_it_again(pipe
     os.write(w, b"x\n")
     t.join(10)
     assert len(seen) == 3 and got[-1] == "x\n"
+
+
+def test_idle_is_not_called_in_the_middle_of_a_line_that_was_cut(pipe):
+    r, w = pipe
+    seen = []
+    lines = LineInput(r, lambda: seen.append(1))
+    os.write(w, b"xxxx")
+    assert lines.readline(4) == "xxxx" and seen == [1]
+    os.write(w, b"yy\n")
+    assert lines.readline(100) == "yy\n" and seen == [1], "the line had not ended"
+    os.write(w, b"next\n")
+    assert lines.readline(100) == "next\n" and seen == [1, 1]
 
 
 def _shim(tmp_path, **limits):
