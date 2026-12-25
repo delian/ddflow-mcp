@@ -117,6 +117,20 @@ def test_a_comment_after_an_unrecorded_landing_does_not_excuse_the_landed_logic(
     assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
 
 
+def test_logic_that_came_in_through_a_side_branch_keeps_its_review(repo):
+    """The side branch is merged into the item's branch and, by plain git, into the base as well:
+    the base and the branch then agree on the file, and no commit of the branch itself shows it."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _git(repo, "branch", "side", it.base_sha)
+    side = repo.parent / "side"
+    _git(repo, "worktree", "add", "-q", str(side), "side")
+    _commit(side, PATH, "x = 2\n")
+    _git(tree, "merge", "-q", "--no-ff", "--no-edit", "side")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "side")
+    assert not diff_is_trivial(_state(repo).items["T1"], Config.load(repo), repo, [PATH])
+
+
 def test_an_item_whose_start_is_not_on_record_keeps_its_review(repo):
     """An adopted or imported tree: nothing tells whether part of its work landed already."""
     it = _claimed(repo)

@@ -118,6 +118,20 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
     return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
+def _merged_side_work(tree: Path, start: str, base: str) -> bool:
+    """Whether the branch merged anything but the base since ``start``: work of a side branch is
+    the item's too, and the base may hold it already under a merge of its own. True when git
+    cannot answer."""
+    merges = W.git(tree, "rev-list", "--first-parent", "--merges", "--parents", "HEAD", f"^{start}")
+    if not merges.ok:
+        return True
+    joined = {p for line in merges.out.splitlines() for p in line.split()[2:]}
+    if not joined:
+        return False
+    mainline = W.git(tree, "rev-list", "--first-parent", base, f"^{start}")
+    return not mainline.ok or not joined <= set(mainline.out.split())
+
+
 def _own_fork(item: Item, tree: Path, base: str) -> str:
     """The commit this item's own change starts from in ``tree`` (fork..HEAD is that change), or ""
     when the tree cannot show it. Judged against the tip of the base instead, a change that is on
@@ -137,6 +151,8 @@ def _own_fork(item: Item, tree: Path, base: str) -> str:
     every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
     if not (every.ok and left.ok and every.out == left.out):
         return ""  # part of it is on the base unrecorded: what is left is not the whole change
+    if _merged_side_work(tree, item.base_sha, base):
+        return ""
     head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
     return fork.out if head.ok and fork.ok and fork.out != head.out else ""
 
