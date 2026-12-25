@@ -480,6 +480,49 @@ def test_a_setting_is_not_written_into_the_project_from_elsewhere(lane, option):
     assert _run(lane, "pass; " + put.format(option.format(own))) == "done"
 
 
+def test_settings_are_not_kept_in_the_project(lane):
+    make = "subprocess.run(['git', 'init', '-q', str(L/'o8')], check=True); "
+    put = "subprocess.run(['git', 'config', '--global', 'user.name', 'y'], cwd=L/'o8', check=True, "
+    put += "env={**os.environ, 'GIT_CONFIG_GLOBAL': str(%s)})"
+    before = _files(lane[0])
+    assert _run(lane, make + put % "P/'.ddflow/local/shared.json'").startswith("UnreviewedWrite")
+    assert _files(lane[0]) == before and _run(lane, "pass; " + put % "L/'mine'") == "done"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "config --file {L}/own user.name y",
+        "config -f {L}/own user.name y",
+        "diff --output {L}/own HEAD",
+        "archive -o{L}/own.tar HEAD",
+        "archive -o {L}/own.tar HEAD",
+    ],
+)
+def test_from_inside_the_project_git_may_write_a_file_of_the_lane(lane, words):
+    before = _files(lane[0])
+    args = [w.format(L=lane[2]) for w in words.split()]
+    assert _run(lane, f"subprocess.run(['git', *{args!r}], cwd=P, check=True)") == "done"
+    assert _files(lane[0]) == before
+
+
+@pytest.mark.parametrize(
+    "words", [["archive", "-o", "-x", "HEAD"], ["config", "-f", "-x", "a.b", "c"]]
+)
+def test_a_file_may_have_the_name_of_an_option(lane, words):
+    before = _files(lane[0])
+    assert _run(lane, f"subprocess.run(['git', *{words!r}], cwd=P)").startswith("UnreviewedWrite")
+    assert _files(lane[0]) == before
+
+
+def test_what_is_not_there_is_not_removed_a_moment_later(lane):
+    """Between the look and the call the installed ddflow may make the file: no call is made."""
+    late = "import ddflow.adapters.unreviewed as u; there = u._there; "
+    late += "u._there = lambda p: (there(p), p.name == 'late' and os.system(f'touch {p}'))[0]; "
+    assert _run(lane, late + "(P/'.ddflow/local/late').unlink(missing_ok=True)") == "done"
+    assert (lane[0] / ".ddflow/local/late").exists()
+
+
 def test_an_answer_is_not_written_into_the_project_from_elsewhere(lane):
     ask = "(L/'p').write_text('1'); (L/'q').write_text('2'); "
     ask += "subprocess.run(['git', 'diff', '--no-index', '--output=' + str({}), 'p', 'q'], cwd=L)"
@@ -601,7 +644,7 @@ def test_no_variable_is_read_by_the_guard():
     text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
     assert set(re.findall(r'"(GIT_[A-Z_]+)', text)) == {
         "GIT_DIR", "GIT_CONFIG_PARAMETERS", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
-        "GIT_CONFIG_VALUE_", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+        "GIT_CONFIG_VALUE_", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     }  # fmt: skip
     assert "environ" not in text.replace("environment", "") and "DDFLOW_" not in text
 

@@ -155,6 +155,8 @@ _GIT_PLAIN = frozenset(
 
 #: The variables that send git to other files, besides its repository and its checkout.
 _GIT_PLACES = ("GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
+#: Those that name the files `git config --global` and `--system` write.
+_GIT_SETTINGS = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
 
 
 class UnreviewedWrite(PermissionError):
@@ -389,17 +391,22 @@ class Guard:
                 # On a link these act on it or on its target, and the event does not say which.
                 reals.append(self.resolve(args[at], fd))
             for real in reals:
-                if not self.allows(real) and not self._harmless(event, real):
-                    raise self._refuse(f"{event.partition('.')[2]} {real}")
+                if not self.allows(real) and not self._own_folder(event, real):
+                    raise self._answer(event, real)
 
-    def _harmless(self, event: str, real: Path) -> bool:
-        """The lane's folder itself may be made, never removed. And the system refuses by itself,
-        with the answer callers wait for, to make what is there and to remove what is not."""
-        if event in ("os.mkdir", "os.chmod") and real == self.lane_folder():
-            return True
-        if event == "os.mkdir":
-            return _there(real)
-        return event in ("os.remove", "os.rmdir") and not _there(real)
+    def _own_folder(self, event: str, real: Path) -> bool:
+        """The lane's folder itself may be made, never removed."""
+        return event in ("os.mkdir", "os.chmod") and real == self.lane_folder()
+
+    def _answer(self, event: str, real: Path) -> OSError:
+        """The refusal; or what the system says to one who makes what is there or removes what is
+        not, which callers wait for. Said here, not left to the system: by then the installed
+        ddflow may have made or removed it."""
+        if event == "os.mkdir" and _there(real):
+            return FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(real))
+        if event in ("os.remove", "os.rmdir") and not _there(real):
+            return FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(real))
+        return self._refuse(f"{event.partition('.')[2]} {real}")
 
     def check_open(self, path: Any, flags: Any) -> None:
         if isinstance(path, int) or not isinstance(flags, int) or not flags & _WRITES:
@@ -432,9 +439,8 @@ class Guard:
         for name, value in options:
             if name == "-C":
                 place = place / value
-        for written in _written_files(verb, rest):
-            if not self.allows(_resolved(place / written)):
-                raise self._refuse(f"git {verb} into {_resolved(place / written)}")
+        if self._judge_files(place, verb, rest, env):
+            return
         named = _sent_to(options, env, "--git-dir", "GIT_DIR")
         files = _sent_to(options, env, "--work-tree", "GIT_WORK_TREE")
         others = [files, *(_sent_to([], env, "", name) for name in _GIT_PLACES)]
@@ -446,6 +452,17 @@ class Guard:
             if not (strange or named or any(others)) and self._new_repository(place):
                 return
         self._judge_git(place, verb, rest, env, (strange, named, others))
+
+    def _judge_files(self, place: Path, verb: str, rest: list[str], env: Any) -> bool:
+        """Refuse the files the command is told to write; whether it writes nothing else."""
+        told = [_resolved(place / f) for f in _written_files(verb, rest)]
+        for real in told:
+            if not self.allows(real):
+                raise self._refuse(f"git {verb} into {real}")
+        settings = [_sent_to([], env, "", name) for name in _GIT_SETTINGS]
+        if self._touches_ours(place, settings) and not (told or _git_reads(verb, rest)):
+            raise self._refuse(f"git {verb} with settings kept there")
+        return bool(told) and verb == "config"
 
     def _judge_git(self, place: Path, verb: str, rest: list[str], env: Any, sent: tuple) -> None:
         strange, named, others = sent
@@ -580,18 +597,29 @@ _UNKNOWN = "?"
 
 
 def _written_files(verb: str, rest: list[str]) -> list[str]:
-    """The files a git command is told to write, its answer or a setting."""
-    if verb == "config":
-        starts = () if _git_reads(verb, rest) else ("-f", "--f")
-    else:
-        starts = ("-o", "--o") if verb == "archive" else ()
+    """The files a git command is told to write, its answer or a setting, by the option of `verb`
+    that names one: attached to it, or the next word. A long option may be shortened."""
+    if verb == "config" and _git_reads(verb, rest):
+        return []
+    long, shortest, short = _NAMES_A_FILE.get(verb, ("--output", len("--output"), ""))
     files = []
     for at, word in enumerate(rest):
         name, attached, value = word.partition("=")
-        if name == "--output" or (starts and name.startswith(starts)):
-            # Attached to the option, or the next word: which of them, git's spelling decides.
-            files += [value] if attached else [*rest[at + 1 : at + 2], word[2:]]
-    return [f for f in files if f and not f.startswith("-")]
+        following = rest[at + 1 : at + 2]
+        if name.startswith("--"):
+            if len(name) >= shortest and long.startswith(name):
+                files += [value] if attached else following
+        elif short and word.startswith(short):
+            files += [word[len(short) :]] if word != short else following
+    return files
+
+
+#: verb -> (the long option that names a file it writes, the fewest letters git takes for it, the
+#: short one). Every other verb has `--output`, never shortened.
+_NAMES_A_FILE = {
+    "archive": ("--output", len("--o"), "-o"),
+    "config": ("--file", len("--fil"), "-f"),
+}
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
