@@ -77,7 +77,7 @@ def test_without_the_script_it_runs_the_interpreter_on_the_installed_package(ins
     entry = installed(GIT, script=False)
     assert entry == {
         "command": str(installed.env / "bin" / "python"),
-        "args": ["-m", A.MCP_MODULE],
+        "args": ["-P", "-m", A.MCP_MODULE],
         "env": {"PYTHONPATH": str(installed.site)},
     }
 
@@ -95,7 +95,7 @@ def test_an_index_install_keeps_uvx(installed):
 
 def test_explicit_launch_choices_are_untouched(installed):
     installed(GIT)
-    assert A._launch_entry("python")["args"] == ["-m", A.MCP_MODULE]
+    assert A._launch_entry("python")["args"] == ["-P", "-m", A.MCP_MODULE]
     assert A._launch_entry("docker")["command"] == "docker"
 
 
@@ -106,7 +106,7 @@ def test_an_editable_install_is_a_source_checkout_and_never_gets_uvx(installed, 
     monkeypatch.setattr(A, "_running_from_source", lambda: True)
     entry = installed({"url": "file:///src/ddflow", "dir_info": {"editable": True}})
     assert entry["command"] == str(installed.env / "bin" / "python"), entry
-    assert entry["args"] == ["-m", A.MCP_MODULE]
+    assert entry["args"] == ["-P", "-m", A.MCP_MODULE]
 
 
 def test_a_target_dir_install_outside_site_packages_is_launched_from_that_dir(

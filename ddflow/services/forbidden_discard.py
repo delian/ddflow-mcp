@@ -68,9 +68,15 @@ class Refusal:
     whole_suite: bool = False  #: a pytest with no target, which runs the whole suite (Bb1af01a9a1)
     path_guard: bool = False  #: a move, delete or truncate of a path under .ddflow (B8844810c49)
     shared_venv: bool = False  #: an install from a worktree into the shared .venv (B1e537cfe24)
+    because: str = ""  #: the whole reason, for a guard whose sentence is its own
     failed: str = ""  #: why the check could not run, for a guard that refuses then
 
     def message(self) -> str:
+        if self.because:
+            return (
+                f"ddflow refused `{self.command}`: {self.because}. Instead: {self.instead}. (A "
+                "data-aware guard, not a [hooks].forbidden_commands entry.)"
+            )
         if self.failed:
             return (
                 f"ddflow refused `{self.command}`: whether it would stop a live gate run could not "

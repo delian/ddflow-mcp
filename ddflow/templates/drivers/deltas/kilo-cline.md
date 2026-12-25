@@ -36,7 +36,7 @@ MCP registration in `.kilo/kilo.json`:
 
 ```json
 { "mcp": { "ddflow": {
-    "type": "local", "command": ["python3", "-m", "ddflow", "--repo", ".", "mcp"],
+    "type": "local", "command": ["python3", "-P", "-m", "ddflow", "--repo", ".", "mcp"],
     "enabled": true } } }
 ```
 
