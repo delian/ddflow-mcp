@@ -37,7 +37,7 @@ def test_functions_that_differ_only_in_names_and_literals_are_renamed_clones():
 
 def test_f_strings_that_differ_in_text_are_the_same_function_on_every_python():
     one = 'def a(x):\n    y = x.strip()\n    return f"hello {y} and {x}"\n'
-    two = one.replace("def a", "def b").replace("hello", "goodbye")
+    two = one.replace("def a", "def b").replace('f"hello {y} and {x}"', "f'bye {y}, {x}'")
     [group] = clones.groups({"a.py": one, "b.py": two}, min_tokens=10)
     assert group.kind == "renamed"
 
@@ -178,3 +178,12 @@ def test_listing_a_foreign_package_of_the_same_last_name_reaches_nothing_of_ours
         }
     )
     assert ("module", "ddflow.plugins.one") in found
+
+
+def test_an_entry_point_with_an_attribute_path_and_extras_is_a_root():
+    sources = {
+        "ddflow/__init__.py": "",
+        "ddflow/cli.py": "class factory:\n    pass\ndef run():\n    pass\n",
+    }
+    entries = ["ddflow.cli:factory.run [extra]"]
+    assert unused.report(sources, {}, {}, {}, entries) == []

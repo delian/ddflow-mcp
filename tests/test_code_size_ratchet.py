@@ -20,7 +20,7 @@ ALWAYS = True
 
 def test_this_change_does_not_grow_the_source_without_saying_why():
     shallow = G.run(ROOT, "rev-parse", "--is-shallow-repository")
-    if not shallow.ok or shallow.out.strip() == "true":
+    if not (ROOT / ".git").exists() or shallow.out.strip() == "true":
         pytest.skip("not measured: no history to compare with (an export or a shallow clone)")
     assert size.problems(ROOT) == []  # no base with full history is a failure, not a pass
 

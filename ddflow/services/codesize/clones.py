@@ -25,8 +25,9 @@ _SKIPPED = (
     tokenize.DEDENT,
     tokenize.ENDMARKER,
 )
-#: A string, and on Python 3.12+ the literal parts of an f-string.
-_TEXT = (tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING))
+#: Python 3.12+ splits an f-string into tokens; before, it is one STRING.
+_FSTART = getattr(tokenize, "FSTRING_START", None)
+_FEND = getattr(tokenize, "FSTRING_END", None)
 
 
 @dataclass(frozen=True)
@@ -57,12 +58,18 @@ class Group:
 def _normal(source: str) -> tuple[str, ...]:
     out: list[str] = []
     previous = ""
+    inside = 0  # depth of f-strings: the whole literal is one S on every Python
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-        if tok.type in _SKIPPED:
+        if tok.type == _FSTART:
+            out.extend(["S"] if not inside else [])
+            inside += 1
+        elif tok.type == _FEND:
+            inside -= 1
+        if inside or tok.type in (_FSTART, _FEND, *_SKIPPED):
             continue
         if tok.type == tokenize.NAME and not keyword.iskeyword(tok.string):
             out.append(tok.string if previous == "." else "N")
-        elif tok.type in _TEXT:
+        elif tok.type == tokenize.STRING:
             out.append("S")
         elif tok.type == tokenize.NUMBER:
             out.append("0")
