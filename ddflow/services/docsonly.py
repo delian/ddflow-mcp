@@ -154,7 +154,11 @@ def _own_fork(item: Item, tree: Path, base: str) -> str:
     if _merged_side_work(tree, item.base_sha, base):
         return ""
     head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
-    return fork.out if head.ok and fork.ok and fork.out != head.out else ""
+    if not (head.ok and fork.ok) or fork.out == head.out:
+        return ""
+    # a base whose history was rewritten since shares only an older commit, which is not the start
+    since = W.git(tree, "merge-base", "--is-ancestor", item.base_sha, fork.out)
+    return fork.out if since.ok else ""
 
 
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:

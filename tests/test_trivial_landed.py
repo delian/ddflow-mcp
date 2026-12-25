@@ -131,6 +131,24 @@ def test_logic_that_came_in_through_a_side_branch_keeps_its_review(repo):
     assert not diff_is_trivial(_state(repo).items["T1"], Config.load(repo), repo, [PATH])
 
 
+def test_a_change_judged_after_the_base_was_rewritten_keeps_its_review(repo):
+    """The item turns 2 back into 1. The rewritten base shares only the older commit that also has
+    1, so from there the change looks like none."""
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    _commit(repo, PATH, "x = 1\n")
+    old = W.rev(repo, "HEAD")
+    _commit(repo, PATH, "x = 2\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    it = _state(repo).items["T1"]
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1\n")
+    _git(repo, "checkout", "-qB", W.default_branch(repo), old, "--force")
+    _commit(repo, PATH, "x = 3\n")
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
 def test_an_item_whose_start_is_not_on_record_keeps_its_review(repo):
     """An adopted or imported tree: nothing tells whether part of its work landed already."""
     it = _claimed(repo)
