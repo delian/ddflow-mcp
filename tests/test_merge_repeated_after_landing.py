@@ -71,5 +71,6 @@ def test_a_named_branch_still_lands_after_a_first_merge(landed):
     git(landed, "add", "more.py")
     git(landed, "commit", "-qm", "more")
     git(landed, "checkout", "-q", "main")
-    _code, out, err = run_cli(landed, "merge", "T1", "--branch", "more")
-    assert "already merged" not in out + err, out + err
+    code, out, err = run_cli(landed, "merge", "T1", "--branch", "more")
+    assert code == 0, out + err
+    assert git(landed, "show", "main:more.py") == "more"
