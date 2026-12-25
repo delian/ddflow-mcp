@@ -16,7 +16,7 @@ from typing import Any, ClassVar
 
 from ddflow.core import agentname as AN
 from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
-from ddflow.core.redact import PRIVATE_LEFT_OUT, noting_private
+from ddflow.core.redact import noting_private
 
 from ...adapters import mcp as MCP
 from ...api.harness import HR
@@ -54,6 +54,7 @@ from ._reply import (
     _properties,
     _resolve_call,
     _result_declaration,
+    _say_left_out,
     _schema,
     _text,
     deprecation_note,
@@ -82,15 +83,6 @@ def _member_reply(mid: Any, call: _Call, out: dict[str, Any]) -> dict[str, Any]:
     if call.warning:
         out.setdefault("content", []).append({"type": "text", "text": call.warning})
     return _ok(mid, out)
-
-
-def _say_left_out(reply: dict[str, Any]) -> dict[str, Any]:
-    """Tell a caller whose text lost a `<private>` span, last and in every reply shape, unless the
-    body counts the spans itself (`private_spans`)."""
-    content = reply["result"]["content"]
-    if not any('"private_spans":' in c.get("text", "") for c in content):
-        content.append({"type": "text", "text": f"note: {PRIVATE_LEFT_OUT}"})
-    return reply
 
 
 class _Handlers:

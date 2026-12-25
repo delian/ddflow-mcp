@@ -294,6 +294,22 @@ def test_over_mcp_a_write_says_it_and_the_next_call_does_not(repo):
     assert "stripped" not in call("ddflow_status")
 
 
+def test_the_mcp_notice_keeps_an_error_reply_and_reads_no_words_as_a_count():
+    from ddflow.surfaces.mcp import _reply as H
+
+    error = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32603, "message": "x"}}
+    assert H._say_left_out(dict(error)) == error
+
+    def said(*texts: str) -> bool:
+        content = [{"type": "text", "text": t} for t in texts]
+        reply = H._say_left_out({"result": {"content": content}})
+        return any("stripped" in c["text"] for c in reply["result"]["content"])
+
+    assert said('say "private_spans": 1') and said('{"title":"\\"private_spans\\":1"}')
+    assert not said('{"id":"m","private_spans":1}')
+    assert said() and not said("details", '{"private_spans":1}')
+
+
 def test_a_private_span_in_the_session_id_is_not_stored(repo):
     out = A.session_note(repo, f"s-<private>{SECRET}</private>", "plain note", agent="a")
     assert out.exit == 0
