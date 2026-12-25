@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from ..events import Event, changelog_of
+from ..globs import mended
 from ..records import Bug, Decision, Lesson, Memory, ResearchNote, State
 from ..records.content import same_commit
 
@@ -307,7 +308,7 @@ def _h_lesson(st: State, ev: Event) -> None:
         # must not silently disarm the ratchet. Re-scanning and finding nothing is how an
         # inventory shrinks; forgetting the pattern is how it disappears.
         pattern=d.get("pattern", "") or (prev.pattern if prev else ""),
-        globs=list(d.get("globs", prev.globs if prev else [])),
+        globs=mended(list(d.get("globs", prev.globs if prev else []))),
         sites=list(d.get("sites", prev.sites if prev else [])),
         at=prev.at if prev and prev.at else ev.ts,
         superseded_by=prev.superseded_by if prev else "",
@@ -344,7 +345,7 @@ def _h_decision(st: State, ev: Event) -> None:
         decision=d.get("decision", "") or (prev.decision if prev else ""),
         consequences=d.get("consequences", "") or (prev.consequences if prev else ""),
         alternatives=d.get("alternatives", "") or (prev.alternatives if prev else ""),
-        globs=list(d.get("globs", prev.globs if prev else [])),
+        globs=mended(list(d.get("globs", prev.globs if prev else []))),
         tags=list(d.get("tags", prev.tags if prev else [])),
         sources=list(d.get("sources", prev.sources if prev else [])),
         status=d.get("status", "accepted"),

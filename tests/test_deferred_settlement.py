@@ -150,11 +150,13 @@ def test_every_guilty_merge_is_named_whatever_the_request_order(repo, project, o
     cirun.deferred(repo, run=True)
     got = {i: _outcome(repo, i) for i in "ABC"}
     assert got["A"] != "passed" and got["C"] != "passed", got
-    assert got == {"A": "failed", "B": "passed", "C": "failed"}
+    # B landed after A broke main: the next run, on a main without that failure, settles it
+    assert got == {"A": "failed", "B": "partial", "C": "failed"}
 
 
-def test_two_breakers_of_one_test_are_both_named(repo, project):
-    """Case 2 of the finding: Y and X each break the test, the requests put Y before Q1..Q3."""
+def test_the_second_breaker_of_a_test_is_never_cleared(repo, project):
+    """Case 2 of the finding: Y and X each break the test, the requests put Y before Q1..Q3. X landed
+    on a main that was red already: it waits for the next run, never recorded as passed."""
     (repo / "v.py").write_text("OK = []\n")
     test = (
         "import pathlib\n\n\ndef test_v():\n"
@@ -168,7 +170,7 @@ def test_two_breakers_of_one_test_are_both_named(repo, project):
     _requests(repo, shas, "P Y Q1 Q2 Q3 X")
     cirun.deferred(repo, run=True)
     assert {i: _outcome(repo, i) for i in shas} == {
-        "P": "passed", "Q1": "passed", "Q2": "passed", "Q3": "passed", "Y": "failed", "X": "failed",
+        "P": "passed", "Q1": "passed", "Q2": "passed", "Q3": "passed", "Y": "failed", "X": "partial",
     }  # fmt: skip
 
 
@@ -216,36 +218,29 @@ def test_only_the_runs_own_result_may_be_written_on_a_completed_item(repo, proje
     assert _outcome(repo, "T1") == "failed"
 
 
+def _line(*landed: str):
+    """Landings named by their items: ``"A"``, or ``"A+B"`` for one commit that landed both."""
+    from ddflow.services.ci import landing_order as LO
+
+    return [
+        LO.Landing(str(n) * 40, tuple(D.Request(i, str(n) * 40, 1.0) for i in items.split("+")))
+        for n, items in enumerate(landed)
+    ]
+
+
 @pytest.mark.parametrize(
-    ("culprits", "cleared", "context", "want"),
+    ("landed", "guilty", "cleared", "want"),
     [
-        ((), ("A@1111111111",), (), ()),  # its other landing is still a suspect
-        ((), ("A@1111111111", "A@2222222222", "B"), (), ("A", "B")),
-        (("A@2222222222",), ("A@1111111111", "B"), (), ("B",)),
-        ((), ("B",), ("A@1111111111",), ("B",)),
-        ((), ("B", "A@2222222222"), ("A@1111111111",), ("B", "A")),
+        (("A", "B", "A"), (), 2, ((), ("B",))),  # A's second landing still waits
+        (("A", "B", "A"), (), 3, ((), ("A", "B"))),
+        (("A", "B", "A"), (2,), 2, (("A",), ("B",))),
+        (("P", "A+B", "C"), (1,), 1, ((), ("P",))),  # which of A and B it was cannot be told
     ],
 )
-def test_an_item_is_cleared_only_when_each_of_its_landings_is(culprits, cleared, context, want):
-    from ddflow.services.ci import landing_order as LO
-    from ddflow.services.ci import member_probe as MP
+def test_an_item_is_cleared_only_when_each_of_its_landings_is(landed, guilty, cleared, want):
+    from ddflow.services.ci.history_walk import Walk
 
-    one, two, b = (D.Request(i, c * 40, 1.0) for i, c in (("A", "1"), ("A", "2"), ("B", "3")))
-    line = [LO.Landing(r.sha, (r,)) for r in (one, two, b)]
-    found = MP.Culprit(MP.FOUND, "", culprits=culprits, cleared=cleared, context=context)
-    got = D._by_item(found, line)
-    assert got.cleared == want
-    assert got.culprits == (("A",) if culprits else ())
-
-
-def test_a_commit_that_landed_two_items_blames_neither():
-    from ddflow.services.ci import landing_order as LO
-    from ddflow.services.ci import member_probe as MP
-
-    a, b, c = (D.Request(i, s * 40, 1.0) for i, s in (("A", "1"), ("B", "1"), ("C", "2")))
-    line = [LO.Landing(a.sha, (a, b)), LO.Landing(c.sha, (c,))]
-    got = D._by_item(MP.Culprit(MP.FOUND, "", culprits=("A+B",), cleared=("C",)), line)
-    assert (got.culprits, got.cleared, got.suspects) == ((), ("C",), ("A", "B"))
+    assert D._by_item(_line(*landed), Walk(True, "", guilty, cleared)) == want
 
 
 def test_a_result_for_a_landing_the_run_does_not_know_is_not_recorded(repo, project):
