@@ -95,8 +95,9 @@ class Restart:
     # -- asking -------------------------------------------------------------------------------
 
     def auto(self) -> bool:
-        """Whether a change of the shim's own code is reason enough."""
-        return self.shim.lim["hard_restart"] == AUTO
+        """Whether a change of the shim's own code is reason enough, and it can be done at all
+        (else `refused` has said why since the start)."""
+        return self.shim.lim["hard_restart"] == AUTO and self.input is not None
 
     def noticed(self, now: str) -> None:
         """`auto` saw the code `now` on disk. One that failed for good was refused already."""

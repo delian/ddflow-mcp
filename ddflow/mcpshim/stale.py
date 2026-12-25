@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -41,6 +42,8 @@ SHOWN = 4
 SETTLE_NS = 2_000_000_000
 #: The shim's own code below the package root: this directory and this file, nothing else.
 OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
+
+_RECORDING = threading.Lock()
 
 Scan = dict[str, tuple[int, int]]  # path below the root, `/` between -> (size, crc32)
 _Seen = tuple[int, int, int]  # (mtime_ns, size, ctime_ns)
@@ -284,12 +287,13 @@ def records(repo: Path | str) -> list[dict]:
 def record_worker(shim, worker) -> None:
     """Register `worker` as the one `shim` now serves with (called once it IS current). None: say
     again what the last one started on, with the shim's news (`restart.refused`)."""
-    if worker is not None:
-        vars(shim)["served_src"] = worker.src.files
-    files = vars(shim).get("served_src")
-    if files is not None:
-        swap = bool(shim.lim["stale_swap"])
-        record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
+    with _RECORDING:  # a swap and the reader may both have news: one file, the last news last
+        if worker is not None:
+            vars(shim)["served_src"] = worker.src.files
+        files = vars(shim).get("served_src")
+        if files is not None:
+            swap = bool(shim.lim["stale_swap"])
+            record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
 
 
 def note_own(shim) -> bool:

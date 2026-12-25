@@ -1138,3 +1138,43 @@ def test_an_undisturbed_start_finds_nothing_changed():
             [sys.executable, *args], capture_output=True, text=True, cwd=ROOT, env=env, check=True
         )
         assert out.stdout.split() == ["True", "True"]
+
+
+def test_auto_on_a_system_that_cannot_says_so_once_and_promises_nothing(
+    tmp_path, monkeypatch, capfd
+):
+    monkeypatch.setattr(RS, "in_place", lambda: False)
+    shim = _shim(tmp_path)
+    RS.start(shim, None, sys.stdin, sys.stdout)
+    monkeypatch.setattr(ST, "own_scan", lambda _root: {"new": (1, 1)})
+    for _ in range(4):
+        assert ST.note_own(shim)
+    err = capfd.readouterr().err
+    assert err.count("ddflow-mcp-shim:") == 1 and KEPT in err and "restarts itself" not in err
+    (tmp_path / "m.py").write_text("1")
+    ST.record_worker(shim, type("W", (), {"src": ST.Source(tmp_path)})())
+    assert "in place" in ST.records(tmp_path)[0]["refused"], "and doctor hears why"
+
+
+def test_the_record_is_written_by_one_thread_at_a_time(tmp_path, monkeypatch):
+    """A swap registers its worker while the reader says why no restart was done."""
+    shim = _shim(tmp_path)
+    (tmp_path / "m.py").write_text("1")
+    worker = type("W", (), {"src": ST.Source(tmp_path)})()
+    inside, most, last = [], [], []
+
+    def record(_repo, _root, _files, _swap, _own, refused):
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.05)
+        last.append(refused)
+        inside.pop()
+
+    monkeypatch.setattr(ST, "record", record)
+    threads = [threading.Thread(target=ST.record_worker, args=(shim, worker)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    shim.restart.refuse("a reason")
+    for t in threads:
+        t.join(10)
+    assert max(most) == 1 and last[-1] == "a reason", "what is written last is what is true last"
