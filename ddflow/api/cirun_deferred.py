@@ -296,7 +296,9 @@ def item_recorder(
     landed = {r.item: r.sha for r in [*requests, *in_order]}
 
     def one(item: str, state: str, verdict: D.Verdict) -> str:
-        return record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
+        if item not in landed:  # asked for after this run read its requests
+            return "this run does not know which landing of it was tested"
+        return record_deferred_outcome(repo, item, state, verdict, agent, landed[item])
 
     return one
 

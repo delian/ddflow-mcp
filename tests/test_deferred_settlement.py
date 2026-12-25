@@ -246,3 +246,16 @@ def test_a_commit_that_landed_two_items_blames_neither():
     line = [LO.Landing(a.sha, (a, b)), LO.Landing(c.sha, (c,))]
     got = D._by_item(MP.Culprit(MP.FOUND, "", culprits=("A+B",), cleared=("C",)), line)
     assert (got.culprits, got.cleared, got.suspects) == ((), ("C",), ("A", "B"))
+
+
+def test_a_result_for_a_landing_the_run_does_not_know_is_not_recorded(repo, project):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api.cirun_deferred import item_recorder
+
+    sha = project("T1", {"a.py": "A = 1\n"})
+    known = item_recorder(repo, sha, [D.Request("T1", sha, 1.0)], "")
+    verdict = NS(why="ok", failing=(), evidence={})
+    assert "which landing" in item_recorder(repo, sha, [], "")("T1", "passed", verdict)
+    assert _outcome(repo, "T1") == "partial"
+    assert known("T1", "passed", verdict) == "" and _outcome(repo, "T1") == "passed"
