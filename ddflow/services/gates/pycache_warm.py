@@ -23,36 +23,56 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.pycompile import DEFAULT, RUN_WRAPPERS, PyCompiler, python_word
 from ...config import Config
 
+#: What separates one simple command from the next.
+_SEPARATORS = "();<>|&\n"
+
+
+def _command_at(segment: list[str], first: int, names: list[str]) -> int:
+    """Where the command a wrapper's `run` starts is: past its options and their values (a
+    word after an option that is neither a runner nor a python is that option's value)."""
+    option = False
+    for i in range(first + 2, len(segment)):
+        word, name = segment[i], Path(segment[i]).name
+        if word.startswith("-"):
+            option = word
+        elif option == "--with" or (option and name not in names and not name.startswith("python")):
+            option = False
+        else:
+            return i
+    return len(segment)
+
 
 def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     """The words of the first simple command that STARTS one of `names`, and that word (or ""):
-    its first word (after any `VAR=`), the module of its python's `-m`, or a word after a
-    wrapper's `run` (`uv run --with x pytest`). `echo pytest` starts nothing; a runner started
-    another way (add its wrapper to `[gates].pycache_warm_commands`) only runs without the
-    warm-up."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    its command word (after any `VAR=`, or what a wrapper's `run` starts), or the module of
+    that python's `-m`. `echo pytest` starts nothing; a runner started another way (add its
+    wrapper to `[gates].pycache_warm_commands`) only runs without the warm-up."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SEPARATORS)
     lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    lexer.commenters = ""
     try:
         words = list(lexer)
     except ValueError:
         return [], ""
     segments: list[list[str]] = [[]]
     for word in words:
-        if word and set(word) <= set("();<>|&"):
+        if word and set(word) <= set(_SEPARATORS):
             segments.append([])
         else:
             segments[-1].append(word)
     for segment in segments:
-        first = next((i for i, w in enumerate(segment) if "=" not in w), len(segment))
-        wrapped = segment[first + 1 : first + 2] == ["run"] and (
-            Path(segment[first]).name in RUN_WRAPPERS
-        )
-        python = python_word(segment) is not None
-        for i in range(first, len(segment)):
-            before = segment[i - 1] if i > first else ""
-            started = i == first or (wrapped and before != "--with") or (python and before == "-m")
-            if started and Path(segment[i]).name in names:
-                return segment, segment[i]
+        at = next((i for i, w in enumerate(segment) if "=" not in w), len(segment))
+        if segment[at + 1 : at + 2] == ["run"] and Path(segment[at]).name in RUN_WRAPPERS:
+            at = _command_at(segment, at, names)
+        if at >= len(segment):
+            continue
+        if Path(segment[at]).name in names:
+            return segment, segment[at]
+        if Path(segment[at]).name.startswith("python") and "-m" in segment[at:]:
+            module = segment[segment.index("-m", at) + 1 :][:1]
+            if module and module[0] in names:
+                return segment, module[0]
     return [], ""
 
 

@@ -251,3 +251,16 @@ def test_a_wrapper_without_a_virtualenv_is_not_given_the_runners_own_python(tmp_
     env = {"PATH": str(bin_dir)}
     got = DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env)
     assert got == str(bin_dir / "python3"), got
+
+
+def test_a_tree_below_the_base_prefix_cannot_stand_in_for_the_childs_own_imports(tmp_path):
+    """`/usr/bin/python3` and a tree at /usr/src/app on PYTHONPATH: a path prefix is not the
+    library. The base prefix is widened to the filesystem root to reproduce it here."""
+    from ddflow.adapters import pycompile
+
+    tree = _tree(tmp_path)
+    (tree / "ast.py").write_text("open('ran', 'w').close()\n")
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": "", "PYTHONPATH": str(tree)}
+    driver = f"import sys; sys.base_prefix = '/'; exec({pycompile._CHILD!r})"
+    subprocess.run([sys.executable, "-S", "-c", driver, "@@", "own"], cwd=tree, env=env, check=True)
+    assert not (tree / "ran").exists(), "a tree file was imported as the child's own helper"

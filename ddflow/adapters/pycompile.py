@@ -92,7 +92,8 @@ import sys
 # Its own helpers come from the interpreter's library only, never from the tree (`-c` puts the
 # working folder first, and PYTHONPATH may name it); the path is put back right after.
 _path = sys.path[:]
-sys.path[:] = [p for p in _path if p.startswith(sys.base_prefix)]
+_lib = sys.modules["encodings"].__file__[: -len("encodings/__init__.py")]  # ends in a separator
+sys.path[:] = [p for p in _path if (p + _lib[-1]).startswith(_lib) and "site-packages" not in p]
 import ast, importlib, importlib.util, json, os, py_compile, site
 sys.path[:] = _path
 
