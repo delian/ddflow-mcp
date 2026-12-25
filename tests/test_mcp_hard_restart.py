@@ -36,10 +36,18 @@ LIMITS = {"stale_check_every_s": 0, "hello_timeout_s": 20.0, "drain_timeout_s": 
 INIT = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "scripted"}}
 
 
+ENTRY = "import sys\nfrom ddflow.mcpshim.shim import main\nsys.exit(main())\n"
+#: The two heads installers give a console script; the second when the path is long or has a space.
+HEADS = {
+    "shebang": f"#!{sys.executable}\n",
+    "sh": f"#!/bin/sh\n'''exec' \"{sys.executable}\" \"$0\" \"$@\"\n' '''\n",
+}
+
+
 class Client:
     """A scripted MCP client over the pipes of a shim process it started itself."""
 
-    def __init__(self, tmp_path: Path, mode: int, env=None, edit=None, **limits):
+    def __init__(self, tmp_path: Path, mode: int, env=None, edit=None, script="", **limits):
         self.pkg = tmp_path / "pkg" / "ddflow"
         shutil.copytree(
             ROOT / "ddflow" / "mcpshim",
@@ -61,14 +69,20 @@ class Client:
         self.err = tmp_path / "stderr"
         env = {k: v for k, v in os.environ.items() if not k.startswith("DDFLOW")} | (env or {})
         env.update(PYTHONPATH=str(tmp_path / "pkg"), DIGEST_FILE=str(self.digest))
+        launch = [sys.executable, "-m", "ddflow.mcpshim.shim", "--repo", str(self.repo)]
+        if script:  # as an installer writes `ddflow-mcp`; no argument: the project is the cwd
+            path = tmp_path / "ddflow-mcp"
+            path.write_text(script + ENTRY)
+            path.chmod(0o755)
+            launch = [str(path)]
         with self.err.open("w") as err:
             self.proc = subprocess.Popen(
-                [sys.executable, "-m", "ddflow.mcpshim.shim", "--repo", str(self.repo)],
+                launch,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=err,
                 env=env,
-                cwd=tmp_path,
+                cwd=self.repo if script else tmp_path,
             )
         self.replies: queue.Queue = queue.Queue()
         self.ids = 0
@@ -140,8 +154,8 @@ class Client:
 def client(tmp_path):
     made = []
 
-    def make(mode=RS.AUTO, env=None, edit=None, **limits):
-        made.append(Client(tmp_path, mode, env, edit, **limits))
+    def make(mode=RS.AUTO, env=None, edit=None, script="", **limits):
+        made.append(Client(tmp_path, mode, env, edit, script, **limits))
         return made[-1]
 
     yield make
@@ -175,6 +189,23 @@ def test_the_shim_replaces_itself_and_the_connection_goes_on(client):
     c.said(DONE, 2)
     assert c.call("ping") == {}, "and again"
     assert c.close() == 0
+
+
+@pytest.mark.parametrize("head", HEADS)
+def test_a_shim_started_by_its_installed_script_restarts_too(client, head):
+    if head == "shebang" and len(sys.executable) > 120:
+        pytest.skip("the kernel cuts a longer shebang")
+    c = client(script=HEADS[head])
+    before = c.call()
+    for turn, (ping, answer) in enumerate(
+        (((OLD_PING, NEW_PING), {"new": True}), ((NEW_PING, OLD_PING), {}))
+    ):
+        c.new_code(*ping)
+        c.call()
+        c.said(DONE, turn + 1)
+        assert c.call("ping") == answer
+    after = c.call()
+    assert after["conn"] == before["conn"] and after["conn"]["called_from"] == str(c.repo)
 
 
 def test_no_request_is_lost_or_answered_twice_across_restarts(client):
@@ -752,3 +783,25 @@ def test_a_refusal_without_a_worker_reaches_the_record(tmp_path):
     shim.restart.refuse("the process could not be replaced (OSError)")
     [after] = ST.records(tmp_path)
     assert "OSError" in after["refused"] and after["stamp"] == before["stamp"]
+
+
+def test_a_restart_called_off_after_the_drain_still_knows_what_the_client_was_told(
+    tmp_path, monkeypatch
+):
+    shim = _shim(tmp_path)
+    r = shim.restart
+    worker = type("W", (), {"digest": "told"})()
+    monkeypatch.setattr(RS.RT, "retire", lambda s, old: s.retiring.remove(old))
+    monkeypatch.setattr(RS.os, "execve", lambda *_a: pytest.fail("the code changed since"))
+    shim.worker, r.wanted = worker, True
+    r.replace("another stamp")
+    assert shim.worker is None and r.state()["digest"] == "told", "a later restart hands it on"
+    asked = []
+    monkeypatch.setattr(RS.AN.Announcer, "request", lambda self: asked.append(1))
+    monkeypatch.setattr(RS.AN.Announcer, "capability", lambda self: "honours")
+    RS.new_worker(shim, type("W", (), {"digest": "told"})())
+    assert asked == [], "the same tools: nothing to say"
+    shim.worker = worker
+    r.replace("another stamp")
+    RS.new_worker(shim, type("W", (), {"digest": "new"})())
+    assert asked == [1], "the next worker has other tools, and the client hears of it"

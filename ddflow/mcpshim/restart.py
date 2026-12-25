@@ -204,6 +204,7 @@ class Restart:
                 old, s.worker = s.worker, None
                 if old is not None:
                     s.retiring.append(old)
+                    self.digest = old.digest  # called off below: the next worker is compared too
             if old is not None:
                 RT.retire(s, old)
             state["done"] = [*state["done"], time.monotonic()]
