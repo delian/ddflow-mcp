@@ -4,7 +4,8 @@ A text stream reads ahead, and what it holds is lost when the process is replace
 holds what it read in `buf`, in the open, and calls `idle` only when that is empty: what the client
 sent meanwhile is still in the pipe, where the next process finds it (SU-hard-restart).
 
-Stdlib only. POSIX only (`select.poll` on a pipe): elsewhere the shim keeps the text stream.
+Ports and adapters: none, by design (`mcpshim/restart.py` says why): this is the shim's one place
+that reads the client's descriptor. Stdlib only. POSIX only (`select.poll` on a pipe): elsewhere the shim keeps the text stream.
 """
 
 from __future__ import annotations

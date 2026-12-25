@@ -179,8 +179,8 @@ def test_the_shim_replaces_itself_and_the_connection_goes_on(client):
     assert KEPT not in c.err.read_text(), "nobody is told to do what the shim does itself"
     assert c.call("ping") == {"new": True}, "the new code answers on the same connection"
     after = c.call()
-    assert c.proc.poll() is None
-    assert after["pid"] != before["pid"]
+    assert before["shim"] == after["shim"] == c.proc.pid, "the shim is the same process"
+    assert after["pid"] != before["pid"], "its worker is a new one"
     assert after["conn"] == before["conn"], "protocol, client and connection id are carried over"
     assert after["conn"]["protocol"] == "2025-11-25"
     assert after["conn"]["client_info"] == {"name": "scripted"}
@@ -365,6 +365,25 @@ def test_requests_that_wait_in_the_pipe_during_the_replacement_are_answered(clie
     got = {r["id"]: r["result"] for r in (c.recv() for _ in range(4))}
     assert got.keys() == {*ids, "half"}
     assert got[ids[0]] == got["half"] == {"new": True}, "answered by the new shim"
+
+
+def test_the_restart_waits_until_the_code_is_quiet(client):
+    """A merge writes many files: a shim that restarts in the middle imports half of it."""
+    c = client()
+    c.call()
+    ping = [OLD_PING, NEW_PING]
+    end = time.monotonic() + 1.5 * ST.SETTLE_NS / 1e9
+    while time.monotonic() < end:  # it is written again and again, longer than the settling takes
+        c.new_code(*ping)
+        ping.reverse()
+        c.call()
+        time.sleep(0.2)
+    c.new_code("import json\n", "import json\n\n")
+    last = time.monotonic()
+    assert DONE not in c.err.read_text()
+    c.call()
+    c.said(DONE)
+    assert time.monotonic() - last > 0.8 * ST.SETTLE_NS / 1e9
 
 
 def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
@@ -881,3 +900,15 @@ def test_a_reason_is_gone_once_a_try_succeeds(tmp_path, monkeypatch):
     monkeypatch.setattr(r, "_try", lambda _now: "")
     r.try_new("b")
     assert r.proved == "b" and r.refused == ""
+
+
+def test_a_file_time_in_the_future_does_not_put_the_restart_off_for_ever(tmp_path, monkeypatch):
+    (tmp_path / "mcpshim").mkdir()
+    (tmp_path / "mcpshim" / "shim.py").write_text("S = 1")
+    assert not ST.own_settled(tmp_path)
+    now = time.time_ns()
+    monkeypatch.setattr(ST.time, "time_ns", lambda: now + 2 * ST.SETTLE_NS)
+    assert ST.own_settled(tmp_path)
+    monkeypatch.setattr(ST.time, "time_ns", lambda: now - 10 * ST.SETTLE_NS)
+    assert ST.own_settled(tmp_path), "the clock was set back"
+    assert ST.own_settled(tmp_path / "missing")

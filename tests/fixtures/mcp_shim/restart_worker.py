@@ -1,6 +1,6 @@
 """The worker of the hard-restart tests: runs as `ddflow.surfaces.worker` of a copied package.
 
-A `tools/call` is answered with what the worker knows (its pid, the connection's state, whether the
+A `tools/call` is answered with what the worker knows (its pid, its parent's, the connection's state, whether the
 handed-on state leaked into its environment). `params.hold` names a file: the call runs until it
 exists. DRAIN_HOLD does the same for the drain. `params.note` is a notification method it sends first. The digest is the content of
 DIGEST_FILE.
@@ -35,7 +35,7 @@ def serve(frame):
         result = {"protocolVersion": "2025-11-25", "capabilities": {}, "serverInfo": {}}
     else:
         leak = "DDFLOW_MCP_SHIM_STATE" in os.environ
-        result = {"pid": os.getpid(), "conn": frame["conn"], "leak": leak}
+        result = {"pid": os.getpid(), "shim": os.getppid(), "conn": frame["conn"], "leak": leak}
     send(WP.response(frame["id"], {"jsonrpc": "2.0", "id": msg["id"], "result": result}))
 
 

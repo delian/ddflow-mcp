@@ -12,6 +12,10 @@ again: same pid, same descriptors, so the client keeps its connection and sees a
        handled. Until then the restart waits and calls go on;
     4. replaced: the idle worker is drained, everything of 2 and 3 is looked at again, then exec.
 
+Neither 2 nor 4 happens before the shim's files were left alone for `stale.SETTLE_NS`: a merge
+writes many of them in a row. What is left is a change in the moment the new process needs to
+import them (about a tenth of a second): it cannot be checked by anyone but itself.
+
 Any doubt keeps the old shim serving, and `refused` says why with "restart your agent". Tries per
 version of the code and restarts per window are bounded by the worker's restart limits.
 
@@ -19,7 +23,12 @@ What the client negotiated crosses the exec in one environment variable, removed
 new process; it holds names, versions and ids, never message text. Input the client sent
 meanwhile stays in the pipe (`lineio.LineInput`). Windows cannot replace a process in place (its
 exec starts another one and ends this one, which the client sees as an exit): refused there.
-Stdlib only.
+
+Ports and adapters: none, by design. The shim is stdlib-only (`mcpshim/__init__.py`; nothing of
+ddflow but this package may be imported, tests/test_mcp_soft_shim.py), because it starts before
+and outlives the rest. So its process, environment and descriptor calls are its own, each in one
+place: starting a process in `child`, the exec and the environment here, the client's stdin in
+`lineio`. A test replaces them there.
 """
 
 from __future__ import annotations
@@ -116,6 +125,8 @@ class Restart:
         if now == ST.stamp(self.shim.own):
             self.wanted = False  # the code on disk is the code that runs
             return None
+        if not ST.own_settled(self.shim.src_root):
+            return TICK_S  # somebody is writing it
         if self.trying is not None:
             if self.trying.is_alive():
                 return TICK_S

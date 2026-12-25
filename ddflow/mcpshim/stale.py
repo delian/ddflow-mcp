@@ -151,6 +151,15 @@ def own_scan(root: Path | str) -> Scan:
     return found
 
 
+def own_settled(root: Path | str) -> bool:
+    """Whether the shim's own code has been left alone for `SETTLE_NS`. A merge writes many files
+    in a row: a shim that starts in between would import half of it."""
+    top = Path(root)
+    sigs = [_seen(top / rel) for rel in own_scan(root)]
+    newest = max((sig[2] for sig in sigs if sig is not None), default=0)
+    return not 0 <= time.time_ns() - newest < SETTLE_NS  # (a time in the future is no news)
+
+
 def stamp(files: Scan) -> str:
     """A 12-hex digest of a scan (change detection, not security): equal for equal source."""
     text = "\n".join(f"{n}\0{m}\0{z}" for n, (m, z) in sorted(files.items()))
