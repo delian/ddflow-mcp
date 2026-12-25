@@ -641,7 +641,8 @@ def test_only_code_in_a_linked_worktree_is_guarded(made, tmp_path):
 
 
 def test_no_variable_is_read_by_the_guard():
-    text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
+    parts = sorted((ROOT / "ddflow/adapters").glob("unreviewed*.py"))
+    text = "".join(p.read_text(encoding="utf-8") for p in parts)
     assert set(re.findall(r'"(GIT_[A-Z_]+)', text)) == {
         "GIT_DIR", "GIT_CONFIG_PARAMETERS", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
         "GIT_CONFIG_VALUE_", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",

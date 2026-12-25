@@ -194,7 +194,8 @@ def test_importing_the_shim_pulls_in_no_ddflow_module_but_its_own_package():
         [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True
     ).stdout
     # the guard of unreviewed code, which comes before everything else
-    guard = {"ddflow.adapters", "ddflow.adapters.unreviewed"}
+    guard = {f"ddflow.adapters.unreviewed{part}" for part in ("", "_git", "_words")}
+    guard.add("ddflow.adapters")
     mods = [m for m in ast.literal_eval(out.strip()) if m not in guard]
     assert all(m.split(".")[:2] in (["ddflow"], ["ddflow", "mcpshim"]) for m in mods), mods
 
