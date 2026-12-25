@@ -23,6 +23,7 @@ from ddflow.api import healthwatch as HA
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services import leaseclock as LCK
 from ddflow.services import leases as LEASES
 from ddflow.services import restart_settle as RS
 from ddflow.services.lanes import registry as REG
@@ -221,3 +222,22 @@ def test_a_claim_made_while_the_pass_runs_is_not_released(proj, monkeypatch):
     monkeypatch.setattr(RS.EN, "record", taken_over_meanwhile)
     (row,) = _settle(proj)
     assert row["released"] is False and _held(proj, "X-1").holder == "lane-new"
+
+
+def test_a_quiet_heartbeat_between_the_look_and_the_lock_keeps_the_lease(proj, monkeypatch):
+    """A quiet renewal writes no event, so the log is unchanged when the release takes the lock
+    (roborev, on Bbc7e3174fb)."""
+    _dead_lane(proj)
+    monkeypatch.setattr(LC.CLOCK, "wall", lambda: BOOT + 60)
+    real = LC._fold
+
+    def beats_after_the_look(log, **kw):
+        state = real(log, **kw)
+        monkeypatch.setattr(LC, "_fold", real)
+        assert LCK.note_live(log, state.items["X-1"].lease.event, BOOT + 30)
+        return state
+
+    monkeypatch.setattr(LC, "_fold", beats_after_the_look)
+    log = EventLog(proj, "ddflow")
+    kept = LEASES.release(log, "X-1", only=lambda lease: lease.renewed_at < BOOT)
+    assert kept is False and _held(proj, "X-1").holder == "lane-a"
