@@ -160,7 +160,7 @@ class Scrubber:
 def tap_argv(capture: Path, *args: str) -> list[str]:
     """The tap's command line: this interpreter, with this ddflow on its path."""
     package = str(Path(__file__).resolve().parents[2])
-    return ["env", f"PYTHONPATH={package}", sys.executable, "-m", TAP_MODULE, *args]
+    return ["env", f"PYTHONPATH={package}", sys.executable, "-P", "-m", TAP_MODULE, *args]
 
 
 def untappable(h: HR.Harness) -> str:

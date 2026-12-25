@@ -390,7 +390,7 @@ def _detach(a, c: Ctx) -> int:
     out = AJ.job_detach(
         c.repo,
         item,
-        shlex.join([sys.executable, "-m", "ddflow", *argv]),
+        shlex.join([sys.executable, "-P", "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
     )
