@@ -130,5 +130,7 @@ def test_the_trees_own_virtualenv_is_the_interpreter_for_a_runner(tmp_path):
     env = {"PATH": "/nonexistent"}
     assert PW.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env) == str(venv / "python")
     # an interpreter the command names wins
-    assert PW.interpreter([sys.executable, "-m", "pytest"], "pytest", tmp_path, env) == sys.executable
+    assert (
+        PW.interpreter([sys.executable, "-m", "pytest"], "pytest", tmp_path, env) == sys.executable
+    )
     assert PW.interpreter(["pytest"], "pytest", tmp_path / "empty", env) is None

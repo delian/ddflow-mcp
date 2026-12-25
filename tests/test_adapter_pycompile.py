@@ -41,7 +41,9 @@ CONFORMANCE = {"PyCompiler": {"real": _real, "cases": pycompile_cases}}
 
 def test_the_default_adapter_passes_the_pycompile_cases(tmp_path, monkeypatch):
     _cases(_real(monkeypatch), tmp_path)
-    assert list((tmp_path / "prefix").rglob("m.*.pyc")) and not list(tmp_path.glob("**/__pycache__"))
+    assert list((tmp_path / "prefix").rglob("m.*.pyc")) and not list(
+        tmp_path.glob("**/__pycache__")
+    )
 
 
 def test_the_fake_passes_the_pycompile_cases():

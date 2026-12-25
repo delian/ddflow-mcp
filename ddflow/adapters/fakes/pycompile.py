@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -30,7 +29,7 @@ class FakePyCompiler:
         self.calls.append((python, tuple(modules)))
         if not env.get("PYTHONPYCACHEPREFIX"):
             return WarmResult(error="no private pycache prefix")
-        if not os.path.exists(python):
+        if not Path(python).exists():
             return WarmResult(error=f"FileNotFoundError: {python}")
         parts = {m: Path(cwd, *m.split(".")) for m in modules}
         missing = tuple(

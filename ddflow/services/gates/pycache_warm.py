@@ -12,12 +12,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
-import shutil
 import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ...adapters.env import PATH_SEP
 from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
 
@@ -27,14 +27,14 @@ _PYTHON = re.compile(r"python(\d+(\.\d+)?)?(\.exe)?$")
 def _shebang(path: str) -> str | None:
     """The python a script names in its first line, or None."""
     try:
-        with open(path, "rb") as fh:
+        with Path(path).open("rb") as fh:
             line = fh.readline(512)
     except OSError:
         return None
     if not line.startswith(b"#!"):
         return None
     for word in line[2:].decode("utf-8", "replace").split():
-        if _PYTHON.match(os.path.basename(word)):
+        if _PYTHON.match(Path(word).name):
             return word
     return None
 
@@ -43,13 +43,15 @@ def interpreter(words: list[str], runner: str, cwd: Path, env: Mapping[str, str]
     """The interpreter the command will use: the python it names, else the tree's own
     virtualenv, else the python the runner's script names, else `python3` on PATH. A wrong
     guess costs the warm-up and changes nothing: each version has its own cache file names."""
-    path = env.get("PATH", "")
+    dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
 
     def found(word: str) -> str | None:
-        return shutil.which(word if os.sep not in word else str(cwd / word), path=path)
+        """`word` as an executable file: itself (from `cwd`) when it is a path, else on PATH."""
+        places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
+        return next((str(p) for p in places if p.is_file() and os.access(p, os.X_OK)), None)
 
     for word in words:
-        if _PYTHON.match(os.path.basename(word)) and (python := found(word)):
+        if _PYTHON.match(Path(word).name) and (python := found(word)):
             return python
     for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
         if venv.is_file():
@@ -65,7 +67,7 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
         words = shlex.split(command)
     except ValueError:
         return [], ""
-    return words, next((w for w in words if os.path.basename(w) in names), "")
+    return words, next((w for w in words if Path(w).name in names), "")
 
 
 def warm(
