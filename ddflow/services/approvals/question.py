@@ -10,6 +10,7 @@ that hand them to another agent."""
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -266,10 +267,22 @@ def undelivered(row: dict[str, Any]) -> bool:
     return row["type"] == QUESTION and row["state"] == ANSWERED and not row["used"]
 
 
+#: The channels whose module registers a proof check when it is imported, named as `via` records them.
+PROVING_CHANNELS = ("harness", "signed")
+
+
 def unproven(row: dict[str, Any], cfg: Config) -> str:
-    """Why an answered row cannot be shown to be a person's answer, or ""."""
-    if not row["human"] or row["source"] not in E.ANSWER_SOURCES:
+    """Why an answered row cannot be shown to be a person's answer, or "". An answer given at a
+    terminal is taken at its word (level 1): no record of it exists to check, here or where it is
+    spent, so this tells apart only what claims a channel that keeps a proof."""
+    by_rule = row.get("policy") or row["via"] == "policy"  # a standing rule's row is no person's
+    if by_rule or not row["human"] or row["source"] not in E.ANSWER_SOURCES:
         return f"the answer to {row['id']} is not recorded as a person's"
+    if row["via"] in PROVING_CHANNELS and row["via"] not in E.LEVEL_VERIFIERS:
+        # Deferred: importing the channel registers its check. The gates first: the channel
+        # reaches them through `evidence`, and entered from there the two import in a circle.
+        importlib.import_module("ddflow.services.gates")
+        importlib.import_module(f"{__package__}.{row['via']}")
     check = E.LEVEL_VERIFIERS.get(
         row["via"]
     )  # a channel that can prove its answer must, at any level

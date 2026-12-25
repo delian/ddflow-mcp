@@ -91,6 +91,9 @@ def _default_agent(repo: Path) -> tuple[str, str]:
         "config": "from [agent].id in config",
         "derived": "derived from the working tree",
         "explicit": "declared",
+        "tree": "from the live lease on the worktree this server stands in",
+        "alias": "a name declared as an alias of a lease's holder",
+        "token": "proven by the token presented",
     }[layer]
 
 
