@@ -65,8 +65,8 @@ def approvals_ask(
     text = (
         f"{_post(row)} Where your driver delta says ddflow reads typed answers, end the message "
         f"with the line they type: `approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest "
-        f"characters>` (or `deny ...`). {_dialog(ask_id)} `ddflow approvals approve {ask_id} "
-        "--digest DIGEST` (or `deny`, with the first characters of the digest shown) in their own "
+        f"characters>` (or `deny ...`). {_dialog(ask_id)} "
+        f"{HI.terminal_answer(ask_id, row['min_level'])} (or `deny`, with the first characters of the digest shown) in their own "
         "terminal.\n" + json.dumps(body, indent=2)
     )
     return O.ok("approvals.ask", id=ask_id, input=body, text=_unadvised(row) + text)
@@ -106,11 +106,11 @@ def _users(row, cid: str) -> str:
     cmd = (
         f"`ddflow approvals answer {rid} --text ANSWER`"
         if row["type"] == Q.QUESTION
-        else f"`ddflow approvals approve {rid} --digest DIGEST`"
+        else HI.terminal_answer(rid, row["min_level"])
     )
     return (
         f"{rid} was asked by a user-run session (controller {cid}): its own user answers it "
-        f"there, so it is not relayed from this session. A person can still answer it with "
+        f"there, so it is not relayed from this session. A person can still answer it: "
         f"{cmd}; it is relayed once that session has been silent "
         "for [controllers].user_asks_s."
     )

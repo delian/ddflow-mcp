@@ -42,15 +42,16 @@ TYPED_ONLY_ELSEWHERE = (
 )
 
 
-def terminal_answer(ask_id: str, min_level: int) -> str:
+def terminal_answer(ask_id: str, min_level: int, *, repo: Path | str | None = None) -> str:
     """How the operator answers one approval request at their terminal: every text that names it
     asks here. An answer there proves level L1; an act that needs more (tier 3) is refused with it."""
+    at = f" --repo {shlex.quote(str(repo))}" if repo else ""
     if min_level > sites.L1:
         return (
             "this tier-3 act cannot be approved with a command: the operator runs the act themselves "
-            f"at their own terminal (`ddflow approvals show {ask_id}` names it)"
+            f"at their own terminal (`ddflow approvals show {ask_id}{at}` names it)"
         )
-    return f"`ddflow approvals approve {ask_id} --digest DIGEST`"
+    return f"`ddflow approvals approve {ask_id}{at} --digest DIGEST`"
 
 
 #: What goes with a posted request, whoever posts it: its deadline and what waits (r-no-silent-limbo),

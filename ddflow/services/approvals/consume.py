@@ -10,7 +10,6 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
-import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -79,10 +78,9 @@ def route(
             "approval is not available and typed chat answers are not enabled on this host, or a "
             "layer forbids them); the operator does this themselves at their own terminal."
         )
-    approve_repo = (" --repo " + shlex.quote(str(repo))) if repo else ""
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow approvals approve {ask_id}{approve_repo} --digest DIGEST` (or answers it over a "
+        f"approves it with {hints.terminal_answer(ask_id, s.min_level, repo=repo)} (or answers it over a "
         f"channel they use). " + hints.route(ask_id, repo=repo)
     )
 

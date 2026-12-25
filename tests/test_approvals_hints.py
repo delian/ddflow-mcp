@@ -570,3 +570,21 @@ def test_the_chat_channel_posts_first_too():
     for text in shown:
         assert text.index("plain message") < text.index("AskUserQuestion")
         assert "keep working" in text and "only when nothing else is left to do" in text
+
+
+def test_only_one_function_builds_the_terminal_answer_of_a_request():
+    """Tier 3 was missed at one producer after another: they all ask `hints.terminal_answer`."""
+    root = Path(P.__file__).parents[1]
+    built = [
+        str(f.relative_to(root))
+        for f in root.rglob("*.py")
+        if re.search(r"approvals (approve|deny) \{", f.read_text("utf-8"))
+    ]
+    assert built == ["services/approvals/hints.py"]
+
+
+def test_another_sessions_tier_3_request_names_no_command_that_cannot_answer_it(log, cfg):
+    row = _file(log, cfg, _canon(verb="config.reviewer_command", item="", target=""))
+    assert "approvals approve" not in AH._users(row, "c1")
+    assert "themselves" in AH._users(row, "c1")
+    assert "--digest DIGEST" in AH._users(_file(log, cfg), "c1")
