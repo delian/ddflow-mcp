@@ -261,6 +261,8 @@ def _tail(o: dict[str, Any]) -> str:
         parts.append(_fire(o["last_fire"]))
     if (o.get("created") or {}).get("by"):
         parts.append(f"made by {o['created']['by']}")
+    if (o.get("changed") or {}).get("by"):
+        parts.append(f"changed by {o['changed']['by']}")
     if o.get("late_by_s"):
         parts.append(f"late {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
     if o.get("failures_in_a_row"):

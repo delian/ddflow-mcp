@@ -140,5 +140,6 @@ def test_the_terminal_says_it_in_words_and_json_carries_it(proj):  # noqa: F811
     code, text, err = run_cli(proj, "schedule", "list")
     line = next(ln for ln in text.splitlines() if ln.startswith("audit"))
     assert "ran by lane-a, took 95s" in line and "made by ann" in line
+    assert "changed by ben" in line
     code, text, err = run_cli(proj, "--json", "schedule", "show", "audit")
     assert json.loads(text)["observed"]["history"][0]["by"] == "lane-a"
