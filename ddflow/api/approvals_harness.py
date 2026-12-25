@@ -50,13 +50,9 @@ def approvals_ask(
             text=_unadvised(row)
             + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
-                f"(rated L2-typed, no stronger than L2; every use is warned on). "
-                + _post(row, f"what `ddflow approvals show {ask_id}` prints, digest included")
-                + " Where your "
-                f"driver delta says ddflow reads typed answers, they type `approve {ask_id} <first "
-                f"{digits}+ digest characters>` in their own chat, then run `ddflow approvals attest "
-                f"{ask_id}`. An AskUserQuestion answer is not accepted for this act. "
-                + HI.TYPED_ONLY_ELSEWHERE
+                f"(rated L2-typed, no stronger than L2; every use is warned on). It expires at "
+                f"{row['expires_at'][:19]} UTC. "
+                + HI.typed_only(ask_id, f"{digits}+ ", f"ddflow approvals attest {ask_id}")
             ),
         )
     body = H.payload(row, cfg, state=st)
@@ -72,10 +68,11 @@ def approvals_ask(
     return O.ok("approvals.ask", id=ask_id, input=body, text=_unadvised(row) + text)
 
 
-def _post(row, what: str = "this, the question text unaltered (it carries the id)") -> str:
+def _post(row) -> str:
     """The first step for any ask: shown in the chat, while the work goes on (D105d35364c)."""
     return (
-        f"Post to the person now, in a plain message, {what}, and keep working. "
+        "Post this to the person now, in a plain message, the question text unaltered (it carries "
+        "the id), and keep working. "
         f"{HI.WHILE_OPEN.format(id=row['id'])} It expires at {row['expires_at'][:19]} UTC."
     )
 

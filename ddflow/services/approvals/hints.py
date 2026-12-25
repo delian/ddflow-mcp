@@ -65,6 +65,19 @@ WHILE_OPEN = (
 )
 
 
+def typed_only(ask_id: str, digits: str, record: str, *, repo: Path | str | None = None) -> str:
+    """The whole route of an act only a TYPED answer counts for (tier 3, opted in on the host):
+    the refusal, `approvals ask` and the relay all say this. ``record`` attests the answer."""
+    text = (
+        f"Post what `ddflow approvals show {ask_id}` prints to the person now, in a plain message, "
+        f"digest included, and keep working. {WHILE_OPEN.format(id=ask_id)} Where your driver delta "
+        f"says ddflow reads typed answers, they type `approve {ask_id} <first {digits}digest "
+        f"characters>` (or `deny ...`) in their own chat; then run `{record}`, which records it. An "
+        f"AskUserQuestion answer is not accepted for this act. {TYPED_ONLY_ELSEWHERE}"
+    )
+    return _name_repo(text, repo) if repo else text
+
+
 #: Used when no template renders: a refusal is never left without its route. The same steps, in
 #: the same order, as the shipped `route` section.
 _FALLBACK = (
