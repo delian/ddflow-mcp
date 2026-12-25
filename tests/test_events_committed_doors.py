@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 
@@ -146,7 +147,7 @@ def test_the_shards_are_read_under_the_log_lock_and_the_commit_is_not(repo, monk
         return real_read(root, rel)
 
     def git(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree":
             held["commit"] = lock_depth(root)
         return real_git(root, *args, **kw)
 
@@ -213,9 +214,8 @@ def test_merge_commits_what_the_after_merge_check_recorded(repo, tmp_path, monke
 
 
 def test_a_commit_that_lands_just_before_ours_begins_is_kept(repo, monkeypatch):
-    """The one span git's own ref check cannot cover (between the index being built and git
-    beginning the commit): the commit that landed there would be undone, so the event-log
-    commit is remade on top of it, and the note says so."""
+    """A commit that lands after the index was built is not undone: HEAD no longer is the parent
+    the event-log commit was written for, so it is made again on top, and the note says so."""
     from ddflow.services import eventcommit
 
     _project(repo)
@@ -227,8 +227,11 @@ def test_a_commit_that_lands_just_before_ours_begins_is_kept(repo, monkeypatch):
         f.write(shard.read_text().splitlines()[-1] + "\n")
     real = eventcommit.W.git
 
+    once = []
+
     def foreign_commit_first(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree" and not once:
+            once.append(1)
             (root / "other.txt").write_text("v2\n")
             _git(root, "add", "other.txt")
             _git(root, "commit", "-qm", "other v2", "--no-verify")
@@ -257,7 +260,7 @@ def test_a_commit_that_lands_right_after_ours_is_left_alone(repo, monkeypatch):
 
     def foreign_commit_after(root, *args, **kw):
         out = real(root, *args, **kw)
-        if args and args[0] == "commit":
+        if args and args[0] == "update-ref":
             (root / "extra.txt").write_text("x\n")
             _git(root, "add", "extra.txt")
             _git(root, "commit", "-qm", "foreign work", "--no-verify")
@@ -290,7 +293,7 @@ def test_a_merge_with_our_tree_landing_right_after_is_not_taken_for_ours(repo, m
 
     def merge_after(root, *args, **kw):
         out = real(root, *args, **kw)
-        if args and args[0] == "commit":
+        if args and args[0] == "update-ref":
             # what `merge -s ours side` makes: HEAD's own tree under two parents
             merged = _git(
                 root,
@@ -314,26 +317,6 @@ def test_a_merge_with_our_tree_landing_right_after_is_not_taken_for_ours(repo, m
     assert sha == _git(repo, "rev-parse", "HEAD")
 
 
-def test_when_git_cannot_say_whether_head_is_ours_the_note_says_so(repo, monkeypatch):
-    """'Could not tell' is not 'not ours': it is said, and nothing is rebuilt."""
-    from ddflow.services import eventcommit
-
-    _project(repo)
-    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
-    with shard.open("a") as f:
-        f.write(shard.read_text().splitlines()[-1] + "\n")
-    real = eventcommit.W.git
-
-    def cannot_log(root, *args, **kw):
-        if args and args[0] == "log" and "--format=%H%n%T%n%P" in args:
-            return eventcommit.G.GitResult(1, "", "boom")
-        return real(root, *args, **kw)
-
-    monkeypatch.setattr(eventcommit.W, "git", cannot_log)
-    sha, note = eventcommit.commit_shards(repo, "mine")
-    assert sha and "could not check HEAD" in note, (sha, note)
-
-
 def test_a_message_git_folds_is_still_recognised_as_ours(repo, monkeypatch):
     from ddflow.services import eventcommit
 
@@ -346,8 +329,11 @@ def test_a_message_git_folds_is_still_recognised_as_ours(repo, monkeypatch):
         f.write(shard.read_text().splitlines()[-1] + "\n")
     real = eventcommit.W.git
 
+    once = []
+
     def foreign_commit_first(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree" and not once:
+            once.append(1)
             (root / "other.txt").write_text("v2\n")
             _git(root, "add", "other.txt")
             _git(root, "commit", "-qm", "other v2", "--no-verify")
@@ -361,8 +347,8 @@ def test_a_message_git_folds_is_still_recognised_as_ours(repo, monkeypatch):
 
 def test_a_commit_msg_hook_that_rewrites_the_subject_is_skipped_now(repo, monkeypatch):
     """`--no-verify` skips the commit-msg hook (bug B-events-commit-races-shared-main): no
-    subject rewrite, and a foreign commit that lands before ours is still kept (`_rebuild_on`
-    reads our commit by its sha, so the remake still happens)."""
+    subject rewrite, and a foreign commit that lands before ours is still kept (the
+    commit is made again on top of it)."""
     from ddflow.services import eventcommit
 
     _project(repo)
@@ -377,8 +363,11 @@ def test_a_commit_msg_hook_that_rewrites_the_subject_is_skipped_now(repo, monkey
         f.write(shard.read_text().splitlines()[-1] + "\n")
     real = eventcommit.W.git
 
+    once = []
+
     def foreign_commit_first(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree" and not once:
+            once.append(1)
             (root / "other.txt").write_text("v2\n")
             _git(root, "add", "other.txt")
             _git(root, "commit", "-qm", "other v2", "--no-verify")
@@ -391,48 +380,146 @@ def test_a_commit_msg_hook_that_rewrites_the_subject_is_skipped_now(repo, monkey
     assert _git(repo, "log", "-1", "--format=%s") == "events: mine", "the hook was not skipped"
 
 
-def test_a_post_commit_hook_printing_a_bracketed_hex_is_not_taken_for_our_commit(repo):
+def test_no_hook_and_no_failing_git_log_can_mislead_the_event_commit(repo, monkeypatch):
+    """The commit is known by the id git wrote it under, so nothing a hook prints or stages and
+    nothing `git log` cannot answer decides which commit is ours: no hook runs, no log is read."""
     from ddflow.services import eventcommit
 
     _project(repo)
-    (repo / "other.txt").write_text("v1\n")
-    _git(repo, "add", "other.txt")
-    _git(repo, "commit", "-qm", "other v1", "--no-verify")
-    hook = repo / ".git" / "hooks" / "post-commit"
-    hook.write_text('#!/bin/sh\necho "[$(git rev-parse --short HEAD~1)] previous"\n')
-    hook.chmod(0o755)
+    for name in ("post-commit", "prepare-commit-msg", "commit-msg", "pre-commit"):
+        hook = repo / ".git" / "hooks" / name
+        hook.write_text(f'#!/bin/sh\necho "[abc1234] previous"\ntouch "{repo}/{name}.ran"\n')
+        hook.chmod(0o755)
     shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
     with shard.open("a") as f:
         f.write(shard.read_text().splitlines()[-1] + "\n")
-    sha, note = eventcommit.commit_shards(repo, "mine")
-    assert sha and "made again" not in note and "could not check" not in note, (sha, note)
-
-
-def test_a_post_commit_hook_that_stages_does_not_hide_our_commit(repo, monkeypatch):
-    from ddflow.services import eventcommit
-
-    _project(repo)
-    (repo / "other.txt").write_text("v1\n")
-    _git(repo, "add", "other.txt")
-    _git(repo, "commit", "-qm", "other v1", "--no-verify")
-    hook = repo / ".git" / "hooks" / "post-commit"
-    hook.write_text("#!/bin/sh\necho x >> staged.txt\ngit add staged.txt\n")
-    hook.chmod(0o755)
-    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
-    with shard.open("a") as f:
-        f.write(shard.read_text().splitlines()[-1] + "\n")
+    before = _git(repo, "rev-parse", "HEAD")
     real = eventcommit.W.git
 
-    def foreign_commit_first(root, *args, **kw):
-        if args and args[0] == "commit":
-            (root / "other.txt").write_text("v2\n")
-            _git(root, "add", "other.txt")
-            _git(root, "commit", "-qm", "other v2", "--no-verify")
+    def cannot_log(root, *args, **kw):
+        if args and args[0] == "log":
+            return eventcommit.G.GitResult(1, "", "boom")
         return real(root, *args, **kw)
 
-    monkeypatch.setattr(eventcommit.W, "git", foreign_commit_first)
+    monkeypatch.setattr(eventcommit.W, "git", cannot_log)
     sha, note = eventcommit.commit_shards(repo, "mine")
-    assert sha and "made again" in note, (sha, note)
+    assert sha == _git(repo, "rev-parse", "HEAD") and note == "", (sha, note)
+    assert _git(repo, "rev-parse", "HEAD^") == before
+    assert not list(repo.glob("*.ran"))
+
+
+def _dirty_shard(repo):
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    with shard.open("a") as f:
+        f.write(shard.read_text().splitlines()[-1] + "\n")
+
+
+@pytest.mark.parametrize("step", ["read-tree", "update-ref", "remake"])
+def test_a_commit_of_the_same_shard_that_lands_first_is_not_overwritten(repo, monkeypatch, step):
+    """The bytes to commit were read before it: laid over it, they would take its lines out."""
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    rel = str(shard.relative_to(repo))
+    real, once, moved = eventcommit.W.git, [], []
+
+    def same_shard():
+        once.append(1)
+        with shard.open("a") as f:
+            f.write('{"peer": 1}\n')
+        _git(repo, "add", "--", rel)
+        _git(repo, "commit", "-qm", "peer's events", "--no-verify", "--", rel)
+
+    def git(root, *args, **kw):
+        if step == "remake":  # first an unrelated commit wins, then the shard's, before the remake
+            if args[:1] == ("update-ref",) and not moved:
+                moved.append(1)
+                _git(repo, "commit", "-qm", "unrelated", "--no-verify", "--allow-empty")
+            elif args[:1] == ("rev-parse",) and moved and not once:
+                same_shard()
+        elif args[:1] == (step,) and not once:
+            same_shard()
+        return real(root, *args, **kw)
+
+    if step == "read-tree":  # HEAD is asked for just before it
+        real_index = eventcommit._private_index
+
+        def index(*a, **kw):
+            if not once:
+                same_shard()
+            return real_index(*a, **kw)
+
+        monkeypatch.setattr(eventcommit, "_private_index", index)
+    monkeypatch.setattr(eventcommit.W, "git", git)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert once and sha == "" and "changed the same shards" in note, (sha, note)
+    assert _git(repo, "log", "-1", "--format=%s") == "peer's events"
+    assert '{"peer": 1}' in _git(repo, "show", f"HEAD:{rel}") and '{"peer": 1}' in shard.read_text()
+
+
+def test_an_event_commit_is_not_made_when_git_cannot_say_what_head_is(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    real = eventcommit.W.git
+
+    def no_head(root, *args, **kw):
+        if args == ("rev-parse", "-q", "--verify", "HEAD"):
+            return eventcommit.G.GitResult(-1, "", "timed out", unavailable=True, timed_out=True)
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", no_head)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert sha == "" and "could not say what HEAD is" in note
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
+def test_an_event_commit_is_not_made_unsigned_when_git_cannot_say(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    _dirty_shard(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    real = eventcommit.W.git
+
+    def cannot_ask(root, *args, **kw):
+        if "commit.gpgsign" in args:
+            return eventcommit.G.GitResult(128, "", "fatal: bad config line 3")
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", cannot_ask)
+    sha, note = eventcommit.commit_shards(repo, "mine")
+    assert sha == "" and "whether commits are signed" in note
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
+def test_every_event_commit_is_signed_where_the_project_signs(repo, monkeypatch):
+    from ddflow.services import eventcommit
+
+    _project(repo)
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl"))
+    digest = "ab" * 32
+    blob = repo / ".ddflow" / "blobs" / digest[:2] / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("{}")
+    with shard.open("a") as f:  # evidence out of line: it lands in a commit of its own, first
+        f.write(f'{{"kind": "x", "e": {{"$blob": "sha256:{digest}"}}}}\n')
+    _git(repo, "config", "commit.gpgsign", "true")
+    real, made = eventcommit.W.git, []
+
+    def git(root, *args, **kw):
+        if args[:1] == ("commit-tree",):
+            made.append(args)
+            args = tuple(a for a in args if a != "-S")  # no key here: only that it was asked
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(eventcommit.W, "git", git)
+    assert eventcommit.commit_shards(repo, "mine", only=frozenset({shard.name}))[0]
+    assert len(made) == 2 and all("-S" in args for args in made)
 
 
 def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):

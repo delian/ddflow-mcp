@@ -91,6 +91,10 @@ _SUBMODULE_OF = {
     "_merge_retrying_stash": "_mergecore",
     "_overwritten": "_mergecore",
     "_stash_failed": "_mergecore",
+    # _mergelock
+    "merge_lock": "_mergelock",
+    "busy": "_mergelock",
+    "LockUnknown": "_mergelock",
     # _merge
     "SQUASH_OF": "_merge",
     "_NAMED": "_merge",

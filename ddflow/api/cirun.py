@@ -493,7 +493,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     info = {
         "enabled": interval > 0,
         "pending": [r.item for r in pending],
-        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait),
+        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait, last=store.last_result()),
         "interval_s": interval,
         "max_wait_s": wait,
     }
@@ -537,7 +537,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         runner=runner,
         is_ancestor=is_ancestor,
         execute=execute,
-        search=suite_run.member_search(command, covered),
+        search=suite_run.history_search(suite, covered),
+        rerun=suite_run.flaky_rerun(suite),
+        touched=lambda ids: suite_run.touched(ids, covered),
+        file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
         record=record_item,
         file_bug=lambda plan: suite_run.file_bug(plan, agent),
         absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
@@ -552,7 +555,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     info = {
         **info,
         "pending": [r.item for r in after],
-        "line": DR.awaiting_line(after, now=now, max_wait_s=wait),
+        "line": DR.awaiting_line(after, now=now, max_wait_s=wait, last=store.last_result()),
     }
     data = {
         "ran": result.ran,
@@ -562,6 +565,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
         "not_recorded": list(result.not_recorded),
+        "flaky": list(result.verdict.flaky) if result.verdict else [],
         "sighted": suite_run.sighted,
         "reopened": suite_run.reopened,
         "closed": suite_run.closed,
