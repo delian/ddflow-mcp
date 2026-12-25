@@ -13,4 +13,10 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(f"ddflow {version}\n")
         return 0
     cli = importlib.import_module("ddflow.surfaces.cli")
-    return cli.main(typed)
+    if argv is not None:  # a caller inside a longer process
+        return cli.main(typed)
+    oneshot = importlib.import_module("ddflow.surfaces.oneshot")
+    oneshot.own_process()
+    code = cli.main(typed)
+    oneshot.leave(code)  # returns when the interpreter is to shut down as usual
+    return code

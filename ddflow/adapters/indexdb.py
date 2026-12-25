@@ -12,6 +12,7 @@ home imports sqlite3.
 from __future__ import annotations
 
 import sqlite3
+import weakref
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -45,6 +46,21 @@ class IndexStore(Protocol):
         """Bring `con` up to `schema`: ensure the version table and record the version."""
 
 
+class _Tracked(sqlite3.Connection):
+    """A connection that can be weakly referenced; hashed by identity, like its base class."""
+
+
+#: The connections to a database on disk that nobody has dropped.
+_OPEN: weakref.WeakSet[_Tracked] = weakref.WeakSet()
+
+
+def close_all() -> None:
+    """Close them, for a process that ends without the interpreter's shutdown. Raises when one
+    belongs to another thread."""
+    for con in list(_OPEN):
+        con.close()
+
+
 class SqliteIndexStore:
     """The default `IndexStore`: a SQLite database on disk under `root`."""
 
@@ -54,7 +70,8 @@ class SqliteIndexStore:
     def connect(self, path: Path | str) -> Connection:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(p, timeout=30.0, isolation_level=None)
+        con = sqlite3.connect(p, timeout=30.0, isolation_level=None, factory=_Tracked)
+        _OPEN.add(con)
         con.row_factory = Row
         self.pragmas(con)
         return con

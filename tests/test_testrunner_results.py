@@ -28,6 +28,7 @@ class TestK:
 @pytest.fixture
 def ran(tmp_path):
     """A real pytest run that wrote the report the runner asked for."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", "utf-8")  # its own root (B8450be620a)
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "test_a.py").write_text(SUITE, "utf-8")
     (tmp_path / "sub" / "test_b.py").write_text(
