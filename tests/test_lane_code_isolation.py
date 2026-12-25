@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.adapters import unreviewed as U
 from ddflow.services import tmproot as TR
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -365,7 +364,9 @@ def test_no_variable_is_read_by_the_guard():
     "lane_id", ["impl-x", "a b/c", "..", "", "m" * 60, "Monster3-bridge-" + "é" * 40]
 )
 def test_the_folder_name_is_the_one_the_installed_ddflow_uses(lane_id):
-    assert U.folder_name(lane_id) == TR.lane_name(lane_id)
+    from ddflow.adapters.unreviewed import folder_name
+
+    assert folder_name(lane_id) == TR.lane_name(lane_id)
 
 
 # -- whole commands ------------------------------------------------------------------------
