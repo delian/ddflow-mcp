@@ -18,6 +18,7 @@ questions the lease conflict detector asks; they are built on the same translato
 from __future__ import annotations
 
 import functools
+import json
 import re
 from fnmatch import fnmatch
 
@@ -170,3 +171,17 @@ def _name_disjoint(lit: str, pat: str) -> bool:
     if not any(w in pname for w in "*?[") or any(w in pdir for w in "*?["):
         return False
     return not match(lname, pname)
+
+
+def mended(globs: list[str]) -> list[str]:
+    """``globs``, or the paths they were before a JSON array was split on its commas and stored in
+    pieces (`["a.py"`, `"b.py"]`; B4a4eef7915): such a piece starts with a bracket and would overlap
+    every path. Only pieces that make up an array of strings again are put together."""
+    if not globs or not globs[0].startswith("[") or not globs[-1].endswith("]"):
+        return globs
+    try:
+        got = json.loads(",".join(globs))
+    except ValueError:
+        return globs
+    whole = isinstance(got, list) and all(isinstance(g, str) for g in got)
+    return [g.strip() for g in got if g.strip()] if whole else globs

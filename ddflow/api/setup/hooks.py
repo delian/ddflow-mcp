@@ -22,6 +22,7 @@ from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
+from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
 from ...services import harnessreg as HR
 from ...services import hookdoors as HD
@@ -242,6 +243,30 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
     return _HookResult(result=result, note=note and f"ddflow pre-compact: {note}")
 
 
+def _config_guard(repo: Path, p, plan, cfg: Config) -> _HookResult | None:
+    """The refusal of an edit tool's call that would loosen a person-only setting in a config file
+    in force, whatever the lease covers."""
+    why = FC.tool_problem(
+        repo,
+        p.args or CK.tool_args(p.raw),
+        _written(p, plan, cfg),
+        Path(p.cwd or Path.cwd()),
+    )
+    return _HookResult(result="denied", deny=why, note=why) if why else None
+
+
+def _written(p, plan, cfg: Config) -> list[str]:
+    """The file paths the tool call may write."""
+    return CK.paths_of(
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
+    )
+
+
 def _lease_guard(
     repo: Path, who: Callable[[], ID.AgentId], p, plan, cfg: Config, said: list[_HookResult]
 ) -> _HookResult | None:
@@ -250,14 +275,7 @@ def _lease_guard(
     holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
     the repo root remains the fallback for no-tree leases and legacy hook callers. What it has to
     say of a call it allows goes to ``said``."""
-    paths = CK.paths_of(
-        p.raw,
-        cfg.locks.write_tools,
-        args=p.args,
-        tool=p.tool,
-        write_paths=plan.write_paths,
-        read_tools=plan.read_tools,
-    )
+    paths = _written(p, plan, cfg)
     if not paths or cfg.locks.mode == "off":
         return None
     me = who()
@@ -344,7 +362,11 @@ def _on_pre_tool(
         if no_input:
             GR.unchecked("the tool call, because its hook input is missing or not a JSON object")
         refused = GR.first_refusal(
-            (lease, lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run))
+            (
+                lambda: _config_guard(repo, p, plan, cfg),
+                lease,
+                lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run),
+            )
         )
     if refused is not None:
         return refused
