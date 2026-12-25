@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,8 @@ from ..bisect import ddmin
 from ..gates import runner as G
 from ..gates.defs import GateDef
 from . import member_report as MR
+from .landing_order import out_of_line
+from .member_birth import born_at, cleared_blind
 from .member_report import Probe
 from .scratch import merge_tree, scratch_git
 
@@ -131,7 +133,7 @@ class _Probes:
     def __init__(self, repo, base, members, failing, run, budget, present=None) -> None:
         self.repo, self.base, self.members = repo, base, members
         self.failing, self.run, self.budget = list(failing), run, budget
-        self.present = present
+        self.present, self.asked = present, tuple(failing)
         self.unknown = False
         self._seen: dict[tuple[int, ...], bool | None] = {}
         self._confirmed: set[tuple[int, ...]] = set()
@@ -183,6 +185,11 @@ class _Probes:
         if second is not None and second != first:
             raise _Stop(NOT_REPRODUCIBLE, "a run of the context check did not repeat: flaky")
         return first if second is not None else None
+
+    def stable_at(self, chosen: tuple[int, ...], one: str) -> bool | None:
+        """`_stable` of ``one`` in the tree of ``chosen``."""
+        with self._tree(chosen) as tree:
+            return None if tree is None else self._stable(tree, [one])
 
     def _once(self, chosen: tuple[int, ...]) -> bool | None:
         with self._tree(chosen) as tree:
@@ -373,6 +380,67 @@ def _search(probes: _Probes, everything: list[int]) -> list[int]:
         found += _minimal(probes, hit)
 
 
+def _since_birth(probes: _Probes, max_probes: int, report_chars: int) -> Culprit | None:
+    """The search from the change that completed the failing tests on, when they were added in the
+    range and passed there: what broke them came after. None when they were not."""
+    members, names = probes.members, tuple(m.name for m in probes.members)
+    born = born_at(probes, len(members), probes.failing) or 0
+    if not 0 < born < len(members) or probes.confirmed_pass(range(born)) is not True:
+        return None
+    later = probe_members(
+        probes.repo,
+        members[born - 1].sha,
+        members[born:],
+        probes.failing,
+        probes.run,
+        max_probes=max_probes,
+        present=probes.present,
+        budget=probes.budget,
+        report_chars=report_chars,
+    )
+    if later.state != FOUND:
+        return later
+    # the change that completed the tests only provides them: context, as in `probe_members`
+    return replace(
+        later,
+        cleared=(*names[: born - 1], *later.cleared),
+        context=(names[born - 1], *later.context),
+    )
+
+
+def _not_blind(probes: _Probes, found: Sequence[int]) -> None:
+    """`_Stop` UNDECIDED when the others were cleared on a tree that lacks a failing test."""
+    if blind := cleared_blind(probes, len(probes.members), found):
+        raise _Stop(
+            UNDECIDED,
+            f"{blind} was added in the range and passed then: the other changes were only seen to "
+            "pass without it",
+        )
+
+
+def _stopped(probes: _Probes, stop: _Stop, report_chars: int) -> Culprit:
+    """The answer of a search that ended without one: every change stays a suspect."""
+    why = stop.why
+    if stop.state in (UNDECIDED, UNAVAILABLE, CAP, NOT_REPRODUCIBLE):
+        why = MR.report(
+            why,
+            probes.trail,
+            first_bad=probes.first_bad,
+            failing=probes.failing,
+            chars=report_chars,
+            capped=stop.state == CAP,
+        )
+    return Culprit(
+        stop.state,
+        why,
+        suspects=() if stop.state == PREEXISTING else tuple(m.name for m in probes.members),
+        probes=probes.budget.spent,
+        failing=probes.asked,
+        probes_run=tuple(probes.trail),
+        first_bad=probes.first_bad,
+    )
+
+
 def probe_members(
     repo: Path,
     base_sha: str,
@@ -390,35 +458,25 @@ def probe_members(
     ids = tuple(failing)
     if not members or not ids:
         return Culprit(UNAVAILABLE, "no change or no failing test to probe", suspects=names)
+    if stray := out_of_line(repo, base_sha, [m.sha for m in members]):
+        # a prefix would be checked out as "all the earlier ones", which it would not contain
+        name = next(m.name for m in members if m.sha == stray)
+        why = f"the changes are not in landing order: {name} does not contain the one before it"
+        return Culprit(UNAVAILABLE, why, suspects=names, failing=ids)
     budget = budget if budget is not None else Budget(max_probes)
     probes = _Probes(repo, base_sha, list(members), ids, run, budget, present)
     try:
+        later = _since_birth(probes, max_probes, report_chars)
+        if later is not None:
+            return later
         found = _search(probes, list(range(len(members))))
+        _not_blind(probes, found)
         # A change without which the test is not even there only provides it: it is context,
         # and blaming it would send the developer to a passing test addition. The checks that
         # tell may hit the cap or a flake like any other probe.
         context = [i for i in found if len(found) > 1 and probes.provides_test(found, i)]
     except _Stop as stop:
-        suspects = () if stop.state == PREEXISTING else names
-        why = stop.why
-        if stop.state in (UNDECIDED, UNAVAILABLE, CAP, NOT_REPRODUCIBLE):
-            why = MR.report(
-                why,
-                probes.trail,
-                first_bad=probes.first_bad,
-                failing=probes.failing,
-                chars=report_chars,
-                capped=stop.state == CAP,
-            )
-        return Culprit(
-            stop.state,
-            why,
-            suspects=suspects,
-            probes=budget.spent,
-            failing=ids,
-            probes_run=tuple(probes.trail),
-            first_bad=probes.first_bad,
-        )
+        return _stopped(probes, stop, report_chars)
     if len(context) == len(found):
         context = []
     bad = tuple(names[i] for i in found if i not in context)
