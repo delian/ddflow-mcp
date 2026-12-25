@@ -52,8 +52,8 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    `ddflow wait --approval ID` with Bash `run_in_background: true`. When they have typed it,
    run `ddflow approvals attest ID`: that records the answer and ends the wait.
    `AskUserQuestion` blocks the whole turn and every other lane's events with it, so open it
-   only when nothing else is left to do, or for a free question, which has no typed form yet;
-   its answer is attested the same way. A subagent has no question tool: it hands the request
+   only when nothing else is left to do. It is also how a question is answered: a question
+   that is not an approval has no typed form. Attest its answer the same way. A subagent has no question tool: it hands the request
    to its parent, which does all this.
 5. **File references.** `@path`.
 6. **Rules files.** Keep `CLAUDE.md` pointing at the canonical driver rather than

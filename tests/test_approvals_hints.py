@@ -253,7 +253,8 @@ DELTAS = Path(P.__file__).parents[1] / "templates" / "drivers" / "deltas"
 def test_a_driver_delta_never_stops_the_loop_at_the_question(harness):
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
     asking = text[text.index("**Asking the operator.**") :][:1200]
-    assert "keep working" in asking and "only when nothing else is left to do" in asking
+    assert "keep working" in asking
+    assert harness == "opencode" or "only when nothing else is left to do" in asking
     assert "subagent" in asking and "parent" in asking
     assert "Ask and stop" not in asking
 
@@ -267,6 +268,11 @@ def test_a_delta_promises_a_typed_answer_only_where_ddflow_reads_one(harness, ty
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
     assert ("`approve ID DIGEST`" in text) is typed
     assert ("does not read a typed answer" in text) is not typed
+
+
+@pytest.mark.parametrize("text", [H.route(GOOD), H.route()])
+def test_the_route_sends_the_reader_to_the_delta_for_what_is_read(text):
+    assert "Your driver delta says which chat answers ddflow reads" in text
 
 
 @pytest.mark.parametrize("ask", [GOOD, None], ids=["an ask", "no ask yet"])
@@ -291,8 +297,27 @@ def test_the_claude_delta_attests_the_typed_line():
     assert asking.index("`approve ID DIGEST`") < asking.index("`ddflow approvals attest ID`")
 
 
-@pytest.mark.parametrize("harness", ["opencode", "kilo-cline"])
-def test_a_delta_without_typed_answers_attests_the_question_tools(harness):
+def _asking(harness: str) -> str:
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
-    asking = text[text.index("**Asking the operator.**") :][:1200]
+    return text[text.index("**Asking the operator.**") :][:1300]
+
+
+def test_the_kilo_delta_attests_the_question_tools_answer():
+    asking = _asking("kilo-cline")
     assert asking.index("question tool") < asking.index("`ddflow approvals attest ID`")
+
+
+def test_the_opencode_delta_promises_no_chat_answer():
+    """No transcript of opencode is read (docs/ddflow/question-relay.md): neither a typed line
+    nor its question tool's answer would ever be recorded."""
+    asking = _asking("opencode")
+    assert "does not read a typed answer or a question tool answer" in asking
+    assert "`ddflow approvals approve ID`" in asking and "`ddflow approvals answer ID" in asking
+    assert "approvals attest" not in asking
+
+
+def test_the_typed_line_is_for_an_approval_never_for_a_question():
+    """`scan_typed` yields Approve or Deny only: no option and no free text."""
+    guide = (Path(P.__file__).parents[2] / "docs" / "ddflow" / "approvals.md").read_text()
+    for text in (_asking("claude-code"), " ".join(guide.split())):
+        assert "a question that is not an approval has no typed form" in text
