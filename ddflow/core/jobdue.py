@@ -129,7 +129,7 @@ class Reading:
     first: bool = False  # the job never ran
     #: Why the kind cannot answer (an unknown zone, no creation time, text outside the grammar).
     problem: str = ""
-    #: A one-shot that already ran: finished, never due again.
+    #: A one-shot whose instant was run: finished, never due again for it.
     done: bool = False
 
 
@@ -291,7 +291,7 @@ def _time(form: str) -> Kind:
         last = _newest(f.runs.get(job.id, ()))
         try:
             if spec.one_shot:
-                return _one_shot(spec, job, f, zone, created, last)
+                return _one_shot(spec, job, f, zone, created)
             return _recurring(spec, job, f, zone, created, last)
         except (SS.NoZone, SS.NoCreated) as exc:
             return Reading(due=False, problem=str(exc))
@@ -299,20 +299,26 @@ def _time(form: str) -> Kind:
     return read
 
 
+def _answers(run: Run, when: float) -> bool:
+    """Whether ``run`` made a one-shot's instant ``when`` done: it ran for that occurrence or for a
+    later one (several missed are one run, the newest). A run by hand has a key of its own and
+    answers none; one recorded without a key answers what lay behind it (Bdc924ba3c6)."""
+    named = run.key.rpartition("@")[2] if "@" in run.key else ""
+    if named.startswith("manual-"):
+        return False
+    # by its text first: the key holds the instant rounded to the microsecond
+    return named == clock.iso_at(when) or clock.epoch(named, default=run.at) >= when
+
+
 def _one_shot(
-    spec: SS.Spec,
-    job: JobSpec,
-    f: Facts,
-    zone: tzinfo | None,
-    created: float | None,
-    last: Run | None,
+    spec: SS.Spec, job: JobSpec, f: Facts, zone: tzinfo | None, created: float | None
 ) -> Reading:
     when = SS.instant_of(spec, zone=zone, created=created, on_gap=job.on_gap, on_fold=job.on_fold)
     if when is None:
         return Reading(
             due=False, done=True, unit="instant"
         )  # a skipped DST gap: it will never fire
-    if last is not None:
+    if any(_answers(run, when) for run in f.runs.get(job.id, ())):
         return Reading(due=False, done=True, scheduled=when, unit="instant")
     if f.now < when:
         return Reading(due=False, next_at=when, unit="instant")
