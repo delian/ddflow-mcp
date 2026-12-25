@@ -1062,6 +1062,17 @@ def test_a_reason_is_gone_once_a_try_succeeds(tmp_path, monkeypatch):
     assert r.proved == "b" and r.refused == ""
 
 
+@pytest.mark.parametrize("hours", [-1, 1])
+def test_a_file_just_written_is_not_settled_whatever_time_it_carries(tmp_path, hours):
+    """An archive or a copy may set the modification time; the time of the change is the kernel's."""
+    (tmp_path / "mcpshim").mkdir()
+    path = tmp_path / "mcpshim" / "shim.py"
+    path.write_text("S = 1")
+    then = time.time() + hours * 3600
+    os.utime(path, (then, then))
+    assert not ST.own_settled(tmp_path)
+
+
 def test_a_file_time_in_the_future_does_not_put_the_restart_off_for_ever(tmp_path, monkeypatch):
     (tmp_path / "mcpshim").mkdir()
     (tmp_path / "mcpshim" / "shim.py").write_text("S = 1")
