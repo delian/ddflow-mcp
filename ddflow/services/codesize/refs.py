@@ -111,7 +111,10 @@ class _Collector:
             if isinstance(arg, ast.Attribute) and arg.attr == "__path__":
                 named = _dotted(arg.value)
                 named = self.aliases.get(named, named)
-                found |= {m for m in self.known if f".{m}".endswith(f".{named}")}
+                matched = {m for m in self.known if f".{m}".endswith(f".{named}")}
+                # `d.plugins` under an aliased parent: keep every module of that last name.
+                last = f".{named.rpartition('.')[2]}"
+                found |= matched or {m for m in self.known if f".{m}".endswith(last)}
         return found
 
     def _import(self, node: ast.Import | ast.ImportFrom, refs: Refs) -> None:
