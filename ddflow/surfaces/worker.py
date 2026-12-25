@@ -54,14 +54,21 @@ def _belongs_apart(srv: Server, msg: dict[str, Any]) -> bool:
 class _LongRuns:
     """The minutes-long tools (`OFFLOADED`), each in a process of its own as the direct server runs
     them: the shim kills a worker that outstays its drain once the client is gone, and a gate or a
-    review inside it was lost with no outcome recorded (B469ba6143b)."""
+    review inside it was lost with no outcome recorded (B469ba6143b).
+
+    The cap (`_offload.MAX_WORKERS`) is the connection's: the shim says how many calls the workers it
+    replaced still serve. Runs whose worker crashed are not counted, as nobody waits for them; the
+    shim's `restart_max` bounds how many such workers there can be."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.relays: list[threading.Thread] = []
 
-    def call(self, srv: Server, msg: dict[str, Any]) -> dict[str, Any] | None:
-        """Run ``msg`` apart and wait for its answer; its other frames go to ``srv.notify``."""
+    def call(
+        self, srv: Server, msg: dict[str, Any], *, elsewhere: int = 0
+    ) -> dict[str, Any] | None:
+        """Run ``msg`` apart and wait for its answer; its other frames go to ``srv.notify``.
+        ``elsewhere``: the connection's calls that other workers still serve."""
         answer: list[dict[str, Any]] = []
 
         def relay(frame: dict[str, Any]) -> None:
@@ -70,7 +77,7 @@ class _LongRuns:
 
         with self.lock:
             self.relays = [t for t in self.relays if t.is_alive()]
-            thread = _offload(srv, msg, relay, len(self.relays))
+            thread = _offload(srv, msg, relay, len(self.relays) + elsewhere)
             if thread is not None:
                 self.relays.append(thread)
         if thread is not None:
@@ -105,7 +112,10 @@ def server_handler(repo: Path) -> Handler:
         lim = ifacesnap.limits(srv)
         announce = bool(lim.get("announce"))  # behind the shim a changed interface is announced
         srv.list_changed = announce  # the snapshot this handshake may write says so too
-        reply = long_runs.call(srv, msg) if _belongs_apart(srv, msg) else srv.handle(msg)
+        if _belongs_apart(srv, msg):
+            reply = long_runs.call(srv, msg, elsewhere=int(conn.get("retiring_calls") or 0))
+        else:
+            reply = srv.handle(msg)
         if announce:
             reply = protocol.announce_reply(
                 msg.get("method", ""), reply, ttl_ms=lim.get("tools_list_ttl_ms"), digest=digest_for

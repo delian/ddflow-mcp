@@ -288,12 +288,15 @@ class Shim:
             return w, None
 
     def conn(self) -> dict[str, Any]:
+        with self.lock:  # calls a replaced worker still serves count against this connection's cap
+            retiring = sum(entry[3] is not self.worker for entry in self.pending.values())
         return {
             "protocol": self.protocol,
             "client_info": dict(self.client_info),
             "connection": self.connection,
             "agent": "",
             "called_from": str(self.called_from),
+            "retiring_calls": retiring,
         }
 
     def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
