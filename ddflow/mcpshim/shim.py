@@ -113,7 +113,7 @@ class Shim:
         self.src_root = Path(src_root) if src_root else ST.package_root()
         self.own = ST.own_scan(self.src_root) if own is None else own  # the code this shim runs
         self.own_said = False
-        self.restart = RS.Restart(self)
+        self.restart = RS.Restart(self, RS.Host(os.execve, os.environ, time.monotonic))
         self.src_checked = float("-inf")  # monotonic time of the last source look
         self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 

@@ -21,35 +21,31 @@ version of the code and restarts per window are bounded by the worker's restart 
 
 What the client negotiated crosses the exec in one environment variable, removed at once by the
 new process; it holds names, versions and ids, never message text. Input the client sent
-meanwhile stays in the pipe (`lineio.LineInput`). Windows cannot replace a process in place (its
+meanwhile stays in the pipe (`wire.LineInput`). Windows cannot replace a process in place (its
 exec starts another one and ends this one, which the client sees as an exit): refused there.
 
-Ports and adapters: none, by design. The shim is stdlib-only (`mcpshim/__init__.py`; nothing of
-ddflow but this package may be imported, tests/test_mcp_soft_shim.py), because it starts before
-and outlives the rest. So its process, environment and descriptor calls are its own, each in one
-place: starting a process in `child`, the exec and the environment here, the client's stdin in
-`lineio`. A test replaces them there.
+Ports and adapters: the shim is stdlib-only and may import nothing of ddflow but this package, so
+its operating-system calls have their homes inside it. This module has none: `shim` hands it
+the exec, the environment and the clock (`Host`), `child` starts and ends the check's process,
+`wire` reads the client's descriptor and frames JSON-RPC.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import threading
-import time
 from collections import deque
-from collections.abc import MutableMapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import announce as AN
 from . import retire as RT
 from . import stale as ST
-from .child import ask_once
+from .child import Check
 from .limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
-from .lineio import LineInput
-from .wire import log
+from .wire import LineInput, answer, in_place, log, request
 
 if TYPE_CHECKING:
     from .child import Worker
@@ -73,16 +69,24 @@ _GOES_WRONG = (OSError, RuntimeError, ValueError, LookupError, TypeError, Attrib
 _ERROR = re.compile(r"^([A-Za-z_.]*(?:Error|Exception|Interrupt|Exit))\b")
 
 
+class Host(NamedTuple):
+    """What a restart needs of the operating system, from `shim`, the home of it."""
+
+    replace: Callable[[str, list[str], dict[str, str]], None]  # `os.execve`
+    env: Mapping[str, str]
+    clock: Callable[[], float]  # monotonic, and the same one after an exec
+
+
 class Restart:
     """One shim's restart: what is wanted, what was tried, and why it is not done."""
 
-    def __init__(self, shim: Shim):
-        self.shim = shim
+    def __init__(self, shim: Shim, host: Host):
+        self.shim, self.host = shim, host
         self.launch = [sys.executable, *getattr(sys, "orig_argv", [""])[1:]]
         self.input: LineInput | None = None
         self.wanted = False
         self.trying: threading.Thread | None = None
-        self.candidate: Any = None  # the process (`child.ask_once`) of a new shim on its check
+        self.candidate: Check | None = None  # a new shim on its check
         self.closed = False  # the client is gone: no check may outlive this process
         self.proved = ""  # the stamp of the code a try succeeded on
         self.tries: dict[str, int] = {}  # stamp -> tries
@@ -149,7 +153,7 @@ class Restart:
 
     def start_try(self, now: str) -> float | None:
         most, window = self.shim.lim["restart_max"], self.shim.lim["restart_window_s"]
-        while self.done and not 0 <= time.monotonic() - self.done[0] <= window:
+        while self.done and not 0 <= self.host.clock() - self.done[0] <= window:
             self.done.popleft()
         if len(self.done) >= most:
             self.refuse("it restarted too often just now")
@@ -201,11 +205,10 @@ class Restart:
         text = dumps({**state, "trial": True})
         if len(text) > MAX_STATE_BYTES:
             return "the connection's state is too large to hand over"
-        ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": CHECK}) + "\n"
-        env = {**os.environ, STATE_ENV: text}
         try:
-            limit = self.shim.lim["hello_timeout_s"]
-            ended = ask_once(self.launch, ask, env, limit, self._started)
+            check = self._start_check({**self.host.env, STATE_ENV: text})
+            ask = json.dumps(request(1, CHECK)) + "\n"
+            ended = check.ask(ask, self.shim.lim["hello_timeout_s"])
         finally:
             self.candidate = None
         if ended is None:
@@ -231,18 +234,20 @@ class Restart:
                 return why
         return ""
 
-    def _started(self, proc: Any) -> None:
+    def _start_check(self, env: dict[str, str]) -> Check:
+        check = Check(self.launch, env)
         with self.shim.lock:
-            self.candidate, late = proc, self.closed
+            self.candidate, late = check, self.closed
         if late:
-            proc.kill()
+            check.end()
+        return check
 
     def close(self) -> None:
         """The client is gone: end a check that runs, and wait until its process is collected."""
         with self.shim.lock:
-            self.closed, proc = True, self.candidate
-        if proc is not None:
-            proc.kill()
+            self.closed, check = True, self.candidate
+        if check is not None:
+            check.end()
         if self.trying is not None:
             self.trying.join(5)
 
@@ -260,7 +265,7 @@ class Restart:
                     s.retiring.append(old)
             if old is not None:
                 RT.retire(s, old)
-            state["done"] = [*state["done"], time.monotonic()]
+            state["done"] = [*state["done"], self.host.clock()]
             with AN.of(s).lock, s.out_lock, s.lock:  # nobody is writing, nobody will
                 if s.gone or self.busy():
                     return  # (a late notification opened one: look again later)
@@ -271,7 +276,8 @@ class Restart:
                 log("hard restart: the shim is replaced by its new code")
                 try:
                     s.out.flush()
-                    os.execve(self.launch[0], self.launch, {**os.environ, STATE_ENV: dumps(state)})
+                    env = {**self.host.env, STATE_ENV: dumps(state)}
+                    self.host.replace(self.launch[0], self.launch, env)
                 except (OSError, ValueError) as exc:
                     why = f"the process could not be replaced ({type(exc).__name__})"
         self.tries[now] = self.shim.lim["restart_max"]  # it would only fail again
@@ -334,7 +340,7 @@ class Restart:
             return False
         s = self.shim
         said = {"root": str(s.src_root), "own": ST.stamp(s.own), "state": self.state()}
-        s.write({"jsonrpc": "2.0", "id": msg["id"], "result": said})
+        s.write(answer(msg["id"], said))
         return True
 
 
@@ -352,11 +358,6 @@ def take(env: MutableMapping[str, str]) -> dict[str, Any] | None:
     except ValueError:
         data = None
     return data if isinstance(data, dict) else {}
-
-
-def in_place() -> bool:
-    """Whether an exec keeps the process, and so the client's connection."""
-    return os.name == "posix"
 
 
 def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) -> Any:

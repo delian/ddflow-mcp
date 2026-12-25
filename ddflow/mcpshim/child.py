@@ -8,7 +8,7 @@ from __future__ import annotations
 import contextlib
 import subprocess
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from . import proto as WP
@@ -136,32 +136,33 @@ class Worker:
         log("a worker did not exit after it was killed")
 
 
-def ask_once(
-    launch: list[str],
-    text: str,
-    env: Mapping[str, str],
-    timeout: float,
-    started: Callable[[subprocess.Popen], None],
-) -> tuple[int, str, str] | None:
-    """Run `launch` (a fixed argv, no shell) with `text` as its whole input; its exit code, output
-    and error output. None: it did not end in `timeout` seconds and was killed. `started` is handed
-    the process at once, for a caller who may have to end it earlier."""
-    proc = subprocess.Popen(
-        launch,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=dict(env),
-    )
-    started(proc)
-    try:
-        out, err = proc.communicate(text, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        with contextlib.suppress(subprocess.TimeoutExpired):  # a child of it holds the pipe
-            proc.communicate(timeout=5)
-        return None
-    return proc.returncode, out, err
+class Check:
+    """One run of `launch` (a fixed argv, no shell) that is asked one thing and must end by itself.
+    Whoever started it may `end` it at any time, from any thread."""
+
+    def __init__(self, launch: list[str], env: Mapping[str, str]):
+        self.proc = subprocess.Popen(
+            launch,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=dict(env),
+        )
+
+    def ask(self, text: str, timeout: float) -> tuple[int, str, str] | None:
+        """`text` is its whole input: its exit code, output and error output. None: it did not end
+        in `timeout` seconds and was ended."""
+        try:
+            out, err = self.proc.communicate(text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.end()
+            with contextlib.suppress(subprocess.TimeoutExpired):  # a child of it holds the pipe
+                self.proc.communicate(timeout=5)
+            return None
+        return self.proc.returncode, out, err
+
+    def end(self) -> None:
+        self.proc.kill()
