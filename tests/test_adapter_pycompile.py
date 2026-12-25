@@ -322,9 +322,10 @@ def test_a_project_at_the_filesystem_root_is_still_the_tree():
     # A stand-in for `os`: the real module is the whole test process's.
     at_root = types.SimpleNamespace(path=os.path, sep=os.sep, getcwd=lambda: "/")
     scope = {"os": at_root}
+    cwd = os.getcwd()
     exec(line, scope)
     assert scope["HERE"] == "/"
-    assert os.getcwd() != "/", "the test must not move the test process"
+    assert os.getcwd() == cwd, "the test must not move the test process"
 
 
 def test_the_fake_reads_a_command_the_way_the_port_says(tmp_path):
