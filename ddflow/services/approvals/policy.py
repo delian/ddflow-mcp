@@ -34,6 +34,7 @@ from ..ask import engine as E
 from ..gates import review_debt as RD
 from ..gates.defs import required_gates
 from ..gates.failed_gate import skipped_after_failure
+from . import question as Q
 from . import request as R
 from . import sites
 from .canon import Canon
@@ -271,6 +272,12 @@ RULES: dict[str, Rule] = {
 }
 
 
+def _chose_window(row: dict[str, Any], cfg: Config) -> bool:
+    """Whether a person chose the standing window in this answer, and the channel still proves it:
+    the claim alone re-opened the window for a hand-written row (B490cd320a8)."""
+    return bool(row["opened_window"]) and not Q.unproven(row, cfg)
+
+
 #: How a standing rule's answer is recorded: `policy:<id>`.
 def window_start(state, cfg: Config, *, pins: bool = False) -> float:
     """The start of the standing window: 0.0 before any IN-SCOPE standing rule has fired, else
@@ -294,7 +301,7 @@ def window_start(state, cfg: Config, *, pins: bool = False) -> float:
         for r in asks_of(state).values()
         if r["answered_at"]
         and r["verb"] in cfg.approvals.standing_verbs
-        and (r["opened_window"] or (r["policy"] and (r["verb"] == PINS_VERB) == pins))
+        and (_chose_window(r, cfg) or (r["policy"] and (r["verb"] == PINS_VERB) == pins))
         and r["answered_by"] != f"policy:{RETRY_RULE_ID}"  # the retry rule never opens the window
     ]
     return max(starts, default=0.0)
