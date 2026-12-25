@@ -115,7 +115,15 @@ def _launch(cfg: Config, work: Path, folder: Path, spec: SP.Spec) -> Started:
     plan = UNIT.plan(cfg, owner=spec.owner or spec.lane, item=spec.lane)
     if plan.refusal:
         return Started(False, plan.refusal, work=work)
-    cmd = [*plan.argv, sys.executable, "-m", "ddflow.services.ptysup", str(path), "--daemonize"]
+    cmd = [
+        *plan.argv,
+        sys.executable,
+        "-P",
+        "-m",
+        "ddflow.services.ptysup",
+        str(path),
+        "--daemonize",
+    ]
     unit = plan.evidence()
     if plan.fallback:
         unit["fallback"] = plan.fallback

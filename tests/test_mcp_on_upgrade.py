@@ -138,7 +138,7 @@ def test_the_connection_survives_the_exec(stale: Path, monkeypatch: pytest.Monke
     srv = Server(stale, agent="dev")
     srv.protocol, srv.client_info = "2025-03-26", {"name": "harness"}
     mcp_upgrade.execute(srv, PROC.replace_process)
-    assert seen["argv"][1:3] == ["-m", "ddflow.surfaces.mcp"]
+    assert seen["argv"][1:4] == ["-P", "-m", "ddflow.surfaces.mcp"]
     monkeypatch.setenv(mcp_upgrade.HANDOFF_ENV, seen["env"][mcp_upgrade.HANDOFF_ENV])
     fresh = Server(stale)
     mcp_upgrade.adopt(fresh)

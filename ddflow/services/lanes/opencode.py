@@ -218,6 +218,7 @@ def mcp_entry(
     tree = worktree if worktree is not None else repo
     argv = command or [
         sys.executable,
+        "-P",  # or `-m` runs the ddflow of the lane's own worktree (B466060d8a2)
         "-m",
         "ddflow",
         "--repo",
