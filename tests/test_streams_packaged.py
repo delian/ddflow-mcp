@@ -12,16 +12,21 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters.lanes import LaunchSpec
 from ddflow.config import Config
 from ddflow.infra import paths
 from ddflow.services import harnessreg as HR
+from ddflow.services import lane_headless as LH
 from ddflow.services import streams as ST
 from ddflow.services.engines import stream_map as SM
+from ddflow.services.engines.safety import EngineError
 from ddflow.services.lanes import prepare as PR
+from ddflow.services.spawn import result as RES
 
 PROBE = (
     Path(__file__).parent / "fixtures" / "harness" / "hermes" / "probes" / "p01-oneshot-nokey.json"
@@ -173,3 +178,80 @@ def test_an_mcp_tool_call_maps_to_a_tool_event_named_with_the_double_underscore_
         if e and e.event == "tool"
     ]
     assert names[-1] == "mcp__stub__echo"
+
+
+# -- a turn end that carries no text of its own (B87e0cab8a5) --------------------------------------
+
+_CODEX_TURN = (
+    '{"type":"thread.started","thread_id":"t-1"}',
+    '{"type":"turn.started"}',
+    '{"type":"item.completed","item":{"id":"i0","type":"agent_message","text":"looking"}}',
+    '{"type":"item.started","item":{"id":"i1","type":"command_execution","status":"in_progress"}}',
+    '{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"the answer"}}',
+    '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2}}',
+)
+
+
+def test_a_codex_turn_settles_with_its_last_agent_message(tmp_path):
+    """`turn.completed` has no text; the result readers take it from `settled`."""
+    rules, _ = _rules(tmp_path, "codex")
+    got = list(SM.map_stream(_CODEX_TURN, rules))
+    assert [e.event for e in got] == ["started", "progress", "tool", "progress", "usage", "settled"]
+    assert got[-1].fields["text"] == "the answer"
+    assert got[-1].fields["input_tokens"] == 3 and "text" not in got[-2].fields
+
+
+def test_a_turn_without_a_message_takes_none_from_the_turn_before(tmp_path):
+    rules, _ = _rules(tmp_path, "codex")
+    second = '{"type":"turn.completed","usage":{"input_tokens":1}}'
+    got = list(SM.map_stream((*_CODEX_TURN, second), rules))
+    assert got[-1].event == "settled" and "text" not in got[-1].fields
+
+
+def test_a_failed_turn_drops_the_held_text(tmp_path):
+    rules, _ = _rules(tmp_path, "codex")
+    lines = (
+        _CODEX_TURN[2],
+        '{"type":"turn.failed","error":{"message":"boom"}}',
+        _CODEX_TURN[-1],
+    )
+    got = list(SM.map_stream(lines, rules))
+    assert [e.event for e in got] == ["progress", "error", "usage", "settled"]
+    assert "text" not in got[-1].fields
+
+
+def test_a_spawned_codex_lane_reports_its_final_message(tmp_path):
+    """The generic lane reader, end to end: a child prints the recorded shapes."""
+    rules, _ = _rules(tmp_path, "codex")
+    child = tmp_path / "fake_codex.py"  # braces in an argv element would read as a placeholder
+    child.write_text(f"print({chr(10).join(_CODEX_TURN)!r})\n")
+    spec = LaunchSpec(
+        name="cx",
+        argv=(sys.executable, str(child)),
+        cwd=str(tmp_path),
+        env={"PATH": "PATH"},
+        stream_rules=rules,
+    )
+    lane = LH.ProcessHeadless()
+    handle = lane.start(spec)
+    assert not hasattr(handle, "ok"), handle
+    try:
+        events = list(lane.events(handle, idle_s=30))
+    finally:
+        lane.stop(handle)
+    text, why = RES.final_message({"event": e.event, "fields": e.fields} for e in events)
+    assert (text, why) == ("the answer", "")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"emit": "progress", "carry": {"text": "progress"}},
+        {"emit": "settled", "carry": {"text": "nonsense"}},
+        {"emit": "settled", "carry": {"Bad Name": "progress"}},
+        {"emit": "settled", "carry": "progress"},
+    ],
+)
+def test_a_bad_carry_is_refused(rule):
+    with pytest.raises(EngineError):
+        SM.parse_rules([{"when": {"path": "type", "equals": "x"}, **rule}])

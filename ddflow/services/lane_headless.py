@@ -85,6 +85,7 @@ class _Run:
 def _read_stdout(run: _Run) -> None:
     spec, stream = run.spec, run.popen.stdout  # type: ignore[attr-defined]
     cap = DEFAULT.max_line_chars
+    mapper = stream_map.Mapper(spec.stream_rules)
     try:
         while True:
             line = stream.readline(cap + 1)
@@ -103,7 +104,7 @@ def _read_stdout(run: _Run) -> None:
                 with run.cond:
                     run.skipped += 1
                 continue
-            evs = stream_map.map_line_all(line, spec.stream_rules)
+            evs = mapper.line(line)
             with run.cond:
                 if not evs:
                     run.skipped += 1

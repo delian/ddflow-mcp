@@ -3,7 +3,10 @@
 Rules are data: ``{when = {path, equals | regex | exists}, emit = event, fields = {name = path}}``.
 The first rule that matches a line decides it. ``emit`` may be a list of distinct events: one line
 then yields each, in order, with the same fields (an agent that reports a turn's end and its cost
-on one line, such as claude's ``result``, gives ``usage`` and ``settled`` from it). Lines that are not objects, are too long or
+on one line, such as claude's ``result``, gives ``usage`` and ``settled`` from it). A rule that
+yields ``settled`` may ``carry = {field = event}``: an agent that says its final answer on an earlier
+line than the one that ends the turn (codex) has the newest ``field`` of that ``event`` since the
+last turn end put on ``settled`` (a ``Mapper`` holds it; one per stream). Lines that are not objects, are too long or
 too deep are counted as skipped, never an error: an agent's stream is untrusted input.
 """
 
@@ -44,6 +47,7 @@ class Rule:
     exists: bool = False
     fields: dict[str, str] = field(default_factory=dict)
     emits: tuple[str, ...] = ()  #: every event the rule yields; ``emit`` is the first
+    carry: dict[str, str] = field(default_factory=dict)  #: settled field -> earlier event
 
     def __post_init__(self) -> None:
         if not self.emits:
@@ -99,8 +103,22 @@ def _check_emit(emit: object, w: str) -> tuple[str, ...]:
     return tuple(many)
 
 
+def _check_carry(carry: object, emits: tuple[str, ...], w: str) -> dict[str, str]:
+    """``{field = event}``: only a rule that yields ``settled`` has something to carry it to."""
+    if not isinstance(carry, dict):
+        raise EngineError(f"{w}.carry: expected a table of field = event")
+    if carry and "settled" not in emits:
+        raise EngineError(f"{w}.carry: only a rule that emits settled can carry a field")
+    for name, event in carry.items():
+        if not _FIELD_NAME.fullmatch(str(name)):
+            raise EngineError(f"{w}.carry: bad field name {str(name)[:30]!r}")
+        if event not in EVENTS:
+            raise EngineError(f"{w}.carry.{name}: one of {list(EVENTS)}")
+    return dict(carry)
+
+
 def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
-    r = expect_keys(raw_rule, {"when", "emit", "fields"}, w)
+    r = expect_keys(raw_rule, {"when", "emit", "fields", "carry"}, w)
     when = expect_keys(r.get("when"), {"path", "equals", "regex", "exists"}, f"{w}.when")
     emits = _check_emit(r.get("emit"), w)
     _check_when(when, w)
@@ -112,6 +130,7 @@ def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
         regex=safe_regex(when["regex"], limits) if "regex" in when else None,
         exists=bool(when.get("exists")),
         fields=_check_fields(r.get("fields", {}), w, limits),
+        carry=_check_carry(r.get("carry", {}), emits, w),
     )
 
 
@@ -132,23 +151,56 @@ def _matches(rule: Rule, raw: dict, limits: Limits) -> bool:
     return v is not None and type(v) is type(rule.equals) and v == rule.equals
 
 
-def map_line_all(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> tuple[Event, ...]:
-    """Every canonical event of one stream line (the first matching rule's ``emits``), or ``()``
-    (no rule, or hostile input)."""
+def _match_line(line: str, rules: tuple[Rule, ...], limits: Limits) -> tuple[Rule, tuple] | None:
+    """(the first matching rule, its events) of one line; None for no rule or hostile input."""
     if len(line) > limits.max_line_chars or not line.strip():
-        return ()
+        return None
     try:
         raw = json.loads(line, parse_constant=no_constant, parse_float=finite_float)
     except (ValueError, RecursionError):
-        return ()
+        return None
     if not isinstance(raw, dict):
-        return ()
+        return None
     for rule in rules:
         if _matches(rule, raw, limits):
             vals = {n: clip(_dig(raw, p), limits) for n, p in rule.fields.items()}
             kept = {n: v for n, v in vals.items() if v is not None}
-            return tuple(Event(e, dict(kept)) for e in rule.emits)
-    return ()
+            return rule, tuple(Event(e, dict(kept)) for e in rule.emits)
+    return None
+
+
+def map_line_all(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> tuple[Event, ...]:
+    """Every canonical event of one stream line (the first matching rule's ``emits``), or ``()``
+    (no rule, or hostile input). One line alone: nothing is carried (``Mapper`` does that)."""
+    got = _match_line(line, rules, limits)
+    return got[1] if got else ()
+
+
+class Mapper:
+    """The events of one stream, line by line: what a rule's ``carry`` names is held from the
+    events that had it and forgotten at each turn's end and each ``started``."""
+
+    def __init__(self, rules: tuple[Rule, ...], limits: Limits = DEFAULT):
+        self._rules, self._limits = rules, limits
+        self._wanted = {(e, n) for r in rules for n, e in r.carry.items()}
+        self._held: dict[tuple[str, str], Any] = {}
+
+    def line(self, line: str) -> tuple[Event, ...]:
+        got = _match_line(line, self._rules, self._limits)
+        if got is None:
+            return ()
+        rule, events = got
+        for ev in events:
+            if ev.event == "settled":
+                for name, source in rule.carry.items():
+                    if (source, name) in self._held:
+                        ev.fields.setdefault(name, self._held[source, name])
+            if ev.event == "started" or ev.event in TERMINAL:
+                self._held.clear()
+            for name, value in ev.fields.items():
+                if (ev.event, name) in self._wanted:
+                    self._held[ev.event, name] = value
+        return events
 
 
 def map_line(line: str, rules: tuple[Rule, ...], limits: Limits = DEFAULT) -> Event | None:
@@ -161,7 +213,7 @@ class _Stream:
     """An iterator of events that also counts the lines it saw and those that gave none."""
 
     def __init__(self, lines: Iterable[str], rules: tuple[Rule, ...], limits: Limits):
-        self._it, self._rules, self._limits = iter(lines), rules, limits
+        self._it, self._mapper = iter(lines), Mapper(rules, limits)
         self._pending: list[Event] = []
         self.skipped = 0
 
@@ -172,7 +224,7 @@ class _Stream:
         if self._pending:
             return self._pending.pop(0)
         for line in self._it:
-            evs = map_line_all(line, self._rules, self._limits)
+            evs = self._mapper.line(line)
             if evs:
                 self._pending = list(evs[1:])
                 return evs[0]
