@@ -118,19 +118,20 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
     return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
-def _holds_own_change(item: Item, tree: Path, base: str) -> bool:
-    """Whether base-vs-HEAD in ``tree`` can show this item's change. Not once it landed: the base
-    then holds the change too, so its files read as unchanged, in the primary checkout on any
-    branch and in a kept worktree (B42815fb116). Not in the primary checkout either when it is on
-    a branch other than the item's. False, or a git that cannot answer, fails closed."""
+def _own_fork(item: Item, tree: Path, base: str) -> str:
+    """The commit this item's own change starts from in ``tree`` (fork..HEAD is that change), or ""
+    when the tree cannot show it. Judged against the tip of the base instead, a change that is on
+    the base by then read as unchanged, however it got there (B42815fb116). "" once the item
+    landed, in the primary checkout on a branch other than the item's, when HEAD is inside the
+    base, and when git cannot answer: the change is then not trivial."""
     if item.merged_sha or item.landed_after:
-        return False
+        return ""
     if not item.worktree:
         branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
         if not (branch.ok and item.branch and branch.out == item.branch):
-            return False
-    # HEAD already inside the base, landed by a plain git merge: 1 is git's "no", 0 its "yes"
-    return W.git(tree, "merge-base", "--is-ancestor", "HEAD", base).code == 1
+            return ""
+    head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
+    return fork.out if head.ok and fork.ok and fork.out != head.out else ""
 
 
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
@@ -166,11 +167,12 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     if st.tier == "docs":  # a source edit, a comment included, is code
         return ""
     base = item.base or W.default_branch(repo)
-    if not _holds_own_change(item, tree, base):
+    fork = _own_fork(item, tree, base)
+    if not fork:
         return ""
     if st.tier == "python":
-        return _shipped_python_tier(tree, base, paths)
-    return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths, st), st)
+        return _shipped_python_tier(tree, fork, paths)
+    return _is_format_or_comment(tree, fork, paths, _inert_paths(cfg, paths, st), st)
 
 
 def _shipped_python_tier(tree, base: str, paths: list[str]) -> str:

@@ -84,6 +84,25 @@ def test_a_landed_logic_change_keeps_its_review_whatever_branch_is_checked_out(r
     _assert_reviewed(repo)
 
 
+@pytest.mark.parametrize("how", [("merge", "-q", "--no-ff", "-m", "land"), ("cherry-pick",)])
+def test_a_kept_worktree_landed_by_plain_git_keeps_its_review(repo, how):
+    """No landing is recorded and the worktree is the item's own, but the base holds the same
+    change, under the same commit or another one."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _git(repo, *how, it.branch)
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    it = _state(repo).items["T1"]
+    assert not it.landed_after and it.worktree
+    cfg = Config.load(repo)
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    assert CO.needs_independent_reviewer(it, cfg, [PATH], repo)
+
+
 def test_a_change_committed_without_a_worktree_keeps_its_review(repo):
     """Work committed straight to the base records no landing, so only the checked-out branch
     tells that the tree is not the item's own."""
