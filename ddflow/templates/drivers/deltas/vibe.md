@@ -3,9 +3,9 @@
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
 Only the items below differ.
 
-1. **Iteration.** One request runs to completion of one task. Within the request, keep
-   going through claim, the gates and the merge; the request ends when the merge lands or
-   an ask stops you.
+1. **Iteration.** One request runs to completion of one task. Within the request, keep going
+   through claim, the gates and the merge; the request ends when the merge lands or only an
+   open ask is left (see 3).
 2. **Subagents.** Vibe spawns subagents through its built-in task tool; custom subagents
    are `agents/*.toml` files.
 3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at

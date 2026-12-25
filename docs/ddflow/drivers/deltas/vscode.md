@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=5ffdb57a56b9 -->
+<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=f8a0b8e80780 -->
 # Delta: VS Code (any agent)
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -16,7 +16,8 @@ Only the items below differ.
    mapping `tier:fast|balanced|deep` to model choice, and a re-read of `next` after each
    merge or park. Keep the wave alive until each dispatched window/terminal has exited
    (merged or parked) and `ddflow next` reports no ready and no held/blocked; stop only on
-   that empty scope or a question/operator gate. Within one request run the gates — merge or
+   that empty scope or when
+   everything left waits for the operator (see 4). Within one request run the gates — merge or
    park — re-reading `next` after each until the scope is empty; end the request with
    `ddflow_next` and `ddflow_cadence` output only as the handoff to the next invocation.
    Nothing persists between requests, so printing the handoff IS the restart point, and the

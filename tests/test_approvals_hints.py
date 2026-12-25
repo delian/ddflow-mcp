@@ -588,3 +588,10 @@ def test_another_sessions_tier_3_request_names_no_command_that_cannot_answer_it(
     assert "approvals approve" not in AH._users(row, "c1")
     assert "themselves" in AH._users(row, "c1")
     assert "--digest DIGEST" in AH._users(_file(log, cfg), "c1")
+
+
+@pytest.mark.parametrize("harness", sorted(f.stem for f in DELTAS.glob("*.md")))
+def test_no_iteration_rule_ends_the_run_at_an_open_ask(harness):
+    """The first item of a note says when to stop; it may not undo the asking rule below it."""
+    text = " ".join((DELTAS / f"{harness}.md").read_text().split())
+    assert not re.search(r"(?i)\ban ask stops you|question/operator gate", text)

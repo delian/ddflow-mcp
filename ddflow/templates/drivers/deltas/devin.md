@@ -7,8 +7,8 @@ Only the items below differ.
    `.devin/mcp_config.json` from the project, and that is what ddflow writes. **Cloud
    Devin sessions** are configured in the web UI / org settings instead.
 2. **Iteration.** Cloud sessions run long and autonomously: keep going inside one —
-   claim an item, run its gates to the merge, re-read `ddflow next`, repeat — until an
-   ask stops you or nothing is ready; one claimed item at a time. The CLI runs per
+   claim an item, run its gates to the merge, re-read `ddflow next`, repeat — until nothing is
+   ready; an open ask holds up only its own item (see 4); one claimed item at a time. The CLI runs per
    invocation, and `ddflow next` printed at the end is its handoff.
 3. **Subagents.** A cloud session already works in its own checkout, so set
    `worktree.enabled = false` for those runs — the isolation is already there, and a
