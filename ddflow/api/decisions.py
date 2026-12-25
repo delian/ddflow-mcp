@@ -19,6 +19,7 @@ from typing import Any
 import ddflow.api._dedupe as DD
 
 from ..config import Config, csv_list
+from ..core import globspec as GS
 from ..core import ids as IDS
 from ..core import outcome as O
 from ..core import provenance as PV
@@ -53,7 +54,8 @@ class Draft:
 
     `globs`, `tags`, `sources` and `supersedes` arrive as comma-separated strings
     because that is what both an argparse flag and a JSON string field give you;
-    `csv_list` is the ONE parser for that notation.
+    `csv_list` is the ONE parser for that notation, and `globspec.parse` the one for paths,
+    which also takes a JSON array.
     """
 
     title: str
@@ -136,6 +138,9 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             "--decision is required: the record must say what was DECIDED, not only "
             "what was discussed.",
         )
+    globs = GS.parse(draft.globs)
+    if why := GS.problem(globs):
+        return O.failed("decision.recorded", why)
     log, cfg, st = _load(repo, agent)
     minted = IDS.mint(
         cfg,
@@ -164,7 +169,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
     if chk.refusal is not None:
         return chk.refusal
     if chk.extension:
-        return DD.extend(log, cfg, chk, "decision.recorded", st=st, globs=csv_list(draft.globs))
+        return DD.extend(log, cfg, chk, "decision.recorded", st=st, globs=globs)
     supersedes = csv_list(draft.supersedes)
     for target in supersedes:
         if target == did:
@@ -184,7 +189,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "decision": draft.decision,
         "consequences": draft.consequences,
         "alternatives": draft.alternatives,
-        "globs": csv_list(draft.globs),
+        "globs": globs,
         "tags": csv_list(draft.tags),
         "sources": csv_list(draft.sources),
         "status": draft.status,
@@ -192,7 +197,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         "item": draft.item,
         "supersedes": supersedes,
         # What this author could see (B0dcccd8594): see `Decision.saw`.
-        "saw": [d.id for d in overlapping_live(st, csv_list(draft.globs), exclude=did)],
+        "saw": [d.id for d in overlapping_live(st, globs, exclude=did)],
     }
     with transaction_state(log):
         minted = IDS.confirm(
