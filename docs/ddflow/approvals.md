@@ -128,7 +128,7 @@ approval for you): "let agents regenerate the generated pin files without asking
 `ddflow config --local --set approvals.standing_verbs '["complete.force","claim.force","gate.skip.failed_review","approve.partial","pins.regenerate"]'`
 (over MCP: `ddflow_configure` with the same key and value); change the list with
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
-`doctor`. It works inside the same standing window as the other rules. The window choice is not offered on a pins request itself: make it on a request of another routine command.
+`doctor`. It works inside the same standing window as the other rules. The window choice is not offered on a pins request itself: make it on a request of another routine command. Keep at least one of those (such as `complete.force`) in `standing_verbs`: with only `pins.regenerate` there, no request ever offers the choice, so the window cannot be opened.
 
 ## The round-cap review skip (on by default)
 
