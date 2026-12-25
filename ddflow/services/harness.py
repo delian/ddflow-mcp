@@ -93,8 +93,8 @@ def registered_entry(repo: Path, name: str = "ddflow", *, mcp_rel: str = MCP_REL
 
 def starts_ddflow(entry: object) -> bool:
     """Whether a stored server entry starts ddflow, in one of the ways `ddflow adopt` writes: its
-    script (also as `uvx ddflow-mcp`), `python -m ddflow...`, or `docker run` of its image with
-    nothing but the options adopt uses. Judged by position, never by the word appearing somewhere;
+    script (also as `uvx ddflow-mcp`), `python -m ddflow...` with or without the `-P` it writes
+    before the `-m`, or `docker run` of its image with nothing but the options adopt uses. Judged by position, never by the word appearing somewhere;
     the name an entry is filed under says nothing. The code behind the name (whose image, which
     PYTHONPATH) cannot be told from the entry."""
     launch = _launch_of(entry)
@@ -108,7 +108,9 @@ def starts_ddflow(entry: object) -> bool:
         return re.split("[=@<>~!]", first)[0] in _SCRIPTS
     if command == "docker":
         return _runs_ddflow_image(args)
-    module = args[1] if first == "-m" and len(args) > 1 else ""
+    if first == "-P":  # not the code of the directory it starts in; no other option is ddflow's
+        args = args[1:]
+    module = args[1] if args[:1] == ["-m"] and len(args) > 1 else ""
     return _PYTHON.fullmatch(command) is not None and module.split(".")[0] == OWN
 
 
