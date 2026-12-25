@@ -52,12 +52,6 @@ UNAVAILABLE_EXIT = NOTHING
 GIT_REFUSED = W.GIT_REFUSED
 
 
-#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
-#: lane's tree names the holder for every other command; for these the caller keeps the
-#: tree-derived identity, which holds nothing.
-_ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",)})
-
-
 def _may_need_no_name(args: argparse.Namespace) -> bool:
     """The pre-tool hook runs before every tool call of an agent, and most calls are allowed
     without asking who makes them: it names its caller only for a lease check or a refusal."""
@@ -143,7 +137,7 @@ class Ctx:
         # An unnamed process in a lane's tree acts as the lane for most commands
         # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a hook
         # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
-        ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
+        ID.allow_tree_identity(not ID.ENDS_A_HOLD.intersection(parsed_path(args)[:1]))
         forget_first_load()
         self._harness = bool(harness)
         self._identity: ID.AgentId | None = None

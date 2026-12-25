@@ -10,14 +10,25 @@ first idle moment once `[ci].full_suite_interval_s` has passed since the last ru
 The suite is the project's own `unit_tests` command, read through the `[test_runner]` adapter, so
 it is the same for Python, Go, Rust, JavaScript, C++ or a mixed stack: the adapter says whether the
 run may stop at its first failure (and lifts it), which test ids failed, and whether a run can be
-narrowed by id. A pass settles every covered merge. A failure is attributed by the member search
-(`[ci].full_suite_probe_max` bounded probe runs over the covered merges, narrowed by id): only the
-merge that breaks a test is failed, the cleared ones are passed, and a bug is filed per failing
-test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
-unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
-stays awaiting and all are named as suspects. The search goes by the order in which the merges landed on main, never by
-the order or time of their requests; a merge it cannot place, and a failing test that was added in the
-range and then broken where the other merges can only be seen without it, leave it undecided. Nobody is passed on a guess, and a run that settled
+narrowed by id. A pass settles every covered merge.
+
+**A failing test is first run again** at the same commit. One that then passes twice alone is flaky:
+the run names it and files a bug for it (one per test, or a sighting on the open one). Up to
+`[ci].full_suite_flaky_max` (5) flaky tests do not hold the merges back: they settle as if the run had
+passed, except a merge that added or changed one of those tests, which waits. More flaky tests than
+that settle nothing. The setting decides what counts as green, so an agent needs a person's approval to
+change it. A test that fails again is a real failure and keeps main red.
+
+**A real failure is traced through main's own history**, in at most `[ci].full_suite_probe_max` test
+runs: for each failing test, the first waiting merge main fails it at (about 7 runs among 120 merges).
+Nothing is built by cherry-pick. The merges before the first failure are passed, a merge a test starts
+to fail at is failed when its parent commit still passes, and the later ones wait for the next run. A
+failure that a commit nobody waits for brought blames nobody. A bug is filed per failing
+test file naming the suspects. A runner that cannot narrow by id, a result that does not repeat in the
+search, an unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
+stays awaiting and all are named as suspects. The order is the one in which the merges landed on main, never that of
+their requests; a merge that cannot be placed there, or a result that does not repeat, leaves the search
+undecided. Nobody is passed on a guess, and a run that settled
 nothing for some merge (unavailable, or failed with no culprit found) is not rerun until
 `[ci].full_suite_backoff_s` (0: a quarter of the interval) has passed since it ENDED; the max wait
 does not override it, so an overdue request never starts the next whole suite back to back. The reason it gave (a temp folder over its cap, a
@@ -25,14 +36,10 @@ scratch tree that could not be made) is in the run's output, `deferred.log` and 
 event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
-**When the search cannot decide.** The merges' prefixes (each a real commit, always buildable)
-are probed first by binary search: it finds a change where the prefixes turn from passing to
-failing (the first one when the failure is monotone), and a change that fails
-the test alone is a culprit without building anything else. Other subsets are cherry-picked and may
-conflict. An undecided, unavailable, flaky or capped search clears and blames nobody, and its `why`
-says which probes gave no verdict (grouped by reason: the smallest subset, "could not be built:
-cherry-pick of T conflicts in f", or "could not be run: ..."), the change where the prefixes
-start to fail (a lead, not a verdict) and what to do next. It is bounded by `[ci].tail_chars`,
+**When the search cannot decide.** A result that does not repeat, a test that already failed before the
+oldest waiting merge, a commit whose tests could not be run, or a spent budget clears and blames nobody,
+and the run's `why` says which. The runs that gave no answer are listed with their commit and reason.
+It is bounded by `[ci].tail_chars`,
 redacted, written into the bug's evidence, and `ddflow ci deferred --run` also returns
 `blocked_probes`.
 
@@ -90,6 +97,11 @@ long as it lives (a recycled pid has another start identity); a damaged marker, 
 process cannot be checked, holds only for the CI command's budget (`[ci].timeout_s`, or the longest
 request wait when that is unlimited). `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.
+
+**Who the run is.** The started run belongs to no lane: in the log it is `deferred-run`, and it takes
+neither the name nor the temp folder of the lane whose merge started it, so that lane may clean its
+folder at any time. Its temp files are in `.ddflow/local/tmp/deferred-run` (or below `[tmp].root`), and
+it commits its own events when it ends (`[log].commit_events`). A run started by hand is the caller's.
 
 **What a run settles.** The gates left to it, on a completed item too: the item was completed on the
 promise of that result, so a merge the search blames ends with a `failed` gate on an item that is

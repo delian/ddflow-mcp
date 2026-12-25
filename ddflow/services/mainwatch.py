@@ -618,9 +618,12 @@ def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
     if state.state != UNKNOWN or cfg.ci.full_suite_interval_s <= 0:
         return state
     try:
-        pending = DR.store_for(repo).requests()
+        store = DR.store_for(repo)
         line = DR.awaiting_line(
-            pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
+            store.requests(),
+            now=CLOCK.wall(),
+            max_wait_s=float(cfg.ci.full_suite_max_wait_s),
+            last=store.last_result(),
         )
     except (OSError, ValueError, OverflowError) as exc:
         # unreadable (or a row no time can be made of) is not "nothing pending": say so

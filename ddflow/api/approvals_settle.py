@@ -1,10 +1,12 @@
 """`approvals settle` (AA-approvals-settle): after the person answered, in one step attest each
 answered request from the harness transcript, record the verified answer as the operator's
-prompt, and print one ready-to-send line per waiting agent.
+prompt, print one ready-to-send line per waiting agent, say what became of a chosen standing
+window, and wake the askers (`ask_wake.ring`, as `attest` does).
 
 It never approves or answers anything: the attest step reads the harness-written transcript
 (`approvals.harness.attest`), and a request counts as settled only when its folded row says a
-PERSON answered it (state answered, `human`). Anything else is refused and recorded nowhere.
+PERSON answered it (state answered, `human`) and the channel it names still proves it
+(`question.unproven`). Anything else is refused and recorded nowhere.
 
 Ports and adapters: no new port. It composes the harness attest path (transcript read through its
 existing adapter), the session-prompt service and the read-only ask fold; the api layer opens no
@@ -16,13 +18,26 @@ import math
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from ..core import clock
 from ..core import outcome as O
-from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, SUPERSEDED, asks_of, status
+from ..core.handlers.asks import (
+    ANSWERED,
+    APPROVED,
+    PENDING,
+    QUESTION,
+    SUPERSEDED,
+    asks_of,
+    same_command_request,
+    status,
+)
 from ..core.model import fold
 from ..services import sessions as S
 from ..services.approvals import harness as H
+from ..services.approvals import question as Q
+from ..services.approvals import window_choice as WC
 from ._base import _load
+from .ask_wake import ring
 
 Row = dict[str, Any]
 
@@ -30,6 +45,11 @@ Row = dict[str, Any]
 def _answer(row: Row) -> str:
     """The person's answer as given: free text, else the chosen option or approved/denied."""
     return str(row.get("answer") or row.get("outcome") or "")
+
+
+def _chosen(row: Row) -> str:
+    """The answer as the person's prompt records it: the option they picked."""
+    return H.window_label(row["id"]) if row.get("opened_window") else _answer(row)
 
 
 def _left(row: Row) -> float | None:
@@ -90,7 +110,7 @@ def _closed_line(row: Row, winner: Row) -> str:
     )
 
 
-def _verified(row: Row | None, ask_id: str) -> str:
+def _verified(row: Row | None, ask_id: str, cfg: Config) -> str:
     """Why ``ask_id`` is not a settled person's answer, or an empty string when it is."""
     if row is None:
         return f"no ask {ask_id}"
@@ -98,11 +118,17 @@ def _verified(row: Row | None, ask_id: str) -> str:
         return f"{ask_id} is {status(row)}, not answered"
     if row.get("human") is not True:
         return f"{ask_id} was not answered by a person (answered_by {row['answered_by']!r})"
-    return ""
+    return Q.unproven(row, cfg)
+
+
+def _closes(winner: Row, row: Row, cfg: Config) -> bool:
+    """Whether ``winner`` is what closes ``row``: a proven approval of the same command."""
+    same = winner["outcome"] == APPROVED and same_command_request(row, winner)
+    return same and not _verified(winner, winner["id"], cfg)
 
 
 def _classify(
-    rows: dict[str, Row], wanted: list[str], verdicts: dict[str, str]
+    rows: dict[str, Row], wanted: list[str], verdicts: dict[str, str], cfg: Config
 ) -> tuple[list[Row], list[Row], list[str], list[dict[str, str]]]:
     """(settled rows, rows closed by a settled winner, ids still waiting, refusals), after the
     attest step. ``verdicts`` holds what `attest` said for each request it was asked about."""
@@ -120,11 +146,11 @@ def _classify(
                 refused.append({"id": ask_id, "reason": said})  # attest's own refusal
         elif row is not None and row["state"] == SUPERSEDED:
             winner = rows.get(str(row.get("superseded_by")))
-            if winner is not None and not _verified(winner, winner["id"]):
+            if winner is not None and _closes(winner, row, cfg):
                 closed.append(row)  # an equivalent request won: a closure, not a failure
             else:
-                refused.append({"id": ask_id, "reason": _verified(row, ask_id)})
-        elif why := _verified(row, ask_id):
+                refused.append({"id": ask_id, "reason": _verified(row, ask_id, cfg)})
+        elif why := _verified(row, ask_id, cfg):
             refused.append({"id": ask_id, "reason": why})
         elif row is not None:
             settled.append(row)
@@ -148,7 +174,7 @@ def _record(log, cfg, settled: list[Row], agent: str) -> list[str]:
             if any(t.startswith(f"[{row['id']}] ") for t in said):
                 continue
             S.prompt(
-                log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id
+                log, cfg, sid, f"[{row['id']}] {_chosen(row)}", relayed_by=agent or log.agent_id
             )
             done.append(row["id"])
     return done
@@ -164,6 +190,24 @@ def _attest(log, cfg, repo: Path, wanted: list[str], rows: dict[str, Row]) -> di
     return verdicts
 
 
+def _windows(log, repo: Path, settled: list[Row], verdicts: dict[str, str]) -> dict[str, str]:
+    """What became of the standing window, per settled answer that chose it: what `attest` just
+    said of writing it, and whether it is open now, as the whole config has it (read again)."""
+    chosen = [r for r in settled if r.get("opened_window")]
+    if not chosen:
+        return {}
+    state, cfg = fold(log.read_all(), strict=False), Config.load(repo)
+    is_open, now = WC.window_now(state, cfg, clock.now_utc().timestamp())
+    out: dict[str, str] = {}
+    for r in chosen:
+        wrote = WC.window_part(verdicts.get(r["id"], ""))
+        if wrote.startswith(WC.ENABLED) and not is_open:
+            out[r["id"]] = f"{wrote}, but it is not open now: another config layer overrides it"
+        else:  # another layer may make it shorter or longer, or an earlier window may still run
+            out[r["id"]] = f"{wrote}; {now}" if wrote else now
+    return out
+
+
 def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
     """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
     log, cfg, _st = _load(repo, agent)
@@ -175,10 +219,12 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
     wanted = list(dict.fromkeys(ids or [i for i, r in before.items() if status(r) == PENDING]))
     verdicts = _attest(log, cfg, repo, wanted, before)
     rows = asks_of(fold(log.read_all(), strict=False))
-    settled, closed, waiting, refused = _classify(rows, wanted, verdicts)
+    settled, closed, waiting, refused = _classify(rows, wanted, verdicts, cfg)
     recorded = _record(log, cfg, settled, agent)
     lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
     lines += [_closed_line(r, rows[str(r["superseded_by"])]) for r in closed]
+    window = _windows(log, repo, settled, verdicts)
+    woken = ring(repo) if settled or closed else []
     data = {
         "id": [r["id"] for r in settled],
         "recorded": recorded,
@@ -186,6 +232,7 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
         "waiting": waiting,
         "refused": refused,
         "messages": lines,
+        "window": window,
     }
     note = (
         []
@@ -193,7 +240,8 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
         else ["answers are not recorded: [session].log_prompts is off"]
     )
     text = "\n".join(
-        [*lines, *note, *(f"{i}: no answer yet" for i in waiting)]
+        [*lines, *(f"{i}: {part}" for i, part in window.items()), *woken, *note]
+        + [f"{i}: no answer yet" for i in waiting]
         + [f"{r['id']}: {r['reason']}" for r in refused]
     )
     if refused:
