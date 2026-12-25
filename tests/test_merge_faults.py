@@ -560,3 +560,34 @@ def test_evidence_that_landed_is_not_called_uncommitted_over_a_busy_index(
         assert note == "" and run(repo, "diff", "--cached", "--name-only") == ""
     else:
         assert "the index still holds" in note
+
+
+def test_an_index_behind_landed_evidence_is_said_also_when_the_shards_then_fail(
+    tmp_path, monkeypatch
+):
+    from ddflow.services import eventcommit as EC
+
+    repo = dirty_repo(tmp_path)
+    monkeypatch.setattr(EC, "_INDEX_PAUSE_S", 0.0)
+    digest = "ab" * 32
+    blob = repo / ".ddflow" / "blobs" / digest[:2] / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("{}")
+    with (repo / ".ddflow" / "events" / "x.jsonl").open("a") as f:
+        f.write(f'{{"e": {{"$blob": "sha256:{digest}"}}}}\n')
+    real, trees = W.git, []
+
+    def git(tree, *a, **kw):
+        if a[:1] == ("reset",):
+            return G.GitResult(128, "", "fatal: Unable to create 'index.lock': File exists.")
+        if a[:1] == ("write-tree",):
+            trees.append(1)
+            if len(trees) == 2:  # the evidence has landed; now the shards' own commit fails
+                return G.GitResult(128, "", "fatal: no tree")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door", only=frozenset({"x.jsonl"}))
+    assert sha == "" and "event log not committed" in note
+    assert "the index still holds" in note and "reset -q" in note
+    assert f"{digest}.json" in run(repo, "ls-tree", "-r", "--name-only", "main")

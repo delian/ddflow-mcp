@@ -34,10 +34,10 @@ _held = threading.local()
 
 
 class LockUnknown(RFS.LockTimeout):
-    """git could not say where the checkout's lock is: going on without it is no answer."""
+    """The lock could not be located or opened: going on without it is no answer."""
 
     def __init__(self, checkout: Path, why: str) -> None:
-        TimeoutError.__init__(self, f"git could not locate the git directory of {checkout}: {why}")
+        TimeoutError.__init__(self, f"the merge lock of {checkout} could not be taken: {why}")
 
 
 def busy(checkout: Path, wait_s: float, why: RFS.LockTimeout | None = None) -> G.GitResult:
@@ -82,13 +82,22 @@ def merge_lock(
         yield
         return
     if not located.ok or not located.out:
-        raise LockUnknown(checkout, located.err or f"exit {located.code}")
+        raise LockUnknown(
+            checkout, "git could not say where it is: " + (located.err or f"exit {located.code}")
+        )
     lock = str(Path(located.out) / LOCK_NAME)
     mine = _held.__dict__.setdefault("locks", set())
     if lock in mine:
         yield
         return
-    with RFS.file_lock(lock, wait_s, on_wait=on_wait, notice_s=NOTICE_S):
+    turn = contextlib.ExitStack()
+    try:
+        turn.enter_context(RFS.file_lock(lock, wait_s, on_wait=on_wait, notice_s=NOTICE_S))
+    except RFS.LockTimeout:
+        raise
+    except OSError as exc:  # a git directory that cannot be written, a full disk
+        raise LockUnknown(checkout, str(exc)) from exc
+    with turn:
         _clear_own_git_locks(Path(located.out))
         mine.add(lock)
         try:

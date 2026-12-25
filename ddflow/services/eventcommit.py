@@ -318,7 +318,10 @@ def _commit_shards(
                 return "", why
             made, why = _commit_on_head(repo, taken, private, message, read_at)
             if why:
-                return "", f"event log not committed: {why}"
+                # evidence that landed on its own still needs the index brought up to it
+                landed = {p: d for p, d in everything.items() if p not in taken}
+                late = _update_shared_index(repo, landed) if landed else ""
+                return "", "; ".join(filter(None, [f"event log not committed: {why}", late]))
             # A merge begun by hand meanwhile did not change these paths (git refuses one over a
             # file that is uncommitted, or staged otherwise than HEAD), so it gets the lines too.
             late = _update_shared_index(repo, everything)
@@ -459,7 +462,7 @@ def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:
         if left > 1:
             CLOCK.sleep(_INDEX_PAUSE_S)
     return (
-        "the commit is made, but the index still holds the files as they were before it "
+        "a commit is made, but the index still holds its files as they were before it "
         f"({(done.err or done.out).strip()[-200:]}): run `git -C {repo} reset -q -- {EVENTS} "
         f"{BLOBS}` before anything is committed by hand"
     )

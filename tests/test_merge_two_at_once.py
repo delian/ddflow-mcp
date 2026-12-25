@@ -209,10 +209,35 @@ def test_a_checkout_git_cannot_answer_for_is_never_merged_into_unlocked(tmp_path
     monkeypatch.setattr(W, "git", cannot_say)
     head = run(repo, "rev-parse", "main")
     r = W.merge_into(repo, Config(), "main", "a", message="merge a")
-    assert not r.ok and not r.attempted and "could not locate the git directory" in r.err
+    assert not r.ok and not r.attempted and "git could not say where it is" in r.err
     sha, note = EC.commit_shards(repo, "door")
-    assert sha == "" and "could not locate the git directory" in note
+    assert sha == "" and "git could not say where it is" in note
     assert run(repo, "rev-parse", "main") == head
+
+
+def test_a_lock_file_that_cannot_be_opened_is_a_refusal_not_a_crash(tmp_path, monkeypatch):
+    from ddflow.infra.worktree import _mergelock as ML
+
+    repo = make_repo(tmp_path)
+    head = run(repo, "rev-parse", "main")
+
+    def full(*_a, **_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ML.RFS, "file_lock", full)
+    r = W.merge_into(repo, Config(), "main", "a", message="merge a")
+    assert not r.ok and not r.attempted and "No space left" in r.err
+    sha, note = EC.commit_shards(repo, "door")
+    assert sha == "" and "No space left" in note
+    assert run(repo, "rev-parse", "main") == head
+
+
+def test_an_error_inside_the_lock_is_not_taken_for_one_of_the_lock(tmp_path):
+    repo = make_repo(tmp_path)
+    with pytest.raises(PermissionError), W.merge_lock(repo, 0):
+        raise PermissionError(13, "of the work itself")
+    with W.merge_lock(repo, 0):  # and it was released
+        pass
 
 
 # ---- through `ddflow merge` ------------------------------------------------------------------
