@@ -31,8 +31,7 @@ from . import ifacedigest as D
 from . import ifacesnap
 from . import mcp_protocol as protocol
 from . import mcp_tasks as _TASKS
-from .mcp import Server, _snapfast
-from .mcp._offload import _offload, _offloaded
+from .mcp import Server, _offload, _offloaded, _snapfast
 from .mcp_upgrade import running_version
 
 #: What `json.dumps` raises for a frame that is not JSON (a set, a cycle, nesting too deep).
@@ -79,7 +78,7 @@ class _LongRuns:
         reply = answer[0] if answer else None
         if reply is None or protocol.modern_check(msg) is None:
             return reply
-        return protocol.modernize("tools/call", reply)
+        return protocol.modernize(msg["method"], reply)
 
 
 def server_handler(repo: Path) -> Handler:
