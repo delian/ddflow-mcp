@@ -111,3 +111,37 @@ def test_a_branch_with_nothing_new_is_no_landing_of_an_item_never_merged(landed)
     code, out, err = run_cli(landed, "merge", "T5", "--branch", "empty")
     assert code == 2 and "has nothing 'main' lacks" in out + err
     assert "already merged" not in out + err
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
+def test_an_item_that_kept_its_worktree_gets_the_same_answer(landed, strategy):
+    assert run_cli(landed, "config", "--set", "worktree.merge_strategy", strategy)[0] == 0
+    git(landed, "commit", "-qam", "config", "--allow-empty")
+    tree = _tree(landed, "T6")
+    assert run_cli(landed, "merge", "T6", "--keep")[0] == 0
+    assert tree.is_dir()
+    code, out, err = run_cli(landed, "merge", "T6", "--keep")
+    assert code == 2 and "already merged into main as " in out + err, out + err
+
+
+def test_a_landing_the_target_no_longer_holds_is_not_called_merged(landed):
+    """The target was moved back since, or is another one: the branch has to land again."""
+    assert run_cli(landed, "config", "--set", "worktree.merge_strategy", "squash")[0] == 0
+    git(landed, "commit", "-qam", "config", "--allow-empty")
+    before = git(landed, "rev-parse", "main")
+    assert run_cli(landed, "task", "add", "T7", "--title", "T7 fixture")[0] == 0
+    assert run_cli(landed, "claim", "T7", "--no-worktree")[0] == 0
+    git(landed, "checkout", "-q", "-b", "feature")
+    (landed / "feature.py").write_text("feature\n")
+    git(landed, "add", "feature.py")
+    git(landed, "commit", "-qm", "feature")
+    git(landed, "checkout", "-q", "main")
+    assert run_cli(landed, "merge", "T7", "--branch", "feature")[0] == 0
+    git(landed, "branch", "older", before)
+    from ddflow.api.lifecycle import merge_target as MT
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    it = fold(EventLog(landed).read_all(), strict=False).items["T7"]
+    assert MT._landed_before(landed, it, "feature", "main")
+    assert not MT._landed_before(landed, it, "feature", "older")
