@@ -25,12 +25,27 @@ from ...config import Config
 
 
 def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
-    """The command's words and the first one that names a command of `names` (or "")."""
+    """The command's words and the first one that STARTS a command of `names` (or ""): the
+    head of a command (after any `VAR=`), the word after `-m`, or any word after `run`
+    (`uv run --with x pytest`). `echo pytest` starts nothing; a runner started another way is
+    only run without the warm-up."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
     try:
-        words = shlex.split(command)
+        words = list(lexer)
     except ValueError:
         return [], ""
-    return words, next((w for w in words if Path(w).name in names), "")
+    head, after_run, before = True, False, ""
+    for word in words:
+        if word and set(word) <= set("();<>|&"):
+            head, after_run, before = True, False, ""
+            continue
+        if (head or after_run or before == "-m") and Path(word).name in names:
+            return words, word
+        head = head and "=" in word
+        after_run = after_run or word == "run"
+        before = word
+    return words, ""
 
 
 def warm(
@@ -54,6 +69,9 @@ def warm(
     python = compiler.interpreter(words, runner, cwd, env)
     if python is None:
         return {"pycache_warm": {"error": "no python interpreter found"}}
+    level = {"-O": "1", "-OO": "2"}.get(next((w for w in words if w in ("-O", "-OO")), ""))
+    if level:  # an optimized interpreter reads other cache files
+        env = {**env, "PYTHONOPTIMIZE": level}
     began = CLOCK.monotonic()
     got = compiler.warm(
         python,

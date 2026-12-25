@@ -1,8 +1,9 @@
 """The `PyCompiler` port: precompile modules into ANOTHER interpreter's private bytecode cache.
 
-The default adapter runs that interpreter once. It imports the named modules to learn what
-they load, adds every file of a named package that lives under `cwd` (imports made later, inside
-a command, are only there), and compiles each source with CHECKED_HASH, so a loaded pyc is
+The default adapter runs that interpreter once. A named module that lives under `cwd` is never
+imported: every source of its package is read, and only what those import at module level from
+outside the tree is imported. Named installed modules are imported, to learn what they load. Each source found is
+compiled with CHECKED_HASH, so a loaded pyc is
 compared with a hash of its source and is never stale. Without a `PYTHONPYCACHEPREFIX` in `env`
 it writes nothing: the caller's own `__pycache__` directories are never touched. It also says
 which interpreter a command line will use, which is a matter of files on PATH and in the tree.
@@ -66,39 +67,96 @@ class PyCompiler(Protocol):
 _MARK = "@@ddflow-warm@@ "
 
 # Runs in the TARGET interpreter (any 3.8+), so it is text and imports the standard library only.
-# Test files are left to pytest, which writes its own rewritten pycs for them.
+# A module of the tree is never imported: importing it would run project code before the
+# command, and its side effects could change what the command judges. It is read instead, and
+# only what it imports from outside the tree is imported, to learn what that loads in turn.
+# Test directories and conftest.py are left to pytest, which writes its own rewritten pycs.
 _CHILD = """
-import fnmatch, importlib, json, os, py_compile, sys
+import ast, importlib, importlib.util, json, os, py_compile, sys
+
+HERE = os.path.realpath(os.getcwd()) + os.sep
+
+def places(name):
+    try:
+        spec = importlib.util.find_spec(name)
+    except BaseException:
+        return None
+    if spec is None:
+        return None
+    if spec.submodule_search_locations is not None:
+        return list(spec.submodule_search_locations)
+    return [spec.origin or ""]
+
+def in_tree(path):
+    full = os.path.realpath(path)
+    installed = os.sep + "site-packages" + os.sep in full or full.startswith(
+        os.path.realpath(sys.prefix) + os.sep
+    )
+    return os.path.isabs(path) and full.startswith(HERE) and not installed
+
+def tree_sources(where):
+    if os.path.isfile(where):
+        yield where
+    for d, dirs, files in os.walk(where):
+        dirs[:] = [n for n in dirs if n not in ("tests", "test", "__pycache__")]
+        for f in files:
+            if f.endswith(".py") and f != "conftest.py":
+                yield os.path.join(d, f)
+
+def imported_by(source):
+    try:
+        with open(source, "rb") as fh:
+            tree = ast.parse(fh.read())
+    except Exception:
+        return
+    # Module level only: an import inside a function is made when and if it runs, and
+    # following those would load optional heavy libraries nobody asked for.
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            nodes.extend(ast.iter_child_nodes(node))
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                yield a.name
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            yield node.module
+            for a in node.names:
+                yield node.module + "." + a.name
 
 def main(mark, modules):
     if not sys.pycache_prefix:
         print(mark + json.dumps({"error": "no private pycache prefix"}))
         return
-    missing, trees = [], set()
-    here = os.path.realpath(os.getcwd()) + os.sep
-    for name in modules:
-        try:
-            importlib.import_module(name)
-        except BaseException:
-            missing.append(name)
+    missing, sources, seen, wanted = [], set(), set(), list(modules)
+    local = {}
+    while wanted:
+        name = wanted.pop()
+        if name in seen or name == "*":
             continue
-        top = sys.modules.get(name.partition(".")[0])
-        for d in getattr(top, "__path__", []):
-            if os.path.realpath(d).startswith(here):
-                trees.add(os.path.abspath(d))
-    sources = {
+        seen.add(name)
+        top = name.partition(".")[0]
+        if top not in local:
+            found = places(top)
+            local[top] = None if found is None else [p for p in found if in_tree(p)]
+            for where in local[top] or ():
+                for source in tree_sources(os.path.abspath(where)):
+                    sources.add(source)
+                    wanted.extend(imported_by(source))
+        if local[top] is None:
+            if name in modules:
+                missing.append(name)
+        elif not local[top]:
+            try:
+                importlib.import_module(name)
+            except BaseException:
+                if name in modules:
+                    missing.append(name)
+    sources.update(
         os.path.abspath(f)
         for m in list(sys.modules.values())
         if isinstance(f := getattr(m, "__file__", None), str) and f.endswith(".py")
-    }
-    for tree in trees:
-        for d, _, files in os.walk(tree):
-            sources.update(
-                os.path.join(d, f)
-                for f in files
-                if f.endswith(".py") and f != "conftest.py"
-                and not fnmatch.fnmatch(f, "test_*.py") and not fnmatch.fnmatch(f, "*_test.py")
-            )
+    )
     compiled = failed = 0
     mode = py_compile.PycInvalidationMode.CHECKED_HASH
     for source in sorted(sources):
@@ -107,7 +165,7 @@ def main(mark, modules):
             compiled += 1
         except Exception:
             failed += 1
-    print(mark + json.dumps({"compiled": compiled, "failed": failed, "missing": missing}))
+    print(mark + json.dumps({"compiled": compiled, "failed": failed, "missing": sorted(missing)}))
     # Leave at once: nothing an import registered for exit may run or print after the result.
     sys.stdout.flush()
     os._exit(0)
@@ -135,9 +193,10 @@ class SystemPyCompiler:
     def interpreter(
         self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
     ) -> str | None:
-        """The python the command names, else the tree's own virtualenv, else the python the
-        runner's script names, else `python3` on PATH. A wrong guess costs the warm-up and
-        changes nothing: each version has its own cache file names."""
+        """The python the command names; else, when the command starts with the runner itself,
+        the python its script names; else the tree's own virtualenv, the runner's script and
+        `python3` on PATH. A wrong guess costs the warm-up and changes nothing: each version
+        has its own cache file names."""
         dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
 
         def found(word: str) -> str | None:
@@ -148,12 +207,16 @@ class SystemPyCompiler:
         for word in words:
             if _PYTHON.match(Path(word).name) and (python := found(word)):
                 return python
+        script = found(runner)
+        named = _shebang(script) if script else None
+        scripted = found(named) if named else None
+        head = next((w for w in words if "=" not in w), "")
+        if scripted and head == runner:  # `pytest ...`, not a wrapper such as `uv run pytest`
+            return scripted
         for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
             if venv.is_file():
                 return str(venv)
-        script = found(runner)
-        named = _shebang(script) if script else None
-        return (found(named) if named else None) or found("python3")
+        return scripted or found("python3")
 
     def warm(
         self,

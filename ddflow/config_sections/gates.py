@@ -214,7 +214,7 @@ class GatesConfig:
     )
     pycache_warm: list[str] = knob(
         factory=lambda: ["pytest"],
-        doc="Modules a command gate precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. They are imported once to learn what they load; a package among them that lives in the tree is compiled whole. Name your project's main modules here. Only for a command that names one of `[gates].pycache_warm_commands`; recorded in the gate evidence (`pycache_warm`), and never changes the outcome. Empty turns it off.",
+        doc="Modules a command gate precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. A module of the tree is never imported (no project code runs before the command): its whole package is compiled, together with what those sources import from outside the tree. Installed modules are imported once to learn what they load. Name your project's main packages and the test runner here. Only for a command that names one of `[gates].pycache_warm_commands`; recorded in the gate evidence (`pycache_warm`), and never changes the outcome. Empty turns it off.",
     )
     pycache_warm_commands: list[str] = knob(
         factory=lambda: ["pytest", "tox", "nox", "ddflow"],

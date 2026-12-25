@@ -16,6 +16,7 @@ class FakePyCompiler:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[str, ...]]] = []
+        self.envs: list[dict[str, str]] = []
 
     def interpreter(
         self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
@@ -35,6 +36,7 @@ class FakePyCompiler:
         timeout_s: float,
     ) -> WarmResult:
         self.calls.append((python, tuple(modules)))
+        self.envs.append(dict(env))
         if not env.get("PYTHONPYCACHEPREFIX"):
             return WarmResult(error="no private pycache prefix")
         if not Path(python).exists():

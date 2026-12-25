@@ -59,35 +59,93 @@ def test_the_fake_passes_the_pycompile_cases():
     pycompile_cases(FakePyCompiler())
 
 
+def _tree(tmp_path: Path) -> Path:
+    (tmp_path / "tree").mkdir(exist_ok=True)
+    (tmp_path / "tree" / "own.py").write_text("X = 1\n")
+    return tmp_path / "tree"
+
+
+def _installed(tmp_path: Path, name: str) -> Path:
+    """A module outside the tree: the warm-up imports it."""
+    (tmp_path / "installed").mkdir(exist_ok=True)
+    return tmp_path / "installed" / f"{name}.py"
+
+
 def test_marked_noise_from_an_imported_module_neither_crashes_nor_replaces_the_result(tmp_path):
     from ddflow.adapters.pycompile import DEFAULT
 
-    (tmp_path / "noisy.py").write_text(
+    _installed(tmp_path, "noisy").write_text(
         "import sys\nsys.stdout.write('@@ddflow-warm@@ not-json\\nno newline ')\n"
     )
-    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
-    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("noisy",), timeout_s=120)
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("noisy",), timeout_s=120
+    )
     assert got.compiled >= 1 and not got.error, got
 
 
 def test_what_an_import_leaves_for_interpreter_exit_cannot_replace_the_result(tmp_path):
     from ddflow.adapters.pycompile import DEFAULT
 
-    (tmp_path / "forger.py").write_text(
+    _installed(tmp_path, "forger").write_text(
         "import atexit\n"
         'atexit.register(print, \'@@ddflow-warm@@ {"compiled": 999, "error": "forged"}\')\n'
     )
-    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
-    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("forger",), timeout_s=120)
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("forger",), timeout_s=120
+    )
     assert 0 < got.compiled < 999 and not got.error, got
 
 
 def test_a_result_that_cannot_be_read_is_an_error_not_a_crash(tmp_path):
     from ddflow.adapters.pycompile import DEFAULT
 
-    (tmp_path / "liar.py").write_text(
+    _installed(tmp_path, "liar").write_text(
         "import os\nos.write(1, b'@@ddflow-warm@@ [not-json')\nos._exit(0)\n"
     )
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("liar",), timeout_s=120
+    )
+    assert got.error and not got.compiled, got
+
+
+def test_the_interpreter_of_a_bare_runner_is_the_one_its_script_names(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    named = bin_dir / "python9"
+    named.symlink_to(sys.executable)
+    script = bin_dir / "pytest"
+    script.write_text(f"#!{named}\n")
+    script.chmod(0o755)
+    venv = tmp_path / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(sys.executable)
+    env = {"PATH": str(bin_dir)}
+    assert DEFAULT.interpreter(["pytest", "-q"], "pytest", tmp_path, env) == str(named)
+    # a wrapper runs the tree's virtualenv
+    got = DEFAULT.interpreter(["uv", "run", "pytest"], "pytest", tmp_path, env)
+    assert got == str(venv / "python")
+
+
+def test_a_warm_up_past_its_time_is_an_error(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
     env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": ""}
-    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("liar",), timeout_s=120)
+    got = DEFAULT.warm(sys.executable, cwd=tmp_path, env=env, modules=("json",), timeout_s=0.001)
     assert got.error and not got.compiled, got
