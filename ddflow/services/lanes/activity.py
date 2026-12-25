@@ -4,7 +4,8 @@ A lapsed lease and an ended session are only signs of a stop. A lane that was re
 approvals, reviews or runs gates without renewing its lease works, and whoever reads "stopped"
 starts a second agent in its worktree. So what the lane itself wrote afterwards decides:
 
-* its lease ran out: any work it wrote within the stale time;
+* its lease ran out: any work it wrote within the stale time, and after the last release or expiry
+  somebody recorded;
 * its session ended: only what an agent starts (a prompt, a claim, a gate's start), after that end.
   A gate that was running in the background reports its outcome later and proves nothing;
 * either way: a process recorded for its item that still runs (the caller's probe).
@@ -58,14 +59,16 @@ def still_works(
     work: Work,
     *,
     session_ended_at: float,
+    lease_ended_at: float,
     now: float,
     stale_after_s: float,
     item: str,
     probe: Callable[[str], bool] | None,
 ) -> bool:
     """Whether the lane works although its lease ran out or its session ended at
-    ``session_ended_at`` (0: it did not)."""
+    ``session_ended_at`` (0: it did not). ``lease_ended_at``: the last release or expiry on
+    record (0: none). Whoever recorded it looked, so only work after it counts."""
     newest = epoch(work.begun_ts if session_ended_at else work.any_ts)
-    if newest > session_ended_at and now - newest < stale_after_s:
+    if newest > max(session_ended_at, lease_ended_at) and now - newest < stale_after_s:
         return True
     return bool(probe is not None and item and probe(item))

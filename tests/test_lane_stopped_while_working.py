@@ -112,6 +112,18 @@ def test_a_process_that_still_runs_for_the_item_keeps_the_lane_working():
     assert _lane(g, probe=lambda item: False).state == S.STOPPED_UNKNOWN
 
 
+def test_a_recorded_expiry_outweighs_the_work_before_it_and_not_the_work_after_it():
+    """A sweep looked at the lane and found it gone."""
+    g = _claimed()
+    g.task("M", "m.py")
+    g.claim("lane", "M", T0 + 1, "m.py")
+    g.add("gate.started", "L", "lane", NOW - 700, gate="ci")
+    g.add("lease.expired", "M", "sweeper", NOW - 600, holder="lane", reason="swept: no sign")
+    assert _lane(g).state == S.STOPPED_UNKNOWN
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    assert _lane(g).state == S.WORKING
+
+
 @pytest.mark.parametrize("does_something", [False, True])
 def test_a_lane_that_lost_its_item_to_another_does_not_work_on_it(does_something):
     """The process that runs for the item is the other lane's."""

@@ -507,6 +507,7 @@ def _lane(
     works = not proven_end and AC.still_works(
         f.work,
         session_ended_at=ended_at,
+        lease_ended_at=epoch(f.released_ts) if f.released_ts else 0.0,
         now=now,
         stale_after_s=cfg.lanes.stale_after_s or cfg.lease.ttl_s,
         item=displayed_item if held_live or _left_alone(st, displayed_item) else "",
