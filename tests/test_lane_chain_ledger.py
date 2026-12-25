@@ -28,6 +28,15 @@ def _run(repo, *args, agent="controller"):
     return out
 
 
+def _person_sets(repo, section: str, line: str) -> None:
+    """A setting as a person writes it, in the machine-local file: an agent's `ddflow config`
+    may not."""
+    local = repo / ".ddflow" / "local" / "config.toml"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    with local.open("a") as config:
+        config.write(f"\n[{section}]\n{line}\n")
+
+
 def _assigned_lane(repo):
     data = json.loads(_run(repo, "--json", "lanes", "--all"))
     return next(lane for lane in data["lanes"] if lane["name"] == "delivery")
@@ -141,7 +150,7 @@ def test_assignment_recognizes_the_process_of_a_legacy_owner(repo, monkeypatch):
 def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(repo):
     _run(repo, "init")
     _run(repo, "task", "add", "First", "--title", "First test task", "--globs", "first.py")
-    _run(repo, "config", "session.redact_extra", '["fixture-handle-mask"]')
+    _person_sets(repo, "session", 'redact_extra = ["fixture-handle-mask"]')
 
     _run(repo, "lanes", "assign", "delivery", "--items", "First", "--handle", "fixture-handle-mask")
 
@@ -152,7 +161,7 @@ def test_opaque_handle_is_redacted_before_append_and_can_be_hidden_by_the_knob(r
     _run(repo, "lanes", "assign", "delivery", "--items", "First", "--handle", "fixture-handle-mask")
     assert sum(event.kind == "lane.assigned" for event in EventLog(repo).read_all()) == 1
 
-    _run(repo, "config", "lanes.chain_ledger", "false")
+    _person_sets(repo, "lanes", "chain_ledger = false")
     code, text, _ = run_cli(repo, "--json", "lanes", "--all", agent="controller")
     assert code in (0, 2), text
     assert all("chain" not in row for row in json.loads(text)["lanes"])
