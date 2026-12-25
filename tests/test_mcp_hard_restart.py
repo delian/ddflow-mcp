@@ -1066,3 +1066,24 @@ def test_a_check_that_starts_as_the_client_leaves_is_ended_too(tmp_path):
     r.try_new("x")
     assert time.monotonic() - started < 10 and r.proved == ""
     r.close()  # and again does no harm
+
+
+def test_a_version_that_failed_for_good_is_not_asked_for_again(tmp_path, monkeypatch, capfd):
+    """With the worker swap off the shim looks at its code again and again: one refusal is enough."""
+    shim = _shim(tmp_path, restart_max=2)
+    r = shim.restart
+    r.input = type("In", (), {"wake": lambda self: None})()
+    code = {"new": (1, 1)}
+    monkeypatch.setattr(ST, "own_scan", lambda _root: dict(code))
+    monkeypatch.setattr(r, "_try", lambda _now: "the new shim stopped with SyntaxError")
+    for _ in range(5):
+        ST.note_own(shim)
+        for _ in range(20):
+            if r.idle() is None:
+                break
+            r.trying and r.trying.join(5)
+    err = capfd.readouterr().err
+    assert err.count("the old shim keeps serving") == 1 and err.count("SyntaxError") == 3
+    code["new"] = (2, 2)
+    ST.note_own(shim)
+    assert r.wanted, "another version is another matter"

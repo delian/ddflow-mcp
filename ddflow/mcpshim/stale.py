@@ -295,12 +295,13 @@ def record_worker(shim, worker) -> None:
 def note_own(shim) -> bool:
     """Whether the shim's own code changed since it started (logged once): a worker swap cannot
     bring that in, so the client must start a new shim."""
-    old = stamp(own_scan(shim.src_root)) != stamp(shim.own)
+    now = stamp(own_scan(shim.src_root))
+    old = now != stamp(shim.own)
     auto = shim.restart.auto()
     if old and not shim.own_said:
         todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
         log(f"the shim's own code changed: {todo}")
     shim.own_said = shim.own_said or old
     if old and auto:
-        shim.restart.request()
+        shim.restart.noticed(now)
     return old

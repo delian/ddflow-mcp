@@ -98,6 +98,11 @@ class Restart:
         """Whether a change of the shim's own code is reason enough."""
         return self.shim.lim["hard_restart"] == AUTO
 
+    def noticed(self, now: str) -> None:
+        """`auto` saw the code `now` on disk. One that failed for good was refused already."""
+        if self.tries.get(now, 0) < self.shim.lim["restart_max"]:
+            self.request()
+
     def request(self) -> None:
         """Restart as soon as it is safe (any thread)."""
         if self.input is None:
