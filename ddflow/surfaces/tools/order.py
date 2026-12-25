@@ -128,4 +128,5 @@ TOOL_ORDER: tuple[str, ...] = (
     "ddflow_phase_close",
     "ddflow_docs",
     "ddflow_record",
+    "ddflow_gate_cancel",
 )
