@@ -46,7 +46,8 @@ files it, and `ddflow wait --approval ID` returns the answer. See [question-rela
 **A question never stops the work** (decision `D105d35364c`). An agent posts the request in a plain
 message, ending with the line you type (`approve ID DIGEST` or `deny ID DIGEST`), and takes other
 work while it waits in the background; it opens a question dialog only when nothing else is left to
-do. A subagent hands its request to its parent. ddflow reads a typed answer from Claude Code's
+do. Once you have answered, the agent runs `ddflow approvals attest ID`, which records the answer. A
+subagent hands its request to its parent. ddflow reads a typed answer from Claude Code's
 transcripts only: in Kilo and opencode you answer in the question tool. A free question has no typed
 form yet. The wording is the `approvals` prompt: `ddflow prompts show approvals` prints it, and a
 `[prompts]` override replaces it as long as it keeps the route.

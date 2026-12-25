@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.16 fmt=1 sha=920ad58e12ed -->
+<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.16 fmt=1 sha=4874fd292053 -->
 # Delta: Claude Code
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -47,13 +47,15 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    `subagentPromptCacheTtl` in `.claude/settings.json`) so a subagent that waits past the
    5-minute default reuses its prompt cache instead of re-writing it (TE-subagent-ttl);
    `ddflow doctor` warns while it is still 5m.
-4. **Asking the operator.** Never stop the loop at a question. Post the request in a plain
-   message that ends with the line the operator types (`approve ID DIGEST`, or `deny ID
-   DIGEST`), keep working, and wait in the background: `ddflow wait --approval ID` with Bash
-   `run_in_background: true`. `AskUserQuestion` blocks the whole turn and every other lane's
-   events with it, so open it only when nothing else is left to do, or for a free question,
-   which has no typed form yet. A subagent has no question tool: it hands the request to its
-   parent, which posts it the same way.
+4. **Asking the operator.** Never stop the loop at a question; ddflow reads typed answers
+   here. Post the request in a plain message that ends with the line the operator types
+   (`approve ID DIGEST`, or `deny ID DIGEST`), keep working, and wait in the background:
+   `ddflow wait --approval ID` with Bash `run_in_background: true`. When they have typed it,
+   run `ddflow approvals attest ID`: that records the answer and ends the wait.
+   `AskUserQuestion` blocks the whole turn and every other lane's events with it, so open it
+   only when nothing else is left to do, or for a free question, which has no typed form yet;
+   its answer is attested the same way. A subagent has no question tool: it hands the request
+   to its parent, which does all this.
 5. **File references.** `@path`.
 6. **Rules files.** Keep `CLAUDE.md` pointing at the canonical driver rather than
    restating it. `ddflow brief` supplies the per-task lesson retrieval that

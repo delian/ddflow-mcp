@@ -267,3 +267,32 @@ def test_a_delta_promises_a_typed_answer_only_where_ddflow_reads_one(harness, ty
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
     assert ("`approve ID DIGEST`" in text) is typed
     assert ("does not read a typed answer" in text) is not typed
+
+
+@pytest.mark.parametrize("ask", [GOOD, None], ids=["an ask", "no ask yet"])
+def test_the_route_says_what_records_a_chat_answer_before_the_re_run(ask):
+    """The wait reads the event log only: an answer in the chat counts once it is attested."""
+    text, ident = H.route(ask), ask or H.PLACEHOLDER
+    attest = text.index(f"`ddflow approvals attest {ident}`")
+    assert text.index(f"`approve {ident} DIGEST`") < attest < text.index("re-run this command with")
+    assert "once an answer is recorded" in text
+
+
+@pytest.mark.parametrize("text", [H.route(GOOD), H.route(), H.driver_line()])
+def test_the_shared_words_ask_for_a_typed_line_only_where_one_is_read(text):
+    """Every harness gets these words; the delta says whether ddflow reads a typed answer."""
+    assert text.index("driver delta says ddflow reads typed answers") < text.index("DIGEST")
+
+
+def test_the_claude_delta_attests_the_typed_line():
+    text = " ".join((DELTAS / "claude-code.md").read_text().split())
+    asking = text[text.index("**Asking the operator.**") :]
+    assert "ddflow reads typed answers here" in asking
+    assert asking.index("`approve ID DIGEST`") < asking.index("`ddflow approvals attest ID`")
+
+
+@pytest.mark.parametrize("harness", ["opencode", "kilo-cline"])
+def test_a_delta_without_typed_answers_attests_the_question_tools(harness):
+    text = " ".join((DELTAS / f"{harness}.md").read_text().split())
+    asking = text[text.index("**Asking the operator.**") :][:1200]
+    assert asking.index("question tool") < asking.index("`ddflow approvals attest ID`")
