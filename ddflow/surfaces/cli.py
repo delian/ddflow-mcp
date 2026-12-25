@@ -42,6 +42,7 @@ from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
+from . import oneshot
 from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
 from .cli_pipe import PIPE_CLOSED, run_quietly
 from .commands.hook_run import refused_without_context
@@ -318,6 +319,7 @@ def _remember_command(
 
 
 def _run(args: argparse.Namespace) -> int:
+    oneshot.begin(parsed_path(args), getattr(args, "hook_event", "") or "")
     with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
         try:
             ctx = Ctx(args)

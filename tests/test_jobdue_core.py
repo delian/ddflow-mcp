@@ -288,6 +288,74 @@ def test_a_missed_one_shot_runs_once_and_a_late_prompt_skips():
     assert v.state == "skipped" and v.next_at is None
 
 
+T1, T2 = _at(2026, 12, 1, 7, 0), _at(2026, 12, 1, 8, 0)
+ONE = ("at", "2026-12-01T07:00:00Z")
+TWO = ("at", "2026-12-01T08:00:00Z")
+
+
+def _state(job1, now, *runs):
+    v = JD.evaluate(job1, tfacts(now, {"t": list(runs)}))
+    return v.state, v.run_key
+
+
+def test_a_manual_run_answers_no_occurrence_of_a_one_shot():
+    """Bdc924ba3c6 (a): `schedule run` before the instant leaves the instant due."""
+    job1 = tjob("t", ONE, missed="once")
+    manual = ran(T1 - 1800, key=f"t@manual-{clock.iso_at(T1 - 1800)}")
+    assert _state(job1, T1 - 60, manual)[0] == "not-due"
+    assert _state(job1, T1 + 5, manual) == ("due", f"t@{clock.iso_at(T1)}")
+    late = ran(T1 + 60, key=f"t@manual-{clock.iso_at(T1 + 60)}")
+    assert _state(job1, T1 + 90, late)[0] == "due"
+
+
+def test_each_instant_of_a_one_shot_with_two_is_run():
+    """Bdc924ba3c6 (b), also when the first run ends after the second instant."""
+    job1 = tjob("t", ONE, TWO, missed="once")
+    first = ran(T1 + 5, key=f"t@{clock.iso_at(T1)}")
+    assert _state(job1, T1 + 60, first)[0] == "not-due"
+    assert _state(job1, T2 + 5, first) == ("due", f"t@{clock.iso_at(T2)}")
+    slow = ran(T2 + 600, key=f"t@{clock.iso_at(T1)}")
+    assert _state(job1, T2 + 700, slow) == ("due", f"t@{clock.iso_at(T2)}")
+    second = ran(T2 + 5, key=f"t@{clock.iso_at(T2)}")
+    assert _state(job1, T2 + 60, first, second)[0] == "done"
+
+
+def test_two_missed_instants_are_one_run_the_newest():
+    job1 = tjob("t", ONE, TWO, missed="once")
+    v = JD.evaluate(job1, tfacts(T2 + 3600))
+    assert v.run_key == f"t@{clock.iso_at(T2)}"
+    assert _state(job1, T2 + 3700, ran(T2 + 3601, key=v.run_key))[0] == "done"
+
+
+def test_a_new_instant_after_the_run_is_due_again():
+    """Bdc924ba3c6 (c): the job is given a later time after it ran."""
+    job1 = tjob("t", TWO, missed="once")
+    assert _state(job1, T1 + 60, ran(T1 + 5, key=f"t@{clock.iso_at(T1)}"))[0] == "not-due"
+    assert _state(job1, T2 + 5, ran(T1 + 5, key=f"t@{clock.iso_at(T1)}"))[0] == "due"
+
+
+def test_a_run_recorded_without_a_key_answers_the_instants_before_it():
+    """`cadence --ran` by hand, and the runs of logs from before run keys."""
+    job1 = tjob("t", ONE, TWO, missed="once")
+    assert _state(job1, T2 + 60, ran(T2 + 5))[0] == "done"
+    assert _state(job1, T2 + 60, ran(T1 + 5)) == ("due", f"t@{clock.iso_at(T2)}")
+
+
+def test_the_key_of_a_time_with_fractions_of_a_second_answers_it():
+    job1 = tjob("t", ("in", "1h"), missed="once")
+    created = T1 + 0.123456789
+    v = JD.evaluate(job1, tfacts(created + 3700, created=created))
+    again = tfacts(created + 9000, {"t": [ran(created + 3700, key=v.run_key)]}, created=created)
+    assert v.due and JD.evaluate(job1, again).state == "done"
+
+
+def test_two_times_less_than_a_millisecond_apart_are_two_times():
+    near = ("at", "2026-12-01T07:00:00.000500Z")
+    job1 = tjob("t", ONE, near, missed="once")
+    first = ran(T1 + 0.0002, key=f"t@{clock.iso_at(T1)}")
+    assert _state(job1, T1 + 1, first) == ("due", "t@2026-12-01T07:00:00.000500Z")
+
+
 def test_a_cron_job_fires_each_occurrence_once_across_many_ticks():
     job1 = tjob("t", ("cron", "30 2 * * *"), missed="once")
     created = _at(2026, 3, 27, 12, 0)

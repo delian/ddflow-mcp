@@ -3,7 +3,8 @@
 `tick` is what brief, session start, merge and complete call (D-deferred-full-suite-2026-12-01):
 it asks `services.deferred.due`, runs the suite once for every covered request through the
 `TestRunner` port, settles the store, and hands the outcomes to two sinks the caller supplies
-(`record(item, state, verdict)` for each covered item's real outcome, `file_bug(plan)` for each
+(`record(item, state, verdict)` for each covered item's real outcome, which answers why it could not
+be recorded or nothing, `file_bug(plan)` for each
 failing test file). Both sinks, the idle test, the run and the member search are parameters: the
 tick holds no process, clock or event-log code, and a test drives it with fakes.
 """
@@ -15,7 +16,7 @@ import math
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,8 @@ class Tick:
     verdict: D.Verdict | None = None
     covered: tuple[str, ...] = ()
     bugs: tuple[D.BugPlan, ...] = field(default=())
+    #: Results that could not be recorded, each with why: those merges still await a run.
+    not_recorded: tuple[str, ...] = ()
 
 
 def due_now(
@@ -68,24 +71,34 @@ def due_now(
 def _settle(
     store: D.Store,
     verdict: D.Verdict,
-    record: Callable[[str, str, D.Verdict], None],
+    record: Callable[[str, str, D.Verdict], str | None],
     now: float,
     clock: Callable[[], float] | None,
-) -> None:
+    reqs: Sequence[D.Request],
+) -> tuple[D.Verdict, tuple[str, ...]]:
     """Note what the run did to the store: its start (unless unavailable: that counts for the retry
     backoff, not the interval), its end when some merge still awaits (no back to back rerun), and
-    each decided merge settled and recorded."""
+    each decided merge of ``reqs`` recorded, then settled. The verdict, with a merge whose result
+    could not be recorded back to awaiting, and why each could not: a request is dropped only once
+    its result is on record (Be2e5635e6f)."""
     unavailable = verdict.state == D.UNAVAILABLE
     if not unavailable:
         store.note_start(now)
-    if any(state not in (D.PASSED, D.FAILED) for state in verdict.items.values()):
+    decided = (D.PASSED, D.FAILED)
+    refused: dict[str, str] = {}
+    if not unavailable:
+        for item, state in verdict.items.items():
+            if why := record(item, state, verdict):
+                refused[item] = f"{item}: its result could not be recorded: {why}"
+    items = {i: D.AWAITING if i in refused else s for i, s in verdict.items.items()}
+    verdict = replace(verdict, items=items)
+    if any(state not in decided for state in items.values()):
         store.note_end(clock() if clock else now)
     if unavailable:
         store.note_unavailable(now)  # the requests stay pending
-        return
-    for item, state in verdict.items.items():
-        record(item, state, verdict)
-    store.settle([i for i, s in verdict.items.items() if s in (D.PASSED, D.FAILED)])
+    else:
+        store.settle([r for r in reqs if items.get(r.item) in decided])
+    return verdict, tuple(refused.values())
 
 
 def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
@@ -101,18 +114,20 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     is_ancestor: Callable[[str], bool],
     execute: D.Execute,
     search: D.Search,
-    record: Callable[[str, str, D.Verdict], None],
+    record: Callable[[str, str, D.Verdict], str | None],
     file_bug: Callable[[D.BugPlan], None],
     bug_cap: int = D.DEFAULT_BUG_CAP,
     force: bool = False,
     absorb: Callable[[Sequence[str], Sequence[str]], Sequence[str]] | None = None,
     backoff_s: float = 0.0,
     clock: Callable[[], float] | None = None,
+    credit: Callable[[], None] | None = None,
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
 
     ``absorb(failing, suspects)`` records a sighting on the open bug of each failing file that
-    has one and returns the ids left to file (None: all of them). ``backoff_s`` is the wait after a
+    has one and returns the ids left to file (None: all of them). ``credit()`` runs after that, for
+    a run that passed or failed: it credits the open bugs whose tests passed. ``backoff_s`` is the wait after a
     run that settled nothing for some merge (0: a quarter of the interval), counted from the run's
     end read from ``clock`` (default: ``now``)."""
     pending = store.requests()
@@ -129,7 +144,7 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search
     )
     plans: list[D.BugPlan] = []
-    _settle(store, verdict, record, now, clock)
+    verdict, not_recorded = _settle(store, verdict, record, now, clock, reqs)
     if verdict.state == D.FAILED and runner is not None:
         suspects = verdict.culprits or verdict.suspects
         with store.filing():  # two runs at once must not both file a file's first bug
@@ -137,7 +152,14 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
             plans = D.bug_plans(failing, runner, suspects=suspects, cap=bug_cap)
             for plan in plans:
                 file_bug(plan)
-    return Tick(True, verdict.why or why, verdict, tuple(r.item for r in reqs), tuple(plans))
+            if credit:
+                credit()
+    elif verdict.state == D.PASSED and credit:
+        with store.filing():
+            credit()
+    said = "; ".join([verdict.why or why, *not_recorded])
+    covered = tuple(dict.fromkeys(r.item for r in reqs))
+    return Tick(True, said, verdict, covered, tuple(plans), not_recorded)
 
 
 def awaiting_line(requests: Sequence[D.Request], *, now: float, max_wait_s: float) -> str:

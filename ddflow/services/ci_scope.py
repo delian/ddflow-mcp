@@ -22,6 +22,7 @@ from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
 from .ci.tree_guards import digest
 from .gates import deferred_outcome as DO
+from .suite_judge import no_later_run
 from .testscope import limits
 from .testselect import changed_files, is_test_file, run_command, select
 
@@ -232,8 +233,8 @@ def _deferred_or_full(
     the guards run now and the suite is left to the scheduled run (`services.deferred`). Never
     deferred without a guard to run in its place (a gate that ran nothing proves nothing)."""
     full = Plan("full", f"{why}: only the whole suite keeps recall")
-    if cfg.ci.full_suite_interval_s <= 0:
-        return full
+    if blocked := no_later_run(cfg, tree):
+        return Plan("full", f"{full.why} (no scheduled run would take it: {blocked})")
     guards = tier.paths if tier is not None else always_tests(cfg, tree)
     cmd = run_command(entry, guards, tree) if guards else ""
     if not cmd and not _guarded(tree_checks):
@@ -320,14 +321,15 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
     cut, guarded = _left_out(sel, always, tree_checks)
     reached = len(paths) + len(sel.cut)
-    if cut and cfg.ci.full_suite_interval_s <= 0:
+    blocked = no_later_run(cfg, tree) if cut else ""
+    if blocked:
         # no scheduled run to owe the cut tests to: a selection that leaves reached tests out
         # proves nothing about them, so it is no selection (B8f8795491f)
         return Plan(
             "full",
             f"{len(cut)} of {reached} reached test file(s) are over the budget "
             "([gates].unit_tests_max_files) and no scheduled run would take them "
-            "([ci].full_suite_interval_s = 0): only the whole suite keeps recall",
+            f"({blocked}): only the whole suite keeps recall",
         )
     why = f"{len(paths)} test file(s) its change reaches"
     if cut:
