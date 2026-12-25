@@ -120,13 +120,15 @@ class SuiteRun:
         """Which failing tests of the run pass by themselves at the very commit it tested."""
 
         def again(failing: list[str]) -> FR.Rerun:
+            red = redactor("log", self.cfg)
             limit = self.cfg.ci.full_suite_flaky_max
             look = looker(suite.command, suite.env, self.cfg, Runs(FR.runs_needed(limit)))
             with self._tree(self.head) as (tree, why):
                 if tree is None:
-                    return FR.Rerun(why=f"the failing tests could not be run again: {why}")
+                    lost = red.text(str(why)).text  # reaches the committed event log
+                    return FR.Rerun(why=f"the failing tests could not be run again: {lost}")
                 got = FR.rerun(tree, failing, look, limit)
-            return replace(got, why=redactor("log", self.cfg).text(got.why).text)
+            return replace(got, why=red.text(got.why).text)
 
         return again
 

@@ -3,7 +3,8 @@
 Merges stay fast and do not wait for the whole suite. Each merge that skipped it leaves a
 `Request`; one scheduled run tests the head once for every merge awaiting it, at the first idle
 moment (`[ci].full_suite_interval_s` since the last run, the suite slot free) and at the latest
-`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge; a
+`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge (one
+that changed a flaky test excepted); a
 failure that passes twice alone at the same commit is flaky, and up to `[ci].full_suite_flaky_max` of
 those let the merges settle; a real one is attributed to a merge only by the walk through main's
 history (`ci.history_walk`); anything the run
@@ -232,11 +233,11 @@ def _judged(
             FAILED, items, failing=said.again or tuple(i for i in failing if i not in said.flaky),
             suspects=tuple(items), evidence=evidence, why=said.why, flaky=said.flaky,
         )  # fmt: skip
-    note = _flaky_note(said.flaky, sorted(held & set(items)))
     if not said.again:
         settled = {i: AWAITING if i in held else PASSED for i in items}
+        note = _flaky_note(said.flaky, sorted(held & set(items)))
         return Verdict(PASSED, settled, evidence=evidence, why=note, flaky=said.flaky)
-    return _attributed(items, said, search(list(said.again)), held, note, evidence)
+    return _attributed(items, said, search(list(said.again)), held, evidence)
 
 
 def _flaky_note(flaky: Sequence[str], held: Sequence[str]) -> str:
@@ -250,7 +251,7 @@ def _flaky_note(flaky: Sequence[str], held: Sequence[str]) -> str:
 
 
 def _attributed(
-    items: dict[str, str], said: Rerun, found: Culprit, held: set[str], note: str, evidence: Any
+    items: dict[str, str], said: Rerun, found: Culprit, held: set[str], evidence: Any
 ) -> Verdict:
     """The verdict of a run with real failures: what the search for their merges found."""
     decided = found.state == FOUND
@@ -261,6 +262,7 @@ def _attributed(
     for name in found.culprits if decided else ():
         if name in verdicts:
             verdicts[name] = FAILED
+    note = _flaky_note(said.flaky, sorted(i for i in held if verdicts.get(i) == AWAITING))
     why = found.why if decided else f"{found.state}: {found.why}"
     return Verdict(
         FAILED,
@@ -490,9 +492,11 @@ class Store:
     def last_result(self) -> tuple[float, str]:
         """When the last run that said something ended, and what it said ("" for none yet)."""
         row = self._peek().get("last_result")
-        if not isinstance(row, dict):
+        try:
+            at = float(row["at"])
+            return (at, str(row["said"])) if math.isfinite(at) else (0.0, "")
+        except (KeyError, TypeError, ValueError):  # none yet, or a damaged row
             return 0.0, ""
-        return float(row.get("at", 0.0) or 0.0), str(row.get("said", ""))
 
     def note_result(self, at: float, said: str) -> None:
         self._change(lambda data: {**data, "last_result": {"at": at, "said": said}})

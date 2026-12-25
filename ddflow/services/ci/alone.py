@@ -82,20 +82,25 @@ def looker(command: str, env: Mapping[str, str], cfg: Any, runs: Runs) -> Look:
         if not here:
             return Seen(absent=absent)
         outcome, ev, out = execute(runner, tree, here)
-        asked, loose = here, runner.loosen(here)
-        if outcome == "failed" and runner.not_found(ev) and loose != here:
-            # a parametrised case this tree does not have yet: ask for its test, match the case
-            asked = loose
-            outcome, ev, out = execute(runner, tree, asked)
-        if outcome == "passed" and not runner.ran_nothing(out):
-            return Seen(passed=frozenset(here), absent=absent)
-        if outcome != "failed":
-            reason = str(ev.get("reason") or "").strip()[:200]
-            return Seen(why=reason or f"the run {outcome} without running a test")
-        rows = [str(r["id"]) for r in runner.failures(out)]
+        loose = runner.loosen(here)
+        # a parametrised case this tree does not have yet: ask for its test, and match the case
+        loosened = outcome == "failed" and runner.not_found(ev) and loose != here
+        if loosened:
+            outcome, ev, out = execute(runner, tree, loose)
+        rows = [str(r["id"]) for r in runner.failures(out)] if outcome == "failed" else []
         failed = frozenset(i for i in here if any(runner.names(r, i) for r in rows))
-        if not rows or (not failed and asked is here):
+        if outcome == "passed" and runner.ran_nothing(out):
+            return Seen(why="the run passed without running a test")
+        if outcome not in ("passed", "failed"):
+            return Seen(why=str(ev.get("reason") or "").strip()[:200] or f"the run was {outcome}")
+        if outcome == "failed" and (not rows or (not failed and not loosened)):
             return Seen(why="the run failed without naming one of these tests")
-        return Seen(failed=failed, passed=frozenset(here) - failed, absent=absent)
+        rest = frozenset(here) - failed
+        if not loosened:
+            return Seen(failed=failed, passed=rest, absent=absent)
+        if rest and any(r in loose for r in rows):
+            return Seen(why="the run failed a test without saying which of its cases")
+        # the looser run does not say whether a case that did not fail is there at all
+        return Seen(failed=failed, absent=absent | rest)
 
     return look

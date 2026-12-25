@@ -24,8 +24,8 @@ runs: for each failing test, the first waiting merge main fails it at (about 7 r
 Nothing is built by cherry-pick. The merges before the first failure are passed, a merge a test starts
 to fail at is failed when its parent commit still passes, and the later ones wait for the next run. A
 failure that a commit nobody waits for brought blames nobody. A bug is filed per failing
-test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
-unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
+test file naming the suspects. A runner that cannot narrow by id, a result that does not repeat in the
+search, an unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
 stays awaiting and all are named as suspects. The order is the one in which the merges landed on main, never that of
 their requests; a merge that cannot be placed there, or a result that does not repeat, leaves the search
 undecided. Nobody is passed on a guess, and a run that settled

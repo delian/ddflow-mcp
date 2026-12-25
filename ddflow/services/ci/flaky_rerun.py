@@ -59,11 +59,13 @@ def _judge(tree: Path, failing: Sequence[str], look: Look, limit: int) -> Rerun:
     for one in maybe:
         for _ in range(PASSES):
             seen = look(tree, [one])
-            if seen.why:
-                return Rerun(why=f"{one} could not be run alone: {seen.why}")
             if one in seen.failed:
                 again.append(one)
                 break
+            if one not in seen.passed:  # no answer, or not there: that is no pass
+                lost = seen.why or "it was not found"
+                why = f"{one} could not be run alone: {lost}"
+                return Rerun(tuple(again), tuple(flaky), why)
         else:
             flaky.append(one)
     return Rerun(tuple(i for i in failing if i in again), tuple(flaky))
