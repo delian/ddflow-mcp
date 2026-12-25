@@ -36,14 +36,10 @@ scratch tree that could not be made) is in the run's output, `deferred.log` and 
 event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
-**When the search cannot decide.** The merges' prefixes (each a real commit, always buildable)
-are probed first by binary search: it finds a change where the prefixes turn from passing to
-failing (the first one when the failure is monotone), and a change that fails
-the test alone is a culprit without building anything else. Other subsets are cherry-picked and may
-conflict. An undecided, unavailable, flaky or capped search clears and blames nobody, and its `why`
-says which probes gave no verdict (grouped by reason: the smallest subset, "could not be built:
-cherry-pick of T conflicts in f", or "could not be run: ..."), the change where the prefixes
-start to fail (a lead, not a verdict) and what to do next. It is bounded by `[ci].tail_chars`,
+**When the search cannot decide.** A result that does not repeat, a test that already failed before the
+oldest waiting merge, a commit whose tests could not be run, or a spent budget clears and blames nobody,
+and the run's `why` says which. The runs that gave no answer are listed with their commit and reason.
+It is bounded by `[ci].tail_chars`,
 redacted, written into the bug's evidence, and `ddflow ci deferred --run` also returns
 `blocked_probes`.
 
