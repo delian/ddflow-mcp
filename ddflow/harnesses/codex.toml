@@ -29,6 +29,24 @@ tool_approval_value = "approve"
 tool_approval_note = "[mcp_servers.<name>] default_tools_approval_mode (auto|prompt|writes|approve): docs https://learn.chatgpt.com/docs/extend/mcp?surface=cli (read 2026-12-19, codex-cli 0.172.0). ddflow ships no tool annotations, so a headless lane would otherwise rest on the prompt path; approve is the lane's own ddflow server only (a lane-private CODEX_HOME). Probed 2026-12-19: codex mcp get shows default_tools_approval_mode: approve from a private CODEX_HOME, a bogus value is refused (expected auto, prompt, writes, approve). Whether a live exec call then runs without a prompt was NOT run against a model."
 tool_timeout_note = "[mcp_servers.<name>] tool_timeout_sec: read from openai/codex source 4faf60f (default 300), docs/ddflow/research/mcp-client-matrix.md; not probed in a lane."
 
+# FL-codex-lane-quiet-start: what a launched lane's private config.toml switches off, so codex
+# phones nowhere but its model endpoint and keeps no transcript. A project changes these by
+# replacing this descriptor (.ddflow/harnesses.d/codex.toml). Evidence: the offline run of
+# 2026-12-24 on 0.172.0 (research Rc483b28128) passed them as `-c` flags, codex started, edited and
+# tried no outside connection; which single key stops what was NOT isolated, and codex reading them
+# from config.toml was not run. Docs (learn.chatgpt.com/docs/config-file/config-reference, read
+# 2026-12-25) list each key except features.plugins.
+[mcp.config_settings]
+"check_for_update_on_startup" = "false"
+"analytics.enabled" = "false"
+"feedback.enabled" = "false"
+"otel.exporter" = "none"
+"features.plugins" = "false"
+"features.apps" = "false"
+"features.remote_plugin" = "false"
+"web_search" = "disabled"
+"history.persistence" = "none"
+
 [instructions]
 reads = ["AGENTS.md", "AGENTS.override.md"]
 agents_md = "yes"
