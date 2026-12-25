@@ -84,7 +84,8 @@ my own unit too" is `ddflow config health.host_units '["claude-rc@*.service", "m
 
 The first `ddflow health --run` after a boot id change writes one `host.restarted` event and ends
 every lane the registry still shows running that started before the boot: `lane.ended` class
-`transient`, lease released, registry entry ended, nothing signalled. `ddflow lanes advise` then
+`transient`, lease released, registry entry ended, nothing signalled. A lease that somebody else
+holds by then, or that was claimed or renewed after the boot, stays. `ddflow lanes advise` then
 names the resume, under the same lane identity, and `repeat_claims` does not count the claim.
 `[restart] settle_lanes = false` turns it off. A user-manager stop without a reboot changes no boot
 id and is not covered; the planned maintenance window (a start and an end command) is still open.

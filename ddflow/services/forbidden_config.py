@@ -45,8 +45,9 @@ _CONTENTS = tuple(
 )
 #: `-t DIR`, `-tDIR`, `-ft DIR`, `--target-directory DIR`, `--target-directory=DIR` (and a prefix).
 _INTO = re.compile(r"-[A-Za-su-z]*t(.*)|--t[a-z-]*(?:=(.*))?")
-#: `-T`, `-rT`, `--no-target-directory`: the destination is the copy itself, not where it goes.
-_ITSELF = re.compile(r"-[A-Za-z]*T|--no-t[a-z-]*")
+#: `-T` anywhere in a group (`-rT`, `-Tr`; behind `t` or `S` it is their value) and
+#: `--no-target-directory` (or a prefix): the destination is the copy itself, not where it goes.
+_ITSELF = re.compile(r"-[A-RU-Za-su-z]*T.*|--no-t[a-z-]*")
 _EDITORS = frozenset({"sed", "gsed", "perl", "ruby"})
 #: The names an edit tool gives its arguments, across harnesses.
 _CONTENT = ("content", "contents", "file_text")

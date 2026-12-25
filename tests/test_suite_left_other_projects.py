@@ -198,7 +198,9 @@ def test_a_baseline_red_selection_still_owes_the_whole_suite(project, repo):
     assert "scheduled" in unit["reason"]
     _land(repo)
     assert _requests(repo) == ["T1"]
-    DR.store_for(repo).settle(["T1"])  # a lost request comes back from the gate
+    DR.store_for(repo).settle(
+        DR.store_for(repo).requests()
+    )  # a lost request comes back from the gate
     from ddflow.api._base import _load
 
     DR.rebuild_from_gates(DR.store_for(repo), _load(repo, "")[2].items, now=1.0)

@@ -242,7 +242,7 @@ def test_requests_are_remembered_once_per_item_and_cleared_when_settled(tmp_path
     store.add(D.Request("a", "1" * 40, 2.0))  # the same merge: one request
     store.add(D.Request("b", "2" * 40, 3.0))
     assert [r.item for r in store.requests()] == ["a", "b"]
-    store.settle(["a"])
+    store.settle([D.Request("a", "1" * 40, 0.0)])
     assert [r.item for r in store.requests()] == ["b"]
     store.note_start(50.0)
     assert D.Store(tmp_path / "deferred.json").last_start() == 50.0  # survives a new process
@@ -467,7 +467,7 @@ def test_a_junk_row_in_the_store_does_not_stop_a_settle(tmp_path):
     path.write_text(
         json.dumps({"requests": [{"item": "m", "sha": "s", "at": 1.0}, "junk"]}), "utf-8"
     )
-    D.Store(path).settle(["m"])
+    D.Store(path).settle([D.Request("m", "s", 0.0)])
     assert D.Store(path).requests() == []
 
 
