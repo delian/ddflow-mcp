@@ -139,6 +139,8 @@ class Restart:
                 return "an old worker is not gone"
             if vars(s).get("swapping"):
                 return "a worker swap is running"
+            if vars(s).get("untold_swaps"):
+                return "a worker swap is not announced yet"
         if a.quiet or a.cap or a.wait:
             return "an announcement is open"
         return ""

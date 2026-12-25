@@ -9,6 +9,7 @@ Stdlib only. POSIX only (`select.poll` on a pipe): elsewhere the shim keeps the 
 
 from __future__ import annotations
 
+import math
 import os
 import select
 from collections.abc import Callable
@@ -57,7 +58,7 @@ class LineInput:
         """Read once, waiting for input; False at the end of it."""
         while True:
             again = self.idle() if self.idle and not self.buf else None
-            ready = self.poll.poll(None if again is None else max(again, 0) * 1000)
+            ready = self.poll.poll(None if again is None else math.ceil(max(again, 0) * 1000))
             fds = {fd for fd, _event in ready}
             if self.wake_r in fds:
                 os.read(self.wake_r, CHUNK)

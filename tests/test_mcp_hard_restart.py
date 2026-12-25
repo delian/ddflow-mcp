@@ -23,6 +23,7 @@ from ddflow.mcpshim import restart as RS
 from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import snapshot as S
 from ddflow.mcpshim import stale as ST
+from ddflow.mcpshim import swap as SW
 from ddflow.mcpshim.lineio import LineInput
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -324,7 +325,7 @@ def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
     c, go = _draining(client, tmp_path)
     c.new_code("import json\n", "import json\n)\n")  # broken, after the check passed
     go.write_text("")
-    c.said(KEPT)
+    c.said("the old shim keeps serving")
     assert DONE not in c.err.read_text()
     assert c.call("ping") == {}, "the old shim serves on"
     c.new_code("import json\n)\n", "import json\n")
@@ -378,6 +379,17 @@ def test_on_upgrade_restarts_only_when_asked(client):
     time.sleep(1.5)
     assert c.call("ping") == {}, "a change alone restarts nothing"
     c.call(note=RS.METHOD)
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}
+
+
+def test_auto_works_with_the_worker_swap_off(client):
+    """`[mcp].on_upgrade = off` stops the worker swap, not the shim's own restart."""
+    c = client(stale_swap=0)
+    worker = c.call()["pid"]
+    assert c.call()["pid"] == worker
+    c.new_code()
+    assert c.call()["pid"] == worker, "the worker is not swapped"
     c.said(DONE)
     assert c.call("ping") == {"new": True}
 
@@ -691,3 +703,52 @@ def test_a_new_shim_that_hangs_is_ended(tmp_path):
     assert ask_once([sys.executable, "-c", code], "", dict(os.environ), 3.0) is None
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
+
+
+def test_a_swap_that_is_not_announced_yet_holds_the_restart_back(tmp_path, monkeypatch):
+    """The old worker is gone and the client was not told of the new tools: a restart now would
+    hand on the new digest as if it had been."""
+    shim = _shim(tmp_path)
+    seen = []
+
+    class New:
+        proc = type("P", (), {"pid": 1})()
+        digest, dead = "new", False
+
+    old = New()
+    monkeypatch.setattr(SW, "_switch", lambda *_a: (old, {"ok": True, "digest_changed": True}))
+    monkeypatch.setattr(SW.RT, "retire", lambda *_a: "drained")
+    real = SW.AN.Announcer.on_swap
+
+    def on_swap(self, result):
+        seen.append(shim.restart.busy())
+        return real(self, result)
+
+    monkeypatch.setattr(SW.AN.Announcer, "on_swap", on_swap)
+    SW.hot_swap(shim)
+    assert seen and seen[0], "idle in the moment before the announcement"
+    a = RS.AN.of(shim)
+    for t in (a.quiet, a.cap):
+        t.cancel()
+    a.quiet = a.cap = None
+    assert shim.restart.busy() == "", "and free again after it"
+
+
+def test_a_failed_swap_does_not_hold_the_restart_back_for_ever(tmp_path, monkeypatch):
+    shim = _shim(tmp_path)
+    monkeypatch.setattr(SW, "_switch", lambda *_a: (None, {"ok": False, "code": "x"}))
+    SW.hot_swap(shim)
+    assert shim.restart.busy() == ""
+
+
+def test_a_refusal_without_a_worker_reaches_the_record(tmp_path):
+    """The worker was drained for the exec that then failed: doctor must still hear why."""
+    shim = _shim(tmp_path)
+    (tmp_path / "m.py").write_text("1")
+    worker = type("W", (), {"src": ST.Source(tmp_path)})()
+    ST.record_worker(shim, worker)
+    [before] = ST.records(tmp_path)
+    shim.worker = None
+    shim.restart.refuse("the process could not be replaced (OSError)")
+    [after] = ST.records(tmp_path)
+    assert "OSError" in after["refused"] and after["stamp"] == before["stamp"]

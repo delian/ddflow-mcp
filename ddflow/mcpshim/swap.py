@@ -79,15 +79,24 @@ def hot_swap(
         vars(shim)["swapping"] = True
     try:
         old, result = _switch(shim, argv or shim.argv, shim.env if env is None else env)
+        _untold(shim, +1)  # until the client heard of it, a hard restart would lose the news
     finally:
         vars(shim)["swapping"] = False  # the next swap need not wait for this one's old worker
-    if not result["ok"]:
+    try:
+        if not result["ok"]:
+            return result
+        if old is not None:
+            state = RT.retire(shim, old)
+            result.update({k: k == state for k in (RT.DRAINED, RT.KILLED, RT.RETIRING)})
+        AN.of(shim).on_swap(result)  # tell the client, if the interface changed
         return result
-    if old is not None:
-        state = RT.retire(shim, old)
-        result.update({k: k == state for k in (RT.DRAINED, RT.KILLED, RT.RETIRING)})
-    AN.of(shim).on_swap(result)  # tell the client, if the interface changed
-    return result
+    finally:
+        _untold(shim, -1)
+
+
+def _untold(shim: Shim, n: int) -> None:
+    with shim.lock:
+        vars(shim)["untold_swaps"] = vars(shim).get("untold_swaps", 0) + n
 
 
 def _switch(

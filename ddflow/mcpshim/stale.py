@@ -273,10 +273,13 @@ def records(repo: Path | str) -> list[dict]:
 
 
 def record_worker(shim, worker) -> None:
-    """Register `worker` as the one `shim` now serves with (called once it IS current)."""
+    """Register `worker` as the one `shim` now serves with (called once it IS current). None: say
+    again what the last one started on, with the shim's news (`restart.refused`)."""
     if worker is not None:
+        vars(shim)["served_src"] = worker.src.files
+    files = vars(shim).get("served_src")
+    if files is not None:
         swap = bool(shim.lim["stale_swap"])
-        files = worker.src.files
         record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
 
 
