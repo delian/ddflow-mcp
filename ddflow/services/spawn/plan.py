@@ -362,19 +362,6 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
     return f"a native call cannot set {', '.join(asked)} per call" if asked else ""
 
 
-def _endpoint_why(spec: Spec, inp: Inputs) -> str:
-    """Why a plain worker command cannot use the route's own address ("" = it has none). ddflow
-    writes the provider block only into a supervised lane's private config, so a worker started
-    from an argv does not know the provider its --model names (B2fa906eb80)."""
-    if not (inp.route and inp.route.own_endpoint):
-        return ""
-    return (
-        f"route {inp.route.id!r} has an endpoint of its own, and a plain {spec.worker} command does "
-        "not carry it: ddflow writes it only into a supervised lane's config. Start it with "
-        "`ddflow spawn --run --template <template> --item <item>`"
-    )
-
-
 def _native_first(spec: Spec, inp: Inputs) -> bool:
     return inp.spawn.route_order[:1] == ["native"] and not _native_why(spec, inp)
 
@@ -400,7 +387,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"
             why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
-            why = why or _endpoint_why(spec, inp)
+            why = why or RR.endpoint_why(spec, inp.route)
             out.append({"route": r, "usable": not why, "why": why or "headless argv known"})
         elif r == "manual":
             out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
@@ -635,7 +622,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         # the template names the model: the harness-default line is about other routes
         p.unverified = [u for u in p.unverified if "spawn.require_model" not in u["why"]]
         return p
-    if chosen == "manual" and (why := _endpoint_why(spec, inp)):
+    if chosen == "manual" and (why := RR.endpoint_why(spec, inp.route)):
         p.notes.append(why)
     p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
