@@ -195,11 +195,13 @@ class Mapper:
                 for name, source in rule.carry.items():
                     if (source, name) in self._held:
                         ev.fields.setdefault(name, self._held[source, name])
-            if ev.event == "started" or ev.event in TERMINAL:
+            if ev.event == "started":
                 self._held.clear()
             for name, value in ev.fields.items():
                 if (ev.event, name) in self._wanted:
                     self._held[ev.event, name] = value
+            if ev.event in TERMINAL:  # after: a turn end's own fields go with its turn
+                self._held.clear()
         return events
 
 

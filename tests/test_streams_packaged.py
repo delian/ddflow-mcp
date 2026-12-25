@@ -255,3 +255,13 @@ def test_a_spawned_codex_lane_reports_its_final_message(tmp_path):
 def test_a_bad_carry_is_refused(rule):
     with pytest.raises(EngineError):
         SM.parse_rules([{"when": {"path": "type", "equals": "x"}, **rule}])
+
+
+def test_a_field_carried_from_settled_does_not_outlive_its_turn():
+    """A turn end is forgotten whole, the turn-end event's own fields included."""
+    rules = SM.parse_rules(
+        [{"when": {"path": "type", "equals": "done"}, "emit": "settled",
+          "fields": {"text": "text"}, "carry": {"text": "settled"}}]
+    )  # fmt: skip
+    got = list(SM.map_stream(('{"type":"done","text":"old"}', '{"type":"done"}'), rules))
+    assert "text" not in got[1].fields
