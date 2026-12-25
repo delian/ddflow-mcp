@@ -83,6 +83,13 @@ WRITES = [
     "cp -a /tmp/local/ .ddflow",
     "cp -r /tmp/.ddflow .",
     "cp -rT /tmp/prepared .ddflow/local",
+    "cp -Tr /tmp/prepared .ddflow/local",
+    "cp -aTv /tmp/prepared .ddflow",
+    "cp -r -T /tmp/prepared .ddflow/local",
+    "cp -TrS.bak /tmp/prepared .ddflow/local",
+    "cp -r --no-target-directory /tmp/prepared .ddflow/local",
+    "cp -r --no-target /tmp/prepared .ddflow/local",
+    "cp -r /tmp/prepared .ddflow/local -T",
     "rsync -a /tmp/local .ddflow",
     "rm -r .ddflow/local",
     "rm -r .ddflow/local/",
@@ -110,6 +117,9 @@ READS = [
     "rm .ddflow/local/*.log",
     "rm *.toml",
     "cp -a /tmp/local /tmp/other/",
+    "cp -Tr /tmp/prepared build",
+    "cp -rSOLDT out .ddflow/local",
+    "cp -r --no-clobber out .ddflow/local",
     "cp -a .ddflow/local /tmp/copy",
 ]
 
