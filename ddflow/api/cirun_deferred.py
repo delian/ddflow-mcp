@@ -15,9 +15,12 @@ from ..services import deferred as D
 from ..services import repro_facts as RF
 from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
+from ..services.ci import flaky_rerun as FR
 from ..services.ci import member_probe as MP
+from ..services.ci.alone import Runs, looker
 from ..services.ci.landing_order import landings
 from ..services.ci.member_probe import FOUND, Culprit
+from ..services.ci.scratch import merge_tree
 from ..services.gates import runner as GR
 from ..services.gates.deferred_outcome import gates_to_settle
 from ..services.gates.defs import GateDef
@@ -95,29 +98,69 @@ class SuiteRun:
         )
         return f"member search: {self.search_why}\n{said}" if self.search_why else said
 
-    def member_search(self, command: str, covered: Sequence[D.Request]) -> D.Search:
-        """The search for the merges of ``covered`` that broke a failing test: the project's test
-        ``command`` on subsets of them, at most `[ci].full_suite_probe_max` runs."""
+    def _tree(self, commit: str) -> Any:
+        return merge_tree(self.repo, commit, "")
+
+    def history_search(self, suite: Any, covered: Sequence[D.Request]) -> D.Search:
+        """The search for the merges of ``covered`` that broke a failing test: the project's own test
+        command on commits of main, at most `[ci].full_suite_probe_max` runs."""
 
         def search(failing: list[str]) -> Culprit:
             cap = self.cfg.ci.full_suite_probe_max
             if cap <= 0:
                 why = "no search: [ci].full_suite_probe_max is 0"
                 return self.searched(Culprit(MP.UNAVAILABLE, why, suspects=()))
-            budget = MP.Budget(cap)
-            find = D.default_search(
-                self.repo,
-                self.head,
-                covered,
-                cap,
-                MP.command_runner(command, self.cfg, timeout_s=0, budget=budget),
-                self.cfg.ci.tail_chars,
-                present=MP.command_present(command, self.cfg, budget=budget),
-                budget=budget,
-            )
+            look = looker(suite.command, suite.env, self.cfg, Runs(cap))
+            find = D.history_search(self.repo, self.head, covered, look, self._tree)
             return self.searched(find(failing))
 
         return search
+
+    def flaky_rerun(self, suite: Any) -> Callable[[list[str]], FR.Rerun]:
+        """Which failing tests of the run pass by themselves at the very commit it tested."""
+
+        def again(failing: list[str]) -> FR.Rerun:
+            red = redactor("log", self.cfg)
+            limit = self.cfg.ci.full_suite_flaky_max
+            look = looker(suite.command, suite.env, self.cfg, Runs(FR.runs_needed(limit)))
+            with self._tree(self.head) as (tree, why):
+                if tree is None:
+                    lost = red.text(str(why)).text  # reaches the committed event log
+                    return FR.Rerun(why=f"the failing tests could not be run again: {lost}")
+                got = FR.rerun(tree, failing, look, limit)
+            return replace(got, why=red.text(got.why).text)
+
+        return again
+
+    def touched(self, ids: Sequence[str], covered: Sequence[D.Request]) -> set[str]:
+        """The items of ``covered`` whose merge added or changed one of the tests ``ids``."""
+        files = {self.runner.file_of(i) for i in ids}
+        return D.touched_by(self.repo, self.head, covered, files)
+
+    def file_flaky(self, ids: Sequence[str], agent: str) -> None:
+        """A bug for each flaky test, or a sighting on the open bug that already names it, whoever
+        filed that. It failed in this run and passed alone at the same commit: recorded so, which is
+        what marks a bug flaky (`bug.run_passed`), when the test is all the bug is about."""
+        for one in ids:
+            log, _cfg, st = _load(self.repo, agent)
+            naming = [b for b in st.bugs.values() if b.open and one in b.test_ids]
+            held = next((b for b in naming if b.test_ids == [one]), naming[0] if naming else None)
+            if held is None:
+                file = self.runner.file_of(one)
+                title = f"{D.BUG_TITLE}{file} fails (flaky): {one}"
+                self.file_bug(D.BugPlan(file, (one,), (), title), agent)
+                bugs = _load(self.repo, agent)[2].bugs.values()
+                held = next((b for b in bugs if b.open and b.title == title), None)
+            else:
+                said = f"flaky again\n{self._evidence([one])}"
+                log.append("bug.found", held.id, {"found_evidence": said, "suite_run": self.facts})
+            if held is None:
+                continue  # not filed ([bugs] refused it): the run's own record still names it
+            self.sighted.append(held.id)
+            if held.test_ids == [one]:
+                failure = _load(self.repo, agent)[2].bugs[held.id].failure
+                alone = {"sha": self.head, "run": f"{self.run_id}-alone"}
+                log.append("bug.run_passed", held.id, {**alone, **failure})
 
     def searched(self, found: Culprit) -> Culprit:
         """``found`` with its report and probe reasons redacted (they reach the committed event
