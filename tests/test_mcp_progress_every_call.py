@@ -64,7 +64,13 @@ def _assert_increasing(beats: list[dict]) -> None:
     assert values == sorted(set(values)), values
 
 
-def _wait_for(predicate: Callable[[], bool], seconds: float = 3.0) -> bool:
+#: How long a wait may take before it is a failure. Every wait ends as soon as what it waits for is
+#: there, so this is no speed the host must keep: an offloaded call starts a whole interpreter, and
+#: under the whole suite that alone took more than the 8 s once allowed (Bc7551d88de).
+LONG_S = 120.0
+
+
+def _wait_for(predicate: Callable[[], bool], seconds: float = LONG_S) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
@@ -85,7 +91,7 @@ def _slow_next(monkeypatch, started: threading.Event, release: threading.Event, 
         calls.append(args)
         if len(calls) == 1:
             started.set()
-            if not release.wait(5):
+            if not release.wait(LONG_S):
                 raise RuntimeError("test did not release the slow call")
         return Outcome(kind="status", data={"text": "ok"})
 
@@ -156,7 +162,7 @@ def test_a_separately_queued_call_beats_before_the_slow_call_finishes(repo, monk
     )
     server.start()
     try:
-        assert started.wait(2)
+        assert started.wait(LONG_S)
         assert _wait_for(lambda: _beats(out.frames(), "slow") and _beats(out.frames(), "queued")), (
             out.frames()
         )
@@ -164,7 +170,7 @@ def test_a_separately_queued_call_beats_before_the_slow_call_finishes(repo, monk
         assert any("queued" in b["params"]["message"] for b in _beats(out.frames(), "queued"))
     finally:
         release.set()
-        server.join(6)
+        server.join(LONG_S)
 
     assert not server.is_alive()
     frames = out.frames()
@@ -192,7 +198,7 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
     )
     server.start()
     try:
-        assert started.wait(2)
+        assert started.wait(LONG_S)
         assert _wait_for(
             lambda: any(
                 "queued" in b["params"]["message"] for b in _beats(out.frames(), "offloaded")
@@ -200,7 +206,7 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
         ), out.frames()
     finally:
         release.set()
-        server.join(8)
+        server.join(LONG_S)
 
     assert not server.is_alive()
     beats = _beats(out.frames(), "offloaded")
@@ -227,12 +233,12 @@ def test_queued_cancellation_skips_work_and_suppresses_a_late_answer(repo, monke
     )
     server.start()
     try:
-        assert started.wait(2)
+        assert started.wait(LONG_S)
         # Cancellation may legitimately win before the cancelled call's first interval.
         assert _wait_for(lambda: _beats(out.frames(), "running")), out.frames()
     finally:
         release.set()
-        server.join(6)
+        server.join(LONG_S)
 
     assert not server.is_alive()
     assert len(calls) == 1, "a call cancelled while queued must never start"
@@ -403,10 +409,10 @@ def test_idle_is_false_while_the_reader_carries_a_line(repo):
 
     def slow_observe(msg):
         seen.set()
-        gate.wait(5)
+        gate.wait(LONG_S)
 
     lines = _serve._ObservedLines(Source(), slow_observe, 4)
-    assert seen.wait(5)
+    assert seen.wait(LONG_S)
     assert lines.idle() is False, "a pulled but unqueued request is not drained input"
     gate.set()
     assert next(iter(lines)).startswith("{")
@@ -456,9 +462,9 @@ def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
     assert _wait_for(lambda: lines.pulled == 3), "the reader is now blocked on the full queue"
     assert lines.thread.is_alive(), "it is blocked on the bounded queue, not finished"
     lines.close()
-    lines.thread.join(5)
+    lines.thread.join(LONG_S)
     assert not lines.thread.is_alive()
-    lines.thread.join(5)
+    lines.thread.join(LONG_S)
     assert not lines.thread.is_alive(), "the reader must not hang on a queue nobody drains"
 
 
@@ -488,11 +494,11 @@ def test_an_offloaded_call_cancelled_while_queued_never_starts_a_worker(repo, mo
     )
     server.start()
     try:
-        assert started.wait(2)
+        assert started.wait(LONG_S)
         assert _wait_for(lambda: _beats(out.frames(), "running")), out.frames()
     finally:
         release.set()
-        server.join(6)
+        server.join(LONG_S)
     assert not server.is_alive()
     assert spawned == [], "a cancelled queued call must not spend a worker"
     assert [f["id"] for f in out.frames() if "id" in f] == [1, 3]
@@ -564,17 +570,17 @@ def test_cancelling_a_sender_never_waits_for_a_wedged_notification_sink():
 
     def stuck(frame):
         entered.set()
-        release.wait(5)
+        release.wait(LONG_S)
 
     sender = ProgressSender("t", stuck)
     thread = threading.Thread(target=sender, args=("x",), daemon=True)
     thread.start()
-    assert entered.wait(2)
+    assert entered.wait(LONG_S)
     done = threading.Event()
     threading.Thread(target=lambda: (sender.cancel(), done.set()), daemon=True).start()
-    assert done.wait(1), "cancel must not queue behind a blocked send"
+    assert done.wait(LONG_S / 4), "cancel must not queue behind a blocked send"
     release.set()
-    thread.join(2)
+    thread.join(LONG_S)
 
 
 def test_a_closed_reader_stops_observing_what_arrives_later(repo):
@@ -585,14 +591,14 @@ def test_a_closed_reader_stops_observing_what_arrives_later(repo):
     def source():
         yield "a\n"
         yield "b\n"
-        gate.wait(5)
+        gate.wait(LONG_S)
         yield '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{}}\n'
 
     lines = _serve._ObservedLines(source(), observed.append, 1)
     assert next(iter(lines)) == "a\n"
     lines.close()  # the consumer is gone while the source is still blocked
     gate.set()
-    lines.thread.join(5)
+    lines.thread.join(LONG_S)
     assert not lines.thread.is_alive()
     assert observed == [], "nothing arriving after close() is observed or kept"
 
@@ -701,11 +707,11 @@ def test_cancel_returns_only_after_a_frame_already_in_flight_has_been_delivered(
     sender = ProgressSender("t", slow)
     thread = threading.Thread(target=sender, args=("x",), daemon=True)
     thread.start()
-    assert entered.wait(2)
+    assert entered.wait(LONG_S)
     sender.cancel()
     assert len(delivered) == 1, "the in-flight frame finished before cancel returned"
     sender("after")
-    thread.join(2)
+    thread.join(LONG_S)
     assert len(delivered) == 1, "nothing is delivered after cancel returned"
 
 
