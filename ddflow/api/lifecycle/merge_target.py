@@ -39,6 +39,9 @@ def _what_to_land(
                 sha="",
                 dirty=[],
             )
+        # its merge outcome too: a landing that died before that is recorded by this very call
+        if it.gates.get("merge") is not None and _landed_before(repo, it, it.branch, target):
+            return _already_landed(it, target)
         wt = W.Worktree(
             item=it.id, path=W.load_path(repo, it.worktree), branch=it.branch, base=target
         )
@@ -64,6 +67,9 @@ def _branch_to_land(
     """
     if not branch:
         here, held = callers_tree(repo, cfg, st, it, called_from)
+        nowhere = held or here is None or not here.branch
+        if nowhere and _on_target(repo, it, target):
+            return _already_landed(it, target)
         if held:
             return O.refused(
                 "worktree.merged",
@@ -102,6 +108,8 @@ def _branch_to_land(
             dirty=[],
         )
     ahead = W.git(repo, "rev-list", "--count", f"{target}..{branch}")
+    if _landed_before(repo, it, branch, target):
+        return _already_landed(it, target)
     if ahead.ok and ahead.out.strip() == "0":
         return O.nothing(
             "worktree.merged",
@@ -111,6 +119,37 @@ def _branch_to_land(
             dirty=[],
         )
     return branch
+
+
+def _on_target(repo: Path, it, target: str) -> bool:
+    """Is the item's recorded landing in ``target``'s history now?"""
+    if not it.merged_sha:
+        return False
+    return W.git(repo, "merge-base", "--is-ancestor", it.merged_sha, target).ok
+
+
+def _landed_before(repo: Path, it, branch: str, target: str) -> bool:
+    """Has ``it`` landed on ``target``, with nothing on ``branch`` since? A squash leaves the
+    branch "ahead" for good, so its tip is compared with the head that landed too."""
+    if not _on_target(repo, it, target):
+        return False
+    return W.is_merged(repo, branch, target) or (
+        bool(it.merged_head) and W.rev(repo, branch) == it.merged_head
+    )
+
+
+def _already_landed(it, target: str) -> O.Outcome:
+    """The answer to a merge repeated after it landed (its first reply was lost, or it is run
+    twice)."""
+    return O.nothing(
+        "worktree.merged",
+        f"{it.id} is already merged into {target} as {it.merged_sha[:12]}: nothing to merge. "
+        f"What is left is `ddflow complete {it.id}` (`ddflow gate status {it.id}` shows what it "
+        f"still needs). To land another branch for it, name that with --branch.",
+        id=it.id,
+        sha=it.merged_sha,
+        dirty=[],
+    )
 
 
 def _outside_globs(repo: Path, it, target: str, branch: str, cfg) -> list[str] | None:

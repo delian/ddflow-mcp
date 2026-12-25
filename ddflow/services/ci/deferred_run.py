@@ -28,6 +28,7 @@ from .. import suitelock as SL
 from .. import testrunner as TRN
 from ..gates.deferred_outcome import awaits_red_proof_run, leaves_suite_to_run
 from ..gates.defs import load_gates
+from ..harnessreg import LEGACY_SESSION_ENV
 
 
 @dataclass(frozen=True)
@@ -269,6 +270,12 @@ def request_after_merge(
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
+#: Who the detached run is in the log: nobody's lane, so its temporary folder is its own too.
+RUN_AGENT = "deferred-run"
+#: What the run must not take from the lane that starts it: its name and its temporary folder
+#: (B-deferred-env). `api.tmp_scope` then gives it the folder of `RUN_AGENT`.
+_LANE_ENV = ("DDFLOW_AGENT", "DDFLOW_AGENT_FAMILY", *LEGACY_SESSION_ENV)
+_LANE_ENV += ("TMPDIR", "TMP", "TEMP", "PYTEST_DEBUG_TEMPROOT")
 
 
 def read_claim(path: Path) -> dict[str, Any] | None:
@@ -358,7 +365,8 @@ def start_if_due(
     if not go:
         return f"not due: {why}"
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
-    argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
+    argv = [sys.executable, "-m", "ddflow", "--agent", RUN_AGENT, "ci", "deferred", "--run"]
+    command = f"unset {' '.join(_LANE_ENV)}\n{shlex.join(argv)}"
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
     with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
@@ -372,7 +380,7 @@ def start_if_due(
             marker, json.dumps({"pid": proc.current_pid(), "host": jobs.host(), "at": now})
         )
         try:
-            pid = (spawn or jobs.launch)(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+            pid = (spawn or jobs.launch)(command, Path(repo), marker.with_name(RUN_LOG))
         except (OSError, RuntimeError):
             fsio.unlink(marker, missing_ok=True)
             raise

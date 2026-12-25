@@ -41,6 +41,7 @@ from ._core import (
     RESOURCE_BY_URI,
     RESOURCES,
     _default_agent,
+    _identity,
     _modern_identify_note,
     _surf,
     busy_after_s,
@@ -428,7 +429,9 @@ class _Handlers:
             except surf.AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
             # a fresh process gets what is left, not a bound of its own (0 would mean "none")
-            return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+            # a lane's tree does not make an unnamed caller the lane that ends (Bc77e8fc65a)
+            with _identity().tree_identity(call.name.removeprefix("ddflow_")):
+                return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""

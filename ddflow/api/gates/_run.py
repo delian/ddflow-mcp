@@ -36,6 +36,7 @@ from ...services.settlement import is_settlement
 from .._base import _load
 from ..gate_guard import guard_record
 from . import skip_findings as SKF
+from ._cancel import may_be_cancelled
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -419,6 +420,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
+            may_be_cancelled(marker, log, cfg),
             _run_identity(gate == "ci"),
             _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
@@ -426,7 +428,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
-        reason = f"the run was terminated by {stop.signame} before its command finished"
+        reason = G.why_ended(marker, stop.signame)
         _log, _cfg, now = _load(repo, agent)
         rec = now.items[item].gates.get(gate) if item in now.items else None
         if _recorded_since(rec, started_at):

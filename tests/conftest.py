@@ -162,11 +162,11 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _standards_pass_needs_no_reviewer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`[gates].standards_needs_reviewer` (default on) records a `standards` pass that names no
-    reviewer as `partial`; the suite's many tests hand-record a bare standards pass to walk a
-    pipeline. tests/test_standards_reviewer_family.py turns it back on."""
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
+def _standards_rule_as_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[gates].standards_needs_reviewer` stays at its default: a value the runner's shell carries
+    would loosen it for a person's command, and be dropped with a warning from an agent's
+    (B9cca7478fe). A test that hand-records a `standards` pass names a reviewer."""
+    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -244,6 +244,7 @@ CALLER_IDENTITY_VARS = (
     "CLAUDE_SESSION_ID",
     "CLAUDE_CODE_SESSION_ID",
     "GEMINI_SESSION_ID",
+    "CLAUDECODE",  # a harness marker: ddflow would take every test command for an agent's
 )
 
 
@@ -347,7 +348,7 @@ def pass_pipeline(
         if gate in omit:
             continue
         extra = ["--evidence", f"{gate} evidence"]
-        if gate in ("rubber_duck", "critic"):
+        if gate in ("rubber_duck", "critic", "standards"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
     run_setup(repo, *records)
