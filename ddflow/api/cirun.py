@@ -16,6 +16,7 @@ from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services import deferred as D
+from ..services import eventcommit as EC
 from ..services import mainwatch as MW
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
@@ -579,6 +580,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     }
     if state == D.UNAVAILABLE:
         record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
+    if result.ran:  # the detached run is no lane: no later door of its own commits its events
+        data |= EC.commit_at(_log, cfg, "complete", "scheduled whole-suite run")
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
