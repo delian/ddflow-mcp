@@ -86,6 +86,15 @@ class State:
     #: job id -> its last `schedule_fire.FIRES_KEPT` fires (`schedule.fire.claimed` / `.finished`):
     #: {"key", "state", "scheduled", "claimed_now", "ttl_s", "finished_now", "reason", "claims", ...}.
     schedule_fires: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: job id -> when its clock last started: the event that enabled it or changed its triggers.
+    #: Beside the definition, not in it, so a definition's digest does not move with it.
+    schedule_armed: dict[str, str] = field(default_factory=dict)
+    #: job id -> {the text of an `in` trigger: the instant it falls due}, as stored when the clock
+    #: started; empty for a record of an older ddflow (the start above then stands in).
+    schedule_due: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: job id -> {digest of its triggers: {"now", "at", "by", "due"}}: when a tick first saw a job
+    #: that a FILE defines, and which agent's (`schedule.seen`); the first sighting stands.
+    schedule_seen: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     #: `trigger.evaluated`: the last TRIGGER_RUNS_KEPT evaluator runs, oldest first.
     trigger_runs: list[dict[str, Any]] = field(default_factory=list)
     #: `repo:ID` -> what `ddflow external sync` last OBSERVED of an item in a sibling
