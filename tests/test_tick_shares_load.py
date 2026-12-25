@@ -351,10 +351,15 @@ def test_a_cut_schedule_tick_starts_no_further_stage(proj, monkeypatch):
         ST, "STAGES", {"one": lambda e, r: seen.append(1), "two": lambda e, r: seen.append(2)}
     )
     log, cfg, _st = _load(proj, ME)
-    from ddflow.adapters.clock import DEFAULT
+    clk = FakeClock()
 
-    env = ST.TickEnv(proj, cfg, log, DEFAULT, out_of_time=lambda: bool(seen))
-    assert ST.run(env).stopped.startswith("budget") and seen == [1]
+    def one(env, rep):
+        seen.append(1)
+        clk.advance(1000)  # its last job ran past the budget: nothing in the stage says so
+
+    ST.STAGES["one"] = one
+    rep = ST.run(ST.TickEnv(proj, cfg, log, clk))  # `ddflow schedule tick`: its own budget
+    assert (rep.stopped, seen) == (ST.SPENT, [1])
 
 
 def test_no_job_starts_after_the_command_went_on(proj, monkeypatch):
