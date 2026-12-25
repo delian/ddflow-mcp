@@ -104,6 +104,8 @@ def _branch_to_land(
             dirty=[],
         )
     ahead = W.git(repo, "rev-list", "--count", f"{target}..{branch}")
+    if ahead.ok and ahead.out.strip() == "0" and it.merged_sha:
+        return _already_landed(it, target)  # the same call again, or from the same tree
     if ahead.ok and ahead.out.strip() == "0":
         return O.nothing(
             "worktree.merged",
