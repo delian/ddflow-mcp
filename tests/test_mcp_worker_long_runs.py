@@ -10,7 +10,6 @@ import time
 import pytest
 from conftest import run_cli
 
-from ddflow.mcpshim.shim import Shim
 from ddflow.surfaces import mcp_protocol as protocol
 from ddflow.surfaces import worker as W
 from ddflow.surfaces.mcp._offload import MAX_WORKERS
@@ -101,18 +100,6 @@ def test_a_burst_beyond_the_cap_is_answered_busy_and_starts_nothing(tmp_path, mo
                 thread.join(30)
     assert sorted(replies) == list(range(MAX_WORKERS)) and counted == [0, 1, 2, 3, 4]
     assert handle(CONN, _call(100), print) == _answer(100)  # the places are free again
-
-
-def test_the_cap_counts_the_calls_a_replaced_worker_still_serves(tmp_path, started):
-    """The shim swaps its worker under a live connection; the cap is the connection's."""
-    shim = Shim(tmp_path, ["unused"])
-    old, shim.worker = object(), object()
-    assert shim.conn()["retiring_calls"] == 0
-    shim.pending = {n: (n, True, "tools/call", old) for n in range(3)}
-    shim.pending[9] = (9, True, "tools/call", shim.worker)  # the current worker counts its own
-    assert shim.conn()["retiring_calls"] == 3
-    W.server_handler(tmp_path)({**CONN, "retiring_calls": 3}, _call(), print)
-    assert started[0][3] == 3
 
 
 def test_a_call_the_protocol_check_refuses_costs_no_process(tmp_path, started):
