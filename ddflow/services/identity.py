@@ -177,16 +177,31 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     return AgentId(default_agent_id(root), "derived")
 
 
-#: Whether this CLI invocation resolves the lane-tree rule. Every invocation sets it (`Ctx`), so
-#: nothing leaks from one in-process command to the next. A command that ENDS the caller's own
-#: hold (`stop`, `pause`, `release`) turns it off: standing in a lane's tree must not make the
-#: caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` still applies.
+#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
+#: lane's tree names the holder for every other command; for these the caller keeps the
+#: tree-derived identity, which holds nothing. The CLI (`Ctx`) and the MCP server both read it.
+ENDS_A_HOLD = frozenset({"stop", "pause", "release"})
+
+#: Whether this call resolves the lane-tree rule. Every CLI invocation sets it (`Ctx`) and every
+#: MCP call holds it for itself (`tree_identity`), so nothing leaks from one in-process command
+#: to the next. A command of `ENDS_A_HOLD` turns it off: standing in a lane's tree must not make
+#: the caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` applies.
 _TREE_RULE: ContextVar[bool] = ContextVar("ddflow_tree_identity_rule", default=True)
 
 
 def allow_tree_identity(allowed: bool) -> None:
     """Decide, for the rest of this CLI invocation, whether the lane-tree rule applies."""
     _TREE_RULE.set(allowed)
+
+
+@contextmanager
+def tree_identity(command: str) -> Iterator[None]:
+    """The lane-tree rule as ``command`` has it, for the calls made inside: one MCP tool call."""
+    token = _TREE_RULE.set(command not in ENDS_A_HOLD)
+    try:
+        yield
+    finally:
+        _TREE_RULE.reset(token)
 
 
 def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
