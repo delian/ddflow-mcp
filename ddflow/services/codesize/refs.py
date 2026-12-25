@@ -66,6 +66,8 @@ class _Collector:
         self.known = known
         self.loader = loader  # this module loads modules by name
         self.aliases: dict[str, str] = {}
+        #: What each imported local name stands for, as a module name.
+        self.bound: dict[str, str] = {}
 
     def collect(self, node: ast.AST) -> Refs:
         refs = Refs()
@@ -109,17 +111,15 @@ class _Collector:
         found = {self.package}
         for arg in [*node.args, *(k.value for k in node.keywords)]:
             if isinstance(arg, ast.Attribute) and arg.attr == "__path__":
-                named = _dotted(arg.value)
-                named = self.aliases.get(named, named)
-                matched = {m for m in self.known if f".{m}".endswith(f".{named}")}
-                # `d.plugins` under an aliased parent: keep every module of that last name.
-                last = f".{named.rpartition('.')[2]}"
-                found |= matched or {m for m in self.known if f".{m}".endswith(last)}
+                head, dot, rest = _dotted(arg.value).partition(".")
+                full = f"{self.bound.get(head, head)}{dot}{rest}"
+                found |= {m for m in self.known if f".{m}".endswith(f".{full}")}
         return found
 
     def _import(self, node: ast.Import | ast.ImportFrom, refs: Refs) -> None:
         if isinstance(node, ast.Import):
             refs.modules |= {a.name for a in node.names}
+            self.bound.update({a.asname: a.name for a in node.names if a.asname})
             return
         base = node.module or ""
         if node.level:
@@ -129,6 +129,7 @@ class _Collector:
         refs.modules.add(base)
         for alias in node.names:
             refs.modules.add(f"{base}.{alias.name}")
+            self.bound[alias.asname or alias.name] = f"{base}.{alias.name}"
             if alias.asname:
                 self.aliases[alias.asname] = alias.name
 
