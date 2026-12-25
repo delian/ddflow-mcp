@@ -118,6 +118,26 @@ def usable(row: Any) -> Usable:
     return Usable(samples, gone, only_throttled=True)
 
 
+def load(repo: Path | str) -> dict[str, Any]:
+    """The store, or an empty one when it is absent or corrupt (a bad file or row never blocks a
+    run): only well-formed rows survive."""
+    try:
+        data = json.loads(path(repo).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _empty()
+    if not (isinstance(data, dict) and isinstance(data.get("tests"), dict)):
+        return _empty()
+    if not isinstance(data.get("files"), dict):
+        return _empty()
+    run = data.get("run")
+    return {
+        "schema": SCHEMA,
+        "run": run if isinstance(run, int) and not isinstance(run, bool) else 0,
+        "tests": _clean_rows(data["tests"]),
+        "files": _clean_rows(data["files"]),
+    }
+
+
 def _size(data: dict[str, Any]) -> int:
     return len(json.dumps(data, separators=(",", ":")))
 
