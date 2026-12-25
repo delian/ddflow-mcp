@@ -377,7 +377,7 @@ COMMANDS: tuple[Command, ...] = (
             "--max-runs": "the run budget is the operator's, set at a terminal; the default 200 bounds an agent's call (tools/list byte budget)",
             "--members": "the member search runs tests per subset for minutes and is started by ddflow itself or at a terminal (tools/list byte budget)",
         },
-        call=lambda repo, a, agent: _bisect(repo, a),
+        call=_bisect,
         payload=(
             "state",
             "victim",
