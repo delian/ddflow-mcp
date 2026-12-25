@@ -14,11 +14,12 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
 3. **Asking the operator.** ddflow does not read a typed answer from this harness. Post the
    request at once as plain text with the command the operator can run in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
-   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
-   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
-   open, repeat it at the end of your turn. Only when nothing else is left to do, put it in
-   `request_user_input_async` where your session offers it, then run
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs that command themselves there. Say when it expires and what waits for it, and
+   keep working. Wait in the background with `ddflow wait --approval ID`; with no background
+   jobs, never wait in the foreground: look at `ddflow approvals show ID` between steps. While
+   it is open, repeat it at the end of your turn. Only when nothing else is left to do, put it
+   in `request_user_input_async` where your session offers it, then run
    `ddflow approvals attest ID`, which records the answer.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.

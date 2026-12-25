@@ -19,10 +19,11 @@ Only the items below differ.
 3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
    once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
-   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
-   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
-   open, repeat it at the end of your turn.
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs that command themselves there. Say when it expires and what waits for it, and
+   keep working. Wait in the background with `ddflow wait --approval ID`; with no background
+   jobs, never wait in the foreground: look at `ddflow approvals show ID` between steps. While
+   it is open, repeat it at the end of your turn.
 4. **File references.** `@file` / `@folder` in chat; plain paths in tool calls.
 5. **Where the rules live.** Cursor's precedence is
    *Team Rules > Project Rules > User Rules > `.cursorrules` > `AGENTS.md`*, so

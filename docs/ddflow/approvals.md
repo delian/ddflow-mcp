@@ -49,7 +49,8 @@ is open, and takes other work while it waits in the background; it opens a quest
 else is left to do. A subagent hands its request to its parent. How you answer in the chat depends
 on what ddflow can read there: in Claude Code you type `approve ID DIGEST` or `deny ID DIGEST`, the
 line the message ends with; in Kilo and Codex you answer in the question tool; from opencode and
-every other harness no chat answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal. After a chat answer
+every other harness no chat answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal.
+A tier-3 act cannot be approved this way: you run that command yourself there. After a chat answer
 the agent runs `ddflow approvals attest ID`, which records it. The typed line is for approvals only:
 a question that is not an approval has no typed form and is answered in the question tool or with
 `ddflow approvals answer ID --text ...`. The wording is the `approvals` prompt: `ddflow prompts show

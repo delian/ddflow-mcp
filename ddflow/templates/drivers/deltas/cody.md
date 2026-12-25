@@ -14,10 +14,11 @@ Only the items below differ.
 4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
    once in a plain message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
-   `ddflow approvals answer ID --text ...`). Say when it expires and what waits for it, and keep
-   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
-   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
-   open, repeat it at the end of your turn.
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs that command themselves there. Say when it expires and what waits for it, and
+   keep working. Wait in the background with `ddflow wait --approval ID`; with no background
+   jobs, never wait in the foreground: look at `ddflow approvals show ID` between steps. While
+   it is open, repeat it at the end of your turn.
 5. **Where the rules live.** Whether Cody reads `AGENTS.md` is **not documented either
    way** in its current docs, so do not assume it does. Treat the shell surface as
    primary here: `ddflow brief`, `ddflow next`, `ddflow claim`.

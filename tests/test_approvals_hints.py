@@ -527,3 +527,12 @@ def test_kilo_names_the_terminal_answer_beside_the_question_tool():
 
 def test_opencode_is_told_to_wait_for_the_terminal_answer_only():
     assert "do not wait for one" not in _asking("opencode")
+
+
+def test_whoever_names_the_terminal_command_says_where_it_does_not_work():
+    """A tier-3 act needs level L4: `approvals approve` at a terminal is recorded and then refused."""
+    texts = {f.stem: _asking(f.stem) for f in DELTAS.glob("*.md")}
+    texts["guide"] = " ".join((DOCS / "approvals.md").read_text().split())
+    for name, text in texts.items():
+        if "`ddflow approvals approve ID --digest DIGEST`" in text:
+            assert "A tier-3 act cannot be approved this way" in text, name
