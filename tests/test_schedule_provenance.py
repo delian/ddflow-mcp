@@ -57,6 +57,45 @@ def test_a_file_job_names_who_saw_it_first_and_who_saw_its_triggers_change(proj,
     o = _shown(proj, "yearly", clk)
     assert o["created"]["by"] == "lane-a"
     assert o["changed"]["by"] == "lane-b" and o["changed"]["fields"] == ["triggers"]
+    code, text, err = run_cli(proj, "schedule", "list")
+    line = next(ln for ln in text.splitlines() if ln.startswith("yearly"))
+    assert code == 0 and "made by" not in line and "  changed by" not in line, (line, err)
+    assert "first seen by lane-a" in line and "new triggers first seen by lane-b" in line
+    text = run_cli(proj, "schedule", "show", "yearly")[1]
+    assert "by lane-b (triggers, first seen by a tick)" in text
+
+
+def test_a_file_job_never_shows_an_older_sighting_as_its_last_change(proj, runs):  # noqa: F811
+    """Only the first sighting of each set of triggers is recorded."""
+    clk = now_clock()
+    for every, agent in (("1d", "lane-a"), ("2d", "lane-b")):
+        _file_job(proj, "yearly", f'every = "{every}"')
+        _tick(proj, clk, agent)
+        clk.advance(MINUTE)
+    _file_job(proj, "yearly", 'every = "1d"')  # changed back
+    assert _shown(proj, "yearly", clk)["changed"] == {
+        "fields": ["triggers"],
+        "how": "changed back to earlier triggers; when is not recorded",
+    }
+    _file_job(proj, "yearly", 'every = "3d"')  # and changed again, no tick yet
+    o = _shown(proj, "yearly", clk)
+    assert o["changed"] == {"fields": ["triggers"], "how": "not seen by a tick yet"}
+    assert o["created"]["by"] == "lane-a"
+    text = run_cli(proj, "schedule", "show", "yearly")[1]
+    assert "changed   triggers, not seen by a tick yet" in text
+
+
+def test_every_run_that_ended_says_how_long_it_took(proj):  # noqa: F811
+    define(proj, "audit")
+    log = EventLog(proj, "lane-a")
+    for n, outcome in enumerate(("unavailable", "awaiting_approval", "failed", "interrupted")):
+        base = {"job": "audit", "key": f"audit@{n}", "now": 1000.0, "via": "tick"}
+        log.append("schedule.fire.claimed", "audit", {**base, "scheduled": "", "ttl_s": 9})
+        log.append(
+            "schedule.fire.finished", "audit", {**base, "outcome": outcome, "took_s": 7.0 - n}
+        )
+    took = [h.get("took_s") for h in _shown(proj, "audit", now_clock())["history"]]
+    assert took == [7.0, 6.0, 5.0, None], "when an interrupted run ended, nobody knows"
 
 
 def test_a_config_pass_says_that_nothing_records_its_creation(proj):  # noqa: F811
@@ -143,3 +182,13 @@ def test_the_terminal_says_it_in_words_and_json_carries_it(proj):  # noqa: F811
     assert "changed by ben" in line
     code, text, err = run_cli(proj, "--json", "schedule", "show", "audit")
     assert json.loads(text)["observed"]["history"][0]["by"] == "lane-a"
+
+
+def test_a_file_job_without_a_time_trigger_promises_no_sighting(proj):  # noqa: F811
+    """No tick ever records one: such a job counts from its last run."""
+    d = proj / ".ddflow" / "schedules"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "sweep.toml").write_text('id = "sweep"\ncadence = { every_tasks = 3 }\n')
+    o = _shown(proj, "sweep", now_clock())
+    assert o["created"] == {"how": "in a file; nothing records who wrote it"}
+    assert o["changed"] == {}

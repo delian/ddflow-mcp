@@ -228,9 +228,9 @@ def _minute(iso: str) -> str:
 
 def _who(e: dict[str, Any]) -> str:
     """`<minute> by <who> (<what>)` of a creation or a change; the words alone when no time is known."""
+    what = ", ".join([*(e.get("fields") or []), *([e["how"]] if e.get("how") else [])])
     if not e.get("at"):
-        return e.get("how", "-")
-    what = ", ".join(e.get("fields") or []) or e.get("how", "")
+        return what or "-"
     return f"{_minute(e['at'])} by {e.get('by') or '-'}" + (f" ({what})" if what else "")
 
 
@@ -259,10 +259,14 @@ def _tail(o: dict[str, Any]) -> str:
     parts = [f"last {_minute(o.get('last_run', ''))}", f"next {_minute(o.get('next_run', ''))}"]
     if o.get("last_fire"):
         parts.append(_fire(o["last_fire"]))
-    if (o.get("created") or {}).get("by"):
-        parts.append(f"made by {o['created']['by']}")
-    if (o.get("changed") or {}).get("by"):
-        parts.append(f"changed by {o['changed']['by']}")
+    # a job in a file: a tick saw it, which says nothing about who wrote it
+    for key, wrote, saw in (
+        ("created", "made", "first seen"),
+        ("changed", "changed", "new triggers first seen"),
+    ):
+        e = o.get(key) or {}
+        if e.get("by"):
+            parts.append(f"{saw if e.get('how') else wrote} by {e['by']}")
     if o.get("late_by_s"):
         parts.append(f"late {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
     if o.get("failures_in_a_row"):

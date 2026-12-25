@@ -15,9 +15,12 @@ from ..core import clock
 from ..core import schedule_fire as SF
 from ..core.model import State
 from . import schedule as SV
+from . import schedule_spec as SP
 
 FIRST_SEEN = "first seen by a tick"
 UNSEEN = "not seen by a tick yet"
+IN_A_FILE = "in a file; nothing records who wrote it"
+CHANGED_BACK = "changed back to earlier triggers; when is not recorded"
 SETTING = "a setting in [cadence]"
 
 
@@ -34,14 +37,28 @@ def origin(st: State, d: SV.Defined) -> dict[str, dict[str, Any]]:
         return {"created": {"at": d.job.at, "by": d.job.by}, "changed": changed}
     if d.source == SV.SOURCE_CADENCE:
         return {"created": {"how": SETTING}, "changed": {}}
-    seen = sorted(st.schedule_seen.get(jid, {}).values(), key=lambda e: e["now"])
+    if not SP.triggers_of(d.job):  # no tick records a sighting of it
+        return {"created": {"how": IN_A_FILE}, "changed": {}}
+    seen = st.schedule_seen.get(jid, {})
     if not seen:
         return {"created": {"how": UNSEEN}, "changed": {}}
-    first, last = ({"at": _iso(e["now"]), "by": e["by"]} for e in (seen[0], seen[-1]))
-    return {
-        "created": {**first, "how": FIRST_SEEN},
-        "changed": {**last, "fields": ["triggers"], "how": FIRST_SEEN} if len(seen) > 1 else {},
-    }
+    first = min(seen.values(), key=lambda e: e["now"])
+    return {"created": _sighting(first), "changed": _file_change(seen, first, d)}
+
+
+def _sighting(e: Mapping[str, Any]) -> dict[str, Any]:
+    return {"at": _iso(e["now"]), "by": e["by"], "how": FIRST_SEEN}
+
+
+def _file_change(seen: Mapping[str, Any], first: Mapping[str, Any], d: SV.Defined) -> dict:
+    """What is known of the last change of a file job's triggers. Only the first sighting of each set
+    of triggers is recorded, so a set that came back, or that no tick saw yet, has no time."""
+    present = seen.get(SP.trigger_digest(d.job))
+    if present is None:
+        return {"fields": ["triggers"], "how": UNSEEN}
+    if any(e["now"] > present["now"] for e in seen.values()):
+        return {"fields": ["triggers"], "how": CHANGED_BACK}
+    return {} if present is first else {**_sighting(present), "fields": ["triggers"]}
 
 
 def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
@@ -64,6 +81,6 @@ def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
     if state == SF.CLAIMED:
         row["age_s"] = round(max(0.0, now - float(began or 0.0)), 1)
         row["limit_s"] = float(e.get("ttl_s") or 0.0)
-    elif began and state in SF.RECORDED_AS_RUN:
+    elif began and state != SF.INTERRUPTED:  # when an interrupted run ended, nobody knows
         row["took_s"] = round(float(e.get("took_s") or 0.0), 1)
     return row
