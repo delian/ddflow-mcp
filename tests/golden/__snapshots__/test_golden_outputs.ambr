@@ -2778,6 +2778,24 @@
           `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling
           agent. Empty by default. `[ci].keep_env` does the same for the CI command
           alone.
+      gates.pycache_warm = ['pytest']   [default]
+          Modules a command gate precompiles into its private bytecode cache before
+          the command, with hash-checked pycs, so that each Python process the command
+          starts does not compile them again. A module of the tree is never imported
+          (no project code runs before the command): its whole package is compiled,
+          together with what those sources import from outside the tree. Installed
+          modules are imported once to learn what they load. Name your project's main
+          packages and the test runner here. Only for a command that names one of
+          `[gates].pycache_warm_commands`; recorded in the gate evidence
+          (`pycache_warm`), and never changes the outcome. Empty turns it off.
+      gates.pycache_warm_commands = ['pytest', 'tox', 'nox', 'ddflow']   [default]
+          Command names that mark a gate command as running Python: a word of the
+          command with one of these base names makes the gate precompile
+          `[gates].pycache_warm` first. Add your own runner (for example `make`) when
+          it starts Python.
+      gates.pycache_warm_timeout_s = 180   [default]
+          The longest the precompiling of `[gates].pycache_warm` may take, in seconds,
+          before it is cut and the command runs as without it. 0 turns it off.
       gates.scrub_secret_names = 'warn'   [default]
           What a gate command and the CI command do about secret-shaped variables in
           the caller's environment (names matching `[gates].secret_name_patterns`:
