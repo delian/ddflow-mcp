@@ -65,7 +65,24 @@ def h_fire_finished(st: State, ev: Event) -> None:
     )
 
 
+def h_schedule_seen(st: State, ev: Event) -> None:
+    """`schedule.seen`: a tick saw a job that a file defines, with these triggers, for the first
+    time. A second sighting (another clone's, merged) changes nothing."""
+    d = ev.data
+    due = d.get("due")
+    st.schedule_seen.setdefault(ev.subject, {}).setdefault(
+        str(d.get("digest", "")),
+        {
+            "now": float(d.get("now", 0.0) or 0.0),
+            "at": ev.ts,
+            "by": ev.agent,
+            "due": dict(due) if isinstance(due, dict) else {},
+        },
+    )
+
+
 SCHEDULE_FIRE_HANDLERS = {
+    "schedule.seen": h_schedule_seen,
     "schedule.fire.claimed": h_fire_claimed,
     "schedule.fire.finished": h_fire_finished,
 }

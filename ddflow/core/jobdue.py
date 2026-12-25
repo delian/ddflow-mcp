@@ -98,6 +98,14 @@ class Facts:
     counted_at: Mapping[str, int] = field(default_factory=dict)
     #: job id -> when it was defined (epoch seconds, 0 unknown): the instant a never-run job was due from.
     defined_at: Mapping[str, float] = field(default_factory=dict)
+    #: job id -> the instant `in` and an unanchored `every` count from (epoch seconds): the last time the
+    #: job was enabled or its triggers changed, for a job in a file its first sighting. Absent: when it
+    #: was defined.
+    counts_from: Mapping[str, float] = field(default_factory=dict)
+    #: job id -> {the text of an `in` trigger: its due instant, as stored when its clock started}.
+    due_at: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+    #: job id -> when a job that a FILE defines was first seen: nothing scheduled before it runs.
+    first_seen: Mapping[str, float] = field(default_factory=dict)
     #: job id -> the instant a never-run BUILT-IN calendar pass makes its first real run
     #: (`core.firstrun`): first known plus its offset into the first interval. A job absent here has no
     #: grace and is due when never run, as before.
@@ -287,11 +295,12 @@ def _time(form: str) -> Kind:
         except SS.SpecError as exc:
             return Reading(due=False, problem=f"{form} {value!r}: {exc}")
         zone = f.zones.get(spec.zone or job.tz)
-        created = f.defined_at.get(job.id) or None
+        created = f.counts_from.get(job.id) or f.defined_at.get(job.id) or None
         last = _newest(f.runs.get(job.id, ()))
         try:
             if spec.one_shot:
-                return _one_shot(spec, job, f, zone, created)
+                stored = f.due_at.get(job.id, {}).get(str(value)) if form == "in" else None
+                return _one_shot(spec, job, f, zone, created, stored)
             return _recurring(spec, job, f, zone, created, last)
         except (SS.NoZone, SS.NoCreated) as exc:
             return Reading(due=False, problem=str(exc))
@@ -311,15 +320,24 @@ def _answers(run: Run, when: float) -> bool:
 
 
 def _one_shot(
-    spec: SS.Spec, job: JobSpec, f: Facts, zone: tzinfo | None, created: float | None
+    spec: SS.Spec,
+    job: JobSpec,
+    f: Facts,
+    zone: tzinfo | None,
+    created: float | None,
+    stored: float | None = None,
 ) -> Reading:
-    when = SS.instant_of(spec, zone=zone, created=created, on_gap=job.on_gap, on_fold=job.on_fold)
+    when = stored or SS.instant_of(
+        spec, zone=zone, created=created, on_gap=job.on_gap, on_fold=job.on_fold
+    )
     if when is None:
         return Reading(
             due=False, done=True, unit="instant"
         )  # a skipped DST gap: it will never fire
     if any(_answers(run, when) for run in f.runs.get(job.id, ())):
         return Reading(due=False, done=True, scheduled=when, unit="instant")
+    if when < f.first_seen.get(job.id, 0.0):
+        return Reading(due=False, problem="its time passed before ddflow first saw this file")
     if f.now < when:
         return Reading(due=False, next_at=when, unit="instant")
     return Reading(due=True, scheduled=when, ordinal=1, unit="instant")
@@ -334,9 +352,9 @@ def _recurring(
     last: Run | None,
 ) -> Reading:
     kw = {"zone": zone, "created": created, "on_gap": job.on_gap, "on_fold": job.on_fold}
-    lower = max(
-        created or 0.0, last.at if last else 0.0
-    )  # an occurrence at or before this is behind us
+    # an occurrence at or before this is behind us
+    since = f.defined_at.get(job.id, 0.0), f.first_seen.get(job.id, 0.0)
+    lower = max(*since, last.at if last else 0.0)
     newest = SS.prev_at_or_before(spec, f.now, **kw)
     if newest is not None and newest > lower:
         return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")
@@ -389,7 +407,7 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
     if not job.enabled:
         return _verdict(job, "disabled", "the job is disabled")
     if job.expires_at and f.now >= job.expires_at:
-        return _verdict(job, "expired", f"expired {clock.iso_at(job.expires_at)}")
+        return _expired(job, f)
     if job.max_runs and len(f.runs.get(job.id, ())) >= job.max_runs:
         return _verdict(job, "expired", f"already ran its {job.max_runs} run(s)")
     forms = [*job.cadence.items(), *job.triggers]
@@ -405,6 +423,24 @@ def evaluate(job: JobSpec, f: Facts) -> Verdict:
         readings.append(read(value, job, f))
     r = _combine(readings)
     return _occurrence(job, r, f) if r.due else _not_due(job, r)
+
+
+def _expired(job: JobSpec, f: Facts) -> Verdict:
+    """Past `expires_at`. A one-shot whose instant came before that and that nothing ran is named by its
+    run key, so the tick can record that it was skipped."""
+    ended = f"expired {clock.iso_at(job.expires_at)}"
+    for form, text in job.triggers:
+        r = KINDS[form](text, job, f) if form in ("at", "in") else None
+        if r is not None and r.due and r.scheduled is not None and r.scheduled < job.expires_at:
+            key = _key(job.id, r, 0.0)
+            return _verdict(
+                job,
+                "expired",
+                f"{ended}, before anything ran it",
+                run_key=key,
+                scheduled=r.scheduled,
+            )
+    return _verdict(job, "expired", ended)
 
 
 def _combine(readings: list[Reading]) -> Reading:

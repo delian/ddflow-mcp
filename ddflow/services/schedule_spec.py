@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..adapters.digest import of_obj
 from ..adapters.env import DEFAULT as ENV
+from ..core import clock
 from ..core import schedule_spec as SS
 from ..core.model import Schedule
 from . import schedule as SV
@@ -89,6 +91,26 @@ def triggers_of(job: Schedule) -> tuple[tuple[str, str], ...]:
     return tuple(out)
 
 
+def trigger_digest(job: Schedule) -> str:
+    """What a sighting of a file's job is recorded under: its time triggers and their zone."""
+    return of_obj([list(triggers_of(job)), job.tz], length=16)
+
+
+def due_of(job: Schedule, start: float) -> dict[str, str]:
+    """The due instant of each `in` trigger of ``job`` when its clock starts at ``start``, by the
+    trigger's text: stored in the event that starts the clock, so the promise made then stands."""
+    out: dict[str, str] = {}
+    for form, text in triggers_of(job):
+        if form == "in":
+            try:
+                when = SS.instant_of(SS.parse(form, text), created=start)
+            except SS.SpecError:
+                continue  # an unreadable spec is the evaluator's to report
+            if when is not None:
+                out[text] = clock.iso_at(when)
+    return out
+
+
 def is_one_shot(job: Schedule) -> bool:
     """Time triggers `at` / `in` only, and no cadence: a job that fires once."""
     forms = [form for form, _text in triggers_of(job)]
@@ -108,13 +130,14 @@ def switch_off_if_one_shot(log: Any, defined: Any) -> bool:
     return True
 
 
-def preview_job(job: Schedule, now: float, count: int = ECHO_COUNT) -> dict[str, Any]:
-    """What a write echoes for ``job``: its next fire times, local to its zone and UTC, and any warning
+def preview_job(
+    job: Schedule, now: float, count: int = ECHO_COUNT, *, created: float | None = None
+) -> dict[str, Any]:
+    """``created``: when the job's clock started (default: ``now``). What a write echoes for ``job``: its next fire times, local to its zone and UTC, and any warning
     of the grammar. Nothing for a job with no time trigger; a problem named when a zone is missing."""
     forms = triggers_of(job)
     if not forms:
         return {"next_fires": [], "warnings": []}
-    created = None
     fires: list[float] = []
     warnings: list[str] = []
     problems: list[str] = []

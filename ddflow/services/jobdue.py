@@ -121,7 +121,30 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
         zones=SP.zones_for([d.job for d in defs.jobs.values()]),
         first_runs=_first_runs(st, defs),
         settled=_settled(st),
+        **_clocks(st, defs, now),
     )
+
+
+def _clocks(st: State, defs: SV.Definitions, now: float) -> dict[str, dict]:
+    """Since when each job's times count. A job in a file that no tick has seen yet counts from
+    ``now``: it is not due before its first sighting is on record."""
+    start: dict[str, float] = {}
+    due: dict[str, dict[str, float]] = {}
+    seen_at: dict[str, float] = {}
+    for jid, d in defs.jobs.items():
+        if d.source == SV.SOURCE_LOG:
+            start[jid] = clock.epoch(st.schedule_armed.get(jid) or d.job.at, default=0.0)
+            stored = st.schedule_due.get(jid, {})
+        elif d.source == SV.SOURCE_CADENCE:
+            continue
+        else:
+            seen = st.schedule_seen.get(jid, {}).get(SP.trigger_digest(d.job), {})
+            start[jid] = seen_at[jid] = float(seen.get("now") or now)
+            stored = seen.get("due", {})
+        due[jid] = {
+            text: at for text, iso in stored.items() if (at := clock.epoch(iso, default=0.0))
+        }
+    return {"counts_from": start, "due_at": due, "first_seen": seen_at}
 
 
 def is_finished(cfg: Config, st: State, defs: SV.Definitions, jid: str, now: float) -> bool:
