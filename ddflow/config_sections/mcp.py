@@ -54,8 +54,9 @@ MCP_OUTPUT_SCHEMAS = ("off", "on")
 MCP_TASKS = ("off", "auto")
 #: `[mcp].on_upgrade`.
 MCP_ON_UPGRADE = ("notify", "reexec", "off")
-#: `[mcp].shim_hard_restart`, in the order of the shim's limit (0, 1, 2).
-MCP_HARD_RESTART = ("off", "on_upgrade", "auto")
+#: `[mcp].shim_hard_restart`. (The shim knows a third, `on_upgrade`: SU-upgrade-integration adds
+#: it here with the command that asks for it.)
+MCP_HARD_RESTART = ("off", "auto")
 #: A lane name of `[mcp].lane_tools` becomes part of a file name: no separators, and it starts
 #: with a letter or digit, so never a dot or an option-like dash.
 _LANE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -290,7 +291,7 @@ class McpConfig:
     )
     shim_hard_restart: str = knob(
         "off",
-        doc="Whether the shim may replace ITSELF when its own code changed on disk (a worker swap never does that). `off` (default): it never does; the shim log and `ddflow doctor` say to restart the agent. `on_upgrade`: only when an upgrade asks for it. `auto`: whenever its code changed. The process and the client's connection stay, with the negotiated protocol, the client, the declared agent and the listen streams; the next call is slower by one worker start. It waits until no call runs, first tries the new shim in a separate process, and on any doubt keeps the old one serving and says why. Tries are bounded by `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows, which cannot replace a process in place. Read by the shim from the interface snapshot, once per connection.",
+        doc="Whether the shim may replace ITSELF when its own code changed on disk (a worker swap never does that). `off` (default): it never does; the shim log and `ddflow doctor` say to restart the agent. `auto`: whenever its code changed. The process and the client's connection stay, with the negotiated protocol, the client, the declared agent and the listen streams; the next call is slower by one worker start. It waits until no call runs, first tries the new shim in a separate process, and on any doubt keeps the old one serving and says why. Tries are bounded by `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows, which cannot replace a process in place. Read by the shim from the interface snapshot, once per connection.",
         choices=MCP_HARD_RESTART,
         strictest=("off", "the process is never replaced; the agent is told to restart"),
     )

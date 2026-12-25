@@ -506,6 +506,7 @@ def test_the_source_look_interval_is_a_setting_of_its_own(tmp_path):
 
 
 def test_the_hard_restart_setting_reaches_the_shim_and_is_off_by_default(tmp_path):
+    from ddflow.config_sections.mcp import MCP_HARD_RESTART
     from ddflow.mcpshim import restart as RS
     from ddflow.surfaces import ifacesnap
 
@@ -513,7 +514,9 @@ def test_the_hard_restart_setting_reaches_the_shim_and_is_off_by_default(tmp_pat
     cfg = repo / ".ddflow" / "config.toml"
     cfg.parent.mkdir(exist_ok=True)
     assert ifacesnap.limits(_server(repo))["hard_restart"] == RS.OFF
-    for name, limit in (("off", RS.OFF), ("on_upgrade", RS.ON_UPGRADE), ("auto", RS.AUTO)):
+    limits = {"off": RS.OFF, "auto": RS.AUTO}
+    assert set(limits) == set(MCP_HARD_RESTART), "`on_upgrade` comes with what asks for it"
+    for name, limit in limits.items():
         cfg.write_text(f'[mcp]\nshim_hard_restart = "{name}"\n')
         assert ifacesnap.limits(_server(repo))["hard_restart"] == limit
 

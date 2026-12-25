@@ -943,6 +943,17 @@ def test_a_worker_that_died_before_the_restart_is_remembered(tmp_path, asked):
         assert len(asked) == count
 
 
+def test_a_connection_that_never_had_a_worker_hands_that_on(tmp_path, asked):
+    state = json.loads(RS.dumps(_shim(tmp_path).restart.state()))
+    assert state["digest"] is None
+    after = _shim(tmp_path)
+    after.restart.adopt(state)
+    RS.new_worker(after, _worker("a"))
+    assert asked == [], "its first worker is no change, restarted or not"
+    RS.new_worker(after, _worker("b"))
+    assert asked == [1]
+
+
 def test_the_first_worker_of_a_connection_is_no_change_and_a_swap_tells_for_itself(tmp_path, asked):
     shim = _shim(tmp_path)
     RS.new_worker(shim, _worker("a"))

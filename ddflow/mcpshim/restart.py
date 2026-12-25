@@ -89,7 +89,7 @@ class Restart:
         self.done: deque[float] = deque()  # when this connection restarted (across the execs)
         self.refused = ""
         self.trial = False
-        #: The digest of the interface the client was last told of; None: of none yet, "": unknown.
+        #: The digest of the interface the client was last told of; None: it had no worker yet.
         self.told: str | None = None
 
     # -- asking -------------------------------------------------------------------------------
@@ -280,7 +280,7 @@ class Restart:
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": self.told or "",
+                "digest": self.told,
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,
@@ -298,7 +298,8 @@ class Restart:
         subs = ann.get("subs") if isinstance(ann, dict) else None
         ok = (
             data.get("form") == FORM
-            and all(isinstance(data.get(k), str) for k in ("protocol", "connection", "digest"))
+            and all(isinstance(data.get(k), str) for k in ("protocol", "connection"))
+            and ("digest" in data and isinstance(data["digest"], (str, type(None))))
             and isinstance(data.get("client_info"), dict)
             and isinstance(data.get("done"), list)
             and isinstance(ann, dict)
