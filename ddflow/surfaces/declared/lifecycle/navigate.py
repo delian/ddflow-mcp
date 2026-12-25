@@ -582,9 +582,9 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "job",
-                help="Wait for a JOB instead of an item, lease or approval: the run handle a detached review (`ddflow review --detach`) returns, until its process is over and the round is recorded. Ready then means read the round (next_actions) and act on it.",
-                cli_help="wait for a job (a detached review's run handle) instead of an item, lease or "
-                "approval: until its process is over and its round is recorded",
+                help="Wait for a JOB instead of an item, lease or approval, until it is over: the run handle a detached review (`ddflow review --detach`) returns, which is ready once its round is recorded, or any other job id, whatever its exit code. next_actions names the round or the log to read.",
+                cli_help="wait for a job instead of an item, lease or approval, until it is over: a detached "
+                "review's run handle (ready once its round is recorded) or any other job id",
                 default="",
             ),
             Param(
