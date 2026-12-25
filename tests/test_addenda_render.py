@@ -9,9 +9,11 @@ import json
 import re
 import time
 
+import _cli_helpers as CLI
 import pytest
-from conftest import run_cli
+from conftest import run_cli, run_setup
 
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
 OK = 0
@@ -117,28 +119,28 @@ def test_brief_without_new_reports_has_no_such_heading(proj):
     assert "new report" not in text
 
 
-def test_brief_with_many_reports_stays_within_its_budget(proj):
+def test_brief_with_many_reports_stays_within_its_budget(proj, monkeypatch):
+    starts, run = [], CLI.subprocess.run
+    monkeypatch.setattr(CLI.subprocess, "run", lambda *a, **kw: starts.append(a) or run(*a, **kw))
     run_cli(proj, "claim", "P1.T1", "--no-worktree", agent="a")
     for i in range(30):
         _addition(proj, "P1.T1", f"report {i} " + "padding " * 200)
-    for i in range(40):
-        assert (
-            run_cli(
-                proj,
-                "lesson",
-                "add",
-                "--title",
-                f"Lesson {i} " + "padding " * 40,
-                "--rule",
-                "x " * 200,
-            )[0]
-            == OK
-        )
+    # In one process: 40 of their own took the test past its 420 s on a busy host (B302c514438).
+    run_setup(
+        proj,
+        *(
+            ["lesson", "add", "--title", f"Lesson {i} " + "padding " * 40, "--rule", "x " * 200]
+            for i in range(40)
+        ),
+    )
+    assert len(fold(_log(proj).read_all(), strict=False).lessons) == 40
     out = run_cli(proj, "--json", "brief", "--item", "P1.T1", agent="a")[1]
     data = json.loads(out)
     assert data["brief"].startswith("## 30 new reports on your item")
     assert "more: `ddflow show P1.T1`" in data["brief"]
     assert data["approx_tokens"] <= 1200 * 1.1
+    # claim, the setup, brief: each start costs seconds on a busy host
+    assert len([a for a in starts if "ddflow" in str(a)]) <= 5, len(starts)
 
 
 def test_heartbeat_and_gate_status_mention_the_count(proj):
