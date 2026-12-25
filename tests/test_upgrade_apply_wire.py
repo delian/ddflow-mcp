@@ -86,7 +86,8 @@ def test_json_carries_the_plan_that_is_left_and_what_the_apply_did(old: Path) ->
 
     body = json.loads(out)
     assert code == 0
-    assert set(body) == {*UP_FIELDS, "applied"}
+    assert set(body) == {*UP_FIELDS, "applied", "servers"}
+    assert body["servers"] == [], "no MCP server runs for this project"
     assert body["categories"]["hooks"] == [] and body["total"] > 0
     assert body["applied"]["backup"] and body["applied"]["results"]
     assert body["applied"]["to"] == "0.0.0", "a partial apply keeps the project's version"
