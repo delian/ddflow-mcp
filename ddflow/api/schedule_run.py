@@ -3,8 +3,8 @@ one-shot's self-disable (SJ-time-spec).
 
 A run is a `cadence.ran` event under the job's id, as the built-in passes always were. What this adds:
 the evidence carries the RUN KEY of the occurrence the run answered (so that occurrence is done, however
-the clock moves), and a one-shot (`at` / `in` only) that has run is switched off (`enabled = false`; its
-runs stay in the log). A job defined by a file or `[cadence]` cannot be rewritten by an event without
+the clock moves), and a one-shot (`at` / `in` only) with no time left to run is switched off (`enabled =
+false`; its runs stay in the log). A job defined by a file or `[cadence]` cannot be rewritten by an event without
 replacing its whole definition, so it is not touched: the evaluator reports a one-shot that ran `done`
 and never due again either way.
 """
@@ -32,5 +32,7 @@ def record_run(repo: Path, jid: str, *, note: str = "", agent: str = "") -> O.Ou
     verdict = next((v for v in JD.evaluate(cfg, st, defs, CLOCK.wall()) if v.job == jid), None)
     key = verdict.run_key if verdict is not None and verdict.due else ""
     log.append("cadence.ran", jid, {"result": "", "evidence": {"note": note, "key": key}})
-    disabled = SP.switch_off_if_one_shot(log, d)
+    _log, _cfg, st = _load(repo, agent)  # with the run just recorded
+    finished = JD.is_finished(cfg, st, SV.definitions(repo, cfg, st), jid, CLOCK.wall())
+    disabled = finished and SP.switch_off_if_one_shot(log, d)
     return O.ok("cadence.ran", cadence=jid, run_key=key, disabled=disabled, due=[])
