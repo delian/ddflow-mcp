@@ -92,6 +92,8 @@ def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> 
 #: A `` `ddflow ...` `` follow-up command in a route (the verbatim line the agent re-runs),
 #: matched only when it never carries a ``--repo``: a command that already names one keeps it.
 _CMD = re.compile(r"`ddflow [^`]*`")
+#: The command inside one: what `ddflow pause` keeps for whoever resumes.
+_LATER = re.compile(r"--next '(ddflow [^']*)'")
 
 
 def _name_repo(text: str, repo: Path | str) -> str:
@@ -113,6 +115,9 @@ def _name_repo(text: str, repo: Path | str) -> str:
         span = m.group(0)
         if "--repo" in span:
             return span
+        if later := _LATER.search(span):  # a command kept for later is run from anywhere too
+            kept = shlex.quote(f"{later[1]} --repo {quoted}")
+            span = f"{span[: later.start()]}--next {kept}{span[later.end() :]}"
         return span[:-1] + f" --repo {quoted}`"
 
     return _CMD.sub(_add, text)

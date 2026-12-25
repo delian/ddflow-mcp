@@ -80,7 +80,7 @@ def _ask_event(lane: str, item: str, ask: Mapping[str, Any]) -> tuple[str, dict[
     nxt = (
         f"ddflow approvals ask {ask['id']} (a person answers it); then `ddflow spawn wait`"
         if is_q
-        else f"ddflow approvals pending (a person answers: {HI.terminal_answer(ask['id'], ask.get('min_level', 0))})"
+        else f"ddflow approvals pending (a person answers: {HI.terminal_answer(ask['id'], ask['min_level'])})"
     )
     return f"ask:{ask['id']}", {
         "lane": lane, "item": item, "reason": "question" if is_q else "approval",

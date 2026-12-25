@@ -20,6 +20,7 @@ from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixt
 from ddflow.adapters import notify as NOTIFY
 from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_relay as RELAY
+from ddflow.api import spawn_any as SPAWN
 from ddflow.core.model import fold
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
@@ -556,7 +557,10 @@ def _t3_texts(repo, log, cfg) -> dict[str, str]:
         "pending": VIEW.answer_form(row),
         "brief": VIEW.pending_line(state).split(". `ddflow approvals pending`")[0],
         "digest": f"{entry.command} {entry.answer}",
-        "lane event": ATTENTION._ask_event("lane", "", row)[1]["next"],
+        # the row as `ddflow spawn wait` builds it, not the whole one
+        "lane event": ATTENTION._ask_event("lane", "", SPAWN._facts(repo, "bot", "")[1][0])[1][
+            "next"
+        ],
         "requested": H.terminal_answer(row["id"], row["min_level"]),
     }
 
@@ -626,3 +630,18 @@ def test_a_cloud_agents_ask_carries_the_same_facts(harness):
 def test_a_run_nobody_answers_leaves_the_way_to_resume(harness):
     first = _asking(harness).split("Elsewhere")[0]
     assert "`ddflow pause ITEM" in first and "ends the run" in first
+
+
+@pytest.mark.parametrize("root", ["/worktrees/WT", "/home/agent/My Repo", "/it's here"])
+def test_the_saved_resume_command_reaches_the_same_log(root, monkeypatch):
+    """`ddflow pause --next` keeps a command for later: it needs the repo as the rest do."""
+    texts = [H.route(GOOD, repo=Path(root)), H.route(repo=Path(root))]
+    monkeypatch.setattr(H, "_render", lambda *a, **k: "")
+    texts.append(H.route(GOOD, repo=Path(root)))
+    for text in texts:
+        pause = shlex.split(re.search(r"`(ddflow pause [^`]*)`", text)[1])
+        saved = shlex.split(pause[pause.index("--next") + 1])
+        assert saved[:3] == ["ddflow", "wait", "--approval"]
+        assert saved[-2:] == ["--repo", root] and pause[-2:] == ["--repo", root]
+        assert saved.count("--repo") == 1
+    assert "--repo" not in H.route(GOOD)
