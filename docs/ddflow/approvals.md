@@ -43,6 +43,14 @@ dedupe and `approvals withdraw` are per requester too.
 A lane's open question (not a gated command) takes the same channels: `ddflow approvals question`
 files it, and `ddflow wait --approval ID` returns the answer. See [question-relay.md](question-relay.md).
 
+**A question never stops the work** (decision `D105d35364c`). An agent posts the request in a plain
+message, ending with the line you type (`approve ID DIGEST` or `deny ID DIGEST`), and takes other
+work while it waits in the background; it opens a question dialog only when nothing else is left to
+do. A subagent hands its request to its parent. ddflow reads a typed answer from Claude Code's
+transcripts only: in Kilo and opencode you answer in the question tool. A free question has no typed
+form yet. The wording is the `approvals` prompt: `ddflow prompts show approvals` prints it, and a
+`[prompts]` override replaces it as long as it keeps the route.
+
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
 approves nothing beyond what the Limits section says.

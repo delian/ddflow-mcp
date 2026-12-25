@@ -226,3 +226,44 @@ def test_an_override_much_longer_than_the_shipped_route_is_ignored(tmp_path):
         + "\n"
     )
     assert H.route(GOOD, overrides={H.NAME: str(p)}) == H.route(GOOD)
+
+
+@pytest.mark.parametrize("ask", [GOOD, None], ids=["an ask", "no ask yet"])
+def test_route_names_the_typed_answer_before_the_dialog(ask):
+    """Q80d7f261ad: a dialog stops the whole control turn, so it comes last."""
+    text, ident = H.route(ask), ask or H.PLACEHOLDER
+    typed, wait, dialog = (
+        text.index(m) for m in (f"`approve {ident} DIGEST`", "`ddflow wait", "question tool")
+    )
+    assert typed < wait < dialog
+    assert "nothing else" in text[dialog:] and "background" in text
+    assert "subagent" in text and "parent" in text
+
+
+def test_the_driver_line_keeps_the_loop_working_while_an_answer_is_out():
+    text = H.driver_line()
+    assert text.index("`approve ID DIGEST`") < text.index("dialog")
+    assert "keep working" in text and "nothing else" in text
+
+
+DELTAS = Path(P.__file__).parents[1] / "templates" / "drivers" / "deltas"
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "opencode", "kilo-cline"])
+def test_a_driver_delta_never_stops_the_loop_at_the_question(harness):
+    text = " ".join((DELTAS / f"{harness}.md").read_text().split())
+    asking = text[text.index("**Asking the operator.**") :][:1200]
+    assert "keep working" in asking and "only when nothing else is left to do" in asking
+    assert "subagent" in asking and "parent" in asking
+    assert "Ask and stop" not in asking
+
+
+@pytest.mark.parametrize(
+    ("harness", "typed"), [("claude-code", True), ("opencode", False), ("kilo-cline", False)]
+)
+def test_a_delta_promises_a_typed_answer_only_where_ddflow_reads_one(harness, typed):
+    """`harness.scan_typed` reads the rows Claude Code marks as a person's; the other two keep
+    their transcripts elsewhere, so a typed line there would wait for ever."""
+    text = " ".join((DELTAS / f"{harness}.md").read_text().split())
+    assert ("`approve ID DIGEST`" in text) is typed
+    assert ("does not read a typed answer" in text) is not typed
