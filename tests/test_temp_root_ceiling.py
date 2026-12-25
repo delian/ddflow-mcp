@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = """
 import os, sys
-sys.path[:0] = [{root!r}, {tests!r}]
+sys.path[:0] = [{tests!r}, {root!r}]  # the repository root has a conftest of its own
 import conftest
 print(os.environ["GIT_CEILING_DIRECTORIES"])
 """
