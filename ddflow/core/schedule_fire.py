@@ -17,7 +17,7 @@ reads a clock, a file or the log: the caller hands `now` (the Clock port's readi
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from ..adapters.digest import content_digest
@@ -114,6 +114,16 @@ def stale_claims(fires: Fires, now: float) -> list[tuple[str, Mapping[str, Any]]
     ]
 
 
+def hourly_trigger_fires(fires: Mapping[str, Sequence[Mapping[str, Any]]], now: float) -> int:
+    """Trigger fires recorded in the hour before ``now``, counted beside `hourly_claims`."""
+    return sum(
+        1
+        for tail in fires.values()
+        for f in tail
+        if now - clock.epoch(str(f.get("at", "")), default=0.0) < HOUR_S
+    )
+
+
 def hourly_claims(fires: Fires, now: float) -> int:
     """Claims made in the hour before ``now``, across every job: what counts against the hourly cap."""
     return sum(
@@ -183,3 +193,18 @@ def paused(entries: Iterable[Mapping[str, Any]], digest: str, limit: int) -> tup
         return 0, ""
     count, reason = failure_streak(entries, digest)
     return (count, reason) if count >= limit else (0, "")
+
+
+def pause_covers(job: Any, at: float) -> str:
+    """The pause instant when an occurrence at ``at`` falls before it, else "". The instant is kept after
+    the pause ends (only `paused_by` is cleared), so an occurrence scheduled INSIDE the pause and judged by
+    the first tick after it is still recorded skipped, never run late."""
+    if not job.paused_until:
+        return ""
+    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > at else ""
+
+
+def pause_over(job: Any, now: float) -> bool:
+    """Is there a pause to lift: one whose instant has passed?"""
+    held = not job.removed and job.paused_until and job.paused_by
+    return bool(held and not pause_covers(job, now))
