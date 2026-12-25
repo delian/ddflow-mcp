@@ -636,15 +636,52 @@ def test_a_bare_array_output_schema_under_meta_is_part_of_the_digest():
     assert D.classify(with_meta("string"), with_meta("integer"), "ignores").kind == "hard"
 
 
-def test_live_surfaces_names_every_tier_and_the_facade_and_restores_the_tier(tmp_path):
+def test_live_surfaces_names_every_list_a_client_can_get_and_restores_the_tier(tmp_path):
+    """B26e385a0c4: the choices of `[mcp].tools` are the lists there are; `auto` picks one."""
+    from ddflow.config_sections.mcp import MCP_TOOL_CHOICES
     from ddflow.surfaces.mcp import Server
-    from ddflow.surfaces.tools.tiers import TIERS
 
     srv = Server(_init_repo(tmp_path / "r"))
     own = srv.tier
     surfaces = D.live_surfaces(srv)
-    assert set(surfaces) == {*TIERS, "facade"} and srv.tier == own
+    assert set(surfaces) == {*MCP_TOOL_CHOICES, "facade"} - {"auto"} and srv.tier == own
+    assert own in surfaces, "the default list is one of them"
     assert D.classify_surfaces(surfaces, surfaces, "ignores").rung == 1
+
+
+def test_a_change_of_a_family_tool_alone_changes_the_digest_the_shim_compares(
+    tmp_path, monkeypatch
+):
+    """The default list is made of family tools, which no flat tier holds: such a change swapped
+    the worker and was never announced."""
+    from ddflow.surfaces.tools import profiles as P
+    from ddflow.surfaces.worker import live_digest
+
+    repo = _init_repo(tmp_path / "r")
+    before = live_digest(repo)
+    assert live_digest(repo) == before
+    real = P.family_entries
+
+    def edited(*a, **kw):
+        return [
+            {**e, "description": "other"} if e["name"] == "ddflow_gate" else e
+            for e in real(*a, **kw)
+        ]
+
+    monkeypatch.setattr(P, "family_entries", edited)
+    assert live_digest(repo) != before
+
+
+def test_a_change_of_a_rare_tool_changes_the_digest(tmp_path, monkeypatch):
+    """Only the `full` list holds it."""
+    from ddflow.surfaces import mcp
+    from ddflow.surfaces.worker import live_digest
+
+    repo = _init_repo(tmp_path / "r")
+    before = live_digest(repo)
+    spec = mcp.TOOLS["ddflow_perf"]
+    monkeypatch.setitem(mcp.TOOLS, "ddflow_perf", {**spec, "description": "other"})
+    assert live_digest(repo) != before
 
 
 def test_a_tool_with_an_output_break_is_not_also_listed_as_extended():

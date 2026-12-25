@@ -103,6 +103,9 @@ def test_a_pytest_suite_is_read_through_the_report_it_is_asked_for(repo):
         "[ci]\nfull_suite_interval_s = 60\n",
         "utf-8",
     )
+    # Its own root for pytest: in ci the temp folder lies in this repository, whose configuration
+    # would otherwise name the report's tests from here (B8450be620a).
+    (repo / "pytest.ini").write_text("[pytest]\n", "utf-8")
     (repo / "test_other.py").write_text("def test_fine():\n    pass\n", "utf-8")
 
     def run(body: str):

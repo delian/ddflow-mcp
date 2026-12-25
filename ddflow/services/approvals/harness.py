@@ -28,11 +28,11 @@ from typing import Any
 from ...config import Config
 from ...config_sections._layers import LAYERS, layer_path, read_toml
 from ...core import clock
-from ...core.model import fold
 from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
+from ..logview import view_state
 from . import advice as AD
 from . import policy as PO
 from . import question as Q
@@ -622,7 +622,7 @@ def attest(
     the person's own config, when ``repo`` names the repository."""
     if not cfg.approvals.accept_harness:
         return False, "the harness channel is off ([approvals].accept_harness)"
-    row = E.get(fold(log.read_all(), strict=False), ask_id)
+    row = E.get(view_state(log), ask_id)
     if row is None:
         return False, f"no ask {ask_id}"
     t3 = row.get("min_level", 0) > LEVEL
@@ -701,7 +701,7 @@ def attest_pending(
     terminal and no `approve --all`. Each result is ``{"id", "ok", "message"}`` for one
     request that `attest` considered (nothing is invented: unanswered requests come back
     ``ok: False`` with `attest`'s waiting message)."""
-    state = fold(log.read_all(), strict=False)
+    state = view_state(log)
     done: list[dict[str, Any]] = []
     for row in E.pending(state, now):
         ok, message = attest(log, cfg, row["id"], repo=repo, now=now)

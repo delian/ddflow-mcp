@@ -51,6 +51,7 @@ _EMPTY_SESSION_TEXT = (
 )
 
 
+@log_view()  # one load: what is appended here and meanwhile is applied to it
 def session_prompt(
     repo: Path,
     session: str,
@@ -96,6 +97,7 @@ def session_known(repo: Path, session: str, *, agent: str = "") -> bool:
     return S.is_started(log.read_all(), session)
 
 
+@log_view()
 def session_note(
     repo: Path, session: str, text: str, *, item: str = "", agent: str = ""
 ) -> O.Outcome:
@@ -116,6 +118,7 @@ def session_note(
     )
 
 
+@log_view()
 def session_decline(repo: Path, session: str, reason: str, *, agent: str = "") -> O.Outcome:
     """Record that this agent declines to continue, with its reason: ddflow's Stop-hook offers of
     new work then stop until the operator's next prompt or until the agent takes an item
