@@ -161,36 +161,6 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DDFLOW_LEASE_CLAIM_NEEDS_AUTHOR", "false")
 
 
-#: Modules whose ddflow commands are an AGENT's (they name one, or go over MCP) and whose output
-#: is compared: no `DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER` for them. An agent's environment may not
-#: loosen that setting, so ddflow drops the value and says so on stderr (B9cca7478fe, B3bda1b2799).
-#: None of them records a `standards` gate, so they need nothing loosened.
-_KEEPS_THE_REVIEWER_RULE = frozenset(
-    {
-        "test_api_layer_wire",
-        "test_continuation",
-        "test_gc_oneshot",
-        "test_identity_one_load",
-        "test_uc_surf_knowledge_pin",
-    }
-)
-
-
-@pytest.fixture(autouse=True)
-def _standards_pass_needs_no_reviewer(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`[gates].standards_needs_reviewer` (default on) records a `standards` pass that names no
-    reviewer as `partial`; the suite's many tests hand-record a bare standards pass to walk a
-    pipeline. tests/test_standards_reviewer_family.py turns it back on. The variable is taken
-    away, never only left unset, for `_KEEPS_THE_REVIEWER_RULE`: the runner's own session may
-    carry one."""
-    if request.module.__name__.rpartition(".")[2] in _KEEPS_THE_REVIEWER_RULE:
-        monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
-        return
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
-
-
 @pytest.fixture(autouse=True)
 def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
@@ -370,7 +340,7 @@ def pass_pipeline(
         if gate in omit:
             continue
         extra = ["--evidence", f"{gate} evidence"]
-        if gate in ("rubber_duck", "critic"):
+        if gate in ("rubber_duck", "critic", "standards"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
     run_setup(repo, *records)

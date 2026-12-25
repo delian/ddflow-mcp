@@ -9,13 +9,7 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from conftest import run_cli
-
-
-@pytest.fixture(autouse=True)
-def _on(monkeypatch):
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "true")
 
 
 def _item(repo):
@@ -129,3 +123,13 @@ def test_a_passing_standards_command_gate_is_partial_too(repo):
     _code, out, err = run_cli(repo, "gate", "run", "T1", "standards")
     show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
     assert show["gates"].get("standards", {}).get("outcome") == "partial", (out, err, show["gates"])
+
+
+def test_the_suites_own_environment_holds_for_an_agents_command(repo):
+    """B9cca7478fe: tests/conftest.py turned this check off with a variable, which an agent's
+    command ignores with a warning on stderr: every test that compares an agent's output failed.
+    The suite may set only what an agent's command accepts too."""
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "config", "--explain", agent="a1")
+    assert code == 0, out + err
+    assert "is ignored: " not in err, err
