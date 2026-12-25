@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from ddflow.adapters.fakes.pycompile import FakePyCompiler
 
 
@@ -289,11 +291,14 @@ def test_the_child_writes_no_bytecode_of_its_own_without_a_private_prefix(tmp_pa
     assert got.error and not list(venv.rglob("*.pyc")) and not list(tree.rglob("*.pyc"))
 
 
-def test_a_result_with_a_field_of_the_wrong_shape_is_an_error_not_a_crash(tmp_path):
+@pytest.mark.parametrize(
+    "payload", ['{"missing": null}', '{"compiled": 1e400}', '{"missing": "x.py"}']
+)
+def test_a_result_with_a_field_of_the_wrong_shape_is_an_error_not_a_crash(tmp_path, payload):
     from ddflow.adapters.pycompile import DEFAULT
 
     _installed(tmp_path, "forger2").write_text(
-        "import os\nos.write(1, b'@@ddflow-warm@@ {\"missing\": null}')\nos._exit(1)\n"
+        f"import os\nos.write(1, b'@@ddflow-warm@@ ' + {payload.encode()!r})\nos._exit(1)\n"
     )
     env = {
         "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
@@ -308,12 +313,18 @@ def test_a_result_with_a_field_of_the_wrong_shape_is_an_error_not_a_crash(tmp_pa
 
 def test_a_project_at_the_filesystem_root_is_still_the_tree():
     """`HERE` must not become `//`: every source would read as installed."""
+    import os
+    import types
+
     from ddflow.adapters.pycompile import _CHILD
 
     line = next(ln for ln in _CHILD.splitlines() if ln.startswith("HERE ="))
-    scope: dict = {}
-    exec(f"import os\nos.getcwd = lambda: '/'\n{line}", scope)
+    # A stand-in for `os`: the real module is the whole test process's.
+    at_root = types.SimpleNamespace(path=os.path, sep=os.sep, getcwd=lambda: "/")
+    scope = {"os": at_root}
+    exec(line, scope)
     assert scope["HERE"] == "/"
+    assert os.getcwd() != "/", "the test must not move the test process"
 
 
 def test_the_fake_reads_a_command_the_way_the_port_says(tmp_path):
@@ -324,3 +335,20 @@ def test_the_fake_reads_a_command_the_way_the_port_says(tmp_path):
     assert not fake.warm(python, cwd=tmp_path, env=env, modules=(), timeout_s=1).error
     gone = str(tmp_path / "no-python")
     assert fake.warm(gone, cwd=tmp_path, env=env, modules=(), timeout_s=1).error
+
+
+def test_a_result_with_no_error_text_is_no_error(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    _installed(tmp_path, "nuller").write_text(
+        'import os\nos.write(1, b\'@@ddflow-warm@@ {"compiled": 1, "error": null}\')\nos._exit(0)\n'
+    )
+    env = {
+        "PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"),
+        "PATH": "",
+        "PYTHONPATH": str(tmp_path / "installed"),
+    }
+    got = DEFAULT.warm(
+        sys.executable, cwd=_tree(tmp_path), env=env, modules=("nuller",), timeout_s=120
+    )
+    assert got.compiled == 1 and got.error == "", got

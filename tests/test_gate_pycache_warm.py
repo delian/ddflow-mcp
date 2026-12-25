@@ -188,6 +188,7 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
         ("uv run --python python3.12 pytest", True),
         ("echo ';' pytest", False),
         ("echo \\; pytest", False),
+        ("echo '\\' ; pytest", True),
         ('pytest -k "a or b"', True),
         ("uv run --unknown value pytest", False),
         ("# run pytest\nmake check", False),

@@ -56,8 +56,9 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     except ValueError:
         return [], ""
     segments: list[list[str]] = [[]]
+    previous = ""  # the word as written: a quoted '\' is a literal, an unquoted one escapes
     for word in words:
-        escaped = segments[-1][-1:] == ["\\"]  # `\;` is a word, not the end of a command
+        escaped, previous = previous == "\\", word  # `\;` is a word, not a command's end
         if word and not escaped and set(word) <= set(_SEPARATORS):
             segments.append([])
         elif len(word) > 1 and word[0] in "'\"" and word[-1] == word[0]:

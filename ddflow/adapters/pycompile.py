@@ -305,13 +305,16 @@ class SystemPyCompiler:
             return WarmResult(error=f"exit {got.returncode}: {tail}"[:200])
         try:
             data = dict(json.loads(result))
+            missing = data.get("missing", [])
+            if not isinstance(missing, list):
+                raise TypeError("missing is no list")
             return WarmResult(
                 compiled=int(data.get("compiled", 0)),
                 failed=int(data.get("failed", 0)),
-                missing=tuple(data.get("missing", ())),
-                error=str(data.get("error", "")),
+                missing=tuple(str(m) for m in missing),
+                error=str(data.get("error") or ""),
             )
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
 
 
