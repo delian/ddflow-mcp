@@ -104,14 +104,15 @@ class _Collector:
             self._walk(child, refs)
 
     def _scanned(self, node: ast.Call) -> set[str]:
-        """The packages an `iter_modules(x.__path__)` may list: this one, and any named `x`."""
-        named = {
-            arg.value.id if isinstance(arg.value, ast.Name) else getattr(arg.value, "attr", "")
-            for arg in [*node.args, *(k.value for k in node.keywords)]
-            if isinstance(arg, ast.Attribute) and arg.attr == "__path__"
-        }
-        named |= {self.aliases[n] for n in named if n in self.aliases}
-        return {self.package} | {m for m in self.known if m.rpartition(".")[2] in named}
+        """The packages an `iter_modules(x.__path__)` may list: this one, and any named `x`
+        (`plugins` or `ddflow.plugins`)."""
+        found = {self.package}
+        for arg in [*node.args, *(k.value for k in node.keywords)]:
+            if isinstance(arg, ast.Attribute) and arg.attr == "__path__":
+                named = _dotted(arg.value)
+                named = self.aliases.get(named, named)
+                found |= {m for m in self.known if f".{m}".endswith(f".{named}")}
+        return found
 
     def _import(self, node: ast.Import | ast.ImportFrom, refs: Refs) -> None:
         if isinstance(node, ast.Import):
@@ -159,6 +160,14 @@ class _Collector:
 def _callee(node: ast.Call) -> str:
     fn = node.func
     return fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+
+
+def _dotted(node: ast.expr) -> str:
+    """`a.b.c` as written; "" for anything else."""
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head else ""
+    return node.id if isinstance(node, ast.Name) else ""
 
 
 def _is_all(node: ast.AST) -> bool:

@@ -136,7 +136,12 @@ def test_scripts_are_roots_tests_are_not_and_an_unread_setting_is_reported():
 
 
 @pytest.mark.parametrize(
-    "call", ["iter_modules(plugins.__path__)", "walk_packages(path=plugins.__path__)"]
+    "call",
+    [
+        "iter_modules(plugins.__path__)",
+        "walk_packages(path=plugins.__path__)",
+        "iter_modules(ddflow.plugins.__path__)",
+    ],
 )
 def test_listing_another_package_reaches_its_modules(call):
     found = _report(
