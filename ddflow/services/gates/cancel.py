@@ -34,6 +34,8 @@ from .running import Marker
 
 #: How long a run may take to end its children and record, and how often that is looked at.
 GRACE_S = 30.0
+#: How long a process may take to exit once its run is over; a server that ran it does not exit.
+EXIT_S = 3.0
 POLL_S = 0.2
 #: The words of the scheduled whole-suite run, which a gate run may have started: never stopped.
 _SCHEDULED = ("ci", "deferred")
@@ -182,8 +184,10 @@ def stop(
     until = clock.monotonic() + grace_s
     while True:
         done.gone = not _same(ctl, m.pid, m.pid_start)
-        done.ended = done.gone or not Path(m.path).exists()
-        if done.ended or clock.monotonic() >= until:
+        if not done.ended and (done.gone or not Path(m.path).exists()):
+            done.ended = True
+            until = min(until, clock.monotonic() + EXIT_S)
+        if done.gone or clock.monotonic() >= until:
             break
         clock.sleep(POLL_S)
     if done.gone:

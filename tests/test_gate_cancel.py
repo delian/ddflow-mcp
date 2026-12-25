@@ -166,6 +166,32 @@ def test_a_server_that_goes_on_after_its_run_ended_keeps_its_children(tmp_path):
     assert done.ended and done.killed == [] and [s[0] for s in ctl.signals] == [RUN]
 
 
+def test_a_run_that_clears_its_marker_before_it_exits_leaves_no_child(tmp_path):
+    """The ordinary order: the outcome is recorded, the marker goes, then the process does."""
+
+    class Slow(FakeProcControl):
+        left = 5  # looks at the run until it is gone
+
+        def signal(self, pid, sig, *, group=False):
+            if pid != RUN:
+                return super().signal(pid, sig, group=group)
+            self.signals.append((pid, sig, group))
+            Path(m.path).unlink()
+            return True
+
+        def inspect(self, pid):
+            if pid == RUN and self.signals:
+                self.left -= 1
+                if self.left <= 0:
+                    self.table.pop(RUN, None)
+            return super().inspect(pid)
+
+    m = _marker(tmp_path)
+    ctl = Slow([_state(RUN, 1), _state(CHILD, RUN)])
+    done = _stop(m, ctl)
+    assert done.gone and done.killed == [CHILD]
+
+
 def test_another_registered_run_and_the_scheduled_suite_below_it_are_spared(tmp_path):
     suite = ("ddflow", "ci", "deferred", "run")
     ctl = FakeProcControl(
