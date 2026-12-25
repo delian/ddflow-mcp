@@ -10,7 +10,8 @@ what lets the shim replace the worker under a live connection.
 A request that reaches a live worker never goes unanswered (one that arrives after the final
 `bye` is dropped by design, see mcpshim.proto): a handler that raises is answered with a JSON-RPC internal
 error, a malformed frame with an `error` frame, and the worker carries on. `drain` finishes
-what runs, refuses anything new, then says `drained` and `bye`.
+what runs, refuses anything new, then says `drained` and `bye`. The minutes-long tools run in a
+process of their own (`_LongRuns`), so a worker that is killed loses the answer and not the run.
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ from ..mcpshim import proto as WP
 from . import ifacedigest as D
 from . import ifacesnap
 from . import mcp_protocol as protocol
-from .mcp import Server, _snapfast
+from . import mcp_tasks as _TASKS
+from .mcp import Server, _offload, _offloaded, _snapfast
 from .mcp_upgrade import running_version
 
 #: What `json.dumps` raises for a frame that is not JSON (a set, a cycle, nesting too deep).
@@ -40,10 +42,54 @@ Handler = Callable[
 ]
 
 
+def _belongs_apart(srv: Server, msg: dict[str, Any]) -> bool:
+    """Whether the direct server would run this call in a process of its own (`mcp._serve`)."""
+    return (
+        _offloaded(msg)
+        and not _TASKS.wants_worker_task(srv, msg)
+        and not isinstance(protocol.modern_check(msg), dict)  # `handle` refuses it; no process
+    )
+
+
+class _LongRuns:
+    """The minutes-long tools (`OFFLOADED`), each in a process of its own as the direct server runs
+    them: the shim kills a worker that outstays its drain once the client is gone, and a gate or a
+    review inside it was lost with no outcome recorded (B469ba6143b).
+
+    The cap (`_offload.MAX_WORKERS`) is THIS worker's. Runs of a worker the shim replaced are not
+    counted: the shim keeps at most `[mcp].shim_retiring_max` of those serving, so the connection's
+    bound is that number plus one times the cap. (Before, a worker ran any number, in threads.)"""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.relays: list[threading.Thread] = []
+
+    def call(self, srv: Server, msg: dict[str, Any]) -> dict[str, Any] | None:
+        """Run ``msg`` apart and wait for its answer; its other frames go to ``srv.notify``."""
+        answer: list[dict[str, Any]] = []
+
+        def relay(frame: dict[str, Any]) -> None:
+            mine = "method" not in frame and frame.get("id") == msg.get("id")
+            (answer.append if mine else srv.notify)(frame)
+
+        with self.lock:
+            self.relays = [t for t in self.relays if t.is_alive()]
+            thread = _offload(srv, msg, relay, len(self.relays))
+            if thread is not None:
+                self.relays.append(thread)
+        if thread is not None:
+            thread.join()  # it answers for a process that died, too
+        reply = answer[0] if answer else None
+        if reply is None or protocol.modern_check(msg) is None:
+            return reply
+        return protocol.modernize(msg["method"], reply)
+
+
 def server_handler(repo: Path) -> Handler:
     """Serve a request with a `Server` built from the frame's connection state."""
 
     digest: list[str] = []  # this worker's interface digest never changes: computed once
+    long_runs = _LongRuns()
 
     def digest_for() -> str:
         if not digest:
@@ -63,7 +109,7 @@ def server_handler(repo: Path) -> Handler:
         lim = ifacesnap.limits(srv)
         announce = bool(lim.get("announce"))  # behind the shim a changed interface is announced
         srv.list_changed = announce  # the snapshot this handshake may write says so too
-        reply = srv.handle(msg)
+        reply = long_runs.call(srv, msg) if _belongs_apart(srv, msg) else srv.handle(msg)
         if announce:
             reply = protocol.announce_reply(
                 msg.get("method", ""), reply, ttl_ms=lim.get("tools_list_ttl_ms"), digest=digest_for
