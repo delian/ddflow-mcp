@@ -165,6 +165,8 @@ def client(tmp_path):
 
 
 DONE = "the shim is replaced by its new code"
+#: A restart that was going to happen has happened by then: the files are quiet, the check is done.
+LONG_ENOUGH = ST.SETTLE_NS / 1e9 + 1.5
 KEPT = "restart your agent"
 
 
@@ -300,7 +302,7 @@ def test_a_half_written_request_survives(client):
     c.send("tools/call")
     c.raw(line[:20])
     assert "pid" in c.recv()["result"]
-    time.sleep(1.0)
+    time.sleep(LONG_ENOUGH)
     c.raw(line[20:])
     assert c.recv()["id"] == "h"
     c.said(DONE)
@@ -314,7 +316,7 @@ def test_a_running_call_is_finished_first(client, tmp_path):
     held = c.send("tools/call", hold=str(go))
     c.new_code()
     assert "pid" in c.call(), "the worker is swapped, the old one still serves"
-    time.sleep(2.0)
+    time.sleep(LONG_ENOUGH)
     assert DONE not in c.err.read_text()
     assert c.call("ping") == {}
     go.write_text("")
@@ -330,7 +332,7 @@ def test_a_call_on_the_current_worker_is_finished_first(client, tmp_path):
     c.new_code()
     go = tmp_path / "go"
     held = c.send("tools/call", hold=str(go), note=RS.METHOD)
-    time.sleep(2.0)
+    time.sleep(LONG_ENOUGH)
     ping = c.send("ping")
     assert c.recv(timeout=5)["id"] == ping, "the shim must not stand still while it waits"
     assert DONE not in c.err.read_text()
@@ -417,7 +419,7 @@ def test_a_new_shim_that_fails_its_check_is_never_started(client, old, new, file
     assert DONE not in c.err.read_text()
     assert c.call("ping") == {}, "the old shim keeps serving"
     assert why in c.record()["refused"]
-    time.sleep(1.0)
+    time.sleep(LONG_ENOUGH)
     assert c.err.read_text().count("hard restart: the new shim") <= 2, "the tries are bounded"
     assert worker
 
@@ -428,7 +430,7 @@ def test_off_leaves_the_reading_and_the_shim_alone(client):
     c.new_code()
     c.call()
     c.said("the shim's own code changed")
-    time.sleep(1.0)
+    time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}
     assert DONE not in c.err.read_text()
     c.call(note=RS.METHOD)
@@ -441,7 +443,7 @@ def test_on_upgrade_restarts_only_when_asked(client):
     c.call()
     c.new_code()
     c.call()
-    time.sleep(1.5)
+    time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}, "a change alone restarts nothing"
     c.call(note=RS.METHOD)
     c.said(DONE)
@@ -463,7 +465,7 @@ def test_asking_with_nothing_new_changes_nothing(client):
     c = client(RS.ON_UPGRADE)
     pid = c.call()["pid"]
     c.call(note=RS.METHOD)
-    time.sleep(1.0)
+    time.sleep(LONG_ENOUGH)
     assert c.call()["pid"] == pid
     assert "hard restart" not in c.err.read_text()
 
