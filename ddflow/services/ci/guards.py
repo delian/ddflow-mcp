@@ -280,14 +280,19 @@ def tier(
         unmeasured=[g.path for g in guards if g.seconds is None],
         scanners=SC.scanners(tree, sorted(set(index) - held), index),
     )
-    for g in guards:
+    _note_throttled(got, data)
+    _scanning(cfg, tree, data, got, changed or [])
+    return got
+
+
+def _note_throttled(got: Tier, data: dict) -> None:
+    """Which guards had samples left out as throttled, and which have no others."""
+    for g in got.guards:
         said = DU.usable((data.get("files") or {}).get(g.path))
         if said.only_throttled:
             got.only_throttled.append(g.path)
         elif said.left_out:
             got.throttled[g.path] = said.left_out
-    _scanning(cfg, tree, data, got, changed or [])
-    return got
 
 
 def _busy_host(got: Tier) -> list[str]:
