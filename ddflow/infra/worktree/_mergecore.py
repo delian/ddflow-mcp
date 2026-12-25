@@ -1,5 +1,5 @@
 """The merge attempt itself — retried only while git reports a transient pre-merge failure
-that merged nothing (``stash failed``, or a lost ``MERGE_MSG`` read).
+that merged nothing (``stash failed``, or an index another process holds).
 
 The retry loop is also the one place this package calls ``time.sleep``, and it, ``git``
 and ``GitResult`` are read through ``_W`` so the test-suite's ``monkeypatch.setattr(W,
@@ -44,26 +44,33 @@ def _stash_failed(r: G.GitResult, tree: Path) -> bool:
     return not probe.ok and not probe.unavailable  # "could not run" is not "no merge begun"
 
 
-def _merge_msg_missing(r: G.GitResult, tree: Path) -> bool:
-    """Is this git's `fatal: Could not read from .git/MERGE_MSG: ...`? The merge-message
-    file vanished as git read it (a concurrent process in the same tree mid-merge), so —
-    like ``fatal: stash failed`` — nothing was merged and the identical retry succeeds.
-    Anchored to git's own error line, never the bare phrase; a merge already begun
-    (MERGE_HEAD) is never this, whatever a file is NAMED."""
-    lines = [ln for ln in r.err.splitlines() if ln.strip()]
-    if r.out.strip() or not lines:
-        return False
-    if any(ln[0].isspace() for ln in lines):
-        return False
-    if not any(ln.startswith("fatal: Could not read from .git/MERGE_MSG") for ln in lines):
+def _index_busy(r: G.GitResult, tree: Path) -> bool:
+    """Did git stop because another process holds the index, before it merged anything? git
+    refreshes the index first and says so in one of two ways. A merge already begun
+    (MERGE_HEAD) is never this."""
+    lines = [ln for ln in f"{r.err}\n{r.out}".splitlines() if ln.strip()]
+    if not any(
+        ln == "error: Unable to write index." or ln.endswith("index.lock': File exists.")
+        for ln in lines
+    ):
         return False
     probe = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
-    return not probe.ok and not probe.unavailable  # "could not run" is not "no merge begun"
+    return not probe.ok and not probe.unavailable
+
+
+def _state_deleted(r: G.GitResult) -> bool:
+    """Is this git's ``fatal: Could not read from '.git/MERGE_MSG'``? Another process's commit in
+    the same checkout deleted the merge's state between git staging the merge and committing it.
+    The files ARE staged by then, so the merge is put back before it is tried again
+    (B5fba98f087); git quotes the path, older messages do not."""
+    return any(
+        ln.startswith("fatal: Could not read from ") and "MERGE_" in ln for ln in r.err.splitlines()
+    )
 
 
 def _transient(r: G.GitResult, tree: Path) -> bool:
     """A transient pre-merge failure that merged nothing: retry the identical command."""
-    return _stash_failed(r, tree) or _merge_msg_missing(r, tree)
+    return _stash_failed(r, tree) or _index_busy(r, tree)
 
 
 def _overwritten(r: G.GitResult) -> bool:
@@ -128,7 +135,7 @@ def _merge_retrying_stash(tree: Path, args: list[str], cfg: Config) -> G.GitResu
 
 def _merge_attempt(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
     """`git <args>`, retried only while git reports a transient pre-merge failure that
-    merged nothing (`stash failed` or a lost `MERGE_MSG` read). When it never clears, the
+    merged nothing (`stash failed`, or an index another process holds). When it never clears, the
     error names the cause and says nothing was merged."""
     r = _W.git(tree, *args, env=_merge_git_env())
     tries = 1
@@ -146,13 +153,12 @@ def _merge_attempt(tree: Path, args: list[str], cfg: Config) -> G.GitResult:
             "once that process is done, or commit or move the uncommitted changes.",
             attempted=False,
         )
-    if not r.ok and _merge_msg_missing(r, tree):
+    if not r.ok and _index_busy(r, tree):
         return G.GitResult(
             r.code,
             r.out,
-            f"{r.err or r.out}\n\ngit could not read {tree}/.git/MERGE_MSG while merging, "
-            f"{tries} times (usually another process in {tree} mid-merge); nothing was merged. "
-            "Retry the merge once that process is done.",
+            f"{r.err or r.out}\n\nanother process held the git index of {tree}, {tries} times; "
+            "nothing was merged. Retry the merge once that process is done.",
             attempted=False,
         )
     if not r.ok and _overwritten(r):

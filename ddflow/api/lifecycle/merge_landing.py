@@ -187,10 +187,11 @@ def _commit_shards_before_merge(log, cfg, item: str, branch: str = "", base: str
 
     Under `commit_events_scope = own` the commit takes the lane's own shard and every shard the
     branch changes too: git refuses the merge over a changed shard the primary holds
-    uncommitted, whoever owns it."""
+    uncommitted, whoever owns it. Its title says "before": the merge may still fail, and a
+    commit titled as the landing misled whoever looked for it (2026-12-24)."""
     if cfg.worktree.merge_strategy != "ff-only":
         shards = EC.branch_shards(log.root, base, branch) if branch and base else frozenset()
-        EC.commit_at(log, cfg, "merge", f"merge {item}", also=shards)
+        EC.commit_at(log, cfg, "merge", f"before merging {item}", also=shards)
 
 
 def _gate_blockers(repo: Path, cfg, st, item: str) -> str:

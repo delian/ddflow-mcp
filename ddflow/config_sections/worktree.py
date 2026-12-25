@@ -104,7 +104,7 @@ class WorktreeConfig:
     )
     stash_retries: int = knob(
         4,
-        doc="How many times a real merge into a tree with uncommitted tracked work is retried when git reports a transient pre-merge failure that merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read -- B-merge-stash-failed-transient). Each retry is the identical command; a merge already begun is never repeated.",
+        doc="How many times a real merge into a tree with uncommitted tracked work is retried when git reports a transient pre-merge failure that merged nothing (`fatal: stash failed`, or an index another process holds -- B-merge-stash-failed-transient). Each retry is the identical command; a merge already begun is never repeated.",
         check=lambda v: (
             ""
             if isinstance(v, int) and not isinstance(v, bool) and v >= 0
@@ -113,10 +113,19 @@ class WorktreeConfig:
     )
     stash_retry_pause_s: float = knob(
         0.25,
-        doc="The first pause (seconds) before retrying a transient pre-merge failure that merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).",
+        doc="The first pause (seconds) before retrying a transient pre-merge failure that merged nothing (`fatal: stash failed`, or an index another process holds); the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).",
         check=lambda v: (
             ""
             if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+            else "must be a number >= 0"
+        ),
+    )
+    merge_wait_s: float = knob(
+        600.0,
+        doc="Seconds a merge waits for another ddflow merge or event-log commit in the same checkout. They run one at a time, because a second one in the middle of a merge deletes its state. Past the wait the merge is refused, nothing is merged, and the same command can be run again. 0 tries once.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
             else "must be a number >= 0"
         ),
     )
