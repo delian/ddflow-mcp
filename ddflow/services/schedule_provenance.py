@@ -64,15 +64,17 @@ def _file_change(seen: Mapping[str, Any], first: Mapping[str, Any], d: SV.Define
 def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
     """One fire: when it was due, started and ended, how long it took, its outcome and who ran it.
     A claim without an outcome has its age and its limit instead of an end; an occurrence that was
-    never started (a skip) has neither a start nor a duration."""
+    never started (a skip) has neither a start nor an end. ``at`` is when the outcome was recorded."""
     state, began = e.get("state", ""), e.get("claimed_now")
+    # an interrupted run is closed by the tick that noticed it: when it ended, nobody knows
+    ended = bool(began) and state not in (SF.CLAIMED, SF.INTERRUPTED)
     row: dict[str, Any] = {
         "key": e.get("key", ""),
         "state": state,
         "at": e.get("finished_at") or e.get("at", ""),
         "scheduled": e.get("scheduled", ""),
         "started": _iso(began),
-        "ended": "" if state == SF.CLAIMED else _iso(e.get("finished_now")),
+        "ended": _iso(e.get("finished_now")) if ended else "",
         "by": e.get("by", ""),
         "via": e.get("finished_via") or e.get("via", ""),
         "session": e.get("session", ""),
@@ -81,6 +83,6 @@ def fire_row(e: Mapping[str, Any], now: float) -> dict[str, Any]:
     if state == SF.CLAIMED:
         row["age_s"] = round(max(0.0, now - float(began or 0.0)), 1)
         row["limit_s"] = float(e.get("ttl_s") or 0.0)
-    elif began and state != SF.INTERRUPTED:  # when an interrupted run ended, nobody knows
+    elif ended:
         row["took_s"] = round(float(e.get("took_s") or 0.0), 1)
     return row

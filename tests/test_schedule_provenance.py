@@ -94,7 +94,10 @@ def test_every_run_that_ended_says_how_long_it_took(proj):  # noqa: F811
         log.append(
             "schedule.fire.finished", "audit", {**base, "outcome": outcome, "took_s": 7.0 - n}
         )
-    took = [h.get("took_s") for h in _shown(proj, "audit", now_clock())["history"]]
+    history = _shown(proj, "audit", now_clock())["history"]
+    assert [bool(h["ended"]) for h in history] == [True, True, True, False]
+    assert history[-1]["at"], "when the tick noticed it is still there"
+    took = [h.get("took_s") for h in history]
     assert took == [7.0, 6.0, 5.0, None], "when an interrupted run ended, nobody knows"
 
 
@@ -147,7 +150,7 @@ def test_a_skip_that_never_started_has_no_start_and_no_duration(proj):  # noqa: 
         {"job": "audit", "key": "audit@y", "outcome": "skipped", "reason": "misfire", "now": 5.0},
     )
     h = _shown(proj, "audit", now_clock())["last_fire"]
-    assert h["started"] == "" and "took_s" not in h and h["by"] == "lane-d"
+    assert h["started"] == h["ended"] == "" and "took_s" not in h and h["by"] == "lane-d"
 
 
 def test_a_pass_recorded_by_hand_names_who_recorded_it(proj):  # noqa: F811
