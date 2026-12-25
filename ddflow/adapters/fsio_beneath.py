@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .digest import hasher
+from .unreviewed import check_at
 
 #: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
 _UNSIZED_READ_CEILING = 16 << 20
@@ -112,6 +113,7 @@ def write_beneath(
             if same and (st.st_dev, st.st_ino) == (refuse_same.st_dev, refuse_same.st_ino):
                 raise FileExistsError(errno.EEXIST, "the file's place is the source itself", name)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        check_at(dfd, tmp)
         fd = os.open(tmp, flags, 0o600, dir_fd=dfd)
         try:
             view = memoryview(data)
@@ -146,6 +148,7 @@ def _restore_from_quarantine(dfd: int, qfd: int, qdir: str, name: str, is_dir: b
     ``qdir``. Uses ``renameat2(RENAME_NOREPLACE)`` when supported, or ``os.link`` + ``os.unlink``
     for non-directories; never falls back to a replacing ``os.rename``."""
     if _LIBC is not None:
+        check_at(dfd, name)
         rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
         if rc == 0:
             return None

@@ -37,6 +37,7 @@ from .fsio_beneath import (
     regular_file_token_nofollow as regular_token,
 )
 from .ports import port
+from .unreviewed import check_at
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
 #: without importing `shutil` itself: the `fsio-home` contract keeps `shutil` in this one
@@ -137,6 +138,7 @@ def set_regular_file_mode_nofollow(path: Path | str, mode: int) -> None:
     dfd, name, identity = _safe_parent(path, make=False)
     try:
         _verify_parent(path, identity)
+        check_at(dfd, name)
         fd = os.open(
             name,
             os.O_WRONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
@@ -245,6 +247,7 @@ def new_file_mode(path: Path | str, executable: bool) -> int:
     tmp = f".ddflow-mode-{secrets.token_hex(6)}.tmp"
     try:
         _verify_parent(path, identity)
+        check_at(dfd, tmp)
         fd = os.open(
             tmp,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -271,6 +274,7 @@ def write_file_exclusive(path: Path | str, data: bytes, *, mode: int) -> None:
     tmp = f".ddflow-{secrets.token_hex(6)}.tmp"
     try:
         _verify_parent(path, identity)
+        check_at(dfd, tmp)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)

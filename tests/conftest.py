@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # Assigned, not defaulted: a developer's own exported value must not redirect the suite.
 os.environ["DDFLOW_LAUNCH_ROOT"] = str(Path(__file__).resolve().parents[1])
 
+from ddflow.adapters import unreviewed
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
 
@@ -51,6 +52,38 @@ def dedupe_sys_path(path: list[str]) -> int:
     dropped = len(path) - len(seen)
     path[:] = seen
     return dropped
+
+
+#: What this process opened of the real project's data since the last test began. Every linked
+#: worktree resolves to the primary checkout's `.ddflow`, so a test that opens "its" project by the
+#: root of the tree reads, and before the guard also wrote, the real one (bug B273df54c32).
+REAL_PROJECT_OPENED: list[str] = []
+
+
+def _note_real_project(event: str, args: tuple) -> None:
+    guard = unreviewed.active()
+    if guard is None or event not in ("open", "sqlite3.connect") or isinstance(args[0], int):
+        return
+    text = os.fsdecode(args[0])
+    data = str(guard.primary / ".ddflow") + os.sep
+    if not text.removeprefix("file:").startswith(data):
+        return
+    real = guard.resolve(text.removeprefix("file:").partition("?")[0])
+    own = real.is_relative_to(guard.tree) or real.is_relative_to(guard.temps)
+    if not own and real.name != "lease-snapshot.json":  # which the guard itself asks for the lane
+        REAL_PROJECT_OPENED.append(str(real))
+
+
+sys.addaudithook(_note_real_project)
+
+
+@pytest.fixture(autouse=True)
+def _never_the_real_project():
+    """A test works on a project of its own: one that opens the real project's data fails."""
+    REAL_PROJECT_OPENED.clear()
+    yield
+    opened = sorted(set(REAL_PROJECT_OPENED))
+    assert not opened, f"this test opened the real project's data: {opened[:4]}"
 
 
 COLLECTED_SYS_PATH: list[str] = []
