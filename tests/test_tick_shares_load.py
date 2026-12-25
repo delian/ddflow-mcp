@@ -24,7 +24,7 @@ from _cli_helpers import run_setup
 import ddflow.api.schedule_tick as API
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import lifecycle
-from ddflow.api._base import _load
+from ddflow.api._base import _load, events_of
 from ddflow.api.knowledge import sessions
 from ddflow.api.schedule import schedule_define
 from ddflow.config import Config
@@ -109,6 +109,13 @@ def _triggers(repo) -> None:
     )
 
 
+def _paused_job(repo) -> None:
+    """Not due, and held until tomorrow by a pause that has not ended."""
+    _done_job(repo)
+    pause = {"paused_until": "2999-01-01T00:00:00Z", "paused_by": "someone"}
+    EventLog(repo, ME).append("schedule.updated", "audit", pause)
+
+
 def _broken_trigger(repo) -> None:
     _triggers(repo)
     (repo / ".ddflow" / "triggers" / "bad.toml").write_text("id = 1\n")
@@ -129,7 +136,9 @@ CALLS = {
 
 @pytest.mark.parametrize("call", CALLS)
 @pytest.mark.parametrize(
-    "why", [_watches, _triggers, _broken_trigger, _done_job], ids=lambda f: f.__name__[1:]
+    "why",
+    [_watches, _triggers, _broken_trigger, _done_job, _paused_job],
+    ids=lambda f: f.__name__[1:],
 )
 def test_a_tick_with_nothing_due_costs_the_command_nothing(proj, ran, monkeypatch, cost, why, call):
     why(proj)
@@ -145,6 +154,8 @@ def test_a_tick_with_nothing_due_costs_the_command_nothing(proj, ran, monkeypatc
         spent.append({k: cost[k] - before[k] for k in ("reads", "folds", "ticked")})
     with_tick, without = spent
     assert (with_tick.pop("ticked"), without.pop("ticked")) == (1, 0)
+    if call == "session start":  # it wrote its session first, which the tick must see: one read
+        without = {k: n + 1 for k, n in without.items()}
     assert with_tick == without
 
 
@@ -174,11 +185,11 @@ def test_the_tick_leaves_the_commands_state_alone(proj, ran):
     assert vars(st) == before
 
 
-def test_a_job_filed_since_the_load_is_fired_by_the_next_tick(proj, ran):
+def test_a_job_another_lane_filed_since_the_load_is_fired_by_the_next_tick(proj, ran):
     """The judgement is as old as the command's load, never older: the next tick sees it."""
     _watches(proj)
     loaded = _load(proj, ME)
-    assert schedule_define(proj, "audit", JOB).exit == 0
+    assert schedule_define(proj, "audit", JOB, agent="lane-b").exit == 0
     API.lazy(proj, via="test", agent=ME, loaded=loaded)
     assert ran == []
     _due_again(proj)
@@ -411,10 +422,23 @@ def test_a_trigger_on_a_job_the_tick_ran_fires_with_the_next_tick(proj, ran):
     assert (ran, fired) == (["audit"], [0, 1, 1])
 
 
+def test_what_the_command_wrote_before_its_tick_is_judged(proj, ran):
+    """Between its load and the tick, as session start does."""
+    _triggers(proj)
+    (proj / ".ddflow" / "triggers" / "t1.toml").write_text(
+        'enabled = true\nevent = "gate.failed"\ncount = 1\nwindow = 3600\n'
+        'key = "{subject}"\n[action]\njob = "fix"\n'
+    )
+    loaded = _load(proj, ME)
+    loaded[0].append("gate.failed", "T1", {"gate": "g"})
+    API.lazy(proj, via="test", agent=ME, loaded=loaded)
+    assert [e.kind for e in EventLog(proj).read_all()].count("trigger.fired") == 1
+
+
 def test_a_stage_after_one_that_wrote_does_not_judge_from_the_load(proj):
     """Another lane's event is no reason: it is as if it came a moment after the tick."""
     log, cfg, st = _load(proj, ME)
-    env = ST.TickEnv(proj, cfg, log, FakeClock(), loaded=ST.Loaded(log, st, []))
+    env = ST.TickEnv(proj, cfg, log, FakeClock(), loaded=ST.Loaded(log, st, events_of(st)))
     EventLog(proj, "lane-b").append("session.note", "s", {"text": "x"})
     assert ST.judged(env) is not None
     log.append("session.note", "s", {"text": "x"})

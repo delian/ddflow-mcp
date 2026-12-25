@@ -8,11 +8,12 @@ Ports and adapters: a service helper over the event-log port's own shard path; i
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..core.model import State, strict_refuses
-from ..infra.log import EventLog
+from ..infra.log import EventLog, _last_line
 
 
 @dataclass
@@ -25,7 +26,18 @@ class Loaded:
     _written: int = field(init=False)
 
     def __post_init__(self) -> None:
-        self._written = self._shard_size()
+        size = self._shard_size()  # before the line: what comes in between makes a difference
+        self._written = size if self._holds_the_last_line(size) else -1
+
+    def _holds_the_last_line(self, size: int) -> bool:
+        """Did this caller write nothing between its load and now (session start does)?"""
+        if not size:
+            return True
+        try:
+            last = json.loads(_last_line(self.log.shard))["id"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return any(e.id == last for e in reversed(self.events))
 
     def _shard_size(self) -> int:
         try:

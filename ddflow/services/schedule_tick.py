@@ -248,6 +248,12 @@ def judged(env: TickEnv) -> tuple[State, list[Any]] | None:
     return (held.state, held.events) if held and not env.dry_run and held.usable() else None
 
 
+def _pause_over(job: Schedule, now: float) -> bool:
+    """Is there a pause to lift: one whose instant has passed?"""
+    held = not job.removed and job.paused_until and job.paused_by
+    return bool(held and not paused_until(job, now))
+
+
 def _jobs_idle(env: TickEnv, now: float) -> bool:
     """Does the command's load already say the jobs stage would do nothing at all?"""
     if (held := judged(env)) is None:
@@ -256,7 +262,7 @@ def _jobs_idle(env: TickEnv, now: float) -> bool:
     return not (
         pending(env.repo, env.cfg, st, now)  # also a dead claim
         or SF.clock_behind_s(st.schedule_fires, now, env.cfg.scheduler.clock_skew_s)
-        or any(j.paused_until and j.paused_by for j in st.schedules.values())
+        or any(_pause_over(j, now) for j in st.schedules.values())
     )
 
 
@@ -422,13 +428,7 @@ def _resume(p: _Pass) -> None:
     """A `pause --until` whose instant has passed ends with ONE `schedule.updated` (decided under the
     append lock from the log as it is now, so two sessions write one resume). A dry run writes nothing."""
     for jid, job in sorted(p.st.schedules.items()):
-        if (
-            job.removed
-            or not job.paused_until
-            or not job.paused_by
-            or paused_until(job, p.now)
-            or p.env.dry_run
-        ):
+        if p.env.dry_run or not _pause_over(job, p.now):
             continue
         stamp = job.paused_until
 
