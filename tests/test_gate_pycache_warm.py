@@ -195,7 +195,10 @@ def test_only_a_command_that_starts_a_runner_is_warmed(tmp_path, command, runs):
     assert bool(ev) is runs, ev
 
 
-@pytest.mark.parametrize("flag,level", [("-O", "1"), ("-OO", "2")])
+@pytest.mark.parametrize(
+    "flag,level",
+    [("-O", "1"), ("-OO", "2"), ("-O -O", "2"), ("-BO", "1"), ("-W error -O", "1")],
+)
 def test_the_commands_optimization_level_is_the_one_compiled(tmp_path, flag, level):
     from ddflow.adapters.fakes.pycompile import FakePyCompiler
 

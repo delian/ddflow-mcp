@@ -48,7 +48,7 @@ def python_word(words: Sequence[str]) -> int | None:
     after `<wrapper> run`. A python-looking argument anywhere else is somebody's argument."""
     first = next((i for i, w in enumerate(words) if "=" not in w), len(words))
     places = [first]
-    if words[first + 1 : first + 2] == ["run"] and Path(words[first]).name in RUN_WRAPPERS:
+    if list(words[first + 1 : first + 2]) == ["run"] and Path(words[first]).name in RUN_WRAPPERS:
         places.append(first + 2)
     named = (i for i in places if i < len(words) and _PYTHON.match(Path(words[i]).name))
     return next(named, None)
@@ -252,8 +252,7 @@ class SystemPyCompiler:
         self, words: Sequence[str], runner: str, cwd: Path, env: Mapping[str, str]
     ) -> str | None:
         """The python the command names; else, when the command starts with the runner itself,
-        the python its script names; else the tree's own virtualenv, the runner's script and
-        `python3` on PATH. A wrong guess costs the warm-up and changes nothing: each version
+        the python its script names; else the tree's own virtualenv, else `python3` on PATH. A wrong guess costs the warm-up and changes nothing: each version
         has its own cache file names."""
         dirs = [d for d in env.get("PATH", "").split(PATH_SEP) if d]
 
@@ -274,7 +273,7 @@ class SystemPyCompiler:
         for venv in (cwd / ".venv" / "bin" / "python", cwd / ".venv" / "Scripts" / "python.exe"):
             if venv.is_file():
                 return str(venv)
-        return scripted or found("python3")
+        return found("python3")
 
     def warm(
         self,

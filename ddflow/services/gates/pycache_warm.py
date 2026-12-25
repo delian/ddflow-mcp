@@ -57,15 +57,20 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
 
 
 def _optimization(words: list[str]) -> str:
-    """ "1" or "2" for an -O or -OO given to the python the command names: the options right
-    after it, before `-m`, a script or anything else."""
+    """ "1" or "2" for the `-O`s given to the python the command names: the option words right
+    after it (clustered or repeated), before `-m`, `-c`, a script or anything else."""
     at = python_word(words)
+    level, skip = 0, False
     for word in words[at + 1 :] if at is not None else []:
-        if word in ("-O", "-OO"):
-            return str(len(word) - 1)
-        if not word.startswith("-") or word in ("-m", "-c"):
+        if skip:
+            skip = False
+        elif word in ("-W", "-X"):
+            skip = True
+        elif word.startswith("-") and not word.startswith("--") and word not in ("-m", "-c"):
+            level += word.count("O") if word[1:].isalpha() else 0
+        else:
             break
-    return ""
+    return str(min(level, 2)) if level else ""
 
 
 def _warm_for_gate(
