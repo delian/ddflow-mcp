@@ -171,7 +171,8 @@ class GitJudge:
                 raise self.guard.refuse(f"git {verb} into {real}")
         if verb == "config" and not told and not _git_reads(verb, rest):
             for option, name in _GIT_SETTINGS.items():
-                if option in rest and self._touches_ours(place, [env.get(name, "")]):
+                asked = any(len(w) > len("--g") and option.startswith(w) for w in rest)
+                if asked and self._touches_ours(place, [env.get(name, "")]):
                     raise self.guard.refuse(f"git config {option} into {env[name]}")
         return bool(told) and verb in _GIT_ON_FILES
 

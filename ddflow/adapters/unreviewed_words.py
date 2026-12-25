@@ -126,13 +126,46 @@ def _redirects(setting: str) -> bool:
     return setting.lower().startswith(("core.worktree", "include"))
 
 
+def _split(verb: str, rest: list[str]) -> tuple[list[str], list[str]]:
+    """(the options, the other words) of a command in `_TAKES_NEXT`: the word an option takes for
+    its value is neither, and after "--" there are no options."""
+    options, words, left = [], [], iter(rest)
+    for word in left:
+        if word == "--":
+            words += left
+        elif word[:1] != "-" or word == "-":
+            words.append(word)
+        else:
+            options.append(word)
+            if word in _TAKES_NEXT[verb]:
+                next(left, "")
+    return options, words
+
+
+#: The options that take the next word, of the commands whose files stand among their words.
+_TAKES_NEXT = {
+    "bundle": ("--version",),
+    "merge-file": ("-L", "--label", "--marker-size", "--diff-algorithm"),
+    "worktree": ("-b", "-B", "--reason", "--expire"),
+}
+
+
+def _prints(rest: list[str]) -> bool:
+    """Whether `merge-file` prints the result: `-p`, alone or among other letters, `--stdout`."""
+    options, _words = _split("merge-file", rest)
+    return any(o == "--stdout" or (o[1:2] != "-" and "p" in o) for o in options)
+
+
 def _written_files(verb: str, rest: list[str]) -> list[str]:
-    """The files a git command is told to write: its answer, a setting, a merge or a bundle."""
-    if verb == "merge-file":  # `-p` prints the result; else it goes into the first of the files
-        named = [w for n, w in enumerate(rest) if w[:1] != "-" and rest[n - 1 : n] != ["-L"]]
-        return [] if _git_reads(verb, rest) else named[:1] or ["."]
-    if verb == "bundle":  # `create FILE ...`; its other actions read a file or write a repository
-        return [w for w in rest[1:] if w[:1] != "-"][:1] if rest[:1] == ["create"] else []
+    """What a git command is told to write: its answer, a setting, a merge, a bundle, a checkout."""
+    if verb in _TAKES_NEXT:
+        words = _split(verb, rest)[1]
+        if verb == "merge-file":  # into the first of its three files
+            return [] if _prints(rest) else words[:1] or ["."]
+        action, named = words[:1], words[1:]
+        if verb == "worktree":  # `add PATH [COMMIT]`, `move FROM TO`
+            return named[:1] if action == ["add"] else named if action == ["move"] else []
+        return named[:1] if action == ["create"] else []
     if verb == "config" and _git_reads(verb, rest):
         return []
     return _by_option(verb, rest)
@@ -217,7 +250,7 @@ def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb == "bundle":
         return rest[:1] in (["list-heads"], ["verify"])
     if verb == "merge-file":
-        return bool({"-p", "--stdout"} & set(rest))
+        return _prints(rest)
     if verb == "hash-object":
         # `-w` writes the object, alone or among other letters; what follows "t" is a type's name.
         short = [w for w in _options(rest) if not w.startswith("--")]

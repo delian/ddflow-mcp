@@ -249,7 +249,7 @@ def test_settings_kept_in_the_project_stop_no_other_work(lane):
 
 def test_settings_are_not_kept_in_the_project(lane):
     make = "subprocess.run(['git', 'init', '-q', str(L/'o8')], check=True); "
-    put = "subprocess.run(['git', 'config', '--global', 'user.name', 'y'], cwd=L/'o8', check=True, "
+    put = "subprocess.run(['git', 'config', '--glob', 'user.name', 'y'], cwd=L/'o8', check=True, "
     put += "env={**os.environ, 'GIT_CONFIG_GLOBAL': str(%s)})"
     before = _files(lane[0])
     assert _run(lane, make + put % "P/'.ddflow/local/shared.json'").startswith("UnreviewedWrite")
@@ -371,7 +371,18 @@ def test_a_bundle_is_written_to_the_lane_and_read(lane):
     before = _files(lane[0])
     shared = "g('bundle', 'create', str(P/'.ddflow/local/shared.json'), 'main')"
     assert _run(lane, git % "P" + shared).startswith("UnreviewedWrite")
+    versioned = shared.replace("'create', ", "'create', '--version', '2', ")
+    assert _run(lane, git % "P" + versioned).startswith("UnreviewedWrite")
     assert _files(lane[0]) == before
+
+
+@pytest.mark.parametrize("words", ["'add', '--detach', {}, 'main'", "'add', '-b', 'y', {}, 'main'"])
+def test_a_repository_of_the_lane_makes_no_checkout_in_the_project(lane, words):
+    git = "g = lambda *a: subprocess.run(['git', *a], check=True, capture_output=True); "
+    git += "g('clone', '-q', '--bare', str(P), str(L/'b2')); "
+    add = "g('-C', str(L/'b2'), 'worktree', " + words.format("str(P/'elsewhere')") + ")"
+    assert _run(lane, git + add).startswith("UnreviewedWrite")
+    assert not (lane[0] / "elsewhere").exists()
 
 
 def test_files_are_merged_where_they_lie(lane):
@@ -380,9 +391,13 @@ def test_files_are_merged_where_they_lie(lane):
     merge = "subprocess.run(['git', 'merge-file', '-q', %s, 'y', 'z'], cwd=L, check=True)"
     assert _run(lane, make + merge % "'x'") == "done"
     before = _files(lane[0])
-    shared = "'-L', 'x', str(P/'.ddflow/local/shared.json')"
-    assert _run(lane, make + merge % shared).startswith("UnreviewedWrite")
+    for option in ("'-L', 'x'", "'-L', '--stdout'", "'--marker-size', '7'", "'--'"):
+        shared = f"{option}, str(P/'.ddflow/local/shared.json')"
+        assert _run(lane, make + merge % shared).startswith("UnreviewedWrite"), option
     assert _files(lane[0]) == before
+    ask = "subprocess.run(['git', 'merge-file', '-qp', str(P/'.ddflow/local/shared.json'), "
+    ask += "'y', 'z'], cwd=L, capture_output=True)"
+    assert _run(lane, make + ask) == "done" and _files(lane[0]) == before
 
 
 def test_a_repository_of_its_own_is_free(lane):
