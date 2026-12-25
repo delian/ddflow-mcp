@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/infra/worktree/_mergeattempt.py:_FOREVER_S" = "not a tunable: the finite number that stands for settings adding up to an endless wait, so the arithmetic on a host without a process list never overflows; the waits themselves are [worktree].stash_retries and stash_retry_pause_s"
