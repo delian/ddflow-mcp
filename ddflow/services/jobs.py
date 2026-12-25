@@ -162,6 +162,12 @@ class Status:
     exit_code: int | None = None
 
 
+#: `Job.role` of a detached `ddflow review`, written by `review --detach`: the job whose end means
+#: a recorded round. What a command line would do is never guessed from its words, so a review
+#: typed into `job run` is an ordinary job, and so is one an older ddflow detached.
+REVIEW_ROLE = "review"
+
+
 def alive(pid: int) -> bool:
     """Whether pid is alive, including zombie detection from the Proc adapter."""
     return P.alive(pid)

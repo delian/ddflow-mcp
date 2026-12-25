@@ -264,9 +264,10 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     returns when a lane's approval or question needs a person (`wait_asks`).
 
     ``job`` (instead of ``item``/``lease``/``approval``) waits for a JOB: the run handle a
-    detached review (`ddflow review --detach`) returns. Ready when the job's process is over
-    -- a detached review records its round before it exits -- with `next_actions` naming what
-    to do with the round.
+    detached review (`ddflow review --detach`) returns, or the id of any other recorded job. A
+    review of an item is ready when it is over and recorded its round, and `next_actions` names
+    what to do with the round; any other job is ready when it is over, whatever its exit code,
+    and `next_actions` points at its log.
 
     ``lease`` (instead of ``item``) waits for a LEASE: an agent id (until it holds nothing),
     an item id (until its holder releases), or a path/glob (until no other agent's live lease
