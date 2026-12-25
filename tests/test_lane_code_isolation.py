@@ -150,6 +150,11 @@ SHARED = {
     ),
     "a link to a folder": ("(L/'d').symlink_to(P/'.ddflow/local'); (L/'d'/'shared.json').unlink()"),
     "a second name": "os.link(P/'.ddflow/local/shared.json', L/'h'); (L/'h').write_text('x')",
+    "a second name through a link": (
+        "(L/'l2').symlink_to(P/'.ddflow/local/shared.json'); d = os.open(L, os.O_RDONLY); "
+        "os.link('l2', 'h2', src_dir_fd=d, dst_dir_fd=d, follow_symlinks=True); "
+        "(L/'h2').write_text('x')"
+    ),
     "the lane's folder itself": "L.rmdir()",
     "beneath": (
         "from ddflow.adapters.fsio_beneath import write_beneath as w; "
@@ -221,6 +226,14 @@ def test_without_a_lease_no_folder_is_the_lanes(lane):
     assert _run(lane, "(L/'x').write_text('1')").startswith("UnreviewedWrite")
 
 
+@pytest.mark.parametrize(
+    "query", ["mode=ro", "immutable=1", "mode=rw&mode=ro", "mode=rw&immutable=1"]
+)
+def test_a_database_sqlite_opens_to_read_is_read(lane, query):
+    db = f"'file:%s?{query}' % (P/'.ddflow/local/q.db')"
+    assert _run(lane, f"sqlite3.connect({db}, uri=True).execute('select * from t')") == "done"
+
+
 def test_a_lane_folder_that_is_a_link_is_none(lane):
     primary, _tree, mine = lane
     mine.rmdir()
@@ -253,6 +266,7 @@ def test_a_lane_folder_that_is_a_link_is_none(lane):
         "tag -l --format=%(contents)",
         "remote -v",
         "--no-pager status -s",
+        "hash-object --literally -t blob .gitignore",
     ],
 )
 def test_git_may_ask(lane, words):
@@ -294,8 +308,15 @@ def test_git_may_ask(lane, words):
         "worktree add --detach -bx {L}/ci",
         "worktree add --detach --orphan=x {L}/ci",
         "remote add x y",
+        "--git-dir={T}/.git branch x",
+        "--git-dir={P}/.git/worktrees/T1 branch x",
+        "init -q --separate-git-dir {P}/.ddflow/local/apart.git {L}/apart",
+        "init -q --sep={P}/.ddflow/local/apart.git {L}/apart",
+        "clone -q --separate-git-dir={P}/.ddflow/local/apart.git . {L}/apart",
         "reflog expire --all",
         "--strange status2 x",
+        "--git-dir={L}/none --git-dir={P}/.git reset --hard",
+        "describe --always --dirty",
         "clone -q . {P}/copy",
         "push origin main",
         "hash-object -w ddflow/__init__.py",
@@ -364,7 +385,9 @@ def test_another_repository_is_no_way_to_the_projects_files(lane):
     run = "subprocess.run(['git', '--git-dir', str(L/'o/.git'), {}'checkout', '-f']{})"
     by_option = run.format("'--work-tree', str(P), ", "")
     by_variable = run.format("", ", env={**os.environ, 'GIT_WORK_TREE': str(P)}")
+    twice = run.format("'--work-tree', str(L), '--work-tree', str(P), ", "")
     assert _run(lane, make + by_option).startswith("UnreviewedWrite")
+    assert _run(lane, "pass; " + twice).startswith("UnreviewedWrite")
     assert _run(lane, "pass; " + by_variable).startswith("UnreviewedWrite")
 
 
@@ -374,7 +397,13 @@ def test_asking_git_leaves_the_index_as_it_is(lane):
     before = index.stat()
     ask = "subprocess.run(['git', {!r}], cwd=P, env={}, check=True, capture_output=True)"
     for verb in ("status", "diff"):
-        for env in ("None", "{'PATH': os.environ['PATH']}"):
+        for env in (
+            "None",
+            "{'PATH': os.environ['PATH']}",
+            "{b'PATH': os.environb[b'PATH']}",
+            "{'PATH': os.environ['PATH'], 'GIT_CONFIG_COUNT': '1', "
+            "'GIT_CONFIG_KEY_0': 'diff.autoRefreshIndex', 'GIT_CONFIG_VALUE_0': 'true'}",
+        ):
             assert _run(lane, ask.format(verb, env)) == "done"
     after = index.stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
@@ -386,10 +415,18 @@ def test_a_repository_of_its_own_is_free(lane):
 
 
 def test_git_dir_in_the_environment_does_not_hide_the_project(lane):
-    said = _run(
-        lane, "subprocess.run(['git', 'branch', 'x'], cwd=L)", GIT_DIR=str(lane[0] / ".git")
-    )
-    assert said.startswith("UnreviewedWrite")
+    branch = "subprocess.run(['git', 'branch', 'x'], cwd=L)"
+    for named in (lane[0] / ".git", lane[1] / ".git"):
+        assert _run(lane, branch, GIT_DIR=str(named)).startswith("UnreviewedWrite")
+
+
+def test_no_variable_sends_git_to_the_projects_files(lane):
+    make = "subprocess.run(['git', 'init', '-q', str(L/'v')], check=True); "
+    make += "(L/'v/f').write_text('x'); "
+    add = "subprocess.run(['git', 'add', 'f'], cwd=L/'v', env={**os.environ, %r: str(P/%r)})"
+    index, objects = ("GIT_INDEX_FILE", ".git/index"), ("GIT_OBJECT_DIRECTORY", ".git/objects")
+    assert _run(lane, make + add % index).startswith("UnreviewedWrite")
+    assert _run(lane, "pass; " + add % objects).startswith("UnreviewedWrite")
 
 
 # -- who is guarded ------------------------------------------------------------------------
@@ -433,7 +470,7 @@ def test_no_variable_is_read_by_the_guard():
     text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
     assert set(re.findall(r'"(GIT_[A-Z_]+)', text)) == {
         "GIT_DIR", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
-        "GIT_CONFIG_VALUE_",
+        "GIT_CONFIG_VALUE_", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     }  # fmt: skip
     assert "environ" not in text.replace("environment", "") and "DDFLOW_" not in text
 

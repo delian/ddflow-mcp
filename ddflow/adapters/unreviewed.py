@@ -62,7 +62,11 @@ _GIT_READS = frozenset(
     "whatchanged".split()
 )
 #: The beginnings of options that make one of them write a file (git takes `--outp` as well).
-_GIT_TO_FILE = {"archive": ("-o", "--o"), "interpret-trailers": ("--in", "--trim")}
+_GIT_TO_FILE = {
+    "archive": ("-o", "--o"),
+    "interpret-trailers": ("--in", "--trim"),
+    "describe": ("--dirty", "--broken"),  # they write the index, and cannot be told not to
+}
 _TO_FILE = ("--out",)
 #: git commands that read or write: a question is a call whose every option is listed here ("="
 #: after a name: it takes the next word unless its value is attached) and whose words fit
@@ -138,6 +142,10 @@ _GIT_PLAIN = frozenset(
 )
 
 
+#: The variables that send git to other files, besides its repository and its checkout.
+_GIT_PLACES = ("GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
+
+
 class UnreviewedWrite(PermissionError):
     """Unreviewed code tried to write to the real project. The errno is a read-only disk's, so a
     read that only wanted to keep a cache goes on without it."""
@@ -192,10 +200,12 @@ def database_file(name: Any) -> tuple[str, bool]:
         path = "/" + path[2:].partition("/")[2]
     path = _decoded(path)
     options = [tuple(map(_decoded, o.partition("=")[::2])) for o in query.split("&")]
-    modes = {value for key, value in options if key == "mode"}
-    if modes == {"memory"}:
+    # Of a repeated option sqlite takes the last `mode` and the first `immutable`.
+    mode = next((value for key, value in reversed(options) if key == "mode"), "")
+    fixed = next((value for key, value in options if key == "immutable"), "")
+    if mode == "memory":
         return "", True
-    return path, modes == {"ro"} or (("immutable", "1") in options and not modes)
+    return path, mode == "ro" or fixed == "1"
 
 
 def _opened(fd: int) -> Path:
@@ -234,6 +244,19 @@ def _pointer(tree: Path) -> tuple[Path, Path] | None:
         return gitdir, (gitdir / common.strip()).resolve()
     except (OSError, ValueError):
         return None
+
+
+def _common_of(gitdir: Path) -> Path:
+    """The common directory of the repository that ``gitdir`` names: a `.git` file leads to it,
+    and so does the directory git keeps for a linked worktree."""
+    if gitdir.is_file():
+        found = _pointer(gitdir.parent) if gitdir.name == ".git" else None
+        return found[1] if found else gitdir
+    try:
+        shared = (gitdir / "commondir").read_text(encoding="utf-8", errors="surrogateescape")
+    except (OSError, ValueError):
+        return gitdir
+    return _resolved(gitdir / shared.strip())
 
 
 def _checkout(place: Path) -> tuple[Path, Path] | None:
@@ -350,7 +373,9 @@ class Guard:
     def check_change(self, event: str, args: tuple) -> None:
         for at, fd_at in _CHANGES[event]:
             fd = args[fd_at] if fd_at is not None and len(args) > fd_at else None
-            real = self.resolve(args[at], fd, follow=event in _FOLLOWS)
+            # `os.link` can make its new name for what a link points to: its event does not say.
+            follow = event in _FOLLOWS or (event == "os.link" and at == 0)
+            real = self.resolve(args[at], fd, follow=follow)
             if not self.allows(real) and not self._harmless(event, real):
                 raise self._refuse(f"{event.partition('.')[2]} {real}")
 
@@ -387,25 +412,32 @@ class Guard:
         for name, value in options:
             if name == "-C":
                 place = place / value
-        if verb in ("init", "clone"):
-            place = place / _made_at(verb, rest)  # what it makes, not where it is called from
-            if self.allows(_resolved(place)) and not _there(place / ".git"):
-                return  # a new repository of its own
-        named = _sent_to(options, env, "--git-dir", "GIT_DIR")
-        files = _sent_to(options, env, "--work-tree", "GIT_WORK_TREE")
         strange = any(n not in _GIT_VALUED and n not in _GIT_PLAIN for n, _v in options)
-        ours = strange or self._works_on_ours(place, named)
-        ours = ours or (bool(files) and not self.allows(_resolved(place / files)))
-        elsewhere = strange or bool(named) or bool(files)
-        if ours and not self.git_allowed(place, verb, rest, elsewhere=elsewhere):
+        named = _sent_to(options, env, "--git-dir", "GIT_DIR")
+        others = [_sent_to(options, env, "--work-tree", "GIT_WORK_TREE")]
+        others += [_sent_to([], env, "", name) for name in _GIT_PLACES]
+        if verb in ("init", "clone"):
+            place, apart = _made_at(place, verb, rest)  # what it makes, not where it is called
+            others.append(apart)
+        sent = strange or bool(named) or any(others)
+        if verb in ("init", "clone") and not sent and self._new_repository(place):
+            return
+        ours = strange or self._works_on_ours(place, named) or self._touches_ours(place, others)
+        if ours and not self.git_allowed(place, verb, rest, elsewhere=sent):
             raise self._refuse(f"git {verb} in {_resolved(place)}")
         if ours and verb in ("status", "diff"):
             _leave_the_index(env)
 
+    def _touches_ours(self, place: Path, others: list[str]) -> bool:
+        return any(p and not self.allows(_resolved(place / p)) for p in others)
+
+    def _new_repository(self, place: Path) -> bool:
+        return self.allows(_resolved(place)) and not _there(place / ".git")
+
     def _works_on_ours(self, place: Path, named: str) -> bool:
         """Whether a git command standing in ``place`` works on the real project's repository."""
         if named:
-            return _resolved(place / named).is_relative_to(self.git)
+            return _common_of(_resolved(place / named)).is_relative_to(self.git)
         found = _checkout(place)
         return found is not None and found[1] == self.git
 
@@ -455,8 +487,8 @@ def _env() -> Any:
 
 def _sent_to(options: list[tuple[str, str]], env: Any, option: str, variable: str) -> str:
     """Where git is sent by its ``option``, or by the environment it gets; "" for nowhere."""
-    if given := next((v for n, v in options if n == option), ""):
-        return given
+    if given := next((v for n, v in reversed(options) if n == option), ""):
+        return given  # git takes the last one
     if env is None:
         return _env().get(variable) or ""
     return next((os.fsdecode(v) for k, v in env.items() if os.fsdecode(k) == variable), "")
@@ -483,8 +515,14 @@ def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]
     return options, "", []
 
 
-def _made_at(verb: str, rest: list[str]) -> str:
-    """The folder `git init` or `git clone` makes its repository in, as the command names it."""
+def _made_at(place: Path, verb: str, rest: list[str]) -> tuple[Path, str]:
+    """(the folder `git init` or `git clone` called in ``place`` makes, the folder it keeps the
+    repository in when that is named apart)."""
+    apart = ""
+    for at, word in enumerate(rest):
+        name, attached, value = word.partition("=")
+        if name.startswith("--se"):  # --separate-git-dir, which git takes shortened
+            apart = value if attached else "".join(rest[at + 1 : at + 2])
     valued = ("-b", "--initial-branch", "--branch", "--template", "--separate-git-dir", "-o")
     valued += ("--origin", "--depth", "--reference", "-c", "--config", "-j", "--jobs")
     named, left = [], iter(rest)
@@ -494,16 +532,18 @@ def _made_at(verb: str, rest: list[str]) -> str:
         elif not word.startswith("-"):
             named.append(word)
     if verb == "init":
-        return named[0] if named else "."
+        return place / (named[0] if named else "."), apart
     source = named[0].rstrip("/") if named else "."
-    return named[1] if len(named) > 1 else Path(source).name.removesuffix(".git")
+    made = named[1] if len(named) > 1 else Path(source).name.removesuffix(".git")
+    return place / made, apart
 
 
 def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb in _GIT_READS:
         return not any(w.startswith(_GIT_TO_FILE.get(verb, _TO_FILE)) for w in _options(rest))
     if verb == "hash-object":
-        return all(w in ("--stdin", "--no-filters", "-t") for w in _options(rest))
+        # `-w` writes the object, alone or among other letters.
+        return not any("w" in w for w in _options(rest) if not w.startswith("--"))
     known = _GIT_ASKS.get(verb)
     return known is not None and _question(verb, rest, known)
 
@@ -573,14 +613,26 @@ def install(add: Callable[[Callable[[str, tuple]], None]] = sys.addaudithook) ->
 
 def _leave_the_index(env: Any) -> None:
     """`git status` and `git diff` write what they learned about unchanged files back into the
-    index. The one about to start with ``env`` (this process's own for None) does not."""
+    index. The one about to start with ``env`` (this process's own for None) does not: the last
+    word on both settings is this one's."""
     get, put = (env.get, env.__setitem__) if env is not None else (_env().get, _env().set)
-    put("GIT_OPTIONAL_LOCKS", "0")
-    count = int(get("GIT_CONFIG_COUNT") or 0)
-    if all(get(f"GIT_CONFIG_KEY_{n}") != "diff.autoRefreshIndex" for n in range(count)):
-        put(f"GIT_CONFIG_KEY_{count}", "diff.autoRefreshIndex")
-        put(f"GIT_CONFIG_VALUE_{count}", "false")
-        put("GIT_CONFIG_COUNT", str(count + 1))
+    as_key = os.fsencode if env and any(isinstance(k, bytes) for k in env) else str
+    put(as_key("GIT_OPTIONAL_LOCKS"), as_key("0"))
+    try:
+        count = int(get(as_key("GIT_CONFIG_COUNT")) or 0)
+    except ValueError:
+        return  # git refuses to start with it
+    last = os.fsdecode(get(as_key(f"GIT_CONFIG_KEY_{count - 1}")) or "")
+    if (
+        last != _AUTO_REFRESH
+        or os.fsdecode(get(as_key(f"GIT_CONFIG_VALUE_{count - 1}"))) != "false"
+    ):
+        put(as_key(f"GIT_CONFIG_KEY_{count}"), as_key(_AUTO_REFRESH))
+        put(as_key(f"GIT_CONFIG_VALUE_{count}"), as_key("false"))
+        put(as_key("GIT_CONFIG_COUNT"), as_key(str(count + 1)))
+
+
+_AUTO_REFRESH = "diff.autoRefreshIndex"
 
 
 def _open_checked(system_open: Callable[..., int]) -> Callable[..., int]:
