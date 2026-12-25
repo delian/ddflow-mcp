@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=9958c79fe5b9 -->
+<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=438e3e8bf631 -->
 # Delta: opencode
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -22,10 +22,10 @@ Only the items below differ.
    detached supervised/headless process while its blocking facts are `yes` or uncertain.
 3. **Asking the operator.** ddflow does not read a typed answer or a question tool answer
    from this harness, so do not wait for one. Post the request in a plain message with the
-   command the operator runs in their own terminal, `ddflow approvals approve ID` (or `deny
-   ID`; for a question `ddflow approvals answer ID --text ...`), keep working, and wait in the
-   background with `ddflow wait --approval ID`. A subagent hands the request to its parent,
-   which does the same.
+   command the operator runs in their own terminal, `ddflow approvals approve ID --digest
+   DIGEST` (or `deny`, with the first characters of the digest shown; for a question
+   `ddflow approvals answer ID --text ...`), keep working, and wait in the background with
+   `ddflow wait --approval ID`. A subagent hands the request to its parent, which does the same.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
 

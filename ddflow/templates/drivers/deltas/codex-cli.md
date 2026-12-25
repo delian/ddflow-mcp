@@ -13,9 +13,10 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    that safe.
 3. **Asking the operator.** ddflow does not read a typed answer from this harness. Post the
    request as plain text, keep working, and wait with `ddflow wait --approval ID`. Only when
-   nothing else is left to do, put it in `request_user_input` where your session offers it, then
+   nothing else is left to do, put it in `request_user_input_async` where your session offers it, then
    run `ddflow approvals attest ID`, which records the answer. In a headless run the operator
-   answers with `ddflow approvals approve ID` (or `answer ID --text ...`) in their own terminal.
+   answers in their own terminal: `ddflow approvals approve ID --digest DIGEST` (or `deny`), and
+   for a question `ddflow approvals answer ID --text ...`.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.
 6. **Sandboxing.** Codex may run with restricted filesystem access. Worktrees are created

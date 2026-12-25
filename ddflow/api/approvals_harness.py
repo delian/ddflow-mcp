@@ -49,8 +49,8 @@ def approvals_ask(
             text=_unadvised(row)
             + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
-                f"(rated L2-typed, no stronger than L2; every use is warned on). {_post(ask_id)} The "
-                f"text to post is `ddflow approvals show {ask_id}`; they type `approve {ask_id} <first "
+                f"(rated L2-typed, no stronger than L2; every use is warned on). {_post(ask_id)} Here "
+                f"post what `ddflow approvals show {ask_id}` prints, digest included; they type `approve {ask_id} <first "
                 f"{digits}+ digest characters>` in their own chat, then run `ddflow approvals attest "
                 f"{ask_id}`. An AskUserQuestion answer is not accepted for this act."
             ),
@@ -61,8 +61,9 @@ def approvals_ask(
     text = (
         f"{_post(ask_id)} Where your driver delta says ddflow reads typed answers, end the message "
         f"with the line they type: `approve {ask_id} <first {cfg.approvals.min_digest_chars}+ digest "
-        f"characters>` (or `deny ...`). {_dialog(ask_id)} `ddflow approvals approve {ask_id}` in their "
-        "own terminal.\n" + json.dumps(body, indent=2)
+        f"characters>` (or `deny ...`). {_dialog(ask_id)} `ddflow approvals approve {ask_id} "
+        "--digest DIGEST` (or `deny`, with the first characters of the digest shown) in their own "
+        "terminal.\n" + json.dumps(body, indent=2)
     )
     return O.ok("approvals.ask", id=ask_id, input=body, text=_unadvised(row) + text)
 

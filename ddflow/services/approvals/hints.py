@@ -40,7 +40,8 @@ _FALLBACK = (
     "This is the operator's act, not yours. `--approval request` files the ask if none exists. Run "
     "`ddflow approvals ask {id}` (MCP: `ddflow_session action=ask`), post what it returns in a "
     "plain message, keep working, and wait in the background with `ddflow wait --approval {id}`. "
-    "Open your question tool only when nothing else is left to do. After an answer in the chat run "
+    "Open your question tool only when nothing else is left to do and your driver delta says ddflow "
+    "reads its answers. After an answer in the chat run "
     "`ddflow approvals attest {id}`, which records it, then re-run this command with "
     "`--approval {id}`."
 )

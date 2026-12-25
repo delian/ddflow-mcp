@@ -9,6 +9,7 @@ project template that drops the route is ignored, and the words grant nothing.""
 from __future__ import annotations
 
 import importlib
+import re
 import shlex
 import time
 from pathlib import Path
@@ -256,6 +257,7 @@ def test_the_driver_line_keeps_the_loop_working_while_an_answer_is_out():
 
 
 DELTAS = Path(P.__file__).parents[1] / "templates" / "drivers" / "deltas"
+READABLE = "your driver delta says ddflow reads its answers"
 DOCS = Path(P.__file__).parents[2] / "docs" / "ddflow"
 
 
@@ -322,7 +324,8 @@ def test_the_opencode_delta_promises_no_chat_answer():
     nor its question tool's answer would ever be recorded."""
     asking = _asking("opencode")
     assert "does not read a typed answer or a question tool answer" in asking
-    assert "`ddflow approvals approve ID`" in asking and "`ddflow approvals answer ID" in asking
+    assert "`ddflow approvals approve ID --digest DIGEST`" in asking
+    assert "`ddflow approvals answer ID" in asking
     assert "approvals attest" not in asking
 
 
@@ -353,7 +356,8 @@ def test_the_ask_command_does_not_send_the_agent_straight_to_the_dialog(log, cfg
 def test_the_codex_delta_keeps_working_while_an_answer_is_out():
     asking = _asking("codex-cli")
     assert "then stop" not in asking and "keep working" in asking
-    assert "`request_user_input`" in asking and "`ddflow approvals attest ID`" in asking
+    assert f"`{H_CHAT.CODEX_WORK_QUESTION}`" in asking  # the one tool whose replies are read
+    assert "`ddflow approvals attest ID`" in asking
     assert "does not read a typed answer" in asking
 
 
@@ -364,7 +368,7 @@ def test_the_fallback_keeps_the_same_steps_as_the_shipped_route(monkeypatch):
     order = ("`ddflow approvals ask", "plain message", "keep working", "`ddflow wait --approval")
     at = [text.index(m) for m in (*order, "`ddflow approvals attest", f"with `--approval {GOOD}`")]
     assert at == sorted(at)
-    assert "question tool only when nothing else is left to do" in text
+    assert "question tool only when nothing else is left to do" in text and READABLE in text
     assert "--approval request" in H.route()
 
 
@@ -374,6 +378,7 @@ def test_a_typed_only_act_keeps_the_work_going_too(log, cfg, repo, monkeypatch):
     text = AH.approvals_ask(repo, ask, agent="lead").data["text"]
     assert text.index("plain message") < text.index("ddflow wait --approval") < text.index("attest")
     assert "keep working" in text and "AskUserQuestion answer is not accepted" in text
+    assert f"post what `ddflow approvals show {ask}` prints" in text
 
 
 def test_the_batched_relay_posts_first_and_opens_the_dialog_last():
@@ -381,6 +386,29 @@ def test_the_batched_relay_posts_first_and_opens_the_dialog_last():
     text = RELAY._batch_text(data, [])
     assert text.index("plain message") < text.index("AskUserQuestion")
     assert "keep working" in text and "only when nothing else is left to do" in text
+    assert READABLE in text and "own terminal" in text
+
+
+def _advertised(repo, log, cfg) -> dict[str, str]:
+    """Every text that names a terminal command to the operator."""
+    out = {f.name: f.read_text() for f in DELTAS.glob("*.md")}
+    out["guide"] = (DOCS / "approvals.md").read_text()
+    out["ask"] = AH.approvals_ask(repo, _file(log, cfg)["id"], agent="lead").data["text"]
+    data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
+    out["relay"] = RELAY._batch_text(data, [])
+    return out
+
+
+def test_every_advertised_terminal_command_names_the_digest(log, cfg, repo):
+    """`approvals approve ID` alone is refused: it asks which request the person read."""
+    seen = 0
+    for name, text in _advertised(repo, log, cfg).items():
+        for cmd in re.findall(
+            r"`(ddflow approvals (?:approve|deny) [^`]*)`", " ".join(text.split())
+        ):
+            assert "--digest" in cmd, f"{name}: {cmd}"
+            seen += 1
+    assert seen >= 4
 
 
 def test_the_guides_for_the_control_session_keep_the_same_order():

@@ -38,7 +38,10 @@ def _batch_text(data: dict, lines: list[str]) -> str:
         out.append(
             "Post these requests to the person in a plain message, unaltered (each question carries "
             "its request id and digest), and keep working. Put `input` in AskUserQuestion only when "
-            "nothing else is left to do. After the answers run `ddflow approvals relay --attest` "
+            "nothing else is left to do and your driver delta says ddflow reads its answers. Where "
+            "ddflow reads no chat answer, the person runs `ddflow approvals approve ID --digest DIGEST` "
+            "(or `deny`; for a question `ddflow approvals answer ID --text ANSWER`) in their own "
+            "terminal. After answers in the chat run `ddflow approvals relay --attest` "
             "(it attests "
             f"each answered one, tidies, and prints the next batch).{more}\n"
             + json.dumps(data["input"], indent=2, ensure_ascii=False)
