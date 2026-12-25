@@ -82,6 +82,13 @@ def test_a_server_the_operator_approved_is_neither_dropped_nor_listed(repo):
         {"command": "uvx", "args": ["--from", "other", "ddflow-mcp"]},
         {"command": "uv", "args": ["run", "python", "-c", "pass", "ddflow"]},
         {"command": "python", "args": ["-c", "pass", "-m", "ddflow"]},
+        {"command": "python", "args": ["-P", "-m", "other"]},
+        {"command": "python", "args": ["-P", "-c", "pass", "-m", "ddflow"]},
+        {"command": "python", "args": ["-P"]},
+        {"command": "python", "args": ["-I", "-m", "ddflow"]},
+        {"command": "python", "args": ["-P", "-P", "-m", "ddflow"]},
+        {"command": "python", "args": ["-m", "-P", "ddflow"]},
+        {"command": "node", "args": ["-P", "-m", "ddflow"]},
     ],
 )
 def test_a_server_that_only_bears_the_name_is_not_approved(repo, entry):
@@ -109,6 +116,7 @@ def test_an_approved_name_whose_entry_starts_something_else_is_pointed_out(repo)
         {"command": "python3.12", "args": ["-m", "ddflow"]},
         {"command": "python.exe", "args": ["-m", "ddflow"]},
         AL._launch_entry("python"),
+        {"command": "python3", "args": [*AL.SAFE_ARGS, "ddflow.mcpshim.shim", "--repo", "/x"]},
         {"command": "/usr/bin/ddflow-mcp"},
         {"command": "python3", "args": ["-m", "ddflow.mcpshim.shim", "--repo", "/x"]},
     ],
