@@ -244,6 +244,7 @@ CALLER_IDENTITY_VARS = (
     "CLAUDE_SESSION_ID",
     "CLAUDE_CODE_SESSION_ID",
     "GEMINI_SESSION_ID",
+    "CLAUDECODE",  # a harness marker: ddflow would take every test command for an agent's
 )
 
 

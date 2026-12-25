@@ -309,6 +309,8 @@ def test_the_loop_cli_transcript_is_unchanged(repo, monkeypatch):
     # this process and the children alike, whatever terminal runs pytest.
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
+    # an agent's commands ignore it and say so on stderr, which is no part of the transcript
+    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
     got = [[list(w), c, o, e] for (w, c, o, e) in transcript(repo)]
     _agree(repo)
     want = json.loads(EXPECTED.read_text("utf-8"))
