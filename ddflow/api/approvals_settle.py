@@ -21,7 +21,16 @@ from typing import Any
 from ..config import Config
 from ..core import clock
 from ..core import outcome as O
-from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, SUPERSEDED, asks_of, status
+from ..core.handlers.asks import (
+    ANSWERED,
+    APPROVED,
+    PENDING,
+    QUESTION,
+    SUPERSEDED,
+    asks_of,
+    same_command_request,
+    status,
+)
 from ..core.model import fold
 from ..services import sessions as S
 from ..services.approvals import harness as H
@@ -112,6 +121,12 @@ def _verified(row: Row | None, ask_id: str, cfg: Config) -> str:
     return Q.unproven(row, cfg)
 
 
+def _closes(winner: Row, row: Row, cfg: Config) -> bool:
+    """Whether ``winner`` is what closes ``row``: a proven approval of the same command."""
+    same = winner["outcome"] == APPROVED and same_command_request(row, winner)
+    return same and not _verified(winner, winner["id"], cfg)
+
+
 def _classify(
     rows: dict[str, Row], wanted: list[str], verdicts: dict[str, str], cfg: Config
 ) -> tuple[list[Row], list[Row], list[str], list[dict[str, str]]]:
@@ -131,7 +146,7 @@ def _classify(
                 refused.append({"id": ask_id, "reason": said})  # attest's own refusal
         elif row is not None and row["state"] == SUPERSEDED:
             winner = rows.get(str(row.get("superseded_by")))
-            if winner is not None and not _verified(winner, winner["id"], cfg):
+            if winner is not None and _closes(winner, row, cfg):
                 closed.append(row)  # an equivalent request won: a closure, not a failure
             else:
                 refused.append({"id": ask_id, "reason": _verified(row, ask_id, cfg)})
@@ -186,12 +201,10 @@ def _windows(log, repo: Path, settled: list[Row], verdicts: dict[str, str]) -> d
     out: dict[str, str] = {}
     for r in chosen:
         wrote = WC.window_part(verdicts.get(r["id"], ""))
-        if not wrote.startswith(WC.ENABLED):  # not written and why, or attested earlier
-            out[r["id"]] = wrote or now
-        elif is_open:
-            out[r["id"]] = f"{wrote}, {now}"  # another layer may make it shorter or longer
-        else:
+        if wrote.startswith(WC.ENABLED) and not is_open:
             out[r["id"]] = f"{wrote}, but it is not open now: another config layer overrides it"
+        else:  # another layer may make it shorter or longer, or an earlier window may still run
+            out[r["id"]] = f"{wrote}; {now}" if wrote else now
     return out
 
 

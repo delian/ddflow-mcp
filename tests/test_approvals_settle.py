@@ -315,10 +315,10 @@ def _window_config(repo, on):
     conf.write_text("\n".join([conf.read_text(), "[approvals]", *approvals, ""]))
 
 
-@pytest.mark.parametrize("case", ["enabled", "overridden", "failed"])
+@pytest.mark.parametrize("case", ["enabled", "overridden", "failed", "failed-but-open"])
 def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeypatch, case):
     """`attest` writes one config layer: written is not open when another layer overrides it."""
-    _window_config(repo, on=case == "enabled")
+    _window_config(repo, on=case in ("enabled", "failed-but-open"))
     log = EventLog(repo, "bot")
     one = _ask(log, cfg, "a", "zed")
     label = harness.window_label(one)
@@ -330,17 +330,19 @@ def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeyp
     )  # fmt: skip
     monkeypatch.setattr(harness, "attest", REAL_ATTEST)
     monkeypatch.setitem(E.LEVEL_VERIFIERS, harness.VIA, lambda row, c: True)
-    error = "the config is locked" if case == "failed" else ""
+    error = "the config is locked" if case.startswith("failed") else ""
     monkeypatch.setattr(harness.CW, "apply_edit", lambda *a, **k: SimpleNamespace(error=error))
 
     out = AS.approvals_settle(repo, [one], agent="bot")
 
     assert out.exit == outcome.OK, out.reason
     said = out.data["window"][one]
-    assert ("could not be enabled: the config is locked" in said) == (case == "failed")
-    assert ("24h" in said) == (case != "failed")
-    assert ("not open now" in said) == (case == "overridden")
-    assert ("open until " in said) == (case == "enabled"), "the end as the whole config has it"
+    assert ("could not be enabled: the config is locked" in said) == case.startswith("failed")
+    assert ("24h" in said) != case.startswith("failed")
+    assert ("not open now" in said) == (case in ("overridden", "failed"))
+    assert ("open until " in said) == (case in ("enabled", "failed-but-open")), (
+        "the end as the whole config has it"
+    )
     assert f"{one}: {said}" in out.data["text"].splitlines()
     assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
 
@@ -475,3 +477,17 @@ def test_a_request_closed_by_one_that_was_never_approved_is_no_news(repo, cfg):
     rows = asks_of(fold(log.read_all(), strict=False))
     assert rows[twin]["state"] == "superseded", "the premise"
     assert not W._believed(rows, rows[twin], cfg)
+
+
+def test_an_approval_of_another_command_closes_nothing(repo, cfg, chat):
+    """A hand-written withdrawal points a request at a genuine approval of something else."""
+    from ddflow.services.approvals import wake as W
+
+    log = EventLog(repo, "bot")
+    other, mine = _ask(log, cfg, "b", "zed"), _ask(log, cfg, "a", "ann")
+    chat[other] = "approved"
+    log.append("ask.withdrawn", mine, {"id": mine, "by": "x", "superseded_by": other})
+    out = AS.approvals_settle(repo, [other, mine], agent="bot")
+    assert out.data["id"] == [other] and [r["id"] for r in out.data["refused"]] == [mine]
+    rows = asks_of(fold(log.read_all(), strict=False))
+    assert not W._believed(rows, rows[mine], cfg)

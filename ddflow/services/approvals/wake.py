@@ -31,6 +31,7 @@ from ...core.handlers.asks import (
     SUPERSEDED,
     WITHDRAWN,
     asks_of,
+    same_command_request,
     status,
 )
 from ...core.slug import safe_filename
@@ -183,9 +184,11 @@ def _believed(rows: dict[str, dict[str, Any]], row: dict[str, Any] | None, cfg) 
     event must not send its asker, or the asker of a request it closed, to spend it
     (Ba51d7f6f4d). A standing rule's answer to an equivalent request is no person's and no forgery."""
     if row is not None and row["state"] == SUPERSEDED:
-        row = rows.get(row.get("superseded_by", ""))
+        closed, row = row, rows.get(row.get("superseded_by", ""))
         if row is None or row["state"] != ANSWERED or row["outcome"] != APPROVED:
             return False  # only an approval closes an equivalent request
+        if not same_command_request(closed, row):
+            return False
     if row is None or row["state"] != ANSWERED or row["policy"]:
         return True
     return not unproven(row, cfg)
