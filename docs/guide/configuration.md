@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1271 knobs across 110 sections, every one documented in place and listed, with its default
+1272 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -191,8 +191,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=4985574f3089 -->
-<details><summary>All 1271 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=a72d38f7a00a -->
+<details><summary>All 1272 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -826,6 +826,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.shim_retiring_max` | `3` |  |
 | `mcp.shim_retire_max_s` | `21600.0` |  |
 | `mcp.shim_stale_check_every_s` | `2.0` |  |
+| `mcp.shim_hard_restart` | `"off"` | `off` \| `on_upgrade` \| `auto` |
 | `mcp.shim_max_line_bytes` | `16777216` |  |
 | `mcp.announce_list_changed` | `true` |  |
 | `mcp.tools_list_ttl_ms` | `30000` |  |
