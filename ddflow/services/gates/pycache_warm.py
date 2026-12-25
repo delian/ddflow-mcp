@@ -27,19 +27,18 @@ from ...config import Config
 _SEPARATORS = "();<>|&\n"
 
 
-def _command_at(segment: list[str], first: int, names: list[str]) -> int:
-    """Where the command a wrapper's `run` starts is: past its options and their values (a
-    word after an option that is neither a runner nor a python is that option's value)."""
-    option = False
-    for i in range(first + 2, len(segment)):
-        word, name = segment[i], Path(segment[i]).name
-        if word.startswith("-"):
-            option = word
-        elif option == "--with" or (option and name not in names and not name.startswith("python")):
-            option = False
-        else:
-            return i
-    return len(segment)
+#: Options of a wrapper's `run` whose next word is their value. One that is not listed is
+#: taken for a flag, so its value reads as the command and the gate only runs without the warm-up.
+_VALUE_OPTIONS = ("--with", "--with-editable", "--python", "-p", "--from", "--group", "--extra")
+_VALUE_OPTIONS += ("--directory", "--project", "--env-file", "--index-url")
+
+
+def _command_at(segment: list[str], first: int) -> int:
+    """Where the command a wrapper's `run` starts is: past its options and their values."""
+    i = first + 2
+    while i < len(segment) and segment[i].startswith("-"):
+        i += 2 if segment[i] in _VALUE_OPTIONS else 1
+    return i
 
 
 def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
@@ -47,7 +46,8 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     its command word (after any `VAR=`, or what a wrapper's `run` starts), or the module of
     that python's `-m`. `echo pytest` starts nothing; a runner started another way (add its
     wrapper to `[gates].pycache_warm_commands`) only runs without the warm-up."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SEPARATORS)
+    # Not POSIX mode: a quoted `';'` keeps its quotes, so it is a word and no separator.
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=_SEPARATORS)
     lexer.whitespace_split = True
     lexer.whitespace = " \t\r"
     lexer.commenters = ""
@@ -59,12 +59,14 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     for word in words:
         if word and set(word) <= set(_SEPARATORS):
             segments.append([])
+        elif len(word) > 1 and word[0] in "'\"" and word[-1] == word[0]:
+            segments[-1].append(word[1:-1])
         else:
             segments[-1].append(word)
     for segment in segments:
         at = next((i for i, w in enumerate(segment) if "=" not in w), len(segment))
         if segment[at + 1 : at + 2] == ["run"] and Path(segment[at]).name in RUN_WRAPPERS:
-            at = _command_at(segment, at, names)
+            at = _command_at(segment, at)
         if at >= len(segment):
             continue
         if Path(segment[at]).name in names:
@@ -84,7 +86,7 @@ def _optimization(words: list[str]) -> str:
     for word in words[at + 1 :] if at is not None else []:
         if skip:
             skip = False
-        elif word in ("-W", "-X"):
+        elif word in ("-W", "-X", "--check-hash-based-pycs"):
             skip = True
         elif word.startswith("-") and not word.startswith("--") and word not in ("-m", "-c"):
             level += word.count("O") if word[1:].isalpha() else 0

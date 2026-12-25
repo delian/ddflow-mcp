@@ -264,3 +264,26 @@ def test_a_tree_below_the_base_prefix_cannot_stand_in_for_the_childs_own_imports
     driver = f"import sys; sys.base_prefix = '/'; exec({pycompile._CHILD!r})"
     subprocess.run([sys.executable, "-S", "-c", driver, "@@", "own"], cwd=tree, env=env, check=True)
     assert not (tree / "ran").exists(), "a tree file was imported as the child's own helper"
+
+
+def test_a_virtualenv_at_the_project_root_leaves_the_project_the_tree(tmp_path):
+    tree = tmp_path / "app"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(tree)], check=True)
+    (tree / "own.py").write_text("open('ran', 'w').close()\n")
+    got = _warm(tmp_path, str(tree / "bin" / "python"), tree, "own")
+    assert got.compiled and not got.error, got
+    assert not (tree / "ran").exists(), "the warm-up executed code of the tree"
+
+
+def test_the_child_writes_no_bytecode_of_its_own_without_a_private_prefix(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    tree = _tree(tmp_path)
+    (tree / "sitecustomize.py").write_text("X = 1\n")
+    venv = tmp_path / "v"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    site = next(venv.glob("lib/*/site-packages"))
+    (site / "sitecustomize.py").write_text("X = 1\n")
+    env = {"PATH": ""}
+    got = DEFAULT.warm(str(venv / "bin" / "python"), cwd=tree, env=env, modules=(), timeout_s=120)
+    assert got.error and not list(venv.rglob("*.pyc")) and not list(tree.rglob("*.pyc"))

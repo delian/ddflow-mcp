@@ -185,6 +185,10 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
         ("uv run --frozen pytest", True),
         ("uv run python -m pytest", True),
         ("set -e\npytest -q", True),
+        ("uv run --python python3.12 pytest", True),
+        ("echo ';' pytest", False),
+        ('pytest -k "a or b"', True),
+        ("uv run --unknown value pytest", False),
         ("# run pytest\nmake check", False),
         ("poetry run pytest", True),
         ("uv run --with pytest echo hi", False),
@@ -202,7 +206,14 @@ def test_only_a_command_that_starts_a_runner_is_warmed(tmp_path, command, runs):
 
 @pytest.mark.parametrize(
     "flag,level",
-    [("-O", "1"), ("-OO", "2"), ("-O -O", "2"), ("-BO", "1"), ("-W error -O", "1")],
+    [
+        ("-O", "1"),
+        ("-OO", "2"),
+        ("-O -O", "2"),
+        ("-BO", "1"),
+        ("-W error -O", "1"),
+        ("--check-hash-based-pycs always -O", "1"),
+    ],
 )
 def test_the_commands_optimization_level_is_the_one_compiled(tmp_path, flag, level):
     from ddflow.adapters.fakes.pycompile import FakePyCompiler

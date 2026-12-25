@@ -89,6 +89,8 @@ _MARK = "@@ddflow-warm@@ "
 _CHILD = """
 import sys
 
+sys.dont_write_bytecode = True  # this child writes only what it compiles, into the private prefix
+
 # Its own helpers come from the interpreter's library only, never from the tree (`-c` puts the
 # working folder first, and PYTHONPATH may name it); the path is put back right after.
 _path = sys.path[:]
@@ -117,7 +119,7 @@ def in_tree(path):
     prefix = os.path.realpath(sys.prefix) + os.sep
     # A virtualenv inside the tree is installed code; a prefix AROUND the tree (/usr) is not.
     installed = any(os.sep + d + os.sep in full for d in ("site-packages", "dist-packages")) or (
-        prefix.startswith(HERE) and full.startswith(prefix)
+        prefix != HERE and prefix.startswith(HERE) and full.startswith(prefix)
     )
     return full.startswith(HERE) and not installed
 
