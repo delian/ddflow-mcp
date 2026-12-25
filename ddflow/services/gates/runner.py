@@ -401,8 +401,7 @@ def _run_command_gate_uncached(
     # is insufficient: an empty PYTHONPYCACHEPREFIX also prevents reading one (see
     # tests/test_gates.py::test_a_gate_never_runs_a_stale_pyc_someone_else_wrote). Defaults
     # override the ambient shell but yield to the gate's deliberate env override. Installers
-    # may record this temporary prefix; setting the gate override to empty accepts the
-    # stale-cache hazard knowingly.
+    # may record the prefix; an empty gate override accepts the stale-cache hazard.
     head = W.rev(cwd, "HEAD") or ""  # before the command can move it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
