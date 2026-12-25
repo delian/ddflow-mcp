@@ -8,6 +8,8 @@ merge is failed, and the later ones wait for the next run.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pytest
 from helpers import git as _git
 from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
@@ -20,6 +22,8 @@ from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
 )
 
 from ddflow.api import cirun
+from ddflow.services.ci.alone import Seen
+from ddflow.services.ci.history_walk import walk
 
 BAD = "def test_{0}():\n    assert False\n"
 GUARD = "import pathlib\n\n\ndef test_v():\n    assert not list(pathlib.Path(__file__).parents[1].glob('bad_*'))\n"
@@ -130,3 +134,18 @@ def test_a_failure_newer_than_every_waiting_merge_clears_them_all(repo, project)
     _git(repo, "commit", "-qm", "by hand, after the last merge")
     out = cirun.deferred(repo, run=True)
     assert out.data["state"] == "failed" and _all(repo, "P Q") == {"P": "passed", "Q": "passed"}
+
+
+@pytest.mark.parametrize("why", ["", None])
+def test_a_checkout_that_failed_without_a_reason_clears_nobody(why):
+    """No tree means nothing ran; a missing reason must not read as "no test failed"."""
+    got = walk(
+        "h", ["a", "b"], ["t"], lambda _tree, _ids: Seen(), lambda _c: nullcontext((None, why))
+    )
+    assert not got.decided and got.cleared == 0 and got.lost
+    assert "no tree could be made" in got.why
+
+
+def test_a_failure_that_names_no_test_is_undecided():
+    got = walk("h", ["a"], [], lambda _tree, _ids: Seen(), lambda _c: nullcontext((None, "x")))
+    assert not got.decided and got.cleared == 0 and got.why
