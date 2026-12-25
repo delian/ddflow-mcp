@@ -349,6 +349,13 @@ def test_the_key_of_a_time_with_fractions_of_a_second_answers_it():
     assert v.due and JD.evaluate(job1, again).state == "done"
 
 
+def test_two_times_less_than_a_millisecond_apart_are_two_times():
+    near = ("at", "2026-12-01T07:00:00.000500Z")
+    job1 = tjob("t", ONE, near, missed="once")
+    first = ran(T1 + 0.0002, key=f"t@{clock.iso_at(T1)}")
+    assert _state(job1, T1 + 1, first) == ("due", "t@2026-12-01T07:00:00.000500Z")
+
+
 def test_a_cron_job_fires_each_occurrence_once_across_many_ticks():
     job1 = tjob("t", ("cron", "30 2 * * *"), missed="once")
     created = _at(2026, 3, 27, 12, 0)

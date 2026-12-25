@@ -299,10 +299,6 @@ def _time(form: str) -> Kind:
     return read
 
 
-#: A run key holds its instant rounded to the microsecond; this much below ``when`` is still it.
-_KEY_SLACK_S = 0.001
-
-
 def _answers(run: Run, when: float) -> bool:
     """Whether ``run`` made a one-shot's instant ``when`` done: it ran for that occurrence or for a
     later one (several missed are one run, the newest). A run by hand has a key of its own and
@@ -310,7 +306,8 @@ def _answers(run: Run, when: float) -> bool:
     named = run.key.rpartition("@")[2] if "@" in run.key else ""
     if named.startswith("manual-"):
         return False
-    return clock.epoch(named, default=run.at) >= when - _KEY_SLACK_S
+    # by its text first: the key holds the instant rounded to the microsecond
+    return named == clock.iso_at(when) or clock.epoch(named, default=run.at) >= when
 
 
 def _one_shot(
