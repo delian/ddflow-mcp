@@ -96,9 +96,10 @@ def is_one_shot(job: Schedule) -> bool:
 
 
 def switch_off_if_one_shot(log: Any, defined: Any) -> bool:
-    """After a one-shot's run is recorded (by `cadence --ran` or by the tick): `enabled = false`, its
-    runs kept. Only a job DEFINED IN THE LOG is rewritten: an update event on a file or `[cadence]`
-    job would replace its whole definition, and the evaluator calls a one-shot that ran `done` anyway.
+    """After a one-shot's LAST run is recorded (by `cadence --ran` or by the tick; the caller asks
+    `jobdue.is_finished`, a second time or a run by hand leaves it on): `enabled = false`, its runs
+    kept. Only a job DEFINED IN THE LOG is rewritten: an update event on a file or `[cadence]`
+    job would replace its whole definition, and the evaluator reports a finished one `done` anyway.
     Returns whether it switched the job off."""
     job = defined.job
     if not (is_one_shot(job) and defined.source == SV.SOURCE_LOG and job.enabled):

@@ -32,6 +32,7 @@ from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
 from ...services.identity import agent_marker
+from ...services.settlement import is_settlement
 from .._base import _load
 from ..gate_guard import guard_record
 from . import skip_findings as SKF
@@ -610,8 +611,9 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     # Recording over another clone's live lease replaces what its holder recorded (last
     # event wins): `--force` with the reason the record carries anyway (B90b43dd2d8).
     refusal, forced_by = guard_record(
-        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate
-    )
+        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate,
+        settles=is_settlement(it, gate, evidence.ran_by, evidence.ci_scope),
+    )  # fmt: skip
     if refusal:
         return O.refused("gate.record", refusal, id=item, gate=gate, outcome="")
 

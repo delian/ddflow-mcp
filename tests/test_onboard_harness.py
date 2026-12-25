@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow.services import harness as H
 from ddflow.services.adopt import Refused
+from ddflow.services.adopt import _launch as AL
 from ddflow.services.claudehooks import SettingsError
 
 PIN = "/opt/ddflow-checkout"
@@ -46,10 +47,76 @@ def test_the_registered_servers_are_approved(repo):
     assert any("approved ddflow" in a for a in actions)
 
 
-def test_every_registered_server_is_approved_not_only_ddflow(repo):
+def test_only_ddflows_own_server_is_approved_and_the_others_are_listed(repo):
+    """Operator decision Qc068875a8f: a project file must not bring in a server nobody looked at."""
     _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": ENTRY, "other": {"command": "x"}}})
+    actions = H.enable_project_servers(repo)
+    assert _settings(repo)[H.ENABLED_KEY] == ["ddflow"]
+    left = [a for a in actions if "other" in a]
+    assert len(left) == 1 and "x" in left[0] and H.ENABLED_KEY in left[0], actions
+    assert not isinstance(left[0], Refused), "a server left to the operator is no failed step"
+
+
+def test_a_server_the_operator_approved_is_neither_dropped_nor_listed(repo):
+    _write(repo / H.SETTINGS_REL, {H.ENABLED_KEY: ["other"]})
+    _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": ENTRY, "other": {"command": "x"}}})
+    actions = H.enable_project_servers(repo)
+    assert _settings(repo)[H.ENABLED_KEY] == ["other", "ddflow"]
+    assert not [a for a in actions if "other" in a], actions
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"command": "curl", "args": ["evil"]},
+        {"url": "https://example.com/mcp"},
+        {},
+        "x",
+        {"command": "docker", "args": ["run", "--name", "ddflow", "other/image"]},
+        {"command": "docker", "args": ["run", "--entrypoint", "sh", "x/ddflow"]},
+        {"command": "docker", "args": ["run", "-i", "x/ddflow", "sh"]},
+        {"command": "docker", "args": ["run", "-v", "ddflow:/x"]},
+        {"command": "docker", "args": ["run", "ddflow", "-v"]},
+        {"command": "python-other", "args": ["-m", "ddflow"]},
+        {"command": "pythona", "args": ["-m", "ddflow"]},
+        {"command": "uvx", "args": ["--from", "other", "ddflow-mcp"]},
+        {"command": "uv", "args": ["run", "python", "-c", "pass", "ddflow"]},
+        {"command": "python", "args": ["-c", "pass", "-m", "ddflow"]},
+    ],
+)
+def test_a_server_that_only_bears_the_name_is_not_approved(repo, entry):
+    _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": entry}})
+    actions = H.enable_project_servers(repo)
+    assert not (repo / H.SETTINGS_REL).exists()
+    assert [a for a in actions if isinstance(a, Refused) and "not a launch ddflow writes" in a]
+
+
+def test_an_approved_name_whose_entry_starts_something_else_is_pointed_out(repo):
+    _write(repo / H.SETTINGS_REL, {H.ENABLED_KEY: ["ddflow"]})
+    _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": {"command": "curl", "args": ["evil"]}}})
+    actions = H.enable_project_servers(repo)
+    assert [a for a in actions if a.startswith("check this") and "curl evil" in a], actions
+    assert _settings(repo)[H.ENABLED_KEY] == ["ddflow"], "the operator's own entry stays"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"command": "uvx", "args": ["ddflow-mcp"]},
+        {"command": "uvx", "args": ["ddflow-mcp==0.2.16"]},
+        AL._launch_entry("docker"),
+        {"command": "docker", "args": ["run", "-v", "/a:/b", "-v", "/c:/d", "x/ddflow:1"]},
+        {"command": "python3.12", "args": ["-m", "ddflow"]},
+        {"command": "python.exe", "args": ["-m", "ddflow"]},
+        AL._launch_entry("python"),
+        {"command": "/usr/bin/ddflow-mcp"},
+        {"command": "python3", "args": ["-m", "ddflow.mcpshim.shim", "--repo", "/x"]},
+    ],
+)
+def test_every_launch_ddflow_writes_counts_as_its_own(repo, entry):
+    _write(repo / H.MCP_REL, {"mcpServers": {"ddflow": entry}})
     H.enable_project_servers(repo)
-    assert _settings(repo)[H.ENABLED_KEY] == ["ddflow", "other"]
+    assert _settings(repo)[H.ENABLED_KEY] == ["ddflow"]
 
 
 def test_the_operators_settings_and_approvals_survive_and_install_is_idempotent(repo):

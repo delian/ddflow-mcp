@@ -124,6 +124,13 @@ def facts_of(st: State, defs: SV.Definitions, now: float) -> JD.Facts:
     )
 
 
+def is_finished(cfg: Config, st: State, defs: SV.Definitions, jid: str, now: float) -> bool:
+    """Whether no time of ``jid`` is left to run: every one-shot trigger was answered or can never
+    fire, or the job ran out (`max_runs`, `expires_at`)."""
+    verdict = next((v for v in evaluate(cfg, st, defs, now) if v.job == jid), None)
+    return verdict is not None and verdict.state in ("done", "expired")
+
+
 def evaluate(cfg: Config, st: State, defs: SV.Definitions, now: float) -> list[JD.Verdict]:
     """Every defined job's verdict at `now`, by id."""
     del cfg  # the knobs the evaluation reads are on the jobs themselves
