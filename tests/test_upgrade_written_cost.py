@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
 from _upgrade_apply_support import go
 
 from ddflow.infra.log import EventLog
@@ -62,3 +63,14 @@ def test_an_edit_that_keeps_size_and_time_is_seen(repo: Path) -> None:
     assert second != first and second == UW.digests(repo, [path])
     path.unlink()
     assert UW.digests(repo, [path], known) == {"f.txt": None}
+
+
+@pytest.mark.parametrize("rules", [".gitattributes", "sub/.gitattributes"])
+def test_a_new_git_attribute_is_seen_though_the_file_stays_the_same(repo: Path, rules) -> None:
+    path, known = repo / "sub" / "f.txt", {}
+    path.parent.mkdir()
+    path.write_bytes(b"a\r\n")
+    first = UW.digests(repo, [path], known)
+    (repo / rules).write_text("*.txt text\n")
+    second = UW.digests(repo, [path], known)
+    assert second != first and second == UW.digests(repo, [path])

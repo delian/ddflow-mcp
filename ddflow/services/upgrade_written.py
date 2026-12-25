@@ -43,20 +43,29 @@ def _stored_id(repo: Path, rel: str) -> str | None:
     return out if r.ok and out else None
 
 
-#: What was hashed before in one run: path -> (SHA-256 of the bytes then, the digest they gave).
+#: What was hashed before in one run: path -> (what the digest was made from, the digest).
 Known = dict[str, tuple[str, str]]
 
 
+def _made_from(repo: Path, path: Path, rel: str) -> str:
+    """The SHA-256 of all an upgrade can change that decides the digest: the bytes of ``path`` and
+    of each `.gitattributes` above it (an eol rule or a filter gives the same bytes another id)."""
+    rules = [
+        Path(repo, *Path(rel).parts[:n], ".gitattributes") for n in range(len(Path(rel).parts))
+    ]
+    parts = [path.read_bytes(), *(p.read_bytes() if p.is_file() else b"" for p in rules)]
+    return digest(b"".join(digest(part).encode() for part in parts))
+
+
 def _digest_of(repo: Path, path: Path, rel: str, known: Known | None) -> str:
-    """The digest of ``path``. With ``known``, git is asked again only when the bytes changed since
-    (judged by the bytes: size and time can both stay the same)."""
-    raw = digest(path.read_bytes())
-    if known is not None and rel in known and known[rel][0] == raw:
-        return known[rel][1]
-    found = _stored_id(repo, rel) or raw
-    if known is not None:
-        known[rel] = (raw, found)
-    return found
+    """The digest of ``path``. With ``known``, git is asked again only when what it is made from
+    changed (judged by the bytes: size and time can both stay the same)."""
+    if known is None:
+        return _stored_id(repo, rel) or digest(path.read_bytes())
+    now = _made_from(repo, path, rel)
+    if known.get(rel, ("", ""))[0] != now:
+        known[rel] = (now, _stored_id(repo, rel) or digest(path.read_bytes()))
+    return known[rel][1]
 
 
 def digests(repo: Path, paths: Iterable[Path], known: Known | None = None) -> dict[str, str | None]:
@@ -65,8 +74,7 @@ def digests(repo: Path, paths: Iterable[Path], known: Known | None = None) -> di
     do not make the output look edited); the SHA-256 of the bytes when git cannot say.
 
     ``known`` is for a caller that asks after every step of one run: one git process per file and
-    change, not per step (B5ec4e53701). It does not see a git attribute that changes in between, so
-    the run's closing record is made without it."""
+    change, not per step (B5ec4e53701)."""
     out: dict[str, str | None] = {}
     for p in paths:
         rel = _rel(repo, p)
