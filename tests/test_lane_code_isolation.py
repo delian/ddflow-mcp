@@ -71,6 +71,8 @@ def lane(made):
     (local / "tmp/lane-b/theirs").write_text("theirs\n")
     (local / "shared.json").write_text("{}\n")
     (local / "folder").mkdir()
+    if not (primary / "link").is_symlink():
+        (primary / "link").symlink_to(tree)
     lease = {"T1": {"holder": LANE, "worktree": ".ddflow/worktrees/T1"}}
     (local / "lease-snapshot.json").write_text(json.dumps({"data": {"leases": lease}}))
     con = sqlite3.connect(local / "q.db")
@@ -123,6 +125,7 @@ SHARED = {
     "mode": "os.chmod(P/'.ddflow/local/shared.json', 0o600)",
     "database": "sqlite3.connect(P/'.ddflow/local/q.db').execute('insert into t values(1)')",
     "source": "(P/'ddflow/__init__.py').write_text('x')",
+    "the time of a link": ("os.utime(P/'link', (1, 1), follow_symlinks=False)"),
     "mode of an open file": "os.chmod(os.open(P/'.ddflow/local/shared.json', os.O_RDONLY), 0o600)",
     "open by directory": (
         "os.write(os.open('shared.json', os.O_WRONLY, dir_fd=os.open(P/'.ddflow/local', "
@@ -177,6 +180,11 @@ def test_shared_data_is_never_changed(lane, code):
 
 
 ALLOWED = {
+    "a file by directory, from inside the project": (
+        "os.chdir(P); d = os.open(L, os.O_RDONLY); "
+        "os.close(os.open('x', os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=d)); "
+        "assert (L/'x').exists() and not (P/'x').exists()"
+    ),
     "a file in the lane's folder": "(L/'x').write_text('1'); (L/'x').unlink()",
     "a folder there": "(L/'e'/'f').mkdir(parents=True); shutil.rmtree(L/'e')",
     "its own tree": "(T/'note').write_text('1'); (T/'note').unlink()",
@@ -368,6 +376,7 @@ def test_the_lane_makes_uses_and_removes_a_temporary_worktree(lane):
         ["branch", "x"],
         ["checkout", "-b", "x", "--"],
         ["checkout", "--detach", "-Bx"],
+        ["apply", "--unsafe-paths", "p"],
         ["tag", "x"],
         ["stash"],
     ],
@@ -401,6 +410,24 @@ def test_standing_in_the_project_another_repository_may_only_read(lane):
     by_variable = run.format("[]", ", env={**os.environ, 'GIT_DIR': str(L/'o2/.git')}")
     assert _run(lane, make + by_option).startswith("UnreviewedWrite")
     assert _run(lane, "pass; " + by_variable).startswith("UnreviewedWrite")
+
+
+def test_a_checkout_named_apart_is_what_counts(lane):
+    git = "g = lambda *a, **k: subprocess.run(['git', *a], check=True, capture_output=True, **k); "
+    git += "g('init', '-q', str(L/'o4')); "
+    lane_only = "g('--git-dir', str(L/'o4/.git'), '--work-tree', str(L/'o4'), 'add', '-A', cwd=P)"
+    assert _run(lane, git + lane_only) == "done"
+    by_setting = (
+        "g('config', 'core.worktree', str(P), cwd=L/'o4'); g('reset', '--hard', cwd=L/'o4')"
+    )
+    by_option = "g('-c', 'core.worktree=' + str(P), 'reset', '--hard', cwd=L/'o5')"
+    assert _run(lane, git.replace("o4", "o5") + by_option).startswith("UnreviewedWrite")
+    assert _run(lane, git + by_setting).startswith("UnreviewedWrite")
+
+
+def test_a_program_by_another_name_is_still_git(lane):
+    code = "subprocess.run(['other', 'branch', 'x'], executable=shutil.which('git'), cwd=P)"
+    assert _run(lane, code).startswith("UnreviewedWrite")
 
 
 def test_a_new_repository_may_be_made_from_inside_the_project(lane):

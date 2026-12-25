@@ -29,6 +29,7 @@ import os
 import re
 import shlex
 import sys
+from _thread import get_ident
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -126,10 +127,8 @@ _ASKED = {
 }
 #: What git may do inside a temporary detached worktree of the lane: it moves that worktree's own
 #: HEAD, index and files, and no name (branch, tag, stash) the other checkouts share.
-_GIT_IN_SCRATCH = frozenset(
-    "add apply clean commit merge read-tree reset rm update-index write-tree".split()
-)
-#: The options `git checkout`, `worktree add` and `worktree remove` may have there; one that is not
+_GIT_IN_SCRATCH = frozenset("add cherry-pick commit merge reset".split())
+#: The options `worktree add` and `worktree remove` may have there; one that is not
 #: listed may make a branch, in one of several spellings.
 _SCRATCH_OPTIONS = frozenset("--detach --quiet -q --force -f --no-checkout --".split())
 #: git's own options: those that take the next word, and those that change nothing. A call with
@@ -373,11 +372,13 @@ class Guard:
     def check_change(self, event: str, args: tuple) -> None:
         for at, fd_at in _CHANGES[event]:
             fd = args[fd_at] if fd_at is not None and len(args) > fd_at else None
-            # `os.link` can make its new name for what a link points to: its event does not say.
-            follow = event in _FOLLOWS or (event == "os.link" and at == 0)
-            real = self.resolve(args[at], fd, follow=follow)
-            if not self.allows(real) and not self._harmless(event, real):
-                raise self._refuse(f"{event.partition('.')[2]} {real}")
+            reals = [self.resolve(args[at], fd, follow=False)]
+            if event in _FOLLOWS or (event == "os.link" and at == 0):
+                # On a link these act on it or on its target, and the event does not say which.
+                reals.append(self.resolve(args[at], fd))
+            for real in reals:
+                if not self.allows(real) and not self._harmless(event, real):
+                    raise self._refuse(f"{event.partition('.')[2]} {real}")
 
     def _harmless(self, event: str, real: Path) -> bool:
         """The lane's folder itself may be made, never removed. And the system refuses by itself,
@@ -391,6 +392,8 @@ class Guard:
     def check_open(self, path: Any, flags: Any) -> None:
         if isinstance(path, int) or not isinstance(flags, int) or not flags & _WRITES:
             return
+        if get_ident() in _ASKED_ALREADY:
+            return  # `_open_checked` knows the directory this path is relative to
         real = self.resolve(path)
         if not self.allows(real):
             raise self._refuse(f"open {real} for writing")
@@ -400,11 +403,12 @@ class Guard:
         if path and not only_reads and not self.allows(self.resolve(path)):
             raise _database_refusal(str(self._refuse(f"open the database {path}")))
 
-    def check_process(self, argv: Any, cwd: Any, env: Any) -> None:
+    def check_process(self, program: Any, argv: Any, cwd: Any, env: Any) -> None:
         if isinstance(argv, (str, bytes, os.PathLike)):
             return
         words = [os.fsdecode(w) for w in argv]
-        if words and Path(words[0]).stem == "git":
+        # What runs is the program; the first word is only what it is told its name is.
+        if words and Path(os.fsdecode(program or words[0])).stem == "git":
             self.check_git(words[1:], self.resolve(cwd) if cwd else _here(), env)
 
     def check_git(self, words: list[str], place: Path, env: Any) -> None:
@@ -412,7 +416,7 @@ class Guard:
         for name, value in options:
             if name == "-C":
                 place = place / value
-        strange = any(n not in _GIT_VALUED and n not in _GIT_PLAIN for n, _v in options)
+        strange = any(_strange(n, v) for n, v in options)
         named = _sent_to(options, env, "--git-dir", "GIT_DIR")
         others = [_sent_to(options, env, "--work-tree", "GIT_WORK_TREE")]
         others += [_sent_to([], env, "", name) for name in _GIT_PLACES]
@@ -422,9 +426,10 @@ class Guard:
         sent = strange or bool(named) or any(others)
         if verb in ("init", "clone") and not sent and self._new_repository(place):
             return
+        # With no checkout named it works on the files of the folder it stands in, whatever
+        # repository it names, or on those its repository's settings name.
+        others += [_set_checkout(place, named), "" if others[0] else "."]
         ours = strange or self._works_on_ours(place, named) or self._touches_ours(place, others)
-        # Whatever repository it names, it works on the files of the folder it stands in.
-        ours = ours or not self.allows(_resolved(place))
         if ours and not self.git_allowed(place, verb, rest, elsewhere=sent):
             raise self._refuse(f"git {verb} in {_resolved(place)}")
         if ours and verb in ("status", "diff"):
@@ -452,9 +457,6 @@ class Guard:
             return self._scratch_worktree(place, rest)
         if not self._in_lane(_resolved(place)) or not _detached(place):
             return False
-        if verb == "checkout":
-            known = all(w in _SCRATCH_OPTIONS for w in _options(rest))
-            return known and ("--detach" in rest or "--" in rest)
         return verb in _GIT_IN_SCRATCH
 
     def _scratch_worktree(self, place: Path, rest: list[str]) -> bool:
@@ -478,7 +480,7 @@ class Guard:
         elif event == "sqlite3.connect":
             self.check_database(args[0])
         elif event == "subprocess.Popen":
-            self.check_process(args[1], args[2], args[3])
+            self.check_process(*args[:4])
 
 
 def _env() -> Any:
@@ -500,6 +502,32 @@ def _options(words: list[str]) -> list[str]:
     """The options among ``words``: what follows "--" is no option."""
     end = words.index("--") if "--" in words else len(words)
     return [w for w in words[:end] if w.startswith("-")]
+
+
+def _strange(name: str, value: str) -> bool:
+    """An option of git's own that this guard does not know, or one that sends it to other files."""
+    if name not in _GIT_VALUED and name not in _GIT_PLAIN:
+        return True
+    return name == "--config-env" or (name == "-c" and value.lower().startswith("core.worktree"))
+
+
+def _set_checkout(place: Path, named: str) -> str:
+    """The checkout the settings of a repository name (`core.worktree`), "" for none."""
+    if named:
+        gitdir = _resolved(place / named)
+    else:
+        found = _checkout(place)
+        gitdir = found[1] if found else None
+    try:
+        text = (
+            (gitdir / "config").read_text(encoding="utf-8", errors="surrogateescape")
+            if gitdir
+            else ""
+        )
+    except (OSError, ValueError):
+        return ""
+    values = re.findall(r'^\s*worktree\s*=\s*"?([^"\n]*)', text, re.I | re.M)
+    return str(gitdir / values[-1].strip()) if values else ""
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
@@ -638,14 +666,23 @@ def _leave_the_index(env: Any) -> None:
 _AUTO_REFRESH = "diff.autoRefreshIndex"
 
 
+#: The threads inside an `os.open` that `_open_checked` has judged.
+_ASKED_ALREADY: set[int] = set()
+
+
 def _open_checked(system_open: Callable[..., int]) -> Callable[..., int]:
     """`os.open`, asking first when a path is relative to an open directory: its audit event says
     neither that there is one nor which."""
 
     def checked(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        if dir_fd is not None and flags & _WRITES:
-            check_at(dir_fd, path, follow=not flags & getattr(os, "O_NOFOLLOW", 0))
-        return system_open(path, flags, mode, dir_fd=dir_fd)
+        if dir_fd is None or not flags & _WRITES:
+            return system_open(path, flags, mode, dir_fd=dir_fd)
+        check_at(dir_fd, path, follow=not flags & getattr(os, "O_NOFOLLOW", 0))
+        _ASKED_ALREADY.add(get_ident())
+        try:
+            return system_open(path, flags, mode, dir_fd=dir_fd)
+        finally:
+            _ASKED_ALREADY.discard(get_ident())
 
     return checked
 
