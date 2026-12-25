@@ -28,12 +28,13 @@ print(os.environ["GIT_CEILING_DIRECTORIES"])
 )
 def test_git_finds_no_repository_above_either_temp_root(tmp_path, names):
     outer = tmp_path / "project"
-    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    # none of the caller's git variables: with GIT_DIR (a hook sets it) git looks for no repository
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("TMPDIR", "PYTEST_DEBUG_TEMPROOT", "GIT_CEILING_DIRECTORIES")
+        if k not in ("TMPDIR", "PYTEST_DEBUG_TEMPROOT") and not k.startswith("GIT_")
     }
+    subprocess.run(["git", "init", "-q", str(outer)], check=True, env=env)
     for name in names:
         root = outer / name.lower()
         (root / "case").mkdir(parents=True)
