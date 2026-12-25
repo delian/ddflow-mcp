@@ -275,13 +275,30 @@ def test_a_change_during_the_import_of_the_shim_is_not_missed(client, file, line
     c.said(DONE)
 
 
-def test_only_two_modules_are_imported_before_the_baseline_is_taken():
-    """A change of any other one while the shim starts is then seen."""
-    code = "import sys, ddflow.mcpshim as m; print(*[n for n in sys.modules if n.startswith(m.__name__ + '.')])"
+@pytest.mark.parametrize("target", ["../__init__.py", "__init__.py", "wire.py", "stale.py"])
+def test_a_change_of_what_is_imported_before_the_scan_is_not_missed(client, target):
+    """`stale` rewrites a file that this process has already read when the scan comes to it."""
+    late = (
+        f"_F = Path(__file__).parent / {target!r}\n"
+        "if '\\nLATE' not in _F.read_text():\n"
+        "    _F.write_text(_F.read_text() + '\\nLATE = 1\\n')\n"
+    )
+    c = client(edit=("from .wire import log\n", "from .wire import log\n\n" + late, "stale.py"))
+    c.call()
+    c.said(DONE)
+
+
+def test_what_is_imported_before_the_files_are_noted_is_as_little_as_can_be():
+    code = (
+        "import sys, ddflow.mcpshim as m; "
+        "print(*[n for n in sys.modules if n.startswith(m.__name__ + '.')])"
+    )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True
     )
-    assert set(out.stdout.split()) == {"ddflow.mcpshim.stale", "ddflow.mcpshim.wire"}
+    names = [n.removeprefix("ddflow.mcpshim.") for n in out.stdout.split()]
+    assert names[0] == "early", "before anything else of the package"
+    assert set(names) == {"early", "stale", "wire"}
 
 
 def test_a_change_before_the_first_worker_starts_is_not_missed(client):
@@ -1087,3 +1104,14 @@ def test_a_version_that_failed_for_good_is_not_asked_for_again(tmp_path, monkeyp
     code["new"] = (2, 2)
     ST.note_own(shim)
     assert r.wanted, "another version is another matter"
+
+
+def test_an_undisturbed_start_finds_nothing_changed():
+    """Or `auto` would restart for ever."""
+    code = "import ddflow.mcpshim as m; from ddflow.mcpshim import stale as s; print(m.BEFORE != {}, m.STARTED_ON == s.own_scan(s.package_root()))"
+    for args in (["-c", code], ["-P", "-c", code]):
+        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        out = subprocess.run(
+            [sys.executable, *args], capture_output=True, text=True, cwd=ROOT, env=env, check=True
+        )
+        assert out.stdout.split() == ["True", "True"]
