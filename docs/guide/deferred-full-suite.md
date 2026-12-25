@@ -15,7 +15,9 @@ narrowed by id. A pass settles every covered merge. A failure is attributed by t
 merge that breaks a test is failed, the cleared ones are passed, and a bug is filed per failing
 test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
 unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
-stays awaiting and all are named as suspects. Nobody is passed on a guess, and a run that settled
+stays awaiting and all are named as suspects. The search goes by the order in which the merges landed on main, never by
+the order or time of their requests; a merge it cannot place, and a failing test that was added in the
+range and then broken where the other merges can only be seen without it, leave it undecided. Nobody is passed on a guess, and a run that settled
 nothing for some merge (unavailable, or failed with no culprit found) is not rerun until
 `[ci].full_suite_backoff_s` (0: a quarter of the interval) has passed since it ENDED; the max wait
 does not override it, so an overdue request never starts the next whole suite back to back. The reason it gave (a temp folder over its cap, a
@@ -88,3 +90,10 @@ long as it lives (a recycled pid has another start identity); a damaged marker, 
 process cannot be checked, holds only for the CI command's budget (`[ci].timeout_s`, or the longest
 request wait when that is unlimited). `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.
+
+**What a run settles.** The gates left to it, on a completed item too: the item was completed on the
+promise of that result, so a merge the search blames ends with a `failed` gate on an item that is
+already complete, and a bug names it. A request is one landing (item and commit): an item that landed
+again while the run was going keeps the request of its new landing. A request is dropped only once its
+result is on record; a result that could not be recorded is named in the run's answer
+(`not_recorded`) and stays owed.
