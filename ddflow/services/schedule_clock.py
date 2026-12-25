@@ -1,4 +1,9 @@
-"""The clock of a what-if tick (`ddflow schedule tick --now`): a given instant, real durations."""
+"""The clock of a what-if tick (`ddflow schedule tick --now`): a given instant, real durations.
+
+Ports and adapters: an implementation of the Clock port (`adapters.clock`) for the service layer,
+moved here from `services.schedule_tick`. The tick itself reaches the log through the event-log
+port and `services.logview`; it adds no port.
+"""
 
 from __future__ import annotations
 

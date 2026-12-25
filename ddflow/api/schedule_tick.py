@@ -147,7 +147,8 @@ def lazy(
         )
 
         def target(ctx: TK.TickCtx) -> str | None:
-            env.expired = ctx.expired
+            # When the command stops waiting: that may be before `tick_budget_s` is over.
+            env.deadline, env.expired = ctx.deadline, ctx.expired
             with log_view():  # its own, in the tick's thread: opened by the first stage that acts
                 rep = ST.run(env)
             return f"{len(rep.rows)} row(s)" + (f"; stopped: {rep.stopped}" if rep.stopped else "")

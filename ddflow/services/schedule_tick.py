@@ -79,6 +79,7 @@ WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
 CONDITION_FALSE = "condition-false"
 #: Row states that never land in the log.
 UNWRITTEN = (WOULD_FIRE, NO_RUNNER, BLOCKED, CONDITION_FALSE)
+SPENT = "budget: the tick's time budget is spent"
 
 
 @dataclass
@@ -604,7 +605,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
         p.rep.stopped = f"cap: {stop}"
         return False
     if p.left_s() <= 0:
-        p.rep.stopped = "budget: the tick's time budget is spent"
+        p.rep.stopped = SPENT
         return False
     if v.run_key in SF.claimed_keys(p.st.schedule_fires.get(v.job, ())):
         return True
@@ -645,6 +646,9 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if verdict.decision != JG.FIRE:
         _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
         return True
+    if p.left_s() <= 0:  # the condition took what was left
+        p.rep.stopped = SPENT
+        return False
     _fire(p, d, v, runner)
     return True
 
@@ -696,7 +700,7 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
         if env.expired():  # cut: the command has gone on, and a later tick does the rest
-            rep.stopped = "budget: the command went on without this tick"
+            rep.stopped = SPENT
             break
         try:
             STAGES[name](env, rep)

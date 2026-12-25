@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
 import json
 import sys
 import threading
@@ -106,6 +107,11 @@ def _triggers(repo) -> None:
     )
 
 
+def _broken_trigger(repo) -> None:
+    _triggers(repo)
+    (repo / ".ddflow" / "triggers" / "bad.toml").write_text("id = 1\n")
+
+
 def _done_job(repo) -> None:
     """A job that ran a moment ago, beside a reason to tick at all."""
     _watches(repo)
@@ -120,7 +126,9 @@ CALLS = {
 
 
 @pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("why", [_watches, _triggers, _done_job], ids=lambda f: f.__name__[1:])
+@pytest.mark.parametrize(
+    "why", [_watches, _triggers, _broken_trigger, _done_job], ids=lambda f: f.__name__[1:]
+)
 def test_a_tick_with_nothing_due_costs_the_command_nothing(proj, ran, monkeypatch, cost, why, call):
     why(proj)
     CALLS[call](proj)  # what only a first call does is done
@@ -208,6 +216,23 @@ def test_an_ended_pause_is_still_lifted(proj, ran):
     assert _load(proj, ME)[2].schedules["audit"].paused_by == ""
 
 
+def test_a_dead_claim_is_still_ended(proj, ran):
+    """Its claimant died: recorded as interrupted, once, though nothing else is due."""
+    _done_job(proj)
+    claim = {"job": "audit", "key": "audit@old", "scheduled": "", "ttl_s": 60, "via": "tick"}
+    EventLog(proj, "lane-b").append(
+        "schedule.fire.claimed", "audit", {**claim, "now": time.time() - 3600}
+    )
+    for _ in range(2):
+        _due_again(proj)
+        API.lazy(proj, via="test", agent=ME, loaded=_load(proj, ME))
+    ended = [
+        e for e in EventLog(proj).read_all()
+        if e.kind == "schedule.fire.finished" and e.data["key"] == "audit@old"
+    ]  # fmt: skip
+    assert [e.data["outcome"] for e in ended] == [SF.INTERRUPTED]
+
+
 def test_the_jobs_stage_keeps_its_notes_out_of_the_view(proj):
     """A skip is written and noted: the view adds the written one, so a shared note is a second."""
     log = EventLog(proj, ME)
@@ -231,9 +256,10 @@ def _pass(proj, target, budget=0.2):
     return TK.run_due(ctx, ticks=[TK.Tick("slow", every_s=0, budget_s=budget, target=target)])
 
 
-def test_a_cut_tick_has_ended_when_the_command_goes_on(proj):
+def test_a_cut_tick_has_ended_when_the_command_goes_on(proj, monkeypatch):
     """It looks at its budget between steps; the command waits that moment, so the thread is
     gone before the next append."""
+    monkeypatch.setattr(TK, "STOP_GRACE_S", 60)  # not what is tested: a loaded host is slow
 
     def steps(ctx):
         while not ctx.expired():
@@ -245,11 +271,12 @@ def test_a_cut_tick_has_ended_when_the_command_goes_on(proj):
 
 def test_a_tick_that_never_looks_does_not_hold_the_command(proj):
     over = threading.Event()
-    began = time.monotonic()
-    (got,) = _pass(proj, lambda ctx: over.wait(30) and None)
-    assert got.status == TK.CUT and "still running" in got.detail
-    assert time.monotonic() - began < 15
-    over.set()
+    (got,) = _pass(proj, lambda ctx: over.wait(300) and None)
+    try:
+        assert got.status == TK.CUT and "still running" in got.detail
+        assert _threads() == ["tick:slow"], "the command waited for its end"
+    finally:
+        over.set()
 
 
 @pytest.mark.parametrize("at", ["the host", "the log"])
@@ -293,9 +320,35 @@ def test_a_cut_schedule_tick_starts_no_further_stage(proj, monkeypatch):
     assert ST.run(env).stopped.startswith("budget") and seen == [1]
 
 
+def test_no_job_starts_after_the_command_went_on(proj, monkeypatch):
+    """The command stops waiting at its own limit, which may be short of `tick_budget_s`."""
+    for job in ("a1", "a2"):
+        assert schedule_define(proj, job, JOB).exit == 0
+    started = []
+
+    def slow(ctx):
+        started.append(ctx.job.id)
+        time.sleep(1.3)
+        return ST.FireResult(SF.RAN, "")
+
+    monkeypatch.setattr(TK, "run_due", functools.partial(TK.run_due, pass_budget_s=1))
+    log, cfg, st = _load(proj, ME)
+    cfg.scheduler.tick_budget_s = 60
+    ST.RUNNERS.register(slow, "note")
+    try:
+        API.lazy(proj, via="test", agent=ME, loaded=(log, cfg, st))
+        for t in threading.enumerate():
+            if t.name.startswith("tick:"):
+                t.join(20)
+    finally:
+        ST.RUNNERS.unregister("note")
+    assert started == ["a1"]
+
+
 def test_the_automatic_call_cuts_its_tick(proj, monkeypatch):
     """The command's budget reaches the stages: what is left waits for a later tick."""
     _watches(proj)
+    monkeypatch.setattr(TK, "STOP_GRACE_S", 60)
     seen = []
 
     def slow(_env, _rep):
