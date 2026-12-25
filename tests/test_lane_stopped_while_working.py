@@ -126,13 +126,18 @@ def test_a_recorded_expiry_outweighs_the_work_before_it_and_not_the_work_after_i
 
 @pytest.mark.parametrize("does_something", [False, True])
 def test_a_lane_that_lost_its_item_to_another_does_not_work_on_it(does_something):
-    """The process that runs for the item is the other lane's."""
+    """The process that runs for the item is the other lane's. If it does something, it is there and
+    free: "stopped" would offer to resume an item that another lane holds."""
     g = _claimed(ended=NOW - 900)
     g.release("lane", "L", NOW - 900)
     g.claim("other", "L", NOW - 800, "l.py")
     if does_something:
         g.add("session.prompt", "s1", "lane", NOW - 300, text="go on")
-    assert _lane(g, probe=lambda item: item == "L").state != S.WORKING
+    lane = _lane(g, probe=lambda item: item == "L")
+    if does_something:
+        assert lane.state in S.FREE
+    else:
+        assert lane.state == S.STOPPED_ENDED
 
 
 def test_a_recorded_run_end_stands():

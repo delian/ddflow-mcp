@@ -429,7 +429,8 @@ def _free_lane(
     proven_end: bool,
     works: bool,
 ) -> Lane:
-    """A lane without a lease. One that goes on after its session ended works on what it had."""
+    """A lane without a lease. One that goes on after its session ended works on what it had, or,
+    when another lane holds that now, is there and free: not stopped, nothing to resume."""
     detail = "its last session ended" if session_ended_at else "its recorded run ended"
     ended = proven_end or (bool(session_ended_at) and not works)
     lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
