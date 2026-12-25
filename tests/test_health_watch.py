@@ -455,15 +455,15 @@ def test_a_job_in_flight_is_progress_not_a_stall(repo):
 
 def test_each_finding_kind_has_its_own_mode(repo):
     _contended(repo, reply_s=300)
-    run_cli(repo, "config", "health.mode", "propose", agent=A)
-    run_cli(repo, "config", "health.mode_stalled", "apply", agent=A)
+    run_cli(repo, "config", "health.mode", "propose")
+    run_cli(repo, "config", "health.mode_stalled", "apply")
     d = _health(repo, "--run")
     assert d["modes"]["stalled"] == "apply" and d["modes"]["locked"] == "propose"
     assert d["modes"]["crashed"] == "apply"  # mode_crashed ships 'apply' by default (B4e7c440b3d)
     assert _records(repo, "health_stop:") == [
         "health_stop:T1"
     ]  # stalled acted, the rest only proposed
-    run_cli(repo, "config", "health.mode_stalled", "off", agent=A)
+    run_cli(repo, "config", "health.mode_stalled", "off")
     assert _health(repo, "--run")["modes"]["stalled"] == "off"
     assert Config.load(repo).health.mode_idle == "inherit"
 
@@ -478,8 +478,8 @@ def test_a_deadlock_is_ordered_when_only_the_locked_mode_applies(repo):
     assert run_cli(repo, "update", "T1", "--globs", "src/f1.py,src/f2.py", agent=A)[0] == 3
     assert run_cli(repo, "update", "T2", "--globs", "src/f2.py,src/f1.py", agent=B)[0] == 3
     run_cli(repo, "config", "schedule.auto_order", "off", agent=A)
-    run_cli(repo, "config", "health.mode_locked", "apply", agent=A)
-    run_cli(repo, "config", "health.mode", "off", agent=A)
+    run_cli(repo, "config", "health.mode_locked", "apply")
+    run_cli(repo, "config", "health.mode", "off")
     d = _health(repo, "--run")
     assert d["ran"] and any(m["applied"] for m in d["moves"])
     assert any(it.needs for it in _state(repo).items.values())
@@ -514,5 +514,5 @@ def test_unresponsive_after_reply_s_parks_then_breaks_and_keeps_the_work(repo):
 def test_doctor_omits_a_kind_whose_mode_is_off(repo):
     _contended(repo)
     assert "health: STALLED T1" in run_cli(repo, "doctor", agent=A)[1]
-    run_cli(repo, "config", "health.mode_stalled", "off", agent=A)
+    run_cli(repo, "config", "health.mode_stalled", "off")
     assert "health: STALLED T1" not in run_cli(repo, "doctor", agent=A)[1]

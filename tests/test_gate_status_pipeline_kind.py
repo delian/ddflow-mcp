@@ -80,6 +80,9 @@ def test_research_docs_only_status_steps_equal_the_gates_complete_requires(repo)
 def test_research_docs_only_after_merge_status_and_complete_agree(repo):
     """The bug's own journey: pass the pipeline `gate status` names, merge, complete."""
     _research_change(repo, globs="docs/**", path="docs/note.md")
+    local = repo / ".ddflow" / "local" / "config.toml"  # an agent's environment may not say it
+    local.parent.mkdir(exist_ok=True)
+    local.write_text("[gates]\nstandards_needs_reviewer = false\n")
     code, out, err = run_cli(repo, "--json", "gate", "status", "R1", agent="a1")
     cfg = Config.load(repo)
     steps = json.loads(out)["pipeline"]
