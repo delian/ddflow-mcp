@@ -14,7 +14,7 @@ from . import fsio, proc
 def shell_line(command: str, limit: int, log_path: Path) -> str:
     """Wrap an already-authorized command without interpolating it into the outer shell."""
     return "exec " + shlex.join(
-        (sys.executable, "-m", __name__, str(limit), str(log_path), command)
+        (sys.executable, "-P", "-m", __name__, str(limit), str(log_path), command)
     )
 
 
