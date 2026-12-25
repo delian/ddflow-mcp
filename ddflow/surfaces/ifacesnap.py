@@ -18,6 +18,7 @@ from typing import Any
 
 from ..api import mcp_snapshot
 from ..config import Config
+from ..config_sections.mcp import MCP_HARD_RESTART
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
 from . import ifacedigest as D
@@ -40,6 +41,7 @@ def limits(server: Any) -> dict[str, Any]:
             "init_max_age_s": mcp.init_snapshot_max_age_s,
             "announce": int(mcp.announce_list_changed),
             "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
+            "hard_restart": MCP_HARD_RESTART.index(mcp.shim_hard_restart),
             "stale_check_every_s": mcp.shim_stale_check_every_s,
             "observe_timeout_s": mcp.observe_timeout_s,
             "observe_silent_sessions": mcp.observe_silent_sessions,

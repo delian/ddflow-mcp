@@ -477,6 +477,7 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "max_line_bytes",
         "stale_swap",
         "stale_check_every_s",
+        "hard_restart",
         "init_max_age_s",
         "announce",
         "observe_timeout_s",
@@ -502,6 +503,19 @@ def test_the_source_look_interval_is_a_setting_of_its_own(tmp_path):
     assert ifacesnap.limits(srv)["stale_check_every_s"] == 7.5
     ifacesnap.write(srv, instructions="x")
     assert limits_for(repo)["stale_check_every_s"] == 7.5, "the shim reads it"
+
+
+def test_the_hard_restart_setting_reaches_the_shim_and_is_off_by_default(tmp_path):
+    from ddflow.mcpshim import restart as RS
+    from ddflow.surfaces import ifacesnap
+
+    repo = _git(tmp_path / "r")
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    assert ifacesnap.limits(_server(repo))["hard_restart"] == RS.OFF
+    for name, limit in (("off", RS.OFF), ("on_upgrade", RS.ON_UPGRADE), ("auto", RS.AUTO)):
+        cfg.write_text(f'[mcp]\nshim_hard_restart = "{name}"\n')
+        assert ifacesnap.limits(_server(repo))["hard_restart"] == limit
 
 
 def test_a_connection_without_a_client_name_records_an_empty_client(tmp_path):

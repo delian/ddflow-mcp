@@ -28,6 +28,7 @@ import time
 import zlib
 from pathlib import Path
 
+from .limits import RESTART_AUTO
 from .wire import log
 
 #: At most this many python files are looked at (the package has ~1.9k): a bound, never a quota.
@@ -186,7 +187,9 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan) -> None:
+def record(
+    repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan, refused: str = ""
+) -> None:
     """Say, for `ddflow doctor`, which source this shim's current worker started on and which
     code the shim itself (`own`) runs. Never raises (a courtesy), writes atomically, and drops
     the records of shims that are gone."""
@@ -202,6 +205,7 @@ def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own:
             "stamp": stamp(files),
             "swap": swap,
             "shim": stamp(own),
+            "refused": refused,  # why the shim could not restart itself ("": it did not try)
         }
         tmp = where / f".{os.getpid()}.tmp"
         with tmp.open("w", encoding="utf-8") as out:
@@ -270,15 +274,21 @@ def records(repo: Path | str) -> list[dict]:
 
 def record_worker(shim, worker) -> None:
     """Register `worker` as the one `shim` now serves with (called once it IS current)."""
-    swap = bool(shim.lim["stale_swap"])
-    record(shim.repo, shim.src_root, worker.src.files, swap, shim.own)
+    if worker is not None:
+        swap = bool(shim.lim["stale_swap"])
+        files = worker.src.files
+        record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
 
 
 def note_own(shim) -> bool:
     """Whether the shim's own code changed since it started (logged once): a worker swap cannot
     bring that in, so the client must start a new shim."""
     old = stamp(own_scan(shim.src_root)) != stamp(shim.own)
+    auto = shim.lim["hard_restart"] == RESTART_AUTO
     if old and not shim.own_said:
-        log("the shim's own code changed: restart your agent to run the new shim")
+        todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
+        log(f"the shim's own code changed: {todo}")
     shim.own_said = shim.own_said or old
+    if old and auto:
+        shim.restart.request()
     return old

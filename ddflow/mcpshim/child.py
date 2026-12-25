@@ -5,6 +5,7 @@ Stdlib only. The reader hands every frame to the shim and reports the child's ex
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import threading
 from collections.abc import Mapping
@@ -133,3 +134,28 @@ class Worker:
             except subprocess.TimeoutExpired:
                 self.kill()
         log("a worker did not exit after it was killed")
+
+
+def ask_once(
+    launch: list[str], text: str, env: Mapping[str, str], timeout: float
+) -> tuple[int, str, str] | None:
+    """Run `launch` (a fixed argv, no shell) with `text` as its whole input; its exit code, output
+    and error output. None: it did not end in `timeout` seconds and was killed."""
+    proc = subprocess.Popen(
+        launch,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=dict(env),
+    )
+    try:
+        out, err = proc.communicate(text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):  # a child of it holds the pipe
+            proc.communicate(timeout=5)
+        return None
+    return proc.returncode, out, err

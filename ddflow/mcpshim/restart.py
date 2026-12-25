@@ -1,0 +1,341 @@
+"""The hard restart (SU-hard-restart): the shim replaces itself with its new code, same stdio.
+
+A worker swap never replaces the shim, so a change of the shim's own code used to need a
+reconnect by hand. With `[mcp].shim_hard_restart` on, the shim execs its own launch command
+again: same pid, same descriptors, so the client keeps its connection and sees a slower next call.
+
+    1. wanted: asked for by a worker (`METHOD`), or (`auto`) the shim's code changed on disk;
+    2. tried: the same launch, environment and state run as a separate process, which must answer
+       `CHECK` with the state it took over and the stamp of the code it runs. The old shim keeps
+       serving meanwhile;
+    3. idle: no call pending, no old worker, no swap, no announcement open, no input read but not
+       handled. Until then the restart waits and calls go on;
+    4. replaced: the idle worker is drained, everything of 2 and 3 is looked at again, then exec.
+
+Any doubt keeps the old shim serving, and `refused` says why with "restart your agent". Tries per
+version of the code and restarts per window are bounded by the worker's restart limits.
+
+What the client negotiated crosses the exec in one environment variable, removed at once by the
+new process; it holds names, versions and ids, never message text. Input the client sent
+meanwhile stays in the pipe (`lineio.LineInput`). Windows cannot replace a process in place (its
+exec starts another one and ends this one, which the client sees as an exit): refused there.
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import MutableMapping
+from typing import TYPE_CHECKING, Any
+
+from . import announce as AN
+from . import retire as RT
+from . import stale as ST
+from .child import ask_once
+from .limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
+from .lineio import LineInput
+from .wire import log
+
+if TYPE_CHECKING:
+    from .child import Worker
+    from .shim import Shim
+
+STATE_ENV = "DDFLOW_MCP_SHIM_STATE"
+#: The form of the handed-over state: another form is not adopted (and so fails the try).
+FORM = 1
+#: The notification a worker sends (as a `note`) to ask for a hard restart.
+METHOD = "notifications/ddflow/restart"
+#: The request only a shim on trial answers.
+CHECK = "ddflow/shim/restart-check"
+OFF, ON_UPGRADE, AUTO = RESTART_OFF, RESTART_ON_UPGRADE, RESTART_AUTO
+#: One environment string must stay far below the kernel's 128 KiB.
+MAX_STATE_BYTES = 65536
+#: How often a wanted restart looks again whether the shim is idle.
+TICK_S = 0.25
+_ERROR = re.compile(r"^([A-Za-z_.]*(?:Error|Exception|Interrupt|Exit))\b")
+
+
+class Restart:
+    """One shim's restart: what is wanted, what was tried, and why it is not done."""
+
+    def __init__(self, shim: Shim):
+        self.shim = shim
+        self.launch = [sys.executable, *getattr(sys, "orig_argv", [""])[1:]]
+        self.input: LineInput | None = None
+        self.wanted = False
+        self.trying: threading.Thread | None = None
+        self.proved = ""  # the stamp of the code a try succeeded on
+        self.tries: dict[str, int] = {}  # stamp -> tries
+        self.done: deque[float] = deque()  # when this connection restarted (across the execs)
+        self.refused = ""
+        self.trial = False
+        self.digest: str | None = None  # adopted: the interface the client was last told of
+
+    # -- asking -------------------------------------------------------------------------------
+
+    def request(self) -> None:
+        """Restart as soon as it is safe (any thread)."""
+        if self.input is None:
+            return self.refuse(self.refused or "hard restart is off ([mcp].shim_hard_restart)")
+        self.wanted = True
+        self.input.wake()
+
+    def refuse(self, why: str) -> None:
+        self.wanted, self.refused = False, why
+        log(f"hard restart: not done, {why}: the old shim keeps serving, restart your agent")
+        ST.record_worker(self.shim, self.shim.worker)
+
+    # -- the main loop's part -----------------------------------------------------------------
+
+    def idle(self) -> float | None:
+        """Called with no input in hand. Does not return when the shim was replaced."""
+        if not self.wanted:
+            return None
+        now = ST.stamp(ST.own_scan(self.shim.src_root))
+        if now == ST.stamp(self.shim.own):
+            self.wanted = False  # the code on disk is the code that runs
+            return None
+        if self.trying is not None:
+            if self.trying.is_alive():
+                return TICK_S
+            self.trying = None
+        if self.proved != now:
+            return self.start_try(now)
+        if self.busy():
+            return TICK_S
+        self.replace(now)
+        return TICK_S if self.wanted else None
+
+    def start_try(self, now: str) -> float | None:
+        most, window = self.shim.lim["restart_max"], self.shim.lim["restart_window_s"]
+        while self.done and not 0 <= time.monotonic() - self.done[0] <= window:
+            self.done.popleft()
+        if len(self.done) >= most:
+            self.refuse("it restarted too often just now")
+            return None
+        if self.tries.get(now, 0) >= most:
+            self.refuse(self.refused or "the new shim failed its check")
+            return None
+        self.tries[now] = self.tries.get(now, 0) + 1  # before it runs: however it ends, it counts
+        self.trying = threading.Thread(
+            target=self.try_new, args=(now,), name="ddflow-shim-try", daemon=True
+        )
+        self.trying.start()
+        return TICK_S
+
+    def busy(self) -> str:
+        """What a restart would lose now, or ""."""
+        s, a = self.shim, AN.of(self.shim)
+        with s.lock:
+            if s.pending or s._awaiting_client_replies:
+                return "a call is running"
+            if s.retiring:
+                return "an old worker is not gone"
+            if vars(s).get("swapping"):
+                return "a worker swap is running"
+        if a.quiet or a.cap or a.wait:
+            return "an announcement is open"
+        return ""
+
+    # -- the try ------------------------------------------------------------------------------
+
+    def try_new(self, now: str) -> None:
+        """Run the new shim beside this one; `proved` when it took the state over."""
+        try:
+            why = self._try(now)
+        except (OSError, ValueError) as exc:
+            why = f"the new shim could not be checked ({type(exc).__name__})"
+        if why:
+            self.refused = why
+            log(f"hard restart: {why}")
+        else:
+            self.proved = now
+        if self.input is not None:
+            self.input.wake()
+
+    def _try(self, now: str) -> str:
+        state = self.state()
+        text = dumps({**state, "trial": True})
+        if len(text) > MAX_STATE_BYTES:
+            return "the connection's state is too large to hand over"
+        ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": CHECK}) + "\n"
+        env = {**os.environ, STATE_ENV: text}
+        ended = ask_once(self.launch, ask, env, self.shim.lim["hello_timeout_s"])
+        if ended is None:
+            return "the new shim did not answer its check in time"
+        code, out, err = ended
+        if code != 0:
+            found = [m[1] for ln in err.splitlines() if (m := _ERROR.match(ln))]
+            return f"the new shim stopped with {found[-1] if found else code}"
+        try:
+            (line,) = out.splitlines()
+            said = json.loads(line)["result"]
+        except (ValueError, KeyError, TypeError):
+            return "the new shim did not answer its check"
+        if not (isinstance(said, dict) and {"root", "own", "state"} <= said.keys()):
+            return "the new shim did not answer its check"
+        want = {"root": str(self.shim.src_root), "own": now, "state": json.loads(dumps(state))}
+        for key, why in (
+            ("root", "the new shim would run another copy of ddflow"),
+            ("own", "the new shim runs other code than is on disk"),
+            ("state", "the new shim did not take over the connection's state"),
+        ):
+            if said[key] != want[key]:
+                return why
+        return ""
+
+    # -- the replacement ----------------------------------------------------------------------
+
+    def replace(self, now: str) -> None:
+        """Drain the idle worker, look again, exec. Returns only when it was not done: the shim
+        then carries on, and the next call starts a worker."""
+        s = self.shim
+        with s.spawn_lock:  # no worker starts or is swapped from here
+            state = self.state()
+            with s.lock:
+                old, s.worker = s.worker, None
+                if old is not None:
+                    s.retiring.append(old)
+            if old is not None:
+                RT.retire(s, old)
+            state["done"] = [*state["done"], time.monotonic()]
+            with AN.of(s).lock, s.out_lock, s.lock:  # nobody is writing, nobody will
+                if s.gone or self.busy():
+                    return  # (a late notification opened one: look again later)
+                if ST.stamp(ST.own_scan(s.src_root)) != now:
+                    return  # changed again since the try: try that
+                log("hard restart: the shim is replaced by its new code")
+                try:
+                    s.out.flush()
+                    os.execve(self.launch[0], self.launch, {**os.environ, STATE_ENV: dumps(state)})
+                except (OSError, ValueError) as exc:
+                    why = f"the process could not be replaced ({type(exc).__name__})"
+        self.tries[now] = self.shim.lim["restart_max"]  # it would only fail again
+        self.refuse(why)
+
+    # -- the state ----------------------------------------------------------------------------
+
+    def state(self) -> dict[str, Any]:
+        """What the client negotiated and was told: all that must outlive this process."""
+        s, a = self.shim, AN.of(self.shim)
+        with a.lock, s.lock:
+            digest = s.worker.digest if s.worker is not None else self.digest or ""
+            return {
+                "form": FORM,
+                "protocol": s.protocol,
+                "client_info": dict(s.client_info),
+                "connection": s.connection,
+                "digest": digest,
+                "done": list(self.done),
+                "announce": {
+                    "modern": a.modern,
+                    "info": dict(a.info),
+                    "session": a.session,
+                    "watching": a.watching,
+                    "unacknowledged": a.unacknowledged,
+                    "subs": [[cid, dict(on)] for cid, on in a.subs.items()],
+                },
+            }
+
+    def adopt(self, data: dict[str, Any]) -> None:
+        """Take over the connection another process handed on. ValueError when it cannot."""
+        ann = data.get("announce")
+        subs = ann.get("subs") if isinstance(ann, dict) else None
+        ok = (
+            data.get("form") == FORM
+            and all(isinstance(data.get(k), str) for k in ("protocol", "connection", "digest"))
+            and isinstance(data.get("client_info"), dict)
+            and isinstance(data.get("done"), list)
+            and isinstance(ann, dict)
+            and isinstance(ann.get("info"), dict)
+            and isinstance(ann.get("session"), str)
+            and isinstance(subs, list)
+        )
+        if not ok:
+            raise ValueError("not a state this shim knows")
+        s, a = self.shim, AN.of(self.shim)
+        streams = {
+            cid: {"tools": bool(on["tools"]), "prompts": bool(on["prompts"])} for cid, on in subs
+        }
+        s.protocol, s.connection = data["protocol"], data["connection"]
+        s.client_info = dict(data["client_info"])
+        self.digest, self.done = data["digest"], deque(float(t) for t in data["done"])
+        a.modern, a.info, a.session = bool(ann["modern"]), dict(ann["info"]), ann["session"]
+        a.watching, a.unacknowledged = bool(ann["watching"]), bool(ann["unacknowledged"])
+        a.subs = streams
+
+    def intercept(self, msg: dict[str, Any]) -> bool:
+        """Answer the check, on trial only: any other client's request goes to the worker."""
+        if not (self.trial and msg.get("method") == CHECK and "id" in msg):
+            return False
+        s = self.shim
+        said = {"root": str(s.src_root), "own": ST.stamp(s.own), "state": self.state()}
+        s.write({"jsonrpc": "2.0", "id": msg["id"], "result": said})
+        return True
+
+
+def dumps(state: dict[str, Any]) -> str:
+    return json.dumps(state, separators=(",", ":"))
+
+
+def take(env: MutableMapping[str, str]) -> dict[str, Any] | None:
+    """The state another process handed on, removed from `env` (no child may see it), or None."""
+    text = env.pop(STATE_ENV, None)
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    return data if isinstance(data, dict) else {}
+
+
+def in_place() -> bool:
+    """Whether an exec keeps the process, and so the client's connection."""
+    return os.name == "posix"
+
+
+def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any) -> Any:
+    """At the shim's start: take over a handed-on connection, and arm the restart when it is on.
+    Returns what to read the client from: `stdin` itself unless it is on."""
+    r = shim.restart
+    if handed is not None:
+        r.trial = handed.get("trial") is True
+        try:
+            r.adopt(handed)
+        except (ValueError, KeyError, TypeError):
+            log("hard restart: the connection's state could not be taken over: restart your agent")
+        else:
+            ST.forget(shim.repo)  # the record names the code of the process before
+            if not r.trial and r.digest:  # it had a worker: start one now, not at the next call
+                threading.Thread(target=shim.ensure_worker, daemon=True).start()
+    if shim.lim["hard_restart"] == OFF:
+        return stdin
+    if not in_place():
+        r.refused = "this system cannot replace a process in place"
+        return stdin
+    if not (sys.executable and len(r.launch) > 1):
+        r.refused = "the shim does not know its own launch command"
+        return stdin
+    try:
+        r.input = LineInput(stdin.fileno(), r.idle)
+    except (OSError, ValueError, AttributeError):
+        r.refused = "the client's stream is not a descriptor"
+        return stdin
+    return r.input
+
+
+def new_worker(shim: Shim, w: Worker) -> None:
+    """A worker became current. It started on the files of now, so it cannot tell that the shim's
+    own code changed before: look here. The first one after a restart is compared with what the
+    client was last told of: another interface (or an unknown one) is announced as after a swap."""
+    ST.note_own(shim)
+    told, shim.restart.digest = shim.restart.digest, None
+    if told is not None:
+        AN.of(shim).on_swap({"ok": True, "digest_changed": w.digest != told})

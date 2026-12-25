@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import announce as AN
 from . import proto as WP
+from . import restart as RS
 from . import retire as RT
 from . import stale as ST
 from .child import Worker
@@ -46,6 +47,17 @@ def _no(code: str, message: str, kept_old: bool = True) -> dict[str, Any]:
 
 def _pid(w: Worker | None) -> int | None:
     return w.proc.pid if w is not None else None
+
+
+def asked(shim: Shim, w: Worker, msg: dict[str, Any]) -> bool:
+    """Whether a worker's note asks the shim for a swap or a hard restart (then it is under way)."""
+    if "id" in msg or msg.get("method") not in (METHOD, RS.METHOD):
+        return False
+    if msg["method"] == METHOD:
+        start(shim, w)
+    else:
+        shim.restart.request()
+    return True
 
 
 def start(shim: Shim, asker: Worker) -> None:
@@ -109,6 +121,7 @@ def _switch(
             if old is not None:
                 shim.retiring.append(old)
     ST.record_worker(shim, new)
+    RS.new_worker(shim, new)
     log("swap: new worker is current")
     result: dict[str, Any] = {
         "ok": True,

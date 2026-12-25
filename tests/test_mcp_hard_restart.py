@@ -1,0 +1,693 @@
+"""SU-hard-restart: the shim replaces itself with its new code under a live stdio connection.
+
+Every test starts its OWN shim: a copy of the `ddflow.mcpshim` package in a temp directory, with a
+fixture worker and a temp project, driven by a scripted client. Nothing here looks for, signals or
+restarts a server it did not start.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from ddflow.mcpshim import restart as RS
+from ddflow.mcpshim import shim as SH
+from ddflow.mcpshim import snapshot as S
+from ddflow.mcpshim import stale as ST
+from ddflow.mcpshim.lineio import LineInput
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "tests" / "fixtures" / "mcp_shim" / "restart_worker.py"
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="a process is replaced in place")
+
+OLD_PING = '{"jsonrpc": "2.0", "id": cid, "result": {}}'
+NEW_PING = '{"jsonrpc": "2.0", "id": cid, "result": {"new": True}}'
+LIMITS = {"stale_check_every_s": 0, "hello_timeout_s": 20.0, "drain_timeout_s": 10.0}
+INIT = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "scripted"}}
+
+
+class Client:
+    """A scripted MCP client over the pipes of a shim process it started itself."""
+
+    def __init__(self, tmp_path: Path, mode: int, env=None, edit=None, **limits):
+        self.pkg = tmp_path / "pkg" / "ddflow"
+        shutil.copytree(
+            ROOT / "ddflow" / "mcpshim",
+            self.pkg / "mcpshim",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        shutil.copy(ROOT / "ddflow" / "__init__.py", self.pkg)
+        if edit:
+            self.new_code(*edit)
+        (self.pkg / "surfaces").mkdir()
+        (self.pkg / "surfaces" / "__init__.py").write_text("")
+        shutil.copy(WORKER, self.pkg / "surfaces" / "worker.py")
+        self.repo = tmp_path / "proj"
+        (self.repo / ".ddflow" / "local").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.snapshot({**LIMITS, "hard_restart": mode, **limits})
+        self.digest = tmp_path / "digest"
+        self.digest.write_text("d" * 64)
+        self.err = tmp_path / "stderr"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DDFLOW")} | (env or {})
+        env.update(PYTHONPATH=str(tmp_path / "pkg"), DIGEST_FILE=str(self.digest))
+        with self.err.open("w") as err:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "ddflow.mcpshim.shim", "--repo", str(self.repo)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=err,
+                env=env,
+                cwd=tmp_path,
+            )
+        self.replies: queue.Queue = queue.Queue()
+        self.ids = 0
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def snapshot(self, limits):
+        """Only the limits matter: another version's snapshot serves no reply."""
+        data = {"form": S.FORM, "version": "0", "digest": "x", "tier": "lean", "limits": limits}
+        data |= {"protocols": ["2025-11-25"], "modern_protocols": [], "capabilities": {}}
+        data |= {"server_info": {"name": "d"}, "instructions": "", "tools": [], "prompts": []}
+        assert S.problems(data) == []
+        S.path(self.repo).write_text(S.dumps(data))
+
+    def _pump(self):
+        for line in self.proc.stdout:
+            self.replies.put(json.loads(line))
+        self.replies.put(None)
+
+    def raw(self, data: bytes):
+        self.proc.stdin.write(data)
+        self.proc.stdin.flush()
+
+    def send(self, method, **params) -> int:
+        self.ids += 1
+        msg = {"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params}
+        self.raw(json.dumps(msg).encode() + b"\n")
+        return self.ids
+
+    def recv(self, timeout=40):
+        item = self.replies.get(timeout=timeout)
+        assert item is not None, f"the connection was closed: {self.err.read_text()}"
+        return item
+
+    def call(self, method="tools/call", **params):
+        rid = self.send(method, **params)
+        reply = self.recv()
+        assert reply.get("id") == rid, reply
+        return reply["result"]
+
+    def new_code(self, old=OLD_PING, new=NEW_PING, file="shim.py"):
+        path = self.pkg / "mcpshim" / file
+        text = path.read_text()
+        assert old in text
+        path.write_text(text.replace(old, new))
+
+    def said(self, text, count=1, timeout=40):
+        """Wait until the shim's log says `text`."""
+        end = time.monotonic() + timeout
+        while self.err.read_text().count(text) < count:
+            assert time.monotonic() < end, f"never said {text!r}: {self.err.read_text()}"
+            assert self.proc.poll() is None, self.err.read_text()
+            time.sleep(0.05)
+
+    def record(self):
+        path = self.repo / ".ddflow" / "local" / "mcp-servers" / f"{self.proc.pid}.json"
+        return json.loads(path.read_text())
+
+    def close(self):
+        if self.proc.stdin and not self.proc.stdin.closed:
+            self.proc.stdin.close()
+        try:
+            return self.proc.wait(30)
+        except subprocess.TimeoutExpired:  # our own child, never another process
+            self.proc.kill()
+            raise
+
+
+@pytest.fixture
+def client(tmp_path):
+    made = []
+
+    def make(mode=RS.AUTO, env=None, edit=None, **limits):
+        made.append(Client(tmp_path, mode, env, edit, **limits))
+        return made[-1]
+
+    yield make
+    for c in made:
+        c.close()
+
+
+DONE = "the shim is replaced by its new code"
+KEPT = "restart your agent"
+
+
+def test_the_shim_replaces_itself_and_the_connection_goes_on(client):
+    c = client()
+    c.call("initialize", **INIT)
+    before = c.call()
+    assert c.call("ping") == {}
+    c.new_code()
+    c.call()  # the look before a forwarded call finds the change
+    c.said(DONE)
+    assert KEPT not in c.err.read_text(), "nobody is told to do what the shim does itself"
+    assert c.call("ping") == {"new": True}, "the new code answers on the same connection"
+    after = c.call()
+    assert c.proc.poll() is None
+    assert after["pid"] != before["pid"]
+    assert after["conn"] == before["conn"], "protocol, client and connection id are carried over"
+    assert after["conn"]["protocol"] == "2025-11-25"
+    assert after["conn"]["client_info"] == {"name": "scripted"}
+    assert after["leak"] is False, "the handed-on state is not left in the environment"
+    c.new_code(NEW_PING, OLD_PING)
+    c.call()
+    c.said(DONE, 2)
+    assert c.call("ping") == {}, "and again"
+    assert c.close() == 0
+
+
+def test_no_request_is_lost_or_answered_twice_across_restarts(client):
+    c = client(restart_max=20)
+    c.call("initialize", **INIT)
+    c.call()
+    sent, ping = [], [OLD_PING, NEW_PING]
+    for turn in range(3):
+        time.sleep(0.5)  # a change during a start is another test's
+        c.new_code(*ping)
+        ping.reverse()
+        end = time.monotonic() + 40
+        while c.err.read_text().count(DONE) <= turn and time.monotonic() < end:
+            sent += [c.send("ping"), c.send("tools/call"), c.send("ping")]
+            time.sleep(0.15)
+        assert c.err.read_text().count(DONE) == turn + 1, "a busy client put the restart off"
+        sent += [c.send("tools/call") for _ in range(5)]
+    got = [c.recv() for _ in sent]
+    assert sorted(r["id"] for r in got) == sent
+    assert all("result" in r for r in got), [r for r in got if "error" in r]
+    c.close()
+    assert c.replies.get(timeout=10) is None, "something was answered twice"
+
+
+def test_a_change_that_lands_while_the_new_shim_starts_is_not_missed(client):
+    """It may import the old code and look at the files after the change: then it would take the
+    new files for what it runs, and never notice."""
+    c = client(restart_max=20)
+    c.call()
+    ping = [OLD_PING, NEW_PING]
+    for delay in (0.0, 0.03, 0.05, 0.07, 0.1):
+        n = c.err.read_text().count(DONE)
+        c.new_code(*ping)
+        c.call()
+        c.said(DONE, n + 1)
+        ping.reverse()
+        time.sleep(delay)
+        c.new_code(*ping)  # back again, while the new shim starts
+        ping.reverse()
+        end = time.monotonic() + 15
+        want = {} if ping[0] == OLD_PING else {"new": True}
+        while c.call() and c.call("ping") != want:
+            assert time.monotonic() < end, f"runs old code unnoticed (change after {delay} s)"
+            time.sleep(0.2)
+
+
+def test_a_change_during_the_import_of_the_shim_is_not_missed(client):
+    """A module that rewrites another file as it is imported puts the change in that very moment."""
+    late = (
+        "import secrets\n",
+        "import secrets\nfrom pathlib import Path\n"
+        "_F = Path(__file__).with_name('notice.py')\n"
+        "if 'LATE' not in _F.read_text():\n"
+        "    _F.write_text(_F.read_text() + '\\nLATE = 1\\n')\n",
+        "announce.py",
+    )
+    c = client(edit=late)
+    c.call()
+    c.said(DONE)
+
+
+def test_a_change_before_the_first_worker_starts_is_not_missed(client):
+    """That worker starts on the new files, so to it nothing ever changed."""
+    c = client()
+    assert c.call("ping") == {}, "the shim runs, and has no worker yet"
+    c.new_code()
+    c.call()
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}
+
+
+def test_a_half_written_request_survives(client):
+    c = client()
+    c.call()
+    line = json.dumps({"jsonrpc": "2.0", "id": "h", "method": "ping"}).encode() + b"\n"
+    c.new_code()
+    c.send("tools/call")
+    c.raw(line[:20])
+    assert "pid" in c.recv()["result"]
+    time.sleep(1.0)
+    c.raw(line[20:])
+    assert c.recv()["id"] == "h"
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}
+
+
+def test_a_running_call_is_finished_first(client, tmp_path):
+    c = client()
+    c.call()
+    go = tmp_path / "go"
+    held = c.send("tools/call", hold=str(go))
+    c.new_code()
+    assert "pid" in c.call(), "the worker is swapped, the old one still serves"
+    time.sleep(2.0)
+    assert DONE not in c.err.read_text()
+    assert c.call("ping") == {}
+    go.write_text("")
+    assert c.recv()["id"] == held
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}
+
+
+def test_a_call_on_the_current_worker_is_finished_first(client, tmp_path):
+    """No worker was replaced here, so nothing but the running call holds the restart back."""
+    c = client(RS.ON_UPGRADE, stale_swap=0)
+    c.call()
+    c.new_code()
+    go = tmp_path / "go"
+    held = c.send("tools/call", hold=str(go), note=RS.METHOD)
+    time.sleep(2.0)
+    ping = c.send("ping")
+    assert c.recv(timeout=5)["id"] == ping, "the shim must not stand still while it waits"
+    assert DONE not in c.err.read_text()
+    go.write_text("")
+    assert "pid" in c.recv()["result"], held
+    c.said(DONE)
+
+
+def _draining(client, tmp_path):
+    """A client whose shim is in the middle of its replacement: its worker drains until let go."""
+    go = tmp_path / "drained"
+    c = client(RS.ON_UPGRADE, {"DRAIN_HOLD": str(go)}, stale_swap=0)
+    c.call()
+    c.new_code()
+    c.call(note=RS.METHOD)
+    end = time.monotonic() + 40
+    while not Path(f"{go}.draining").exists():
+        assert time.monotonic() < end, c.err.read_text()
+        time.sleep(0.02)
+    return c, go
+
+
+def test_requests_that_wait_in_the_pipe_during_the_replacement_are_answered(client, tmp_path):
+    c, go = _draining(client, tmp_path)
+    ids = [c.send("ping"), c.send("tools/call"), c.send("ping")]
+    c.raw(b'{"jsonrpc": "2.0", "id": "half", ')
+    time.sleep(0.3)
+    assert c.replies.empty() and DONE not in c.err.read_text(), "they do wait"
+    go.write_text("")
+    c.said(DONE)
+    c.raw(b'"method": "ping"}\n')
+    got = {r["id"]: r["result"] for r in (c.recv() for _ in range(4))}
+    assert got.keys() == {*ids, "half"}
+    assert got[ids[0]] == got["half"] == {"new": True}, "answered by the new shim"
+
+
+def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
+    c, go = _draining(client, tmp_path)
+    c.new_code("import json\n", "import json\n)\n")  # broken, after the check passed
+    go.write_text("")
+    c.said(KEPT)
+    assert DONE not in c.err.read_text()
+    assert c.call("ping") == {}, "the old shim serves on"
+    c.new_code("import json\n)\n", "import json\n")
+    assert "SyntaxError" in c.err.read_text()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "file", "why"),
+    [
+        ("import json\n", "import json\nimport no_such_module\n", "shim.py", "ModuleNotFoundError"),
+        ("import json\n", "import json\n)\n", "shim.py", "SyntaxError"),
+        ("FORM = 1\n", "FORM = 2\n", "restart.py", "did not take over"),
+        ("if not (self.trial and", "if not (False and", "restart.py", "did not"),
+    ],
+    ids=["import-error", "syntax-error", "other-state-form", "no-check"],
+)
+def test_a_new_shim_that_fails_its_check_is_never_started(client, old, new, file, why):
+    c = client(restart_max=2, stale_swap=1)
+    worker = c.call()["pid"]
+    c.new_code(old, new, file)
+    c.send("tools/call")  # (its worker imports the shim package too: it may be refused)
+    c.recv()
+    c.said(KEPT + "\n", 1)
+    assert DONE not in c.err.read_text()
+    assert c.call("ping") == {}, "the old shim keeps serving"
+    assert why in c.record()["refused"]
+    time.sleep(1.0)
+    assert c.err.read_text().count("hard restart: the new shim") <= 2, "the tries are bounded"
+    assert worker
+
+
+def test_off_leaves_the_reading_and_the_shim_alone(client):
+    c = client(RS.OFF)
+    c.call()
+    c.new_code()
+    c.call()
+    c.said("the shim's own code changed")
+    time.sleep(1.0)
+    assert c.call("ping") == {}
+    assert DONE not in c.err.read_text()
+    c.call(note=RS.METHOD)
+    c.said("hard restart is off")
+    assert SH.DEFAULTS["hard_restart"] == RS.OFF
+
+
+def test_on_upgrade_restarts_only_when_asked(client):
+    c = client(RS.ON_UPGRADE)
+    c.call()
+    c.new_code()
+    c.call()
+    time.sleep(1.5)
+    assert c.call("ping") == {}, "a change alone restarts nothing"
+    c.call(note=RS.METHOD)
+    c.said(DONE)
+    assert c.call("ping") == {"new": True}
+
+
+def test_asking_with_nothing_new_changes_nothing(client):
+    c = client(RS.ON_UPGRADE)
+    pid = c.call()["pid"]
+    c.call(note=RS.METHOD)
+    time.sleep(1.0)
+    assert c.call()["pid"] == pid
+    assert "hard restart" not in c.err.read_text()
+
+
+def test_restarts_are_bounded(client):
+    c = client(restart_max=1, restart_window_s=3600.0)
+    c.call()
+    c.new_code()
+    c.call()
+    c.said(DONE)
+    c.call()
+    c.new_code(NEW_PING, OLD_PING)
+    c.call()
+    c.said("too often")
+    assert c.call("ping") == {"new": True}
+
+
+def test_a_changed_tool_list_is_announced_after_the_restart(client):
+    c = client()
+    c.call("initialize", **INIT)
+    c.call()
+    c.digest.write_text("e" * 64)
+    (c.pkg / "surfaces" / "other.py").write_text("")  # swapped and announced as ever
+    c.call()
+    assert {c.recv()["method"], c.recv()["method"]} == {
+        "notifications/tools/list_changed",
+        "notifications/prompts/list_changed",
+    }
+    c.call("tools/list")  # the client took notice: no observation is open
+    c.new_code()
+    c.call()
+    c.digest.write_text("f" * 64)  # what the worker of the new shim will say
+    c.said(DONE)
+    assert c.recv()["method"] == "notifications/tools/list_changed"
+
+
+def test_a_listen_stream_goes_on_after_the_restart(client):
+    c = client()
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
+    want = {"toolsListChanged": True}
+    listen = c.send("subscriptions/listen", _meta=meta, notifications=want)
+    assert c.recv()["method"] == "notifications/subscriptions/acknowledged"
+    c.call(_meta=meta)
+    c.new_code()
+    c.call(_meta=meta)
+    c.digest.write_text("f" * 64)
+    c.said(DONE)
+    note = c.recv()
+    assert note["method"] == "notifications/tools/list_changed"
+    assert note["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"] == listen
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_restarts_leave_no_process_and_no_descriptor_behind(client):
+    c = client(restart_max=20)
+    proc = Path("/proc") / str(c.proc.pid)
+    counts, ping = [], [OLD_PING, NEW_PING]
+    for turn in range(3):
+        c.call()
+        c.new_code(*ping)
+        ping.reverse()
+        c.call()
+        c.said(DONE, turn + 1)
+        worker = c.call()["pid"]
+        children = (proc / "task" / str(c.proc.pid) / "children").read_text().split()
+        assert children == [str(worker)], "an old worker or a try was left behind"
+        counts.append(len(list((proc / "fd").iterdir())))
+    assert len(set(counts)) == 1, counts
+
+
+def test_a_client_that_leaves_while_a_restart_waits_ends_the_shim(client, tmp_path):
+    c = client(drain_timeout_s=1.0)
+    c.call()
+    c.send("tools/call", hold=str(tmp_path / "never"))
+    c.new_code()
+    c.call()
+    c.said("the shim's own code changed")
+    assert c.close() == 0
+    assert DONE not in c.err.read_text()
+
+
+def test_a_client_that_sends_and_leaves_at_once_is_still_answered(client):
+    """The end of the input and the last requests cross the exec in the pipe."""
+    c = client()
+    c.call()
+    c.new_code()
+    c.call()
+    ids = [c.send("ping"), c.send("tools/call")]
+    assert c.close() == 0
+    got = []
+    while (item := c.replies.get(timeout=20)) is not None:
+        got.append(item["id"])
+    assert sorted(got) == ids
+
+
+# ---- the parts ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pipe():
+    r, w = os.pipe()
+    yield r, w
+    for fd in (r, w):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def test_the_line_input_reads_what_a_text_stream_would(pipe):
+    r, w = pipe
+    text = "a\nbbé\r\n\nlast"
+    os.write(w, text.encode())
+    os.close(w)
+    lines = LineInput(r)
+    assert [lines.readline(100) for _ in range(5)] == ["a\n", "bbé\r\n", "\n", "last", ""]
+
+
+def test_the_line_input_cuts_at_the_limit_in_bytes(pipe):
+    r, w = pipe
+    os.write(w, b"x" * 10 + b"\nok\n")
+    lines = LineInput(r)
+    assert [lines.readline(4) for _ in range(4)] == ["xxxx", "xxxx", "xx\n", "ok\n"]
+
+
+def test_idle_is_called_only_with_nothing_in_hand_and_a_wake_calls_it_again(pipe):
+    r, w = pipe
+    seen = []
+    lines = LineInput(r, lambda: seen.append(bytes(lines.buf)))
+    os.write(w, b"a\nb\npart")
+    assert [lines.readline(100), lines.readline(100)] == ["a\n", "b\n"]
+    assert seen == [b""], "not between two lines that were read together"
+    got = []
+    t = threading.Thread(target=lambda: got.append(lines.readline(100)))
+    t.start()
+    lines.wake()
+    os.write(w, b"ial\n")
+    t.join(10)
+    assert got == ["partial\n"] and seen == [b""], "never with half a line in hand"
+    t = threading.Thread(target=lambda: got.append(lines.readline(100)))
+    t.start()
+    end = time.monotonic() + 10
+    while len(seen) < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    lines.wake()
+    while len(seen) < 3 and time.monotonic() < end:
+        time.sleep(0.01)
+    os.write(w, b"x\n")
+    t.join(10)
+    assert len(seen) == 3 and got[-1] == "x\n"
+
+
+def _shim(tmp_path, **limits):
+    return SH.Shim(
+        tmp_path, ["none"], limits={"hard_restart": RS.AUTO, **limits}, src_root=tmp_path
+    )
+
+
+def test_a_system_without_exec_in_place_refuses_and_reads_as_before(tmp_path, monkeypatch, capfd):
+    monkeypatch.setattr(RS, "in_place", lambda: False)
+    shim = _shim(tmp_path)
+    assert RS.start(shim, None, sys.stdin) is sys.stdin
+    shim.restart.request()
+    err = capfd.readouterr().err
+    assert "cannot replace a process in place" in err and KEPT in err
+
+
+@pytest.mark.parametrize("data", [{}, {"form": 1}, {"form": 2}, {"form": 1, "announce": []}])
+def test_a_state_it_does_not_know_is_not_taken_over(tmp_path, data):
+    shim = _shim(tmp_path)
+    was = shim.connection
+    with pytest.raises(ValueError):
+        shim.restart.adopt(data)
+    assert shim.connection == was
+
+
+def test_the_state_leaves_the_environment_and_garbage_is_no_state():
+    env = {RS.STATE_ENV: '{"form":1}', "A": "b"}
+    assert RS.take(env) == {"form": 1} and env == {"A": "b"}
+    assert RS.take(env) is None
+    assert RS.take({RS.STATE_ENV: "nonsense"}) == {}
+
+
+def test_a_failed_exec_leaves_the_old_shim_serving(tmp_path, monkeypatch, capfd):
+    shim = _shim(tmp_path)
+    shim.out = sys.stdout
+    r = shim.restart
+
+    def fail(*_a):
+        raise OSError("no")
+
+    monkeypatch.setattr(RS.os, "execve", fail)
+    now = ST.stamp(ST.own_scan(tmp_path))
+    r.wanted, r.proved = True, now
+    r.replace(now)
+    assert not r.wanted and "OSError" in r.refused
+    assert shim.spawn_lock.acquire(blocking=False), "nothing is left locked"
+    assert KEPT in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("what", ["call", "answer", "old worker", "swap", "quiet", "cap", "wait"])
+def test_each_thing_a_restart_would_lose_holds_it_back(tmp_path, what):
+    shim = _shim(tmp_path)
+    r, a = shim.restart, RS.AN.of(shim)
+    assert r.busy() == ""
+    if what == "call":
+        shim.pending[1] = (1, False, "tools/call", None)  # a cancelled one counts too
+    elif what == "answer":
+        shim._awaiting_client_replies[1] = {1}
+    elif what == "old worker":
+        shim.retiring.append(object())
+    elif what == "swap":
+        vars(shim)["swapping"] = True
+    else:
+        setattr(a, what, threading.Timer(60, print))
+    assert r.busy()
+
+
+def test_what_opens_while_the_worker_drains_puts_the_restart_off(tmp_path, monkeypatch):
+    shim = _shim(tmp_path)
+    r, started = shim.restart, []
+    monkeypatch.setattr(RS.os, "execve", lambda *a: started.append(a))
+
+    class Old:
+        digest = "d"
+
+    def retire(s, old):
+        s.retiring.remove(old)
+        RS.AN.of(s).wait = threading.Timer(60, print)
+
+    monkeypatch.setattr(RS.RT, "retire", retire)
+    shim.worker = Old()
+    r.wanted = True
+    r.replace(ST.stamp(ST.own_scan(tmp_path)))
+    assert started == [] and r.wanted, "it is still wanted, and looked at again"
+
+
+GOOD = 'import json,os,sys; s=json.loads(os.environ["DDFLOW_MCP_SHIM_STATE"]); s.pop("trial"); '
+SAY = 'print(json.dumps({"id": 1, "result": {"root": R, "own": O, "state": s}}))'
+
+
+@pytest.mark.parametrize(
+    ("code", "why"),
+    [
+        (GOOD + "R, O = sys.argv[1:]; " + SAY, ""),
+        (GOOD + "R, O = 'elsewhere', sys.argv[2]; " + SAY, "another copy"),
+        (GOOD + "R, O = sys.argv[1], 'other'; " + SAY, "other code"),
+        (GOOD + "R, O = sys.argv[1:]; s['protocol'] = 'x'; " + SAY, "did not take over"),
+        (GOOD + "R, O = sys.argv[1:]; " + SAY + "; " + SAY, "did not answer its check"),
+        ("print('hello')", "did not answer its check"),
+        ("pass", "did not answer its check"),
+        ("import time; time.sleep(30)", "in time"),
+        ("raise SystemExit(3)", "stopped with 3"),
+    ],
+)
+def test_the_new_shim_must_prove_what_it_is(tmp_path, code, why):
+    shim = _shim(tmp_path, hello_timeout_s=3.0)
+    now = ST.stamp(ST.own_scan(tmp_path))
+    shim.restart.launch = [sys.executable, "-c", code, str(tmp_path), now]
+    said = shim.restart._try(now)
+    assert (said == "") if why == "" else (why in said), said
+
+
+def test_a_state_too_large_for_the_environment_is_not_handed_over(tmp_path):
+    shim = _shim(tmp_path)
+    RS.AN.of(shim).subs["x" * RS.MAX_STATE_BYTES] = {"tools": True, "prompts": False}
+    shim.restart.launch = ["/nonexistent"]
+    assert "too large" in shim.restart._try("")
+
+
+def test_a_whole_state_of_another_form_is_not_taken_over(tmp_path):
+    state = _shim(tmp_path).restart.state()
+    _shim(tmp_path).restart.adopt(state)
+    with pytest.raises(ValueError):
+        _shim(tmp_path).restart.adopt({**state, "form": 2})
+
+
+def test_only_a_shim_on_trial_answers_the_check(client):
+    c = client(RS.OFF)
+    assert "pid" in c.call(RS.CHECK), "an ordinary client's request goes to the worker"
+
+
+def test_a_try_that_dies_still_counts(tmp_path, monkeypatch):
+    """Its thread is gone and nothing was proved: without a count it would be tried for ever."""
+    shim = _shim(tmp_path, restart_max=2)
+    r, tries = shim.restart, []
+    monkeypatch.setattr(r, "try_new", tries.append)
+    monkeypatch.setattr(ST, "own_scan", lambda _root: {"new": (1, 1)})
+    r.wanted = True
+    for _ in range(20):
+        if r.idle() is None:
+            break
+        r.trying and r.trying.join(5)
+    assert len(tries) == 2 and not r.wanted
+
+
+def test_a_new_shim_that_hangs_is_ended(tmp_path):
+    from ddflow.mcpshim.child import ask_once
+
+    pid = tmp_path / "pid"
+    code = f"import os,time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    assert ask_once([sys.executable, "-c", code], "", dict(os.environ), 3.0) is None
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)

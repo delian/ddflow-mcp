@@ -49,6 +49,18 @@ A worker asks for a swap with a `notifications/ddflow/swap` note, which the shim
 
 Not done here (SU-upgrade-integration owns the operator surface that triggers a swap on demand, and the one-version schema grace for a changed tool schema, R-soft-claude-listchanged).
 
+## 5a. Replacing the shim itself (SU-hard-restart)
+
+A worker swap never replaces the shim, so a change of the shim's own code (`ddflow/mcpshim/`, `ddflow/__init__.py`) needs a new shim process. With `[mcp].shim_hard_restart` the shim does that itself, on the same connection (`mcpshim/restart.py`): it execs its own launch command, so the process id and the client's pipes stay. `off` is the default: nothing below happens, the client's stream is read as before, and `ddflow doctor` says to restart the agent. `on_upgrade` restarts when a worker asks with a `notifications/ddflow/restart` note (consumed by the shim, as the swap note is); `auto` also restarts by itself when the shim finds its own code changed.
+
+1. **Tried first.** The same launch command, environment and connection state run as a separate process, which must answer a check with the state it took over, the package it runs from and the stamp of its code. The old shim serves meanwhile. A new shim that does not import, does not know the state's form, or runs other code than is on disk is never started.
+2. **Only when idle.** Not while a call runs (a cancelled one counts), an old worker is not gone, a swap runs, an announcement or its observation window is open, or input was read and not handled. The shim keeps serving until then.
+3. **Replaced.** The idle worker is drained, all of this is looked at again (code changed since the check is not started), then the process is replaced. What the client sends meanwhile stays in the pipe and is answered by the new shim.
+
+Carried over: the negotiated protocol, the client's name and version, the connection id (so the declared agent), the `subscriptions/listen` streams, the observation of the client, the restart times and the interface digest the client was last told of: a new worker with another digest is announced as after a swap. They cross the exec in one environment variable, which the new process removes at once; it holds names, versions and ids, never message text.
+
+On any doubt the old shim keeps serving and says why, with "restart your agent", in its log, its registry record and `ddflow doctor`. Failed tries of one version of the code, and restarts, are bounded by `shim_restart_max` per `shim_restart_window_s`. What is left: a shim file rewritten in the instant between the last look and the exec would be started unchecked. Windows cannot replace a process in place (its exec starts another process and ends this one, which the client sees as an exit): refused there.
+
 ## 6. Announcing a changed interface (SU-announce)
 
 `ddflow/mcpshim/announce.py`. After a hot swap whose new worker reports another interface digest (`digest_changed`), the shim decides, from the client's capability (`mcpshim.clients.capability`: a `subscriptions/listen` opt-in, then observation, then the table), what to say; the decision is stored in the swap result as `announce` (`announced`, `capability`, `verdict`, `restart_notice`, `reason`).
