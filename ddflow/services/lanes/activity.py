@@ -6,8 +6,9 @@ starts a second agent in its worktree. So what the lane itself wrote afterwards 
 
 * its lease ran out: any work it wrote within the stale time, and after the last release or expiry
   somebody recorded;
-* its session ended: only what an agent starts (a prompt, a claim, a gate's start), after that end.
-  A gate that was running in the background reports its outcome later and proves nothing;
+* its session ended: only what an agent starts (a prompt, a gate's start), after that end. A gate
+  that was running in the background reports its outcome later and proves nothing. A new claim or
+  a renewal is not counted here: the ledger reads it from the lease itself;
 * either way: a process recorded for its item that still runs (the caller's probe).
 
 A run end the supervisor recorded (`lane.ended`) is no sign but a fact. Only what an agent starts
