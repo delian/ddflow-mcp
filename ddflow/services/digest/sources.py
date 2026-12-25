@@ -77,7 +77,7 @@ SOURCES: tuple[Source, ...] = (
         "nudge",
         "approval ask records without an answer",
         "approve or deny the request",
-        "ddflow approvals approve <id>",
+        "ddflow approvals approve <id> --digest DIGEST",
         APPROVAL_ASK,
         "the requesting agent and its item; dependants via needs",
     ),
