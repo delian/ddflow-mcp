@@ -36,6 +36,7 @@ APPROVAL_SENSITIVE_KEYS = (
     "approvals.require_approval",
     "approvals.standing_verbs",
     "approvals.standing_window_s",
+    "ci.full_suite_flaky_max",  # what counts as a green whole-suite run
     "merge.require_gates",
     "premerge.enabled",
 )
