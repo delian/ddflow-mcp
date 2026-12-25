@@ -139,7 +139,7 @@ def test_success_records_the_event_remembers_the_version_and_runs_the_plan(proje
     out = go(project, fake, target="0.2.0")
     assert "RESTART" in out["text"] and "plan under new code" in out["text"]
     assert fake.calls[1][-2:] == ["upgrade", "--plan"], "the NEW code shows the plan"
-    assert fake.calls[1][:3] == [sys.executable, "-m", "ddflow"]
+    assert fake.calls[1][:4] == [sys.executable, "-P", "-m", "ddflow"]
     from ddflow.core.model import fold
 
     ups = fold(EventLog(project, "u").read_all()).upgrades

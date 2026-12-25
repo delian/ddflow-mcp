@@ -1586,6 +1586,12 @@ part that matters.
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
+* **Ending your own gate run.** The hook refuses `kill` on a live gate run. A lane ends its own
+  superseded one with `ddflow gate cancel <item> <gate>` (MCP: `ddflow_gate action=cancel`): the
+  run's process alone is signalled, it ends its children, frees its suite slot and records
+  `unavailable` with who cancelled it, never a pass or a failure. Refused: another lane's run, one
+  whose owner is not known, a call from inside the run. A process that cannot be identified again
+  is listed, never signalled.
 * **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
   the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
   read from the vendor's documentation and **none was observed to block a live client** by

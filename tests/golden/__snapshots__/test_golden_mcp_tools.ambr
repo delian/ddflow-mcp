@@ -357,7 +357,7 @@
     'ddflow_gate': '''
       {
        "name": "ddflow_gate",
-       "description": "Quality gates of a work item. Set `action`; required arguments in brackets: status(id), list, run(id,gate), record(id,gate,outcome), verify(id,gate), skip(id,gate,reason), ci, tests.",
+       "description": "Quality gates of a work item. Set `action`; required arguments in brackets: status(id), list, run(id,gate), record(id,gate,outcome), verify(id,gate), skip(id,gate,reason), ci, tests, cancel(id,gate).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -459,7 +459,8 @@
            "verify",
            "skip",
            "ci",
-           "tests"
+           "tests",
+           "cancel"
           ],
           "description": "See the tool description."
          }
