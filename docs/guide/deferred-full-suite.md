@@ -98,6 +98,11 @@ process cannot be checked, holds only for the CI command's budget (`[ci].timeout
 request wait when that is unlimited). `[ci].full_suite_bug_max` bounds the bugs one
 failed run files; the failures of files left out are named in the first.
 
+**Who the run is.** The started run belongs to no lane: in the log it is `deferred-run`, and it takes
+neither the name nor the temp folder of the lane whose merge started it, so that lane may clean its
+folder at any time. Its temp files are in `.ddflow/local/tmp/deferred-run` (or below `[tmp].root`), and
+it commits its own events when it ends (`[log].commit_events`). A run started by hand is the caller's.
+
 **What a run settles.** The gates left to it, on a completed item too: the item was completed on the
 promise of that result, so a merge the search blames ends with a `failed` gate on an item that is
 already complete, and a bug names it. A request is one landing (item and commit): an item that landed

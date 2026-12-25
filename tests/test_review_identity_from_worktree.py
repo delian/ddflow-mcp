@@ -133,7 +133,7 @@ def test_detach_launches_with_the_resolved_identity(linked, monkeypatch, identit
 
     captured = {}
 
-    def fake_detach(repo, item, cmd, cwd, agent):
+    def fake_detach(repo, item, cmd, cwd, agent, role=""):
         captured.update(repo=repo, item=item, cmd=cmd, cwd=cwd, agent=agent)
         return O.ok("job", id="J", pid=1, log="/tmp/j.log")
 

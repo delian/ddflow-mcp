@@ -27,7 +27,7 @@ from .self_assessment import auto_file
 def session_start(
     repo: Path, *, model: str = "", tool: str = "", mailbox: bool = False, agent: str = ""
 ) -> O.Outcome:
-    log, cfg, _st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     data = {"address": "", "mailbox_token": ""}
     if mailbox:
         try:
@@ -40,7 +40,8 @@ def session_start(
     if mailbox:
         data["address"] = SM.Directory(log, cfg, lanes=False).resolve(f"session:{started}").instance
         data["mailbox_token"] = token
-    _schedule_tick(repo, via="session_start", agent=agent)  # lazy, never raises
+    # lazy, never raises
+    _schedule_tick(repo, via="session_start", agent=agent, loaded=(log, cfg, st))
     return O.ok("session.started", session=started, **data)
 
 
