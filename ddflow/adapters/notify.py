@@ -266,6 +266,14 @@ def ask_user_question(question: str, options: Sequence[str]) -> dict[str, Any]:
     }
 
 
+#: What a control agent does with a request it is handed: the work goes on while it is open.
+_POST_FIRST = (
+    "post this to the person now in a plain message, with its expiry and what waits for it, keep "
+    "working, and look again between steps; put it in AskUserQuestion only when nothing else is "
+    "left to do"
+)
+
+
 class HarnessChannel:
     """The operator's own chat, reached through an agent's AskUserQuestion tool (r-approval-chat-channel).
 
@@ -295,7 +303,7 @@ class HarnessChannel:
         return Answer(
             PENDING,
             how=self.name,
-            detail="put this to the person with AskUserQuestion",
+            detail=_POST_FIRST,
             courier=ask_user_question(question, options),
         )
 
@@ -307,7 +315,7 @@ class HarnessChannel:
             PENDING,
             how=self.name,
             digest=approval.digest,
-            detail="put this to the person with AskUserQuestion, then relay again",
+            detail=f"{_POST_FIRST}, then relay again",
             courier=self._payload(approval),
         )
 

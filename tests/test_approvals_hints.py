@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixtures, used by name
 
+from ddflow.adapters import notify as NOTIFY
 from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_relay as RELAY
 from ddflow.core.model import fold
@@ -27,6 +28,7 @@ from ddflow.services.approvals import harness as H_CHAT
 from ddflow.services.approvals import hints as H
 from ddflow.services.approvals import question as QUESTION
 from ddflow.services.approvals import relay as RL
+from ddflow.services.approvals import sites as SITES
 from ddflow.services.approvals import view as VIEW
 from ddflow.services.digest import collect_asks as COLLECT
 from ddflow.services.spawn import attention as ATTENTION
@@ -536,3 +538,35 @@ def test_whoever_names_the_terminal_command_says_where_it_does_not_work():
     for name, text in texts.items():
         if "`ddflow approvals approve ID --digest DIGEST`" in text:
             assert "A tier-3 act cannot be approved this way" in text, name
+
+
+def _t3_texts(repo, log, cfg) -> dict[str, str]:
+    canon = _canon(verb="config.reviewer_command", item="", target="")
+    _file(log, cfg, canon)
+    state = fold(log.read_all(), strict=False)
+    row = VIEW.waiting_for_a_person(state)[0]
+    assert row["min_level"] > SITES.L1
+    entry = COLLECT._entries(state, cfg, time.time(), COLLECT.kind_of(row))[0]
+    return {
+        "pending": VIEW.answer_form(row),
+        "brief": VIEW.pending_line(state).split(". `ddflow approvals pending`")[0],
+        "digest": f"{entry.command} {entry.answer}",
+        "lane event": ATTENTION._ask_event("lane", "", row)[1]["next"],
+        "requested": H.terminal_answer(row["id"], row["min_level"]),
+    }
+
+
+def test_no_tier_3_request_is_answered_with_a_command_that_cannot_answer_it(log, cfg, repo):
+    """`approvals approve` at a terminal is level L1: recorded, and the act is refused all the same
+    (`consume._problem`). Only the operator running the act themselves gets it done."""
+    for name, text in _t3_texts(repo, log, cfg).items():
+        assert "approvals approve" not in text, name
+        assert "ddflow approvals show" in text, name
+
+
+def test_the_chat_channel_posts_first_too():
+    chat = NOTIFY.HarnessChannel(payload=lambda a: {}, read=lambda a: None)
+    shown = [chat.ask("which?").detail, chat.relay(NOTIFY.Approval("Q1", "t", "d")).detail]
+    for text in shown:
+        assert text.index("plain message") < text.index("AskUserQuestion")
+        assert "keep working" in text and "only when nothing else is left to do" in text

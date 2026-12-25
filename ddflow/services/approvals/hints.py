@@ -20,6 +20,7 @@ from ...config_sections.agent import ASK_WAIT_MAX_S
 from ...infra import worktree as W
 from .. import agent_brief as AB
 from .. import prompts as P
+from . import sites
 
 NAME = "approvals"
 #: The CLI and MCP faces of filing an ask (the declared tool table pins them, see
@@ -39,6 +40,17 @@ TYPED_ONLY_ELSEWHERE = (
     "In any other harness no chat answer counts for this act: the operator runs the command "
     "themselves at their own terminal."
 )
+
+
+def terminal_answer(ask_id: str, min_level: int) -> str:
+    """How the operator answers one approval request at their terminal: every text that names it
+    asks here. An answer there proves level L1; an act that needs more (tier 3) is refused with it."""
+    if min_level > sites.L1:
+        return (
+            "this tier-3 act cannot be approved with a command: the operator runs the act themselves "
+            f"at their own terminal (`ddflow approvals show {ask_id}` names it)"
+        )
+    return f"`ddflow approvals approve {ask_id} --digest DIGEST`"
 
 
 #: What goes with a posted request, whoever posts it: its deadline and what waits (r-no-silent-limbo),
