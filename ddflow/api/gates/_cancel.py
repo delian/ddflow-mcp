@@ -1,0 +1,107 @@
+"""`gate cancel`: a lane ends its own live gate run (B2ac3666f64; decision Qa184a6c963).
+
+Ports and adapters: composes `services.gates.cancel` with the default process, table, clock and
+environment adapters; the outcome is recorded by the run itself, or here when it died first.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
+from ...adapters.proccontrol import DEFAULT as PROCESSES
+from ...adapters.procscan import DEFAULT as TABLE
+from ...core import outcome as O
+from ...services import harnessreg as HR
+from ...services.gates import cancel as C
+from ...services.gates import running as RUN
+from ...services.identity import agent_marker
+from ...services.procs.ledger import descends
+from .._base import _load
+from ._query import sweep_dead_runs
+
+
+def caller(log, cfg) -> C.Owner:
+    """The caller as a run's owner is recorded: its name, whether that was given, its session."""
+    named = getattr(cfg, "sources", {}).get("agent.id", "default") not in ("default", "derived")
+    session = next((v for var in HR.session_env_vars() if (v := (ENV.get(var) or "").strip())), "")
+    return C.Owner(log.agent_id, named, session)
+
+
+def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
+    """End the caller's own live run of ``gate`` on ``item``. Its outcome is `unavailable`, with
+    who cancelled it: never a pass, never a failure of the work."""
+    repo = Path(repo)
+    log, cfg, st = _load(repo, agent)
+    runs = [m for m in RUN.live_runs(repo, item) if m.gate == gate]
+    if not runs:
+        what = "" if item in st.items else f"no such item {item!r}; "
+        return O.nothing(
+            "gate.cancel",
+            f"{what}no run of {gate} on {item} is going on this host: nothing to cancel",
+            id=item,
+            gate=gate,
+        )
+    me, person = caller(log, cfg), not agent_marker(agent)
+    for m in runs:
+        why = C.not_the_owner(C.owner_of(m), me, person=person)
+        if m.pid == PROCESSES.own_pid() or descends(PROCESSES, PROCESSES.own_pid(), {m.pid}):
+            why = "this call comes from inside that run; end the command instead"
+        if why:
+            return O.refused(
+                "gate.cancel",
+                f"not cancelling the run of {gate} on {item} (pid {m.pid}, since {m.at}): {why}. "
+                "It ends by itself; ask its owner or the operator if it must end now.",
+                id=item,
+                gate=gate,
+            )
+    return _ended(repo, agent, item, gate, [_stop(repo, m, me.agent) for m in runs])
+
+
+def _stop(repo: Path, m: RUN.Marker, by: str) -> tuple[RUN.Marker, C.Stopped]:
+    done = C.stop(
+        m,
+        PROCESSES,
+        TABLE,
+        CLOCK,
+        by=by,
+        spare=lambda pid: _is_a_run(repo, pid),
+    )
+    return m, done
+
+
+def _is_a_run(repo: Path, pid: int) -> bool:
+    """Whether ``pid`` is a registered run of its own; one that cannot be told is taken for one."""
+    try:
+        return RUN.gate_run_for_pid(repo, pid) is not None
+    except RUN.UnreadableMarker:
+        return True
+
+
+def _ended(repo: Path, agent: str, item: str, gate: str, stopped: list) -> O.Outcome:
+    sweep_dead_runs(repo, agent, item, gate)  # a run that died before it could record
+    left = sorted({pid for _m, d in stopped for pid in d.left})
+    data = {
+        "id": item,
+        "gate": gate,
+        "pids": [m.pid for m, _d in stopped],
+        "killed": sorted({pid for _m, d in stopped for pid in d.killed}),
+        "left": left,
+    }
+    if unsure := [m.pid for m, d in stopped if not d.signalled]:
+        return O.nothing(
+            "gate.cancel",
+            f"nothing was signalled: pid {unsure[0]} can no longer be told to be the run of {gate} "
+            f"on {item}. Look again with `ddflow gate status {item}`.",
+            **data,
+        )
+    going = [m.pid for m, d in stopped if not d.ended]
+    if going:
+        return O.nothing(
+            "gate.cancel",
+            f"asked the run of {gate} on {item} (pid {going[0]}) to end; it had not after "
+            f"{C.GRACE_S:g}s. Look again with `ddflow gate status {item}`.",
+            **data,
+        )
+    return O.ok("gate.cancel", outcome="unavailable", **data)

@@ -261,6 +261,17 @@ def record_notes(out, a, ctx) -> Iterator[str]:
         yield out.data["warning"]
 
 
+def cancel_text(out, a) -> str | None:
+    if out.data.get("outcome") is None:
+        return None  # nothing was cancelled: the reason says why
+    lines = [f"{a['id']}.{a['gate']}: the run was cancelled and is recorded unavailable"]
+    if out.data["killed"]:
+        lines.append(f"  processes it left behind, killed: {out.data['killed']}")
+    if out.data["left"]:
+        lines.append(f"  still there and not to be identified, not touched: {out.data['left']}")
+    return "\n".join(lines)
+
+
 def record_text(out, a) -> str:
     return f"{a['id']}.{a['gate']} = {out.data['outcome']}"
 

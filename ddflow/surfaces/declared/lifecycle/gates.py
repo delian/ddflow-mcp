@@ -188,6 +188,25 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("gate", "cancel"),
+        summary="end your own running gate run; it is recorded unavailable, never passed or failed",
+        tool="ddflow_gate_cancel",
+        tier="all",
+        family="ddflow_gate",
+        action="cancel",
+        description="End YOUR OWN live gate run (a superseded ci, say) so it frees its suite slot. "
+        "Only the run's process is signalled; it ends its children and records `unavailable` with "
+        "who cancelled it. Exit 2: no such run here, or it has not ended yet. Exit 3: another "
+        "agent's run, one whose owner is not known, or a call from inside it.",
+        call=lambda repo, a, agent: _api().gate_cancel(repo, a["id"], a["gate"], agent=agent),
+        payload=("gate", "outcome", "pids", "killed", "left"),
+        render=L.cancel_text,
+        params=(
+            Param("id", help="Item id.", cli_help="", positional=True),
+            Param("gate", help="Gate id.", cli_help="", positional=True),
+        ),
+    ),
+    Command(
         path=("gate", "record"),
         tool="ddflow_gate_record",
         flag_exempt={"--force": _OVERRIDE},
