@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,6 @@ from ...api import controllers, tmp_scope
 from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
-from ...core.redact import PRIVATE_LEFT_OUT, noting_private
 from ...infra import harness_identity
 from ...infra.log import EventLog, answered
 from .. import mcp_lifecycle as _lifecycle
@@ -217,13 +215,8 @@ class Server(_Handlers):
 
     def _invoke(self, spec, args, agent, per_call, params):
         with _identity().via_mcp(), self._stamped(agent), self._tmp(agent), self._beating(agent):
-            with noting_private() as left_out:
-                result = self._invoke_marked(spec, args, agent, per_call, params)
+            result = self._invoke_marked(spec, args, agent, per_call, params)
             answered()  # what the scopes do on exit (wave stamping) must not hold the answer back
-        if left_out and not result.data.get("private_spans"):  # the command did not count them
-            result = replace(
-                result, reason="\n".join(filter(None, (result.reason, PRIVATE_LEFT_OUT)))
-            )
         if spec.get("lifecycle"):
             _lifecycle.arm(self, spec["lifecycle"])
         return result

@@ -262,6 +262,7 @@ def test_over_mcp_a_write_says_it_and_the_next_call_does_not(repo):
     from conftest import run_cli
 
     from ddflow.surfaces.mcp import Server
+    from ddflow.surfaces.tools import TOOLS
 
     run_cli(repo, "init")
     server = Server(repo)
@@ -272,7 +273,23 @@ def test_over_mcp_a_write_says_it_and_the_next_call_does_not(repo):
         assert not got.get("isError"), got
         return "\n".join(c["text"] for c in got["content"])
 
-    said = call("ddflow_bug_found", summary=f"it fails <private>{SECRET}</private> here")
+    span = f"it fails <private>{SECRET}</private> here"
+    said = call("ddflow_bug_found", summary=span)
+    assert "private span(s) stripped" in said and SECRET not in said
+    # a tool that counts its spans is not doubled
+    said = call("ddflow_memory_add", text=span)
+    assert '"private_spans":1' in said and "stripped" not in said
+    # a tool that answers in prose says it too
+    prose = [n for n, s in TOOLS.items() if s.get("text")]
+    assert "ddflow_review_triage" in prose
+    run_cli(repo, "task", "add", "T1", "--title", "t")
+    finding = {"digest": "d1", "severity": "LOW", "title": "x", "location": "a.py:1", "detail": "x"}
+    evidence = {"reviewer": "r", "model": "m", "findings": 1, "chunk_findings": [finding]}
+    EventLog(repo).append("gate.failed", "T1", {"gate": "critic", "evidence": evidence})
+    said = call(
+        "ddflow_review_triage", id="T1", gate="critic", finding=1, verdict="confirmed",
+        probe=f"a.py:1 {span}",
+    )  # fmt: skip
     assert "private span(s) stripped" in said and SECRET not in said
     assert "stripped" not in call("ddflow_status")
 

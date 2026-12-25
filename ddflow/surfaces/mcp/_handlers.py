@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 
 from ddflow.core import agentname as AN
 from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
+from ddflow.core.redact import PRIVATE_LEFT_OUT, noting_private
 
 from ...adapters import mcp as MCP
 from ...api.harness import HR
@@ -81,6 +82,15 @@ def _member_reply(mid: Any, call: _Call, out: dict[str, Any]) -> dict[str, Any]:
     if call.warning:
         out.setdefault("content", []).append({"type": "text", "text": call.warning})
     return _ok(mid, out)
+
+
+def _say_left_out(reply: dict[str, Any]) -> dict[str, Any]:
+    """Tell a caller whose text lost a `<private>` span, last and in every reply shape, unless the
+    body counts the spans itself (`private_spans`)."""
+    content = reply["result"]["content"]
+    if not any('"private_spans":' in c.get("text", "") for c in content):
+        content.append({"type": "text", "text": f"note: {PRIVATE_LEFT_OUT}"})
+    return reply
 
 
 class _Handlers:
@@ -428,7 +438,9 @@ class _Handlers:
             except surf.AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
             # a fresh process gets what is left, not a bound of its own (0 would mean "none")
-            return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+            with noting_private() as left_out:
+                reply = self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+            return _say_left_out(reply) if left_out else reply
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
