@@ -8,6 +8,9 @@ from pathlib import Path
 from .. import git as G
 from .. import worktree as _W
 
+#: What ddflow writes into a git lock file it takes itself: git leaves its own locks empty or
+#: holds the new content in them, so this says whose it is.
+OWN_LOCK = b"ddflow merge put-back\n"
 #: A full object id as git prints it (SHA-1 or SHA-256).
 _OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
