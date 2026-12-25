@@ -25,6 +25,7 @@ from ddflow.adapters import procscan
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.adapters.fs import scan_capture_entries
 
+from ...core.digest import content_digest
 from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
@@ -56,6 +57,15 @@ class Attempt:
 
 def _record_path(tree: Path) -> Path | None:
     return MP._git_path(tree, RECORD)
+
+
+#: The record's checksum over its other fields: what decides whether a file is put back is only
+#: ever read as it was written, and any change to it makes it a damaged one.
+_SEAL = "digest"
+
+
+def _seal(fields: dict[str, object]) -> str:
+    return content_digest(json.dumps(fields, sort_keys=True))
 
 
 class CannotRecord(Exception):
@@ -105,7 +115,8 @@ def begin(
     where = _record_path(tree)
     if where is None:
         raise CannotRecord("git could not say where its state is kept")
-    body = json.dumps(asdict(attempt))
+    fields = asdict(attempt)
+    body = json.dumps({**fields, _SEAL: _seal(fields)})
     if len(body.encode()) > MP._MERGE_MSG_MAX_BYTES:
         raise CannotRecord("too many of the merge's own paths are changed here already")
     try:
@@ -134,6 +145,8 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
         return where, None
     try:
         raw = json.loads(body)
+        if raw.pop(_SEAL) != _seal(raw):
+            return where, None
         before = raw["before"]
         squash = raw["squash_msg"]
         found = Attempt(
@@ -145,7 +158,7 @@ def _load(tree: Path) -> tuple[Path | None, Attempt | None]:
             None if squash is None else tuple(map(int, squash)),
             float(raw.get("longest_s", 2.0 * G.GIT_TIMEOUT)),
         )
-    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return where, None
     sound = (
         _TOKEN.fullmatch(found.token)

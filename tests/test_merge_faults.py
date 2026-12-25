@@ -8,6 +8,7 @@ failure that sweep found, and a sample of the sweep itself. Scratch repositories
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -591,3 +592,21 @@ def test_an_index_behind_landed_evidence_is_said_also_when_the_shards_then_fail(
     assert sha == "" and "event log not committed" in note
     assert "the index still holds" in note and "reset -q" in note
     assert f"{digest}.json" in run(repo, "ls-tree", "-r", "--name-only", "main")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("before", "a_0.py"), ("before", []), ("start", "0" * 40), ("name", "b"), ("squash_msg", [1])],
+)
+def test_a_record_changed_in_any_field_is_a_damaged_one(tmp_path, field, value):
+    """`before` lists what was somebody's already; changed, their file would count as the merge's."""
+    repo = dirty_repo(tmp_path)
+    (repo / "a_0.py").write_text("a 0\n")  # somebody's own, equal to what the item brings
+    LEFT.begin(repo, "0" * 32, "a", run(repo, "rev-parse", "HEAD"))
+    record = repo / ".git" / LEFT.RECORD
+    row = json.loads(record.read_text())
+    assert row["before"] == ["a_0.py"] and LEFT.recorded(repo) is not None
+    record.write_text(json.dumps({**row, field: value}))
+    before = snapshot(repo)
+    assert "cannot be read" in LEFT.recover(repo)
+    assert snapshot(repo) == before and record.exists()
