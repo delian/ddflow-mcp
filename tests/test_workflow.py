@@ -337,8 +337,10 @@ def test_every_workflow_command_is_reachable_over_mcp(repo):
     # is a phase-only gate: in the task pipeline it breaks `applies_to`. The doc pipeline also
     # runs implement and merge, so dropping them from the task pipeline is no longer incoherent.)
     # `exit` 1 with a reason is the answer here, not a crash and not a silent success.
+    # The rest of the pipeline stays: an agent taking a gate out is the config guard's refusal.
     broken = call(
-        "ddflow_workflow_pipeline", {"which": "task", "gates": "tasks,unit_tests", "dry_run": True}
+        "ddflow_workflow_pipeline",
+        {"which": "task", "gates": ",".join([*current, "tasks"]), "dry_run": True},
     )
     assert broken["isError"] is True, broken
     # Across ALL blocks: the reason is its own content block, not a prefix on the JSON,
