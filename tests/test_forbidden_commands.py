@@ -108,7 +108,8 @@ def test_refused(cmd):
         "ls",
     ],
 )
-def test_allowed(cmd):
+def test_allowed(cmd, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # `kill` asks for the runs of the project it stands in
     assert _check(cmd) is None, cmd
 
 

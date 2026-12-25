@@ -19,7 +19,7 @@ What it cannot see: a program that is not Python (other than how git is started)
 file opened before the import, and `os.open` with ``dir_fd``, whose event does not say so: the
 two modules of ddflow that use it call `check_at`. It guards against accidents, not intent.
 
-It runs before everything else, so it imports only the digest port, which imports nothing of ddflow.
+It runs before everything else, so it imports nothing of ddflow until a decision needs it.
 """
 
 from __future__ import annotations
@@ -33,8 +33,6 @@ import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-
-from .digest import content_digest
 
 _WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 #: audit event -> (index of a path, index of the directory fd it is relative to) of each path.
@@ -58,11 +56,13 @@ _FOLLOWS = ("os.truncate", "os.utime", "os.chmod", "os.chown", "os.setxattr", "o
 
 #: git commands that only read, whatever their arguments.
 _GIT_READS = frozenset(
-    "annotate blame cat-file check-attr check-ignore check-mailmap check-ref-format cherry "
-    "count-objects describe diff diff-files diff-index diff-tree for-each-ref for-each-repo grep "
-    "help log ls-files ls-remote ls-tree merge-base name-rev patch-id range-diff rev-list "
+    "annotate archive blame cat-file check-attr check-ignore check-mailmap check-ref-format cherry "
+    "count-objects describe diff diff-files diff-index diff-tree fmt-merge-msg for-each-ref "
+    "for-each-repo grep help interpret-trailers log ls-files ls-remote ls-tree merge-base name-rev patch-id range-diff rev-list "
     "rev-parse shortlog show show-branch show-ref status var version whatchanged".split()
 )
+#: Options that make one of them write a file.
+_GIT_TO_FILE = frozenset({"--output", "-o", "--in-place"})
 #: git commands that only read when they are asked in one of these ways (a first word, or an
 #: option), or, for "", when they are given nothing but options.
 _GIT_ASKS: dict[str, tuple[str, ...]] = {
@@ -125,6 +125,23 @@ def _database_refusal(message: str) -> Exception:
     return refusal
 
 
+def _resolved(path: Path) -> Path:
+    """``path`` with symlinks and ".." resolved. A loop of links has no target: the system refuses
+    whatever is done through it, so the path itself is judged."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
+
+
+def _here() -> Path:
+    """The working directory; "/" when it was removed, where nothing of a project is."""
+    try:
+        return Path.cwd()
+    except OSError:
+        return Path("/")
+
+
 def _there(path: Path) -> bool:
     """Whether anything is at ``path``, a dangling link included."""
     return path.is_symlink() or path.exists()
@@ -148,7 +165,7 @@ def _pointer(tree: Path) -> tuple[Path, Path] | None:
 
 def _checkout(place: Path) -> tuple[Path, Path] | None:
     """`_pointer` of the checkout that a git command standing in ``place`` works on."""
-    here = place.resolve()
+    here = _resolved(place)
     for folder in (here, *here.parents):
         if _there(folder / ".git"):
             return _pointer(folder)
@@ -164,6 +181,8 @@ def folder_name(lane: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", lane.strip()).strip(".-") or "lane"
     if len(name) <= _NAME_MAX:
         return name
+    from .digest import content_digest
+
     return f"{name[: _NAME_MAX - 9]}-{content_digest(lane, length=8)}"
 
 
@@ -227,10 +246,10 @@ class Guard:
         named = Path(text)
         if isinstance(fd, int) and fd >= 0 and not named.is_absolute():
             named = Path(f"/proc/self/fd/{fd}").readlink() / named
-        named = Path.cwd() / named
+        named = _here() / named
         if follow or text.rstrip("/").endswith("..") or not named.name:
-            return named.resolve()
-        return named.parent.resolve() / named.name
+            return _resolved(named)
+        return _resolved(named.parent) / named.name
 
     # -- the events ---------------------------------------------------------------------------
 
@@ -296,37 +315,41 @@ class Guard:
         if isinstance(argv, (str, bytes, os.PathLike)):
             return
         words = [os.fsdecode(w) for w in argv]
-        if not words or Path(words[0]).stem != "git":
-            return
-        place = self.resolve(cwd) if cwd else Path.cwd()
-        options, verb, rest = _git_words(words[1:])
+        if words and Path(words[0]).stem == "git":
+            self.check_git(words[1:], self.resolve(cwd) if cwd else _here(), env)
+
+    def check_git(self, words: list[str], place: Path, env: Any) -> None:
+        options, verb, rest = _git_words(words)
         for name, value in options:
             if name == "-C":
                 place = place / value
         if verb in ("init", "clone"):
-            target = place / _made_at(verb, rest)
-            if self.allows(target.resolve()) and not _there(target / ".git"):
+            place = place / _made_at(verb, rest)  # what it makes, not where it is called from
+            if self.allows(_resolved(place)) and not _there(place / ".git"):
                 return  # a new repository of its own
-        environ = env if env is not None else os.environ
-        named = next((v for n, v in options if n == "--git-dir"), "") or _env(environ, "GIT_DIR")
+        named = next((v for n, v in options if n == "--git-dir"), "") or _git_dir(env)
+        if self._works_on_ours(place, named) and not self.git_allowed(
+            place, verb, rest, elsewhere=bool(named)
+        ):
+            raise self._refuse(f"git {verb} in {_resolved(place)}")
+
+    def _works_on_ours(self, place: Path, named: str) -> bool:
+        """Whether a git command standing in ``place`` works on the real project's repository."""
         if named:
-            common = (place / named).resolve()
-            ours = common.is_relative_to(self.git)
-        else:
-            found = _checkout(place)
-            ours = found is not None and found[1] == self.git
-        if ours and not self.git_allowed(place, verb, rest, elsewhere=bool(named)):
-            raise self._refuse(f"git {verb} in {place.resolve()}")
+            return _resolved(place / named).is_relative_to(self.git)
+        found = _checkout(place)
+        return found is not None and found[1] == self.git
 
     def git_allowed(self, place: Path, verb: str, rest: list[str], *, elsewhere: bool) -> bool:
         if not verb or _git_reads(verb, rest):
             return True
         if verb == "worktree":
             return self._scratch_worktree(place, rest)
-        if elsewhere or not self._in_lane(place.resolve()) or not _detached(place):
+        if elsewhere or not self._in_lane(_resolved(place)) or not _detached(place):
             return False
         if verb == "checkout":
-            return "--detach" in rest or "--" in rest
+            names = {"-b", "-B", "--orphan", "-t", "--track"} & {w.partition("=")[0] for w in rest}
+            return not names and ("--detach" in rest or "--" in rest)
         return verb in _GIT_IN_SCRATCH
 
     def _scratch_worktree(self, place: Path, rest: list[str]) -> bool:
@@ -338,7 +361,7 @@ class Guard:
             return False
         if rest[0] == "add" and ("--detach" not in rest or {"-b", "-B", "--orphan"} & set(rest)):
             return False
-        return self._in_lane((place / named[0]).resolve())
+        return self._in_lane(_resolved(place / named[0]))
 
     def __call__(self, event: str, args: tuple) -> None:
         if event == "open":
@@ -351,14 +374,13 @@ class Guard:
             self.check_process(args[1], args[2], args[3])
 
 
-def _env(environ: Any, name: str) -> str:
-    for key in (name, name.encode()):
-        try:
-            if value := environ.get(key):
-                return os.fsdecode(value)
-        except TypeError:
-            continue
-    return ""
+def _git_dir(env: Any) -> str:
+    """The repository a child's environment sends git to ("" for none)."""
+    if env is None:
+        from .env import DEFAULT as ENV
+
+        return ENV.get("GIT_DIR") or ""
+    return next((os.fsdecode(v) for k, v in env.items() if os.fsdecode(k) == "GIT_DIR"), "")
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
@@ -394,7 +416,7 @@ def _made_at(verb: str, rest: list[str]) -> str:
 
 def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb in _GIT_READS:
-        return not any(w.partition("=")[0] == "--output" for w in rest)
+        return not _GIT_TO_FILE & {w.partition("=")[0] for w in rest}
     if verb == "hash-object":
         return "-w" not in rest
     asks = _GIT_ASKS.get(verb)

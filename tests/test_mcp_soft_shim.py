@@ -193,7 +193,9 @@ def test_importing_the_shim_pulls_in_no_ddflow_module_but_its_own_package():
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True
     ).stdout
-    mods = ast.literal_eval(out.strip())
+    # the guard of unreviewed code, which only a linked worktree loads
+    guard = {"ddflow.adapters", "ddflow.adapters.unreviewed"}
+    mods = [m for m in ast.literal_eval(out.strip()) if m not in guard]
     assert all(m.split(".")[:2] in (["ddflow"], ["ddflow", "mcpshim"]) for m in mods), mods
 
 

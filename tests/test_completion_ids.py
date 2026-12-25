@@ -185,6 +185,9 @@ def _heavy(mods: set[str]) -> list[str]:
         "ddflow.completion_fast",
         "ddflow.services",
         "ddflow.services.completion_ids",
+        # the guard of unreviewed code, which only a linked worktree loads
+        "ddflow.adapters",
+        "ddflow.adapters.unreviewed",
     }
     return sorted(m for m in mods if m.startswith("ddflow") and m not in light)
 

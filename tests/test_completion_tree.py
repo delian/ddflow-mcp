@@ -154,7 +154,8 @@ def test_tree_module_is_import_light():
         "import sys, ddflow.services.completion.tree as t;"
         "bad=[m for m in sys.modules if m.startswith('ddflow.') and m not in "
         "('ddflow.services.completion','ddflow.services.completion.tree','ddflow.services',"
-        "'ddflow')];"
+        # the guard of unreviewed code, which only a linked worktree loads
+        "'ddflow.adapters','ddflow.adapters.unreviewed','ddflow')];"
         "print(bad)"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)

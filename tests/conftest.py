@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import subprocess
@@ -77,12 +78,18 @@ def _note_real_project(event: str, args: tuple) -> None:
 sys.addaudithook(_note_real_project)
 
 
+#: What a test marked `reads_shared_timings` may read: how long tests took on this machine.
+SHARED_TIMINGS = ("durations.json", "test-reads.json")
+
+
 @pytest.fixture(autouse=True)
-def _never_the_real_project():
+def _never_the_real_project(request: pytest.FixtureRequest):
     """A test works on a project of its own: one that opens the real project's data fails."""
     REAL_PROJECT_OPENED.clear()
     yield
     opened = sorted(set(REAL_PROJECT_OPENED))
+    if request.node.get_closest_marker("reads_shared_timings"):
+        opened = [p for p in opened if Path(p).name not in SHARED_TIMINGS]
     assert not opened, f"this test opened the real project's data: {opened[:4]}"
 
 
@@ -94,6 +101,25 @@ insert repo directories again, so a test cannot judge the live path; it judges t
 def pytest_collection_finish(session: pytest.Session) -> None:
     dedupe_sys_path(sys.path)
     COLLECTED_SYS_PATH[:] = sys.path
+
+
+@pytest.fixture(autouse=True)
+def _an_approval_hint_reads_no_ambient_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """An approval hint that is given no project reads the one the process stands in. For a test
+    started from this checkout that is the real one: such a call gets an empty folder instead."""
+    from ddflow.services.approvals import hints
+
+    asked, tree = hints._configured_wait, Path(__file__).resolve().parents[1]
+
+    def configured(repo):
+        with contextlib.suppress(OSError):  # a working directory that was removed is no project
+            if repo is None and Path.cwd().is_relative_to(tree):
+                repo = tmp_path_factory.getbasetemp()
+        return asked(repo)
+
+    monkeypatch.setattr(hints, "_configured_wait", configured)
 
 
 @pytest.fixture(autouse=True)
@@ -285,6 +311,10 @@ def pytest_configure(config: pytest.Config) -> None:
     lists see the scrubbed environment, not a lane's."""
     for var in CALLER_IDENTITY_VARS:
         os.environ.pop(var, None)
+    config.addinivalue_line(
+        "markers",
+        "reads_shared_timings: may read the test durations of this machine from the real project",
+    )
 
 
 @pytest.fixture(autouse=True)

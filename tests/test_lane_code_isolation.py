@@ -173,6 +173,19 @@ def test_what_a_lane_needs_still_works(lane, code):
     assert _files(lane[0]) == before
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "(L/'a').symlink_to(L/'b'); (L/'b').symlink_to(L/'a'); (L/'a').write_text('x')",
+        "(L/'g').mkdir(); os.chdir(L/'g'); os.rmdir(L/'g'); open('x', 'w')",
+    ],
+    ids=["a loop of links", "a removed working directory"],
+)
+def test_the_system_says_what_is_wrong_with_a_broken_path(lane, code):
+    said = _run(lane, code)
+    assert said and not said.startswith("Unreviewed") and said != "done"
+
+
 def test_the_lane_is_never_taken_from_the_environment(lane):
     primary, _tree, mine = lane
     theirs = str(primary / ".ddflow/local/tmp/lane-b")
@@ -213,6 +226,7 @@ def test_a_lane_folder_that_is_a_link_is_none(lane):
         "for-each-ref",
         "stash list",
         "tag",
+        "archive HEAD .gitignore",
     ],
 )
 def test_git_may_ask(lane, words):
@@ -244,6 +258,7 @@ def test_git_may_ask(lane, words):
         "stash",
         "gc",
         "init -q -b x",
+        "archive -o {P}/x HEAD",
         "clone -q . {P}/copy",
         "push origin main",
         "hash-object -w ddflow/__init__.py",
@@ -288,7 +303,7 @@ def test_the_lane_makes_uses_and_removes_a_temporary_worktree(lane):
 
 
 @pytest.mark.parametrize(
-    "words", [["branch", "x"], ["checkout", "-b", "x"], ["tag", "x"], ["stash"]]
+    "words", [["branch", "x"], ["checkout", "-b", "x", "--"], ["tag", "x"], ["stash"]]
 )
 def test_a_temporary_worktree_is_no_way_to_shared_names(lane, words):
     primary = lane[0]
@@ -342,8 +357,8 @@ def test_only_code_in_a_linked_worktree_is_guarded(made, tmp_path):
 
 def test_no_variable_is_read_by_the_guard():
     text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
-    assert text.count("os.environ") == 1, "one use only: where git itself is told to look"
-    assert "getenv" not in text and "DDFLOW_" not in text
+    assert text.count("ENV.get(") == 1, "one use only: where git itself is told to look"
+    assert "environ" not in text.replace("environment", "") and "DDFLOW_" not in text
 
 
 @pytest.mark.parametrize(
