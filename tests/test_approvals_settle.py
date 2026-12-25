@@ -305,8 +305,20 @@ def test_settle_rings_once_and_prints_what_became_of_an_ended_lane(repo, cfg, ch
 # -- the standing window is reported (B00d5d8c9cd) ---------------------------------------------
 
 
-@pytest.mark.parametrize("fails", [False, True], ids=["enabled", "not-enabled"])
-def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeypatch, fails):
+def _window_config(repo, on):
+    """The project's config with the standing window's rules on or off, for the fixture command."""
+    run_cli(repo, "init")
+    approvals = ["standing_verbs = ['fixture.inspect']", "standing_window_s = 86400"]
+    if on:
+        approvals.append(f"policy = {list(harness.WINDOW_CHOICE_POLICY)}")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text("\n".join([conf.read_text(), "[approvals]", *approvals, ""]))
+
+
+@pytest.mark.parametrize("case", ["enabled", "overridden", "failed"])
+def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeypatch, case):
+    """`attest` writes one config layer: written is not open when another layer overrides it."""
+    _window_config(repo, on=case == "enabled")
     log = EventLog(repo, "bot")
     one = _ask(log, cfg, "a", "zed")
     label = harness.window_label(one)
@@ -318,26 +330,23 @@ def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeyp
     )  # fmt: skip
     monkeypatch.setattr(harness, "attest", REAL_ATTEST)
     monkeypatch.setitem(E.LEVEL_VERIFIERS, harness.VIA, lambda row, c: True)
-    error = "the config is locked" if fails else ""
+    error = "the config is locked" if case == "failed" else ""
     monkeypatch.setattr(harness.CW, "apply_edit", lambda *a, **k: SimpleNamespace(error=error))
 
     out = AS.approvals_settle(repo, [one], agent="bot")
 
     assert out.exit == outcome.OK, out.reason
     said = out.data["window"][one]
-    assert ("could not be enabled: the config is locked" in said) if fails else ("24h" in said)
+    assert ("could not be enabled: the config is locked" in said) == (case == "failed")
+    assert ("24h" in said) == (case != "failed")
+    assert ("not open now" in said) == (case == "overridden")
     assert f"{one}: {said}" in out.data["text"].splitlines()
     assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
 
 
 @pytest.mark.parametrize("on", [True, False], ids=["open", "not-open"])
 def test_a_window_chosen_in_an_answer_attested_earlier_is_reported_too(repo, cfg, chat, on):
-    run_cli(repo, "init")
-    approvals = ["standing_verbs = ['fixture.inspect']", "standing_window_s = 86400"]
-    if on:
-        approvals.append(f"policy = {list(harness.WINDOW_CHOICE_POLICY)}")
-    conf = repo / ".ddflow" / "config.toml"
-    conf.write_text("\n".join([conf.read_text(), "[approvals]", *approvals, ""]))
+    _window_config(repo, on)
     log = EventLog(repo, "bot")
     one = _ask(log, cfg, "a", "zed")
     row = _row(log, one)
@@ -440,3 +449,15 @@ assert {via!r} in E.LEVEL_VERIFIERS
 """
     got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
     assert got.returncode == 0, got.stderr
+
+
+@pytest.mark.parametrize("claims_window", [False, True])
+def test_a_plain_approval_does_not_prove_a_window(cfg, monkeypatch, claims_window):
+    """The proof of `Approve <id>` holds for that answer only: a row that borrows it and says the
+    person also opened the standing window is not proven."""
+    plain = harness.Attested(
+        tool_use_id="tool-1", answer=harness.labels("Q1")[0], at="now", file="chat.jsonl"
+    )
+    monkeypatch.setattr(harness, "find_all", lambda c, row: [plain])
+    row = {"id": "Q1", "type": "approval", "proof": "tool-1", "outcome": "approved"}
+    assert harness.verify({**row, "opened_window": claims_window}, cfg) is not claims_window

@@ -23,6 +23,8 @@ WINDOW_CHOICE_POLICY = (
 
 #: Between who answered and what became of the standing window, in a successful `attest` message.
 WINDOW_SEP = "; standing window: "
+#: How that part begins when the window was written.
+ENABLED = "enabled"
 
 
 def window_part(message: str) -> str:
@@ -31,10 +33,11 @@ def window_part(message: str) -> str:
     return message.partition(WINDOW_SEP)[2]
 
 
-def window_now(state, cfg: Config, now: float) -> str:
-    """Whether the standing window is open at ``now``, for an answer that chose it earlier: read
-    from the config and the answers, since the message that said it then is gone."""
+def window_now(state, cfg: Config, now: float) -> tuple[bool, str]:
+    """Whether the standing window is open at ``now``, and that in words, for an answer that chose
+    it: read from the EFFECTIVE config and the answers. `attest` writes one layer, which another
+    may override, and its message is gone for an answer it took earlier."""
     until = PO.window_start(state, cfg) + cfg.approvals.standing_window_s
     if set(WINDOW_CHOICE_POLICY) <= set(cfg.approvals.policy) and now < until:
-        return f"open until {clock.iso_at(until, timespec='seconds')}"
-    return "chosen with this answer, but not open now"
+        return True, f"open until {clock.iso_at(until, timespec='seconds')}"
+    return False, "chosen with this answer, but not open now"

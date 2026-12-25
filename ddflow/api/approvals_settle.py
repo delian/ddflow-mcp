@@ -177,13 +177,20 @@ def _attest(log, cfg, repo: Path, wanted: list[str], rows: dict[str, Row]) -> di
 
 def _windows(log, repo: Path, settled: list[Row], verdicts: dict[str, str]) -> dict[str, str]:
     """What became of the standing window, per settled answer that chose it: what `attest` just
-    said, or, for one attested earlier, whether the window is open now (config read again)."""
+    said of writing it, and whether it is open now, as the whole config has it (read again)."""
     chosen = [r for r in settled if r.get("opened_window")]
     if not chosen:
         return {}
     state, cfg = fold(log.read_all(), strict=False), Config.load(repo)
-    now = WC.window_now(state, cfg, clock.now_utc().timestamp())
-    return {r["id"]: WC.window_part(verdicts.get(r["id"], "")) or now for r in chosen}
+    is_open, now = WC.window_now(state, cfg, clock.now_utc().timestamp())
+    out: dict[str, str] = {}
+    for r in chosen:
+        wrote = WC.window_part(verdicts.get(r["id"], ""))
+        if wrote and not is_open and wrote.startswith(WC.ENABLED):
+            out[r["id"]] = f"{wrote}, but it is not open now: another config layer overrides it"
+        else:
+            out[r["id"]] = wrote or now
+    return out
 
 
 def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:

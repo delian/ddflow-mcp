@@ -52,7 +52,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     expand_roots,
     scan_kilo,
 )
-from .window_choice import WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
+from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -574,7 +574,9 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
             for h in find_all(cfg, row)
         )
     return any(
-        _proves(h, row.get("proof"), cfg) and _outcome(h.answer, row["id"]) == row.get("outcome")
+        _proves(h, row.get("proof"), cfg)
+        and _outcome(h.answer, row["id"]) == row.get("outcome")
+        and (h.answer == window_label(row["id"]) or not row.get("opened_window"))
         for h in find_all(cfg, row)
     )
 
@@ -674,7 +676,7 @@ def attest(
             if res.error:
                 tail = f"approved, but the standing window could not be enabled: {res.error}"
             else:
-                tail = f"enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
+                tail = f"{ENABLED} the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
     said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
     message = f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at})"
     return True, message + (WINDOW_SEP + tail if tail else "")
