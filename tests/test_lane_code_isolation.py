@@ -267,6 +267,7 @@ def test_a_lane_folder_that_is_a_link_is_none(lane):
         "remote -v",
         "--no-pager status -s",
         "hash-object --literally -t blob .gitignore",
+        "hash-object --literally -tw .gitignore",
     ],
 )
 def test_git_may_ask(lane, words):
@@ -313,6 +314,7 @@ def test_git_may_ask(lane, words):
         "init -q --separate-git-dir {P}/.ddflow/local/apart.git {L}/apart",
         "init -q --sep={P}/.ddflow/local/apart.git {L}/apart",
         "clone -q --separate-git-dir={P}/.ddflow/local/apart.git . {L}/apart",
+        "-C {P} init -q --separate-git-dir=.ddflow/local/apart.git {L}/apart",
         "reflog expire --all",
         "--strange status2 x",
         "--git-dir={L}/none --git-dir={P}/.git reset --hard",
@@ -391,6 +393,23 @@ def test_another_repository_is_no_way_to_the_projects_files(lane):
     assert _run(lane, "pass; " + by_variable).startswith("UnreviewedWrite")
 
 
+def test_standing_in_the_project_another_repository_may_only_read(lane):
+    """Without a checkout named, git takes the folder it stands in for the repository's files."""
+    make = "subprocess.run(['git', 'init', '-q', str(L/'o2')], check=True); "
+    run = "subprocess.run(['git', *{}, 'checkout', '-f'], cwd=P{})"
+    by_option = run.format("['--git-dir', str(L/'o2/.git')]", "")
+    by_variable = run.format("[]", ", env={**os.environ, 'GIT_DIR': str(L/'o2/.git')}")
+    assert _run(lane, make + by_option).startswith("UnreviewedWrite")
+    assert _run(lane, "pass; " + by_variable).startswith("UnreviewedWrite")
+
+
+def test_a_new_repository_may_be_made_from_inside_the_project(lane):
+    assert (
+        _run(lane, "subprocess.run(['git', 'init', '-q', str(L/'o3')], cwd=P, check=True)")
+        == "done"
+    )
+
+
 def test_asking_git_leaves_the_index_as_it_is(lane):
     index = lane[0] / ".git/index"
     os.utime(lane[0] / ".gitignore")
@@ -401,7 +420,7 @@ def test_asking_git_leaves_the_index_as_it_is(lane):
             "None",
             "{'PATH': os.environ['PATH']}",
             "{b'PATH': os.environb[b'PATH']}",
-            "{'PATH': os.environ['PATH'], 'GIT_CONFIG_COUNT': '1', "
+            "{'PATH': os.environ['PATH'], 'GIT_CONFIG_COUNT': ' 1 ', "
             "'GIT_CONFIG_KEY_0': 'diff.autoRefreshIndex', 'GIT_CONFIG_VALUE_0': 'true'}",
         ):
             assert _run(lane, ask.format(verb, env)) == "done"

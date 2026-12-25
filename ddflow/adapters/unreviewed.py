@@ -417,12 +417,14 @@ class Guard:
         others = [_sent_to(options, env, "--work-tree", "GIT_WORK_TREE")]
         others += [_sent_to([], env, "", name) for name in _GIT_PLACES]
         if verb in ("init", "clone"):
-            place, apart = _made_at(place, verb, rest)  # what it makes, not where it is called
-            others.append(apart)
+            called, (place, apart) = place, _made_at(place, verb, rest)
+            others.append(str(called / apart) if apart else "")
         sent = strange or bool(named) or any(others)
         if verb in ("init", "clone") and not sent and self._new_repository(place):
             return
         ours = strange or self._works_on_ours(place, named) or self._touches_ours(place, others)
+        # Whatever repository it names, it works on the files of the folder it stands in.
+        ours = ours or not self.allows(_resolved(place))
         if ours and not self.git_allowed(place, verb, rest, elsewhere=sent):
             raise self._refuse(f"git {verb} in {_resolved(place)}")
         if ours and verb in ("status", "diff"):
@@ -542,8 +544,9 @@ def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb in _GIT_READS:
         return not any(w.startswith(_GIT_TO_FILE.get(verb, _TO_FILE)) for w in _options(rest))
     if verb == "hash-object":
-        # `-w` writes the object, alone or among other letters.
-        return not any("w" in w for w in _options(rest) if not w.startswith("--"))
+        # `-w` writes the object, alone or among other letters; what follows "t" is a type's name.
+        short = [w for w in _options(rest) if not w.startswith("--")]
+        return not any("w" in w.partition("t")[0] for w in short)
     known = _GIT_ASKS.get(verb)
     return known is not None and _question(verb, rest, known)
 
