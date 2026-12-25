@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import person_sets
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -196,7 +197,7 @@ def test_break_flag_is_required_unless_break_on_timeout_is_on(repo):
     _setup(repo)
     _backdate(repo, "T1", AGO)
     assert run_cli(repo, "claim", "T2", "--no-worktree", agent=B)[0] == 3  # the default: deliberate
-    run_cli(repo, "config", "lease.break_on_timeout", "true", agent=A)
+    person_sets(repo, "lease", "break_on_timeout = true")
     assert (
         run_cli(repo, "claim", "T2", "--no-worktree", agent=B)[0] == 0
     )  # on: a plain claim breaks

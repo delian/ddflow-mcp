@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -40,6 +40,8 @@ class FileDiff:
     removed: int
     lines: tuple[str, ...] = ()
     note: str = ""
+    #: {index of a removed line: index of the added line that took its place, and the reverse}.
+    partner: Mapping[int, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -104,7 +106,7 @@ def diff_lines(preview: Preview, *, max_lines: int, chars: int, max_files: int =
     for d, n in zip(listed, share, strict=True):
         note = f" ({flat(d.note, chars)})" if d.note else ""
         out.append(f"    {flat(d.path, chars)}  +{d.added} -{d.removed}{note}")
-        out.extend(f"      {flat(ln, chars)}" for ln in d.lines[:n])
+        out.extend(f"      {_quote(d, i, chars)}" for i in range(n))
         if len(d.lines) > n:
             out.append(f"      ({len(d.lines) - n} more changed lines)")
         unquoted += 1 if d.lines and n == 0 else 0
@@ -115,6 +117,38 @@ def diff_lines(preview: Preview, *, max_lines: int, chars: int, max_files: int =
             f"  ({unquoted} changed file(s) not quoted: the [pins].evidence_lines budget is spent)"
         )
     return out
+
+
+def _same(a: str, b: str) -> int:
+    """How many first characters ``a`` and ``b`` share."""
+    pairs = enumerate(zip(a, b, strict=False))
+    return next((i for i, (x, y) in pairs if x != y), min(len(a), len(b)))
+
+
+def _quote(d: FileDiff, i: int, chars: int) -> str:
+    """Changed line ``i``. When it or the line it replaced is longer than ``chars``: a window around
+    their first difference, and how much of the line differs, so a change far into a long line
+    never looks like none (B2e4e36d454)."""
+    line = flat(d.lines[i], chars)
+    if i not in d.partner:
+        return line
+    sign, own = d.lines[i][0], flat(d.lines[i][1:], len(d.lines[i]))
+    peer = d.lines[d.partner[i]]
+    other = flat(peer[1:], len(peer))
+    if max(len(own), len(other)) < chars:
+        return line
+    if own == other:
+        return f"{line} [differs in white space or control characters only]"
+    at = _same(own, other)
+    same_end = _same(own[at:][::-1], other[at:][::-1])
+    start = max(0, at - chars // 3)
+    window = own[start : start + chars]
+    before, after = "... " if start else "", " ..." if start + chars < len(own) else ""
+    size = len(own) - at - same_end
+    return (
+        f"{sign}{before}{window}{after} "
+        f"[differs from character {at + 1}: {size} of {len(own)} characters]"
+    )
 
 
 def _shares(sizes: Sequence[int], budget: int) -> list[int]:
@@ -149,12 +183,24 @@ def diff_text(path: str, old: bytes | None, new: bytes | None) -> FileDiff | Non
     # content line that itself starts with `--` or `++` is kept
     body = list(difflib.unified_diff(a, b, lineterm="", n=0))[2:]
     changed = [_shown(ln) for ln in body if ln[:1] in "+-"]
+    partner: dict[int, int] = {}
+    gone, came = [], []  # the removed and added lines of one hunk, by their index in `changed`
+    n = 0
+    for ln in [*body, "@@"]:
+        if ln[:1] in "+-":
+            (gone if ln[0] == "-" else came).append(n)
+            n += 1
+            continue
+        for a_line, b_line in zip(gone, came, strict=False):
+            partner[a_line], partner[b_line] = b_line, a_line
+        gone, came = [], []
     return FileDiff(
         path,
         sum(1 for ln in changed if ln[0] == "+"),
         sum(1 for ln in changed if ln[0] == "-"),
         tuple(changed),
         note,
+        partner,
     )
 
 
