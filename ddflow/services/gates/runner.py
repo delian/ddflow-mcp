@@ -35,7 +35,7 @@ from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
-from .pycache_warm import warm as warm_pycache
+from .pycache_warm import _warm_for_gate
 from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
@@ -418,9 +418,8 @@ def _run_command_gate_uncached(
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
             isolate_regression_code_roots(full_env, cwd)
-        # Compile into the private prefix now, hash-checked, or every process of the command
-        # compiles every import again (TS-gate-pycache). Evidence only; never the outcome.
-        warmed = warm_pycache(conf, gdef.command, cwd, full_env, str(no_cache))
+        # Hash-checked pycs in the private prefix, or each process recompiles. Evidence only.
+        warmed = _warm_for_gate(conf, gdef.command, cwd, full_env, str(no_cache))
         # CommandRunner tells a missing binary from a suite's exit 127, ticks on this thread
         # (unlocked process bookkeeping; roborev 827), kills the group on timeout (Bed0f5b6d99).
         try:

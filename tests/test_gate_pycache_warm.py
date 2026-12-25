@@ -187,7 +187,7 @@ def test_only_a_command_that_starts_a_runner_is_warmed(tmp_path, command, runs):
     cfg = Config()
     fake = FakePyCompiler()
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    ev = PW.warm(cfg, command, tmp_path, env, "p", fake)
+    ev = PW._warm_for_gate(cfg, command, tmp_path, env, "p", fake)
     assert bool(ev) is runs, ev
 
 
@@ -197,7 +197,7 @@ def test_the_commands_optimization_level_is_the_one_compiled(tmp_path, flag, lev
 
     fake = FakePyCompiler()
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
-    PW.warm(Config(), f"{sys.executable} {flag} -m pytest", tmp_path, env, "p", fake)
+    PW._warm_for_gate(Config(), f"{sys.executable} {flag} -m pytest", tmp_path, env, "p", fake)
     assert fake.envs[-1]["PYTHONOPTIMIZE"] == level
 
 

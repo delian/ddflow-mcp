@@ -48,7 +48,7 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     return words, ""
 
 
-def warm(
+def _warm_for_gate(
     cfg: Config,
     command: str,
     cwd: Path,
