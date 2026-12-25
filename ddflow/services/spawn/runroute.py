@@ -206,3 +206,16 @@ def run_body(p: Any) -> None:
         f"the template {call['argv'][4]} fixes the worker's model, route and budget; "
         "--model, --effort and --permissions of this plan do not apply to a run"
     )
+
+
+def endpoint_why(spec: Any, route: Any) -> str:
+    """Why a plain worker command cannot use the route's own address ("" = it has none). ddflow
+    writes the provider block only into a supervised lane's private config, so a worker started
+    from an argv does not know the provider its --model names (B2fa906eb80)."""
+    if not (route and route.own_endpoint):
+        return ""
+    return (
+        f"route {route.id!r} has an endpoint of its own, and a plain {spec.worker} command does "
+        "not carry it: ddflow writes it only into a supervised lane's config. Start it with "
+        "`ddflow spawn --run --template <template> --item <item>`"
+    )
