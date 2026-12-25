@@ -1,0 +1,107 @@
+"""The package's Python source may only shrink, unless a change says why it grows.
+
+The rule and the way to raise it on purpose: `ddflow/services/codesize/size.py`. By hand:
+`scripts/ci/code-size check`.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ddflow.services.codesize import size
+
+ROOT = Path(__file__).resolve().parents[1]
+#: Its input is every source file, so no import closure can select it.
+ALWAYS = True
+
+
+def test_this_change_does_not_grow_the_source_without_saying_why():
+    try:
+        base = size.base_commit(ROOT)
+    except RuntimeError as exc:
+        pytest.skip(f"not measured: {exc}")  # a shallow or branchless checkout
+    assert size.problems(ROOT, base) == []
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _write(repo: Path, rel: str, text: str) -> None:
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    _write(tmp_path, "ddflow/a.py", "x = 1\n" * 10)
+    _write(tmp_path, "ddflow/sub/b.py", "y = 2\n" * 10)
+    _write(tmp_path, f"{size.RAISES}/old.toml", 'bytes = 9999\nreason = "an earlier change"\n')
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "base")
+    _git(tmp_path, "checkout", "-qb", "change")
+    return tmp_path
+
+
+def test_growth_is_refused_and_the_message_says_how_to_raise_it(repo):
+    _write(repo, "ddflow/new.py", "z = 3\n" * 5)  # untracked counts too
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert "grew by 30 bytes" in message and f"{size.RAISES}/<item id>.toml" in message
+
+
+def test_moving_and_deleting_code_passes_and_other_files_do_not_count(repo):
+    _write(repo, "ddflow/a.py", "x = 1\n" * 15)
+    (repo / "ddflow/sub/b.py").unlink()
+    _write(repo, "ddflow/notes.md", "n" * 500)
+    _write(repo, "tests/test_big.py", "t = 1\n" * 500)
+    assert size.problems(repo, size.base_commit(repo)) == []
+
+
+def test_a_new_raise_file_pays_for_that_much_growth_and_an_old_one_for_none(repo):
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)  # +60
+    base = size.base_commit(repo)
+    assert size.problems(repo, base), "the raise already on the base licenses nothing"
+    _write(repo, f"{size.RAISES}/item.toml", 'bytes = 59\nreason = "the new door needs it"\n')
+    assert size.problems(repo, base)
+    _write(repo, f"{size.RAISES}/item.toml", 'bytes = 60\nreason = "the new door needs it"\n')
+    assert size.problems(repo, base) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "bytes = 100\n",
+        'bytes = 100\nreason = "because"\n',
+        'bytes = "100"\nreason = "the new door needs it"\n',
+        "bytes = = 1\n",
+    ],
+)
+def test_a_raise_without_a_number_and_a_reason_is_refused(repo, text):
+    _write(repo, f"{size.RAISES}/item.toml", text)
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"{size.RAISES}/item.toml" in message
+
+
+def test_the_base_is_the_fork_point_so_growth_on_main_since_does_not_count(repo):
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "ddflow/later.py", "w = 4\n" * 50)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main moved")
+    _git(repo, "checkout", "-q", "change")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 11)
+    assert size.problems(repo, size.base_commit(repo))
+
+
+def test_what_cannot_be_measured_is_an_error_not_a_pass(repo):
+    with pytest.raises(RuntimeError, match="cannot measure"):
+        size.base_commit(repo, ("no-such-branch",))
+    with pytest.raises(RuntimeError, match="cannot measure"):
+        size.problems(repo, "no-such-ref")
