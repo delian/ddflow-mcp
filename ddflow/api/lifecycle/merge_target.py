@@ -64,6 +64,8 @@ def _branch_to_land(
     """
     if not branch:
         here, held = callers_tree(repo, cfg, st, it, called_from)
+        if it.merged_sha and (held or here is None or not here.branch):
+            return _already_landed(it, target)
         if held:
             return O.refused(
                 "worktree.merged",
@@ -111,6 +113,20 @@ def _branch_to_land(
             dirty=[],
         )
     return branch
+
+
+def _already_landed(it, target: str) -> O.Outcome:
+    """The answer to a merge repeated after it landed (its first reply was lost, or it is run
+    twice): the landing released the worktree, so there is nothing to name a branch for."""
+    return O.nothing(
+        "worktree.merged",
+        f"{it.id} is already merged into {target} as {it.merged_sha[:12]}: nothing to merge. "
+        f"What is left is `ddflow complete {it.id}` (`ddflow gate status {it.id}` shows what it "
+        f"still needs). To land another branch for it, name that with --branch.",
+        id=it.id,
+        sha=it.merged_sha,
+        dirty=[],
+    )
 
 
 def _outside_globs(repo: Path, it, target: str, branch: str, cfg) -> list[str] | None:

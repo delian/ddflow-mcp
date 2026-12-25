@@ -1,0 +1,75 @@
+"""Be03a28319a: a merge repeated after it landed says so, and names `complete`.
+
+The first reply can be lost (the MCP worker died, the shell was cut) although the merge landed.
+The retry used to answer "claimed without a worktree ... name the branch", about an item that
+had a worktree until its own landing removed it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+from helpers import git
+
+
+@pytest.fixture
+def landed(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    run_cli(repo, "init")
+    git(repo, "add", ".ddflow")
+    git(repo, "commit", "-qm", "chore: adopt")
+    assert _merge_new(repo, "T1")[0] == 0
+    return repo
+
+
+def _tree(repo: Path, name: str) -> Path:
+    assert run_cli(repo, "task", "add", name, "--title", f"{name} fixture")[0] == 0
+    code, out, err = run_cli(repo, "--json", "claim", name)
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / f"{name}.py").write_text(f"{name}\n")
+    git(tree, "add", f"{name}.py")
+    git(tree, "commit", "-qm", f"feat: {name}")
+    return tree
+
+
+def _merge_new(repo: Path, name: str):
+    _tree(repo, name)
+    return run_cli(repo, "merge", name)
+
+
+def test_a_repeated_merge_says_it_landed_and_names_complete(landed):
+    head = git(landed, "rev-parse", "HEAD")
+    code, out, err = run_cli(landed, "merge", "T1")
+    assert code == 2, "nothing to do, which is neither a failure nor a second landing"
+    assert "already merged into main as " in out + err and "ddflow complete T1" in out + err
+    assert "without a worktree" not in out + err
+    assert git(landed, "rev-parse", "HEAD") == head
+
+
+def test_the_same_from_inside_another_items_worktree(landed, monkeypatch):
+    other = _tree(landed, "T2")
+    from ddflow.api import lifecycle as LC
+
+    out = LC.merge(landed, "T1", called_from=other)
+    assert out.exit == 2 and "already merged" in out.reason, out.reason
+
+
+def test_an_item_never_merged_is_still_asked_for_its_branch(landed):
+    assert run_cli(landed, "task", "add", "T3", "--title", "T3 fixture")[0] == 0
+    assert run_cli(landed, "claim", "T3", "--no-worktree")[0] == 0
+    code, out, err = run_cli(landed, "merge", "T3")
+    assert code == 3 and "Name the branch" in out + err
+
+
+def test_a_named_branch_still_lands_after_a_first_merge(landed):
+    git(landed, "checkout", "-q", "-b", "more")
+    (landed / "more.py").write_text("more\n")
+    git(landed, "add", "more.py")
+    git(landed, "commit", "-qm", "more")
+    git(landed, "checkout", "-q", "main")
+    _code, out, err = run_cli(landed, "merge", "T1", "--branch", "more")
+    assert "already merged" not in out + err, out + err
