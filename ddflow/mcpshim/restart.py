@@ -265,6 +265,8 @@ class Restart:
                     return  # (a late notification opened one: look again later)
                 if ST.stamp(ST.own_scan(s.src_root)) != now:
                     return  # changed again since the try: try that
+                if not ST.own_settled(s.src_root):
+                    return  # somebody began to write: wait for the end of it
                 log("hard restart: the shim is replaced by its new code")
                 try:
                     s.out.flush()

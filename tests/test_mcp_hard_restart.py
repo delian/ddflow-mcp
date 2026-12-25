@@ -421,6 +421,18 @@ def test_the_restart_waits_until_the_code_is_quiet(client):
     assert time.monotonic() - last > 0.8 * ST.SETTLE_NS / 1e9
 
 
+def test_files_written_during_the_replacement_are_waited_for(client, tmp_path):
+    """The same content again: nothing changed, but somebody is writing, and more may follow."""
+    c, go = _draining(client, tmp_path)
+    path = c.pkg / "mcpshim" / "wire.py"
+    path.write_bytes(path.read_bytes())
+    written = time.monotonic()
+    go.write_text("")
+    c.said(DONE)
+    assert time.monotonic() - written > 0.8 * ST.SETTLE_NS / 1e9
+    assert c.call("ping") == {"new": True}
+
+
 def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
     c, go = _draining(client, tmp_path)
     c.new_code("import json\n", "import json\n)\n")  # broken, after the check passed
