@@ -27,9 +27,11 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.registry import Registry
 from ..core import clock
 from ..core import outcome as O
+from ..core import schedule_fields as SF
 from ..core import schedule_spec as SS
 from ..core.model import Schedule
 from ..services import identity as ID
+from ..services import jobdue as JDS
 from ..services import schedule as SV
 from ..services import schedule_spec as SP
 from ..services import schedule_tick as ST
@@ -184,10 +186,15 @@ def set_enabled(
         data.update(paused_until="", paused_by="")
     if reason.strip():
         data["reason"] = reason.strip()
+    now, job = CLOCK.wall(), Schedule(**{**cur.__dict__, "enabled": enabled})
+    restarts = SF.starts_clock(cur, job)
+    if restarts and (due := SP.due_of(job, now)):
+        data["due"] = due
     log.append("schedule.updated", jid, data)
     out = {"id": jid, "enabled": enabled, "why": reason.strip()}
     if enabled:
-        out.update(SP.preview_job(Schedule(**{**cur.__dict__, "enabled": True}), CLOCK.wall()))
+        started = now if restarts else JDS.clock_start(st, jid)
+        out.update(SP.preview_job(job, now, created=started))
     return O.ok(kind, **out)
 
 
@@ -285,7 +292,8 @@ def pause(
         paused_until=stamp,
         paused_by=by,
         why=reason.strip(),
-        **SP.preview_job(resumed, instant),  # the fire times from the end of the pause on
+        # the fire times from the end of the pause on, counted from when the job's clock started
+        **SP.preview_job(resumed, instant, created=JDS.clock_start(st, jid)),
     )
 
 
