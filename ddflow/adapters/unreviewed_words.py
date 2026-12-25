@@ -23,6 +23,8 @@ _GIT_CHANGING = {
     "interpret-trailers": ("--in", "--trim"),
     "describe": ("--dirty", "--broken"),  # they write the index, and cannot be told not to
 }
+#: git commands that, told to write a file, write that file and nothing else.
+_GIT_ON_FILES = ("bundle", "config", "merge-file")
 #: git commands that read or write: a question is a call whose every option is listed here ("="
 #: after a name: it takes the next word unless its value is attached) and whose words fit
 #: `_question`. Any other form is refused, one this list does not know included.
@@ -125,10 +127,20 @@ def _redirects(setting: str) -> bool:
 
 
 def _written_files(verb: str, rest: list[str]) -> list[str]:
-    """The files a git command is told to write, its answer or a setting, by the option of `verb`
-    that names one: attached to it, or the next word. A long option may be shortened."""
+    """The files a git command is told to write: its answer, a setting, a merge or a bundle."""
+    if verb == "merge-file":  # `-p` prints the result; else it goes into the first of the files
+        named = [w for n, w in enumerate(rest) if w[:1] != "-" and rest[n - 1 : n] != ["-L"]]
+        return [] if _git_reads(verb, rest) else named[:1] or ["."]
+    if verb == "bundle":  # `create FILE ...`; its other actions read a file or write a repository
+        return [w for w in rest[1:] if w[:1] != "-"][:1] if rest[:1] == ["create"] else []
     if verb == "config" and _git_reads(verb, rest):
         return []
+    return _by_option(verb, rest)
+
+
+def _by_option(verb: str, rest: list[str]) -> list[str]:
+    """The files named by the option of ``verb`` for one: attached to it, or the next word. A long
+    option may be shortened."""
     long, shortest, short = _NAMES_A_FILE.get(verb, ("--output", len("--output"), ""))
     files = []
     for at, word in enumerate(rest):
@@ -202,6 +214,10 @@ def _git_reads(verb: str, rest: list[str]) -> bool:
         return not any(
             w.startswith(_GIT_CHANGING.get(verb, ("--in-place",))) for w in _options(rest)
         )
+    if verb == "bundle":
+        return rest[:1] in (["list-heads"], ["verify"])
+    if verb == "merge-file":
+        return bool({"-p", "--stdout"} & set(rest))
     if verb == "hash-object":
         # `-w` writes the object, alone or among other letters; what follows "t" is a type's name.
         short = [w for w in _options(rest) if not w.startswith("--")]

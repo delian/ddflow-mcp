@@ -31,6 +31,7 @@ _files, _git, _run = S._files, S._git, S._run
         "tag",
         "archive HEAD .gitignore",
         "ls-files -o",
+        "var GIT_COMMITTER_IDENT",
         "diff --output-indicator-new=+ HEAD",
         "branch --list x --format %(refname)",
         "config --type=bool --get core.bare",
@@ -360,6 +361,28 @@ def test_a_repository_without_a_checkout_is_one_of_its_own(lane):
 def test_a_repository_of_its_own_may_keep_its_data_apart(lane):
     code = "subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(L/'s.git'), str(L/'s')], check=True)"
     assert _run(lane, code) == "done"
+
+
+def test_a_bundle_is_written_to_the_lane_and_read(lane):
+    git = "g = lambda *a: subprocess.run(['git', *a], cwd=%s, check=True, capture_output=True); "
+    own = git % "P" + "g('bundle', 'create', str(L/'b'), 'main')"
+    assert _run(lane, own) == "done"
+    assert _run(lane, git % "L" + "g('bundle', 'list-heads', str(L/'b'))") == "done"
+    before = _files(lane[0])
+    shared = "g('bundle', 'create', str(P/'.ddflow/local/shared.json'), 'main')"
+    assert _run(lane, git % "P" + shared).startswith("UnreviewedWrite")
+    assert _files(lane[0]) == before
+
+
+def test_files_are_merged_where_they_lie(lane):
+    """`merge-file` needs no repository: in a plain folder of the lane it is none of the project's."""
+    make = "[(L/n).write_text('a\\n') for n in 'xyz']; "
+    merge = "subprocess.run(['git', 'merge-file', '-q', %s, 'y', 'z'], cwd=L, check=True)"
+    assert _run(lane, make + merge % "'x'") == "done"
+    before = _files(lane[0])
+    shared = "'-L', 'x', str(P/'.ddflow/local/shared.json')"
+    assert _run(lane, make + merge % shared).startswith("UnreviewedWrite")
+    assert _files(lane[0]) == before
 
 
 def test_a_repository_of_its_own_is_free(lane):

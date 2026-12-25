@@ -12,6 +12,7 @@ from typing import Any
 
 from .unreviewed_words import (
     _GIT_IN_SCRATCH,
+    _GIT_ON_FILES,
     _SCRATCH_OPTIONS,
     _git_reads,
     _git_words,
@@ -172,7 +173,7 @@ class GitJudge:
             for option, name in _GIT_SETTINGS.items():
                 if option in rest and self._touches_ours(place, [env.get(name, "")]):
                     raise self.guard.refuse(f"git config {option} into {env[name]}")
-        return bool(told) and verb == "config"
+        return bool(told) and verb in _GIT_ON_FILES
 
     def _judge(self, place: Path, verb: str, rest: list[str], sent: tuple) -> bool:
         strange, named, others = sent
