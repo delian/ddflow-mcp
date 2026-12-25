@@ -16,6 +16,7 @@ derives and sends (services); `api/ask_wake` adds the resume (api)."""
 
 from __future__ import annotations
 
+import importlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,7 @@ from ...core.slug import safe_filename
 from ...infra.fsio import file_lock
 from ...infra.tomlcfg import atomic_write
 from .. import inbox as IB
-from .question import record_of
+from .question import record_of, unproven
 
 REASON = "approval"
 MARKERS = Path(".ddflow") / "local" / "asknotify"
@@ -169,9 +170,23 @@ def _marker(repo: Path, note: Notice) -> Path:
     return Path(repo) / MARKERS / safe_filename(f"{note.ask}-{note.outcome}", repl="_", max=120)
 
 
-def unsent(repo: Path, notes: list[Notice]) -> list[Notice]:
-    """The ones no message has carried yet."""
-    return [n for n in notes if not _marker(repo, n).exists()]
+def unsent(repo: Path, notes: list[Notice], st, cfg) -> list[Notice]:
+    """The ones no message has carried yet, without those whose answer nobody can be shown to
+    have given. That proof is read (from a harness transcript) only here, for a notice that is
+    new, never for each ask `owed` looks at."""
+    rows = asks_of(st)
+    new = [n for n in notes if not _marker(repo, n).exists()]
+    return [n for n in new if _believed(rows.get(n.ask), cfg)]
+
+
+def _believed(row: dict[str, Any] | None, cfg) -> bool:
+    """Whether the answer in ``row`` holds, or there is none to doubt: a hand-written event must
+    not send its asker to spend it (Ba51d7f6f4d)."""
+    if row is None or row["state"] != ANSWERED:
+        return True
+    for channel in ("harness", "signed"):  # deferred: they register their proof check, and a
+        importlib.import_module(f"{__package__}.{channel}")  # heartbeat with no news needs none
+    return not unproven(row, cfg)
 
 
 def mark(repo: Path, note: Notice) -> None:
@@ -201,7 +216,7 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
     folder.mkdir(parents=True, exist_ok=True)
     sent = []
     with file_lock(folder / "send.lock"):  # two callers must not both send one notice
-        for note in unsent(repo, notes):
+        for note in unsent(repo, notes, st, cfg):
             if _in_inbox(repo, cfg, note):  # sent, and its marker was not written
                 mark(repo, note)
                 continue

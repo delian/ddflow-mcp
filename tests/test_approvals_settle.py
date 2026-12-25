@@ -360,6 +360,20 @@ def test_a_plain_approval_says_nothing_of_a_window(repo, cfg, chat):
 # -- a hand-written answer is nobody's (Ba51d7f6f4d) -------------------------------------------
 
 
+def _forge(log, ask_id, outcome):
+    """An `ask.answered` event as an agent could append it by hand."""
+    log.append(
+        "ask.answered",
+        ask_id,
+        {
+            "id": ask_id, "digest": _row(log, ask_id)["digest"], "by": "harness:x", "human": True,
+            "level": 1, "outcome": outcome, "via": "harness", "source": "credential",
+            "role": "operator", "proof": "invented", "coded": False,
+        },
+    )  # fmt: skip
+    assert _row(log, ask_id)["state"] == "answered", "the premise: the row reads as answered"
+
+
 @pytest.mark.parametrize("kind", ["approval", "question"])
 def test_an_answer_whose_proof_does_not_hold_is_refused_and_recorded_nowhere(repo, cfg, chat, kind):
     from ddflow.services.approvals import question as Q
@@ -376,17 +390,18 @@ def test_an_answer_whose_proof_does_not_hold_is_refused_and_recorded_nowhere(rep
             options=["left", "right"],
             now=time.time(),
         ).id
-    row = _row(log, one)
-    log.append(
-        "ask.answered",
-        one,
-        {
-            "id": one, "digest": row["digest"], "by": "harness:x", "human": True, "level": 1,
-            "outcome": "approved" if kind == "approval" else "left", "via": "harness",
-            "source": "credential", "role": "operator", "proof": "invented", "coded": False,
-        },
-    )  # fmt: skip
-    assert _row(log, one)["state"] == "answered", "the premise: the row reads as answered"
+    _forge(log, one, "approved" if kind == "approval" else "left")
     out = AS.approvals_settle(repo, [one], agent="bot")
     assert out.exit == outcome.REFUSED and "proves" in out.reason, out.reason
     assert out.data["messages"] == [] and not _prompts(log)
+
+
+def test_a_forged_answer_wakes_nobody_when_a_real_one_does(repo, cfg, chat):
+    run_cli(repo, "init")
+    log = EventLog(repo, "bot")
+    good, forged = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    _forge(log, forged, "approved")
+    out = AS.approvals_settle(repo, [good, forged], agent="bot")
+    assert out.data["id"] == [good] and [r["id"] for r in out.data["refused"]] == [forged]
+    assert _inbox(repo, "zed") and not _inbox(repo, "ann")

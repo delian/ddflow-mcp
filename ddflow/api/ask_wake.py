@@ -69,7 +69,7 @@ def _wake_lane(repo: Path, cfg, st, log, who: str) -> str:
     """Resume the ended lane ``who`` writes as if it has not seen an outcome; "" when there is
     nothing to say."""
     messages = _unseen(repo, cfg, who)
-    late = W.unsent(repo, W.owed(st, cfg, agent=who))
+    late = W.unsent(repo, W.owed(st, cfg, agent=who), st, cfg)
     if not (messages or late):
         return ""
     e = _entry_of(repo, who)
