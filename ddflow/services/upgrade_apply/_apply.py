@@ -293,11 +293,11 @@ def _stepper(
     closing event) still leaves the digests of the files it changed. An acknowledged step ran
     nothing, so it repeats the record of the one before: of some 1200 steps a handful write, and
     a look costs a git process per file (B5ec4e53701)."""
-    wrote: dict[str, str] | None = None
+    wrote: dict[str, str] = {}
 
     def on_step(rec: dict[str, Any]) -> None:
         nonlocal wrote
-        if wrote is None or rec["status"] != ACKNOWLEDGED:
+        if rec["status"] != ACKNOWLEDGED:
             wrote = UW.written(repo, before)
         _step(log, run, rec, watch.progress, wrote)
 

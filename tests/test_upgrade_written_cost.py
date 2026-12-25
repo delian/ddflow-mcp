@@ -28,8 +28,10 @@ def test_a_step_that_only_acknowledges_hashes_nothing(old: Path, monkeypatch) ->
     steps = _steps(old)
     ran = [s for s in steps if s["step_status"] != "acknowledged"]
     assert out["applied"] > 1 and len(steps) > 100, out["text"]
-    # one look after each step that ran, one for the first step, one for the closing record
-    assert len(looks) <= len(ran) + 2 < len(steps) / 10
+    assert len(ran) < len(steps), "some steps only acknowledge"
+    assert len(looks) == len(ran) + 1, (
+        "one look after each step that ran, one for the closing record"
+    )
 
 
 def test_every_step_still_records_what_was_written_so_far(old: Path, monkeypatch) -> None:
