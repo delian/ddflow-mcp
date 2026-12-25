@@ -304,6 +304,17 @@ def test_another_lanes_run_of_the_same_gate_does_not_hold_ones_own_back(tmp_path
     assert out.data["others"] == [OTHER]
 
 
+def test_the_answer_says_what_was_left_and_claims_nothing_about_whose_it_is():
+    from types import SimpleNamespace
+
+    from ddflow.surfaces.declared.lifecycle_cli import cancel_text
+
+    data = {"outcome": "unavailable", "killed": [1], "left": [2], "others": [3]}
+    said = cancel_text(SimpleNamespace(data=data), {"id": "T1", "gate": "ci"})
+    assert "killed: [1]" in said and "not ended by the signal: [2]" in said
+    assert "not cancelled: [3]" in said and "yours" not in said and "ours" not in said
+
+
 def test_with_no_run_there_is_nothing_to_cancel(repo, tmp_path):
     _setup(repo, tmp_path)
     code, out, err = _cancel(repo, "T1", "unit_tests")
