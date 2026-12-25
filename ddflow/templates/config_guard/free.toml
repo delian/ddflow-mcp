@@ -134,8 +134,7 @@ output = ["allow_full", "json_envelope", "max_chars", "max_rows", "non_ascii_wei
     "status_completed_shown", "status_fix_tasks_in_headline"]
 perf_metrics = ["prop_batch_dominance", "prop_marginal_gain", "prop_min_observations",
     "prop_retire_payback", "prop_select_min_runs", "prop_select_miss_min", "prop_shard_skew",
-    "prop_split_share", "report_default_window", "report_max_rows", "report_width",
-    "ring_max_age_s", "ring_max_bytes"]
+    "prop_split_share", "report_default_window", "report_max_rows", "report_width"]
 pins = ["after_merge_timeout_s", "evidence_files", "evidence_lines", "evidence_preview",
     "mergiraf_min_git", "parallel", "progress_s", "refresh_main_ttl_s", "timeout_s"]
 plan = ["warn_missing_globs"]

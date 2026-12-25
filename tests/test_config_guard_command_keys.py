@@ -48,6 +48,8 @@ JUDGING = {
     "perf_metrics.detect_creep_threshold": 99.0,
     "perf_metrics.detect_relative_threshold": 99.0,
     "perf_metrics.detect_min_samples": 999,
+    "perf_metrics.ring_max_age_s": 0,
+    "perf_metrics.ring_max_bytes": 1,
     "swarm.conformance_min_calls": 1,
     "swarm.conformance_min_accuracy": 0.01,
     "loops.max_gate_flaps": 999,
