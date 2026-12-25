@@ -24,7 +24,8 @@ from ddflow.services import eventcommit as EC
 
 
 def snapshot(repo: Path) -> tuple:
-    """The index entry by entry, every file's bytes and mode, HEAD, and the open-merge markers."""
+    """The index entry by entry, every file's bytes and mode, and the open-merge markers. Not
+    HEAD: another lane may commit meanwhile, and that commit is to stay."""
     files = {}
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo)
@@ -495,4 +496,7 @@ def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
     assert not r.ok and snapshot(repo) == left
     offered = r.err.split("loses nothing: `")[1].split("`")[0]
     assert "a_1.py" not in offered and "draft.txt" not in offered and "a_0.py" in offered
-    assert "a_1.py" in r.err and "draft.txt" in r.err and "were not touched" in r.err
+    assert (
+        "1 staged file(s) are of this merge but were changed since" in r.err and "a_1.py" in r.err
+    )
+    assert "1 staged file(s) are somebody's own work" in r.err and "draft.txt" in r.err

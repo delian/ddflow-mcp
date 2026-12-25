@@ -312,6 +312,7 @@ def _commit_shards(
             early, message, taken, skipped = _read_plan(repo, reason, template, only, hold)
             if early is not None:
                 return early
+            everything = dict(taken)
             taken, why = _commit_scoped_blobs(repo, taken, only, private, message, read_at)
             if why:
                 return "", why
@@ -320,7 +321,7 @@ def _commit_shards(
                 return "", f"event log not committed: {why}"
             # A merge begun by hand meanwhile did not change these paths (git refuses one over a
             # file that is uncommitted, or staged otherwise than HEAD), so it gets the lines too.
-            late = _update_shared_index(repo, taken)
+            late = _update_shared_index(repo, everything)
             skipped = "; ".join(filter(None, [skipped, made, late]))
             return W.rev(repo, "HEAD"), skipped
         finally:
@@ -436,8 +437,10 @@ def _commit_neutral(
     _note, why = _commit_on_head(repo, taken, index, message, read_at)
     if why:
         return f"event log not committed: shared evidence: {why}"
-    late = _update_shared_index(repo, taken)
-    return f"event log not committed: {late}" if late else ""
+    # Landed. An index that is still busy is no failure of it: the door brings the index up to both
+    # commits at its end, and says so if it cannot.
+    _update_shared_index(repo, taken)
+    return ""
 
 
 #: How often the shared index is asked for, and the pause before each new try.

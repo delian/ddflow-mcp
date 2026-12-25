@@ -63,14 +63,18 @@ class CannotRecord(Exception):
     could not be undone."""
 
 
+#: git's exit code for a command line it does not know.
+_USAGE = 129
+
+
 def _own_beforehand(tree: Path, start: str, oid: str) -> list[str] | None:
     """The paths the merge will write; None only for a git too old to work a merge out (its
     leftovers can then not be told from other work, and are never put back)."""
     made = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, oid)
-    if made.unavailable:
-        raise CannotRecord("git could not work the merge out beforehand")
-    if made.code not in (0, 1) or not made.out:
+    if made.code == _USAGE:  # this git has no `merge-tree --write-tree`
         return None
+    if made.code not in (0, 1) or not made.out:
+        raise CannotRecord(f"git could not work the merge out beforehand ({made.err[-200:]})")
     own = RB._own_paths(tree, start, made.out.splitlines()[0].strip())
     if own is None:
         raise CannotRecord("git could not list what the merge changes")
@@ -470,7 +474,8 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    other = sorted(staged - set(same))
+    edited = [p for p in mine if p not in same]
+    other = sorted(staged - set(mine))
     said = []
     if same:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
@@ -478,6 +483,11 @@ def offer(tree: Path, source: str) -> str:
             f"{len(same)} staged file(s) are byte-identical to what this merge writes, so they "
             "are left over from an earlier failed merge and restoring them "
             f"loses nothing: `git -C {shlex.quote(str(tree))} restore --staged --worktree -- {files}`"
+        )
+    if edited:
+        said.append(
+            f"{len(edited)} staged file(s) are of this merge but were changed since, so they were "
+            f"not touched: {_named(edited, ', ')}"
         )
     if other:
         said.append(

@@ -493,9 +493,70 @@ def test_every_ordinary_end_of_a_merge_leaves_no_record(tmp_path, strategy, end)
         (repo / "code.py").write_text("main's own\n")
         run(repo, "commit", "-qm", "main moves", "--", "code.py")
     if end == "is refused by a hook":
+        if strategy == "ff-only":
+            pytest.skip("a fast-forward makes no commit, so git runs no such hook")
         hook(repo, "commit-msg", "exit 1\n")
-    merge(repo, merge_strategy=strategy)
+    r = merge(repo, merge_strategy=strategy)
     if end == "is there already":
-        merge(repo, merge_strategy=strategy)
+        r = merge(repo, merge_strategy=strategy)
+    assert r.ok is (end in ("lands", "is there already")), r.err
     assert not (repo / ".git" / LEFT.RECORD).exists()
     assert not (repo / ".git" / "MERGE_HEAD").exists()
+
+
+@pytest.mark.parametrize(("code", "starts"), [(128, False), (129, True)])
+def test_only_a_git_too_old_to_foresee_the_merge_starts_it_unforeseen(
+    tmp_path, monkeypatch, code, starts
+):
+    """Any other failure is a fault of now: begun all the same, the merge could not be undone."""
+    repo = dirty_repo(tmp_path)
+    before = snapshot(repo)
+    real = W.git
+    monkeypatch.setattr(
+        W,
+        "git",
+        lambda t, *a, **k: (
+            G.GitResult(code, "", "fatal: no") if a[0] == "merge-tree" else real(t, *a, **k)
+        ),
+    )
+    r = merge(repo)
+    assert r.ok is starts, r.err
+    if not starts:
+        assert not r.attempted and "could not work the merge out" in r.err
+        assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("busy", [20, 10_000])
+def test_evidence_that_landed_is_not_called_uncommitted_over_a_busy_index(
+    tmp_path, monkeypatch, busy
+):
+    from ddflow.services import eventcommit as EC
+
+    repo = dirty_repo(tmp_path)
+    monkeypatch.setattr(EC, "_INDEX_PAUSE_S", 0.0)
+    digest = "ab" * 32
+    blob = repo / ".ddflow" / "blobs" / digest[:2] / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("{}")
+    with (repo / ".ddflow" / "events" / "x.jsonl").open("a") as f:
+        f.write(f'{{"e": {{"$blob": "sha256:{digest}"}}}}\n')
+    real, tried = W.git, []
+
+    def git(tree, *a, **kw):
+        if a[:1] == ("reset",):
+            tried.append(1)
+            if len(tried) <= busy:
+                return G.GitResult(128, "", "fatal: Unable to create 'index.lock': File exists.")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    sha, note = EC.commit_shards(repo, "door", only=frozenset({"x.jsonl"}))
+    assert sha and "not committed" not in note
+    on_main = run(repo, "ls-tree", "-r", "--name-only", "main")
+    assert f"{digest}.json" in on_main and digest in run(
+        repo, "show", "main:.ddflow/events/x.jsonl"
+    )
+    if busy == 20:
+        assert note == "" and run(repo, "diff", "--cached", "--name-only") == ""
+    else:
+        assert "the index still holds" in note
