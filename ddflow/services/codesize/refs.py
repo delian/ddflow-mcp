@@ -88,7 +88,7 @@ class _Collector:
             refs.names.add("reexport")
             return
         if isinstance(node, ast.Call) and _callee(node) in ("iter_modules", "walk_packages"):
-            refs.packages.add(self.package)
+            refs.packages |= self._scanned(node)
         if isinstance(node, ast.Name):
             if not isinstance(node.ctx, ast.Store):  # assigning a name uses nothing
                 refs.names.add(node.id)
@@ -102,6 +102,16 @@ class _Collector:
             self._string(node.value, refs)
         for child in ast.iter_child_nodes(node):
             self._walk(child, refs)
+
+    def _scanned(self, node: ast.Call) -> set[str]:
+        """The packages an `iter_modules(x.__path__)` may list: this one, and any named `x`."""
+        named = {
+            arg.value.id if isinstance(arg.value, ast.Name) else getattr(arg.value, "attr", "")
+            for arg in node.args
+            if isinstance(arg, ast.Attribute) and arg.attr == "__path__"
+        }
+        named |= {self.aliases[n] for n in named if n in self.aliases}
+        return {self.package} | {m for m in self.known if m.rpartition(".")[2] in named}
 
     def _import(self, node: ast.Import | ast.ImportFrom, refs: Refs) -> None:
         if isinstance(node, ast.Import):

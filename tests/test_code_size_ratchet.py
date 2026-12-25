@@ -6,11 +6,11 @@ The rule and the way to raise it on purpose: `ddflow/services/codesize/size.py`.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import git as G
 from ddflow.services.codesize import size
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,11 +27,7 @@ def test_this_change_does_not_grow_the_source_without_saying_why():
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-        check=True,
-        capture_output=True,
-    )
+    G.run(repo, "-c", "user.name=t", "-c", "user.email=t@t", *args, check=True)
 
 
 def _write(repo: Path, rel: str, text: str) -> None:
@@ -41,7 +37,7 @@ def _write(repo: Path, rel: str, text: str) -> None:
 
 @pytest.fixture
 def repo(tmp_path):
-    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    _git(tmp_path, "init", "-q", "-b", "main")
     _write(tmp_path, "ddflow/a.py", "x = 1\n" * 10)
     _write(tmp_path, "ddflow/sub/b.py", "y = 2\n" * 10)
     _write(tmp_path, f"{size.RAISES}/old.toml", 'bytes = 9999\nreason = "an earlier change"\n')
@@ -105,3 +101,8 @@ def test_what_cannot_be_measured_is_an_error_not_a_pass(repo):
         size.base_commit(repo, ("no-such-branch",))
     with pytest.raises(RuntimeError, match="cannot measure"):
         size.problems(repo, "no-such-ref")
+
+
+def test_a_crlf_checkout_of_an_unchanged_tree_has_not_grown(repo):
+    (repo / "ddflow/a.py").write_bytes(b"x = 1\r\n" * 10)
+    assert size.problems(repo, size.base_commit(repo)) == []

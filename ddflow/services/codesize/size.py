@@ -49,7 +49,8 @@ def base_total(repo: Path, base: str) -> int:
 
 
 def tree_total(repo: Path) -> int:
-    """Bytes of the source in the work tree (tracked, and new but not ignored)."""
+    """Bytes of the source in the work tree (tracked, and new but not ignored), line ends
+    counted as git stores them, so a CRLF checkout measures like its base."""
     listed = G.files(repo, pathspec=(SOURCE,))
     if listed is None:
         raise RuntimeError(f"cannot measure: git cannot list the files of {repo}")
@@ -58,7 +59,7 @@ def tree_total(repo: Path) -> int:
         if not rel.endswith(".py"):
             continue
         try:
-            total += (repo / rel).stat().st_size
+            total += len((repo / rel).read_bytes().replace(b"\r\n", b"\n"))
         except FileNotFoundError:  # listed, deleted in the work tree
             continue
     return total

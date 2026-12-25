@@ -131,3 +131,17 @@ def test_scripts_are_roots_tests_are_not_and_an_unread_setting_is_reported():
         ("function", "from_test", True),
         ("setting", "never", False),
     }
+
+
+def test_listing_another_package_reaches_its_modules():
+    found = _report(
+        {
+            ENTRY: (
+                "from ddflow import plugins\n"
+                "def main():\n    pkgutil.iter_modules(plugins.__path__)\n"
+            ),
+            "ddflow/plugins/__init__.py": "",
+            "ddflow/plugins/one.py": "X = 1\n",
+        }
+    )
+    assert found == set()
