@@ -60,13 +60,16 @@ def looker(command: str, env: Mapping[str, str], cfg: Any, runs: Runs) -> Look:
     def execute(
         runner: Any, tree: Path, asked: Sequence[str]
     ) -> tuple[str, Mapping[str, Any], str]:
-        probe = runner.probe_command(command, list(asked), tree)
+        # one failure must not keep the other named tests from running
+        lifted = runner.lift_fail_fast(command, env)
+        whole, own = lifted if lifted is not None else (command, env)
+        probe = runner.probe_command(whole, list(asked), tree)
         if not probe:
             return "unavailable", {"reason": "the command cannot be narrowed to these tests"}, ""
         runs.take()
         said: list[str] = []
         outcome, ev = G.run_command_gate(
-            GateDef(id=GATE_ID, command=probe, env=dict(env)),
+            GateDef(id=GATE_ID, command=probe, env=dict(own)),
             tree,
             cfg=cfg,
             keep_output=lambda out: said.append(out) or "",
@@ -96,6 +99,9 @@ def looker(command: str, env: Mapping[str, str], cfg: Any, runs: Runs) -> Look:
         if outcome == "failed" and (not rows or (not failed and not loosened)):
             return Seen(why="the run failed without naming one of these tests")
         rest = frozenset(here) - failed
+        cut = runner.lift_fail_fast(command, env) is None and runner.stops_early(command)
+        if failed and rest and cut:  # the rest may never have run
+            return Seen(why="the test command stops at its first failure")
         if not loosened:
             return Seen(failed=failed, passed=rest, absent=absent)
         if rest and any(r in loose for r in rows):

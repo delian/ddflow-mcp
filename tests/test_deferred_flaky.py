@@ -158,7 +158,8 @@ def test_the_limit_is_the_setting(repo, project, tmp_path, limit, settles):
     assert _outcome(repo, "AFTER") == ("passed" if settles else "partial"), out.data
     assert out.data["state"] == ("passed" if settles else "failed")
     if not settles:
-        assert "full_suite_flaky_max" in out.reason and "test_f" in str(out.data["flaky"])
+        assert "full_suite_flaky_max" in out.reason and "test_f" in out.reason
+        assert out.data["flaky"] == []  # not one of them was run twice alone
 
 
 def test_the_default_limit_is_five_and_an_agent_needs_approval_to_change_it(repo, project):

@@ -20,7 +20,7 @@ PASSES = 2
 
 @dataclass(frozen=True)
 class Rerun:
-    """The failing tests that failed again, the flaky ones, and why nothing may settle ("" when
+    """The failing tests that failed again, the flaky ones (each seen to pass twice alone), and why nothing may settle ("" when
     something may)."""
 
     again: tuple[str, ...] = ()
@@ -52,7 +52,7 @@ def _judge(tree: Path, failing: Sequence[str], look: Look, limit: int) -> Rerun:
     if len(maybe) > limit:
         return Rerun(
             tuple(again),
-            tuple(maybe),
+            (),  # named in the reason only: none was seen to pass twice alone
             f"{len(maybe)} failing test(s) passed when run again, more than "
             f"[ci].full_suite_flaky_max = {limit} allows: {', '.join(maybe)}",
         )

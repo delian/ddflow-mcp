@@ -115,7 +115,9 @@ def test_a_flaky_test_beside_a_real_failure(repo, project, tmp_path, limit):  # 
     project("BAD", {"tests/test_n.py": BAD.format("n")})
     config(repo, f"full_suite_flaky_max = {limit}\n")
     out = cirun.deferred(repo, run=True)
-    assert out.data["state"] == "failed" and out.data["flaky"] == ["tests/test_f.py::test_f"]
+    assert out.data["state"] == "failed" and out.data["flaky"] == (
+        ["tests/test_f.py::test_f"] if limit else []
+    )
     want = {"ADDS": "partial", "Q": "passed", "BAD": "failed"}
     assert _all(repo, "ADDS Q BAD") == (want if limit else dict.fromkeys(want, "partial"))
 

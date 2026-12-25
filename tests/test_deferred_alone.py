@@ -59,6 +59,19 @@ def test_a_test_that_did_not_run_did_not_pass(tmp_path, body):
     assert not look(tmp_path, ["tests/test_a.py::test_a"]).passed
 
 
+@pytest.mark.parametrize("option", ["-x", "--maxfail=1"])
+def test_a_command_that_stops_at_its_first_failure_hides_no_test(tmp_path, option):
+    """The tests after the first failure never ran: they were taken for passed."""
+    (tmp_path / "tests").mkdir()
+    body = "def test_a():\n    assert 0\n\n\ndef test_b():\n    assert 0\n\n\ndef test_c():\n    pass\n"
+    (tmp_path / "tests" / "test_a.py").write_text(body)
+    look = looker(f"{CMD} {option}", {}, Config(), Runs(9))
+    a, b, c = (f"tests/test_a.py::test_{n}" for n in "abc")
+    got = look(tmp_path, [a, b, c])
+    assert b not in got.passed
+    assert got.why or (set(got.failed), set(got.passed)) == ({a, b}, {c})
+
+
 def test_a_spent_budget_stops_the_search(tmp_path):
     look, _ = _look(tmp_path, "def test_a():\n    pass\n", cap=0)
     with pytest.raises(Spent):
