@@ -2772,6 +2772,41 @@
   },
   "array_schema": null
  },
+ "ddflow_gate_cancel": {
+  "command": "gate_cancel",
+  "schema": "gate_cancel@1",
+  "shape": "object",
+  "payload": [
+   "gate",
+   "outcome",
+   "pids",
+   "killed",
+   "left",
+   "others"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "gate_cancel@1"
+    },
+    "gate": {},
+    "outcome": {},
+    "pids": {},
+    "killed": {},
+    "left": {},
+    "others": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_session_ask": {
   "command": "session_ask",
   "schema": "session_ask@1",
