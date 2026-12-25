@@ -36,10 +36,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _server(repo: Path, stderr=subprocess.DEVNULL) -> subprocess.Popen:
+DIRECT = ("-m", "ddflow", "--repo", "{repo}", "mcp")
+SHIM = ("-m", "ddflow.mcpshim.shim", "--repo", "{repo}")
+
+
+def _server(repo: Path, stderr=subprocess.DEVNULL, entry=DIRECT) -> subprocess.Popen:
     env = {**os.environ, "PYTHONPATH": str(ROOT), "DDFLOW_AGENT": "offload-test"}
     proc = subprocess.Popen(
-        [sys.executable, "-m", "ddflow", "--repo", str(repo), "mcp"],
+        [sys.executable, *(a.format(repo=repo) for a in entry)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=stderr,
@@ -264,6 +268,105 @@ def test_a_client_that_goes_away_does_not_lose_the_run(repo):
         assert isinstance(outcome, dict) and outcome.get("outcome") == "passed", (
             f"the run was lost with its client: unit_tests = {outcome!r}"
         )
+    finally:
+        _stop(proc)
+
+
+def _children(pid: int) -> list[int]:
+    kids: list[int] = []
+    try:
+        tasks = list(Path(f"/proc/{pid}/task").iterdir())
+    except OSError:
+        return []
+    for task in tasks:
+        try:
+            kids += [int(k) for k in (task / "children").read_text().split()]
+        except OSError:
+            continue
+    return kids
+
+
+def _shim_worker(proc) -> int:
+    """The process the shim keeps its worker in."""
+    for kid in _children(proc.pid):
+        try:
+            if b"ddflow.surfaces.worker" in Path(f"/proc/{kid}/cmdline").read_bytes():
+                return kid
+        except OSError:
+            continue
+    return 0
+
+
+def _slow_gate(repo: Path, seconds: float) -> None:
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "gates.toml").write_text(
+        f'[gate.unit_tests]\ncommand = "sleep {seconds}"\ncwd = "repo"\n'
+    )
+    run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "src/**")
+    run_cli(repo, "task", "add", "P1.T1", "--title", "t", "--phase", "P1", "--globs", "src/a.py")
+    run_cli(repo, "--agent", "offload-test", "claim", "P1.T1", "--no-worktree")
+
+
+def _unit_tests_outcome(repo: Path) -> str:
+    _rc, shown, _err = run_cli(repo, "--json", "show", "P1.T1")
+    got = (json.loads(shown).get("gates") or {}).get("unit_tests", {})
+    return got.get("outcome", "") if isinstance(got, dict) else ""
+
+
+@pytest.mark.parametrize("end", ["client-leaves", "shim-killed", "worker-killed"])
+def test_a_run_behind_the_shim_outlives_whoever_goes_away(repo, end):
+    """B469ba6143b: the same promise for the default entry. The shim gives its worker
+    `[mcp].shim_drain_timeout_s` and then kills it; the gate ran inside that worker, so it kept a
+    start marker and no outcome."""
+    _slow_gate(repo, 6)
+    with (repo / ".ddflow" / "config.toml").open("a", encoding="utf-8") as config:
+        config.write("\n[mcp]\nshim_drain_timeout_s = 0.5\n")
+    first = _server(
+        repo, entry=SHIM
+    )  # the shim reads its limits from what a session before it left
+    _start(first)
+    kept = repo / ".ddflow" / "local" / "mcp-interface.json"
+    limits = _until(lambda: kept.exists() and json.loads(kept.read_text("utf-8")).get("limits"))
+    assert limits and limits["drain_timeout_s"] == 0.5, limits
+    _stop(first)
+    proc = _server(repo, entry=SHIM)
+    try:
+        _start(proc)
+        _send(proc, "tools/call", _call("ddflow_gate_run", id="P1.T1", gate="unit_tests"), 2)
+        worker = _until(lambda: _shim_worker(proc))
+        assert worker and _until(lambda: _children(worker)), "the gate never started"
+        assert _until(lambda: "gate.started" in _log_text(repo)), "the gate never started"
+        if end == "worker-killed":
+            os.kill(worker, signal.SIGKILL)
+            assert proc.poll() is None
+        elif end == "shim-killed":
+            proc.kill()
+        else:
+            proc.stdin.close()
+        if end != "worker-killed":
+            proc.wait(timeout=DEADLINE_S)
+        assert _unit_tests_outcome(repo) == "", "the run was over before anybody went away"
+        assert _until(lambda: _unit_tests_outcome(repo)) == "passed"
+    finally:
+        _stop(proc)
+
+
+def _log_text(repo: Path) -> str:
+    return "".join(p.read_text("utf-8") for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
+
+
+def test_a_long_call_behind_the_shim_is_answered_as_before(repo):
+    """The answer of the process that runs it reaches the client, and other calls do not wait."""
+    _slow_gate(repo, 3)
+    proc = _server(repo, entry=SHIM)
+    try:
+        _start(proc)
+        _send(proc, "tools/call", _call("ddflow_gate_run", id="P1.T1", gate="unit_tests"), 2)
+        _send(proc, "tools/call", _call("ddflow_show", id="P1.T1"), 3)
+        got = _frames(proc, {2, 3})
+        assert [f["id"] for f in got] == [3, 2], got
+        text = json.dumps(got[1]["result"])
+        assert "passed" in text and not got[1]["result"].get("isError"), text
     finally:
         _stop(proc)
 

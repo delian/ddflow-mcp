@@ -397,12 +397,21 @@ def release(
     note: str = "",
     forced: bool = False,
     *,
+    only: Callable[[Lease], bool] | None = None,
     verified_state: State | None = None,
 ) -> bool:
     """Give up a lease. Records WHOSE it was and WHO released it, which can differ —
-    an operator releasing a crashed agent's lease is the normal case."""
+    an operator releasing a crashed agent's lease is the normal case. ``only``: release the
+    lease the item holds under the append lock only if this says it is the one meant. It is asked
+    of the lease with its newest heartbeat: a quiet one is kept beside the log (`note_live`), so
+    the log unchanged since the fold does not mean the lease is."""
     by = holder or log.agent_id
     owner: dict[str, str] = {}
+
+    def another(state: State, it: Item) -> bool:
+        _clock.localize(state, log, CLOCK.wall())
+        return only is not None and it.lease is not None and not only(it.lease)
+
     done = _transition(
         log,
         item_id,
@@ -413,6 +422,7 @@ def release(
             owner.update(holder=lease.holder)
             or _released(lease.holder, lease.event, by, note, forced=forced)
         ),
+        refuse=another if only is not None else None,
         then=(lambda _st, it, lease: _park(log, it, lease, "forced", note)) if forced else None,
         verified_state=verified_state,
     )
