@@ -88,12 +88,12 @@ LOOSENING = {
     "premerge.enabled": "false",
     "enforce.commit_without_lease": "off",
     "review.max_rounds": "1",
+    "review.on_exceed": "warn",
     "gates.task_pipeline": "research",
 }
 FREE = {
     "hooks.allowed_commands": "[]",
     "enforce.commit_without_lease": "block",
-    "review.max_rounds": "0",
     "review.converge_floor": "HIGH",
     "ci.tests_scope": "full",
     "lease.ttl_s": "77",
