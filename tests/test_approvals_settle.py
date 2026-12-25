@@ -3,6 +3,7 @@ their prompt, and prints one message per waiting agent. It never approves anythi
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from ddflow.services.approvals import harness
 from ddflow.services.ask import engine as E
 
 CMD = E.Command("fixture.inspect", "prompt", 1, use_ttl_s=3600)
+REAL_ATTEST = harness.attest
 PERSON = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
 
 
@@ -268,3 +270,104 @@ def test_a_window_is_stale_only_after_its_last_second():
     at = lambda s: {"use_ttl_s": 100, "answered_at": clock.iso_at(t - s)}  # noqa: E731
     assert not AS._stale(at(99)) and AS._stale(at(101))
     assert not AS._stale({"use_ttl_s": 0, "answered_at": clock.iso_at(t - 10**6)})
+
+
+# -- the asker is woken (B178118ded3) ---------------------------------------------------------
+
+
+def _inbox(repo, agent):
+    from ddflow.config import Config
+    from ddflow.services import inbox as IB
+
+    return [m.text for m in IB.pending(repo, agent, ttl_s=Config.load(repo).lease.inbox_ttl_s)]
+
+
+def test_settle_leaves_the_asker_a_message_in_its_inbox(repo, cfg, chat):
+    run_cli(repo, "init")
+    one = _ask(EventLog(repo, "bot"), cfg, "a", "zed")
+    chat[one] = "approved"
+    assert AS.approvals_settle(repo, agent="bot").exit == outcome.OK
+    assert [t for t in _inbox(repo, "zed") if one in t], _inbox(repo, "zed")
+
+
+def test_settle_rings_once_and_prints_what_became_of_an_ended_lane(repo, cfg, chat, monkeypatch):
+    rung = []
+    monkeypatch.setattr(AS, "ring", lambda r: rung.append(r) or ["resumed lane L on T1"], False)
+    log = EventLog(repo, "bot")
+    assert AS.approvals_settle(repo, agent="bot").exit == outcome.NOTHING and not rung
+    for name in ("a", "b"):
+        chat[_ask(log, cfg, name, "zed")] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert len(rung) == 1
+    assert "resumed lane L on T1" in out.data["text"].splitlines()
+
+
+# -- the standing window is reported (B00d5d8c9cd) ---------------------------------------------
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["enabled", "not-enabled"])
+def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeypatch, fails):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    label = harness.window_label(one)
+    monkeypatch.setattr(
+        harness, "find",
+        lambda c, row, typed_only=False: harness.Attested(
+            tool_use_id="tool-1", answer=label, at="now", file="chat.jsonl"
+        ),
+    )  # fmt: skip
+    monkeypatch.setattr(harness, "attest", REAL_ATTEST)
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, harness.VIA, lambda row, c: True)
+    error = "the config is locked" if fails else ""
+    monkeypatch.setattr(harness.CW, "apply_edit", lambda *a, **k: SimpleNamespace(error=error))
+
+    out = AS.approvals_settle(repo, [one], agent="bot")
+
+    assert out.exit == outcome.OK, out.reason
+    said = out.data["window"][one]
+    assert ("could not be enabled: the config is locked" in said) if fails else ("24h" in said)
+    assert f"{one}: {said}" in out.data["text"].splitlines()
+    assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
+
+
+def test_a_plain_approval_says_nothing_of_a_window(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.data["window"] == {} and "window" not in out.data["text"].replace("usable", "")
+
+
+# -- a hand-written answer is nobody's (Ba51d7f6f4d) -------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_an_answer_whose_proof_does_not_hold_is_refused_and_recorded_nowhere(repo, cfg, chat, kind):
+    from ddflow.services.approvals import question as Q
+
+    log = EventLog(repo, "bot")
+    if kind == "approval":
+        one = _ask(log, cfg, "a", "zed")
+    else:
+        one = Q.file(
+            EventLog(repo, "zed"),
+            cfg,
+            agent="zed",
+            text="Which one?",
+            options=["left", "right"],
+            now=time.time(),
+        ).id
+    row = _row(log, one)
+    log.append(
+        "ask.answered",
+        one,
+        {
+            "id": one, "digest": row["digest"], "by": "harness:x", "human": True, "level": 1,
+            "outcome": "approved" if kind == "approval" else "left", "via": "harness",
+            "source": "credential", "role": "operator", "proof": "invented", "coded": False,
+        },
+    )  # fmt: skip
+    assert _row(log, one)["state"] == "answered", "the premise: the row reads as answered"
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.REFUSED and "proves" in out.reason, out.reason
+    assert out.data["messages"] == [] and not _prompts(log)

@@ -141,6 +141,10 @@ WINDOW_CHOICE_POLICY = (
 )
 
 
+#: Between who answered and what became of the standing window, in a successful `attest` message.
+WINDOW_SEP = "; standing window: "
+
+
 def window_label(ask_id: str) -> str:
     """The third option a GENERIC request offers: approve AND open the window."""
     return f"Approve {ask_id} + standing window ({WINDOW_CHOICE_HOURS}h)"
@@ -670,7 +674,7 @@ def attest(
     tail = ""
     if hit.answer == window_label(ask_id):
         if repo is None:
-            tail = " (the standing window was not written: no repository path)"
+            tail = "the standing window was not written: no repository path"
         else:
             res = CW.apply_edit(
                 repo,
@@ -684,11 +688,18 @@ def attest(
                 person=True,
             )
             if res.error:
-                tail = f" (approved, but the standing window could not be enabled: {res.error})"
+                tail = f"approved, but the standing window could not be enabled: {res.error}"
             else:
-                tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
+                tail = f"enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
     said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
-    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
+    message = f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at})"
+    return True, message + (WINDOW_SEP + tail if tail else "")
+
+
+def window_part(message: str) -> str:
+    """What a successful `attest` message says of the standing window, or "" when that was not
+    the choice: whether it is open now, or why it is not."""
+    return message.partition(WINDOW_SEP)[2]
 
 
 def attest_pending(
