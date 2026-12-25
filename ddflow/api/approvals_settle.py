@@ -26,6 +26,7 @@ from ..core.model import fold
 from ..services import sessions as S
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
+from ..services.approvals import window_choice as WC
 from ._base import _load
 from .ask_wake import ring
 
@@ -174,6 +175,17 @@ def _attest(log, cfg, repo: Path, wanted: list[str], rows: dict[str, Row]) -> di
     return verdicts
 
 
+def _windows(log, repo: Path, settled: list[Row], verdicts: dict[str, str]) -> dict[str, str]:
+    """What became of the standing window, per settled answer that chose it: what `attest` just
+    said, or, for one attested earlier, whether the window is open now (config read again)."""
+    chosen = [r for r in settled if r.get("opened_window")]
+    if not chosen:
+        return {}
+    state, cfg = fold(log.read_all(), strict=False), Config.load(repo)
+    now = WC.window_now(state, cfg, clock.now_utc().timestamp())
+    return {r["id"]: WC.window_part(verdicts.get(r["id"], "")) or now for r in chosen}
+
+
 def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
     """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
     log, cfg, _st = _load(repo, agent)
@@ -189,7 +201,7 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
     recorded = _record(log, cfg, settled, agent)
     lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
     lines += [_closed_line(r, rows[str(r["superseded_by"])]) for r in closed]
-    window = {r["id"]: part for r in settled if (part := H.window_part(verdicts.get(r["id"], "")))}
+    window = _windows(log, repo, settled, verdicts)
     woken = ring(repo) if settled or closed else []
     data = {
         "id": [r["id"] for r in settled],

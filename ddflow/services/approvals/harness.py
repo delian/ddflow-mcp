@@ -52,6 +52,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     expand_roots,
     scan_kilo,
 )
+from .window_choice import WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -126,23 +127,6 @@ def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
 
 def labels(ask_id: str) -> tuple[str, str]:
     return (f"Approve {ask_id}", f"Deny {ask_id}")
-
-
-#: The "approve + standing window" choice: how long it opens the window (hours, the window's
-#: cap) and which generic standing rules it switches on. It is COUNT-independent of the
-#: retry-threshold knob: this is the operator's IN-QUESTION opt-in, the retry rule is the
-#: ask-refused-count fallback.
-WINDOW_CHOICE_HOURS = 24
-WINDOW_CHOICE_POLICY = (
-    "complete_unavailable",
-    "claim_unavailable",
-    "skip_after_unavailable",
-    "accept_baseline_red",
-)
-
-
-#: Between who answered and what became of the standing window, in a successful `attest` message.
-WINDOW_SEP = "; standing window: "
 
 
 def window_label(ask_id: str) -> str:
@@ -694,12 +678,6 @@ def attest(
     said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
     message = f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at})"
     return True, message + (WINDOW_SEP + tail if tail else "")
-
-
-def window_part(message: str) -> str:
-    """What a successful `attest` message says of the standing window, or "" when that was not
-    the choice: whether it is open now, or why it is not."""
-    return message.partition(WINDOW_SEP)[2]
 
 
 def attest_pending(

@@ -330,6 +330,25 @@ def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeyp
     assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
 
 
+@pytest.mark.parametrize("on", [True, False], ids=["open", "not-open"])
+def test_a_window_chosen_in_an_answer_attested_earlier_is_reported_too(repo, cfg, chat, on):
+    run_cli(repo, "init")
+    approvals = ["standing_verbs = ['fixture.inspect']", "standing_window_s = 86400"]
+    if on:
+        approvals.append(f"policy = {list(harness.WINDOW_CHOICE_POLICY)}")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text("\n".join([conf.read_text(), "[approvals]", *approvals, ""]))
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    row = _row(log, one)
+    E.answer(log, cfg, one, "approved", actor=PERSON, digest=row["digest"], window=True)
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    said = out.data["window"][one]
+    assert said.startswith("open until ") if on else "not open now" in said
+    assert f"{one}: {said}" in out.data["text"].splitlines()
+
+
 def test_a_plain_approval_says_nothing_of_a_window(repo, cfg, chat):
     log = EventLog(repo, "bot")
     one = _ask(log, cfg, "a")
