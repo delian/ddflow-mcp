@@ -67,9 +67,11 @@ def route(
     if s.tier == sites.T3 and chat:
         return (
             f"{head} (tier T3, level L{s.min_level}+): the operator opted in to typed chat "
-            "answers on this host (rated L2-typed): they type "
+            "answers on this host (rated L2-typed). Where your driver delta says ddflow reads typed "
+            "answers, they type "
             f"`approve {ask_id} <first digest characters>` in their own chat and the agent runs "
-            f"`ddflow approvals attest {ask_id}`, then re-runs this command with --approval {ask_id}."
+            f"`ddflow approvals attest {ask_id}`, then re-runs this command with --approval {ask_id}. "
+            + hints.TYPED_ONLY_ELSEWHERE
         )
     if s.tier == sites.T3:
         return (
@@ -80,7 +82,7 @@ def route(
     approve_repo = (" --repo " + shlex.quote(str(repo))) if repo else ""
     return (
         f"{head} ({s.tier}, level L{s.min_level}+): the operator "
-        f"approves it with `ddflow approvals approve {ask_id}{approve_repo}` (or answers it over a "
+        f"approves it with `ddflow approvals approve {ask_id}{approve_repo} --digest DIGEST` (or answers it over a "
         f"channel they use). " + hints.route(ask_id, repo=repo)
     )
 

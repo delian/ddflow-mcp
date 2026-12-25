@@ -19,11 +19,14 @@ from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixt
 
 from ddflow.api import approvals_harness as AH
 from ddflow.api import approvals_relay as RELAY
+from ddflow.core.model import fold
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
+from ddflow.services.approvals import consume as C
 from ddflow.services.approvals import harness as H_CHAT
 from ddflow.services.approvals import hints as H
 from ddflow.services.approvals import question as QUESTION
+from ddflow.services.approvals import relay as RL
 
 GOOD = "Qe3eb76edfd"
 
@@ -396,6 +399,7 @@ def _advertised(repo, log, cfg) -> dict[str, str]:
     out["ask"] = AH.approvals_ask(repo, _file(log, cfg)["id"], agent="lead").data["text"]
     data = {"ids": [GOOD], "more": 0, "input": {}, "typed": [], "skipped": []}
     out["relay"] = RELAY._batch_text(data, [])
+    out["refusal"] = C.route(GOOD, _canon(), new=True)
     return out
 
 
@@ -408,7 +412,7 @@ def test_every_advertised_terminal_command_names_the_digest(log, cfg, repo):
         ):
             assert "--digest" in cmd, f"{name}: {cmd}"
             seen += 1
-    assert seen >= 4
+    assert seen >= 5
 
 
 def test_the_guides_for_the_control_session_keep_the_same_order():
@@ -420,3 +424,22 @@ def test_the_guides_for_the_control_session_keep_the_same_order():
     assert "keep working" in put and "only when nothing else is left to do" in put
     readme = (DOCS.parents[1] / "README.md").read_text()
     assert "is how an agent asks you for an approval" not in readme
+
+
+def test_a_typed_only_act_names_the_way_out_where_no_typed_answer_is_read(
+    log, cfg, repo, monkeypatch
+):
+    """Kilo, Codex and opencode: a typed line there is never found, whatever the operator opted in to."""
+    monkeypatch.setattr(H_CHAT, "chat_t3", lambda cfg: True)
+    canon = _canon(verb="config.reviewer_command", item="", target="")
+    ask = _file(log, cfg, canon)["id"]
+    batch = RL.batch(fold(log.read_all(), strict=False), cfg)
+    said = {
+        "ask": AH.approvals_ask(repo, ask, agent="lead").data["text"],
+        "relay": batch["typed"][0]["say"],
+        "refusal": C.route(ask, canon, new=True, chat=True),
+    }
+    for name, text in said.items():
+        assert "driver delta says ddflow reads typed answers" in text, name
+        assert H.TYPED_ONLY_ELSEWHERE in text, name
+    assert "themselves" in H.TYPED_ONLY_ELSEWHERE and "own terminal" in H.TYPED_ONLY_ELSEWHERE

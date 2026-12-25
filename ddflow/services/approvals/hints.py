@@ -34,6 +34,13 @@ _ID = re.compile(r"Q[0-9a-f]{10}")
 _MUST_NAME = ("--approval", "ddflow approvals ask")
 
 
+#: What a typed-only (tier-3) act says where no typed answer is read: a reply there is never found.
+TYPED_ONLY_ELSEWHERE = (
+    "In any other harness no chat answer counts for this act: the operator runs the command "
+    "themselves at their own terminal."
+)
+
+
 #: Used when no template renders: a refusal is never left without its route. The same steps, in
 #: the same order, as the shipped `route` section.
 _FALLBACK = (

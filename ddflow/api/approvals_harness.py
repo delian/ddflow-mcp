@@ -11,6 +11,7 @@ from ..core import outcome as O
 from ..core.handlers.asks import SUPERSEDED, asks_of
 from ..services.approvals import advice as AD
 from ..services.approvals import harness as H
+from ..services.approvals import hints as HI
 from ..services.approvals import question as Q
 from ..services.logview import log_view, view_state
 from . import approvals_question as AQ
@@ -50,9 +51,11 @@ def approvals_ask(
             + (
                 f"'{row['verb']}' is a tier-3 act; the operator opted in to typed chat answers "
                 f"(rated L2-typed, no stronger than L2; every use is warned on). {_post(ask_id)} Here "
-                f"post what `ddflow approvals show {ask_id}` prints, digest included; they type `approve {ask_id} <first "
+                f"post what `ddflow approvals show {ask_id}` prints, digest included. Where your "
+                f"driver delta says ddflow reads typed answers, they type `approve {ask_id} <first "
                 f"{digits}+ digest characters>` in their own chat, then run `ddflow approvals attest "
-                f"{ask_id}`. An AskUserQuestion answer is not accepted for this act."
+                f"{ask_id}`. An AskUserQuestion answer is not accepted for this act. "
+                + HI.TYPED_ONLY_ELSEWHERE
             ),
         )
     body = H.payload(row, cfg, state=st)
@@ -102,7 +105,7 @@ def _users(row, cid: str) -> str:
     cmd = (
         f"`ddflow approvals answer {rid}`"
         if row["type"] == Q.QUESTION
-        else f"`ddflow approvals approve {rid}`"
+        else f"`ddflow approvals approve {rid} --digest DIGEST`"
     )
     return (
         f"{rid} was asked by a user-run session (controller {cid}): its own user answers it "
