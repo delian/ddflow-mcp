@@ -23,6 +23,7 @@ from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
 from . import _mergeroll as RB
+from ._mergeroll_git import OWN_LOCK
 
 _ATTEMPT_LINE = "# ddflow-merge-attempt: "
 _SCISSORS_LINE = "# ------------------------ >8 ------------------------"
@@ -43,6 +44,8 @@ class _MergeProvenance:
     error: str = ""
     source: str = ""
     squash: bool = False
+    #: The record `_mergeleft.begin` made just before git ran, for an attempt whose markers go.
+    begun: object = None
 
 
 def _new_merge_attempt() -> str:
@@ -305,7 +308,7 @@ def _acquire_index_lock_for_drop(lock: Path) -> OSError | None:
     deadline = CLOCK.monotonic() + _INDEX_LOCK_WAIT_S
     while True:
         try:
-            RFS.atomic_write(lock, b"", mode=0o600, exclusive=True, fsync=False)
+            RFS.atomic_write(lock, OWN_LOCK, mode=0o600, exclusive=True, fsync=False)
             return None
         except FileExistsError as exc:
             remaining = deadline - CLOCK.monotonic()
@@ -317,8 +320,9 @@ def _acquire_index_lock_for_drop(lock: Path) -> OSError | None:
 
 
 def _terminal_merge_artifacts() -> tuple[str, str, str, str]:
-    """The entire terminal merge/squash state whose later cleanup must be all-or-reported."""
-    return "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG"
+    """The entire terminal merge/squash state whose later cleanup must be all-or-reported. The
+    message goes last: it names the attempt, so a cleanup that was cut short can be finished."""
+    return "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG", "MERGE_MSG"
 
 
 def _drop_terminal_merge_files(tree: Path) -> list[str]:
@@ -405,7 +409,7 @@ def _drop_own_merge_head(
         else:
             index_created = True
             if not squash:
-                RFS.atomic_write(marker_lock, b"", mode=0o600, exclusive=True, fsync=False)
+                RFS.atomic_write(marker_lock, OWN_LOCK, mode=0o600, exclusive=True, fsync=False)
                 marker_created = True
             state_problems = _delete_validated_merge_state(
                 tree, location, provenance, squash=squash, terminal=terminal

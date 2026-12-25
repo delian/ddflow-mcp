@@ -122,6 +122,9 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     backoff_s: float = 0.0,
     clock: Callable[[], float] | None = None,
     credit: Callable[[], None] | None = None,
+    rerun: Callable[[list[str]], Any] | None = None,
+    touched: Callable[[Sequence[str]], set[str]] | None = None,
+    file_flaky: Callable[[Sequence[str]], None] | None = None,
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
 
@@ -129,7 +132,8 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     has one and returns the ids left to file (None: all of them). ``credit()`` runs after that, for
     a run that passed or failed: it credits the open bugs whose tests passed. ``backoff_s`` is the wait after a
     run that settled nothing for some merge (0: a quarter of the interval), counted from the run's
-    end read from ``clock`` (default: ``now``)."""
+    end read from ``clock`` (default: ``now``). ``rerun`` and ``touched`` are `D.run_full`'s;
+    ``file_flaky(ids)`` files the flaky tests of the run, whatever else it decided."""
     pending = store.requests()
     go, why = due_now(
         store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending,
@@ -141,10 +145,15 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     if not reqs:
         return Tick(False, "no pending merge is in the history of the tested head")
     verdict = D.run_full(
-        command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search
-    )
+        command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search,
+        rerun=rerun, touched=touched,
+    )  # fmt: skip
+    ended = clock() if clock else now
     plans: list[D.BugPlan] = []
-    verdict, not_recorded = _settle(store, verdict, record, now, clock, reqs)
+    if verdict.flaky and file_flaky:
+        with store.filing():
+            file_flaky(verdict.flaky)
+    verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
     if verdict.state == D.FAILED and runner is not None:
         suspects = verdict.culprits or verdict.suspects
         with store.filing():  # two runs at once must not both file a file's first bug
@@ -158,18 +167,38 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         with store.filing():
             credit()
     said = "; ".join([verdict.why or why, *not_recorded])
+    store.note_result(ended, _in_short(verdict))
     covered = tuple(dict.fromkeys(r.item for r in reqs))
     return Tick(True, said, verdict, covered, tuple(plans), not_recorded)
 
 
-def awaiting_line(requests: Sequence[D.Request], *, now: float, max_wait_s: float) -> str:
-    """The status line main shows while a full run is pending (empty when none is)."""
+def _in_short(verdict: D.Verdict) -> str:
+    """How a run ended, in a few words for main's status line."""
+    parts = [verdict.state]
+    if verdict.failing:
+        parts.append(f"{len(verdict.failing)} failing")
+    if verdict.flaky:
+        parts.append(f"{len(verdict.flaky)} flaky")
+    return ", ".join(parts)
+
+
+def awaiting_line(
+    requests: Sequence[D.Request],
+    *,
+    now: float,
+    max_wait_s: float,
+    last: tuple[float, str] = (0.0, ""),
+) -> str:
+    """The status line main shows while a full run is pending (empty when none is); ``last`` is how
+    the last run ended (`D.Store.last_result`)."""
     if not requests:
         return ""
+    at, said = last
+    past = f"; last run {max(0, int(now - at)) // 60} min ago: {said}" if said else ""
     if max_wait_s <= 0:
-        return f"unknown, full run pending ({len(requests)} merge(s), no deadline)"
+        return f"unknown, full run pending ({len(requests)} merge(s), no deadline{past})"
     left = max(0, int(min(r.at for r in requests) + max_wait_s - now))
-    return f"unknown, full run pending ({len(requests)} merge(s), due within {left} s)"
+    return f"unknown, full run pending ({len(requests)} merge(s), due within {left} s{past})"
 
 
 def store_for(repo: Path) -> D.Store:
