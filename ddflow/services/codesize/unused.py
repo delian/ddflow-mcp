@@ -97,9 +97,9 @@ def analyse(
         for alias, name in module.aliases.items():
             walk.aliases.setdefault(alias, set()).add(name)
     for entry in entries:
-        module, _, target = entry.partition(":")
+        module, _, target = entry.partition("[")[0].partition(":")  # `[extra]`s name no code
         walk.load(module.strip())
-        walk.names.update(re.findall(r"\w+", target.partition("[")[0]))  # `a.main [extra]`
+        walk.names.update(re.findall(r"\w+", target))
     for name in modules:
         if name.endswith("__main__"):
             walk.load(name)

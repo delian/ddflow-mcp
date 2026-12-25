@@ -185,5 +185,26 @@ def test_an_entry_point_with_an_attribute_path_and_extras_is_a_root():
         "ddflow/__init__.py": "",
         "ddflow/cli.py": "class factory:\n    pass\ndef run():\n    pass\n",
     }
-    entries = ["ddflow.cli:factory.run [extra]"]
-    assert unused.report(sources, {}, {}, {}, entries) == []
+    for entry in ("ddflow.cli:factory.run [extra]", "ddflow.cli [extra]"):
+        assert ("module", "ddflow.cli") not in {
+            (f.kind, f.name) for f in unused.report(sources, {}, {}, {}, [entry])
+        }
+    assert unused.report(sources, {}, {}, {}, ["ddflow.cli:factory.run [extra]"]) == []
+
+
+def test_what_an_f_string_computes_is_part_of_the_string_on_every_python():
+    one = 'def a(x):\n    y = x.strip()\n    return f"{y}"\n'
+    two = 'def b(x):\n    y = x.strip()\n    return f"{y.upper()}"\n'
+    [group] = clones.groups({"a.py": one, "b.py": two}, min_tokens=10)
+    assert group.kind == "renamed"
+
+
+def test_a_name_keeps_every_definition_of_it_so_the_report_never_calls_live_code_dead():
+    found = _report(
+        {
+            ENTRY: "from ddflow import a, b\ndef main():\n    a.run()\n",
+            "ddflow/a.py": "def run():\n    pass\n",
+            "ddflow/b.py": "def run():\n    pass\n",
+        }
+    )
+    assert found == set()

@@ -1,7 +1,8 @@
 """Near-clone functions, found mechanically from normalised tokens.
 
 A function's tokens are taken without comments, docstrings or layout; every name that is not
-a keyword or an attribute becomes ``N``, every string ``S`` and every number ``0``. Equal
+a keyword or an attribute becomes ``N``, every string (an f-string with its
+expressions, on every Python) ``S`` and every number ``0``. Equal
 sequences are RENAMED clones; sequences whose k-token windows overlap by ``similarity``
 (Jaccard) are NEAR clones. A group is a candidate to read, never a proof that one member
 can replace another.
