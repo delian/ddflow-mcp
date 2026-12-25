@@ -98,6 +98,11 @@ def _typed_t3_uses(r: dict[str, Any]) -> list[str]:
     ]
 
 
+def _window_note(state, cfg: Config, now: float) -> list[str]:
+    line = PO.window_line(state, cfg, now)
+    return [line] if line else []
+
+
 def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list[str]:
     """What an operator should be told, one line each. ``events``: the log's events, so a relayed
     consent (D-RA-Q2: `upgrade --self`, `plan confirm`, the skew override) is warned about once
@@ -138,7 +143,7 @@ def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list
         f"{n} approval(s) granted by standing rule {who} (not a person)"
         for who, n in sorted(by_rule.items())
     ]
-    out.extend(line for line in [PO.window_line(state, cfg, now)] if line)
+    out.extend(_window_note(state, cfg, now))
     out.extend(_red_base_note(cfg, state, now))
     out.extend(RL.uses(events, state))
     out.extend(standing_notes(cfg, state))
