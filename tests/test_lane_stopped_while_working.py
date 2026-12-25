@@ -163,6 +163,24 @@ def test_a_lane_resumed_after_its_recorded_end_works(held):
     assert lane.state == S.WORKING and lane.end_class == ""
 
 
+@pytest.mark.parametrize("touches_it_again", [False, True])
+def test_a_lane_is_not_said_to_work_on_what_it_gave_back_long_ago(touches_it_again):
+    """A coordinator that gave its item back weeks ago and talks on: it is there, and free."""
+    later = NOW + 5 * 24 * HOUR
+    g = _claimed()
+    g.release("lane", "L", T0 + HOUR)
+    g.session("lane", "s2", later - 7200, ended=later - 900)
+    g.add("task.updated", "L", "lane", later - 800, title="t")
+    g.add("session.prompt", "s2", "lane", later - 300, text="go on")
+    if touches_it_again:
+        g.add("gate.started", "L", "lane", later - 200, gate="ci")
+    lane = _lane(g, later)
+    if touches_it_again:
+        assert lane.state == S.WORKING
+    else:
+        assert lane.state in S.FREE and "works on" not in lane.detail
+
+
 @pytest.mark.parametrize("starts_session", [False, True])
 def test_a_lane_resumed_after_a_recorded_end_and_a_release_works_with_no_ended_session(
     starts_session,

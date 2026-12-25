@@ -22,7 +22,7 @@ Pure: events, times and the probe are arguments. Ports and adapters: none.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ...core.clock import epoch
 from ...core.events import Event
@@ -48,12 +48,20 @@ class Work:
 
     any_ts: str = ""
     begun_ts: str = ""
+    #: What it held or did something with -> when last. What is long ago it no longer works on.
+    touched: dict[str, str] = field(default_factory=dict)
+
+
+def touch(work: Work, e: Event) -> None:
+    """Count ``e`` as the lane having to do with its subject: work, or its lease on it."""
+    work.touched[e.subject] = max(work.touched.get(e.subject, ""), e.ts)
 
 
 def note(work: Work, e: Event, outcomes: tuple[str, ...]) -> None:
     """Count ``e``, written by the lane itself. ``outcomes``: the kinds that end a gate's run."""
     if e.kind.startswith(_BOOKKEEPING):
         return
+    touch(work, e)
     work.any_ts = max(work.any_ts, e.ts)
     if e.kind not in outcomes and not e.kind.startswith(_SETTLING):
         work.begun_ts = max(work.begun_ts, e.ts)

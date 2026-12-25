@@ -177,6 +177,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
             h = facts.setdefault(holder, _Facts())
             h.lane = True
             h.claims[e.subject] = h.claims.get(e.subject, 0) + 1  # also reordered shards
+            AC.touch(h.work, e)
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
             if e.ts >= h.item_ts:
@@ -184,6 +185,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
         elif e.kind == "lease.renewed":
             h = facts.setdefault(str(e.data.get("holder") or who), _Facts())
             h.lane, h.beat_ts = True, max(h.beat_ts, e.ts)
+            AC.touch(h.work, e)
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
         elif e.kind in ("lease.released", "lease.expired"):
@@ -191,6 +193,7 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
             h = facts.setdefault(holder, _Facts())
             h.lane = True
             h.released_ts = max(h.released_ts, e.ts)
+            AC.touch(h.work, e)
             if e.ts >= h.last_ts:
                 h.last_ts, h.last_kind = e.ts, e.kind
     return facts
@@ -434,12 +437,14 @@ def _free_lane(
     resumed: bool,
 ) -> Lane:
     """A lane without a lease. One ``resumed`` after an end (of its session, or of a recorded run)
-    works on what it had, or, when another lane holds that now, is there and free: not stopped,
-    nothing to resume. Without such an end it gave the item back itself."""
+    works on what it had, or, when another lane holds that now or it had nothing to do with it for
+    longer than the lanes window, is there and free: not stopped, nothing to resume. Without such
+    an end it gave the item back itself."""
     detail = "its last session ended" if session_ended_at else "its recorded run ended"
     ended = proven_end or (bool(session_ended_at) and not resumed)
     lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
-    if resumed and _left_alone(st, f.item):
+    recent = now - epoch(f.work.touched.get(f.item, "")) <= cfg.lanes.window_s
+    if resumed and recent and _left_alone(st, f.item):
         why = f"it works on {f.item} with no lease: ddflow claim {f.item}"
         return replace(lane, state=S.WORKING, detail=why, ready=(), stalls=())
     return lane
