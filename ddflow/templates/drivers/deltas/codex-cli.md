@@ -23,7 +23,7 @@ MCP registration in `~/.codex/config.toml`:
 ```toml
 [mcp_servers.ddflow]
 command = "python3"
-args = ["-m", "ddflow", "--repo", ".", "mcp"]
+args = ["-P", "-m", "ddflow", "--repo", ".", "mcp"]
 ```
 
 **As a ddflow lane** (`ddflow lanes`, `spawn --run`): the descriptor's `[headless]` runs
