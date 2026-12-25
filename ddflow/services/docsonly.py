@@ -130,6 +130,11 @@ def _own_fork(item: Item, tree: Path, base: str) -> str:
         branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
         if not (branch.ok and item.branch and branch.out == item.branch):
             return ""
+    if item.base_sha:  # work of this branch that is on the base already, with more on top of it
+        own = ("rev-list", "--first-parent", "--count", "HEAD", f"^{item.base_sha}")
+        every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
+        if not (every.ok and left.ok and every.out == left.out):
+            return ""  # part of it landed unrecorded: what is left is not the whole change
     head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
     return fork.out if head.ok and fork.ok and fork.out != head.out else ""
 

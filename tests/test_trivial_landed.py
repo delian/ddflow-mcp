@@ -103,6 +103,31 @@ def test_a_kept_worktree_landed_by_plain_git_keeps_its_review(repo, how):
     assert CO.needs_independent_reviewer(it, cfg, [PATH], repo)
 
 
+@pytest.mark.parametrize("ff", ["--no-ff", "--ff-only"])
+def test_a_comment_after_an_unrecorded_landing_does_not_excuse_the_landed_logic(repo, ff):
+    """The logic went to the base by a plain merge; the kept worktree then gets a comment. What is
+    left of the branch is only a comment, but the item is not."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "merge", "-q", ff, it.branch)
+    _commit(tree, PATH, "x = 2  # two\n")
+    it = _state(repo).items["T1"]
+    assert it.base_sha and not it.landed_after
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_comment_only_change_stays_trivial_after_a_sync(repo):
+    """Merging the base into the branch lands nothing: the change is still only a comment."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 1  # one\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+    _git(tree, "merge", "-q", "--no-edit", W.default_branch(repo))
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
 def test_a_change_committed_without_a_worktree_keeps_its_review(repo):
     """Work committed straight to the base records no landing, so only the checked-out branch
     tells that the tree is not the item's own."""
