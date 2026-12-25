@@ -340,6 +340,7 @@ def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeyp
     assert ("could not be enabled: the config is locked" in said) == (case == "failed")
     assert ("24h" in said) == (case != "failed")
     assert ("not open now" in said) == (case == "overridden")
+    assert ("open until " in said) == (case == "enabled"), "the end as the whole config has it"
     assert f"{one}: {said}" in out.data["text"].splitlines()
     assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
 
@@ -461,3 +462,16 @@ def test_a_plain_approval_does_not_prove_a_window(cfg, monkeypatch, claims_windo
     monkeypatch.setattr(harness, "find_all", lambda c, row: [plain])
     row = {"id": "Q1", "type": "approval", "proof": "tool-1", "outcome": "approved"}
     assert harness.verify({**row, "opened_window": claims_window}, cfg) is not claims_window
+
+
+def test_a_request_closed_by_one_that_was_never_approved_is_no_news(repo, cfg):
+    """An `ask.withdrawn` written by hand can name any request as the winner."""
+    from ddflow.services.approvals import wake as W
+
+    log = EventLog(repo, "bot")
+    winner, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    log.append("ask.withdrawn", winner, {"id": winner, "by": "zed"})
+    log.append("ask.withdrawn", twin, {"id": twin, "by": "x", "superseded_by": winner})
+    rows = asks_of(fold(log.read_all(), strict=False))
+    assert rows[twin]["state"] == "superseded", "the premise"
+    assert not W._believed(rows, rows[twin], cfg)

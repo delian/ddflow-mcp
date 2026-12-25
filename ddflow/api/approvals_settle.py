@@ -186,10 +186,12 @@ def _windows(log, repo: Path, settled: list[Row], verdicts: dict[str, str]) -> d
     out: dict[str, str] = {}
     for r in chosen:
         wrote = WC.window_part(verdicts.get(r["id"], ""))
-        if wrote and not is_open and wrote.startswith(WC.ENABLED):
-            out[r["id"]] = f"{wrote}, but it is not open now: another config layer overrides it"
-        else:
+        if not wrote.startswith(WC.ENABLED):  # not written and why, or attested earlier
             out[r["id"]] = wrote or now
+        elif is_open:
+            out[r["id"]] = f"{wrote}, {now}"  # another layer may make it shorter or longer
+        else:
+            out[r["id"]] = f"{wrote}, but it is not open now: another config layer overrides it"
     return out
 
 

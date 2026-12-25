@@ -184,6 +184,8 @@ def _believed(rows: dict[str, dict[str, Any]], row: dict[str, Any] | None, cfg) 
     (Ba51d7f6f4d). A standing rule's answer to an equivalent request is no person's and no forgery."""
     if row is not None and row["state"] == SUPERSEDED:
         row = rows.get(row.get("superseded_by", ""))
+        if row is None or row["state"] != ANSWERED or row["outcome"] != APPROVED:
+            return False  # only an approval closes an equivalent request
     if row is None or row["state"] != ANSWERED or row["policy"]:
         return True
     return not unproven(row, cfg)
