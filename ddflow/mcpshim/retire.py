@@ -80,6 +80,7 @@ def _let_go(shim: Shim, old: Worker) -> str:
 
 def shutdown(shim: Shim) -> None:
     """The client is gone: every worker gets the one `drain_timeout_s` to finish, then ends."""
+    shim.restart.close()
     with shim.lock:
         current, workers = shim.worker, list(shim.retiring)
     if current is not None:

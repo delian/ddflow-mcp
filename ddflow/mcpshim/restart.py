@@ -82,6 +82,8 @@ class Restart:
         self.input: LineInput | None = None
         self.wanted = False
         self.trying: threading.Thread | None = None
+        self.candidate: Any = None  # the process (`child.ask_once`) of a new shim on its check
+        self.closed = False  # the client is gone: no check may outlive this process
         self.proved = ""  # the stamp of the code a try succeeded on
         self.tries: dict[str, int] = {}  # stamp -> tries
         self.done: deque[float] = deque()  # when this connection restarted (across the execs)
@@ -195,7 +197,11 @@ class Restart:
             return "the connection's state is too large to hand over"
         ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": CHECK}) + "\n"
         env = {**os.environ, STATE_ENV: text}
-        ended = ask_once(self.launch, ask, env, self.shim.lim["hello_timeout_s"])
+        try:
+            limit = self.shim.lim["hello_timeout_s"]
+            ended = ask_once(self.launch, ask, env, limit, self._started)
+        finally:
+            self.candidate = None
         if ended is None:
             return "the new shim did not answer its check in time"
         code, out, err = ended
@@ -218,6 +224,21 @@ class Restart:
             if said[key] != want[key]:
                 return why
         return ""
+
+    def _started(self, proc: Any) -> None:
+        with self.shim.lock:
+            self.candidate, late = proc, self.closed
+        if late:
+            proc.kill()
+
+    def close(self) -> None:
+        """The client is gone: end a check that runs, and wait until its process is collected."""
+        with self.shim.lock:
+            self.closed, proc = True, self.candidate
+        if proc is not None:
+            proc.kill()
+        if self.trying is not None:
+            self.trying.join(5)
 
     # -- the replacement ----------------------------------------------------------------------
 

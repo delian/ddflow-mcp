@@ -580,6 +580,38 @@ def test_a_client_that_leaves_while_a_restart_waits_ends_the_shim(client, tmp_pa
     assert DONE not in c.err.read_text()
 
 
+def _gone(pid, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_client_that_leaves_during_the_check_leaves_no_process_behind(client, tmp_path):
+    """The new shim hangs in its check, and nobody is left to end it when the time is up."""
+    c = client()
+    c.call()
+    pid = tmp_path / "pid"
+    hang = (
+        "import json\nimport os as _o\nimport time as _t\n"
+        f"if '{RS.STATE_ENV}' in _o.environ:\n"
+        f"    open({str(pid)!r}, 'w').write(str(_o.getpid()))\n"
+        "    _t.sleep(300)\n"
+    )
+    c.new_code("import json\n", hang)
+    c.call()
+    end = time.monotonic() + 30
+    while not (pid.exists() and pid.read_text()):
+        assert time.monotonic() < end, c.err.read_text()
+        time.sleep(0.05)
+    assert c.close() == 0
+    assert _gone(int(pid.read_text()))
+
+
 def test_a_client_that_sends_and_leaves_at_once_is_still_answered(client):
     """The end of the input and the last requests cross the exec in the pipe."""
     c = client()
@@ -812,7 +844,9 @@ def test_a_new_shim_that_hangs_is_ended(tmp_path):
 
     pid = tmp_path / "pid"
     code = f"import os,time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
-    assert ask_once([sys.executable, "-c", code], "", dict(os.environ), 3.0) is None
+    seen = []
+    assert ask_once([sys.executable, "-c", code], "", dict(os.environ), 3.0, seen.append) is None
+    assert seen[0].poll() is not None
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
 
@@ -1010,3 +1044,14 @@ def test_a_file_time_in_the_future_does_not_put_the_restart_off_for_ever(tmp_pat
     monkeypatch.setattr(ST.time, "time_ns", lambda: now - 10 * ST.SETTLE_NS)
     assert ST.own_settled(tmp_path), "the clock was set back"
     assert ST.own_settled(tmp_path / "missing")
+
+
+def test_a_check_that_starts_as_the_client_leaves_is_ended_too(tmp_path):
+    shim = _shim(tmp_path)
+    r = shim.restart
+    r.launch = [sys.executable, "-c", "import time; time.sleep(300)"]
+    r.close()
+    started = time.monotonic()
+    r.try_new("x")
+    assert time.monotonic() - started < 10 and r.proved == ""
+    r.close()  # and again does no harm

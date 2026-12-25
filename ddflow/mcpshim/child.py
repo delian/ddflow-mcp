@@ -8,7 +8,7 @@ from __future__ import annotations
 import contextlib
 import subprocess
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from . import proto as WP
@@ -137,10 +137,15 @@ class Worker:
 
 
 def ask_once(
-    launch: list[str], text: str, env: Mapping[str, str], timeout: float
+    launch: list[str],
+    text: str,
+    env: Mapping[str, str],
+    timeout: float,
+    started: Callable[[subprocess.Popen], None],
 ) -> tuple[int, str, str] | None:
     """Run `launch` (a fixed argv, no shell) with `text` as its whole input; its exit code, output
-    and error output. None: it did not end in `timeout` seconds and was killed."""
+    and error output. None: it did not end in `timeout` seconds and was killed. `started` is handed
+    the process at once, for a caller who may have to end it earlier."""
     proc = subprocess.Popen(
         launch,
         stdin=subprocess.PIPE,
@@ -151,6 +156,7 @@ def ask_once(
         errors="replace",
         env=dict(env),
     )
+    started(proc)
     try:
         out, err = proc.communicate(text, timeout=timeout)
     except subprocess.TimeoutExpired:
