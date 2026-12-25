@@ -41,6 +41,11 @@ _DOCS_HINT = "docs/ddflow/drivers/deltas/"
 #: may move again.
 MCP_MODULE = "ddflow.surfaces.mcp"
 
+#: How a line starts Python on it. `-m` alone puts the folder the AGENT stands in ahead of
+#: PYTHONPATH: in a linked worktree of ddflow that is a branch's unmerged code serving the real
+#: project (bug B466060d8a2; `enforce.command_line` does the same for the hooks).
+SAFE_ARGS = ("-P", "-m")
+
 
 def _package_parent() -> str:
     """The directory containing the `ddflow` package that launch lines point at — what
@@ -102,7 +107,7 @@ def _launch_entry(
         pkg_parent = _ns()._package_parent()
         return {
             "command": _ns()._python(),
-            "args": ["-m", _ns().MCP_MODULE],
+            "args": [*SAFE_ARGS, _ns().MCP_MODULE],
             "env": {"PYTHONPATH": pkg_parent},
         }
     if shutil.which("uvx") and not _ns()._running_from_source():
@@ -114,7 +119,7 @@ def _launch_entry(
     pkg_parent = _ns()._package_parent()
     return {
         "command": _ns()._python(),
-        "args": ["-m", _ns().MCP_MODULE],
+        "args": [*SAFE_ARGS, _ns().MCP_MODULE],
         "env": {"PYTHONPATH": pkg_parent},
     }
 
@@ -146,7 +151,7 @@ def _installed_entry() -> dict[str, object]:
             return {"command": str(script), "args": []}
     return {
         "command": str(exe),
-        "args": ["-m", _ns().MCP_MODULE],
+        "args": [*SAFE_ARGS, _ns().MCP_MODULE],
         "env": {"PYTHONPATH": _ns()._package_parent()},
     }
 

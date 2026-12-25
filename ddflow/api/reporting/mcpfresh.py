@@ -1,7 +1,7 @@
 """`ddflow doctor` on the MCP server: is it running code that is older than the code on disk?
 
 A stdio server imports ddflow once, so after a checkout change it can serve old code
-(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Four
+(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Five
 findings, all notes (the shim swaps its own worker, so none is a corrupt project):
 
 * a running `ddflow-mcp` shim whose worker started on source that has since changed (the
@@ -10,6 +10,8 @@ findings, all notes (the shim swaps its own worker, so none is a corrupt project
   only a restart of the agent (or a reconnect) runs the new one;
 * an agent config whose ddflow entry starts the in-process `ddflow.surfaces.mcp`, which never
   notices a change: it should start the `ddflow-mcp` shim;
+* an agent config whose entry somebody wrote with `-m` or `-c` and no `-P` (`launchers.runs_cwd_code`; the
+  line `adopt` wrote is `launchers.check_mcp`'s finding, which `ddflow upgrade` can repair);
 * the `ddflow-mcp` script missing from this Python environment (an install older than the
   entry point: `uv sync` or a reinstall adds it).
 
@@ -88,7 +90,14 @@ def _doctor_notes(repo: Path) -> list[str]:
             notes.append(
                 f"the ddflow MCP entry in {rel} starts `python -m {LEGACY_MODULE}`, which keeps "
                 f"running the code it imported and never notices a change: start `{SCRIPT}` "
-                f"(`python -m ddflow.mcpshim.shim --repo <path>`) instead and reconnect"
+                f"(`python -P -m ddflow.mcpshim.shim --repo <path>`) instead and reconnect"
+            )
+        for rel in LA.cwd_code_by_hand(repo):
+            notes.append(
+                f"the ddflow MCP entry in {rel} starts Python with the agent's folder first on "
+                "its path, so a `ddflow` lying there runs, in a worktree of ddflow a branch's "
+                "unmerged code: add `-P` before `-m` or `-c`, which is right whatever the line "
+                "runs (or let `ddflow adopt` write the standard entry), and reconnect"
             )
         if not _script_installed():
             notes.append(

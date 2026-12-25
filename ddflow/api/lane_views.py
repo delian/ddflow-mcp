@@ -19,7 +19,6 @@ from ..infra import worktree as W
 from ..services import approval as AP
 from ..services import coordinator_view as CV
 from ..services import fleet as FR
-from ..services import flowstate as FL
 from ..services import harnessreg as HR
 from ..services import hostline as HL
 from ..services import lanes as LN
@@ -42,7 +41,7 @@ from .lanes_log import NO_ARGS, lanes_log
 from .lanes_parking import VIEWS as PARK_VIEWS
 from .lanes_parking import outcome as park_outcome
 from .lanes_pty import lanes_pty
-from .lifecycle.planning import plan_for
+from .lifecycle.planning import limit_now, plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
 from .setup import hooks_plugin as HP
@@ -460,9 +459,9 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     if view == "log":
         return lanes_log(Path(repo), lane, cfg, log.read_all(), iolog)
     at = time.time() if now is None else now
-    limit = FL.limit_for(Path(repo), cfg, st, log.read_all)
     events = log.read_all()
-    offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at, events=events)
+    limit = limit_now(Path(repo), log, cfg, st)
+    offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
     ledger = LN.build(events, st, cfg, at, offer, probe=_live_run(Path(repo)))
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
