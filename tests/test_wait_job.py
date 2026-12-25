@@ -147,3 +147,64 @@ def test_job_wait_refuses_an_item_with_it(repo):
     )
     out = A.wait(repo, job="J1", item="fix-X", timeout_s=5, agent="asker")
     assert out.exit == O.FAIL and "job is what to wait on" in out.reason
+
+
+# -- a job that reviews nothing (B-wait-job-misreports-plain-jobs) ---------------------------
+
+
+def _plain(command: str = "uv run pytest -q", round_at: str | None = None) -> State:
+    st = _state(round_at)
+    st.jobs["J1"].command = command
+    return st
+
+
+@pytest.mark.parametrize("round_at", [None, "2026-01-02T00:00:00Z"], ids=["no-round", "a-round"])
+@pytest.mark.parametrize(
+    "over",
+    [J.Status("exited", "exited 0 (from its log)", 0), J.Status("ended", "ended, exit 3", 3)],
+    ids=["exit-0", "exit-3"],
+)
+def test_a_plain_job_is_ready_when_it_is_over_whatever_the_reviews_say(monkeypatch, over, round_at):
+    monkeypatch.setattr(J, "status", lambda job: over)
+    v = WA._judge_job(_plain(round_at=round_at), "J1", 0.0)
+    assert v["status"] == "ready", v["why"]
+    assert over.detail in v["why"]
+    assert "round" not in v["why"], "a plain job recorded no review"
+
+
+def test_the_wait_on_a_plain_job_names_its_exit_and_its_log_and_no_review(repo, monkeypatch):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    _log(repo).append(
+        "job.started",
+        "J1",
+        {"item": "T1", "command": "make train", "pid": 1, "host": J.host(), "log": "jobs/j.log"},
+    )
+    monkeypatch.setattr(J, "status", lambda job: J.Status("exited", "exited 3 (from its log)", 3))
+    out = A.wait(repo, job="J1", timeout_s=5, agent="asker")
+    assert out.exit == O.OK, out.reason
+    assert "exited 3" in out.data["advice"]
+    assert out.data["next_actions"] == ["read the job's output in its log: tail jobs/j.log"]
+
+
+@pytest.mark.parametrize(
+    ("command", "reviews"),
+    [
+        ("/usr/bin/python3 -m ddflow review fix-X", True),
+        ("/usr/bin/python3 -m ddflow --agent lane-a --json review fix-X --gate critic", True),
+        ("/opt/bin/ddflow --agent=lane-a review fix-X", True),
+        ("sh -c 'cd /x && ddflow review fix-X'", True),
+        ("python3 -m ddflow review fix-X --intent 'what the change does'", True),
+        ("git commit -m 'run ddflow review fix-X first'", False),
+        ("ddflow review show fix-X", False),
+        ("ddflow gate run fix-X ci", False),
+        ("ddflow note review", False),
+        ("pytest tests/test_ddflow_review.py -k review", False),
+        ("echo 'an open quote", False),
+        ("", False),
+    ],
+)
+def test_a_review_job_is_known_by_its_command(command, reviews):
+    assert J.runs_review(command) is reviews

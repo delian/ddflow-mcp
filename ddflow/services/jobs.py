@@ -162,6 +162,36 @@ class Status:
     exit_code: int | None = None
 
 
+#: The global options of `ddflow` that take their value as the next word.
+_GLOBAL_VALUES = frozenset({"--repo", "--agent", "--reason"})
+#: A job's command may be a script handed to one of these.
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+#: `ddflow review <verb>` that reads or settles a round and records none.
+_REVIEW_READS = frozenset({"show", "status", "triage"})
+
+
+def runs_review(command: str) -> bool:
+    """Whether a job's ``command`` is a `ddflow review` that records a round: what
+    `review --detach` launches, or the same typed into `job run`. Any other job, a pytest run or a
+    training, says nothing about a review of its item."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    if words and Path(words[0]).name in _SHELLS:  # `sh -c '... ddflow review X'`: its script
+        return any(runs_review(w) for w in words[1:])
+    for at, word in enumerate(words):
+        if Path(word).name != "ddflow":
+            continue
+        rest = words[at + 1 :]
+        while rest and rest[0].startswith("-"):  # global options, and the value one may take
+            takes_value = "=" not in rest[0] and rest[0] in _GLOBAL_VALUES
+            rest = rest[2 if takes_value else 1 :]
+        if rest[:1] == ["review"] and not _REVIEW_READS.intersection(rest[1:2]):
+            return True
+    return False
+
+
 def alive(pid: int) -> bool:
     """Whether pid is alive, including zombie detection from the Proc adapter."""
     return P.alive(pid)

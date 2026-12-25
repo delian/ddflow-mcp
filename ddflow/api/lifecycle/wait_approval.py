@@ -342,9 +342,11 @@ def _round_recorded_after(st, it, started: str) -> bool:
 
 
 def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
-    """`wait --job`'s verdict: the one thing the detached review's OWN progress can end.
+    """`wait --job`'s verdict: the one thing the job's OWN progress can end.
 
-    A detached review (`ddflow review --detach`) relaunches the review as a recorded job
+    A job that runs no review is ready as soon as it is over, whatever its exit code, which
+    ``why`` names: a review round of its item says nothing about it, recorded or not
+    (B-wait-job-misreports-plain-jobs). A detached review (`ddflow review --detach`) relaunches the review as a recorded job
     and returns that job's id as the handle. Running means waiting can help (the review
     is still going): blocked. Over ends the wait READY only if the review actually
     recorded its round at or after the job started (`_round_recorded_after`): a killed or
@@ -376,7 +378,7 @@ def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
             "why": f"{job_id} runs on {j.host}, which cannot be checked from here; "
             "wait there instead",
         }
-    if j.item and (it := st.items.get(j.item)) is not None:
+    if j.item and J.runs_review(j.command) and (it := st.items.get(j.item)) is not None:
         if _round_recorded_after(st, it, j.started_at):
             return {
                 **out,
@@ -389,8 +391,8 @@ def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
             "status": "hopeless",
             "why": f"{job_id} is over ({s.detail}) but recorded no review round; re-run the review",
         }
-    # No item to check (a detached review of a commit/branch, or its item is gone): the
-    # job being over is the best signal the handle itself can give.
+    # A plain job, or a review with no item to check (of a commit/branch, or its item is
+    # gone): the job being over is the best signal the handle itself can give.
     return {
         **out,
         "status": "ready",
@@ -400,8 +402,10 @@ def _judge_job(st, job_id: str, now: float) -> dict[str, Any]:
 
 
 def _job_actions(j) -> list[str]:
-    """What to do once a detached review's job is over: read the round it recorded, then
-    act on its outcome (merge, or fix the findings)."""
+    """What to do once the job is over: read the round a detached review recorded, then act on
+    its outcome (merge, or fix the findings); read the log of any other job."""
+    if not J.runs_review(j.command):
+        return [f"read the job's output in its log: tail {j.log}"] if j.log else []
     if getattr(j, "item", ""):
         return [
             f"ddflow review show {j.item}",  # triage what the round recorded
@@ -412,9 +416,12 @@ def _job_actions(j) -> list[str]:
     return ["read the review's recorded answer"]
 
 
-def _job_advice(v: dict[str, Any], job_id: str) -> str:
-    """What to do on a job wait's end: read the recorded round, or keep waiting. Nothing
-    to claim -- the review already ran; only its result needs reading."""
+def _job_advice(v: dict[str, Any], job_id: str, plain: bool = False) -> str:
+    """What to do on a job wait's end: read the recorded round (or, ``plain``, how the job
+    ended), or keep waiting. Nothing to claim -- the job already ran; only its result needs
+    reading."""
+    if v["status"] == "ready" and plain:
+        return f"{v['why']}: read its output (see next_actions)"
     if v["status"] == "ready":
         return f"{job_id} was recorded: read its round and act on it (see next_actions)"
     if v["status"] == "hopeless":
@@ -499,7 +506,7 @@ def _wait_job(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
             waited_s=round(waited),
             freed_by=freed,
             wake={"reason": v["status"], "token": "", "messages": []},
-            advice=_job_advice(v, job),
+            advice=_job_advice(v, job, plain=j is not None and not J.runs_review(j.command)),
             # "read the round" is an action only once a round IS recorded: it is NOT
             # next_actions while the job is still running (blocked) or never recorded one
             # (hopeless), or the CLI would print "ddflow review show X" for a round that
