@@ -4,17 +4,23 @@ The route is `ddflow approvals ask` (MCP `ddflow_session action=ask`), the opera
 then `--approval ID`. Hostile cases: an id that is not an ask id never reaches the text, a
 project template that drops the route is ignored, and the words grant nothing."""
 
+# ruff: noqa: F811 -- the fixtures are imported, then named as parameters
+
 from __future__ import annotations
 
 import importlib
 import shlex
+import time
 from pathlib import Path
 
 import pytest
+from test_approvals_harness import _file, cfg, log  # noqa: F401 -- fixtures, used by name
 
+from ddflow.api import approvals_harness as AH
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
 from ddflow.services.approvals import hints as H
+from ddflow.services.approvals import question as QUESTION
 
 GOOD = "Qe3eb76edfd"
 
@@ -237,6 +243,7 @@ def test_route_names_the_typed_answer_before_the_dialog(ask):
     )
     assert typed < wait < dialog
     assert "nothing else" in text[dialog:] and "background" in text
+    assert "your driver delta says ddflow reads its answers" in text[dialog:]
     assert "subagent" in text and "parent" in text
 
 
@@ -321,3 +328,27 @@ def test_the_typed_line_is_for_an_approval_never_for_a_question():
     guide = (Path(P.__file__).parents[2] / "docs" / "ddflow" / "approvals.md").read_text()
     for text in (_asking("claude-code"), " ".join(guide.split())):
         assert "a question that is not an approval has no typed form" in text
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_the_ask_command_does_not_send_the_agent_straight_to_the_dialog(log, cfg, repo, kind):
+    """The route's first step is `approvals ask`: its own words must not undo the route."""
+    if kind == "approval":
+        ask = _file(log, cfg)["id"]
+    else:
+        ask = QUESTION.file(log, cfg, agent="bot", text="which one?", now=time.time()).id
+    text = AH.approvals_ask(repo, ask, agent="lead").data["text"]
+    head = text[: text.index("{")]
+    assert (
+        head.index("plain message") < head.index("ddflow wait --approval") < head.index("AskUserQ")
+    )
+    assert "keep working" in head and "only when nothing else is left to do" in head
+    assert f"`ddflow approvals attest {ask}`" in head and "own terminal" in head
+    assert (f"`approve {ask} <first " in head) is (kind == "approval")
+
+
+def test_the_codex_delta_keeps_working_while_an_answer_is_out():
+    asking = _asking("codex-cli")
+    assert "then stop" not in asking and "keep working" in asking
+    assert "`request_user_input`" in asking and "`ddflow approvals attest ID`" in asking
+    assert "does not read a typed answer" in asking

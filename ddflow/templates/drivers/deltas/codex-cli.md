@@ -11,7 +11,11 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
 2. **Subagents.** Codex 0.172.0 offers the model `spawn_agent` / `wait_agent` (seen in a probe,
    semantics unverified); parallel Codex processes are the verified route, and ddflow's leases make
    that safe.
-3. **Asking the operator.** Plain text, then stop.
+3. **Asking the operator.** ddflow does not read a typed answer from this harness. Post the
+   request as plain text, keep working, and wait with `ddflow wait --approval ID`. Only when
+   nothing else is left to do, put it in `request_user_input` where your session offers it, then
+   run `ddflow approvals attest ID`, which records the answer. In a headless run the operator
+   answers with `ddflow approvals approve ID` (or `answer ID --text ...`) in their own terminal.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.
 6. **Sandboxing.** Codex may run with restricted filesystem access. Worktrees are created
