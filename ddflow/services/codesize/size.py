@@ -15,10 +15,10 @@ count, so an old one licenses nothing. Deleting or merging code needs no file.
 
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 
 from ...adapters import git as G
+from ...adapters import toml as TOML
 
 #: The measured tree: every `.py` file under it, comments and docstrings included.
 SOURCE = "ddflow"
@@ -92,7 +92,7 @@ def raised(repo: Path, base: str) -> tuple[int, list[str]]:
     for path in _new_raises(repo, base):
         name = f"{RAISES}/{path.name}"
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            data = TOML.DEFAULT.read(path)
         except (OSError, ValueError) as exc:
             bad.append(f"{name} cannot be read: {exc}")
             continue
