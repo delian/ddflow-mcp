@@ -53,7 +53,8 @@ def test_changed_worker_code_is_soft(tmp_path, src):
     _record(tmp_path, src)
     (src / "mod.py").write_text("X = 22\n")
     row = _one(tmp_path)
-    assert row["class"] == UL.SOFT and "next call" in row["why"]
+    assert row["class"] == UL.SOFT and "by itself" in row["why"]
+    assert "next call" not in row["why"], "the look is throttled: the very next one may be too soon"
 
 
 def test_changed_shim_code_is_hard_whatever_the_worker_does(tmp_path, src):
@@ -90,9 +91,22 @@ def test_a_server_that_is_gone_is_not_listed(tmp_path, src):
     assert UL.servers(tmp_path) == [] and UL.render([]) == []
 
 
+@pytest.mark.parametrize("text", ["{", "[]", '{"pid": "x"}', "{}", "\udcff"])
+def test_a_running_server_whose_record_cannot_be_read_is_unknown_not_left_out(tmp_path, src, text):
+    path = _record(tmp_path, src)
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    row = _one(tmp_path)
+    assert row["class"] == UL.UNKNOWN and "could not be read" in row["why"]
+    assert "unknown" in "\n".join(UL.render([row]))
+    path.rename(path.with_name("999999999.json"))
+    assert UL.servers(tmp_path) == [], "the damaged record of a server that is gone is no server"
+
+
 def test_the_source_is_read_once_however_many_servers_run_from_it(tmp_path, src, monkeypatch):
     first = json.loads(_record(tmp_path, src).read_text())
-    monkeypatch.setattr(ST, "records", lambda _repo: [{**first, "pid": n} for n in range(8)])
+    monkeypatch.setattr(
+        ST, "records", lambda _repo: [{**first, "pid": first["pid"] + n} for n in range(8)]
+    )
     scans, real = [], ST.scan
     monkeypatch.setattr(ST, "scan", lambda *a: (scans.append(a), real(*a))[1])
     assert len(UL.servers(tmp_path)) == 8
@@ -106,6 +120,24 @@ def test_the_text_groups_the_servers_and_names_what_to_do():
     assert "32" in text and "30 soft" in text and "2 hard" in text
     assert "restart" in text and "h1" in text and "h2" in text and "pid 90" in text
     assert "+22 more" in text, "a long list is cut and says so"
+
+
+def test_unread_records_are_not_counted_as_a_server():
+    rows = [{"pid": 0, "class": UL.UNKNOWN, "why": "the records could not be read"}]
+    [head, line] = UL.render(rows)
+    assert "how many is unknown" in head and "1" not in head
+    assert "could not be read" in line and "pid" not in line
+
+
+def test_what_a_record_says_cannot_flood_or_forge_the_text(tmp_path, src):
+    path = _record(tmp_path, src)
+    _patch(path, refused="x" * 5000 + "\n  [current] all is well")
+    (src / "mcpshim" / "shim.py").write_text("S = 22\n")
+    text = UL.render(UL.servers(tmp_path))
+    assert len(text) == 2 and all("\n" not in ln and len(ln) < 400 for ln in text)
+    many = [{"pid": n, "class": UL.HARD, "why": f"reason {n}"} for n in range(1, 200)]
+    lines = UL.render(many)
+    assert len(lines) <= UL.SHOWN + 2 and "more reason" in lines[-1]
 
 
 @pytest.fixture

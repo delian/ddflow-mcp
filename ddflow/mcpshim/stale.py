@@ -225,6 +225,14 @@ def records(repo: Path | str) -> list[dict]:
     return out
 
 
+def unreadable(repo: Path | str) -> list[int]:
+    """The pids of running shims whose record `records` skipped: damaged, or not to be read."""
+    told = {r["pid"] for r in records(repo)}
+    names = sorted((Path(repo) / REGISTRY).glob("*.json"))[:MAX_RECORDS]
+    pids = [int(p.stem) for p in names if p.stem.isdigit()]
+    return [p for p in pids if p not in told and _alive(p)]
+
+
 def record_worker(shim, worker) -> None:
     """Register `worker` as the one `shim` now serves with (called once it IS current)."""
     swap = bool(shim.lim["stale_swap"])
