@@ -8631,13 +8631,19 @@
       worktree.stash_retries = 4   [default]
           How many times a real merge into a tree with uncommitted tracked work is
           retried when git reports a transient pre-merge failure that merged nothing
-          (`fatal: stash failed`, or a lost `MERGE_MSG` read -- B-merge-stash-failed-
-          transient). Each retry is the identical command; a merge already begun is
-          never repeated.
+          (`fatal: stash failed`, or an index another process holds -- B-merge-stash-
+          failed-transient). Each retry is the identical command; a merge already
+          begun is never repeated.
       worktree.stash_retry_pause_s = 0.25   [default]
           The first pause (seconds) before retrying a transient pre-merge failure that
-          merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth
-          retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).
+          merged nothing (`fatal: stash failed`, or an index another process holds);
+          the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-
+          transient).
+      worktree.merge_wait_s = 600.0   [default]
+          Seconds a merge waits for another ddflow merge or event-log commit in the
+          same checkout. They run one at a time, because a second one in the middle of
+          a merge deletes its state. Past the wait the merge is refused, nothing is
+          merged, and the same command can be run again. 0 tries once.
       worktree.max_parallel = 0   [default]
           Ceiling on simultaneously active task worktrees. Guards disk and CPU; the
           scheduler queues beyond it rather than refusing. 0 (the default) means

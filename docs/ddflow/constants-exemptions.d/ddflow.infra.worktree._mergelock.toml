@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/infra/worktree/_mergelock.py:NOTICE_S" = "when a waiting merge says what it waits for: one second hides the usual short wait and leaves no silent pause; how long it waits is the knob [worktree].merge_wait_s"
