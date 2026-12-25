@@ -72,7 +72,7 @@ _MARK = "@@ddflow-warm@@ "
 # only what it imports from outside the tree is imported, to learn what that loads in turn.
 # Test directories and conftest.py are left to pytest, which writes its own rewritten pycs.
 _CHILD = """
-import ast, importlib, importlib.util, json, os, py_compile, sys
+import ast, importlib, importlib.util, json, os, py_compile, site, sys
 
 HERE = os.path.realpath(os.getcwd()) + os.sep
 
@@ -108,7 +108,7 @@ class NoTree:
             if spec is not None:
                 where = list(spec.submodule_search_locations or []) or [spec.origin or ""]
                 if any(in_tree(p) for p in where):
-                    raise ImportError("not imported while warming: " + name)
+                    raise ImportError("not imported while warming: " + name, name=name)
                 return None
         return None
 
@@ -143,6 +143,14 @@ def imported_by(source):
                 yield node.module + "." + a.name
 
 def main(mark, modules):
+    # Started with -S: site, and so any sitecustomize, runs here, behind the guard.
+    first = NoTree()
+    sys.meta_path.insert(0, first)
+    try:
+        site.main()
+    except ImportError:
+        pass
+    sys.meta_path.remove(first)  # by identity: a .pth may have put its own finder before it
     if not sys.pycache_prefix:
         print(mark + json.dumps({"error": "no private pycache prefix"}))
         return
@@ -232,7 +240,7 @@ class SystemPyCompiler:
             places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
             return next((str(p) for p in places if p.is_file() and os.access(p, os.X_OK)), None)
 
-        for word in words:
+        for word in words[: words.index(runner) + 1] if runner in words else words:
             if _PYTHON.match(Path(word).name) and (python := found(word)):
                 return python
         script = found(runner)
@@ -256,7 +264,7 @@ class SystemPyCompiler:
         timeout_s: float,
     ) -> WarmResult:
         got = proc.capture(
-            [python, "-c", _CHILD, _MARK, *modules],
+            [python, "-S", "-c", _CHILD, _MARK, *modules],
             timeout=timeout_s,
             cwd=cwd,
             env=dict(env),

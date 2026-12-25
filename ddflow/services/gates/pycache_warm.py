@@ -43,8 +43,11 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
             segments[-1].append(word)
     for segment in segments:
         head, after_run, before = True, False, ""
+        python = False
         for word in segment:
-            if (head or after_run or before == "-m") and Path(word).name in names:
+            python = python or (head and Path(word).name.startswith("python"))
+            started = head or (after_run and before != "--with") or (python and before == "-m")
+            if started and Path(word).name in names:
                 return segment, word
             head = head and "=" in word
             after_run = after_run or word == "run"
@@ -53,12 +56,15 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
 
 
 def _optimization(words: list[str]) -> str:
-    """ "1" or "2" for an -O or -OO the interpreter itself takes: one after `-m` is the module's."""
+    """ "1" or "2" for an -O or -OO given to a python the command names: the options right
+    after it, before `-m`, a script or anything else."""
+    options = False
     for word in words:
-        if word == "-m":
-            break
-        if word in ("-O", "-OO"):
+        if options and word in ("-O", "-OO"):
             return str(len(word) - 1)
+        options = Path(word).name.startswith("python") or (
+            options and word.startswith("-") and word not in ("-m", "-c")
+        )
     return ""
 
 

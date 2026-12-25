@@ -192,3 +192,22 @@ def test_a_missing_submodule_of_a_tree_package_is_named(tmp_path):
     (tree / "pkg" / "there.py").write_text("")
     got = _warm(tmp_path, sys.executable, tree, "pkg.there", "pkg.typo", "own")
     assert got.missing == ("pkg.typo",), got
+
+
+def test_a_sitecustomize_of_the_tree_is_not_run_by_the_warm_up(tmp_path):
+    """`PYTHONPATH=.`: interpreter start-up would import it before any guard of the child."""
+    from ddflow.adapters.pycompile import DEFAULT
+
+    tree = _tree(tmp_path)
+    (tree / "sitecustomize.py").write_text("open('ran', 'w').close()\n")
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": "", "PYTHONPATH": str(tree)}
+    got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("json",), timeout_s=120)
+    assert got.compiled and not got.error, got
+    assert not (tree / "ran").exists(), "the warm-up ran the tree's sitecustomize"
+
+
+def test_a_python_named_in_the_runners_arguments_is_not_the_interpreter(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    words = ["pytest", "-k", sys.executable]
+    assert DEFAULT.interpreter(words, "pytest", tmp_path, {"PATH": ""}) is None

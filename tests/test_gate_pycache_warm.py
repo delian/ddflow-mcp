@@ -179,6 +179,8 @@ def test_what_a_tree_module_imports_is_precompiled_too(tree, tmp_path_factory):
         ("echo pytest", False),
         ("grep -r pytest docs", False),
         ("make check", False),
+        ("echo -m pytest", False),
+        ("uv run --with pytest echo hi", False),
     ],
 )
 def test_only_a_command_that_starts_a_runner_is_warmed(tmp_path, command, runs):
@@ -219,4 +221,17 @@ def test_a_flag_after_the_module_belongs_to_the_runner_not_to_python(tmp_path):
     fake = FakePyCompiler()
     env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
     PW._warm_for_gate(Config(), f"{sys.executable} -m pytest -O", tmp_path, env, "p", fake)
+    assert "PYTHONOPTIMIZE" not in fake.envs[-1]
+
+
+def test_a_flag_of_a_runner_script_is_not_pythons(tmp_path):
+    from ddflow.adapters.fakes.pycompile import FakePyCompiler
+
+    cfg = Config()
+    cfg.gates.pycache_warm_commands = ["myrunner"]
+    fake = FakePyCompiler()
+    env = {"PYTHONPYCACHEPREFIX": "p", "PATH": ""}
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("")
+    PW._warm_for_gate(cfg, "myrunner -O", tmp_path, env, "p", fake)
     assert "PYTHONOPTIMIZE" not in fake.envs[-1]
