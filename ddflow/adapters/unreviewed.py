@@ -15,8 +15,10 @@ The one allowance (operator, Q6def0fabc0): the lane's own folder below `.ddflow/
 temporary detached git worktrees inside it, which the lane's `ci` needs. It is fixed here: no
 setting and no environment variable widens it or switches the guard off.
 
-What it cannot see: what another program does (only how git is started), code in C, and a file
-opened before the import. It guards against accidents, not intent.
+What it cannot see: what another program does, code in C, and a file opened before the import. git
+it judges by its command line, by the variables that name its files and by its repository's own
+settings; a copy of git under another name is another program. It guards against accidents, not
+against code that means to get around it: only the system can do that (bug Ba05711e2d5).
 
 It runs before everything else, so it imports nothing of ddflow until a decision needs it.
 """
@@ -54,7 +56,8 @@ _CHANGES: dict[str, tuple[tuple[int, int | None], ...]] = {
 #: Those that act on what a final symlink points to, not on the link.
 _FOLLOWS = ("os.truncate", "os.utime", "os.chmod", "os.chown", "os.setxattr", "os.removexattr")
 
-#: git commands that only read, with any argument but those of `_GIT_TO_FILE`.
+#: git commands that only read, with any argument but those of `_GIT_CHANGING`; a file they are
+#: told to write is judged by itself (`_written_file`).
 _GIT_READS = frozenset(
     "annotate archive blame cat-file check-attr check-ignore check-mailmap check-ref-format cherry "
     "count-objects describe diff diff-files diff-index diff-tree fmt-merge-msg for-each-ref grep "
@@ -62,13 +65,11 @@ _GIT_READS = frozenset(
     "range-diff rev-list rev-parse shortlog show show-branch show-ref status var version "
     "whatchanged".split()
 )
-#: The beginnings of options that make one of them write a file (git takes `--outp` as well).
-_GIT_TO_FILE = {
-    "archive": ("-o", "--o"),
+#: The beginnings of options that make one of them write after all (git takes `--in` as well).
+_GIT_CHANGING = {
     "interpret-trailers": ("--in", "--trim"),
     "describe": ("--dirty", "--broken"),  # they write the index, and cannot be told not to
 }
-_TO_FILE = ("--out",)
 #: git commands that read or write: a question is a call whose every option is listed here ("="
 #: after a name: it takes the next word unless its value is attached) and whose words fit
 #: `_question`. Any other form is refused, one this list does not know included.
@@ -131,6 +132,17 @@ _GIT_IN_SCRATCH = frozenset("add cherry-pick commit merge reset".split())
 #: The options `worktree add` and `worktree remove` may have there; one that is not
 #: listed may make a branch, in one of several spellings.
 _SCRATCH_OPTIONS = frozenset("--detach --quiet -q --force -f --no-checkout --".split())
+#: The options of `git init` and `git clone`: those that take the next word, and the others.
+_MAKING_VALUED = frozenset(
+    "-b --initial-branch --branch --template -o --origin --depth --reference --filter -c --config "
+    "-j --jobs -u --upload-pack --object-format --ref-format --shallow-since "
+    "--shallow-exclude --bundle-uri --server-option --revision".split()
+)
+_MAKING_PLAIN = frozenset(
+    "-q --quiet --bare --mirror --shared -s -l --local --no-local --no-hardlinks --no-checkout -n "
+    "--single-branch --no-single-branch --no-tags --tags -v --verbose --progress --recursive "
+    "--recurse-submodules --dissociate --sparse --shallow-submodules --reject-shallow".split()
+)
 #: git's own options: those that take the next word, and those that change nothing. A call with
 #: any other is refused: where it works could not be told.
 _GIT_VALUED = frozenset("-C -c --git-dir --work-tree --namespace --config-env".split())
@@ -408,7 +420,8 @@ class Guard:
             return
         words = [os.fsdecode(w) for w in argv]
         # What runs is the program; the first word is only what it is told its name is.
-        if words and Path(os.fsdecode(program or words[0])).stem == "git":
+        run = Path(os.fsdecode(program or words[0])) if words else Path()
+        if "git" in (run.stem, _resolved(run).stem if run.is_absolute() else ""):
             self.check_git(words[1:], self.resolve(cwd) if cwd else _here(), env)
 
     def check_git(self, words: list[str], place: Path, env: Any) -> None:
@@ -416,27 +429,36 @@ class Guard:
         for name, value in options:
             if name == "-C":
                 place = place / value
-        strange = any(_strange(n, v) for n, v in options)
+        written = _written_file(verb, rest)
+        if written and not self.allows(_resolved(place / written)):
+            raise self._refuse(f"git {verb} into {_resolved(place / written)}")
         named = _sent_to(options, env, "--git-dir", "GIT_DIR")
-        others = [_sent_to(options, env, "--work-tree", "GIT_WORK_TREE")]
-        others += [_sent_to([], env, "", name) for name in _GIT_PLACES]
+        files = _sent_to(options, env, "--work-tree", "GIT_WORK_TREE")
+        others = [files, *(_sent_to([], env, "", name) for name in _GIT_PLACES)]
+        strange = any(_strange(n, v) for n, v in options) or _set_by_variables(env)
         if verb in ("init", "clone"):
-            called, (place, apart) = place, _made_at(place, verb, rest)
-            others.append(str(called / apart) if apart else "")
-        sent = strange or bool(named) or any(others)
-        if verb in ("init", "clone") and not sent and self._new_repository(place):
-            return
+            strange = strange or not _known_making(rest)
+            place, apart = _made_at(place, verb, rest)
+            others.append(apart)
+            if not (strange or named or any(others)) and self._new_repository(place):
+                return
+        self._judge_git(place, verb, rest, env, (strange, named, others))
+
+    def _judge_git(self, place: Path, verb: str, rest: list[str], env: Any, sent: tuple) -> None:
+        strange, named, others = sent
         # With no checkout named it works on the files of the folder it stands in, whatever
         # repository it names, or on those its repository's settings name.
-        others += [_set_checkout(place, named), "" if others[0] else "."]
-        ours = strange or self._works_on_ours(place, named) or self._touches_ours(place, others)
-        if ours and not self.git_allowed(place, verb, rest, elsewhere=sent):
+        checkout = others[0] or _set_checkout(place, named) or "."
+        ours = strange or self._works_on_ours(place, named)
+        ours = ours or self._touches_ours(place, [checkout, *others])
+        elsewhere = strange or bool(named) or any(others)
+        if ours and not self.git_allowed(place, verb, rest, elsewhere=elsewhere):
             raise self._refuse(f"git {verb} in {_resolved(place)}")
         if ours and verb in ("status", "diff"):
             _leave_the_index(env)
 
     def _touches_ours(self, place: Path, others: list[str]) -> bool:
-        return any(p and not self.allows(_resolved(place / p)) for p in others)
+        return any(p and (p == _UNKNOWN or not self.allows(_resolved(place / p))) for p in others)
 
     def _new_repository(self, place: Path) -> bool:
         return self.allows(_resolved(place)) and not _there(place / ".git")
@@ -508,26 +530,57 @@ def _strange(name: str, value: str) -> bool:
     """An option of git's own that this guard does not know, or one that sends it to other files."""
     if name not in _GIT_VALUED and name not in _GIT_PLAIN:
         return True
-    return name == "--config-env" or (name == "-c" and value.lower().startswith("core.worktree"))
+    return name == "--config-env" or (name == "-c" and _redirects(value))
+
+
+def _redirects(setting: str) -> bool:
+    """Whether a setting names another checkout, or a file that may name one."""
+    return setting.lower().startswith(("core.worktree", "include"))
+
+
+def _set_by_variables(env: Any) -> bool:
+    """Whether the environment git gets carries such a setting."""
+    if env is None:
+        given = _env().snapshot().items()
+    else:
+        given = [(os.fsdecode(k), os.fsdecode(v)) for k, v in env.items()]
+    return any(
+        (k.startswith("GIT_CONFIG_KEY_") and _redirects(v))
+        or (k == "GIT_CONFIG_PARAMETERS" and re.search(r"core\.worktree|include", v, re.I))
+        for k, v in given
+    )
 
 
 def _set_checkout(place: Path, named: str) -> str:
-    """The checkout the settings of a repository name (`core.worktree`), "" for none."""
-    if named:
-        gitdir = _resolved(place / named)
-    else:
-        found = _checkout(place)
-        gitdir = found[1] if found else None
+    """The checkout the settings of a repository name (`core.worktree`), "" for none. One that
+    takes settings from other files may name any: the root stands for it, which is refused."""
+    found = None if named else _checkout(place)
+    gitdir = _resolved(place / named) if named else found[1] if found else None
+    if gitdir is None:
+        return ""
     try:
-        text = (
-            (gitdir / "config").read_text(encoding="utf-8", errors="surrogateescape")
-            if gitdir
-            else ""
-        )
+        text = (gitdir / "config").read_text(encoding="utf-8", errors="surrogateescape")
     except (OSError, ValueError):
         return ""
+    if re.search(r"^\s*\[\s*include", text, re.I | re.M):
+        return _UNKNOWN
     values = re.findall(r'^\s*worktree\s*=\s*"?([^"\n]*)', text, re.I | re.M)
     return str(gitdir / values[-1].strip()) if values else ""
+
+
+#: A checkout that cannot be told.
+_UNKNOWN = "?"
+
+
+def _written_file(verb: str, rest: list[str]) -> str:
+    """The file a git command that reads is told to write its answer to; "" for none."""
+    for at, word in enumerate(rest):
+        name, attached, value = word.partition("=")
+        if name.startswith("--out") or (verb == "archive" and name.startswith("-o")):
+            if attached:
+                return value
+            return word[2:] if word[:2] == "-o" and word != "-o" else "".join(rest[at + 1 : at + 2])
+    return ""
 
 
 def _git_words(words: list[str]) -> tuple[list[tuple[str, str]], str, list[str]]:
@@ -553,14 +606,13 @@ def _made_at(place: Path, verb: str, rest: list[str]) -> tuple[Path, str]:
         name, attached, value = word.partition("=")
         if name.startswith("--se"):  # --separate-git-dir, which git takes shortened
             apart = value if attached else "".join(rest[at + 1 : at + 2])
-    valued = ("-b", "--initial-branch", "--branch", "--template", "--separate-git-dir", "-o")
-    valued += ("--origin", "--depth", "--reference", "-c", "--config", "-j", "--jobs")
     named, left = [], iter(rest)
     for word in left:
-        if word in valued:
+        if word in _MAKING_VALUED or (word.startswith("--se") and "=" not in word):
             next(left, "")
         elif not word.startswith("-"):
             named.append(word)
+    apart = str(place / apart) if apart else ""
     if verb == "init":
         return place / (named[0] if named else "."), apart
     source = named[0].rstrip("/") if named else "."
@@ -568,9 +620,21 @@ def _made_at(place: Path, verb: str, rest: list[str]) -> tuple[Path, str]:
     return place / made, apart
 
 
+def _known_making(rest: list[str]) -> bool:
+    """Whether every option of an `init` or `clone` is one whose words are told apart here."""
+    return all(
+        w.partition("=")[0] in _MAKING_VALUED
+        or w.partition("=")[0] in _MAKING_PLAIN
+        or w.startswith("--se")
+        for w in _options(rest)
+    )
+
+
 def _git_reads(verb: str, rest: list[str]) -> bool:
     if verb in _GIT_READS:
-        return not any(w.startswith(_GIT_TO_FILE.get(verb, _TO_FILE)) for w in _options(rest))
+        return not any(
+            w.startswith(_GIT_CHANGING.get(verb, ("--in-place",))) for w in _options(rest)
+        )
     if verb == "hash-object":
         # `-w` writes the object, alone or among other letters; what follows "t" is a type's name.
         short = [w for w in _options(rest) if not w.startswith("--")]

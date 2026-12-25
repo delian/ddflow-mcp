@@ -425,6 +425,42 @@ def test_a_checkout_named_apart_is_what_counts(lane):
     assert _run(lane, git + by_setting).startswith("UnreviewedWrite")
 
 
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "(L/'inc').write_text('[core]\\n worktree = %s\\n' % P); "
+        "g('config', 'include.path', str(L/'inc'), cwd=L/'o6'); g('reset', '--hard', cwd=L/'o6')",
+        "g('reset', '--hard', cwd=L/'o6', env={**os.environ, 'GIT_CONFIG_COUNT': '1', "
+        "'GIT_CONFIG_KEY_0': 'core.worktree', 'GIT_CONFIG_VALUE_0': str(P)})",
+        "g('-c', 'include.path=x', 'reset', '--hard', cwd=L/'o6')",
+    ],
+    ids=["an included file", "variables", "an included file by option"],
+)
+def test_a_checkout_that_settings_may_name_is_not_trusted(lane, setting):
+    git = "g = lambda *a, **k: subprocess.run(['git', *a], check=True, capture_output=True, **k); "
+    git += "g('init', '-q', str(L/'o6')); "
+    assert _run(lane, git + setting).startswith("UnreviewedWrite")
+
+
+def test_an_answer_is_not_written_into_the_project_from_elsewhere(lane):
+    ask = "(L/'p').write_text('1'); (L/'q').write_text('2'); "
+    ask += "subprocess.run(['git', 'diff', '--no-index', '--output=' + str({}), 'p', 'q'], cwd=L)"
+    assert _run(lane, ask.format("P/'.ddflow/local/shared.json'")).startswith("UnreviewedWrite")
+    assert _run(lane, ask.format("L/'answer'")) == "done" and (lane[2] / "answer").exists()
+
+
+@pytest.mark.parametrize("option", ["'--filter', 'blob:none'", "'--never-heard-of', 'x'"])
+def test_a_clone_goes_where_its_last_word_says(lane, option):
+    code = "subprocess.run(['git', 'clone', '-q', {}, str(T), str(P/'copy')], cwd=L)"
+    assert _run(lane, code.format(option)).startswith("UnreviewedWrite")
+    assert not (lane[0] / "copy").exists()
+
+
+def test_git_through_a_link_is_git(lane):
+    code = "(L/'g').symlink_to(shutil.which('git')); subprocess.run([str(L/'g'), 'branch', 'x'], cwd=P)"
+    assert _run(lane, code).startswith("UnreviewedWrite")
+
+
 def test_a_program_by_another_name_is_still_git(lane):
     code = "subprocess.run(['other', 'branch', 'x'], executable=shutil.which('git'), cwd=P)"
     assert _run(lane, code).startswith("UnreviewedWrite")
@@ -515,7 +551,7 @@ def test_only_code_in_a_linked_worktree_is_guarded(made, tmp_path):
 def test_no_variable_is_read_by_the_guard():
     text = (ROOT / "ddflow/adapters/unreviewed.py").read_text(encoding="utf-8")
     assert set(re.findall(r'"(GIT_[A-Z_]+)', text)) == {
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
+        "GIT_DIR", "GIT_CONFIG_PARAMETERS", "GIT_WORK_TREE", "GIT_OPTIONAL_LOCKS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_",
         "GIT_CONFIG_VALUE_", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     }  # fmt: skip
     assert "environ" not in text.replace("environment", "") and "DDFLOW_" not in text
