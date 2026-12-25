@@ -30,12 +30,14 @@ tool_approval_note = "[mcp_servers.<name>] default_tools_approval_mode (auto|pro
 tool_timeout_note = "[mcp_servers.<name>] tool_timeout_sec: read from openai/codex source 4faf60f (default 300), docs/ddflow/research/mcp-client-matrix.md; not probed in a lane."
 
 # FL-codex-lane-quiet-start: what a launched lane's private config.toml switches off, so codex
-# phones nowhere but its model endpoint and keeps no transcript. A project changes these by
-# replacing this descriptor (.ddflow/harnesses.d/codex.toml). Evidence: the offline run of
-# 2026-12-24 on 0.172.0 (research Rc483b28128) passed them as `-c` flags, codex started, edited and
-# tried no outside connection; which single key stops what was NOT isolated, and codex reading them
-# from config.toml was not run. Docs (learn.chatgpt.com/docs/config-file/config-reference, read
-# 2026-12-25) list each key except features.plugins.
+# phones nowhere but its model endpoint. A project changes these by replacing this descriptor
+# (.ddflow/harnesses.d/codex.toml). Verified by one offline run of 0.172.0 on 2026-12-25 (operator
+# answer Q82ca01ab74: dummy key, local fake endpoint, this config.toml, no -c off flags): exit 0
+# under --strict-config (which refuses fields it does not recognise), the only connections were to
+# the endpoint (no DNS, UDP or proxy attempt) and the request offered no web_search tool. Not
+# isolated: which key stops which fetch, and whether strict mode refuses an unknown name under
+# [features] (features.plugins is not in the config reference). history.persistence does not stop
+# the session rollout file codex writes under its own (the lane's private) home.
 [mcp.config_settings]
 "check_for_update_on_startup" = "false"
 "analytics.enabled" = "false"

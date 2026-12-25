@@ -2,7 +2,8 @@
 
 A lane's private `config.toml` is the descriptor's `[mcp].config_settings` (data: a project's
 `.ddflow/harnesses.d/codex.toml` replaces it). The keys are the ones the offline run of 2026-12-24
-passed as `-c` flags (research Rc483b28128). Only the FAKE codex runs here: no real agent.
+passed as `-c` flags (research Rc483b28128); codex 0.172.0 accepted them from config.toml in the
+offline run of 2026-12-25. Only the FAKE codex runs here: no real agent.
 """
 
 # ruff: noqa: F811  (pytest fixtures imported from a sibling test)
