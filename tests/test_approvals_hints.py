@@ -501,6 +501,9 @@ def test_a_posted_request_never_waits_out_of_sight(log, cfg, repo):
         for must in ("when it expires", "what waits for it", "repeat it at the end of your turn"):
             assert must in text, f"{name}: {must}"
         assert "no background jobs" in text and "`ddflow approvals show" in text, name
+        # nobody left to notice the answer: wait then, or leave the next lane the way to resume
+        assert "in the foreground only when nothing else is left to do" in text, name
+        assert re.search(r"`ddflow pause ITEM [^`]*--next 'ddflow wait --approval", text), name
 
 
 def test_the_ask_says_when_this_request_expires(log, cfg, repo):
@@ -597,3 +600,29 @@ def test_no_iteration_rule_ends_the_run_at_an_open_ask(harness):
     """The first item of a note says when to stop; it may not undo the asking rule below it."""
     text = " ".join((DELTAS / f"{harness}.md").read_text().split())
     assert not re.search(r"(?i)\ban ask stops you|question/operator gate", text)
+
+
+def test_the_relay_names_the_requests_it_tells_the_agent_to_wait_for():
+    ids = [GOOD, "Qaaaaaaaaaa"]
+    data = {"ids": ids, "more": 0, "input": {}, "typed": [], "skipped": []}
+    text = RELAY._batch_text(data, [])
+    assert f"ID is each of {', '.join(ids)}" in text
+
+
+def test_the_chat_channel_names_the_request_and_what_watches_it():
+    chat = NOTIFY.HarnessChannel(payload=lambda a: {}, read=lambda a: None)
+    text = chat.relay(NOTIFY.Approval(GOOD, "t", "d" * 16)).detail
+    assert GOOD in text and "d" * 12 in text and f"`ddflow wait --approval {GOOD}`" in text
+    assert "repeat it at the end of your turn" in text
+
+
+@pytest.mark.parametrize("harness", ["devin", "github-copilot"])
+def test_a_cloud_agents_ask_carries_the_same_facts(harness):
+    first = _asking(harness).split("In the CLI")[0]
+    assert "id, digest, expiry and what waits for it" in first
+
+
+@pytest.mark.parametrize("harness", ["dsh", "hermes"])
+def test_a_run_nobody_answers_leaves_the_way_to_resume(harness):
+    first = _asking(harness).split("Elsewhere")[0]
+    assert "`ddflow pause ITEM" in first and "ends the run" in first

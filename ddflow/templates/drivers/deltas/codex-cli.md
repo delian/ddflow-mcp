@@ -17,9 +17,11 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
    operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
    when it expires and what waits for it, and keep working. Wait in the background with
-   `ddflow wait --approval ID`; with no background jobs, never wait in the foreground: look at
-   `ddflow approvals show ID` between steps. While it is open, repeat it at the end of your
-   turn. Only when nothing else is left to do, put it in `request_user_input_async` where your
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'`. Only when nothing else is left to do, put it in `request_user_input_async` where your
    session offers it, then run `ddflow approvals attest ID`, which records the answer.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.

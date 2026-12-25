@@ -13,15 +13,19 @@ Only the items below differ.
 3. **Subagents.** A cloud session already works in its own checkout, so set
    `worktree.enabled = false` for those runs — the isolation is already there, and a
    worktree inside an ephemeral clone is a directory the merge step cannot reach.
-4. **Asking the operator.** In the cloud, ask in the session UI. In the CLI ddflow reads no chat
-   answer from this harness. Post the request at once in a plain message with the command the
-   operator runs in their own terminal, `ddflow approvals approve ID --digest DIGEST` (or
-   `deny`; for a question `ddflow approvals answer ID --text ...`). A tier-3 act cannot be
-   approved this way: the operator runs the refused act there themselves
-   (`ddflow approvals show ID` names it). Say when it expires and what waits for it, and keep
-   working. Wait in the background with `ddflow wait --approval ID`; with no background jobs,
-   never wait in the foreground: look at `ddflow approvals show ID` between steps. While it is
-   open, repeat it at the end of your turn.
+4. **Asking the operator.** In the cloud, ask in the session UI, with the id, digest, expiry and
+   what waits for it. In the CLI no chat answer
+   is read from this harness. Post the request
+   at once in a plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'`.
 5. **Where the rules live.** `AGENTS.md` at the repo root, read automatically.
 
 ## MCP registration

@@ -40,6 +40,7 @@ def _batch_text(data: dict, lines: list[str]) -> str:
             "Post these requests to the person now, in a plain message, unaltered (each question "
             "carries its request id and digest), and keep working. "
             + HI.WHILE_OPEN.format(id="ID")
+            + f" ID is each of {', '.join(data['ids'])}."
             + " `input` is for the dialog: put it in AskUserQuestion only when nothing else is left to do and your driver delta says ddflow reads its answers. Where "
             "ddflow reads no chat answer, the person runs `ddflow approvals approve ID --digest DIGEST` "
             "(or `deny`; for a question `ddflow approvals answer ID --text ANSWER`) in their own "

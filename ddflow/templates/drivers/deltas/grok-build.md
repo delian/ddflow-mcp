@@ -16,9 +16,11 @@ items below differ. Grok Build is xAI's terminal agent (binary `grok`), not the 
    `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
    operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
    when it expires and what waits for it, and keep working. Wait in the background with
-   `ddflow wait --approval ID`; with no background jobs, never wait in the foreground: look at
-   `ddflow approvals show ID` between steps. While it is open, repeat it at the end of your
-   turn.
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'`.
 4. **Instructions.** Grok reads `AGENTS.md` (also `Agents.md`, `AGENT.md`) from the current
    directory up to the repo root, and Claude Code's instruction files, so `CLAUDE.md` works.
 5. **MCP.** `.grok/config.toml`, a `[mcp_servers.ddflow]` table (`grok mcp add --scope

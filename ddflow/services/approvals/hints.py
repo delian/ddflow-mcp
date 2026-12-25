@@ -58,8 +58,10 @@ def terminal_answer(ask_id: str, min_level: int, *, repo: Path | str | None = No
 #: and how to learn of the answer without stopping. The `route` sections say the same.
 WHILE_OPEN = (
     "Say when it expires and what waits for it. Wait in the background with "
-    "`ddflow wait --approval {id}`; with no background jobs, never wait in the foreground: look at "
-    "`ddflow approvals show {id}` between steps. While it is open, repeat it at the end of your turn."
+    "`ddflow wait --approval {id}`; with no background jobs, look at `ddflow approvals show {id}` "
+    "between steps, and wait in the foreground only when nothing else is left to do. While it is "
+    "open, repeat it at the end of your turn. A turn that ends with it open leaves the way to resume: "
+    "`ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval {id}'`."
 )
 
 

@@ -315,7 +315,11 @@ class HarnessChannel:
             PENDING,
             how=self.name,
             digest=approval.digest,
-            detail=f"{_POST_FIRST}, then relay again",
+            detail=(
+                f"request {approval.ask_id}, digest {approval.digest[:12]}: {_POST_FIRST}, then relay "
+                f"again. `ddflow wait --approval {approval.ask_id}` in the background tells you of the "
+                "answer; while it is open, repeat it at the end of your turn"
+            ),
             courier=self._payload(approval),
         )
 

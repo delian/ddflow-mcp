@@ -16,16 +16,19 @@ enable the kanban toolsets in an orchestrated lane).
    lose memory and clarify): give each child one claimed item. A child shares your MCP connection,
    so pass `as_agent` on every call to ddflow.
 3. **Asking the operator.** A headless run has no answerer, and unattended runs (`-q`, cron,
-   webhook, API) **deny dangerous commands by default**: do not pass `--yolo`. Elsewhere no chat
-   answer is read from this harness. Post the request at once in a plain message with the
-   command the operator runs in their own terminal,
+   webhook, API) **deny dangerous commands by default**: do not pass `--yolo`. There, `ddflow
+   pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval ID'` ends the run.
+   Elsewhere no chat answer is read from this harness. Post the request at once in a plain
+   message with the command the operator runs in their own terminal,
    `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
    `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
    operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
    when it expires and what waits for it, and keep working. Wait in the background with
-   `ddflow wait --approval ID`; with no background jobs, never wait in the foreground: look at
-   `ddflow approvals show ID` between steps. While it is open, repeat it at the end of your
-   turn.
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'`.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live: the shadow warning.** Hermes loads exactly **one** project context file,
    the first that exists in this order: `.hermes.md` (and `HERMES.md`), `AGENTS.override.md`,

@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=7d581dc8d345 -->
+<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=4bb023c80ebe -->
 # Delta: opencode
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -26,9 +26,11 @@ Only the items below differ.
    question `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way:
    the operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
    when it expires and what waits for it, and keep working. Wait in the background with
-   `ddflow wait --approval ID`; with no background jobs, never wait in the foreground: look at
-   `ddflow approvals show ID` between steps. While it is open, repeat it at the end of your
-   turn. A subagent hands the request to its parent, which does the same.
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'`. A subagent hands the request to its parent, which does the same.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
 

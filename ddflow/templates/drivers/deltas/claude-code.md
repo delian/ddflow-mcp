@@ -50,8 +50,10 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    Post the request at once in a plain message that ends with the line the operator types
    (`approve ID DIGEST`, or `deny ID DIGEST`). Say when it expires and what waits for it, and
    keep working. Wait in the background with `ddflow wait --approval ID`; with no background
-   jobs, never wait in the foreground: look at `ddflow approvals show ID` between steps. While
-   it is open, repeat it at the end of your turn. (`run_in_background: true` is Bash's
+   jobs, look at `ddflow approvals show ID` between steps, and wait in the foreground only when
+   nothing else is left to do. While it is open, repeat it at the end of your turn. A turn that
+   ends with it open leaves the way to resume: `ddflow pause ITEM --note 'waits for the
+   operator' --next 'ddflow wait --approval ID'`. (`run_in_background: true` is Bash's
    background job.) When they have typed it, run `ddflow approvals attest ID`: that records the
    answer and ends the wait. `AskUserQuestion` blocks the whole turn and every other lane's
    events with it, so open it only when nothing else is left to do. It is also how a question is
