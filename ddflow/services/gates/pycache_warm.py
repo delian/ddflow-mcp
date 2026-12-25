@@ -20,15 +20,16 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.pycompile import DEFAULT, PyCompiler
+from ...adapters.pycompile import DEFAULT, RUN_WRAPPERS, PyCompiler, python_word
 from ...config import Config
 
 
 def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
     """The words of the first simple command that STARTS one of `names`, and that word (or ""):
-    the head of a command (after any `VAR=`), the word after `-m`, or any word after `run`
-    (`uv run --with x pytest`). `echo pytest` starts nothing; a runner started another way is
-    only run without the warm-up."""
+    its first word (after any `VAR=`), the module of its python's `-m`, or a word after a
+    wrapper's `run` (`uv run --with x pytest`). `echo pytest` starts nothing; a runner started
+    another way (add its wrapper to `[gates].pycache_warm_commands`) only runs without the
+    warm-up."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -42,29 +43,28 @@ def _runner(command: str, names: list[str]) -> tuple[list[str], str]:
         else:
             segments[-1].append(word)
     for segment in segments:
-        head, after_run, before = True, False, ""
-        python = False
-        for word in segment:
-            python = python or (head and Path(word).name.startswith("python"))
-            started = head or (after_run and before != "--with") or (python and before == "-m")
-            if started and Path(word).name in names:
-                return segment, word
-            head = head and "=" in word
-            after_run = after_run or word == "run"
-            before = word
+        first = next((i for i, w in enumerate(segment) if "=" not in w), len(segment))
+        wrapped = segment[first + 1 : first + 2] == ["run"] and (
+            Path(segment[first]).name in RUN_WRAPPERS
+        )
+        python = python_word(segment) is not None
+        for i in range(first, len(segment)):
+            before = segment[i - 1] if i > first else ""
+            started = i == first or (wrapped and before != "--with") or (python and before == "-m")
+            if started and Path(segment[i]).name in names:
+                return segment, segment[i]
     return [], ""
 
 
 def _optimization(words: list[str]) -> str:
-    """ "1" or "2" for an -O or -OO given to a python the command names: the options right
+    """ "1" or "2" for an -O or -OO given to the python the command names: the options right
     after it, before `-m`, a script or anything else."""
-    options = False
-    for word in words:
-        if options and word in ("-O", "-OO"):
+    at = python_word(words)
+    for word in words[at + 1 :] if at is not None else []:
+        if word in ("-O", "-OO"):
             return str(len(word) - 1)
-        options = Path(word).name.startswith("python") or (
-            options and word.startswith("-") and word not in ("-m", "-c")
-        )
+        if not word.startswith("-") or word in ("-m", "-c"):
+            break
     return ""
 
 

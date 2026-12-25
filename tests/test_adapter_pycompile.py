@@ -211,3 +211,22 @@ def test_a_python_named_in_the_runners_arguments_is_not_the_interpreter(tmp_path
 
     words = ["pytest", "-k", sys.executable]
     assert DEFAULT.interpreter(words, "pytest", tmp_path, {"PATH": ""}) is None
+
+
+def test_a_tree_file_named_like_a_standard_module_is_not_run_by_the_warm_up(tmp_path):
+    tree = _tree(tmp_path)
+    for name in ("ast", "json", "py_compile", "site"):
+        (tree / f"{name}.py").write_text(f"open('ran-{name}', 'w').close()\n")
+    env = {"PYTHONPYCACHEPREFIX": str(tmp_path / "prefix"), "PATH": "", "PYTHONPATH": str(tree)}
+    from ddflow.adapters.pycompile import DEFAULT
+
+    got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("own",), timeout_s=120)
+    assert got.compiled and not got.error, got
+    assert not list(tree.glob("ran-*")), "the warm-up imported a tree file as its own helper"
+
+
+def test_a_python_given_as_an_option_value_is_not_the_interpreter(tmp_path):
+    from ddflow.adapters.pycompile import DEFAULT
+
+    words = ["mywrap", "run", "--label", sys.executable, "pytest"]
+    assert DEFAULT.interpreter(words, "pytest", tmp_path, {"PATH": ""}) is None

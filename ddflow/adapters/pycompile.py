@@ -39,6 +39,21 @@ class WarmResult:
 _PYTHON = re.compile(r"python(\d+(\.\d+)?)?(\.exe)?$")
 
 
+#: Wrappers whose `run` subcommand starts the command that follows.
+RUN_WRAPPERS = ("uv", "poetry", "pdm", "hatch", "pipenv", "rye")
+
+
+def python_word(words: Sequence[str]) -> int | None:
+    """Where the command NAMES its python: its first word (after `VAR=`), or the word right
+    after `<wrapper> run`. A python-looking argument anywhere else is somebody's argument."""
+    first = next((i for i, w in enumerate(words) if "=" not in w), len(words))
+    places = [first]
+    if words[first + 1 : first + 2] == ["run"] and Path(words[first]).name in RUN_WRAPPERS:
+        places.append(first + 2)
+    named = (i for i in places if i < len(words) and _PYTHON.match(Path(words[i]).name))
+    return next(named, None)
+
+
 @port
 @runtime_checkable
 class PyCompiler(Protocol):
@@ -72,7 +87,14 @@ _MARK = "@@ddflow-warm@@ "
 # only what it imports from outside the tree is imported, to learn what that loads in turn.
 # Test directories and conftest.py are left to pytest, which writes its own rewritten pycs.
 _CHILD = """
-import ast, importlib, importlib.util, json, os, py_compile, site, sys
+import sys
+
+# Its own helpers come from the interpreter's library only, never from the tree (`-c` puts the
+# working folder first, and PYTHONPATH may name it); the path is put back right after.
+_path = sys.path[:]
+sys.path[:] = [p for p in _path if p.startswith(sys.base_prefix)]
+import ast, importlib, importlib.util, json, os, py_compile, site
+sys.path[:] = _path
 
 HERE = os.path.realpath(os.getcwd()) + os.sep
 
@@ -240,9 +262,9 @@ class SystemPyCompiler:
             places = [cwd / word] if Path(word).name != word else [cwd / d / word for d in dirs]
             return next((str(p) for p in places if p.is_file() and os.access(p, os.X_OK)), None)
 
-        for word in words[: words.index(runner) + 1] if runner in words else words:
-            if _PYTHON.match(Path(word).name) and (python := found(word)):
-                return python
+        at = python_word(words)
+        if at is not None and (python := found(words[at])):
+            return python
         script = found(runner)
         named = _shebang(script) if script else None
         scripted = found(named) if named else None
