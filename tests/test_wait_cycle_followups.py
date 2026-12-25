@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _cli_helpers import person_sets
 from conftest import run_cli
 
 from ddflow.api.reporting.waitcycles import (
@@ -263,7 +264,7 @@ def test_status_is_silent_with_no_cycle_or_alarm(repo):
 
 def test_status_and_doctor_raise_the_alarm(repo):
     _setup(repo)
-    assert run_cli(repo, "config", "loops.wait_alarm_s", "1", agent=A)[0] == 0
+    person_sets(repo, "loops", "wait_alarm_s = 1")
     _widen(repo, 1, 2, A)
     time.sleep(1.2)
     _, out, _ = run_cli(repo, "status", agent=A)
@@ -295,7 +296,7 @@ def test_the_brief_names_a_deadlock(repo):
 
 def test_the_brief_raises_the_alarm(repo):
     _setup(repo)
-    assert run_cli(repo, "config", "loops.wait_alarm_s", "1", agent=A)[0] == 0
+    person_sets(repo, "loops", "wait_alarm_s = 1")
     _widen(repo, 1, 2, A)
     time.sleep(1.2)
     _, out, _ = run_cli(repo, "brief", agent=A)
@@ -404,7 +405,7 @@ def test_lanes_advise_names_a_deadlock_and_its_commands(repo):
 
 def test_lanes_advise_raises_the_alarm(repo):
     _setup(repo)
-    assert run_cli(repo, "config", "loops.wait_alarm_s", "1", agent=A)[0] == 0
+    person_sets(repo, "loops", "wait_alarm_s = 1")
     _widen(repo, 1, 2, A)
     time.sleep(1.2)
     data = json.loads(run_cli(repo, "--json", "lanes", "advise", agent=A)[1])
@@ -414,7 +415,7 @@ def test_lanes_advise_raises_the_alarm(repo):
 def test_doctor_json_carries_the_alarm_and_says_none_when_there_is_none(repo):
     _setup(repo)
     assert json.loads(run_cli(repo, "--json", "doctor", agent=A)[1])["wait_alarms"] == []
-    assert run_cli(repo, "config", "loops.wait_alarm_s", "1", agent=A)[0] == 0
+    person_sets(repo, "loops", "wait_alarm_s = 1")
     _widen(repo, 1, 2, A)
     time.sleep(1.2)
     rows = json.loads(run_cli(repo, "--json", "doctor", agent=A)[1])["wait_alarms"]
