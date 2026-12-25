@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 from conftest import run_cli
 
@@ -20,7 +18,8 @@ PATH = "src/mod.py"
 
 
 def _git(tree, *args: str) -> None:
-    subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True)
+    got = W.git(tree, *args)
+    assert got.ok, got.err
 
 
 def _commit(tree, path: str, content: str) -> None:
