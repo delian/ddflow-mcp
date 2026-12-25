@@ -321,9 +321,8 @@ def _carry_delta_verdicts(log, it, gate: str, kept, mine, say) -> dict:
         digest = str(_finding_field(f, "digest") or "")
         if not digest or digest in prior_digests:
             continue
-        point = _design_point(_finding_field(f, "location"))
-        t = by_point.get((point, _claim_text(f)))
-        if not point or t is None:
+        t = by_point.get((_design_point(_finding_field(f, "location")), _claim_text(f)))
+        if t is None:  # no such point, or no place cited (`by_point` holds none without one)
             continue
         written = _write_verdict(
             log,
