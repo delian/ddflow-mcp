@@ -513,3 +513,16 @@ def test_token_is_no_match_when_the_file_is_rewritten_in_place_meanwhile(
 
     monkeypatch.setattr(FB.os, "stat", rewrite_then_stat)
     assert F.regular_file_token_nofollow(target, upto=upto) is None
+
+
+@pytest.mark.parametrize("kind", ["disk", "fake"])
+def test_chdir_moves_into_a_directory_and_nowhere_else(tmp_path, monkeypatch, kind):
+    monkeypatch.chdir(tmp_path)  # and back afterwards
+    box = _Disk(tmp_path) if kind == "disk" else _Mem()
+    file = box.put("d/file", b"x")
+    for wrong, error in ((file, NotADirectoryError), (box.path("gone"), FileNotFoundError)):
+        with pytest.raises(error) as got:
+            box.fs.chdir(wrong)
+        assert got.value.strerror
+    box.fs.chdir(box.path("d"))
+    assert box.fs.cwd() == Path(box.path("d"))

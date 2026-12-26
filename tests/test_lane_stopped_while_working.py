@@ -273,12 +273,11 @@ def test_a_process_started_after_a_recorded_end_is_another_run(held, since):
         assert lane.state == S.STOPPED_ENDED and lane.end_class == EN.OK
 
 
-def test_the_view_asks_the_registry_since_when_a_process_runs(tmp_path):
-    from ddflow.api.lane_views import _live_run
+def test_the_registry_says_since_when_a_process_runs(tmp_path):
     from ddflow.core.clock import epoch
     from ddflow.services.gates import running
 
-    since = _live_run(tmp_path)
+    since = running.running_since(tmp_path)
     assert since("L") == 0 and since("") == 0
     marker = running.mark_started(tmp_path, "L", "ci")
     try:

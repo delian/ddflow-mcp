@@ -1433,6 +1433,17 @@
           for the project (`ddflow config ci.guard_budget_s 600`), for this machine
           (add --local), per run (DDFLOW_CI_GUARD_BUDGET_S), or over MCP with
           `ddflow_configure`.
+      ci.guard_throttled_from = 0.005   [default]
+          From which throttled share on (0 to 1; default 0.005) a run's times do not
+          count toward `guard_budget_s`: the share of the run in which the processes
+          together had used up the CPU quota of their cgroup. Such a run takes several
+          times as long and says nothing about what a test costs. A guard is judged by
+          its unthrottled samples; one that has none keeps the throttled ones, and
+          `ddflow ci run --list-guards` counts what was left out. 0 = every run
+          counts. On a host without a CPU quota nothing is throttled. A higher value
+          lets slower runs in; only a person may change it (`ddflow config
+          ci.guard_throttled_from 0.02`; add --local for this machine), an agent asks
+          with --approval request.
       ci.guard_test_max_s = 1.0   [default]
           The longest ONE test may take (seconds, newest measured run; default 1.0)
           for its module to join the guard tier by itself (see `guard_budget_s`). A
@@ -3779,6 +3790,12 @@
       lanes.stop_grace_s = 10   [default]
           Seconds a lane driver waits after SIGTERM to a lane's process group before
           SIGKILL (`Lane.stop`, process-headless). 0 kills at once.
+      lanes.guard_grace_s = 60   [default]
+          Seconds after the first tool call that a spawned lane's guard (its blocking
+          hook) must be asked about, within which the guard has to have run. After
+          that the lane counts as not guarded: one with full access is stopped (class
+          `unguarded`), any other goes on and `ddflow spawn status` says so. Raise it
+          on a host where starting a process takes longer than this; it cannot be 0.
       lanes.event_buffer = 1000   [default]
           How many canonical events a lane driver keeps unread per lane; when a reader
           falls behind, the oldest are dropped and counted in the lane status

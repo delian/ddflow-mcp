@@ -13,6 +13,7 @@ import errno
 import fcntl
 import os
 import secrets
+import signal
 import stat
 import tempfile
 import time
@@ -22,6 +23,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from . import tempscope as _ts
 from .fsio_beneath import (  # noqa: F401 -- the no-follow descriptor ops live there, same names here
+    append_line,
     close_fd,
     fd_size,
     open_append_nofollow,
@@ -154,8 +156,10 @@ def atomic_write(
     # No mode to keep or set: 0666 less the umask, as `write_text` (`mkstemp` makes 0600 and the
     # rename would hand that over). With one: 0600 until the data is in.
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
+    held = -1
     try:
         with os.fdopen(fd, "wb") as fh:
+            held = os.dup(fd)  # open until it has its name: a closed temp has no writer
             fh.write(raw)
             fh.flush()
             if fsync:
@@ -175,6 +179,8 @@ def atomic_write(
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+    finally:
+        close_fd(held)
     if exclusive:
         # The file is in place: the write HAPPENED, and a temp name that cannot be
         # removed (it is unique, and harmless) must not report it failed (B4dd9658753).
@@ -201,8 +207,10 @@ def atomic_file(path: Path | str, *, mode: int | None = None, fsync: bool = True
         with contextlib.suppress(FileNotFoundError):
             want = stat.S_IMODE(path.stat().st_mode)
     fd, tmp = _temp_beside(path, 0o666 if want is None else 0o600)
+    held = -1
     try:
         with os.fdopen(fd, "wb") as fh:
+            held = os.dup(fd)  # as in `atomic_write`
             yield fh
             fh.flush()
             if fsync:
@@ -216,6 +224,8 @@ def atomic_file(path: Path | str, *, mode: int | None = None, fsync: bool = True
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+    finally:
+        close_fd(held)
 
 
 def replace_text(path: Path | str, text: str, *, fsync: bool = True) -> None:
@@ -314,22 +324,27 @@ def _link_exclusive(
         raise
 
 
-def append_line(path: Path | str, line: str) -> None:
-    """One whole line appended to an O_APPEND descriptor (parents created); a short write is
-    retried so a torn tail cannot glue onto the next line."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+def unlink_unopened(path: Path) -> bool:
+    """Remove the file `path` if no process of this machine has it open; True if removed.
+    Linux grants a write lease only then; without one the file stays."""
+    if not hasattr(fcntl, "F_SETLEASE"):
+        return False
     try:
-        data = (line + "\n").encode("utf-8")
-        written = 0
-        while written < len(data):
-            n = os.write(fd, data[written:])
-            if n <= 0:
-                break
-            written += n
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        # The default signal, SIGIO, would end this process.
+        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+        if not os.path.samestat(os.fstat(fd), path.lstat()):
+            return False  # the name was reused
+        path.unlink()
+        return True
+    except OSError:
+        return False
     finally:
-        os.close(fd)
+        os.close(fd)  # ends the lease
 
 
 def lock_path_for(path: Path | str) -> Path:

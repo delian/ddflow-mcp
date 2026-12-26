@@ -40,6 +40,7 @@ from . import handoff_order as HO
 from . import lane_directive as LD
 from . import lanes as LN
 from . import workdir as WD
+from .gates import running
 from .sessions import redact
 
 SECTIONS = PACK_SECTIONS
@@ -362,8 +363,10 @@ def build(
     wide = copy.copy(cfg)
     wide.lanes = copy.copy(cfg.lanes)
     wide.lanes.coordinator_max_rows = 0  # this module cuts, once
-    ledger = LN.build(events, st, wide, now, plan)
-    entries = FL.registry(events, FL.ledger(events, st, wide, now, plan), st, wide, now)
+    probe = running.running_since(repo) if repo is not None else None
+    ledger = LN.build(events, st, wide, now, plan, probe=probe)
+    known = FL.ledger(events, st, wide, now, plan, probe=probe)
+    entries = FL.registry(events, known, st, wide, now)
     cv = CV.build(ledger, st, wide, now, plan, suites=suites)
     directives = LD.latest(events, cfg)
     shown, ghost_counts, ghosts = HO.arrange(entries, cfg, now)

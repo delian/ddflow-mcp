@@ -76,6 +76,12 @@ carries the counts. `tests/test_guard_tier.py` fails when the declared tier alon
 budget and names the dearest modules to move to the slow tier (drop `ALWAYS = True` or the glob,
 and the whole-suite runs take them).
 
+A run on a busy host says little about cost: when all lanes together use up the CPU quota of their
+cgroup, the same test takes several times as long. Each run records the share of its time in which
+that happened, and from `[ci].guard_throttled_from` on (default 0.005; 0 = every run counts; a person
+changes it) its samples are left out while a guard has others. A guard with throttled samples only
+still counts, by those. The listing and the evidence say how many samples were left out.
+
 Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
 "cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.
 
