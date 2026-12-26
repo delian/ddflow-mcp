@@ -33,12 +33,30 @@ from . import hookwriters as HW
 from .adapters import managed_files_consented
 from .adopt import AGENT_TARGETS, NATIVE_RULES, adopted_agents
 from .adopt._aider import _aider_lists_agents_md
+from .adopt._docs import _wants_claude_pointer
 from .adopt._scaffold import CONSENT_KEY, consents_in, consents_literal
+from .adopt._targets import FORM_AIDER
 from .adopt._upsert import _begin_lines
 from .identity import agent_marker
+from .mcpconfig import (
+    SHAPE_COPILOT,
+    SHAPE_MCP_DOT_SERVERS,
+    SHAPE_MCP_SERVERS,
+    SHAPE_OPENCODE,
+    SHAPE_SERVERS,
+    get_servers,
+)
 
 #: The setting that records the consent.
 KEY = CONSENT_KEY
+#: The JSON layouts agents keep their servers in.
+_SHAPES = (
+    SHAPE_MCP_SERVERS,
+    SHAPE_COPILOT,
+    SHAPE_SERVERS,
+    SHAPE_MCP_DOT_SERVERS,
+    SHAPE_OPENCODE,
+)
 #: The instruction files `adopt` puts its block in, whatever the agents.
 RULES = ("AGENTS.md", "CLAUDE.md")
 
@@ -73,7 +91,7 @@ def approval_files(ids: Iterable[str]) -> list[str]:
 def rules_files(root: Path, ids: Iterable[str]) -> list[str]:
     """The instruction files these agents read, `CLAUDE.md` only where it is used."""
     ids = list(ids)
-    common = [n for n in RULES if n != "CLAUDE.md" or "claude" in ids or (root / n).exists()]
+    common = [n for n in RULES if n != "CLAUDE.md" or _wants_claude_pointer(root / n, ids)]
     return common + [NATIVE_RULES[i].path for i in ids if i in NATIVE_RULES]
 
 
@@ -111,18 +129,16 @@ def _strings(node: Any) -> Iterator[str]:
             yield from _strings(v)
 
 
-def _entry(node: Any, keys: frozenset[str]) -> bool:
-    """Is a `ddflow` server registered, or approved under one of ``keys``, anywhere in ``node``?"""
-    if isinstance(node, list):
-        return any(_entry(v, keys) for v in node)
-    if not isinstance(node, dict):
-        return False
-    if isinstance(node.get("ddflow"), dict):
+def _entry(data: dict[str, Any]) -> bool:
+    """Is a `ddflow` server registered in ``data``, in the place an agent reads its servers from,
+    or approved in the list it keeps? The name anywhere else is the project's own text."""
+    toml = data.get("mcp_servers")
+    if isinstance(toml, dict) and "ddflow" in toml:
         return True
-    approved = (node.get(k) for k in keys)
-    return any(isinstance(a, list) and "ddflow" in a for a in approved) or any(
-        _entry(v, keys) for v in node.values()
-    )
+    if any("ddflow" in get_servers(data, shape) for shape in _SHAPES):
+        return True
+    lists = [data.get(k) for k in _approve_keys()]
+    return any(isinstance(a, list) and "ddflow" in a for a in lists)
 
 
 @cache
@@ -140,16 +156,21 @@ def holds_ours(path: Path) -> bool:
         text = path.read_text(encoding="utf-8")
         if path.suffix not in (".json", ".toml"):
             return _begin_lines(text) > 0 or (
-                path.name == NATIVE_RULES["aider"].path and _aider_lists_agents_md(text)
+                path.name in _reads_lists() and _aider_lists_agents_md(text)
             )
         data = TOML.loads(text) if path.suffix == ".toml" else json.loads(text)
     except (OSError, ValueError):
         return False
     if not isinstance(data, dict):
         return False
-    return _entry(data, _approve_keys()) or any(
+    return _entry(data) or any(
         CH._ours({"command": s}, m) for s in _strings(data.get("hooks")) for m in _markers()
     )
+
+
+def _reads_lists() -> set[str]:
+    """The files that name the instructions to read instead of holding them."""
+    return {kind(r.path) for r in NATIVE_RULES.values() if r.form == FORM_AIDER}
 
 
 def _digest(path: Path) -> str:

@@ -133,6 +133,11 @@ def _refresh_outcome(
     return out
 
 
+def _empty(tree: Path) -> bool:
+    """Nothing in ``tree`` but git's directory and ddflow's own."""
+    return not {p.name for p in tree.iterdir()} - {".git", ".ddflow"}
+
+
 def _nothing_to_adopt(tree: Path, paused: list[str]) -> O.Outcome:
     """Only suspended agents were named: there is nothing to adopt, so nothing is written."""
     data = {
@@ -187,7 +192,7 @@ def setup(
     if asked and not agents:
         return _nothing_to_adopt(tree, paused)
     hooks_too = cfg.enforce.install_hooks_on_setup
-    files = [] if plan.scratch else FC.adopt_files(tree, agents, hooks=hooks_too)
+    files = [] if plan.scratch and _empty(tree) else FC.adopt_files(tree, agents, hooks=hooks_too)
     consent = FC.begin(repo, tree, files, agent)
     if consent.why:  # before the first write: nothing is half adopted
         return O.refused("setup", consent.why, actions=[], agents=[], text="")

@@ -461,9 +461,9 @@ def _consent(repo: Path, cfg: Config, item: dict[str, Any], agent: str) -> FC.Co
     """The consent for the shared files this item would write for the first time."""
     if item["category"] not in ("hooks", "mcp", "instructions"):
         return FC.Consent(repo, repo)
-    root = repo.resolve()
-    paths = [p.resolve() for p in touched(repo, cfg, item)]
-    rels = [str(p.relative_to(root)) for p in paths if p.is_relative_to(root)]
+    # by the project's own name for the file: a settings file may be a link to somewhere else
+    paths = [p for p in touched(repo, cfg, item) if p.is_relative_to(repo)]
+    rels = [p.relative_to(repo).as_posix() for p in paths]
     return FC.begin(repo, repo, rels, agent, cfg)
 
 

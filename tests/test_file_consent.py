@@ -6,11 +6,11 @@ agent needs the operator's approval, a file that already holds ddflow's entries 
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
+from helpers import git
 
 import ddflow.api as A
 from ddflow.api._base import _load
@@ -30,7 +30,7 @@ def bare(tmp_path: Path) -> Path:
     """A git project ddflow was never installed in, with a settings file of its own."""
     p = tmp_path / "p"
     p.mkdir()
-    subprocess.run(["git", "init", "-q", str(p)], check=True)
+    git(p, "init", "-q")
     (p / ".claude").mkdir()
     (p / SETTINGS).write_text('{"permissions": {"allow": ["Bash(ddflow:*)"]}}\n')
     return p
@@ -125,7 +125,9 @@ def test_a_persons_hooks_install_adds_to_what_was_consented(bare):
     assert out.exit == 0 and consents(bare) == {"hooks.json": True}
     out = A.hooks(bare, action="install", claude=True)
     assert out.exit == 0 and consents(bare) == {"hooks.json": True, "settings.json": True}
-    assert "recorded your consent" in out.data["message"]
+    assert out.data["message"].endswith(
+        "recorded your consent to write settings.json ([adapters].managed_files_consent)"
+    )
 
 
 def test_a_write_that_was_refused_records_no_consent(bare):
@@ -196,6 +198,40 @@ def test_a_mention_of_ddflow_is_not_an_entry(bare):
     assert FC.holds_ours(bare / SETTINGS)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"mcpServers": {"other": {"command": "x", "env": {"ddflow": {"TOKEN": "1"}}}}}',
+        '{"permissions": {"ddflow": {"allow": true}}}',
+        '{"permissions": {"enabledMcpjsonServers": ["ddflow"]}}',
+    ],
+)
+def test_the_name_somewhere_else_in_the_file_is_not_an_entry(bare, text):
+    (bare / SETTINGS).write_text(text)
+    assert not FC.holds_ours(bare / SETTINGS)
+
+
+def test_an_upgrade_sees_a_settings_file_that_is_a_link(bare, tmp_path):
+    outside = tmp_path / "dotfiles.json"
+    outside.write_text("{}")
+    (bare / SETTINGS).unlink()
+    (bare / SETTINGS).symlink_to(outside)
+    item = {"id": "hooks:missing:claude:session-start", "category": "hooks", "paths": [SETTINGS]}
+    log, cfg, _st = _load(bare, "bob")
+    rec = UA._execute(bare, log, cfg, [item], "bob")
+    assert [r["status"] for r in rec] == [UA.REFUSED]
+    assert outside.read_text() == "{}"
+
+
+def test_scratch_is_only_a_directory_with_nothing_in_it(bare, tmp_path):
+    before = files(bare)
+    assert setup(bare, A.Adoption(agents="claude", scratch=True), agent="bob").exit == 3
+    assert files(bare) == before
+    new = tmp_path / "new"
+    git(tmp_path, "init", "-q", str(new))
+    assert setup(new, A.Adoption(agents="claude", scratch=True), agent="bob").exit == 0
+
+
 def test_an_upgrade_step_that_would_write_first_is_refused_to_an_agent(bare):
     item = {"id": "hooks:missing:claude:session-start", "category": "hooks", "paths": [SETTINGS]}
     log, cfg, _st = _load(bare, "bob")
@@ -215,7 +251,7 @@ def test_an_upgrade_step_that_would_write_first_is_refused_to_an_agent(bare):
 def test_adopt_writes_no_shared_file_the_check_does_not_know(tmp_path, agent):
     p = tmp_path / "p"
     p.mkdir()
-    subprocess.run(["git", "init", "-q", str(p)], check=True)
+    git(p, "init", "-q")
     listed = set(FC.adopt_files(p, [agent]))
     try:
         adopt(p, [agent])
