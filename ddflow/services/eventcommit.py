@@ -17,20 +17,14 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import shlex
 from pathlib import Path
 
 from ..adapters import git as G
 from ..adapters.clock import DEFAULT as CLOCK
-from ..config import Config
-from ..core.secret_shapes import line_hit
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
-
-EVENTS = ".ddflow/events"
-#: Out-of-line gate evidence (B-gap-log-scale): committed with the shards that name it.
-BLOBS = ".ddflow/blobs"
+from .eventcommit_scan import BLOBS, EVENTS, NAMED, names, refused
 
 
 def uncommitted_shards(repo: Path) -> list[str] | None:
@@ -149,10 +143,6 @@ def uncommitted_blobs(repo: Path) -> list[str]:
     return (split_loose_blobs(repo) or ([], []))[0]
 
 
-#: How a shard line names a blob: the stub's (and the repro link's) `sha256:<hex>`.
-_NAMED = re.compile(rb"sha256:([0-9a-f]{64})")
-
-
 #: How many orphan blobs a commit note names before it says "...".
 _NAMED_ORPHANS = 3
 
@@ -163,7 +153,7 @@ def named_blobs(repo: Path) -> set[str] | None:
     found: set[str] = set()
     for shard in sorted((Path(repo) / EVENTS).glob("*.jsonl")):
         try:
-            found.update(m.decode() for m in _NAMED.findall(shard.read_bytes()))
+            found.update(m.decode() for m in NAMED.findall(shard.read_bytes()))
         except OSError:
             return None
     return found
@@ -520,10 +510,10 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
-    refused = _refused(repo, taken)  # this commit runs no hooks, so it is its own door
+    refused_note = refused(repo, taken, _NAMED_ORPHANS)  # no hooks run: its own door
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
     orphan_note = "; ".join(
-        filter(None, [refused, _uncommitted_blob_note(orphans, "no event names")])
+        filter(None, [refused_note, _uncommitted_blob_note(orphans, "no event names")])
     )
     if not taken:
         # Only orphans left: the log itself is committed, so it is not "not committed".
@@ -546,65 +536,6 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     return None, message, taken, skipped
 
 
-def _refused(repo: Path, taken: dict[str, bytes]) -> str:
-    """Take out of ``taken`` each shard or evidence blob whose NEW lines hold what the commit
-    check refuses (`[enforce].event_secrets`), with the blobs only a refused shard names, and
-    say where: never the value (bug Bf712a904e0)."""
-    mode = Config.load(repo).enforce.event_secrets
-    if mode == "off":
-        return ""
-    found, gone = [], {}
-    for rel in list(taken):
-        old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}", binary=True)  # text is stripped
-        known = set(_lines(old.out_bytes or b"")) if old.ok else set()
-        new = _lines(taken[rel])
-        hits = [
-            f"{rel}:{n} ({shape})"
-            for n, line in enumerate(new, 1)
-            if line.strip() and line not in known and (shape := line_hit(line))
-        ]
-        if hits:
-            found += hits
-            if mode == "block":
-                gone[rel] = taken.pop(rel)
-    if not found:
-        return ""
-    orphaned = _names(gone) - _still_named(repo, gone)
-    for rel in [r for r in taken if r.startswith(BLOBS + "/") and Path(r).stem in orphaned]:
-        del taken[rel]
-    done = "left out" if mode == "block" else "committed with a warning"
-    return f"{done}, a line looks like a credential: {', '.join(found[:_NAMED_ORPHANS])}"
-
-
-def _still_named(repo: Path, gone: dict[str, bytes]) -> set[str]:
-    """The blob digests a surviving event names: of every shard here, and of a refused shard
-    what HEAD already holds. A blob one of them needs is not withheld."""
-    files = {}
-    for shard in (repo / EVENTS).glob("*.jsonl"):
-        rel = f"{EVENTS}/{shard.name}"
-        if rel in gone:
-            old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}", binary=True)
-            files[rel] = old.out_bytes or b"" if old.ok else b""
-        else:
-            with contextlib.suppress(OSError):
-                files[rel] = shard.read_bytes()
-    return _names(files)
-
-
-def _lines(data: bytes) -> list[str]:
-    return data.decode("utf-8", errors="replace").splitlines()
-
-
-def _names(files: dict[str, bytes]) -> set[str]:
-    """The blob digests the shards among ``files`` name."""
-    return {
-        m.decode()
-        for rel, data in files.items()
-        if rel.endswith(".jsonl")
-        for m in _NAMED.findall(data)
-    }
-
-
 def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
     """``orphans`` that no shard names even after every writer that was inside its
     transaction has left it: a blob is written just before the event naming it, so one
@@ -622,7 +553,7 @@ def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
     """The loose blobs a TAKEN shard names: scoped evidence stays with this door, but lands in
     the neutral commit rather than becoming part of the lane's independently revertable shard."""
-    theirs = _names(taken)
+    theirs = names(taken)
     return [rel for rel in loose if Path(rel).stem in theirs]
 
 
