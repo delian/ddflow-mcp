@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any
 
 from ...adapters import git as GIT
@@ -27,8 +28,10 @@ from ...core.bookkeeping import LOG_LAYER
 from .. import gates as G
 from .. import mainwatch as MW
 from ..approvals import view as V
+from ..completion import changed_paths
 from ..gates import stale_head as SH
 from ..orchestrator import _pending_by_item as pending_by_item
+from .ledger import _next_gate as next_gate
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
@@ -41,12 +44,36 @@ _BAD = ("failed", "unavailable")
 _ORDER = ("critical", "high", "medium", "low", "unspecified")
 
 
+def _status(ctx: Any, item_id: str) -> G.GateStatus:
+    """The item's place in ITS pipeline, asked as `show` asks: by the paths it changed, so a
+    documents-only item is not measured against the gates of a code change (Bf1f2231931)."""
+    it = ctx.st.items[item_id]
+    defs = G.load_gates(ctx.repo, ctx.cfg)
+    return G.status(
+        ctx.st, ctx.cfg, item_id, defs, diff=lambda: changed_paths(ctx.repo, it), repo=ctx.repo
+    )
+
+
+def _lane_steps(ctx: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The lane rows with the step of `_status`. The lane ledger reads no git, so its next gate is
+    the one of the declared pipeline; a gate that is running now, and a last event, stay."""
+    out = []
+    for r in rows:
+        it = ctx.st.items.get(r["item"])
+        if it is not None and r["step"] and r["step"] == next_gate(it, ctx.cfg):
+            out.append({**r, "step": _status(ctx, it.id).current or ""})
+        else:
+            out.append(r)
+    return out
+
+
 def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     """One running item's gates: each recorded outcome, and how many are stale, failed or hold
     untriaged findings. A gate not yet recorded is ``pending``. Stale needs git: when git
     cannot say, ``stale_unknown`` says so instead of counting zero."""
     it = ctx.st.items[item_id]
-    order = G.pipeline_for(it, ctx.cfg)
+    own = _status(ctx, item_id)
+    order = [g for g in own.pipeline if g not in own.not_applicable]
     names = [g for g in order if g in it.gates] + [g for g in it.gates if g not in order]
     rows = [{"gate": g, "outcome": it.gates[g].outcome} for g in names]
     untriaged = 0
@@ -169,7 +196,7 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
                 "item": i,
                 "found": True,
                 "state": it.state,
-                "step": G.status(ctx.st, ctx.cfg, i).current or "",
+                "step": _status(ctx, i).current or "",
                 "holder": lease.holder if lease else "",
                 "heartbeat_age_s": round(ctx.now - lease.renewed_at) if lease else None,
                 "merge_sha": merged.get("sha", ""),
@@ -255,7 +282,10 @@ def collect(
     else:
         landed = _try("merges", lambda c: merges(c, rows, bad), ctx, bad)
     watch = _try("items", lambda c: watched(c, items, rows), ctx, bad) if items else None
-    ldata = lanes.data if lanes else {}
+    ldata = dict(lanes.data) if lanes else {}
+    for part in ("live", "stale", "stopped_unfinished"):
+        steps = partial(_lane_steps, rows=ldata.get(part, []))
+        ldata[part] = _try(f"steps of {part} lanes", steps, ctx, bad) or ldata.get(part, [])
     waiting = approvals.data.get("rows", []) if approvals else None
     if waiting:
         _with_text(ctx, waiting, bad)
@@ -421,16 +451,24 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
 
     def block(
-        title: str, rows: list[str] | None, head: str = "", tail: tuple[str, ...] = ()
+        title: str,
+        rows: list[str] | None,
+        head: str = "",
+        tail: tuple[str, ...] = (),
+        newest: bool = False,
     ) -> None:
         rows = None if rows is None else [" ".join(r.split()) for r in rows]
         if rows is None:
             out.append(f"{title}: unreadable")
             return
         out.append(f"{title}: {head or len(rows)}" if (head or rows) else f"{title}: none")
+        left = len(rows) - cap_each
+        if newest and left > 0:  # oldest first: a cut takes the old ones (Bf3be96e685)
+            out.append(f"  +{left} older")
+            rows = rows[-cap_each:]
         out.extend(f"  {r}" for r in rows[:cap_each])
-        if len(rows) > cap_each:
-            out.append(f"  +{len(rows) - cap_each} more")
+        if left > 0 and not newest:
+            out.append(f"  +{left} more")
         out.extend(f"  {r}" for r in tail)  # a cut that must stay visible
 
     lane_block(data["lanes"], block)
@@ -450,7 +488,7 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     )
     watch_block(data.get("items"), block)
     block(*parts["bugs"])
-    block(*parts["merges"])
+    block(*parts["merges"], newest=True)
     bad = data["unreadable"]
     out.append(
         "Could not read: "
