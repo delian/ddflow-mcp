@@ -65,7 +65,11 @@ def test_a_value_of_the_callers_environment_is_not_stored(
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("SESSION_TOKEN", "opaque-value-here"), ("MY_SECRET", "/9j+slashfirst"), ("A_TOKEN", "abc1234")],
+    [
+        ("SESSION_TOKEN", "opaque-value-here"),
+        ("MY_SECRET", "/9j+slashfirst"),
+        ("A_TOKEN", "abc1234"),
+    ],
     ids=["a-session-token", "starts-with-a-slash", "seven-characters"],
 )
 def test_no_exemption_overrides_a_secret_name(
@@ -135,3 +139,19 @@ def test_a_line_already_committed_does_not_block_its_shard(repo: Path) -> None:
     sha, note = EC.commit_shards(repo, "test")
 
     assert sha and "old.jsonl" not in note
+
+
+def test_a_shard_line_that_is_one_json_string_is_decoded_too() -> None:
+    key = "gh" + "p_" + "a1" * 15  # made here: this file holds no key
+    assert S.line_hit(json.dumps(key).replace("g", "\\u0067", 1)) == "github"
+
+
+def test_a_shard_that_is_not_utf8_is_left_out_and_the_rest_committed(repo: Path) -> None:
+    events = repo / EC.EVENTS
+    events.mkdir(parents=True, exist_ok=True)
+    (events / "bytes.jsonl").write_bytes(b"\xff\n")
+    (events / "clean.jsonl").write_text('{"kind": "x"}\n')
+
+    sha, note = EC.commit_shards(repo, "test")
+
+    assert sha and "bytes.jsonl" in note
