@@ -548,6 +548,22 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     return 0, ""
 
 
+def unjudged_shell_call(tool: str, args: Mapping[str, Any], cfg: Config) -> str:
+    """Why this call of a shell tool runs a command `[hooks].forbidden_commands` cannot read,
+    or "": a `restart` reruns a command the call does not carry (Kilo's background_process), and
+    a `command` that is not a string is no line to judge. "" when nothing is forbidden."""
+    command = args.get("command")
+    if not cfg.hooks.forbidden_commands:
+        return ""
+    if str(args.get("action")).lower() == "restart":
+        why = "restart runs a command this guard cannot see: stop it and start it with the command"
+    elif command is not None and not isinstance(command, str):
+        why = "its command is not a string, so it cannot be judged"
+    else:
+        return ""
+    return f"ddflow: the {tool} call is refused; {why} ([hooks].forbidden_commands)."
+
+
 def command_verdict(
     payload: Any, cfg: Config, cwd: Path, on_refusal: Callable[[Any], None] | None = None
 ) -> tuple[int, str]:
@@ -557,8 +573,13 @@ def command_verdict(
     if not isinstance(payload, dict):
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
-    command = tool_args(payload).get("command")
-    if tool.lower() not in shell_tools(cfg.hooks.shell_tools) or not isinstance(command, str):
+    args = tool_args(payload)
+    command = args.get("command")
+    if tool.lower() not in shell_tools(cfg.hooks.shell_tools):
+        return 0, ""
+    if why := unjudged_shell_call(tool, args, cfg):
+        return REFUSE, why
+    if not isinstance(command, str):
         return 0, ""
 
     def listed() -> tuple[int, str] | None:

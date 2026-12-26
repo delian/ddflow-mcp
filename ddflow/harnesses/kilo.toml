@@ -29,6 +29,8 @@ deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+# its second way to run a shell line: `start` and `monitor` carry it in `command`
+shell_tools = ["background_process"]
 lane_denied_tools = ["schedule_wakeup", "question"]
 question_tools = ["question"]
 
@@ -332,6 +334,13 @@ src = "https://kilo.ai/docs/automate/extending/plugins (plugin client SDK) and t
 d = "2026-12-05"
 by = "lane-opencode-plugin"
 note = "the project plugin (ddflow hooks install --harness kilo) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live kilo session"
+
+[facts."hooks.shell_tools"]
+s = "documented"
+src = "Kilo 7.8.40 tool schema, as sent to a stand-in model on localhost (kilo run, private HOME)"
+d = "2026-12-26"
+ver = "7.8.40"
+note = "background_process takes action start|monitor with `command`; restart takes only an id and reruns the original command, so the guard refuses it"
 
 [facts."hooks.lane_denied_tools"]
 s = "documented"

@@ -1,0 +1,2 @@
+bytes = 977
+reason = "a shell tool call the guard cannot read is refused, not allowed"
