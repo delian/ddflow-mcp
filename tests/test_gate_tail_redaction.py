@@ -212,3 +212,18 @@ def test_the_escaped_spelling_of_a_value_is_not_stored_either(
     stored = json.loads(_stored(repo, "\n".join(spellings)))["evidence"]["tail"]
     for spelled in (value, repr(value)[1:-1], json.dumps(value)[1:-1]):
         assert spelled not in stored
+
+
+def test_a_variable_set_after_the_first_write_is_masked_too(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long-lived writer (the MCP server) keeps one log."""
+    log = EventLog(repo)
+    log.append("gate.failed", "T1", {"gate": "ci", "by": "a", "evidence": {"tail": "first"}})
+    monkeypatch.setenv("LATE_TOKEN", "opaque-value-here")
+    ev = log.append(
+        "gate.failed",
+        "T1",
+        {"gate": "ci", "by": "a", "evidence": {"tail": "got opaque-value-here"}},
+    )
+    assert "opaque-value-here" not in ev.data["evidence"]["tail"]

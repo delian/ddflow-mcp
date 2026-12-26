@@ -100,6 +100,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         self._redactor_for: Any = None
         self._model_names: frozenset[str] = frozenset()
         self._lookup_net = True
+        self._env_names: list[str] | None = None  # None: environment values are not masked
         self._caps_active: set[str] | None = None
         self.skipped_lines = 0
 
@@ -429,7 +430,7 @@ class EventLog(_GuardMixin, _ReadMixin):
                 self._model_names = frozenset()  # nothing is spared on a fallback
                 builtin, secretish = True, GatesConfig().secret_name_patterns
             # what a command prints of the caller's environment (bug Bf712a904e0)
-            values = env_values(ENV.snapshot(), secretish) if builtin else []
+            self._env_names = secretish if builtin else None
             host = H.hostname()
             # the `log` profile's machine-local inputs, as `services.redact_report.redactor`
             # resolves them: this machine's hostname and $HOME, no repo root
@@ -439,7 +440,6 @@ class EventLog(_GuardMixin, _ReadMixin):
                     "log",
                     secret_patterns=patterns,
                     names=[n for n in names if n not in spared],
-                    values=values,
                     hostname=host,
                     home=os.path.expanduser("~"),
                 )
@@ -459,6 +459,9 @@ class EventLog(_GuardMixin, _ReadMixin):
         spared = frozenset(m for m in self._model_names if any(m.casefold() in d for d in declared))
         if spared:
             red = self._redactor_for(spared)
+        # read on every write: a long-lived writer's environment changes under it
+        if self._env_names is not None:
+            red.values = env_values(ENV.snapshot(), self._env_names)
         try:
             return R.redact_event_data(kind, data, red, lookup_network=self._lookup_net)
         except PatternError:
