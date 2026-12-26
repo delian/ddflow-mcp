@@ -1,0 +1,159 @@
+# Written by scripts/ci/fold-rev: the source FOLD_REV was declared for.
+ddflow/core/__init__.py
+  e3b0c44298fc1c14
+ddflow/core/_reexport.py
+  41dd5456281910b2
+ddflow/core/blobref.py
+  d7780e8efc50af63
+ddflow/core/clock.py
+  73734d17d2a63fcb
+ddflow/core/complexity.py
+  31c80a9b8e798d74
+ddflow/core/defs.py
+  dde7cb51bcba1b0c
+ddflow/core/digest.py
+  f53e9404c2a46300
+ddflow/core/events.py
+  a50816c2a0f4bb2d
+ddflow/core/fieldcheck.py
+  6fe1cd6005e49e87
+ddflow/core/firstrun.py
+  9ca6942df59f3a2e
+ddflow/core/fuzzy.py
+  673955559e1495c7
+ddflow/core/gcpause.py
+  ea28029090f76d0f
+ddflow/core/globs.py
+  f4f7fef127aa5b05
+ddflow/core/handlers/_common.py
+  75504dbb81dfa32c
+ddflow/core/handlers/agentsmoke.py
+  2733abd936449726
+ddflow/core/handlers/approvals.py
+  39852351dbe55b05
+ddflow/core/handlers/asks.py
+  fea3de2339834459
+ddflow/core/handlers/batch.py
+  735da5d743dbffbc
+ddflow/core/handlers/controller.py
+  af6a47441d4ac4d3
+ddflow/core/handlers/defs.py
+  855d22220bfa3fac
+ddflow/core/handlers/exports.py
+  fff38610f56c67a3
+ddflow/core/handlers/flow.py
+  7c923ae776fa5cce
+ddflow/core/handlers/gates.py
+  5ad350de14584629
+ddflow/core/handlers/installmanifest.py
+  d7e400a77fa22807
+ddflow/core/handlers/items.py
+  ef38633dcb40b425
+ddflow/core/handlers/jobs.py
+  502c48683d277f4c
+ddflow/core/handlers/knowledge.py
+  7721d4c4c75fb384
+ddflow/core/handlers/lane.py
+  da8cb3fcc3d0c086
+ddflow/core/handlers/lanerelease.py
+  6bd0a4e6787f3828
+ddflow/core/handlers/leases.py
+  4d169faae2e77250
+ddflow/core/handlers/links.py
+  688b333681015862
+ddflow/core/handlers/parking.py
+  199bee105d733f74
+ddflow/core/handlers/pausing.py
+  bf5935df059eacb6
+ddflow/core/handlers/probe.py
+  3d7626d1938ff5d5
+ddflow/core/handlers/procs.py
+  e52a072d81362a9e
+ddflow/core/handlers/queue.py
+  f47023fcb44fe90c
+ddflow/core/handlers/record_update.py
+  8d6928d9d22fc9d0
+ddflow/core/handlers/recovery.py
+  6d5811fc722551b4
+ddflow/core/handlers/schedule_fires.py
+  3544b130aa410f48
+ddflow/core/handlers/sessions.py
+  e77021a44eea785f
+ddflow/core/handlers/suggestions.py
+  ab41ddc0427b54d9
+ddflow/core/handlers/tokens.py
+  dae9dfd81a77900a
+ddflow/core/handlers/waiting.py
+  ce57ea5e0c47a07a
+ddflow/core/handlers/wake.py
+  d6ef12d914ffffa2
+ddflow/core/handlers/watch_events.py
+  a52dffd4e2c66425
+ddflow/core/jobwhen.py
+  bdcea2053777332e
+ddflow/core/model.py
+  52f6ea8d34b33244
+ddflow/core/model_handlers.py
+  bf54a5cc78214c93
+ddflow/core/outcome.py
+  0dddba3dd2cf3749
+ddflow/core/participation.py
+  424935735bea6f05
+ddflow/core/porter.py
+  05c13fd1cf137108
+ddflow/core/provenance.py
+  9678fb7e7fc3232a
+ddflow/core/rank.py
+  d9108637f8251447
+ddflow/core/record_fields.py
+  409129e889c50000
+ddflow/core/records/__init__.py
+  3c8da381e385dab8
+ddflow/core/records/content.py
+  6f36ec21b6254c24
+ddflow/core/records/gates.py
+  f8944ebad391ee1d
+ddflow/core/records/items.py
+  0df6509d80f70a8f
+ddflow/core/redact/__init__.py
+  bf93f2ae7e66f532
+ddflow/core/registry.py
+  7d52adf80b900c3f
+ddflow/core/schedule_fields.py
+  c7d8dcb96906adb2
+ddflow/core/schedule_fire.py
+  d2538426a8bbee7c
+ddflow/core/schedule_spec.py
+  502137374982561b
+ddflow/core/textcut.py
+  4a087f022da2dbac
+ddflow/core/textsim.py
+  36da3652ff7a3309
+ddflow/core/upcasters.py
+  2c24ea7e41ef94b8
+ddflow/infra/log/_parse.py
+  40311ba8a4fe356a
+ddflow/infra/log/_read.py
+  aecf1c9c2f022fec
+ddflow/infra/log/_read_verified.py
+  60ba99fcc590d3bf
+ddflow/infra/log/_tail.py
+  d6b9ac7325775e2d
+ddflow/infra/store/__init__.py
+  fb736db61680ff7f
+ddflow/infra/store/_fingerprint.py
+  8668db3d9641e4f7
+ddflow/infra/store/_fold_sources.py
+  08415282da8ca633
+ddflow/infra/store/_foldseed.py
+  c3bd9fddf88dbfb8
+ddflow/infra/store/_projection.py
+  65f3a49621f156f8
+ddflow/infra/store/_schema.py
+  294c44dc95777de4
+ddflow/infra/store/_search.py
+  0d4d49213fa34892
+ddflow/infra/store/_store.py
+  f6379887ffc9c46e
+ddflow/infra/store/_tables.py
+  ed0a2d688e2e7f57

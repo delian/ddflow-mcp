@@ -1,0 +1,147 @@
+"""The shared index is keyed on `FOLD_REV`: code that folds differently must say so, and until it
+does it keeps out of the shared index (PS-fold-rev-guard)."""
+
+from __future__ import annotations
+
+import shutil
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import git as G
+from ddflow.infra import store as S
+from ddflow.infra.store import _fingerprint as FP
+from ddflow.infra.store import _fold_sources as FS
+
+ROOT = Path(__file__).resolve().parents[1]
+#: Its input is source files, so no import closure can select it.
+ALWAYS = True
+TOOL = SourceFileLoader("fold_rev_tool", str(ROOT / "scripts/ci/fold-rev")).load_module()
+HANDLER = "ddflow/core/model_handlers.py"
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """A copy of the package's source, recorded."""
+    shutil.copytree(
+        ROOT / "ddflow", tmp_path / "ddflow", ignore=shutil.ignore_patterns("*.pyc", "templates")
+    )
+    TOOL.write(tmp_path)
+    return tmp_path
+
+
+def _edit(tree: Path, rel: str, text: str) -> None:
+    path = tree / rel
+    path.write_text(path.read_text("utf-8") + text, "utf-8")
+
+
+@pytest.fixture
+def key(monkeypatch):
+    """The index key of the code in a tree."""
+    monkeypatch.delenv("DDFLOW_INDEX_KEY", raising=False)
+
+    def of(tree: Path) -> str:
+        monkeypatch.setattr(FS, "changed", lambda real=FS.changed: _real_changed(tree))
+        S.code_fingerprint.cache_clear()
+        return S.code_fingerprint()
+
+    yield of
+    S.code_fingerprint.cache_clear()
+
+
+_real_changed = FS.changed
+
+
+def test_the_fold_is_the_one_fold_rev_was_declared_for():
+    found = TOOL.problems(ROOT)
+    assert not found, (
+        f"{', '.join(found)} changed. The shared index is keyed on FOLD_REV: run "
+        "`scripts/ci/fold-rev accept` when an index would hold the same as before, "
+        "`scripts/ci/fold-rev new` when it would not, or when in doubt"
+    )
+
+
+def test_the_record_covers_handlers_parsing_and_projection():
+    assert {
+        HANDLER,
+        "ddflow/core/model.py",
+        "ddflow/core/handlers/items.py",
+        "ddflow/infra/log/_parse.py",
+        "ddflow/infra/log/_read.py",
+        "ddflow/infra/store/_projection.py",
+        "ddflow/infra/store/_schema.py",
+    } <= set(FS.recorded(ROOT))
+
+
+def test_a_changed_handler_keeps_out_of_the_shared_index_until_it_is_recorded(tree, key):
+    shared = key(tree)
+    _edit(tree, HANDLER, "\nX = 1\n")
+    assert TOOL.problems(tree) == [HANDLER]
+    assert key(tree) != shared
+    TOOL.write(tree)
+    assert key(tree) == shared
+
+
+def test_a_new_file_of_the_fold_must_be_recorded_too(tree):
+    (tree / "ddflow/core/extra.py").write_text("Y = 1\n")
+    _edit(tree, HANDLER, "\nfrom . import extra\n")
+    assert TOOL.problems(tree) == ["ddflow/core/extra.py", HANDLER]
+
+
+def test_a_comment_is_accepted_without_a_rebuild(tree, key):
+    before = (
+        key(tree),
+        TOOL.REV.search((tree / "ddflow/infra/store/_fingerprint.py").read_text())[1],
+    )
+    _edit(tree, HANDLER, "\n# a remark\n")
+    assert (key(tree), TOOL.write(tree)) != before
+    assert (key(tree), TOOL.write(tree)) == before
+
+
+def test_two_branches_that_change_the_result_get_different_keys(
+    tree, tmp_path_factory, monkeypatch
+):
+    other = tmp_path_factory.mktemp("other")
+    shutil.copytree(tree / "ddflow", other / "ddflow")
+    mine, theirs = TOOL.write(tree, new=True), TOOL.write(other, new=True)
+    assert mine != theirs and FP.FOLD_REV not in (mine, theirs)
+    keys = set()
+    for rev in (FP.FOLD_REV, mine, theirs):
+        monkeypatch.setattr(S, "FOLD_REV", rev)
+        S.code_fingerprint.cache_clear()
+        keys.add(S.code_fingerprint())
+    S.code_fingerprint.cache_clear()
+    assert len(keys) == 3
+
+
+def test_two_branches_that_change_neighbours_in_the_record_merge(tmp_path):
+    names = sorted(FS.recorded(ROOT))
+    base = dict.fromkeys(names, "0" * 16)
+    for who, mark in (("base", ""), ("mine", names[3]), ("theirs", names[4])):
+        (tmp_path / who).write_text(
+            FS.render({n: who * 4 if n == mark else h for n, h in base.items()})
+        )
+    r = G.run(tmp_path, "merge-file", "-p", "mine", "base", "theirs")
+    assert r.ok and "mine" * 4 in r.out and "theirs" * 4 in r.out
+
+
+def test_an_install_without_source_uses_the_shared_index(monkeypatch, key, tmp_path):
+    recorded = key(ROOT)
+    monkeypatch.setattr(FP, "_has_source", lambda: False)
+    assert key(tmp_path) == recorded
+
+
+def test_the_key_did_not_change_with_this_guard(monkeypatch):
+    """The value became text; the key, and so everybody's index, stayed."""
+    from ddflow import FORMAT_LEVEL
+    from ddflow.core import digest as D
+    from ddflow.core import textsim
+
+    monkeypatch.delenv("DDFLOW_INDEX_KEY", raising=False)
+    monkeypatch.setattr(FS, "changed", lambda: [])
+    monkeypatch.setattr(S, "FOLD_REV", "1")
+    S.code_fingerprint.cache_clear()
+    want = D.hasher(f"{S.SCHEMA}/{1}/{textsim.VERSION}/{FORMAT_LEVEL}".encode()).hexdigest()[:16]
+    assert S.code_fingerprint() == want
+    S.code_fingerprint.cache_clear()
