@@ -39,7 +39,7 @@ def test_every_name_comes_back_as_it_is():
     G.run(t.path, "add", "-A", check=True)
     G.run(t.path, *WHO, "commit", "-q", "-m", "names", check=True)
     sha = _head(t)
-    assert sorted(GL.files_changed(t.path, [sha])[sha]) == sorted(names)
+    assert sorted(GL.commits(t.path, [sha])[sha].files) == sorted(names)
     assert set(names) <= set(GL.files_at(t.path, "HEAD"))
 
 
@@ -48,7 +48,7 @@ def test_an_unknown_commit_is_left_out_and_a_failure_is_a_reason():
     t.write("a.txt", "a\n")
     t.commit("a")
     sha = _head(t)
-    assert set(GL.files_changed(t.path, [sha, "0" * 39 + "1"])) == {sha}
-    assert GL.files_changed(t.path, ["0" * 39 + "1"]) == {}
+    assert set(GL.commits(t.path, [sha, "0" * 39 + "1"])) == {sha}
+    assert GL.commits(t.path, ["0" * 39 + "1"]) == {}
     assert isinstance(GL.reverted_on(t.path, "no-such-branch"), str)
     assert GL.files_at(t.path, "no-such-branch") is None

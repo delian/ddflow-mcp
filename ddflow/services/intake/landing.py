@@ -2,7 +2,7 @@
 
 Asked once for all items, so the number of git processes does not grow with them: one for what
 the commits changed, and for each base they landed on one each for which of them it holds, what it
-holds now, and what was reverted on it. An answer git could not give is `NOT_CHECKED` with the
+holds now, and what was reverted on it; two more for a base that got a landing of several commits. An answer git could not give is `NOT_CHECKED` with the
 reason, never a guess. None of this says that the work does what was asked.
 """
 
@@ -21,6 +21,7 @@ FOUND = "landing evidence found"
 NO_COMMIT = "no commit recorded"
 OFF_BASE = "commit not on base"
 REVERTED = "later reverted"
+NO_FILES = "commit changed none of its files"
 MOVED = "path later removed or renamed"
 NOT_CHECKED = "not checked"
 #: ddflow's own records land beside the work and are rewritten all the time.
@@ -39,42 +40,71 @@ class Landing:
 
 
 def commit_of(it: Item) -> str:
-    return it.merged_sha or it.landed_after
+    return it.landed_after or it.merged_sha
 
 
 class _Base:
-    """What one base answers about ``shas``, all of them commits git knows."""
+    """What one base answers about the landings on it, whose last commits git knows."""
 
-    def __init__(self, repo: Path, name: str, shas: list[str]) -> None:
-        self.why = ""
+    def __init__(self, repo: Path, name: str, pairs: list[tuple[Item, str]], known: dict) -> None:
+        self.why, self.known = "", dict(known)
+        shas = sorted({sha for _it, sha in pairs})
         missing = G.commits_missing_from(repo, shas, name)
         files = GL.files_at(repo, name) if missing is not None else None
         undone = GL.reverted_on(repo, name) if files is not None else ""
         if missing is None or files is None:
             self.why = f"git could not read the base {name}"
-        elif isinstance(undone, str):
+            return
+        if isinstance(undone, str):
             self.why = undone
-        else:
-            self.missing, self.files, self.undone = missing, frozenset(files), undone
+            return
+        self.missing, self.files, self.undone = missing, frozenset(files), undone
+        self.parts = self._ranges(repo, name, pairs)
 
-    def judge(self, it: Item, sha: str, changed: list[str]) -> Landing:
+    def _ranges(self, repo: Path, name: str, pairs: list[tuple[Item, str]]) -> dict[str, list[str]]:
+        """item id -> the commits it landed as, oldest first, where a rebase or a fast-forward
+        landed more than the last one; [] when they could not be told."""
+        several = [
+            (it, sha)
+            for it, sha in pairs
+            if it.landed_before and sha not in self.missing
+            and it.landed_before not in (sha, *self.known[sha].parents)
+        ]  # fmt: skip
+        up = GL.first_parents(repo, name) if several else None
+        out: dict[str, list[str]] = {}
+        for it, sha in several:
+            chain, at = [], sha
+            while up and at and at != it.landed_before:
+                chain.append(at)
+                at = up.get(at, "")
+            out[it.id] = chain[::-1] if at else []
+        new = sorted({s for chain in out.values() for s in chain} - set(self.known))
+        if new:
+            more = GL.commits(repo, new)
+            self.known |= {} if isinstance(more, str) else more
+        return out
+
+    def judge(self, it: Item, sha: str) -> Landing:
         if self.why:
             return Landing(NOT_CHECKED, sha, why=self.why)
+        if sha in self.missing:
+            return Landing(OFF_BASE, sha)
+        parts = self.parts.get(it.id, [sha])
+        if not parts or any(p not in self.known for p in parts):
+            return Landing(NOT_CHECKED, sha, why="its range of commits could not be read")
+        left: dict[str, bool] = {}
+        for part in parts:
+            left |= self.known[part].files
         mine = [
             p
-            for p in changed
-            if not p.startswith(_RECORDS) and any(inside(p, g) for g in it.landed_paths or ("**",))
-        ]
+            for p, there in left.items()
+            if there and not p.startswith(_RECORDS)
+            and any(inside(p, g) for g in it.landed_paths or ("**",))
+        ]  # fmt: skip
         gone = [p for p in mine if p not in self.files]
-        label = FOUND
-        if sha in self.missing:
-            label = OFF_BASE
-        elif not mine:
-            return Landing(NOT_CHECKED, sha, why="the commit changed none of the item's files")
-        elif any(sha.startswith(u) for u in self.undone):
+        label = MOVED if gone else FOUND if mine else NO_FILES
+        if any(part.startswith(u) for part in parts for u in self.undone):
             label = REVERTED
-        elif gone:
-            label = MOVED
         return Landing(label, sha, mine, gone)
 
 
@@ -95,12 +125,12 @@ def evidence(
             todo.append((it, sha))
     if not todo:
         return out
-    changed = GL.files_changed(repo, sorted({sha for _it, sha in todo}))
-    if isinstance(changed, str):
-        return out | {it.id: Landing(NOT_CHECKED, sha, why=changed) for it, sha in todo}
+    known = GL.commits(repo, sorted({sha for _it, sha in todo}))
+    if isinstance(known, str):
+        return out | {it.id: Landing(NOT_CHECKED, sha, why=known) for it, sha in todo}
     by_base: dict[str, list[tuple[Item, str]]] = {}
     for it, sha in todo:
-        whole = [s for s in changed if s.startswith(sha)]
+        whole = [s for s in known if s.startswith(sha)]
         if len(whole) != 1:
             why = (
                 "its commit is not in this repository"
@@ -111,6 +141,6 @@ def evidence(
         else:
             by_base.setdefault(it.base or default_base(), []).append((it, whole[0]))
     for name, pairs in by_base.items():
-        base = _Base(repo, name, sorted({sha for _it, sha in pairs}))
-        out |= {it.id: base.judge(it, sha, changed[sha]) for it, sha in pairs}
+        base = _Base(repo, name, pairs, known)
+        out |= {it.id: base.judge(it, sha) for it, sha in pairs}
     return out

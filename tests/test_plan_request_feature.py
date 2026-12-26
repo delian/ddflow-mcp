@@ -24,6 +24,7 @@ FOUND = "recorded done, landing evidence found"
 NO_COMMIT = "recorded done, no commit recorded"
 OFF_BASE = "recorded done, commit not on base"
 REVERTED = "recorded done, later reverted"
+NO_FILES = "recorded done, commit changed none of its files"
 MOVED = "recorded done, path later removed or renamed"
 NOT_CHECKED = "recorded done, not checked"
 
@@ -214,8 +215,40 @@ def test_a_commit_that_changed_none_of_the_items_files_is_no_evidence(feature):
     log = EventLog(feature, "agent-test")
     _done(log, "SU-a", _commit(feature, "docs/other.md"))
     log.append("task.updated", "SU-a", {"landed_paths": ["src/feature.py"]})
+    assert _row(_feature(feature)[0], "SU-a")["label"] == NO_FILES
+    _git(feature, "revert", "--no-edit", "HEAD")
+    assert _row(_feature(feature)[0], "SU-a")["label"] == REVERTED, "that one is still said"
+
+
+def _landed_as_three(feature, iid: str = "SU-a") -> list[str]:
+    """A landing without a merge commit: the item's file, a file it drops again, a document."""
+    before = _git(feature, "rev-parse", "HEAD")
+    shas = [_commit(feature, "src/feature.py", iid), _commit(feature, "src/draft.py")]
+    _git(feature, "rm", "-q", "src/draft.py")
+    _git(feature, "commit", "-q", "-m", "drop the draft")
+    last = _commit(feature, "docs/feature.md", iid)
+    log = EventLog(feature, "agent-test")
+    _task(log, iid, "Part of it", parent="P-soft")
+    log.append("worktree.merged", iid, {"sha": last, "landed_before": before, "landed_after": last})
+    log.append("item.completed", iid, {"sha": last})
+    return shas
+
+
+def test_a_landing_of_several_commits_is_judged_whole(feature):
+    first, _second = _landed_as_three(feature)
+    EventLog(feature, "agent-test").append("task.updated", "SU-a", {"landed_paths": ["src/**"]})
     row = _row(_feature(feature)[0], "SU-a")
-    assert row["label"] == NOT_CHECKED and "none of the item's files" in row["why"]
+    assert (row["label"], row["files"]) == (FOUND, ["src/feature.py"]), row
+    _git(feature, "revert", "--no-edit", first)
+    assert _row(_feature(feature)[0], "SU-a")["label"] == REVERTED
+
+
+def test_a_range_that_does_not_lead_to_its_start_is_not_checked(feature):
+    _landed_as_three(feature)
+    EventLog(feature, "agent-test").append("worktree.merged", "SU-a", {
+        "sha": (sha := _git(feature, "rev-parse", "HEAD")), "landed_before": "b" * 40, "landed_after": sha})  # fmt: skip
+    row = _row(_feature(feature)[0], "SU-a")
+    assert row["label"] == NOT_CHECKED and "range" in row["why"]
 
 
 def test_a_path_that_was_renamed_later(feature):
@@ -303,14 +336,10 @@ def test_a_tight_budget_keeps_more_of_the_feature_than_of_the_other_sections(fea
     assert shown["feature"] > shown["open"]
 
 
-@pytest.mark.parametrize("tasks", [1, 30])
-def test_one_read_one_fold_no_event_and_as_many_git_processes_for_one_task_as_for_thirty(
-    feature, monkeypatch, tasks
-):
-    log = EventLog(feature, "agent-test")
-    for i in range(tasks):
-        _done(log, f"SU-n{i}", _commit(feature, f"src/n{i}.py"))
-    before = len(T._events(feature))
+def _processes(feature, monkeypatch) -> int:
+    """How many processes the section starts, beyond those of any other section."""
+    from ddflow.api.plan_request import plan_request_pack
+
     started: list[list[str]] = []
     real = subprocess.Popen.__init__
 
@@ -318,16 +347,33 @@ def test_one_read_one_fold_no_event_and_as_many_git_processes_for_one_task_as_fo
         started.append([str(x) for x in args])
         return real(self, args, *a, **k)
 
-    from ddflow.api.plan_request import plan_request_pack
+    plan_request_pack(feature, QUESTION, sections="open")  # what a process asks only once
+    with monkeypatch.context() as m:
+        m.setattr(subprocess.Popen, "__init__", counted)
+        plan_request_pack(feature, QUESTION, sections="open")
+        without = len(started)
+        plan_request_pack(feature, QUESTION, sections="feature")
+    return len(started) - 2 * without
 
-    monkeypatch.setattr(subprocess.Popen, "__init__", counted)
-    plan_request_pack(feature, QUESTION, sections="open")
-    without = len(started)
-    started.clear()
-    plan_request_pack(feature, QUESTION, sections="feature")
+
+def test_no_event_and_as_many_git_processes_for_one_task_as_for_thirty(feature, monkeypatch):
+    log = EventLog(feature, "agent-test")
+    _done(log, "SU-n", _commit(feature, "src/n.py"))
+    one = _processes(feature, monkeypatch)
+    for i in range(30):
+        _done(log, f"SU-n{i}", _commit(feature, f"src/n{i}.py"))
+    before = len(T._events(feature))
     # which base (at most three questions), the commits, and per base: reachable, tree, reverts
-    assert len(started) - without <= 7, started
+    assert _processes(feature, monkeypatch) == one <= 7
     assert len(T._events(feature)) == before
+
+
+def test_landings_of_several_commits_add_two_processes_however_many(feature, monkeypatch):
+    _done(EventLog(feature, "agent-test"), "SU-n", _commit(feature, "src/n.py"))
+    plain = _processes(feature, monkeypatch)
+    for i in range(4):
+        _landed_as_three(feature, f"SU-m{i}")
+    assert _processes(feature, monkeypatch) == plain + 2
 
 
 def test_the_command_prints_the_same_section(feature):

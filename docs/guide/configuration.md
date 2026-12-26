@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1276 knobs across 110 sections, every one documented in place and listed, with its default
+1278 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -191,8 +191,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=08ae9136a995 -->
-<details><summary>All 1276 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=06f051561c8e -->
+<details><summary>All 1278 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -330,6 +330,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `ci.tree_guards` | `["auto"]` |  |
@@ -625,6 +626,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `intake.max_chars` | `6000` |  |
 | `intake.section_rows` | `5` |  |
 | `intake.feature_rows` | `60` |  |
+| `intake.feature_share` | `8` |  |
 | `intake.landing_items` | `200` |  |
 | `intake.line_chars` | `72` |  |
 | `intake.why_words` | `2` |  |

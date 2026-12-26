@@ -1,2 +1,2 @@
-bytes = 17067
+bytes = 19335
 reason = "New behaviour: plan request lists every task of the matched phase, its blockers and the landing evidence in one read."

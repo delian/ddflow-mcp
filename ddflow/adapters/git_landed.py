@@ -4,6 +4,7 @@ could not give is the reason, as text, or None: never an empty result."""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import git as G
@@ -17,22 +18,42 @@ def files_at(repo: Path, rev: str) -> list[str] | None:
     return G.paths(repo, "ls-tree", "-r", "--name-only", rev)
 
 
-def files_changed(repo: Path, shas: list[str]) -> dict[str, list[str]] | str:
-    """The files each commit added or changed against its first parent. A commit git does not know
-    is left out; why git said nothing at all, as text."""
+@dataclass(frozen=True)
+class Commit:
+    parents: tuple[str, ...]
+    #: path -> whether the commit left it there (False: it removed it).
+    files: dict[str, bool]
+
+
+def commits(repo: Path, shas: list[str]) -> dict[str, Commit] | str:
+    """What each commit changed against its first parent. A commit git does not know is left out;
+    why git said nothing at all, as text."""
     r = G.run(
-        repo, "log", "--no-walk", "--ignore-missing", "--diff-merges=first-parent", "--name-only",
-        "--no-renames", "--diff-filter=d", f"--format={_MARK}%H", *shas, z=True,
+        repo, "log", "--no-walk", "--ignore-missing", "--diff-merges=first-parent",
+        "--name-status", "--no-renames", f"--format={_MARK}%H %P", *shas, z=True,
     )  # fmt: skip
     if not r.ok:
         return r.err or "git log failed"
-    out: dict[str, list[str]] = {}
+    out: dict[str, Commit] = {}
     for part in (r.out_bytes or b"").decode("utf-8", "surrogateescape").split(_MARK)[1:]:
         head, _, rest = part.partition("\0")
-        # One newline of git's own stands between the commit and its first path; any other
+        sha, *parents = head.split()
+        # One newline of git's own stands between the commit and its first change; any other
         # belongs to a name.
-        out[head.strip()] = [n for n in rest.removeprefix("\n").split("\0") if n]
+        words = rest.removeprefix("\n").split("\0")
+        changes = zip(words[::2], words[1::2], strict=False)
+        out[sha] = Commit(tuple(parents), {path: how != "D" for how, path in changes if how})
     return out
+
+
+def first_parents(repo: Path, rev: str) -> dict[str, str] | None:
+    """commit -> its first parent ("" for a root), for all of ``rev``'s history; None when git
+    could not say."""
+    r = G.run(repo, "rev-list", "--parents", rev, "--")
+    if not r.ok:
+        return None
+    words = (line.split() for line in r.out.splitlines())
+    return {w[0]: w[1] if len(w) > 1 else "" for w in words}
 
 
 def reverted_on(repo: Path, base: str) -> set[str] | str:
