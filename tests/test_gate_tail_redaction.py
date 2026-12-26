@@ -158,3 +158,32 @@ def test_a_shard_that_is_not_utf8_is_left_out_and_the_rest_committed(repo: Path)
     sha, note = EC.commit_shards(repo, "test")
 
     assert sha and "bytes.jsonl" in note
+
+
+@pytest.mark.parametrize("leaky_blob", [True, False], ids=["the-value-is-in-it", "only-named"])
+def test_a_refused_shards_evidence_blob_stays_off_the_branch_too(
+    repo: Path, leaky_blob: bool
+) -> None:
+    """A blob only the refused shard names goes with it; one that holds a value is refused
+    whoever names it."""
+    events, digest = repo / EC.EVENTS, "a" * 64
+    events.mkdir(parents=True, exist_ok=True)
+    blob = repo / EC.BLOBS / "aa" / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    value = _new_id()
+    blob.write_text(json.dumps(_env_dump(value) if leaky_blob else "output"))
+    line = {"data": {"tail": _env_dump(_new_id()), "ref": f"sha256:{digest}"}}
+    (events / "leaky.jsonl").write_text(json.dumps(line) + "\n")
+    named = {"data": {"ref": f"sha256:{digest}"}} if leaky_blob else {"kind": "x"}
+    (events / "clean.jsonl").write_text(json.dumps(named) + "\n")
+
+    sha, note = EC.commit_shards(repo, "test")
+
+    held = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert sha and "clean.jsonl" in held and "leaky.jsonl" not in held
+    assert digest not in held and value not in note

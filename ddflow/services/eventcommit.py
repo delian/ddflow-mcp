@@ -506,7 +506,6 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
                 left.append(rel)
             else:
                 taken[rel] = data
-    refused = _refused(repo, taken)  # this commit runs no hooks, so it is its own door
     split = split_loose_blobs(repo)
     if split is None:
         return stop(
@@ -521,6 +520,7 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
+    refused = _refused(repo, taken)  # this commit runs no hooks, so it is its own door
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
     orphan_note = "; ".join(
         filter(None, [refused, _uncommitted_blob_note(orphans, "no event names")])
@@ -547,16 +547,17 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
 
 
 def _refused(repo: Path, taken: dict[str, bytes]) -> str:
-    """Take out of ``taken`` each shard whose NEW lines hold what the commit check refuses
-    (`[enforce].event_secrets`), and say where: never the value (bug Bf712a904e0)."""
+    """Take out of ``taken`` each shard or evidence blob whose NEW lines hold what the commit
+    check refuses (`[enforce].event_secrets`), with the blobs only a refused shard names, and
+    say where: never the value (bug Bf712a904e0)."""
     mode = Config.load(repo).enforce.event_secrets
     if mode == "off":
         return ""
-    found = []
+    found, gone = [], {}
     for rel in list(taken):
         old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}")
         known = set(old.out.splitlines()) if old.ok else set()
-        new = taken[rel].decode("utf-8").splitlines()
+        new = taken[rel].decode("utf-8", errors="replace").splitlines()
         hits = [
             f"{rel}:{n} ({shape})"
             for n, line in enumerate(new, 1)
@@ -565,11 +566,24 @@ def _refused(repo: Path, taken: dict[str, bytes]) -> str:
         if hits:
             found += hits
             if mode == "block":
-                del taken[rel]
+                gone[rel] = taken.pop(rel)
     if not found:
         return ""
+    orphaned = _names(gone) - _names(taken)
+    for rel in [r for r in taken if r.startswith(BLOBS + "/") and Path(r).stem in orphaned]:
+        del taken[rel]
     done = "left out" if mode == "block" else "committed with a warning"
     return f"{done}, a line looks like a credential: {', '.join(found[:_NAMED_ORPHANS])}"
+
+
+def _names(files: dict[str, bytes]) -> set[str]:
+    """The blob digests the shards among ``files`` name."""
+    return {
+        m.decode()
+        for rel, data in files.items()
+        if rel.endswith(".jsonl")
+        for m in _NAMED.findall(data)
+    }
 
 
 def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
@@ -589,10 +603,7 @@ def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
     """The loose blobs a TAKEN shard names: scoped evidence stays with this door, but lands in
     the neutral commit rather than becoming part of the lane's independently revertable shard."""
-    theirs: set[str] = set()
-    for rel, data in taken.items():
-        if rel.endswith(".jsonl"):
-            theirs.update(m.decode() for m in _NAMED.findall(data))
+    theirs = _names(taken)
     return [rel for rel in loose if Path(rel).stem in theirs]
 
 
