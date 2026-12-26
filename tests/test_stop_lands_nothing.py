@@ -19,6 +19,10 @@ from test_stop_protocol_stop import _claimed_legacy, _ready_to_land, _stop, _too
 from ddflow.api import lifecycle as A
 from ddflow.api.lifecycle import leaving as P
 from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.approvals import request as R
+from ddflow.services.approvals.canon import Canon
 
 STALE = "passed on a different tree"
 
@@ -54,6 +58,17 @@ def _ask(repo, *argv) -> str:
     return json.loads(out)["id"]
 
 
+def _ask_left_over(repo) -> str:
+    """A skip request filed while the critic had failed, still waiting now that it passed (none can
+    be filed over a passed gate, B71a2c96488)."""
+    log = EventLog(repo, AGENT)
+    canon = Canon(
+        verb="gate.skip.failed_review", agent=AGENT, item="T1", target="critic", state="then"
+    )
+    st = fold(log.read_all(), strict=False)
+    return R.file(log, Config.load(repo), st, canon, reason="one more round").id
+
+
 def test_stop_lands_nothing_when_every_gate_has_passed(repo):
     tree = _ready_to_land(repo)
     code, body, err = _stop(repo)
@@ -77,10 +92,7 @@ def test_stop_pauses_the_incidents_item_and_names_what_it_owes(repo):
     """Two reviewer gates passed on an older tree and an approval pending: the row names the
     approval first, and nothing is merged or completed."""
     tree = _stale_review(repo)
-    ask = _ask(
-        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
-        "--reason", "one more round",
-    )  # fmt: skip
+    ask = _ask_left_over(repo)
     code, body, err = _stop(repo)
     assert code == 0, (body, err)
     assert body["paused"] == ["T1"] and body["completed"] == []

@@ -219,6 +219,7 @@ from .reviewers import (  # noqa: F401
     independence_level,
     independence_tier,
     is_author_model,
+    is_review,
     is_reviewer_gate,
     model_tier_of,
     review_tier,

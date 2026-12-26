@@ -13,7 +13,7 @@ import pytest
 from conftest import pass_pipeline, run_cli
 from test_merge_queue import _finish, _landed, proj  # noqa: F401
 from test_release_at_enqueue import rp  # noqa: F401
-from test_stop_lands_nothing import _ask, _stale_review
+from test_stop_lands_nothing import _ask, _ask_left_over, _stale_review
 from test_stop_protocol import AGENT, _as, _git, _item, _kinds
 from test_stop_protocol_stop import _ready_to_land, _tool
 
@@ -81,10 +81,7 @@ def test_a_fresh_review_gate_after_the_stale_one_is_named_next(repo):
 
 def test_a_pending_approval_bound_to_the_item_refuses_the_merge_and_names_it(repo):
     tree = _ready_to_land(repo)
-    ask = _ask(
-        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
-        "--reason", "one more round",
-    )  # fmt: skip
+    ask = _ask_left_over(repo)
     code, text = _merge(repo)
     assert code == 3, text
     assert ask in text and f"ddflow wait --approval {ask}" in text
@@ -95,10 +92,7 @@ def test_a_pending_approval_bound_to_the_item_refuses_the_merge_and_names_it(rep
 def test_a_pending_request_and_a_stale_review_are_both_named_in_one_refusal(repo):
     """The incident's state: two reviews passed on an older tree and an approval pending."""
     tree = _stale_review(repo)
-    ask = _ask(
-        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
-        "--reason", "one more round",
-    )  # fmt: skip
+    ask = _ask_left_over(repo)
     code, text = _merge(repo)
     assert code == 3 and ask in text, text
     assert "rubber_duck evidence is stale" in text and "critic evidence is stale" in text, text
