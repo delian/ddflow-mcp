@@ -92,6 +92,16 @@ def _start_clock(st: State, prev: Schedule | None, job: Schedule, ev: Event) -> 
         st.schedule_due[ev.subject] = dict(due) if isinstance(due, dict) else {}
 
 
+def _note_change(st: State, prev: Schedule | None, job: Schedule, ev: Event) -> None:
+    """Who changed a job last, when, and which fields. Its first definition is no change."""
+    if prev is None:
+        return
+    old, new = asdict(prev), asdict(job)
+    fields = sorted(k for k in new if old[k] != new[k])
+    if fields:
+        st.schedule_changed[ev.subject] = {"at": ev.ts, "by": ev.agent, "fields": fields}
+
+
 def _h_schedule_defined(st: State, ev: Event) -> None:
     """A whole definition: a field the event omits takes the model default, so defining a
     job again REPLACES it rather than merging onto the old one. Defining a removed job
@@ -101,6 +111,7 @@ def _h_schedule_defined(st: State, ev: Event) -> None:
     job.at = prev.at if prev and prev.at else ev.ts
     job.by = prev.by if prev and prev.by else ev.agent
     _start_clock(st, prev, job, ev)
+    _note_change(st, prev, job, ev)
     st.schedules[ev.subject] = job
 
 
@@ -114,6 +125,7 @@ def _h_schedule_updated(st: State, ev: Event) -> None:
         if name in ev.data:
             setattr(job, name, str(ev.data[name] or ""))
     _start_clock(st, st.schedules.get(ev.subject), job, ev)
+    _note_change(st, st.schedules.get(ev.subject), job, ev)
     st.schedules[ev.subject] = job
 
 
