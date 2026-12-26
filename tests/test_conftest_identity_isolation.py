@@ -76,3 +76,36 @@ def test_the_identity_is_gone_before_collection() -> None:
     finally:
         probe.unlink(missing_ok=True)
     assert r.returncode == 0, r.stdout[-1200:]
+
+
+def test_no_test_inherits_the_caller_an_earlier_test_was() -> None:
+    """Bac9a5de32a: a command run inside the test's own process left its `--agent` behind, so the
+    next test of the same worker was an agent's and its environment settings were ignored (also
+    B7c440ce2a2: tests/test_docs_only_round15.py failed by chance)."""
+    probe = ROOT / "tests" / f"_identity_order_probe_{uuid.uuid4().hex}.py"
+    probe.write_text(
+        "from contextvars import Context, ContextVar\n"
+        "from ddflow.config import Config\n"
+        "from ddflow.services import identity as ID\n"
+        "from ddflow.surfaces.startup import main\n\n"
+        "def facts():\n"
+        "    return {k: v for k, v in vars(ID).items() if isinstance(v, ContextVar)}\n\n"
+        "def test_1_a_command_in_this_process(repo):\n"
+        "    main(['--repo', str(repo), '--agent', 'lane-x', 'status'])\n"
+        "    assert ID._CLI_ASKED.get() == 'lane-x'\n"
+        "    ID._MCP_CALL.set(True)\n\n"
+        "def test_2_a_person_again(repo, monkeypatch):\n"
+        "    monkeypatch.setenv('DDFLOW_GATES_INERT_CHANGE_TIER', 'on')\n"
+        "    assert Config.load(repo).gates.inert_change_tier == 'on'\n"
+        "    for name, var in facts().items():\n"
+        "        assert var.get() == Context().run(var.get), name\n"
+    )
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-p",
+             "no:xdist", str(probe)],
+            cwd=ROOT, capture_output=True, text=True, timeout=300,
+        )  # fmt: skip
+    finally:
+        probe.unlink(missing_ok=True)
+    assert r.returncode == 0, r.stdout[-1500:]
