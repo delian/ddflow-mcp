@@ -711,3 +711,9 @@ def test_a_run_nobody_watches_still_shows_the_request(harness):
     first = _asking(harness).split("Elsewhere")[0]
     assert "print the request (id, digest, expiry and what waits for it)" in first
     assert "never run the refused act" in first
+
+
+@pytest.mark.parametrize("text", [H.driver_line(), H.route(GOOD), H.route(), H._FALLBACK])
+def test_only_a_chat_answer_is_attested(text):
+    """`approvals approve` in a terminal records the answer itself: attest would find nothing."""
+    assert "an answer given in the terminal is recorded already" in text

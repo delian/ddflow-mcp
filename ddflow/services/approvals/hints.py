@@ -87,7 +87,8 @@ _FALLBACK = (
     "plain message and keep working. " + WHILE_OPEN + " A subagent hands it to its parent. "
     "Open your question tool only when nothing else is left to do and your driver delta says ddflow "
     "reads its answers. After an answer in the chat run "
-    "`ddflow approvals attest {id}`, which records it, then re-run this command with "
+    "`ddflow approvals attest {id}`, which records it (an answer given in the terminal is recorded "
+    "already), then re-run this command with "
     "`--approval {id}`."
 )
 
