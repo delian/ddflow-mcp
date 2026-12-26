@@ -162,8 +162,9 @@ raise it on a host that starts processes slowly), the guard did not run:
   `NOT GUARDED`; whoever started it gets a message.
 
 The mark is a file made at the launch; the guard only dates it, so a full disk does not prevent it. When
-the file is gone or cannot be changed (a read-only home), that is shown as `guard not proven`, never as a
-guard that did not run. A lane with `full_access` is stopped for it all the same.
+the file is gone or cannot be changed (a read-only home), or the launch's record of the guard is lost,
+that is shown as `guard not proven`, never as a guard that did not run. A lane with `full_access` is
+stopped for it all the same.
 
 A run that ends by itself with exit 0 before that time is judged at its end; one that crashed or was
 stopped so early is not, since the check may have been cut off.

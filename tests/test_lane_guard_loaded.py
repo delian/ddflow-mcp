@@ -260,6 +260,41 @@ def test_a_judgement_is_told_once(tree):  # noqa: F811
     assert len(IB.pending(repo, "coord")) == 1
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        None,
+        "",
+        "not json",
+        "[]",
+        "{}",
+        '{"level": "prevent"}',
+        '{"level": "prevent", "mark_laid": "x"}',
+    ],
+)
+@pytest.mark.parametrize("full_access", [False, True])
+def test_a_lost_record_of_the_guard_is_not_taken_for_a_lane_without_one(
+    tree,  # noqa: F811
+    damage,
+    full_access,
+):
+    """Every launch writes the record, also for a lane that gets no blocking hook. One that is gone
+    or damaged proves nothing, even if the guard ran."""
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    ask_guard(home)
+    record = home / LH.DIR_NAME / LH.MANIFEST
+    record.unlink() if damage is None else record.write_text(damage)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    e = REG.read(repo, "lane-x")
+    stops = []
+    w = S._GuardWatch(repo, e, full_access, lambda *a: stops.append(a), threading.Event(), 0.05)
+    w.event(tool("anything"))
+    w._timer.join(10)
+    assert REG.read(repo, "lane-x").guard == GD.UNPROVEN
+    assert bool(stops) is full_access
+
+
 def test_the_grace_time_is_the_operators_to_set(tree):  # noqa: F811
     repo, _wt, _home = tree
     assert Config.load(repo).lanes.guard_grace_s == 60

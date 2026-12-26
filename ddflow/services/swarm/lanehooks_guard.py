@@ -33,8 +33,8 @@ WHY = (
 )
 _WHY = {
     NOT_LOADED: WHY,
-    UNPROVEN: "it cannot be told whether its guard runs: the file where the guard leaves its mark is "
-    "gone or cannot be changed",
+    UNPROVEN: "it cannot be told whether its guard runs: the file where the guard leaves its mark, or "
+    "the launch's record of the guard, is gone or damaged",
 }
 
 
@@ -61,10 +61,10 @@ def leave_mark(mark: Path) -> str:
     return f"exec({code!r}); "
 
 
-def marked(mark: Path, laid: int) -> bool:
-    """Whether the guard left its mark since the launch, which ``laid`` it."""
+def marked(mark: Path, laid: int | None) -> bool:
+    """Whether the guard left its mark since the launch, which ``laid`` it (None: no record of that)."""
     try:
-        return mark.stat().st_mtime_ns != laid
+        return laid is not None and mark.stat().st_mtime_ns != laid
     except OSError:
         return False
 
@@ -97,7 +97,7 @@ class Watch:
     asked about every tool), ``seen_as`` further names the client's stream gives those tools."""
 
     mark: Path
-    laid: int  #: the date the launch gave it (`lay_mark`)
+    laid: int | None  #: the date the launch gave it (`lay_mark`); None: its record is lost
     grace_s: float
     matcher: str = ""
     seen_as: tuple[str, ...] = ()
@@ -120,5 +120,7 @@ class Watch:
         if marked(self.mark, self.laid):
             self.settled = LOADED
         elif now - self.asked_at >= self.grace_s:
-            self.settled = NOT_LOADED if _markable(self.mark) else UNPROVEN
+            self.settled = (
+                NOT_LOADED if self.laid is not None and _markable(self.mark) else UNPROVEN
+            )
         return self.settled
