@@ -113,6 +113,14 @@ def test_the_adapter_and_the_fake_satisfy_the_port():
     assert FAKES["Fs"] is FakeFs and isinstance(F.DEFAULT, F.LocalFs)
 
 
+def test_cwd_is_injectable_and_the_real_adapter_reads_the_process(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert F.LocalFs().cwd() == tmp_path
+    assert FakeFs(cwd="/fake/worktree").cwd() == Path("/fake/worktree")
+    with pytest.raises(FileNotFoundError):
+        FakeFs(cwd_error=FileNotFoundError("deleted")).cwd()
+
+
 def test_real_adapter_conforms(tmp_path):
     fs_conformance(_Disk(tmp_path))
 
