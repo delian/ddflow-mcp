@@ -195,3 +195,109 @@ def test_a_format_only_change_on_the_items_own_branch_is_still_trivial(repo):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "records", "--allow-empty")
     assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+# -- the excuse holds after the merge, for exactly what landed (Bd277483c2f, Q01ea505abb) --------
+
+
+def _merge(repo, *flags: str):
+    code, out, err = run_cli(repo, "merge", "T1", *flags, agent="a1")
+    assert code == 0, out + err
+    it = _state(repo).items["T1"]
+    assert it.landed_after and it.merged_head
+    return it
+
+
+@pytest.mark.parametrize("keep", [(), ("--keep",)], ids=["tree-removed", "tree-kept"])
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_landed_format_only_change_keeps_its_excuse(repo, keep, synced):
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x  =  1  # one\n")
+    if synced:
+        _git(repo, "add", "-A")
+        _commit(repo, "unrelated.txt", "u\n")
+        _git(tree, "merge", "-q", "--no-edit", W.default_branch(repo))
+    assert _judged(repo)[0]
+    _merge(repo, *keep)
+    (repo / "scratch.py").write_text("somebody else's uncommitted file\n")
+    _commit(repo, "later.py", "y = 1\n")
+    trivial, reviewer, pipeline = _judged(repo)
+    assert trivial and not reviewer
+    assert not set(TRIVIAL_EXCUSED_GATES) & set(pipeline), pipeline
+
+
+def test_a_comment_landed_after_its_logic_went_in_by_plain_git_keeps_its_review(repo):
+    """The landed range shows only the comment; the branch that landed holds the logic too."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", it.branch)
+    _commit(tree, PATH, "x = 2  # two\n")
+    _merge(repo)
+    _assert_reviewed(repo)
+
+
+def test_logic_that_both_sides_wrote_keeps_its_review(repo):
+    """The base got the same line from someone else, so the landing adds only the comment to it;
+    on the item's branch the line is its own."""
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    pad = "".join(f"a{n} = {n}\n" for n in range(9))
+    _commit(repo, PATH, f"x = 1\n{pad}")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    it = _state(repo).items["T1"]
+    _commit(W.load_path(repo, it.worktree), PATH, f"x = 2\n{pad}# end\n")
+    _git(repo, "add", "-A")
+    _commit(repo, PATH, f"x = 2\n{pad}")
+    it = _merge(repo)
+    shown = W.git(repo, "diff", it.landed_before, it.landed_after, "--", PATH).out
+    assert "+# end" in shown and "x = 2" not in [
+        ln[1:] for ln in shown.splitlines() if ln[0] in "+-"
+    ]
+    _assert_reviewed(repo)
+
+
+def test_a_landing_that_changed_more_than_the_branch_keeps_its_review(repo):
+    """What was added while merging is judged too."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    it = _merge(repo)
+    _commit(repo, PATH, "x = 3  # one\n")
+    it.landed_after = it.merged_sha = W.rev(repo, "HEAD")
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_landing_recorded_by_hand_keeps_its_review(repo):
+    """No merge of ddflow's vouches for which commits are the item's."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    it = _merge(repo)
+    cfg = Config.load(repo)
+    assert diff_is_trivial(it, cfg, repo, [PATH])
+    head, it.merged_head = it.merged_head, ""
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    it.merged_head, it.landed_paths = head, ["src/**"]
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    it.landed_paths, it.landed_before = [], "0" * 40
+    assert not diff_is_trivial(it, cfg, repo, [PATH]), "git cannot answer"
+
+
+@pytest.mark.parametrize("keep", [(), ("--keep",)], ids=["tree-removed", "tree-kept"])
+def test_a_landed_comment_that_only_ci_can_test_keeps_its_ci(repo, keep):
+    """A JavaScript test opens the changed file: before and after the merge, only `ci` runs it."""
+    _commit(repo, "tests/mod.test.js", "fs.readFileSync('src/mod.py')\n")
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    it = _merge(repo, *keep)
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    _git(repo, "rm", "-q", "tests/mod.test.js")
+    _git(repo, "commit", "-qm", "no reader")
+    assert diff_is_trivial(it, cfg, repo, [PATH])
