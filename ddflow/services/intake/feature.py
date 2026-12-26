@@ -142,56 +142,73 @@ def _listed(what: str, found: list, say, cap: int) -> str:
     return f"{what}: {', '.join(map(say, found[:cap]))}{more}"
 
 
+def _rows(ctx: Ctx, plan: _Plan, tasks: list[Item]) -> list[dict]:
+    """What is left first, what can start before what waits; of the finished work, that whose
+    landing is in doubt before the rest."""
+    done = [t for t in tasks if t.state == DONE]
+    landing = ctx.landing(done) if ctx.landing and done else {}
+    rows = [_row(ctx, plan, t, landing) for t in tasks]
+
+    def rank(r: dict) -> tuple[bool, bool, bool]:
+        return r["label"] != OPEN, not r.get("can_start"), r["label"].endswith(FOUND)
+
+    return sorted(rows, key=rank)
+
+
+def _facts(ctx: Ctx, plan: _Plan, tasks: list[Item], rows: list[dict]) -> dict:
+    left = [r for r in rows if r["label"] == OPEN]
+    waits = dict.fromkeys(w["id"] for r in left for w in r["waits_for"])
+    return {
+        "counts": dict(Counter(r["label"] for r in rows)),
+        "can_start": [r["id"] for r in left if r["can_start"]],
+        "blockers_elsewhere": plan.elsewhere(list(waits)),
+        "decisions": _decisions(ctx, tasks),
+        "open_e2e": [r["id"] for r in left if _E2E.search(f"{r['id']} {r['title']}")],
+    }
+
+
+def _tail(ctx: Ctx, rows: list[dict], facts: dict) -> list[str]:
+    done = [r for r in rows if r["state"] == DONE]
+    unchecked = sorted({r["why"] for r in done if r["why"]})
+    lines = [
+        _listed(
+            "blockers in other phases",
+            facts["blockers_elsewhere"],
+            _where,
+            ctx.cfg.intake.feature_rows,
+        ),
+        _listed(
+            "decisions they cite",
+            facts["decisions"],
+            lambda d: f"{d['id']} ({d['title']})",
+            ctx.rows,
+        ),
+        _listed("open end-to-end tests", facts["open_e2e"], str, ctx.rows),
+        f"not checked because: {cut('; '.join(unchecked), 2 * ctx.line)}" if unchecked else "",
+        LIMIT if done else "",
+    ]
+    return [line for line in lines if line]
+
+
 def feature(ctx: Ctx) -> Section:
     phase, others = _phase(ctx)
     if not phase:
-        return Section(
-            "feature", EMPTY, f"no phase scores {ctx.floor:g} or more", extra={"phase": ""}
-        )
+        why = f"no phase scores {ctx.floor:g} or more"
+        return Section("feature", EMPTY, why, extra={"phase": ""})
     tasks = ctx.st.tasks(phase)
-    done = [t for t in tasks if t.state == DONE]
     plan = _Plan(ctx, tasks)
-    landing = ctx.landing(done) if ctx.landing and done else {}
-    rows = [_row(ctx, plan, t, landing) for t in tasks]
-    start = [r["id"] for r in rows if r.get("can_start")]
-    # What is left comes first, what can start before what waits; finished work whose landing is
-    # in doubt before the rest.
-    rank = {
-        r["id"]: (r["label"] != OPEN, r["id"] not in start, r["label"].endswith(FOUND))
-        for r in rows
-    }
-    rows.sort(key=lambda r: rank[r["id"]])
-    waits = list(dict.fromkeys(w["id"] for r in rows for w in r.get("waits_for", ())))
-    away, cited = plan.elsewhere(waits), _decisions(ctx, tasks)
-    e2e = [r["id"] for r in rows if r["label"] == OPEN and _E2E.search(f"{r['id']} {r['title']}")]
-    cap = ctx.cfg.intake.feature_rows
-    counts = Counter(r["label"] for r in rows)
-    unchecked = sorted({r["why"] for r in rows if r["label"].endswith(NOT_CHECKED) and r["why"]})
-    tail = [
-        _listed("blockers in other phases", away, _where, cap),
-        _listed("decisions they cite", cited, lambda d: f"{d['id']} ({d['title']})", ctx.rows),
-        _listed("open end-to-end tests", e2e, str, ctx.rows),
-    ]
-    if unchecked:
-        tail.append(f"not checked because: {cut('; '.join(unchecked), 2 * ctx.line)}")
-    if done:
-        tail.append(LIMIT)
+    rows = _rows(ctx, plan, tasks)
+    facts = _facts(ctx, plan, tasks, rows)
+    shown = rows[: ctx.cfg.intake.feature_rows]
     also = f"; also near: {', '.join(others)} (--phase)" if others else ""
     return Section(
         "feature",
-        rows=rows[:cap],
-        lines=[_line(r) for r in rows[:cap]],
-        left_out=len(rows) - len(rows[:cap]),
-        note=f"phase {phase}: " + ", ".join(f"{n} {k}" for k, n in counts.items()) + also,
-        tail=[t for t in tail if t],
+        rows=shown,
+        lines=[_line(r) for r in shown],
+        left_out=len(rows) - len(shown),
+        note=f"phase {phase}: " + ", ".join(f"{n} {k}" for k, n in facts["counts"].items()) + also,
+        tail=_tail(ctx, rows, facts),
         share=SHARE,
         knob="[intake].feature_rows",
-        extra={
-            "phase": phase,
-            "counts": dict(counts),
-            "can_start": start,
-            "blockers_elsewhere": away,
-            "decisions": cited,
-            "open_e2e": e2e,
-        },
+        extra={"phase": phase, **facts},
     )
