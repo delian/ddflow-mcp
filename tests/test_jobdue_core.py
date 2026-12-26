@@ -478,17 +478,17 @@ def test_a_run_of_an_older_occurrence_recorded_last_does_not_open_a_newer_one():
     assert not _daily(_NINE + 300, today, yesterday).due
 
 
-@pytest.mark.parametrize("fraction", [0.0000004, 0.1234567, 0.9999996])
-def test_an_instant_finer_than_its_key_is_answered_by_it(fraction):
-    """The key holds the instant rounded to the microsecond."""
-    start = T0 + fraction
+def test_an_instant_finer_than_its_key_is_answered_by_it():
+    """The key holds the instant rounded to the microsecond, and a job in a file counts from the
+    tick's clock, which is finer: in about every third case the instant is later than its key."""
     job1 = tjob("t", ("every", "1h"), missed="once")
-    due = JD.evaluate(job1, tfacts(start + 3700, created=start))
-    assert due.due
-    again = JD.evaluate(
-        job1, tfacts(start + 3800, {"t": [ran(start + 3700, key=due.run_key)]}, created=start)
-    )
-    assert not again.due, again
-    assert JD.evaluate(
-        job1, tfacts(start + 7300, {"t": [ran(start + 3700, key=due.run_key)]}, created=start)
-    ).due
+    finer = 0
+    for n in range(60):
+        start = T0 + n * 0.0137137137
+        due = JD.evaluate(job1, tfacts(start + 3700, created=start))
+        assert due.due and due.scheduled is not None
+        finer += due.scheduled > clock.epoch(due.run_key.partition("@")[2])
+        runs = {"t": [ran(start + 3700, key=due.run_key)]}
+        assert not JD.evaluate(job1, tfacts(start + 3800, runs, created=start)).due, start
+        assert JD.evaluate(job1, tfacts(start + 7300, runs, created=start)).due, start
+    assert finer, "no case of the kind this test is about"
