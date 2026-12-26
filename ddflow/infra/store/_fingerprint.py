@@ -81,12 +81,13 @@ def code_fingerprint() -> str:
     # core files only — counting the seven package files too would make the check always
     # false in a zipped/bytecode-only install and the release could no longer stand in.
     core_sources = sorted(core.rglob("*.py"))
-    also = [root.parent / path for path in strays if path.endswith(".py")]
-    sources = sorted({*core_sources, *here.parent.rglob("*.py"), *also})
+    sources = sorted({*core_sources, *here.parent.rglob("*.py")})
     for f in sources:
         h.update(f.relative_to(root).as_posix().encode())
         with contextlib.suppress(OSError):
             h.update(f.read_bytes())
+    for path in strays:  # those outside the two packages above, too
+        h.update(f"{path} {_fold_sources.file_hash(root.parent / path)}".encode())
     if len(core_sources) < MIN_FINGERPRINT_SOURCES:
         # No source tree to read (a zipped or bytecode-only install): the release stands in
         # for the code rather than the fingerprint silently becoming a constant.

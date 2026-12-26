@@ -2,8 +2,10 @@
 
 The index is keyed on `FOLD_REV`, so code that folds differently under the same value would read
 and publish an index that is wrong for everybody. `fold_sources.txt` records a hash of each file
-the fold and the projection are made of; code that is not what was recorded gets an index of its
-own (`code_fingerprint`). Written by `scripts/ci/fold-rev`, checked by a test.
+of the packages that read, fold and project the log: all of them, because the fold loads some
+lazily and finds others by name, which following imports does not see. Code that is not what was
+recorded gets an index of its own (`code_fingerprint`). Written by `scripts/ci/fold-rev`, checked
+by a test.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from pathlib import Path
 from ...adapters.digest import content_digest
 
 RECORD = "ddflow/infra/store/fold_sources.txt"
+OWNERS = ("ddflow/core", "ddflow/infra/log", "ddflow/infra/store", "ddflow/templates/events")
 _ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -37,10 +40,20 @@ def render(hashes: dict[str, str]) -> str:
     return head + "".join(f"{path}\n  {hashes[path]}\n" for path in sorted(hashes))
 
 
+def sources(root: Path = _ROOT) -> dict[str, str]:
+    """path -> hash of every file that decides what an index holds, as it is now."""
+    found = (
+        p for owner in OWNERS for p in (root / owner).rglob("*") if p.suffix in (".py", ".toml")
+    )
+    return {p.relative_to(root).as_posix(): file_hash(p) for p in found}
+
+
 def changed(root: Path = _ROOT) -> list[str]:
-    """The files that are not what was recorded; the record itself when it cannot be read."""
+    """The files that are not what was recorded, new and missing ones too; the record itself when
+    it cannot be read."""
     try:
         want = recorded(root)
     except (OSError, ValueError):
         return [RECORD]
-    return [path for path, digest in want.items() if file_hash(root / path) != digest]
+    have = sources(root)
+    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))

@@ -27,9 +27,7 @@ HANDLER = "ddflow/core/model_handlers.py"
 @pytest.fixture
 def tree(tmp_path):
     """A copy of the package's source, recorded."""
-    shutil.copytree(
-        ROOT / "ddflow", tmp_path / "ddflow", ignore=shutil.ignore_patterns("*.pyc", "templates")
-    )
+    shutil.copytree(ROOT / "ddflow", tmp_path / "ddflow", ignore=shutil.ignore_patterns("*.pyc"))
     TOOL.write(tmp_path)
     return tmp_path
 
@@ -57,7 +55,7 @@ _real_changed = FS.changed
 
 
 def test_the_fold_is_the_one_fold_rev_was_declared_for():
-    found = TOOL.problems(ROOT)
+    found = FS.changed(ROOT)
     assert not found, (
         f"{', '.join(found)} changed. The shared index is keyed on FOLD_REV: run "
         "`scripts/ci/fold-rev accept` when an index would hold the same as before, "
@@ -80,7 +78,7 @@ def test_the_record_covers_handlers_parsing_and_projection():
 def test_a_changed_handler_keeps_out_of_the_shared_index_until_it_is_recorded(tree, key):
     shared = key(tree)
     _edit(tree, HANDLER, "\nX = 1\n")
-    assert TOOL.problems(tree) == [HANDLER]
+    assert FS.changed(tree) == [HANDLER]
     assert key(tree) != shared
     TOOL.write(tree)
     assert key(tree) == shared
@@ -89,7 +87,40 @@ def test_a_changed_handler_keeps_out_of_the_shared_index_until_it_is_recorded(tr
 def test_a_new_file_of_the_fold_must_be_recorded_too(tree):
     (tree / "ddflow/core/extra.py").write_text("Y = 1\n")
     _edit(tree, HANDLER, "\nfrom . import extra\n")
-    assert TOOL.problems(tree) == ["ddflow/core/extra.py", HANDLER]
+    assert FS.changed(tree) == ["ddflow/core/extra.py", HANDLER]
+
+
+def test_a_handler_module_the_fold_finds_by_itself_keeps_out_of_the_shared_index(tree, key):
+    """Nothing imports it by name, so no recorded file changes."""
+    shared = key(tree)
+    (tree / "ddflow/core/handlers/surprise.py").write_text("SURPRISE_HANDLERS = {}\n")
+    assert FS.changed(tree) == ["ddflow/core/handlers/surprise.py"]
+    assert key(tree) != shared
+
+
+def test_a_module_the_log_reader_starts_to_use_must_be_recorded(tree):
+    (tree / "ddflow/infra/log/_codec.py").write_text("Z = 1\n")
+    _edit(tree, "ddflow/infra/log/_read.py", "\nfrom . import _codec\n")
+    assert "ddflow/infra/log/_codec.py" in FS.changed(tree)
+    TOOL.write(tree)
+    _edit(tree, "ddflow/infra/log/_codec.py", "Z = 2\n")
+    assert FS.changed(tree) == ["ddflow/infra/log/_codec.py"]
+
+
+def test_what_the_fold_loads_lazily_is_covered(tree, key):
+    """`records/state.py` is reached through a re-export that no import statement names."""
+    shared = key(tree)
+    _edit(tree, "ddflow/core/records/state.py", "\nQ = 1\n")
+    assert FS.changed(tree) == ["ddflow/core/records/state.py"] and key(tree) != shared
+
+
+def test_half_a_record_is_not_a_record(tree, key):
+    shared = key(tree)
+    record = tree / FS.RECORD
+    record.write_text("\n".join(record.read_text().splitlines()[:21]) + "\n")
+    assert HANDLER in FS.changed(tree) and key(tree) != shared
+    record.write_text("")
+    assert HANDLER in FS.changed(tree) and key(tree) != shared
 
 
 def test_a_comment_is_accepted_without_a_rebuild(tree, key):

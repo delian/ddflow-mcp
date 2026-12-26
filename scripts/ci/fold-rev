@@ -8,7 +8,6 @@
 `new` costs every clone one rebuild; a wrong `accept` gives every clone wrong answers. In doubt: new.
 """
 
-import ast
 import re
 import secrets
 import sys
@@ -17,65 +16,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from ddflow.adapters.fsio import atomic_write  # noqa: E402
 from ddflow.infra.store import _fold_sources as FS  # noqa: E402
 
-#: Where events are read and adopted, folded, and projected.
-STARTS = (
-    "ddflow.core.model",
-    "ddflow.infra.log._parse",
-    "ddflow.infra.log._read",
-    "ddflow.infra.log._read_verified",
-    "ddflow.infra.log._tail",
-    "ddflow.infra.store._store",
-)
-#: What they import from elsewhere (settings, files, git) does not decide what an index holds.
-INSIDE = ("ddflow.core", "ddflow.infra.store")
 REV = re.compile(r'^FOLD_REV = "([^"]*)"$', re.M)
-
-
-def _modules(root: Path) -> dict[str, Path]:
-    out = {}
-    for path in (root / "ddflow").rglob("*.py"):
-        parts = path.relative_to(root).with_suffix("").parts
-        out[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = path
-    return out
-
-
-def _imports(name: str, path: Path) -> set[str]:
-    package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-    out: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            out |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            base = package
-            for _ in range(node.level - 1):
-                base = base.rpartition(".")[0]
-            module = ".".join(x for x in (base if node.level else "", node.module or "") if x)
-            out |= {module, *(f"{module}.{a.name}" for a in node.names)}
-    return out
-
-
-def sources(root: Path = ROOT) -> list[str]:
-    """The files the fold and the projection are made of, found by following their imports."""
-    modules = _modules(root)
-    seen, todo = set(STARTS), list(STARTS)
-    while todo:
-        name = todo.pop()
-        for found in _imports(name, modules[name]) & modules.keys() - seen:
-            if found.startswith(INSIDE):
-                seen.add(found)
-                todo.append(found)
-    return sorted(modules[m].relative_to(root).as_posix() for m in seen)
-
-
-def problems(root: Path = ROOT) -> list[str]:
-    try:
-        have = FS.recorded(root)
-    except (OSError, ValueError) as exc:
-        return [f"{FS.RECORD} cannot be read: {exc}"]
-    want = {path: FS.file_hash(root / path) for path in sources(root)}
-    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
 
 
 def write(root: Path = ROOT, *, new: bool = False) -> str:
@@ -84,21 +28,20 @@ def write(root: Path = ROOT, *, new: bool = False) -> str:
     text = home.read_text(encoding="utf-8")
     if new:
         text = REV.sub(f'FOLD_REV = "{secrets.token_hex(4)}"', text)
-        home.write_text(text, encoding="utf-8")
-    hashes = {path: FS.file_hash(root / path) for path in sources(root)}
-    (root / FS.RECORD).write_text(FS.render(hashes), encoding="utf-8")
+        atomic_write(home, text)
+    atomic_write(root / FS.RECORD, FS.render(FS.sources(root)))
     return REV.search(text)[1]
 
 
 def main(argv: list[str]) -> int:
     verb = argv[0] if len(argv) == 1 else ""
     if verb in ("accept", "new"):
-        print(f'FOLD_REV = "{write(new=verb == "new")}", {len(sources())} files recorded')
+        print(f'FOLD_REV = "{write(new=verb == "new")}", {len(FS.recorded(ROOT))} files recorded')
         return 0
     if verb != "check":
         print(__doc__)
         return 2
-    found = problems()
+    found = FS.changed(ROOT)
     print("\n".join(found) if found else "the fold is what FOLD_REV was declared for")
     return bool(found)
 
