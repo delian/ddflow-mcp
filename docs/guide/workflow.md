@@ -367,7 +367,7 @@ in `.ddflow/local/models.toml`). A person approves a template at its current dig
 has the approval route: `ddflow lanes approve NAME --approval request` (MCP: `ddflow_lanes`
 with `view=approve`, `lane=NAME`, `approval=request`) files a request that shows the template's
 name, digest, harness, route, family, budget and trust; the operator answers it in chat
-(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID`, and the
+(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID --digest DIGEST`, and the
 same call with `--approval ID` records the approval as theirs, once, and only while the
 template still has that digest. The login pass-through consents take the same route
 (`auth:<harness>`, whose request lists the exact files, and `revoke-auth:<harness>`), so

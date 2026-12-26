@@ -20,6 +20,7 @@ from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
+from ..services.approvals import hints as HI
 from ..services.approvals import policy as PO
 from ..services.approvals import question as Q
 from ..services.approvals import request as R
@@ -249,7 +250,7 @@ def approvals_request(
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
-        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`{note}",
+        text=f"approval {filed.id} {word}: the operator's answer: {HI.terminal_answer(filed.id, canon.site.min_level)}{note}",
     )  # fmt: skip
 
 
