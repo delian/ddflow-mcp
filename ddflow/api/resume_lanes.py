@@ -23,7 +23,7 @@ from ..services import harnessreg as HR
 from ..services import resume_plan as RP
 from ..services import resume_plan_act as ACT
 from ..services import transcripts as TR
-from ..services.gates import pipeline_for, required_gates
+from ..services.gates import pipeline_for, required_gates, running
 from ..services.lanes import owner as OW
 from ..services.leases import recovery as L
 from .lanes_owner import _live_lease
@@ -55,14 +55,15 @@ def _merge_only(st: Any, cfg: Config):
     return check
 
 
-def _stopped(events, st: Any, cfg: Config, now: float, plan: Any):
+def _stopped(repo: Path, events, st: Any, cfg: Config, now: float, plan: Any):
     """``lane -> bool``: the agent stopped but its lease still runs. Built on first use, because
     the registry is the costly read and most projects have no lane without an owner."""
     cache: dict[str, set[str]] = {}
 
     def check(lane: str) -> bool:
         if "names" not in cache:
-            entries = FL.registry(events, FL.ledger(events, st, cfg, now, plan), st, cfg, now)
+            known = FL.ledger(events, st, cfg, now, plan, probe=running.running_since(repo))
+            entries = FL.registry(events, known, st, cfg, now)
             cache["names"] = {
                 e.name
                 for e in entries
@@ -104,7 +105,7 @@ def plan_of(
         now,
         _viewpoint(cfg),
         recovery=recovery,
-        stopped=_stopped(events, st, cfg, now, plan),
+        stopped=_stopped(repo, events, st, cfg, now, plan),
         directive=read,
         merge_only=_merge_only(st, cfg),
         show_all=show_all,
