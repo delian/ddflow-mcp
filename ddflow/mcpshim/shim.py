@@ -33,9 +33,11 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
+from . import STARTED_ON
 from . import announce as A
 from . import fresh as F
 from . import proto as WP
+from . import restart as RS
 from . import retire as RT
 from . import snapshot as S
 from . import stale as ST
@@ -111,6 +113,7 @@ class Shim:
         self.src_root = Path(src_root) if src_root else ST.package_root()
         self.own = ST.own_scan(self.src_root) if own is None else own  # the code this shim runs
         self.own_said = False
+        self.restart = RS.Restart(self, RS.Host(os.execve, os.environ, time.monotonic))
         self.src_checked = float("-inf")  # monotonic time of the last source look
         self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
@@ -161,7 +164,7 @@ class Shim:
         if msg is None:
             return
         try:
-            A.of(self).intercept(msg) or self.route(msg)
+            self.restart.intercept(msg) or A.of(self).intercept(msg) or self.route(msg)
         except Exception as exc:  # the caller is owed an answer: say what kind, never what
             log(f"internal error ({type(exc).__name__})")
             if "id" in msg:
@@ -285,6 +288,7 @@ class Shim:
                 )
                 return None, self.fatal
             ST.record_worker(self, w)
+            RS.new_worker(self, w)
             return w, None
 
     def conn(self) -> dict[str, Any]:
@@ -335,9 +339,9 @@ class Shim:
             w.ready.set()
         elif kind == "note":
             msg = frame["msg"]
-            if msg.get("method") == SW.METHOD and "id" not in msg:  # a worker asks for a swap
-                SW.start(self, w)
-            elif isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
+            if SW.asked(self, w, msg):
+                return
+            if isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
                 with self.out_lock:
                     if notification_allowed(self, frame, w):
                         # Emit under out_lock without holding the cancellation lock during client I/O.
@@ -376,19 +380,19 @@ def main(argv: list[str] | None = None) -> int:
     if "--repo" in args and args.index("--repo") == len(args) - 1:
         sys.stderr.write("ddflow-mcp: --repo needs a path\n")
         return 2
-    own = ST.own_scan(ST.package_root())  # before anything slow: what was just imported
     repo_arg = args[args.index("--repo") + 1] if "--repo" in args else ""
     for stream in (sys.stdin, sys.stdout):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError, OSError):
             pass
+    handed = RS.take(os.environ)  # first: no child may see it
     env = dict(os.environ)
     start = Path(repo_arg or env.get("DDFLOW_REPO") or Path.cwd())
     repo = find_repo(start, {"DDFLOW_REPO": str(start)})
     argv_w = [sys.executable, "-P", "-m", "ddflow.surfaces.worker", "--repo", str(repo)]
-    shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start, own=own)
-    return shim.run(sys.stdin, sys.stdout)
+    shim = Shim(repo, argv_w, limits=limits_for(repo), env=env, called_from=start, own=STARTED_ON)
+    return shim.run(RS.start(shim, handed, sys.stdin, sys.stdout), sys.stdout)
 
 
 if __name__ == "__main__":
