@@ -27,6 +27,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import shlex
 import shutil
 from collections.abc import Callable
@@ -433,13 +434,19 @@ def watch(home: Path, grace_s: float) -> GD.Watch | None:
     m = _manifest(Path(home)) or {}
     if m.get("level") == DETECT:
         return None
-    laid = m.get("mark_laid") if m.get("level") == PREVENT else None
+    laid, matcher = m.get("mark_laid"), m.get("matcher")
+    if m.get("level") != PREVENT or type(laid) is not int or not _is_pattern(matcher):
+        laid, matcher = None, ""  # every call then counts, and none can prove the guard
     h = harnessreg.get(str(m.get("harness")))
     names = h.mcp.lane_hook_seen_as if h is not None else ()
-    mark = GD.mark_path(Path(home), DIR_NAME)
-    return GD.Watch(
-        mark, laid if isinstance(laid, int) else None, grace_s, str(m.get("matcher") or ""), names
-    )
+    return GD.Watch(GD.mark_path(Path(home), DIR_NAME), laid, grace_s, matcher, names)
+
+
+def _is_pattern(text: Any) -> bool:
+    try:
+        return isinstance(text, str) and bool(re.compile(text))
+    except re.error:
+        return False
 
 
 def listed(home: Path) -> list[Path]:

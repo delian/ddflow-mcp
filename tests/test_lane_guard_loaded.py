@@ -269,7 +269,12 @@ def test_a_judgement_is_told_once(tree):  # noqa: F811
         "[]",
         "{}",
         '{"level": "prevent"}',
-        '{"level": "prevent", "mark_laid": "x"}',
+        '{"level": "prevent", "mark_laid": "x", "matcher": ""}',
+        '{"level": "prevent", "mark_laid": 5}',
+        '{"level": "prevent", "mark_laid": 5, "matcher": "["}',
+        '{"level": "prevent", "mark_laid": 5, "matcher": ["Edit"]}',
+        '{"level": "prevent", "mark_laid": true, "matcher": ""}',
+        '{"level": 7, "mark_laid": 5, "matcher": "", "harness": {}}',
     ],
 )
 @pytest.mark.parametrize("full_access", [False, True])

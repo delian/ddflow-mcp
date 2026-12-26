@@ -1,2 +1,2 @@
-bytes = 12053
+bytes = 12295
 reason = "a lane whose client does not run its guard must be noticed, shown and, with full access, stopped"
