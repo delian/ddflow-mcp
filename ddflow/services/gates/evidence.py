@@ -12,6 +12,7 @@ from ...core.bookkeeping import STATE_EXCLUDE, is_state
 from ...core.digest import content_digest
 from ...infra import git as GIT
 from ...infra import worktree as W
+from .working_files import hash_ids
 
 #: How many untracked files `tree_fingerprint` will hash before giving up on content
 #: and falling back to their names alone. `--exclude-standard` already drops anything
@@ -40,7 +41,8 @@ UNLISTED = "unlisted"
 
 
 #: A tracked-change part (`git status`/`git diff`) git could not produce digs this, never
-#: "", so a damaged store cannot make a dirty tree read as clean. Mirrors `UNLISTED`.
+#: "", so a damaged store cannot make a dirty tree read as clean. Mirrors `UNLISTED`. The tree's
+#: content id goes beside it (`_dirt_parts`).
 FAILED = "failed"
 
 
@@ -64,30 +66,6 @@ def _untracked_paths(cwd: Path) -> list[str]:
     return _untracked_listing(cwd) or []
 
 
-#: Paths per `git hash-object` call.
-_HASH_BATCH = 200
-
-
-def _hash_ids(cwd: Path, paths: list[str]) -> list[str] | None:
-    """Blob ids of ``paths``, in order, without writing objects; None when git failed or
-    answered with a different count.
-
-    `git hash-object` WITHOUT `-w` computes ids and writes nothing, so this stays an
-    observation. `--`: a file named `-w` is a path, never the option that WRITES the object
-    (Bc63747e0a4). A short or long reply is never zipped: `zip` would truncate it, pairing
-    hashes with the wrong paths into a fingerprint that looks plausible and means nothing.
-    """
-    ids: list[str] = []
-    for i in range(0, len(paths), _HASH_BATCH):
-        chunk = paths[i : i + _HASH_BATCH]
-        r = W.git(cwd, "hash-object", "--", *chunk)
-        got = r.out.splitlines()
-        if not r.ok or len(got) != len(chunk):
-            return None
-        ids += got
-    return ids
-
-
 def _untracked_digest(cwd: Path) -> str:
     """Content ids for untracked files, or their names when there are too many.
 
@@ -108,7 +86,7 @@ def _untracked_digest(cwd: Path) -> str:
         # go quiet for the repositories that need it most.
         return f"names-only:{len(paths)}:" + digest("\n".join(sorted(paths)))
     # Fall back to names when the ids cannot be paired with the paths: weaker but honest.
-    ids = _hash_ids(cwd, paths)
+    ids = hash_ids(cwd, paths)
     if ids is None:
         return digest("\n".join(sorted(paths)))
     return digest("\n".join(f"{h} {p}" for h, p in zip(ids, paths, strict=True)))
@@ -237,7 +215,7 @@ def tree_fingerprint(cwd: Path) -> str:
 
 
 def _dirt_parts(cwd: Path) -> tuple[str, list[str]]:
-    """(HEAD's first 12 characters, the three parts whose digest is a tree's "dirt"), or
+    """(HEAD's first 12 characters, the parts whose digest is a tree's "dirt"), or
     ("", []) outside a repository."""
 
     head = W.git(cwd, "rev-parse", "HEAD")
@@ -249,6 +227,8 @@ def _dirt_parts(cwd: Path) -> tuple[str, list[str]]:
     diff = W.git(cwd, "diff", "HEAD", "--", ".", *FINGERPRINT_EXCLUDE)
     parts = [status.out if status.ok else FAILED, diff.out if diff.ok else FAILED]
     parts.append(_untracked_digest(cwd))
+    if FAILED in parts[:2]:  # a constant: the content is what tells one edit from the next
+        parts.append(source_tree(cwd))
     return head.out.strip()[:12], parts
 
 
@@ -446,7 +426,7 @@ def worktree_entries(cwd: Path | str) -> TreeEntries | None:
         return None
     root = Path(top.out)
     index = _git_z(root, "ls-files", "-s", "-z")
-    changed = _git_z(root, "diff", "--name-only", "-z", "--no-renames")
+    changed = _changed_files(root)
     untracked = GIT.files(root, "untracked")
     if index is None or changed is None or untracked is None:
         return None
@@ -473,6 +453,16 @@ def worktree_entries(cwd: Path | str) -> TreeEntries | None:
         elif kind == "hash":
             to_hash.append((path, value))
     return out if _hash_into(root, out, to_hash) else None
+
+
+def _changed_files(root: Path) -> list[str] | None:
+    """Tracked files whose working copy may differ from the index; None when git cannot say.
+
+    `git diff` reads the old content, so one missing blob fails it (Bf2ef1ebd82). `diff-files`
+    compares only what the index knows of each file: it can name one that did not change, whose
+    hash is then the one the index holds."""
+    exact = _git_z(root, "diff", "--name-only", "-z", "--no-renames")
+    return exact if exact is not None else _git_z(root, "diff-files", "--name-only", "-z")
 
 
 def _working_entry(
@@ -519,7 +509,7 @@ def _index_entries(rows: list[str]) -> TreeEntries | None:
 def _hash_into(root: Path, out: TreeEntries, to_hash: list[tuple[str, str]]) -> bool:
     """Blob ids for ``to_hash`` ((path, mode)) into ``out``, without writing objects."""
 
-    ids = _hash_ids(root, [p for p, _ in to_hash])
+    ids = hash_ids(root, [p for p, _ in to_hash])
     if ids is None:
         return False
     for (path, mode), oid in zip(to_hash, ids, strict=True):

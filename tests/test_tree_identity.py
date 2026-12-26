@@ -242,6 +242,58 @@ def test_a_failed_status_or_diff_reads_as_failed_not_clean(adopted, monkeypatch,
     assert parts[0 if fail == "status" else 1] == EV.FAILED
 
 
+def _without_the_blob(repo: Path) -> Path:
+    """``a.py`` is committed and edited, and its committed blob is gone from the store: git can
+    say THAT the file changed, but no longer how."""
+    a = repo / "a.py"
+    a.write_text("x = 1\n")
+    _git(repo, "add", "a.py")
+    _git(repo, "commit", "-qm", "a")
+    oid = _git(repo, "rev-parse", "HEAD:a.py").strip()
+    a.write_text("x = 2\n")
+    (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+    assert not EV.W.git(repo, "diff", "HEAD").ok, "the store is not damaged enough"
+    return a
+
+
+def test_a_re_edit_is_noticed_although_a_blob_is_missing(adopted):
+    """Bug Bf2ef1ebd82: the marker of a failed diff is a constant, so every edit of such a tree
+    had one identity, and a pass from before the edit still counted."""
+    a = _without_the_blob(adopted)
+    ident, fp, tree = (f(adopted) for f in (G.tree_identity, G.tree_fingerprint, G.source_tree))
+    assert tree and ident.endswith(tree), "the content can still be named"
+    _passed(adopted, {"tree_sha": ident})
+    assert _stale(adopted) == []
+    a.write_text("x = 3\n")
+    assert G.tree_identity(adopted) != ident
+    assert G.tree_fingerprint(adopted) != fp
+    assert [n.gate for n in _stale(adopted)] == ["unit_tests"]
+    a.write_text("x = 2\n")
+    assert (G.tree_identity(adopted), G.tree_fingerprint(adopted)) == (ident, fp)
+
+
+def test_a_staged_re_edit_is_noticed_although_a_blob_is_missing(adopted):
+    """Staged, the file equals the index and no listing names it; the index's own entry does."""
+    a = _without_the_blob(adopted)
+    _git(adopted, "add", "a.py")
+    ident, fp = G.tree_identity(adopted), G.tree_fingerprint(adopted)
+    a.write_text("x = 3\n")
+    _git(adopted, "add", "a.py")
+    assert not EV.W.git(adopted, "diff", "HEAD").ok
+    assert G.tree_identity(adopted) != ident and G.tree_fingerprint(adopted) != fp
+
+
+def test_the_content_named_without_the_blob_is_what_a_whole_store_names(adopted):
+    a = _without_the_blob(adopted)
+    damaged = G.source_tree(adopted)
+    held = a.read_text()
+    a.write_text("x = 1\n")
+    _git(adopted, "hash-object", "-w", "a.py")
+    a.write_text(held)
+    assert EV.W.git(adopted, "diff", "HEAD").ok
+    assert G.source_tree(adopted) == damaged
+
+
 def test_a_re_edit_of_an_already_dirty_BINARY_moves_the_fingerprint(repo):
     """R-B95-binary-reedit: `git diff` shows a binary as "Binary files ... differ", yet its
     `index <old>..<new>` header carries the working copy's blob id, so the digest sees it.
