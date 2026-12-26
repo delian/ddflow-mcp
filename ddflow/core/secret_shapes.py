@@ -140,24 +140,25 @@ def shape_patterns() -> list[str]:
 _IDENTITY_WORDS = frozenset({"ACCOUNT", "EMAIL", "ORG", "ORGANIZATION", "TENANT", "UUID"})
 #: A shorter value is a flag or a count, and masking it would cut ordinary words out of a record.
 _MIN_VALUE = 8
+#: A secret-named variable's floor is lower: `true` and `false` still stay.
+_MIN_SECRET = 6
 
 
 def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[str]:
     """The VALUES of the caller's variables that must not be stored: of a variable named like
     a secret (``secret_names``) or an identity, and any value that is a UUID. A command's
-    output can print its whole environment (bug Bf712a904e0). Session ids are left: records
-    are looked up by them. A path is left to the home-path pass."""
+    output can print its whole environment (bug Bf712a904e0). Unless the name says secret,
+    session ids are left (records are looked up by them) and so is a path."""
     fragments = [f.upper() for f in secret_names if f]
     values = set()
     for name, value in environ.items():
         upper = name.upper()
-        if "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):
+        if any(f in upper for f in fragments):  # no exemption below overrides a secret's name
+            if len(value) >= _MIN_SECRET:
+                values.add(value)
+        elif "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):
             continue
-        if (
-            _IDENTITY_WORDS & set(upper.split("_"))
-            or any(f in upper for f in fragments)
-            or re.fullmatch("(?i)" + _UUID, value)
-        ):
+        elif _IDENTITY_WORDS & set(upper.split("_")) or re.fullmatch("(?i)" + _UUID, value):
             values.add(value)
     return sorted(values)
 

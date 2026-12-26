@@ -63,6 +63,18 @@ def test_a_value_of_the_callers_environment_is_not_stored(
     assert value not in redactor("log").text(f"printed {value} here").text  # a repro bundle
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("SESSION_TOKEN", "opaque-value-here"), ("MY_SECRET", "/9j+slashfirst"), ("A_TOKEN", "abc1234")],
+    ids=["a-session-token", "starts-with-a-slash", "seven-characters"],
+)
+def test_no_exemption_overrides_a_secret_name(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    assert value not in _stored(repo, f"got {value} instead")
+
+
 def test_ordinary_environment_values_stay_readable(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
