@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.12 fmt=1 sha=b1194d2125ea -->
+<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.12 fmt=1 sha=e9955f344295 -->
 # Delta: Claude Code
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -70,7 +70,7 @@ Register the MCP server in `.mcp.json`:
 
 ```json
 { "mcpServers": { "ddflow": {
-    "command": "python3", "args": ["-m", "ddflow", "--repo", ".", "mcp"],
+    "command": "python3", "args": ["-P", "-m", "ddflow", "--repo", ".", "mcp"],
     "env": { "PYTHONPATH": "vendor/ddflow" } } } }
 ```
 

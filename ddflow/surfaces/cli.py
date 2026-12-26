@@ -42,6 +42,8 @@ from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, exit_for
+from ..core.redact import PRIVATE_LEFT_OUT, noting_private
+from . import oneshot
 from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
 from .cli_pipe import PIPE_CLOSED, run_quietly
 from .commands.hook_run import refused_without_context
@@ -261,7 +263,7 @@ def _main(argv: list[str] | None = None) -> int:
         command_for_path(parsed_path(args), ROUTED_PATHS, COVERING_TOOLS, args),
         getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd(),
     )
-    with remembered_streams() as (out, said):
+    with remembered_streams() as (out, said), noting_private() as left_out:
         try:
             code = _run(args)
         except BaseException as exc:
@@ -279,6 +281,8 @@ def _main(argv: list[str] | None = None) -> int:
         # nothing to do without printing one still answers the reason (Bac9d773a44).
         if getattr(args, "json", False) and code != 0 and not out.wrote:
             emit_json(refusal_body(code, said.text, EXIT_NAMES.get(code, "failed")))
+        if left_out:  # a write stripped a `<private>` span and the command did not say so
+            print(f"ddflow: {PRIVATE_LEFT_OUT}", file=sys.stderr)
         _remember_command(args, typed, code, said.text, verbs, flags)
         reset_command(tagged)
         return code
@@ -318,6 +322,7 @@ def _remember_command(
 
 
 def _run(args: argparse.Namespace) -> int:
+    oneshot.begin(parsed_path(args), getattr(args, "hook_event", "") or "")
     with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
         try:
             ctx = Ctx(args)

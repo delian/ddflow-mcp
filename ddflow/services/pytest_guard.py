@@ -67,8 +67,7 @@ INSTEAD = (
     "suite (an empty `$array`/`$var` expands to nothing, and -k/-m only narrow what runs, "
     "not what is collected). Name the tests your change reaches (`ddflow tests` lists them), "
     "or let ddflow run the suite once: `ddflow ci run` / `ddflow gate run <item> unit_tests`. "
-    "A deliberate whole-suite run names its target (`pytest tests/`); to lift this guard for "
-    "the session set DDFLOW_HOOKS_ALLOW=pytest"
+    "A deliberate whole-suite run names its target (`pytest tests/`)"
 )
 
 

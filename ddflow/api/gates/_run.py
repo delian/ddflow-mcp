@@ -32,9 +32,11 @@ from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
 from ...services.identity import agent_marker
+from ...services.settlement import is_settlement
 from .._base import _load
 from ..gate_guard import guard_record
 from . import skip_findings as SKF
+from ._cancel import may_be_cancelled
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -418,6 +420,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
+            may_be_cancelled(marker, log, cfg),
             _run_identity(gate == "ci"),
             _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
@@ -425,7 +428,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
-        reason = f"the run was terminated by {stop.signame} before its command finished"
+        reason = G.why_ended(marker, stop.signame)
         _log, _cfg, now = _load(repo, agent)
         rec = now.items[item].gates.get(gate) if item in now.items else None
         if _recorded_since(rec, started_at):
@@ -610,8 +613,9 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     # Recording over another clone's live lease replaces what its holder recorded (last
     # event wins): `--force` with the reason the record carries anyway (B90b43dd2d8).
     refusal, forced_by = guard_record(
-        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate
-    )
+        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate,
+        settles=is_settlement(it, gate, evidence.ran_by, evidence.ci_scope),
+    )  # fmt: skip
     if refusal:
         return O.refused("gate.record", refusal, id=item, gate=gate, outcome="")
 

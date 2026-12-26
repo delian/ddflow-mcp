@@ -69,7 +69,7 @@ Register the MCP server in `.mcp.json`:
 
 ```json
 { "mcpServers": { "ddflow": {
-    "command": "python3", "args": ["-m", "ddflow", "--repo", ".", "mcp"],
+    "command": "python3", "args": ["-P", "-m", "ddflow", "--repo", ".", "mcp"],
     "env": { "PYTHONPATH": "vendor/ddflow" } } } }
 ```
 

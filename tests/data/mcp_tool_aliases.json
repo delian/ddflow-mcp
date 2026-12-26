@@ -204,6 +204,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_gate_cancel": [
+  "ddflow_gate action=cancel",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_gate_list": [
   "ddflow_gate action=list",
   "0.2.8",

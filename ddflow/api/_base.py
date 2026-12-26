@@ -22,7 +22,7 @@ from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
 from ..services.leaseclock import localize
-from ..services.logview import HeldLoad, in_log_view, view_events, view_state
+from ..services.logview import HeldLoad, follow, in_log_view, view_events, view_state
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
 #: The fourth tuple element is the shard signature that State was folded from.
@@ -249,13 +249,17 @@ def _take_first(repo: Path, cfg: Config, log: EventLog) -> tuple[list, State, tu
     command changes its State (`localize`), so it is never handed out twice."""
     held = _FIRST.get()
     _FIRST.set(None)
-    if held is None or in_log_view() or held[:2] != (Path(repo).resolve(), cfg.log):
+    if held is None or held[:2] != (Path(repo).resolve(), cfg.log):
+        return None
+    if in_log_view():  # a write command (PP-write-carry-state): the view goes on with it
+        follow(log, held[2])
         return None
     signature = log.read_signature()  # before the catch-up, as before any read
     now = held[2].as_of_now(log)
     if now is None:
         return None
     events, st, skipped = now
+    log.skipped_lines = skipped
     seed_read(log.dir, signature, events, skipped)
     return events, st, signature
 
@@ -288,6 +292,9 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
             signature = tlog.read_signature() if scoped else None
             events, st = _read_state(tlog)
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
+        log.skipped_lines = (
+            tlog.skipped_lines
+        )  # of the read `st` comes from: the State has no trace
     else:
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
         signature = log.read_signature() if scoped else None
@@ -331,7 +338,10 @@ def _run_ticks(repo: Path, log: EventLog, cfg: Config, st: State) -> None:
         # events, so a due tick asks about that same version rather than reading again.
         events = events_of(st)
         if in_log_view():
-            read_events = lambda: view_events(log)  # noqa: E731 -- what was appended, not a re-read
+            # The events of the State it is given, as below, in a list of its own: a tick runs
+            # in a thread, which does not see this scope's view and would read the whole log.
+            held = view_events(log)
+            read_events = lambda: held  # noqa: E731
         else:
             read_events = log.read_all if events is None else lambda: events
         TK.run_due(TK.TickCtx(Path(repo), cfg, st, read_events))
