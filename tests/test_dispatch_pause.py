@@ -623,9 +623,7 @@ def test_wait_modes_survive_a_ttl_boundary_between_plan_and_tick(repo, monkeypat
     ttl = Config.load(repo).lease.ttl_s
     boundary = (int(time.time()) // ttl + 1) * ttl
     readings = iter([boundary - 1])
-    monkeypatch.setattr(
-        api, "CLOCK", SimpleNamespace(wall=lambda: next(readings, boundary + 1))
-    )
+    monkeypatch.setattr(api, "CLOCK", SimpleNamespace(wall=lambda: next(readings, boundary + 1)))
 
     test_wait_modes_and_budget_preserve_bounded_inspection(repo, "off", 8, "off", "wait", 0)
 
