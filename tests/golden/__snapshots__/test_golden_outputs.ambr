@@ -4931,19 +4931,22 @@
       mcp.shim_hard_restart = 'off'   [default]
           Whether the shim may replace ITSELF when its own code changed on disk (a
           worker swap never does that). `off` (default): it never does; the shim log
-          and `ddflow doctor` say to restart the agent. `auto`: whenever its code
-          changed. The process and the client's connection stay, with the negotiated
-          protocol, the client, the declared agent and the listen streams; the next
-          call is slower by one worker start. It waits until no call runs, first tries
-          the new shim in a separate process, and on any doubt keeps the old one
-          serving and says why. Tries are bounded by `shim_restart_max` per
-          `shim_restart_window_s`. Not possible on Windows, which cannot replace a
-          process in place. Read by the shim from the interface snapshot, once per
-          connection. An unrecognised value in a config file is warned about, reported
-          by `doctor` and falls back to 'off', the strictest (the process is never
-          replaced; the agent is told to restart); `config --set`, `ddflow_configure`
-          and the environment refuse it, and so does loading ddflow's own source tree,
-          where the file and the code are one commit.
+          and `ddflow doctor` say to restart the agent. `on_upgrade`: once `ddflow
+          upgrade --apply` ran after the change, at one of the coming calls of the
+          agent; code that came later waits for the next `ddflow upgrade --apply`.
+          `auto`: whenever its code changed. The process and the client's connection
+          stay, with the negotiated protocol, the client, the declared agent and the
+          listen streams; the next call is slower by one worker start. It waits until
+          no call runs, first tries the new shim in a separate process, and on any
+          doubt keeps the old one serving and says why. Tries are bounded by
+          `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows,
+          which cannot replace a process in place. Read by the shim from the interface
+          snapshot, once per connection. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (the process is never replaced; the agent is told to restart); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
