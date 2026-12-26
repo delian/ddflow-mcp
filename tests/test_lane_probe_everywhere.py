@@ -8,6 +8,7 @@ its item to a second agent.
 from __future__ import annotations
 
 import ast
+import contextlib
 import importlib
 import json
 import time
@@ -18,8 +19,11 @@ from conftest import run_cli
 
 from ddflow.api import lane_views as LV
 from ddflow.api._base import _load
+from ddflow.infra.log import EventLog
 from ddflow.services.gates import running
+from ddflow.services.lanes import launch_template as T
 from ddflow.services.lanes import states as S
+from ddflow.services.ticks import TickCtx
 
 VV = importlib.import_module("ddflow.api.reporting.vigil")
 
@@ -142,7 +146,7 @@ def test_waiting_for_anything_waits_for_a_run_that_will_end(repo):
 
 def test_a_lapsed_holder_whose_gate_runs_keeps_its_slot(lapsed):
     with (lapsed / ".ddflow" / "config.toml").open("a") as f:
-        f.write("[schedule]\nparallel = \"fixed\"\nmax_parallel_tasks = 1\n")
+        f.write('[schedule]\nparallel = "fixed"\nmax_parallel_tasks = 1\n')
     run_cli(lapsed, "task", "add", "Y", "--title", "other", "--globs", "g.py")
 
     assert _next(lapsed) == ["Y"], "the holder is gone: its slot is free"
@@ -159,3 +163,57 @@ def test_the_plan_takes_the_repository_as_text_too(repo):
     assert run_cli(repo, "init")[0] == 0
     plan = importlib.import_module("ddflow.api.dispatch").dispatch
     assert plan(str(repo), mode="plan").exit == plan(repo, mode="plan").exit
+
+
+@pytest.fixture
+def one_slot(lapsed):
+    """The lapsed lane, one slot in all, another item, and a lane template that may be launched."""
+    with (lapsed / ".ddflow" / "config.toml").open("a") as f:
+        f.write('[schedule]\nparallel = "fixed"\nmax_parallel_tasks = 1\n')
+        f.write("[swarm]\nlaunch_enabled = true\n")
+    path = lapsed / ".ddflow/local/lane-templates.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        '[template.ds]\nharness = "kilo"\nroute = "deepseek"\nfamily = "deepseek"\n'
+        "trust = 1\nbudget_usd = 1.0\n"
+    )
+    templates, _ = T.load(path)
+    T.approve(EventLog(lapsed, "operator"), templates["ds"])
+    run_cli(lapsed, "task", "add", "Y", "--title", "other", "--globs", "g.py")
+    return lapsed
+
+
+def test_the_pull_and_the_launch_tick_count_the_slot_too(one_slot, monkeypatch):
+    """They counted the leases again by themselves: the tick would have started a lane on Y."""
+    pull = importlib.import_module("ddflow.api.lifecycle.pull")
+    started = []
+    monkeypatch.setattr(pull.LN, "launch", lambda req: started.append(req.item))
+    monkeypatch.setattr(pull, "_lane_worktree", lambda repo, _name: repo / "wt")
+    ctx = TickCtx(one_slot, None, None)
+
+    def tick() -> list[str]:
+        started.clear()
+        with contextlib.suppress(AttributeError):  # the stand-in launch returns no result
+            pull._launch_due(ctx)
+        return list(started)
+
+    marker = running.mark_started(one_slot, "X", "ci")
+    try:
+        assert pull.next_lane(one_slot, lane="ds").data["item"] == ""
+        assert tick() == []
+    finally:
+        running.clear_started(marker)
+    assert pull.next_lane(one_slot, lane="ds").data["item"] == "Y"
+    assert tick() == ["Y"]
+
+
+def test_a_marker_that_cannot_be_read_counts_while_its_process_lives(repo):
+    """Its name still says which process: that is not "nothing runs"."""
+    assert run_cli(repo, "init")[0] == 0
+    run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
+    marker = running.mark_started(repo, "X", "ci")
+    path = Path(marker.path)
+    path.write_text("{")
+    assert _next(repo) == [] and running.running_since(repo)("X") > 0
+    path.rename(path.with_name("ci.running.999999999.json"))
+    assert _next(repo) == ["X"], "and that process is gone"

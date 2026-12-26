@@ -184,13 +184,25 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
+def _unread_run(repo: Path, item: str) -> bool:
+    """Whether ``item`` has a marker that cannot be read and the process its NAME gives lives."""
+    for path in _dir(repo, item).glob("*.running.*.json"):
+        pid = path.name.split(".")[-2]
+        if _read(path) is None and pid.isdecimal() and alive(int(pid)):
+            return True
+    return False
+
+
 def running_since(repo: Path) -> Callable[[str], float]:
     """The liveness probe of the lane ledger (`lanes.ledger.build`): since when the newest live
-    process recorded for an item runs (0: none; one with an unreadable start: since for ever)."""
+    process recorded for an item runs (0: none; one whose marker, or its start, cannot be read:
+    since for ever)."""
 
     def since(item: str) -> float:
-        runs = live_runs(repo, item) if item else []
-        return max((clock.epoch(m.at, default=1.0) for m in runs), default=0.0)
+        if not item:
+            return 0.0
+        starts = [clock.epoch(m.at, default=1.0) for m in live_runs(repo, item)]
+        return max(starts, default=float(_unread_run(repo, item)))
 
     return since
 

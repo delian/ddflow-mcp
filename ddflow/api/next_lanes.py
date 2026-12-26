@@ -27,6 +27,7 @@ from ..core.schedule import with_tags
 from ._base import _load
 from .lifecycle.planning import plan_for_offer
 from .lifecycle.ready import _clean_tags, _unknown_phase, _unknown_tag
+from .lifecycle.reservations import with_running
 
 #: The three modes, in the order a refusal names them.
 MODES = ("related", "independent_of", "lanes")
@@ -64,6 +65,7 @@ def plan_next(  # noqa: PLR0913 -- each keyword is one `next` filter or one mode
     if refused := _refusal(st, phase, tags, targets, lanes, per_lane):
         return refused
     now = CLOCK.wall()
+    st = with_running(repo, st, cfg, now)
     me = cfg.agent.id or log.agent_id
     p = plan_for_offer(
         repo, log, cfg, st, kind=kind, phase=phase, agent=me, now=now,
