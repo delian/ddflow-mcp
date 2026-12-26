@@ -95,7 +95,7 @@ def _run_at(
                     unreached += 1
                     continue
                 code, tailed, size = _one_run(
-                    clone, tails / secrets.token_hex(6), line, keep, timeout_s
+                    clone, tails / secrets.token_hex(6), line, keep, timeout_s, repo
                 )
             if code is None:
                 unreached += 1
@@ -192,17 +192,23 @@ def _drop_remotes(dst: Path) -> None:
 
 
 def _one_run(
-    scratch: Path, tail_file: Path, line: str, keep: int, timeout_s: float
+    scratch: Path,
+    tail_file: Path,
+    line: str,
+    keep: int,
+    timeout_s: float,
+    project: Path | None = None,
 ) -> tuple[int | None, bytes, int]:
     """One run of ``line`` in the scratch tree: its exit code (None when it reached none),
     the tail bytes of its output file, and that file's size. The run is a subshell with
     the WHOLE line redirecting to ``tail_file`` (outside the checkout; /dev/null when
-    nothing is kept), so every command the line runs writes there and nowhere else."""
+    nothing is kept), so every command the line runs writes there and nowhere else.
+    ``project`` is the checkout whose config applies (default: ``scratch``)."""
     dest = f" > {shlex.quote(str(tail_file))} 2>&1" if keep else " > /dev/null 2>&1"
     shot = CR.CommandRunner().run(
         CR.Declared(f"( {line}\n){dest}", "bug --repro-cmd"),
         cwd=scratch,
-        env=without_git_identity(),
+        env=without_git_identity(project or scratch),
         timeout_s=timeout_s,
         merge_stderr=True,
     )
