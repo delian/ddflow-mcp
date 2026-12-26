@@ -26,7 +26,7 @@ from ...config import Config
 from ...core import clock
 from ...core.admission import is_shared
 from ...core.globs import inside
-from ...core.handlers.asks import EXPIRED, PENDING, asks_of
+from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, PENDING, asks_of
 from ...core.records.gates import COVERAGE_GAP_OUTCOMES, GateOutcome
 from .. import gate_accept as GA
 from .. import pins as PN
@@ -273,6 +273,17 @@ RULES: dict[str, Rule] = {
 }
 
 
+def _says_window(row: dict[str, Any]) -> bool:
+    """Whether ``row`` says that the operator chose the standing window: an approval that stands,
+    given in chat. Only that channel offers the choice and proves it (`harness.verify` compares
+    the option itself); a terminal's or a signed answer proves its outcome, not this claim."""
+    return (
+        bool(row["opened_window"] and row["answered_at"])
+        and (row["type"], row["state"], row["outcome"]) == (APPROVAL, ANSWERED, APPROVED)
+        and row["via"] == CHAT
+    )
+
+
 def window_start(state, cfg: Config, *, at: float = math.inf) -> float:
     """When the operator last opened the standing window (by ``at``): the epoch of the newest answer that
     picked the standing-window choice, 0.0 when there is none. Only that proven choice opens it
@@ -285,7 +296,7 @@ def window_start(state, cfg: Config, *, at: float = math.inf) -> float:
     chosen = [
         (clock.epoch(r["answered_at"], default=0.0), r)
         for r in asks_of(state).values()
-        if r["opened_window"] and r["answered_at"]
+        if _says_window(r)
     ]
     # newest first, so only the choices that could count have their proof read
     newest = sorted((c for c in chosen if c[0] <= at), key=lambda c: c[0], reverse=True)
@@ -325,6 +336,8 @@ def _window_open(canon: Canon, state, cfg: Config, now: float) -> bool:
     return canon.verb in cfg.approvals.standing_verbs and now < window_until(state, cfg)
 
 
+#: The channel of a chat answer as `via` records it (`harness.VIA`; that module imports this one).
+CHAT = "harness"
 _WORK_ITEM_PREFIX = "  work item: "
 
 

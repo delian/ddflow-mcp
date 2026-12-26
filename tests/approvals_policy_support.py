@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import actors as A
 from ddflow.services import approval as AP
 from ddflow.services.approvals import gate_skip as GS
+from ddflow.services.approvals import harness as H
 from ddflow.services.approvals import request as R
 from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
@@ -55,6 +57,48 @@ def _open_proj_fixture(repo):
     return repo
 
 
+#: The proof of an answer `open_window` gave: the id of the question in the chat transcript. A test
+#: with a `Config` of its own does not name that transcript, so this process takes the id for it; a
+#: command a test starts reads the transcript itself (`_chat`).
+WINDOW_PROOF = "chat-answer-of-the-test"
+_real_verify = H.verify
+E.LEVEL_VERIFIERS[H.VIA] = lambda row, cfg: (
+    row.get("proof") == WINDOW_PROOF or _real_verify(row, cfg)
+)
+
+
+def choose_window(log, cfg, ask_id, digest):
+    """The person picks `Approve + standing window` for ``ask_id`` in chat, as `attest` records it."""
+    _chat(log.root, E.get(fold(log.read_all(), strict=False), ask_id))
+    person = A.Actor("harness:test", "operator", "credential", frozenset({"approve"}))
+    E.answer(
+        log, cfg, ask_id, "approved", actor=person, digest=digest, via=H.VIA, level=H.LEVEL,
+        proof=WINDOW_PROOF, window=True,
+    )  # fmt: skip
+
+
+def _chat(repo, row):
+    """The transcript a harness would have written, where a command run in ``repo`` looks for it."""
+    chats = repo / ".ddflow" / "local" / "test-chats"
+    chats.mkdir(parents=True, exist_ok=True)
+    asked = {"type": "tool_use", "id": WINDOW_PROOF, "name": H.TOOL,
+             "input": {"questions": [{"question": row["text"]}]}}  # fmt: skip
+    rows = [
+        {"type": "assistant", "uuid": "A1", "message": {"content": [asked]}},
+        {
+            "type": "user", "uuid": "R1", "sourceToolAssistantUUID": "A1",
+            "timestamp": clock.iso_at(clock.now_utc().timestamp()),
+            "toolUseResult": {"answers": {row["text"]: H.window_label(row["id"])}},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": WINDOW_PROOF, "content": "x"}]},
+            "permissionDecision": {"decision": "accept", "source": "user_temporary"},
+        },
+    ]  # fmt: skip
+    (chats / "chat.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    local = repo / ".ddflow" / "local" / "config.toml"
+    if not local.exists():
+        local.write_text(f"[approvals]\ntranscript_dirs = [{str(chats)!r}]\n")
+
+
 def open_window(repo, cfg=None):
     """The operator answers a request of a generic verb with `Approve + standing window`, the only
     thing that opens the window (Q2bc417a97d). Its item is none of the tests' own."""
@@ -62,8 +106,7 @@ def open_window(repo, cfg=None):
     log = EventLog(repo, "bot")
     canon = Canon(verb="complete.force", agent="bot", item="W0", target="w", state="w")
     asked = R.file(log, cfg, _state(repo), canon, reason="opens the window")
-    person = A.Actor("operator", "operator", "terminal", frozenset({"approve"}))
-    E.answer(log, cfg, asked.id, "approved", actor=person, digest=canon.digest(), window=True)
+    choose_window(log, cfg, asked.id, canon.digest())
 
 
 def _state(repo):

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approvals_policy_support import open_window
+from approvals_policy_support import choose_window, open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -361,8 +361,6 @@ def test_a_use_with_no_recorded_work_item_counts_against_every_item(proj):
 def test_the_operators_window_choice_reopens_the_pins_window_too(proj, monkeypatch):
     """B6e5e17ccda x pins: the one window covers the pins rule too, so the operator's choice on an
     ask of a generic verb re-opens it."""
-    from ddflow.services import actors as A
-    from ddflow.services.ask import engine as E
 
     cfg = _cfg(proj, standing_window_s=60)
     assert _gate(proj, cfg).ok
@@ -375,10 +373,6 @@ def test_the_operators_window_choice_reopens_the_pins_window_too(proj, monkeypat
         cfg,
         Canon(verb="complete.force", agent="bot", item="T1", target="x", state="s"),
     )
-    E.answer(
-        EventLog(proj, "bot"), cfg, ask.ask_id, "approved",
-        actor=A.resolve_actor(cfg, "me"),
-        digest=asks_of(_state(proj))[ask.ask_id]["digest"],
-        window=True,
-    )  # fmt: skip
+    digest = asks_of(_state(proj))[ask.ask_id]["digest"]
+    choose_window(EventLog(proj, "bot"), cfg, ask.ask_id, digest)
     assert _gate(proj, cfg, other).ok

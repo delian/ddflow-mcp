@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from approvals_policy_support import (  # noqa: F401
@@ -20,6 +22,7 @@ from approvals_policy_support import (  # noqa: F401
     _proj_fixture,
     _record,
     _state,
+    choose_window,
     open_window,
 )
 
@@ -263,15 +266,7 @@ def test_the_window_choice_reopens_a_lapsed_window(proj, monkeypatch):
     # The operator answers THAT ask with the standing-window choice: it re-opens the window,
     # re-anchoring `window_start` so a later standing fire auto-approves again.
     digest = asks_of(_state(proj))[after.ask_id]["digest"]
-    E.answer(
-        log,
-        cfg,
-        after.ask_id,
-        "approved",
-        actor=A.resolve_actor(cfg, "me"),
-        digest=digest,
-        window=True,
-    )
+    choose_window(log, cfg, after.ask_id, digest)
     got = C.operator_gate(log, cfg, canon)
     assert got.ok and got.stamp["via"] == "policy"  # the re-opened window auto-approves again
 
@@ -306,6 +301,33 @@ def test_a_plain_approve_never_reopens_the_window(proj, monkeypatch):
     )  # a plain approve never re-opens the window
     got = C.operator_gate(log, cfg, canon)
     assert not got.ok and got.ask_id  # still lapsed: a plain approve does not re-open
+
+
+@pytest.mark.parametrize("via", ["cli", "signed"])
+def test_a_channel_that_does_not_prove_the_choice_opens_nothing(proj, monkeypatch, via):
+    """A terminal's answer is taken at its word and a signature binds the outcome only: a row that
+    adds the window to either is no opening, however good the answer itself is."""
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "signed", lambda row, cfg: True)
+    cfg = _cfg(policy=["complete_unavailable"])
+    log = EventLog(proj, "bot")
+    canon = Canon(verb="complete.force", agent="bot", item="T1", target="unit_tests", state="s")
+    ask_id = C.operator_gate(log, cfg, canon).ask_id
+    E.answer(
+        log, cfg, ask_id, "approved", actor=A.resolve_actor(cfg, "me"), digest=canon.digest(),
+        via=via, window=True,
+    )  # fmt: skip
+    assert asks_of(_state(proj))[ask_id]["opened_window"], "the premise"
+    assert PO.window_start(_state(proj), cfg) == 0.0
+
+
+def test_a_revoked_choice_closes_the_window(proj):
+    cfg = _cfg(policy=["complete_unavailable"])
+    log = EventLog(proj, "bot")
+    open_window(proj, cfg)
+    chosen = next(r for r in asks_of(_state(proj)).values() if r["opened_window"])
+    assert PO.window_start(_state(proj), cfg) > 0.0
+    log.append("ask.withdrawn", chosen["id"], {"id": chosen["id"], "by": "me", "revoked": True})
+    assert PO.window_start(_state(proj), cfg) == 0.0
 
 
 def test_a_hand_written_window_choice_never_reopens_the_window(proj, monkeypatch):

@@ -563,6 +563,8 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
     the same question does not undo it."""
     if row.get("type") == E.QUESTION:
+        if row.get("opened_window"):  # a question offers no window
+            return False
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
