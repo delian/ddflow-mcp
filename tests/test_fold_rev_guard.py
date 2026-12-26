@@ -137,7 +137,7 @@ def test_a_source_that_cannot_be_read_is_not_recorded(tree, monkeypatch):
     was = home.read_bytes(), record.read_bytes()
     real = FS.file_hash
     monkeypatch.setattr(FS, "file_hash", lambda p: "" if p.name == "state.py" else real(p))
-    with pytest.raises(OSError, match="records/state.py"):
+    with pytest.raises(OSError, match=r"records/state\.py"):
         TOOL.write(tree, new=True)
     assert (home.read_bytes(), record.read_bytes()) == was
 
