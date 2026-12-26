@@ -456,13 +456,17 @@ def _lifted(env: dict[str, str]) -> tuple[bool, set[str]]:
     return "all" in items, {" ".join(i.removesuffix(PRIMARY).split()) for i in items}
 
 
-def _runs_ddflow(words: list[str]) -> bool:
-    """Whether the command is ddflow itself, launched directly or as `python -m ddflow`."""
+def ddflow_args(words: list[str]) -> list[str] | None:
+    """The arguments of a command that is ddflow itself, launched directly or as `python -m
+    ddflow`; None for any other command."""
     head = _head(words)
-    return any(h and h[0].rsplit("/", 1)[-1] == "ddflow" for h in (head, _python_module(head)))
+    for h in (head, _python_module(head)):
+        if h and h[0].rsplit("/", 1)[-1] == "ddflow":
+            return h[1:]
+    return None
 
 
-def _ddflow_verb(args: list[str]) -> str:
+def ddflow_verb(args: list[str]) -> str:
     """The subcommand of a ddflow command line: its first word that is neither an option nor
     the value of a global option."""
     i = 0
@@ -484,7 +488,7 @@ def allowed(entry: str, words: list[str]) -> bool:
         return True
     head = _head(words)
     return any(
-        h and h[0].rsplit("/", 1)[-1] == "ddflow" and _ddflow_verb(h[1:]) == want[1]
+        h and h[0].rsplit("/", 1)[-1] == "ddflow" and ddflow_verb(h[1:]) == want[1]
         for h in (head, _python_module(head))
     )
 
@@ -501,7 +505,7 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
     if entry.startswith("-"):
         return (
             f"{_FLAG_INSTEAD}. If the operator authorised this override: {_OPERATOR_FORCE}"
-            if words and _runs_ddflow(words)
+            if words and ddflow_args(words) is not None
             else _FLAG_INSTEAD
         )
     words = entry.split()

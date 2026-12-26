@@ -40,9 +40,11 @@ class UnreadableMarker(ValueError):
 class RunTerminated(KeyboardInterrupt):
     """The run's process was asked to end (SIGTERM, SIGHUP) before its command finished."""
 
-    def __init__(self, signame: str, facts: dict | None = None):
+    def __init__(self, signame: str, facts: dict | None = None, by: str = ""):
         super().__init__(signame)
         self.signame = signame
+        #: Who cancelled the run (`gates.cancel`), "" when nobody did, or nobody asked.
+        self.by = by
         #: The kill's facts (sender, ancestry, elapsed: `kill_facts.Watch.facts`), or None
         #: when `[gates].record_kill_facts` is off.
         self.facts = facts
@@ -182,6 +184,31 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
+def _unproven_run(repo: Path, item: str) -> bool:
+    """Whether a process lives that a marker of ``item`` NAMES but cannot prove to be its own: the
+    marker cannot be read, or has no start time (a host without /proc knows none)."""
+    for path in _dir(repo, item).glob("*.running.*.json"):
+        m, pid = _read(path), path.name.split(".")[-2]
+        unproven = m is None or (not m.pid_start and H.same_host(m.host))
+        if unproven and pid.isdecimal() and alive(int(pid)):
+            return True
+    return False
+
+
+def running_since(repo: Path) -> Callable[[str], float]:
+    """The liveness probe of the lane ledger (`lanes.ledger.build`): since when the newest live
+    process recorded for an item runs (0: none; one whose marker does not prove it, or
+    names no readable time: since for ever)."""
+
+    def since(item: str) -> float:
+        if not item:
+            return 0.0
+        starts = [clock.epoch(m.at, default=1.0) for m in live_runs(repo, item)]
+        return max(starts) if starts else float(_unproven_run(repo, item))
+
+    return since
+
+
 def in_flight(repo: Path, item: str, now: float) -> bool:
     """``item`` has a live registered run still WITHIN its expected duration: work in flight,
     so a lane waiting on it is neither idle nor stalled. A live run past its expected duration,
@@ -271,14 +298,18 @@ def start_lock(repo: Path, item: str, gate: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def terminating(record_facts: bool | Callable[[], bool] = True) -> Iterator[None]:
+def terminating(
+    record_facts: bool | Callable[[], bool] = True, by: Callable[[], str] = str
+) -> Iterator[None]:
     """While active, SIGTERM, SIGHUP and SIGINT raise `RunTerminated` in the main thread
     instead of ending the process unrecorded. With ``record_facts`` the signals are read with
     ``sigtimedwait`` so the exception names the sender (`kill_facts`, KL-kill-cause). A no-op
     off the main thread (signals cannot be set there) and where the signals do not exist."""
 
     def build(watch: Watch, signame: str) -> BaseException:
-        return RunTerminated(signame, watch.facts(signame) if watch.record else None)
+        # asked when the signal arrives: the run clears its marker, and the request with it, on
+        # its way out
+        return RunTerminated(signame, watch.facts(signame) if watch.record else None, by())
 
     with capturing(build, record_facts):
         yield

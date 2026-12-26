@@ -69,7 +69,7 @@ def test_a_pending_approval_names_what_why_default_answer_and_chat_route():
     assert e.kind == "gate_skip" and e.owner == "operator"
     assert "T1" in e.what and "critic" not in e.what
     assert e.blocks == ("T1",) and e.agents == ("agent-a",)
-    assert e.command == "ddflow approvals approve Q1"
+    assert e.command == "ddflow approvals approve Q1 --digest DIGEST"
     assert (
         e.chat == "ddflow approvals ask Q1  (the exact AskUserQuestion payload; show it unaltered)"
     )
@@ -253,7 +253,10 @@ def test_entries_serialize_without_loss():
     assert d["id"] == "approval:Q1" and d["kind"] == "approval" and d["owner"] == "operator"
     assert d["what"] == "agent-a asks for `grant.add` on X" and "person-only" in d["why"]
     assert d["since"] == at(1) and d["age_s"] == H and d["severity"] == "needs"
-    assert d["default"].startswith("deny") and d["command"] == "ddflow approvals approve Q1"
+    assert (
+        d["default"].startswith("deny")
+        and d["command"] == "ddflow approvals approve Q1 --digest DIGEST"
+    )
     assert d["answer"] and d["chat"] and d["blocks"] == [] and d["impact"] == 0
 
 
@@ -463,7 +466,7 @@ def test_a_verbless_approval_is_an_approval_not_a_question():
     ask(st, "Q1", 1)
     (e,) = build(st).entries
     assert e.kind == "approval" and e.default.startswith("deny") and "show" not in e.command
-    assert e.command == "ddflow approvals approve Q1"
+    assert e.command == "ddflow approvals approve Q1 --digest DIGEST"
 
 
 @pytest.mark.parametrize(

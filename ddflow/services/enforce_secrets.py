@@ -12,48 +12,18 @@ a shard that carries an old leak must still be committable.
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
 from ..config import Config
 from ..core.outcome import FAIL, OK, Verdict
-from ..core.secret_shapes import shape_hit
+from ..core.secret_shapes import line_hit
 from ..infra import git as G
 from ..infra import proc as P
 from ..infra.log import EventLog
 from .enforce import _index_tree
 
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")
-
-
-def _leaves(value: object) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for k, v in value.items():
-            yield from _leaves(k)
-            yield from _leaves(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from _leaves(v)
-
-
-def line_hit(line: str) -> str:
-    """The shape name a shard line matches (raw, or once its JSON escapes are decoded), or ""."""
-    hit = shape_hit(line)
-    if hit:
-        return hit
-    try:
-        doc = json.loads(line)
-    except ValueError:
-        return ""
-    for leaf in _leaves(doc):
-        hit = shape_hit(leaf)
-        if hit:
-            return hit
-    return ""
 
 
 def added_hits(diff: str) -> list[tuple[str, int, str, str]]:

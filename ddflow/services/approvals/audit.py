@@ -67,7 +67,11 @@ def rows(
                 "uses": r["uses"],
                 "spent_by": [c["by"] for c in r["consumed"]],
                 "notify": r["notify"],
-                **({"recommended": adv} if (adv := Q.recommendation(r)) else {}),
+                **(
+                    {"recommended": adv, "recommendations": Q.advised(r)}
+                    if (adv := Q.recommendation(r))
+                    else {}
+                ),
                 **WH.tag(r, cfg),
             }
         )
@@ -96,6 +100,11 @@ def _typed_t3_uses(r: dict[str, Any]) -> list[str]:
         for c in r["consumed"]
         if c["grade"] == H.GRADE_T3_CHAT
     ]
+
+
+def _window_note(state, cfg: Config, now: float) -> list[str]:
+    line = PO.window_line(state, cfg, now)
+    return [line] if line else []
 
 
 def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list[str]:
@@ -138,6 +147,7 @@ def findings(state, cfg: Config, *, now: float | None = None, events=()) -> list
         f"{n} approval(s) granted by standing rule {who} (not a person)"
         for who, n in sorted(by_rule.items())
     ]
+    out.extend(_window_note(state, cfg, now))
     out.extend(_red_base_note(cfg, state, now))
     out.extend(RL.uses(events, state))
     out.extend(standing_notes(cfg, state))
@@ -180,9 +190,9 @@ def expiring(state, cfg: Config, *, now: float, agent: str = "") -> list[str]:
 def expiring_brief(state, cfg: Config, *, now: float, agent: str = "") -> str:
     """The lane/brief block for answered approvals nearing their use window."""
     lines = expiring(state, cfg, now=now, agent=agent)
-    if not lines:
-        return ""
-    return "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in lines)
+    block = "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in lines)
+    window = PO.window_line(state, cfg, now)
+    return (block if lines else "") + (f"\n\n## Standing window\n\n- {window}" if window else "")
 
 
 def standing_notes(cfg: Config, state) -> list[str]:

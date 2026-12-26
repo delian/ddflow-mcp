@@ -9,6 +9,9 @@ deterministic spread); run keys (job + scheduled instant) so one occurrence runs
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC
+
 import pytest
 
 from ddflow.core import clock
@@ -431,3 +434,86 @@ def test_a_job_with_a_cadence_and_a_trigger_is_due_for_either():
         id="t", cadence={"every_days": 7}, triggers=(("at", "2026-06-01T00:00:00Z"),), missed="once"
     )
     assert JD.evaluate(mixed, tfacts(_at(2026, 6, 1, 1, 0), zones={})).due
+
+
+# -- a run answers its own occurrence, not every one before its record (B7fde6b92db) -------------
+
+_NINE = 1_800_000_000.0 - 1_800_000_000.0 % DAY + 9 * 3600  # some day, 09:00 UTC
+
+
+def _daily(now: float, *runs: JD.Run) -> JD.Verdict:
+    job1 = tjob("daily", ("cron", "0 9 * * *"), missed="once", tz="UTC")
+    zones = {**_zones(), "UTC": UTC}
+    return JD.evaluate(
+        job1, tfacts(now, {"daily": runs}, created=_NINE - 30 * DAY, zones=zones, jid="daily")
+    )
+
+
+def _key(at: float) -> str:
+    return f"daily@{clock.iso_at(at)}"
+
+
+def test_an_occurrence_that_fell_due_during_a_late_run_is_still_due():
+    """08:59 starts yesterday's missed run, recorded at 09:01: today's 09:00 is not behind it."""
+    late = JD.Run(at=_NINE + 60, key=_key(_NINE - DAY))
+    v = _daily(_NINE + 300, late)
+    assert v.due and v.run_key == _key(_NINE), v
+
+
+def test_a_run_by_hand_answers_no_occurrence():
+    by_hand = JD.Run(at=_NINE + 120, key=f"daily@manual-{clock.iso_at(_NINE + 120)}")
+    yesterday = JD.Run(at=_NINE - 86000, key=_key(_NINE - DAY))
+    assert _daily(_NINE + 300, yesterday, by_hand).run_key == _key(_NINE)
+
+
+@pytest.mark.parametrize("key", [_key(_NINE), ""])
+def test_the_occurrence_a_run_answered_is_not_due_again(key):
+    """By the instant in its key; a run without a key answers what lay before its record."""
+    v = _daily(_NINE + 300, JD.Run(at=_NINE + 60, key=key))
+    assert not v.due and v.next_at == _NINE + DAY
+
+
+def test_a_run_of_an_older_occurrence_recorded_last_does_not_open_a_newer_one():
+    """Two clones merged: the record of the older occurrence came later."""
+    today, yesterday = JD.Run(_NINE + 30, _key(_NINE)), JD.Run(_NINE + 90, _key(_NINE - DAY))
+    assert not _daily(_NINE + 300, today, yesterday).due
+
+
+def test_an_instant_finer_than_its_key_is_answered_by_it():
+    """The key holds the instant rounded to the microsecond, and a job in a file counts from the
+    tick's clock, which is finer: in about every third case the instant is later than its key. It
+    never ran twice, since its key is known, but the verdict lost the time of the next run."""
+    job1 = tjob("t", ("every", "1h"), missed="once")
+    finer = 0
+    for n in range(60):
+        start = T0 + n * 0.0137137137
+        due = JD.evaluate(job1, tfacts(start + 3700, created=start))
+        assert due.due and due.scheduled is not None
+        finer += due.scheduled > clock.epoch(due.run_key.partition("@")[2])
+        runs = {"t": [ran(start + 3700, key=due.run_key)]}
+        done = JD.evaluate(job1, tfacts(start + 3800, runs, created=start))
+        assert not done.due and done.next_at == pytest.approx(start + 7200, abs=0.001), done
+        assert JD.evaluate(job1, tfacts(start + 7300, runs, created=start)).due, start
+    assert finer, "no case of the kind this test is about"
+
+
+def test_the_start_of_the_clock_is_no_occurrence_however_it_is_rounded():
+    """A new `every 1h` first runs an hour later, also when its start rounds up in a run key."""
+    job1 = tjob("t", ("every", "1h"), missed="once")
+    up = 0
+    for n in range(60):
+        start = T0 + n * 0.0137137137
+        up += clock.epoch(clock.iso_at(start)) > start
+        v = JD.evaluate(job1, tfacts(start + 10, created=start))
+        assert not v.due and v.next_at == pytest.approx(start + 3600, abs=0.001), (start, v)
+    assert up, "no case of the kind this test is about"
+
+
+def test_an_occurrence_right_after_the_first_sighting_is_not_rounded_away():
+    """Seen a tenth of a microsecond before 09:00: that occurrence is still ahead of it."""
+    f = tfacts(_NINE + 1, zones={**_zones(), "UTC": UTC}, jid="daily")
+    seen = _NINE - 2.4e-7
+    assert seen < _NINE and clock.iso_at(seen) == clock.iso_at(_NINE)
+    job1 = tjob("daily", ("cron", "0 9 * * *"), missed="once", tz="UTC")
+    v = JD.evaluate(job1, replace(f, first_seen={"daily": seen}, counts_from={"daily": seen}))
+    assert v.due and v.run_key == _key(_NINE), v

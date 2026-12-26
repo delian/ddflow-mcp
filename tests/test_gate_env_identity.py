@@ -20,7 +20,7 @@ from ddflow.config import Config
 from ddflow.services import bisect, onboard_tests, pins, repro_facts, reprocheck, smoke
 from ddflow.services import gates as G
 from ddflow.services.ci.runner_stages import stage_env
-from ddflow.services.gateenv import child_env
+from ddflow.services.gateenv import child_env, without_git_identity
 from ddflow.services.lane_headless import IDENTITY_ENV
 
 #: Spelled out here, not imported: on unfixed code this file must still collect and FAIL.
@@ -103,6 +103,59 @@ def test_a_pin_recipe_does_not_see_the_lanes_git_identity(tmp_path):
     recipe = pins.Recipe(name="r", files=("x",), check=argv, regen=argv)
     got = pins._run(tmp_path, argv, recipe, 60, write=False)
     assert got.stdout.strip() == "[]", got.stdout
+
+
+KEPT = "import os, sys; sys.exit(0 if os.environ.get('GIT_AUTHOR_NAME') == 'lane' and 'GIT_AUTHOR_EMAIL' not in os.environ else 1)"
+KEPT_LINE = f"{shlex.quote(sys.executable)} -c {shlex.quote(KEPT)}"
+
+
+def _bisect(project, elsewhere):
+    return bisect.command_probe(KEPT_LINE + " {tests}", project)(["x"]) is True
+
+
+def _onboarding(project, elsewhere):
+    return onboard_tests._run_bounded(KEPT_LINE, elsewhere, 60, project)[0] == 0
+
+
+def _repro_line(project, elsewhere):
+    return reprocheck._one_run(elsewhere, elsewhere / "out", KEPT_LINE, 1000, 60, project)[0] == 0
+
+
+def _smoke(project, elsewhere):
+    budget = smoke._Budget(60, lambda: 0)
+    return smoke._run([sys.executable, "-c", KEPT], project, budget)[0].returncode == 0
+
+
+def _pin(project, elsewhere):
+    argv = (sys.executable, "-c", KEPT)
+    recipe = pins.Recipe(name="r", files=("x",), check=argv, regen=argv)
+    return pins._run(project, argv, recipe, 60, write=False).returncode == 0
+
+
+def _bundle(project, elsewhere):
+    (elsewhere / "test_kept.py").write_text(
+        "import os\n\ndef test_kept():\n    assert os.environ['GIT_AUTHOR_NAME'] == 'lane'\n"
+        "    assert 'GIT_AUTHOR_EMAIL' not in os.environ\n"
+    )
+    return repro_facts.test_run(project, "test_kept.py", 4000, 120)["exit_code"] == 0
+
+
+@pytest.mark.parametrize("probe", [_bisect, _onboarding, _repro_line, _smoke, _pin, _bundle])
+def test_every_direct_probe_keeps_what_the_project_keeps(tmp_path, monkeypatch, probe):
+    """Bug Ba59d3a0890: a project whose tests commit with the environment's identity names it in
+    [gates].keep_env; its gate passed and a bisect of the same tests failed by itself."""
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    (project / ".ddflow").mkdir(parents=True)
+    elsewhere.mkdir()
+    (project / ".ddflow" / "config.toml").write_text('[gates]\nkeep_env = ["GIT_AUTHOR_NAME"]\n')
+    monkeypatch.chdir(elsewhere)
+    assert probe(project, elsewhere)
+
+
+def test_a_config_that_cannot_be_read_keeps_nothing(tmp_path):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("[gates\n")
+    assert not set(without_git_identity(tmp_path)) & set(IDENTITY)
 
 
 def test_the_suite_itself_drops_an_inherited_git_identity(tmp_path: Path):

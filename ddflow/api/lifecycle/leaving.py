@@ -29,6 +29,7 @@ from __future__ import annotations
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +38,11 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import gates as GD
 from ...services import leases as L
 from ...services import orchestrator as ORCH
 from ...services import pause_note as HO
+from ...services.completion import changed_paths
 from ...services.lanes import exit_report as XR
 from ...services.logview import transaction_state
 from .._base import _load_fresh
@@ -152,7 +155,9 @@ def _record(
     nothing and comes back as ``{"stopped": row}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
-    owing = HO.owed(fold(log.read_all(), strict=False), cfg, it.id, CLOCK.wall())
+    state = fold(log.read_all(), strict=False)
+    change = {"defs": GD.load_gates(repo, cfg), "diff": partial(changed_paths, repo, it)}
+    owing = HO.owed(state, cfg, it.id, CLOCK.wall(), repo=repo, **change)
     step = next_step.strip() or HO.default_next(it.id, owing)
     lease = it.lease
     with transaction_state(log):

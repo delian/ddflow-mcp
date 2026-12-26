@@ -34,6 +34,7 @@ from typing import Any
 
 from ..adapters.embed import static_model as _adapter_static_model
 from ..config import Config
+from ..core.redact import without_private
 from .cmdrunner import CommandRunner, Declared, executable_missing
 
 #: The model2vec class, imported at first use (it drags in numpy, joblib and tokenizers, seconds
@@ -102,15 +103,16 @@ def backend(cfg: Config) -> str:
 
 
 def embed(repo: Path, cfg: Config, texts: Sequence[str]) -> Embedding:
-    """Embed `texts`, in order. Never raises for the backend's own trouble."""
+    """Embed `texts`, in order, each without its private spans: the backend can be a command that
+    sends them off this machine (Bfa3be6efed). Never raises for the backend's own trouble."""
     which = backend(cfg)
     if not which:
         return _unavailable("no embedder configured: set [rag].command or [rag].model_dir")
     if not texts:
         return Embedding(True, (), "", which)
     if which == COMPANION:
-        return _companion(repo, cfg, list(texts))
-    return _model2vec(cfg, list(texts))
+        return _companion(repo, cfg, [without_private(t) for t in texts])
+    return _model2vec(cfg, [without_private(t) for t in texts])
 
 
 def _companion(repo: Path, cfg: Config, texts: list[str]) -> Embedding:

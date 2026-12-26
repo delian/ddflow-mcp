@@ -53,6 +53,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     scan_kilo,
 )
 from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
+from .window_choice import description as window_description
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -192,11 +193,7 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         options.append(
             {
                 "label": window_label(row["id"]),
-                "description": (
-                    f"approve this command AND pre-authorise the generic T2 class for "
-                    f"{WINDOW_CHOICE_HOURS}h: sets approvals.standing_window_s and switches on "
-                    f"the generic approvals.policy rules"
-                ),
+                "description": window_description(cfg),
             }
         )
     return {
@@ -563,6 +560,8 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
     the same question does not undo it."""
     if row.get("type") == E.QUESTION:
+        if row.get("opened_window"):  # a question offers no window
+            return False
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
@@ -649,16 +648,16 @@ def attest(
     # The standing-window choice re-opens the window (B6e5e17ccda): its answer anchors
     # `policy.window_start`, so the operator re-arming a lapsed window re-opens it. When no
     # repo names where to write the config the window is not enabled, so it must not anchor.
-    opened_window = hit.answer == window_label(ask_id) and repo is not None
+    chose_window = row["type"] != E.QUESTION and hit.answer == window_label(ask_id)
     try:
         E.answer(
             log, cfg, ask_id, outcome, actor=actor, digest=row["digest"], text=text,
-            via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now, window=opened_window,
+            via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now, window=chose_window and repo is not None,
         )  # fmt: skip
     except E.AskRefused as exc:
         return False, str(exc)
     tail = ""
-    if hit.answer == window_label(ask_id):
+    if chose_window:
         if repo is None:
             tail = "the standing window was not written: no repository path"
         else:

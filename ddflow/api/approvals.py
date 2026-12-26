@@ -20,12 +20,14 @@ from ..services.approvals import advice as AD
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
+from ..services.approvals import hints as HI
 from ..services.approvals import policy as PO
 from ..services.approvals import question as Q
 from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
+from ..services.gates import load_gates
 from ._base import _load, events_of
 from .ask_wake import ring
 
@@ -231,6 +233,10 @@ def approvals_request(
         recommend, why = mark.lower(), why or AD.clipped(cfg, reason)
     if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
         return O.refused("approvals.request", refused)
+    if verb == GS.VERB:
+        gdef = load_gates(repo, cfg).get(target)
+        if needless := GS.pointless(st, item, target, gdef):
+            return O.refused("approvals.request", needless)
     try:
         canon = Canon(verb=verb, agent=log.agent_id, item=item, target=target,
                       state=provider(st, item, target, {}))  # fmt: skip
@@ -249,7 +255,7 @@ def approvals_request(
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,
-        text=f"approval {filed.id} {word}: the operator approves it with `ddflow approvals approve {filed.id}`{note}",
+        text=f"approval {filed.id} {word}: the operator's answer: {HI.terminal_answer(filed.id, canon.site.min_level)}{note}",
     )  # fmt: skip
 
 
