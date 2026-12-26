@@ -444,7 +444,11 @@ footer, listed by `ddflow lanes --all`; the table is cut at `[output].max_rows` 
 footer, working lanes first); `stopped (done)`, `stopped (session ended, item unfinished)` and
 `stopped (reason unknown)`. The last is what a lapsed lease with no `session.ended` reads:
 the log does not say whether the context ran out or the process died, and `lanes` does not
-guess. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
+guess. A lane is `working`, not stopped, while it does something although its lease ran out or its
+session ended: work it wrote within the stale time (after an ended session only what an agent starts,
+not the outcome of a gate left running), or a process recorded for its item that still runs. After a
+run end that its supervisor recorded, only what started later counts. The detail then names the
+command that renews the lease. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
 
 `ddflow lanes fleet` is the durable registry: every agent the log has seen, past the lane
 window, with role, harness, model, items, lease and last stop reason, classed `failed`,
