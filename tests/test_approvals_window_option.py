@@ -123,14 +123,20 @@ def test_the_way_out_it_names_leaves_no_rule_on(log, cfg, repo, monkeypatch, own
     assert "revoke" not in text
 
 
-def test_a_list_held_in_the_environment_names_the_variable(repo, monkeypatch):
-    """No settings command beats it, so none may be offered as the way out."""
+def test_a_list_held_in_the_environment_is_emptied_there(log, cfg, repo, monkeypatch):
+    """No settings command beats the variable. Taking it away would uncover the list the choice has
+    just written, which may allow more: it has to be set to an empty list."""
     run_cli(repo, "init")
     monkeypatch.setenv("DDFLOW_APPROVALS_POLICY", "claim_unavailable")
-    held = Config.load(repo)
-    assert held.approvals.policy == ["claim_unavailable"]
-    text = WC.description(held)
-    assert "DDFLOW_APPROVALS_POLICY" in text and "ddflow config" not in text
+    text = WC.description(Config.load(repo))
+    assert _rules_said(text) == {"claim_unavailable"} and "ddflow config" not in text
+    _chosen(log, cfg, repo)
+    assert Config.load(repo).approvals.policy == ["claim_unavailable"]
+    ((name, value),) = re.findall(r"`(DDFLOW_\w+)=([^`]*)`", text)
+    monkeypatch.setenv(name, *shlex.split(value))
+    assert Config.load(repo).approvals.policy == []
+    monkeypatch.delenv(name)
+    assert len(Config.load(repo).approvals.policy) > 1  # what taking it away would have done
 
 
 def test_it_stays_short_enough_to_be_read(cfg):

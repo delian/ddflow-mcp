@@ -70,7 +70,8 @@ def description(cfg: Config) -> str:
     way = "run `ddflow config --set approvals.policy '[]'"
     way += f"{' --local' if held.startswith('local') else ''}` in your own terminal"
     if held.startswith("env"):
-        way = "take DDFLOW_APPROVALS_POLICY out of the environment ddflow runs in"
+        # empty, not removed: that would uncover the list the choice writes
+        way = "set `DDFLOW_APPROVALS_POLICY='[]'` where ddflow's agents run (do not remove it)"
     return (
         f"Approve this command. Also, for {hours:g} hours from now, let every agent in this project "
         f"do these without asking you, each at most {cfg.approvals.policy_max_uses} times for the "
