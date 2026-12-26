@@ -233,6 +233,15 @@ def files(
     return paths(repo, *args, timeout=timeout)
 
 
+def changed(repo: Path | str) -> list[str] | None:
+    """Tracked files whose working copy may differ from the index; None when git cannot say.
+
+    `git diff` reads the old content, so one missing blob fails it (Bf2ef1ebd82). `diff-files`
+    compares only what the index knows of each file: it can name one that did not change."""
+    exact = paths(repo, "diff", "--name-only", "--no-renames")
+    return exact if exact is not None else paths(repo, "diff-files", "--name-only")
+
+
 _FILE_KINDS: dict[str, tuple[str, ...]] = {
     "tracked": ("--cached",),
     "untracked": ("--others", "--exclude-standard"),

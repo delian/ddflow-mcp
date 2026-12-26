@@ -12,7 +12,7 @@ from ...core.bookkeeping import STATE_EXCLUDE, is_state
 from ...core.digest import content_digest
 from ...infra import git as GIT
 from ...infra import worktree as W
-from .working_files import changed_files, hash_ids
+from .working_files import hash_ids
 
 #: How many untracked files `tree_fingerprint` will hash before giving up on content
 #: and falling back to their names alone. `--exclude-standard` already drops anything
@@ -426,7 +426,7 @@ def worktree_entries(cwd: Path | str) -> TreeEntries | None:
         return None
     root = Path(top.out)
     index = _git_z(root, "ls-files", "-s", "-z")
-    changed = changed_files(root)
+    changed = GIT.changed(root)
     untracked = GIT.files(root, "untracked")
     if index is None or changed is None or untracked is None:
         return None

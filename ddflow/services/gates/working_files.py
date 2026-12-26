@@ -1,13 +1,12 @@
-"""What git can say of a working copy without writing to the store: which tracked files changed, and
-the blob ids of files. Read by `evidence`, which names a tree by its content.
+"""The blob ids of working files, asked of git without writing to the store. Read by `evidence`,
+which names a tree by its content.
 
-Ports and adapters: git only, through `infra.git` and `infra.worktree`."""
+Ports and adapters: git only, through `infra.worktree`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from ...infra import git as GIT
 from ...infra import worktree as W
 
 #: Paths per `git hash-object` call.
@@ -32,17 +31,3 @@ def hash_ids(cwd: Path, paths: list[str]) -> list[str] | None:
             return None
         ids += got
     return ids
-
-
-def changed_files(root: Path) -> list[str] | None:
-    """Tracked files whose working copy may differ from the index; None when git cannot say.
-
-    `git diff` reads the old content, so one missing blob fails it (Bf2ef1ebd82). `diff-files`
-    compares only what the index knows of each file: it can name one that did not change, whose
-    hash is then the one the index holds."""
-    exact = GIT.run(root, "diff", "--name-only", "-z", "--no-renames", binary=True).paths()
-    return (
-        exact
-        if exact is not None
-        else GIT.run(root, "diff-files", "--name-only", "-z", binary=True).paths()
-    )
