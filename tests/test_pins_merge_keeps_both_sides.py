@@ -10,6 +10,7 @@ import re
 import pytest
 
 from ddflow.core.digest import content_digest
+from ddflow.infra.fsio import Managed
 from ddflow.services import pins_conflict as CF
 from ddflow.services import pins_merge as PM
 from ddflow.services import pins_text as T
@@ -361,3 +362,28 @@ def test_text_both_sides_changed_alike_is_no_conflict(now):
     )
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     assert (out.decode(), conflicted) == (three[0], False)
+
+
+def test_a_managed_block_is_stamped_its_own_way():
+    """`fsio.Managed` counts the last newline into its stamp, README's regions do not."""
+    region = Managed("rules")
+
+    def page(*names: str) -> str:
+        rows = "".join(f"| `{n}` | 1 |\n" for n in names)
+        return region.render(f"| R | N |\n|---|---|\n{rows}")
+
+    out, conflicted = T.merge_pin_text(
+        *(x.encode() for x in (page("a", "b", "z"), page("a", "z"), page("a", "c", "z")))
+    )
+    assert (out.decode(), conflicted) == (page("a", "b", "c", "z"), False)
+    assert region.state(out.decode()) == region.state(page("a", "z")) != "edited"
+
+
+@pytest.mark.parametrize("edited", [0, 2], ids=["ours", "theirs"])
+def test_a_block_edited_by_hand_does_not_come_out_with_a_clean_stamp(edited):
+    pages = [_page(BASE | {"b.x": "x"}), _page(BASE), _page(BASE | {"b.y": "y"})]
+    pages[edited] = pages[edited].replace("| `a.one` | `1` |", "| `a.one` | `by hand` |")
+    out = T.merge_pin_text(*(x.encode() for x in pages))[0].decode()
+    assert "by hand" in out and "`b.x`" in out and "`b.y`" in out
+    sha, body = re.search(r"sha=(\w+) -->\n(.*)\n<!-- ddflow:end", out, re.S).groups()
+    assert content_digest(body, length=12) != sha

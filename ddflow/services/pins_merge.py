@@ -1,9 +1,9 @@
 """The git side of pin regeneration: a merge driver and a post-merge hook (DX-pins-regenerate).
 
 Two branches that each re-record the same pin file conflict in it. The driver merges the prose
-of a mixed file normally and keeps our side of the generated regions, so the merge does not stop
-over them (the tree is not complete while it runs, so it cannot regenerate); a prose conflict
-both sides made stays a conflict. The post-merge hook, which runs once the tree is final,
+of a mixed file normally and the generated regions row by row, so the merge rarely stops over
+them (the tree is not complete while it runs, so it cannot regenerate); a sentence both sides
+reworded stays a conflict, in prose and in a region. The post-merge hook, which runs once the tree is final,
 regenerates the stale pins and folds them into the merge commit.
 """
 
@@ -27,10 +27,11 @@ HOOK_MARK = "# DDFLOW-PINS-HOOK v1 -- managed by `ddflow pins regenerate --insta
 
 
 def merge_driver(paths: str | list[str]) -> int:
-    """`git merge` driver for a pin file (the file at `ours` is the result): the prose of the
-    three versions merged, our side of the generated regions kept; the post-merge hook then
-    re-records every stale pin. ``paths`` is what git passes (`%A %O %B`: ours, the common
-    ancestor, theirs); a lone path keeps ours. 1 (a conflict) only for prose both sides edited."""
+    """`git merge` driver for a pin file (the file at `ours` is the result): prose merged as git
+    does, a generated region both sides changed merged row by row (`pins_text`); the post-merge
+    hook then re-records every stale pin. ``paths`` is what git passes (`%A %O %B`: ours, the
+    common ancestor, theirs); a lone path keeps ours. 1 (a conflict) for prose both sides edited, and
+    for generated text both reworded, where it says that `pins regenerate` settles it."""
     given = [paths] if isinstance(paths, str) else list(paths)
     ours, base, theirs = [*given, "", "", ""][:3]
     if not Path(ours or "-").exists():

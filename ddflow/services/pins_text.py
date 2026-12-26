@@ -154,6 +154,24 @@ def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
     return lost + "".join(sorted(out, key=name) if in_order and rows_only else out)
 
 
+def _stamped(head: str, rest: str, sides: list[str]) -> str:
+    """Our begin marker ``head`` with the stamp of the merged ``rest``, in the way both sides are
+    stamped: over the body with its last newline (`fsio.Managed`) or without (README's regions).
+    A side that does not match its stamp was edited by hand; the old stamp stays, and says so."""
+
+    def digest(block: str, end: int) -> str:
+        body = block.rsplit("\n", 1)[0] + "\n"
+        return content_digest(body[: len(body) - end])
+
+    for end in (0, 1):
+        if all(
+            (sha := _SHA.search(x)) and digest(x.partition("\n")[2], end).startswith(sha[0])
+            for x in sides
+        ):
+            return _SHA.sub(lambda m: digest(rest, end)[: len(m[0])], head)  # noqa: B023
+    return head
+
+
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says."""
     if not all(_OWN_LINES.fullmatch(x) for x in (ours, base, theirs)):
@@ -168,9 +186,8 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows))
     rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
     rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
-    # the stamp of what `pins regenerate` starts from: our side of a conflict left in it
-    body = take_side(rest, "ours").rsplit("\n", 1)[0]
-    return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
+    # stamped as what `pins regenerate` starts from: our side of a conflict left in it
+    return _stamped(head, take_side(rest, "ours"), [ours, theirs]) + "\n" + rest
 
 
 def _block_of(ours: str, base: str, theirs: str) -> str:
@@ -245,7 +262,7 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
 
 def merge_into(ours: Path, base: Path, theirs: Path) -> bool:
     """The git merge driver's job on the three files it is given: the result replaces ``ours``.
-    True when a prose conflict remains in it."""
+    True when a conflict remains in it: prose, or generated text, that both sides reworded."""
     result, conflicted = merge_pin_text(ours.read_bytes(), base.read_bytes(), theirs.read_bytes())
     ours.write_bytes(result)
     return conflicted
