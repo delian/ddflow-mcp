@@ -347,12 +347,25 @@ class _GuardWatch:
             self._timer.start()
 
     def settle(self) -> None:
-        if self._done.is_set() or self._watch is None:
-            return  # the run is over: it is not said of a lane that nobody can look at any more
-        verdict = self._watch.verdict(self._watch.asked_at + self._watch.grace_s)
+        if self._watch is not None and not self._done.is_set():
+            self._judge(self._watch.asked_at + self._watch.grace_s)
+
+    def ended(self, exit_code: int | None, signals: list[str]) -> None:
+        """The run is over. One shorter than the grace time is judged now: a client that exited by
+        itself with 0 waited for its hooks, so no later mark can come. After a stop or a crash a check
+        may have been cut off, so nothing is said."""
+        if exit_code == 0 and not signals and self._watch is not None:
+            self._judge(float("inf"), over=True)
+
+    def _judge(self, now: float, over: bool = False) -> None:
+        verdict = self._watch.verdict(now)
+        if not verdict:
+            return
         why = GD.why(verdict)
-        what = "it goes on, not guarded"
-        if why and self._full:  # first: no failed write may keep it running
+        what = f"it goes on, guard {verdict}"
+        if over:
+            what = "it has ended" + (", with full access all the time" if self._full else "")
+        elif why and self._full:  # first: no failed write may keep it running
             what = "it has full access, so it was stopped"
             self._stop(GD.SIGNAL, GD.SIGNAL, why)
         try:
@@ -515,6 +528,7 @@ def supervise(repo: Path, lane: str) -> int:
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
+    guard.ended(status.exit_code, signals)
     end_failed = ""
     try:
         data = r.end_record(

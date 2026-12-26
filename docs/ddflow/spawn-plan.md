@@ -164,6 +164,9 @@ raise it on a host that starts processes slowly), the guard did not run:
 When the lane's home takes no file (a full disk), the mark cannot be left either: that is shown as `guard
 not proven`, never as a guard that did not run. A lane with `full_access` is stopped for it all the same.
 
+A run that ends by itself with exit 0 before that time is judged at its end; one that crashed or was
+stopped so early is not, since the check may have been cut off.
+
 A lane whose client has no blocking hook at all (`detect`) was never called guarded and is not judged.
 
 ## Results back to the master (AA-spawn-result)

@@ -8,9 +8,12 @@ import threading
 from types import SimpleNamespace as NS
 
 import pytest
+from _wait import scaled, wait_until
 from test_lane_hooks import _isolated_git, approved, tree  # noqa: F401 -- fixtures
+from test_spawn_run import _clean_env, _wrapper, proj, run, spawn  # noqa: F401 -- fixtures
 
 from ddflow.api import spawn_supervise as S
+from ddflow.config import Config
 from ddflow.infra import proc as P
 from ddflow.services import inbox as IB
 from ddflow.services.lanes import ended as EN
@@ -117,7 +120,7 @@ def test_a_full_access_lane_is_stopped_and_any_other_goes_on_not_guarded(
     assert stops == ([(GD.SIGNAL, GD.SIGNAL, GD.WHY)] if full_access else [])
     (told,) = IB.pending(repo, "coord")
     assert "lane-x" in told.text
-    assert ("was stopped" if full_access else "goes on, not guarded") in told.text
+    assert ("was stopped" if full_access else "goes on, guard not loaded") in told.text
 
 
 def test_a_lane_whose_guard_ran_is_left_alone(tree, monkeypatch):  # noqa: F811
@@ -193,11 +196,52 @@ def test_a_home_that_takes_no_file_is_not_called_an_unloaded_guard(
     assert [a[2] for a in stops] == ([GD.why(GD.UNPROVEN)] if full_access else [])
     (told,) = IB.pending(repo, "coord")
     assert "cannot be told" in told.text and GD.WHY not in told.text
+    assert "not guarded" not in told.text and "not loaded" not in told.text
+
+
+@pytest.mark.parametrize(
+    "ran,code,signals",
+    [(False, 0, []), (True, 0, []), (False, 1, []), (False, None, []), (False, 0, ["stopped"])],
+)
+def test_a_run_shorter_than_the_grace_time_is_judged_at_its_end(
+    tree,  # noqa: F811
+    ran,
+    code,
+    signals,
+):
+    """A client that exited by itself waited for its hooks: no mark then means no guard. After a
+    crash or a stop the check may have been cut off, and nothing is said."""
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    e = REG.read(repo, "lane-x")
+    w = S._GuardWatch(repo, e, True, lambda *a: pytest.fail("stopped"), threading.Event(), 60)
+    w.event(tool())
+    if ran:
+        ask_guard(home)
+    w.close()
+    w.ended(code, signals)
+    want = "" if code != 0 or signals else GD.LOADED if ran else GD.NOT_LOADED
+    assert REG.read(repo, "lane-x").guard == want
+    told = IB.pending(repo, "coord")
+    assert len(told) == (want == GD.NOT_LOADED)
+    assert all("has ended, with full access" in m.text for m in told)
+
+
+def test_a_judgement_is_told_once(tree):  # noqa: F811
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    e = REG.read(repo, "lane-x")
+    w = S._GuardWatch(repo, e, False, lambda *a: None, threading.Event(), 0.05)
+    w.event(tool())
+    w._timer.join(10)
+    w.close()
+    w.ended(0, [])
+    assert len(IB.pending(repo, "coord")) == 1
 
 
 def test_the_grace_time_is_the_operators_to_set(tree):  # noqa: F811
-    from ddflow.config import Config
-
     repo, _wt, _home = tree
     assert Config.load(repo).lanes.guard_grace_s == 60
     w = LH.watch(prepared(tree), 300)
@@ -308,3 +352,36 @@ def test_status_says_that_a_lane_is_not_guarded(repo):
     ]
     assert "NOT GUARDED" not in next(ln for ln in rows if ln.startswith("lane-y:"))
     assert json.loads(run_cli(repo, "--json", "spawn", "status", "lane-x")[1])["lane"]["guard"]
+
+
+# --- the whole supervisor, over the fake agent of tests/test_spawn_run.py ---
+
+
+@pytest.fixture
+def quick_lane(proj, tmp_path):  # noqa: F811
+    """A lane whose client edits a file, never calls the hook, and exits 0 at once."""
+    _wrapper(tmp_path, hang=False)
+    rows = [
+        {"type": "system", "subtype": "init", "session_id": "s-1"},
+        {"type": "tool", "name": "Edit"},
+        {"type": "result", "cost": 0.0},
+    ]
+    (tmp_path / "recording.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    rules = proj / Config().lanes.stream_rules_dir / "claude.toml"
+    rules.write_text(
+        rules.read_text() + '\n[[rule]]\nemit = "tool"\nwhen = { path = "type", equals = "tool" }\n'
+        'fields = { name = "name" }\n'
+    )
+    return proj
+
+
+def test_a_real_run_that_ends_at_once_is_shown_as_not_guarded(quick_lane):
+    code, got, raw = run(quick_lane)
+    assert code == 0, raw
+    lane = got["lane"]["id"]
+
+    def state():
+        return spawn(quick_lane, "status", lane)[1]["lane"].get("state")
+
+    wait_until(lambda: state() == "ended", scaled(90))
+    assert REG.read(quick_lane, lane).guard == GD.NOT_LOADED
