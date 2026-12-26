@@ -314,6 +314,6 @@ def test_a_line_only_they_added_beside_one_we_reworded_is_kept():
         page("Our words."), page("The words."), page("The words.", "And risks.")
     )
     assert b"Our words.\nAnd risks.\n" in out and b"The words." not in out
-    both = page("Our words."), page("The words."), page("Their words.", "And risks.")
-    out, _ = T.merge_pin_text(*both)
-    assert b"Our words.\nAnd risks.\n" in out and b"Their words." not in out
+    for theirs in (("Their words.", "And risks."), ("And risks.", "Their words.")):  # any order
+        out, _ = T.merge_pin_text(page("Our words."), page("The words."), page(*theirs))
+        assert b"Our words.\nAnd risks.\n" in out and b"Their words." not in out

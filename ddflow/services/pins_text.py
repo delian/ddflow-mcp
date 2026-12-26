@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
+from difflib import SequenceMatcher
 from functools import partial
 from pathlib import Path
 
@@ -135,13 +136,13 @@ def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) 
             out.append(now[key])
     have = {name(x) for x in ours}
     new = [x for x in theirs if name(x) not in have | set(was)]
-    # a line of the base neither side has is one both reworded: ours is there, theirs is not added
-    both = sum(not x.startswith("|") and name(x) not in have and name(x) not in now for x in base)
-    for line in new:
-        if line.startswith("|") or both == 0:
-            out.append(line)
-        else:
-            both -= 1
+    # a line of the base neither side has is one both reworded: ours is there, and of their new
+    # lines the one most like it is not added
+    for line in base:
+        said = [x for x in new if not x.startswith("|")]
+        if said and not line.startswith("|") and name(line) not in have | set(now):
+            new.remove(max(said, key=lambda x, was=line: SequenceMatcher(None, was, x).ratio()))
+    out += new
     rows_only = all(x.startswith("|") for x in out)
     return "".join(sorted(out, key=name) if in_order and rows_only else out)
 

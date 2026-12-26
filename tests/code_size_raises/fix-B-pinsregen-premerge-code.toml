@@ -1,2 +1,2 @@
-bytes = 6486
+bytes = 6609
 reason = "Merge a generated table row by row when both sides changed it, instead of dropping one side."
