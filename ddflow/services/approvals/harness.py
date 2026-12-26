@@ -53,6 +53,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     scan_kilo,
 )
 from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
+from .window_choice import description as window_description
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -192,11 +193,7 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         options.append(
             {
                 "label": window_label(row["id"]),
-                "description": (
-                    f"approve this command AND pre-authorise the generic T2 class for "
-                    f"{WINDOW_CHOICE_HOURS}h: sets approvals.standing_window_s and switches on "
-                    f"the generic approvals.policy rules"
-                ),
+                "description": window_description(cfg),
             }
         )
     return {
