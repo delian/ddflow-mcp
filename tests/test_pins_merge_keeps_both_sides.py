@@ -197,6 +197,48 @@ def test_tools_of_one_group_are_not_taken_for_one_row(ours, theirs, want):
     assert out.decode() == _tools(*want)
 
 
+@pytest.mark.parametrize(
+    ("ours", "theirs", "want"),
+    [
+        (  # both move one tool, to different tiers: ours stays, and is what is counted
+            [("Queue", "next", "standard"), B, Z],
+            [("Queue", "next", "all"), B, Z],
+            [("Queue", "next", "standard"), B, Z],
+        ),
+        (  # both add the same tool, and one more each
+            [A, B, ("Queue", "same", "all"), ("Rules", "mine", "core"), Z],
+            [A, B, ("Queue", "same", "all"), Z, ("Rules", "yours", "standard")],
+            [
+                A,
+                B,
+                ("Queue", "same", "all"),
+                ("Rules", "mine", "core"),
+                Z,
+                ("Rules", "yours", "standard"),
+            ],
+        ),
+        (
+            [A, Z],
+            [A, Z, ("Rules", "new", "core")],
+            [A, Z, ("Rules", "new", "core")],
+        ),  # both drop one
+    ],
+)
+def test_the_totals_are_those_of_the_rows_that_are_there(ours, theirs, want):
+    out, conflicted = T.merge_pin_text(*(_tools(*r).encode() for r in (ours, [A, B, Z], theirs)))
+    assert (out.decode(), conflicted) == (_tools(*want), False)
+
+
+def test_a_total_nothing_in_the_table_explains_stays_ours():
+    def page(rows: int, note: int) -> bytes:
+        body = f"{rows} tools, {note} of them slow\n\n| Tool | N |\n|---|---|\n"
+        body += "".join(f"| `{'abcdefgh'[i]}` | 1 |\n" for i in range(rows))
+        return f"<!-- ddflow:begin T sha=0 -->\n{body}<!-- ddflow:end T -->\n".encode()
+
+    out, _ = T.merge_pin_text(page(4, 91), page(3, 90), page(5, 92))
+    assert b"5 tools, 91 of them slow" in out
+
+
 def test_a_new_section_counts_too():
     """README/knobs: `N knobs across M sections`, in the block and in the page's first lines."""
 

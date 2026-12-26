@@ -67,31 +67,50 @@ def _identity(blocks: Iterable[str]) -> Callable[[str], str]:
     return lambda x: "|".join(_cells(x)[:width]) if x.startswith("|") else _NUMBER.sub("#", x)
 
 
-def _count(block: str) -> int:
-    """The rows of a block's tables: not a table's header, nor the line under it."""
-    heads = len(re.findall(r"^\|[-:| ]+$", block, re.M))
-    return len(re.findall(r"^\|", block, re.M)) - 2 * heads
+def _rows(block: str) -> list[list[str]]:
+    """The cells of each row of a block's tables, less the header and the line under it."""
+    lines = block.split("\n")
+    rule = {n for n, x in enumerate(lines) if re.fullmatch(r"\|[-:| ]+", x)}
+    head = {n - 1 for n in rule}
+    return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
 
 
-def _recounted(text: str, sides: list[tuple[str, int]], rows: int) -> str:
-    """``text`` with the lines that state a table's row count corrected, ``sides`` being (its text,
-    its rows) for ours, the base and theirs. A line counts when each side has it with its own
-    count, so a number that only happens to be the same stays. The count becomes ``rows``; what
-    else the line counts (sections, rows of a tier) moves by what both sides changed: right unless
-    both made the same change, and then the pin check, which renders the page, says stale."""
+def _tallies(line: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
+    """What ``line`` may be counting, each as its count in every one of ``tables``: the rows, the
+    sections (`a` of `a.one`), or the rows with a value the line names ("2 in the `core` tier")."""
+    named = {(n, c) for rows in tables for r in rows for n, c in enumerate(r) if c and c in line}
+    return [
+        tuple(map(len, tables)),
+        tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables),
+        *(
+            tuple(sum(r[n : n + 1] == [c] for r in rows) for rows in tables)
+            for n, c in sorted(named)
+        ),
+    ]
+
+
+def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
+    """``text`` with the lines that state a table's row count corrected to the ``merged`` block,
+    ``sides`` being (its text, its block) for ours, the base and theirs. A line is one of those
+    when each side has it with its own count, so a number that only happens to be the same stays.
+    Each of its numbers is made the tally that it was on all three sides; one that no tally of
+    the table explains stays ours."""
+    tables = [_rows(b) for b in (*(b for _, b in sides), merged)]
     stated: dict[str, list[list[int]]] = {}
-    for side, n in sides:
+    for (side, _), rows in zip(sides, tables, strict=False):
         for line in side.split("\n"):
             numbers = [int(x) for x in _NUMBER.findall(line)]
-            if n in numbers and not line.startswith("|"):
+            if len(rows) in numbers and not line.startswith("|"):
                 stated.setdefault(_NUMBER.sub("#", line), []).append(numbers)
 
     def corrected(line: str) -> str:
         said = stated.get(_NUMBER.sub("#", line), [])
         if line.startswith("|") or len(said) != len(sides):
             return line
-        own = tuple(n for _, n in sides)
-        new = iter([rows if at == own else at[0] - at[1] + at[2] for at in zip(*said, strict=True)])
+        tallies = _tallies(line, tables)
+        new = iter(
+            next((t[-1] for t in tallies if t[:-1] == at), at[0]) for at in zip(*said, strict=True)
+        )
         return _NUMBER.sub(lambda _: str(next(new)), line)
 
     return "\n".join(map(corrected, text.split("\n")))
@@ -126,7 +145,7 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
     hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows))
     rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
-    rest = _recounted(rest, [(x, _count(x)) for x in (o, b, t)], _count(rest))
+    rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
     body = rest.rsplit("\n", 1)[0]
     return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
 
@@ -196,8 +215,7 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
             continue  # dropped by a side, or by both
         kept = _block_of(o_blocks.get(name, ""), b_blocks.get(name, ""), t_blocks.get(name, ""))
         if name in o_blocks and name in b_blocks and name in t_blocks:
-            sides = [(_holed(x), _count(_blocks(x)[name])) for x in (o, b, t)]
-            text = _recounted(text, sides, _count(kept))
+            text = _recounted(text, [(_holed(x), _blocks(x)[name]) for x in (o, b, t)], kept)
         text = text.replace(_hole(name), kept)
     return text.encode(), code > 0
 
