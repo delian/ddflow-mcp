@@ -160,9 +160,11 @@ def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[
         ):  # `_TOKEN` also names a bare TOKEN  # no exemption below overrides a secret's name
             if value.strip().lower() not in _SWITCHES:
                 values.add(value)
-        elif "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):
+        elif len(value) < _MIN_VALUE or value.startswith(("/", "~")):
             continue
-        elif _IDENTITY_WORDS & set(upper.split("_")) or re.fullmatch("(?i)" + _UUID, value):
+        elif _IDENTITY_WORDS & set(upper.split("_")) or (
+            not upper.endswith(("SESSION_ID", "_SESSION")) and re.fullmatch("(?i)" + _UUID, value)
+        ):
             values.add(value)
     # as output can spell them: `repr(env)` in a traceback, a JSON document
     return sorted({s for v in values for s in (v, repr(v)[1:-1], json.dumps(v)[1:-1])})

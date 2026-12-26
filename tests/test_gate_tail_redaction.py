@@ -269,3 +269,43 @@ def test_a_shape_inside_a_value_does_not_leave_the_rest_of_it(
     monkeypatch.setenv("MY_TOKEN", value)
     stored = _stored(repo, f"env = {{'MY_TOKEN': '{value}'}}")
     assert "A1A1" not in stored and "private-tail" not in stored
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("BUILD_SESSION_ACCOUNT", "880011223344"), ("SESSION_CONTEXT", _new_id())],
+    ids=["an-account", "a-uuid"],
+)
+def test_session_in_a_name_exempts_a_session_id_only(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    assert value not in _stored(repo, f"got {value} instead")
+
+
+def test_a_scoped_commit_with_every_shard_refused_makes_no_empty_commit(repo: Path) -> None:
+    events, digest = repo / EC.EVENTS, "c" * 64
+    events.mkdir(parents=True, exist_ok=True)
+    blob = repo / EC.BLOBS / "cc" / f"{digest}.json"
+    blob.parent.mkdir(parents=True)
+    blob.write_text('"output"')
+    (events / "other.jsonl").write_text(json.dumps({"ref": f"sha256:{digest}"}) + "\n")
+    line = {"data": {"tail": _env_dump(_new_id()), "ref": f"sha256:{digest}"}}
+    (events / "mine.jsonl").write_text(json.dumps(line) + "\n")
+
+    _, note = EC.commit_shards(repo, "test", only=frozenset({"mine.jsonl"}))
+
+    empty = subprocess.run(
+        ["git", "-C", str(repo), "log", "--format=%H", "--diff-merges=off", "--name-only"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    count = subprocess.run(
+        ["git", "-C", str(repo), "rev-list", "--count", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "mine.jsonl" in note and digest in empty
+    assert count.strip() == "2"  # the first commit and the blob's: none without a file

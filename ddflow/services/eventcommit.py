@@ -308,7 +308,10 @@ def _commit_shards(
             taken, why = _commit_scoped_blobs(repo, taken, only, private, message, read_at)
             if why:
                 return "", why
-            made, why = _commit_on_head(repo, taken, private, message, read_at)
+            # every shard refused and the blobs landed on their own: no empty commit
+            made, why = (
+                _commit_on_head(repo, taken, private, message, read_at) if taken else ("", "")
+            )
             if why:
                 # evidence that landed on its own still needs the index brought up to it
                 landed = {p: d for p, d in everything.items() if p not in taken}
