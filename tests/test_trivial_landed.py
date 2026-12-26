@@ -354,3 +354,44 @@ def test_a_squashed_landing_is_judged_like_any_other(repo, text, trivial):
     it = _merge(repo)
     assert not W.git(repo, "merge-base", "--is-ancestor", it.merged_head, it.landed_after).ok
     assert _judged(repo)[0] is trivial
+
+
+def test_logic_written_while_syncing_is_the_items_own(repo):
+    """The sync's merge commit holds an edit that neither side had."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, "docs/a.md", "words\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.py", "u = 1\n")
+    _git(tree, "merge", "-q", "--no-commit", "--no-ff", W.default_branch(repo))
+    (tree / PATH).write_text("x = 2\n")
+    _git(tree, "add", PATH)
+    _git(tree, "commit", "-qm", "sync, and a change")
+    _git(repo, "add", "-A")
+    _commit(repo, PATH, "x = 2\n")
+    it = _merge(repo)
+    assert CO.changed_paths(repo, it) == ["docs/a.md"]
+    pipeline, reviewer = _docs_pipeline(repo)
+    assert pipeline == Config.load(repo).gates.task_pipeline and reviewer
+
+
+@pytest.mark.parametrize("logic", [True, False])
+def test_a_landing_recorded_by_hand_asks_the_branch_that_is_still_there(repo, logic):
+    it = _claimed(repo)
+    assert run_cli(repo, "update", "T1", "--add-globs", "docs/**", agent="a1")[0] == 0
+    tree = W.load_path(repo, it.worktree)
+    if logic:
+        _commit(tree, PATH, "x = 2\n")
+        _git(repo, "add", "-A")
+        _commit(repo, PATH, "x = 2\n")
+    _commit(tree, "docs/a.md", "words\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "docs/a.md", "words\n")
+    sha = W.rev(repo, "HEAD")
+    code, out, err = run_cli(repo, "update", "T1", "--landed", sha, agent="a1")
+    assert code == 0, out + err
+    it = _state(repo).items["T1"]
+    assert it.landed_after == sha and not it.merged_head and it.branch
+    pipeline, reviewer = _docs_pipeline(repo)
+    gates = Config.load(repo).gates
+    assert (pipeline == gates.task_pipeline) is logic and reviewer is logic

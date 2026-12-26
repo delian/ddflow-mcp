@@ -195,7 +195,8 @@ def _span_kind(cfg: Config, tree, span: tuple[str, str, list[str]], st: CS.Setti
     old, new, paths = span
     if st.tier == "python":  # the tier as it was before the knob: comments are not read
         return "python" if _ast_unchanged(tree, old, paths, directive=None, head=new) else ""
-    code = [p for p in paths if p not in _inert_paths(cfg, paths, st)]
+    inert = _inert_paths(cfg, paths, st)
+    code = [p for p in paths if p not in inert]
     kinds = [_path_kind(tree, (old, new), p, st) for p in code]
     if not code or not all(kinds):
         return ""

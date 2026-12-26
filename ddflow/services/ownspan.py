@@ -60,16 +60,20 @@ def own_fork(item: Item, tree: Path, base: str) -> str:
 
 
 def branch_paths(item: Item, repo: Path) -> list[str] | None:
-    """Every path the commits of the branch that `ddflow merge` landed changed, also those the base
-    held already, which the landed range cannot show. [] when there is no such record, or the item
-    is done (it was judged then); None when git cannot answer or the branch holds work of a side
-    branch."""
-    head, start = item.merged_head, item.base_sha
-    if not (head and start and item.landed_before) or item.state == "done":
+    """Every path the landed item's own commits changed, also those the base held already, which the
+    landed range cannot show: the branch `ddflow merge` recorded, or for a landing recorded by hand
+    the item's branch while it exists. [] when there is neither, or the item is done (it was
+    judged then); None when git cannot answer or the branch holds work of a side branch."""
+    start = item.base_sha
+    if not (start and item.landed_before) or item.state == "done":
+        return []
+    head = item.merged_head or (W.rev(repo, item.branch) if item.branch else "")
+    if not head:
         return []
     if _merged_side_work(repo, start, item.landed_before, head):
         return None
-    only = ("--first-parent", "--no-merges", "--no-renames", "--format=")
+    # of a merge commit, the files that differ from both sides: what was written while merging
+    only = ("--first-parent", "--diff-merges=combined", "--no-renames", "--format=")
     found = GIT.paths(repo, "log", *only, "--name-only", head, f"^{start}")
     return None if found is None else sorted({p for p in found if p and not is_log_layer(p)})
 
