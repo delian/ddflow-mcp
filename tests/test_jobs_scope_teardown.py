@@ -84,11 +84,13 @@ CODE = str(Path(__file__).resolve().parents[1])
 real = pytest.mark.skipif(not systemd_available(), reason="no systemd user manager here")
 
 
-def _scope_job(tmp_path, command: str, park: bool) -> tuple[str, Path]:
+def _scope_job(tmp_path, command: str, park: bool, env_path: str = "") -> tuple[str, Path]:
     """Run ``command`` as a job in a scope of its own; the unit and the log, once its wrapper is gone,
     so after the stop was asked, or was not."""
     name = U.unit_name("test", "teardown")
     argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={name}", "--"]
+    if env_path:  # the wrapper itself runs with this PATH
+        argv += ["/usr/bin/env", f"PATH={env_path}"]
     log = tmp_path / "outer.log"
     pid = J.launch(command, tmp_path, log, UnitPlan("auto", unit=name, argv=argv, park=park))
     wait_until(lambda: J.logged_exit(str(log)) is not None, scaled(30))
@@ -142,6 +144,18 @@ def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(tmp_path,
     assert _scope_job(tmp_path, _nested(tmp_path, 3, first=look), True)[0] == name
     assert _loaded(name)
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) == 0, scaled(30))
+
+
+@real
+def test_a_scope_nobody_could_look_into_is_left_alone(tmp_path):
+    """No grep on PATH: whether a nested job is there is unknown, so nothing is stopped."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for tool in ("sleep", "systemctl", "setsid", "sh"):
+        (tools / tool).symlink_to(shutil.which(tool))
+    name, _log = _scope_job(tmp_path, "setsid sleep 4 &", True, env_path=str(tools))
+    assert _loaded(name)
+    wait_until(lambda: not _loaded(name), scaled(30))
 
 
 @real
