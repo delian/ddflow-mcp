@@ -505,3 +505,20 @@ def test_a_run_nobody_watches_still_shows_the_request(harness):
 def test_only_a_chat_answer_is_attested(text):
     """`approvals approve` in a terminal records the answer itself: attest would find nothing."""
     assert "an answer given in the terminal is recorded already" in text
+
+
+@pytest.mark.parametrize(
+    ("cmd", "want"),
+    [
+        ("ddflow pause T --repo /x --next 'ddflow wait --approval Q'", ["/x", "/r"]),
+        ("ddflow pause T --next 'ddflow wait --approval Q --repo /x'", ["/r", "/x"]),
+        ("ddflow pause T --repo /x --next 'ddflow wait --approval Q --repo /y'", ["/x", "/y"]),
+        ("ddflow pause T --next 'ddflow wait --approval Q'", ["/r", "/r"]),
+    ],
+)
+def test_the_outer_and_the_saved_command_each_get_the_repo_they_lack(cmd, want):
+    """A project's own wording may name one of them: neither hides the other, none gets two."""
+    outer = shlex.split(H._name_repo(f"`{cmd}`", "/r").strip("`"))
+    saved = shlex.split(outer.pop(outer.index("--next") + 1))
+    for words, repo in zip((outer, saved), want, strict=True):
+        assert words.count("--repo") == 1 and words[words.index("--repo") + 1] == repo

@@ -128,12 +128,12 @@ def _name_repo(text: str, repo: Path | str) -> str:
     # backslash escapes, and a repo root containing a backslash would corrupt the command.
     def _add(m: re.Match[str]) -> str:
         span = m.group(0)
-        if "--repo" in span:
-            return span
-        if later := _LATER.search(span):  # a command kept for later is run from anywhere too
+        later = _LATER.search(span)  # a command kept for later is run from anywhere too
+        outer = span if later is None else span[: later.start()] + span[later.end() :]
+        if later and "--repo" not in later[1]:
             kept = shlex.quote(f"{later[1]} --repo {quoted}")
             span = f"{span[: later.start()]}--next {kept}{span[later.end() :]}"
-        return span[:-1] + f" --repo {quoted}`"
+        return span if "--repo" in outer else span[:-1] + f" --repo {quoted}`"
 
     return _CMD.sub(_add, text)
 
