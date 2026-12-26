@@ -1,0 +1,2 @@
+bytes = 3198
+reason = "New behaviour: the log reader removes the temporary files of killed writes, and only when the kernel says nobody has them open."

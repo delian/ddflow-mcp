@@ -4,7 +4,9 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+import copy
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from ...core import clock
@@ -21,23 +23,60 @@ from ...core.schedule import (
 from ...services import leases as L
 from ...services import waiting as WG
 from ...services import waits as WT
+from ...services.gates import running
+
+#: Why an item is not offered although it is free: `wait` waits for it, for it ends by itself.
+#: A claim that NAMES the item is not refused: an agent that paused takes its own item back while
+#: its check still runs, and over another's lapsed lease `claim` asks the operator anyway.
+STILL_RUNS = "a gate or review of it still runs"
+
+
+def _with_running(repo: Path, st, cfg, now: float | None):
+    """``st`` with the lapsed lease of every item whose gate or review still runs taken as live:
+    its holder waits for that run. So its slot and files are in use and it is not interrupted.
+
+    Known limit, tracked as B4d639b880d: an item RELEASED while its run goes on has no lease to
+    keep. `_reservation_hold` withholds the item itself, but its slot counts as free."""
+    now = time.time() if now is None else now
+    runs = running.running_since(repo)
+    grace = cfg.lease.grace_s
+    kept = {
+        i: replace(it, lease=replace(it.lease, renewed_at=now, expired_at=""))
+        for i, it in st.items.items()
+        if it.lease and not it.terminal and not it.lease.live(now, grace) and runs(i)
+    }
+    if not kept:
+        return st
+    out = copy.copy(st)
+    out.items = {**st.items, **kept}
+    return out
+
+
+def _occupied(repo: Path, st, cfg, now: float) -> dict:
+    """The leases that count as live, `_with_running`."""
+    return _with_running(repo, st, cfg, now).active_leases(now, cfg.lease.grace_s)
 
 
 def _reservation_hold(repo: Path, st, cfg, me: str, now: float | None = None):
-    """The `hold` hook for `plan`: an item reserved for a waiter in line is not offered.
+    """The `hold` hook for `plan`: an item is not offered while a gate or a review of it still
+    runs (whoever started it waits for it, whatever its lease says), nor when it is reserved for
+    a waiter in line.
 
     `claim` would refuse it, so `next` must not offer it. `plan` applies this BEFORE it
     cuts the ready list to the free slots and checks offered items against each other, so
     the slot it frees goes to the next item and nothing is blocked on an item that is not
-    in fact offered. None when reservations are off.
+    in fact offered.
     """
-
-    if cfg.lease.waiter_reservation_s <= 0:
-        return None
+    runs = running.running_since(repo)
+    reserves = cfg.lease.waiter_reservation_s > 0
     now = time.time() if now is None else now
     live = st.active_leases(now, cfg.lease.grace_s)
 
     def hold(i):
+        if runs(i.id):  # "resources": it frees itself when the run ends
+            return Blocked(i.id, "resources", STILL_RUNS)
+        if not reserves:
+            return None
         ahead = _reserved_for(repo, st, cfg, i, me, list(i.globs), live, now)
         if ahead is None:
             return None
