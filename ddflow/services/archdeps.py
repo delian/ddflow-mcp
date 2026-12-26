@@ -64,6 +64,8 @@ STDLIB_HOMES: dict[str, tuple[str, ...]] = {
         # the confinement wrapper: raw descriptor and process calls before it runs a command
         "ddflow.adapters.confine_exec",
         "ddflow.adapters.fsio_beneath",
+        # judges raw OS calls (flags, descriptors) before any other ddflow module is imported
+        "ddflow.adapters.unreviewed",
         # notes the shim's files before anything else is imported, so it can use no other module for it
         # (operator 2026-12-25, Q80a7521ccd)
         "ddflow.mcpshim.early",
