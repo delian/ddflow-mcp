@@ -86,10 +86,19 @@ def test_prose_both_sides_edited_is_still_a_conflict():
     assert b"`b.x`" in out and b"`b.y`" in out
 
 
-def test_a_block_on_one_line_is_kept_as_ours_and_breaks_nothing():
-    one = "<!-- ddflow:begin N sha=0 -->{}<!-- ddflow:end N -->\n"
-    three = (one.format(x).encode() for x in ("ours", "base", "theirs"))
-    assert T.merge_pin_text(*three) == (one.format("ours").encode(), False)
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<!-- ddflow:begin N sha=0 -->{}<!-- ddflow:end N -->\n",
+        "<!-- ddflow:begin N sha=0 -->| `a` | {} |\n| `z` | 1 |\n<!-- ddflow:end N -->\n",
+        "<!-- ddflow:begin N sha=0 -->\n| `a` | {} |\n| `z` | 1 |<!-- ddflow:end N -->\n",
+    ],
+    ids=["one line", "content after the begin marker", "content before the end marker"],
+)
+def test_a_block_whose_markers_share_a_line_is_kept_whole_as_ours(page):
+    """No recipe writes one: which part is a row cannot be told, so nothing is half merged."""
+    three = (page.format(x).encode() for x in ("ours", "base", "theirs"))
+    assert T.merge_pin_text(*three) == (page.format("ours").encode(), False)
 
 
 def test_a_count_of_something_else_is_left_alone():

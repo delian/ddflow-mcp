@@ -39,6 +39,8 @@ _BLOCK = re.compile(r"<!-- ddflow:begin (\S+)[^\n]*?-->.*?<!-- ddflow:end \1 -->
 
 # One hunk of `git merge-file --diff3`: ours, the base, theirs.
 _HUNK3 = re.compile(r"<{7} ours\n(.*?)\|{7} base\n(.*?)={7}\n(.*?)>{7} theirs\n", re.S)
+#: A block as a recipe writes it: each marker on a line of its own.
+_OWN_LINES = re.compile(r"<!-- [^\n>]*-->\n(?:.*\n)?<!-- [^\n>]*-->", re.S)
 _SHA = re.compile(r"(?<= sha=)[0-9a-f]+")
 
 
@@ -89,8 +91,8 @@ def _rows_of_both(m: re.Match[str]) -> str:
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says."""
-    if not all("\n" in x for x in (ours, base, theirs)):
-        return ours  # all on one line: no rows to tell apart
+    if not all(_OWN_LINES.fullmatch(x) for x in (ours, base, theirs)):
+        return ours  # content beside a marker: which part is a row cannot be told
     (head, o), (_, b), (_, t) = (x.split("\n", 1) for x in (ours, base, theirs))
     flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
     code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
