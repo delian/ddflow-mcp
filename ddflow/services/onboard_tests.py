@@ -100,13 +100,15 @@ def baseline(repo: Path, command: str, *, timeout: int = P.TIMEOUTS["suite_basel
                 -1,
                 f"could not make a detached worktree: {s.error.strip()}",
             )
-        return _measure(command, s.path, timeout, default)
+        return _measure(command, s.path, timeout, default, repo)
 
 
-def _measure(command: str, tmp: Path, timeout: int, default: str) -> Baseline:
+def _measure(
+    command: str, tmp: Path, timeout: int, default: str, project: Path | None = None
+) -> Baseline:
     """Run ``command`` in ``tmp`` and read the counts out of what it printed."""
     started = time.monotonic()
-    code, out = _run_bounded(command, tmp, timeout)
+    code, out = _run_bounded(command, tmp, timeout, project)
     seconds = time.monotonic() - started
     if code is None:
         return Baseline(command, False, -1, f"the command did not finish within {timeout}s")
@@ -132,8 +134,11 @@ def _measure(command: str, tmp: Path, timeout: int, default: str) -> Baseline:
     )
 
 
-def _run_bounded(command: str, cwd: Path, timeout: int) -> tuple[int | None, str]:
-    """(exit code, or None when it did not finish, merged output).
+def _run_bounded(
+    command: str, cwd: Path, timeout: int, project: Path | None = None
+) -> tuple[int | None, str]:
+    """(exit code, or None when it did not finish, merged output). ``project`` is the checkout
+    whose config applies (default: ``cwd``).
 
     The command is a shell line, so the process that must die on timeout is the whole
     GROUP: `subprocess.run` kills only the shell, and a grandchild (the runner and its
@@ -146,7 +151,7 @@ def _run_bounded(command: str, cwd: Path, timeout: int) -> tuple[int | None, str
         Declared(command, "onboarding: the detected test command the operator accepted"),
         timeout_s=timeout,
         cwd=cwd,
-        env=without_git_identity(),
+        env=without_git_identity(project or cwd),
         merge_stderr=True,
         check_installed=False,
     )
