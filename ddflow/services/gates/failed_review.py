@@ -332,6 +332,14 @@ def failed_review_blockers(
     if not rows:
         held = [FAILED_REVIEW_BLOCKER + "; ".join(by_hand)] if by_hand else []
         return held or _confirmed_blockers(state, cfg, it, defs)
+    return [_reviews_to_answer(cfg, item_id, rows, by_hand, notes)]
+
+
+def _reviews_to_answer(
+    cfg: Config, item_id: str, rows: list[str], by_hand: list[str], notes: list[str]
+) -> str:
+    """The blocker for ``rows``, reviews `ddflow review` runs, with what answers them, and beside them
+    the ones recorded by hand, each of which says that itself."""
     # The re-run a refusal names must be one that actually works (B-merge-refusal-says-delta-
     # is-free-of-max-rounds): `review triage` is always allowed, a true fix round is free of
     # max_rounds only when [review].fix_round_free allows it AND it addresses every finding,
@@ -342,16 +350,17 @@ def failed_review_blockers(
         if cfg.review.fix_round_free
         else ""
     )
-    return [
+    return (
         FAILED_REVIEW_BLOCKER
         + "; ".join([*by_hand, *rows])
         + ("".join(f". Note: {n}" for n in notes) if notes else "")
-        + f". Fix, then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
+        + (f". For {', '.join(r.split(' (')[0] for r in rows)}: fix" if by_hand else ". Fix")
+        + f", then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
         f"(always allowed) and, if the code changed, re-review with `ddflow review {item_id} "
         f'--gate <gate> --force --reason "..."`{fix_hint}, or the OPERATOR records the reason '
         f"with `ddflow gate skip {item_id} <gate> --reason ...` (a merge/complete `--force` "
         "does not lift it)."
-    ]
+    )
 
 
 def _confirmed_blockers(

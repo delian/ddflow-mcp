@@ -76,3 +76,4 @@ def test_both_kinds_of_failure_are_named_each_with_its_own_way_out(ready):
     text = _merge(ready)[1]
     assert "critic (" in text and "standards (" in text, text
     assert "ddflow review triage T1" in text and "gate record T1 standards" in text, text
+    assert "For critic: fix, then settle" in text, text  # there is nothing to triage on standards
