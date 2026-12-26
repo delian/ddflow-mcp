@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1276 knobs across 110 sections, every one documented in place and listed, with its default
+1278 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -182,6 +182,21 @@ line to `.ddflow/local/recovery-trigger.log` (the last pass). It does nothing wh
 false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the circuit breaker is
 open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
 `recover.trigger_budget_s` bound it.
+
+### A warm bytecode cache for a gate
+
+A command gate runs with an empty, private `PYTHONPYCACHEPREFIX`, so it can never run a stale
+pyc; the price is that every Python process of the command compiles every import again.
+`[gate.<id>] pycache_python = ".venv/bin/python"` names the interpreter the command uses (a
+path relative to where the gate runs, or a name on `PATH`). The gate then first compiles
+`[gates].pycache_warm` into its private cache with hash-checked pycs. Nothing is guessed from
+the command, and unset (the default) means no warm-up. Project modules are compiled, never
+imported; installed modules are imported, so their top-level code runs before the command. A
+command that mentions `check-hash-based-pycs` is left cold, and a warm-up that fails or times
+out is recorded in the evidence and changes no outcome.
+
+A `-O` on the command line is not read. For an optimized gate set `env = { PYTHONOPTIMIZE = "1" }`
+on the gate: the warm-up and the command then use the same cache files.
 
 ### All knobs
 

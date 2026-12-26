@@ -8,20 +8,37 @@ there is no second set of cpu thresholds and no second load sampling.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from ..config_sections.schedule import SHIPPED_MARKS
 from ..core.resources import Marks
 
 
-def _ordered(busy: float, over: float, higher_worse: bool) -> tuple[float, float]:
-    """A mistyped pair never inverts the band: overloaded is at least as bad as busy."""
-    return (busy, max(busy, over)) if higher_worse else (busy, min(busy, over))
+def _ordered(
+    busy: float, over: float, higher_worse: bool, *, over_set: bool
+) -> tuple[float, float]:
+    """The pair with busy no later than overloaded. In an inverted pair the mark somebody set stays and
+    the default moves to it (B2e1c21be43: a set overloaded mark was put off by a busy default); with
+    both set, the stricter one, overloaded, stays."""
+    if (busy > over) if higher_worse else (busy < over):
+        return (over, over) if over_set else (busy, busy)
+    return busy, over
 
 
-def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Marks:
-    """`signals` is `[schedule.signals]`, `section` the `[resources]` values (knob name -> value)."""
+def marks_of(cfg: Any) -> Marks:
+    """The marks of a loaded `Config`: a knob is set when any layer gave it, the default's value or not."""
+    given = {
+        k for k in section_of(cfg) if cfg.sources.get(f"resources.{k}", "default") != "default"
+    }
+    return marks_from(cfg.schedule.signals, section_of(cfg), given)
+
+
+def marks_from(
+    signals: Mapping[str, Any], section: Mapping[str, float], given: Collection[str] = ()
+) -> Marks:
+    """`signals` is `[schedule.signals]`, `section` the `[resources]` values (knob name -> value),
+    ``given`` the names of those somebody set."""
     gov = (
         signals.get("load_per_core") or SHIPPED_MARKS["load_per_core"]
     )  # one source: the governor's
@@ -31,12 +48,12 @@ def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Mark
     cpu_over = float(section["cpu_overloaded_pct"]) or high * 100.0
 
     def pair(stem: str, higher: bool) -> tuple[float, float]:
-        return _ordered(
-            float(section[f"{stem}_busy_pct"]), float(section[f"{stem}_overloaded_pct"]), higher
-        )
+        name = f"{stem}_overloaded_pct"
+        busy, over = float(section[f"{stem}_busy_pct"]), float(section[name])
+        return _ordered(busy, over, higher, over_set=name in given)
 
     return Marks(
-        cpu=_ordered(cpu_busy, cpu_over, True),
+        cpu=_ordered(cpu_busy, cpu_over, True, over_set=bool(section["cpu_overloaded_pct"])),
         psi=pair("psi", True),
         mem_available=pair("mem_available", False),
         disk=pair("disk", True),

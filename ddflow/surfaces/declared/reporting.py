@@ -60,6 +60,26 @@ _CLEANUP_EPILOG = (
 )
 
 
+def _show(repo, a, agent):
+    """`show`: one record, several, or (over MCP) one item's completion report."""
+    ids, compact = list(a.get("ids") or []), bool(a.get("compact"))
+    if a.get("report"):
+        if stray := [f"`{name}`" for name, given in (("ids", ids), ("compact", compact)) if given]:
+            return O.refused(
+                "show",
+                f"`report` is the completion report of `id` alone, not with {' and '.join(stray)}: "
+                "ask for the reports with one call per id",
+                item=None,
+            )
+        return _api().show_report(repo, a["id"], agent=agent, brief=bool(a.get("brief")))
+    history = bool(a.get("history"))
+    if ids or compact:
+        return _api().show_many(
+            repo, [a["id"], *ids], agent=agent, history=history, compact=compact
+        )
+    return _api().show(repo, a["id"], agent=agent, history=history)
+
+
 def cleanup_payload(data: dict) -> tuple[str, ...]:
     """Select the scoped receipt or the existing sweep report on both surfaces."""
     if "item" in data:
@@ -433,19 +453,7 @@ COMMANDS: tuple[Command, ...] = (
                 mcp_only=True,
             ),
         ),
-        call=lambda repo, a, agent: (
-            _api().show_report(repo, a["id"], agent=agent, brief=bool(a.get("brief")))
-            if a.get("report")
-            else _api().show_many(
-                repo,
-                [a["id"], *(a.get("ids") or [])],
-                agent=agent,
-                history=bool(a.get("history")),
-                compact=bool(a.get("compact")),
-            )
-            if a.get("ids") or a.get("compact")
-            else _api().show(repo, a["id"], agent=agent, history=bool(a.get("history")))
-        ),
+        call=_show,
         payload="item",
         flag_exempt={
             "--history": (

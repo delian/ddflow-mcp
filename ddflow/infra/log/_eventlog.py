@@ -11,15 +11,16 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
+from ...adapters.env import DEFAULT as ENV
 from ...adapters.http import local_endpoint as _is_local_endpoint  # noqa: F401 -- read from here by tests
-from ...config import Config, LogConfig, SessionConfig
+from ...config import Config, GatesConfig, LogConfig, SessionConfig
 from ...core import ids as IDS
 from ...core import redact as R
 from ...core import upcasters as UP
 from ...core.events import CAPABILITIES_KIND, SEEN_KIND, SKEW_OVERRIDDEN_KIND, Event, utcnow
 from ...core.model import known_kinds
 from ...core.redact_errors import PatternError, fail_closed_data
-from ...core.secret_shapes import session_secret_patterns
+from ...core.secret_shapes import env_values, session_secret_patterns
 from .. import blobstore as BS
 from .. import fsio
 from .. import hostinfo as H
@@ -99,6 +100,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         self._redactor_for: Any = None
         self._model_names: frozenset[str] = frozenset()
         self._lookup_net = True
+        self._env_names: list[str] | None = None  # None: environment values are not masked
         self._caps_active: set[str] | None = None
         self.skipped_lines = 0
 
@@ -420,11 +422,15 @@ class EventLog(_GuardMixin, _ReadMixin):
                 names.extend(_reviewer_redact_names(self.root, models))
                 held = {n.casefold() for n in protected}
                 self._model_names = frozenset(m for m in models if m.casefold() not in held)
+                builtin, secretish = cfg.log.redact_builtin_shapes, cfg.gates.secret_name_patterns
             except Exception:
                 # an unreadable config: the built-in patterns for THIS write, and the config is
                 # read again on the next one, so a fixed config is not shadowed by the fallback
                 patterns, cached = session_secret_patterns(SessionConfig()), False
                 self._model_names = frozenset()  # nothing is spared on a fallback
+                builtin, secretish = True, GatesConfig().secret_name_patterns
+            # what a command prints of the caller's environment (bug Bf712a904e0)
+            self._env_names = secretish if builtin else None
             host = H.hostname()
             # the `log` profile's machine-local inputs, as `services.redact_report.redactor`
             # resolves them: this machine's hostname and $HOME, no repo root
@@ -453,6 +459,9 @@ class EventLog(_GuardMixin, _ReadMixin):
         spared = frozenset(m for m in self._model_names if any(m.casefold() in d for d in declared))
         if spared:
             red = self._redactor_for(spared)
+        # read on every write: a long-lived writer's environment changes under it
+        if self._env_names is not None:
+            red.values = env_values(ENV.snapshot(), self._env_names)
         try:
             return R.redact_event_data(kind, data, red, lookup_network=self._lookup_net)
         except PatternError:
