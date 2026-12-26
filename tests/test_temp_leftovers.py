@@ -20,8 +20,7 @@ from conftest import run_cli
 
 from ddflow.adapters import fsio
 from ddflow.config import LogConfig
-from ddflow.infra.log import EventLog
-from ddflow.infra.log import _read as read
+from ddflow.infra.log import EventLog, _dead_temps
 from ddflow.services import leaseclock, shardmarks
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,7 +185,7 @@ def test_a_file_must_be_seven_days_old_or_more_if_the_setting_says_so(repo, sett
 
 def test_the_four_names_are_the_ones_the_operator_approved():
     """A fifth needs a new answer first; then change this list together with the question id."""
-    names = re.search(r"\\\.\((.*)\)\\\.\[0-9a-f\]\{12\}", read._LOCAL_TEMP.pattern).group(1)
+    names = re.search(r"\\\.\((.*)\)\\\.\[0-9a-f\]\{12\}", _dead_temps._LOCAL_TEMP.pattern).group(1)
     assert names == r"read-snapshot(-[0-9a-f]{16})?\.bin|shard-marks|lease-live|lease-seen"
 
 
