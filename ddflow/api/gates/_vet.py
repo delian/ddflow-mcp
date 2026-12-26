@@ -485,7 +485,7 @@ def _evidence_fields(
 
 def _failed_review_unanswered(it, gdef, gate: str, confirmed_only: bool) -> str:
     """Why ``gate``'s FAILED review outcome is still unanswered, or "" -- the empty
-    string for a gate with no reviewer too, so "a failed review stands" is ONE
+    string for a gate that is no review (`G.is_review`) too, so "a failed review stands" is ONE
     expression everywhere (roborev job 3680: the refusal below and the not-gated note
     above each computed `gdef is not None and gdef.reviewer and why` by hand).
     ``confirmed_only`` mirrors `unresolved_review_failure`'s: the refusal varies it,
