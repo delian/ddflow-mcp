@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import time
 from pathlib import Path
 
@@ -85,6 +86,19 @@ def _offers(repo) -> list[str]:
     return [str(r) for r in rows if "X" in (r.get("item"),) or r.get("lane") == "holder"]
 
 
+def _waits(repo) -> str:
+    wait = importlib.import_module("ddflow.api.lifecycle.wait").wait
+    got = wait(repo, agent="boss", timeout_s=0).data
+    return "ready" if got["ready"] else "blocked" if got["waitable"] else "hopeless"
+
+
+def _next(repo) -> list[str]:
+    """What `ddflow next` offers another agent."""
+    code, out, err = run_cli(repo, "--json", "next", agent="boss")
+    assert code in (0, 2), err
+    return [r["id"] for r in json.loads(out)["ready"]]
+
+
 def test_every_view_says_the_same_of_a_lane_that_waits_for_its_gate(lapsed):
     stopped = _said(lapsed)
     assert S.WORKING not in stopped.values(), "nothing runs, and its lease ran out"
@@ -106,10 +120,38 @@ def test_a_ready_item_whose_gate_still_runs_is_not_offered(repo):
     marker = running.mark_started(repo, "X", "ci")
     try:
         assert _offers(repo) == []
-        assert "claim X" not in run_cli(repo, "next", agent="boss")[1]
+        assert _next(repo) == []
     finally:
         running.clear_started(marker)
-    assert _offers(repo) and "X" in run_cli(repo, "next", agent="boss")[1]
+    assert _offers(repo) and _next(repo) == ["X"]
+
+
+def test_waiting_for_anything_waits_for_a_run_that_will_end(repo):
+    """It ends by itself: "no release is coming" would send the agent away."""
+    assert run_cli(repo, "init")[0] == 0
+    run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
+    marker = running.mark_started(repo, "X", "ci")
+    try:
+        assert _waits(repo) == "blocked"
+        assert run_cli(repo, "claim", "X", "--no-worktree", agent="boss")[0] == 0, "by name it may"
+        run_cli(repo, "release", "X", agent="boss")
+    finally:
+        running.clear_started(marker)
+    assert _waits(repo) == "ready"
+
+
+def test_a_lapsed_holder_whose_gate_runs_keeps_its_slot(lapsed):
+    with (lapsed / ".ddflow" / "config.toml").open("a") as f:
+        f.write("[schedule]\nparallel = \"fixed\"\nmax_parallel_tasks = 1\n")
+    run_cli(lapsed, "task", "add", "Y", "--title", "other", "--globs", "g.py")
+
+    assert _next(lapsed) == ["Y"], "the holder is gone: its slot is free"
+    marker = running.mark_started(lapsed, "X", "ci")
+    try:
+        assert _next(lapsed) == [] and _waits(lapsed) == "blocked"
+    finally:
+        running.clear_started(marker)
+    assert _next(lapsed) == ["Y"]
 
 
 def test_the_plan_takes_the_repository_as_text_too(repo):

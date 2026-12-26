@@ -17,11 +17,13 @@ from ...services import waiting as WG
 from ...services.leases import expired_overlap as EO
 from .planning import plan_for
 from .reservations import (
+    STILL_RUNS,
     WAITABLE,
     _blocking_leases,
     _claim_blocker,
     _clears_on_release,
     _in_motion,
+    _occupied,
     _queued_blocker,
 )
 
@@ -291,11 +293,24 @@ def _stuck_text(stuck, interrupted: list[str]) -> str:
     )
 
 
+def _ending(blocked) -> list[str]:
+    """The items that wait only for a gate or review of their own that still runs: it ends."""
+    return [b.item for b in blocked if b.detail == STILL_RUNS]
+
+
+def _named(blocking: list[str], others, ending: list[str]) -> str:
+    """What a wait for anything waits on: who holds it, or that a run of it goes on."""
+    held = [f"{i} ({others[i].holder})" for i in blocking]
+    return ", ".join(held + [f"{i} ({STILL_RUNS})" for i in ending])
+
+
 def _judge_any(
     st, cfg, me: str, phase: str, kind: str, now: float, live, repo: Path | None = None
 ) -> dict[str, Any]:
     """`_judge_wait` for "anything": the same ready set `next` offers."""
 
+    if repo is not None:  # a lapsed holder whose gate still runs will let go too
+        live = _occupied(repo, st, cfg, now)
     others = {i: lz for i, lz in live.items() if lz.holder != me}
     if repo is None:
         p = plan(st, cfg, kind=kind, phase=phase, now=now, agent=me)
@@ -321,7 +336,8 @@ def _judge_any(
         return {**out, "status": "ready", "ready": ready}
     p.blocked.extend(b for _i, b in refused)
     out["blocked"] = [plain(b) for b in p.blocked]
-    if not others:
+    ending = _ending(p.blocked)
+    if not others and not ending:
         return {
             **out,
             "status": "hopeless",
@@ -346,7 +362,6 @@ def _judge_any(
     return {
         **out,
         "status": "blocked",
-        "why": f"nothing is ready ({p.summary()}); waiting on "
-        + ", ".join(f"{i} ({others[i].holder})" for i in blocking),
+        "why": f"nothing is ready ({p.summary()}); waiting on {_named(blocking, others, ending)}",
         "waiting_on": blocking,
     }
