@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import choose_window, open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -82,6 +83,7 @@ def proj(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "t.py")
     code, _o, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")
     assert code == 0, err
+    open_window(repo)
     return repo
 
 
@@ -187,7 +189,7 @@ def test_a_second_work_item_has_its_own_use(proj):
 
 def test_past_the_standing_window_a_person_is_asked(proj, monkeypatch):
     cfg = _cfg(proj, standing_window_s=60)
-    assert _gate(proj, cfg).ok  # opens the window
+    assert _gate(proj, cfg).ok
     real = PO.clock.now_utc
     monkeypatch.setattr(PO.clock, "now_utc", lambda: real() + timedelta(seconds=61))
     got = _gate(proj, cfg, _canon("default-toml", args={"only": "default-toml"}))
@@ -301,7 +303,7 @@ def test_a_refused_regen_leaves_the_standing_use_available(proj, monkeypatch):
     assert PO.used(_state(proj), RULE, subj, "T1") == 0  # no use spent
     again = PF.pins_regenerate(proj, only="readme-knobs", agent="bot", start=proj)
     assert again.exit != 0, again  # still refused to record, and no person was asked
-    answers = list(asks_of(_state(proj)).values())
+    answers = [r for r in asks_of(_state(proj)).values() if not r["opened_window"]]
     assert answers and all(r["policy"] for r in answers), answers  # the rule re-answered
     assert not any(r["human"] for r in answers), answers  # no person was asked (Bebbcb8261c)
     assert PO.used(_state(proj), RULE, subj, "T1") == 0
@@ -315,14 +317,13 @@ def test_a_recipe_the_tree_changed_is_a_persons(proj, monkeypatch):
     assert got.exit == 3, got
 
 
-def test_a_pins_use_never_opens_or_extends_the_window_of_the_other_rules(proj):
-    """The window is per scope: a regeneration anchors only the pins window, so it cannot keep
-    `complete.force` and the other generic rules answering (a widening the reviewers named)."""
+def test_a_pins_use_never_extends_the_window(proj):
+    """An automatic approval, of a pin or anything else, moves nothing: only the operator does."""
     cfg = _cfg(proj)
-    assert PO.window_start(_state(proj), cfg) == 0.0
+    opened = PO.window_start(_state(proj), cfg)
+    assert opened > 0.0
     assert _gate(proj, cfg).ok
-    assert PO.window_start(_state(proj), cfg) == 0.0  # the generic window did not open
-    assert PO.window_start(_state(proj), cfg, pins=True) > 0.0
+    assert PO.window_start(_state(proj), cfg) == opened
 
 
 def test_the_retry_threshold_never_answers_a_regeneration(proj):
@@ -358,11 +359,8 @@ def test_a_use_with_no_recorded_work_item_counts_against_every_item(proj):
 
 
 def test_the_operators_window_choice_reopens_the_pins_window_too(proj, monkeypatch):
-    """B6e5e17ccda x pins: a lapsed pins window is re-opened by the operator's standing-window
-    answer (on an ask of a generic verb), as the generic window is; a pins fire alone never
-    anchors the generic window."""
-    from ddflow.services import actors as A
-    from ddflow.services.ask import engine as E
+    """B6e5e17ccda x pins: the one window covers the pins rule too, so the operator's choice on an
+    ask of a generic verb re-opens it."""
 
     cfg = _cfg(proj, standing_window_s=60)
     assert _gate(proj, cfg).ok
@@ -375,10 +373,6 @@ def test_the_operators_window_choice_reopens_the_pins_window_too(proj, monkeypat
         cfg,
         Canon(verb="complete.force", agent="bot", item="T1", target="x", state="s"),
     )
-    E.answer(
-        EventLog(proj, "bot"), cfg, ask.ask_id, "approved",
-        actor=A.resolve_actor(cfg, "me"),
-        digest=asks_of(_state(proj))[ask.ask_id]["digest"],
-        window=True,
-    )  # fmt: skip
+    digest = asks_of(_state(proj))[ask.ask_id]["digest"]
+    choose_window(EventLog(proj, "bot"), cfg, ask.ask_id, digest)
     assert _gate(proj, cfg, other).ok

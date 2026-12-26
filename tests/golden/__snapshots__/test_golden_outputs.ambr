@@ -791,8 +791,12 @@
       approvals.standing_window_s = 3600   [default]
           How long, in seconds, the STANDING AUTO-APPROVE WINDOW stays open (default
           3600, one hour; capped at 86400, 24 hours -- a value above it is refused).
-          The operator pre-authorises the generic T2 class for this bounded time so
-          overnight pile-ups proceed unattended: every standing rule
+          Only the operator opens it, by the choice `Approve <id> + standing window`
+          in a chat answer (`ddflow approvals attest` or `settle`), and it ends this
+          long after that choice: an automatic approval neither opens nor extends it,
+          so until you open it every standing rule is silent, the one that is on by
+          default included. The operator pre-authorises the generic T2 class for this
+          bounded time so overnight pile-ups proceed unattended: every standing rule
           (`skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
           `accept_baseline_red`, `complete_unavailable`, `claim_unavailable`) auto-
           approves only while the window is outstanding, and the instant it lapses
@@ -808,11 +812,11 @@
           `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all
           fire only while the window is outstanding, so auto-approval of the whole
           class stops the instant it lapses. `pins.regenerate` is also accepted here,
-          off by default: it scopes the standing rule `pins_regenerate` (it has a
-          standing window of its own: its uses never open or extend the window of the
-          generic rules). A site without a standing rule has none, so listing one of
-          its verbs here does nothing. An agent's edit of this knob is a `config.set`,
-          which needs a person's approval.
+          off by default: it scopes the standing rule `pins_regenerate` (inside the
+          same window, which your choice on a generic request opens). A site without a
+          standing rule has none, so listing one of its verbs here does nothing. An
+          agent's edit of this knob is a `config.set`, which needs a person's
+          approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
