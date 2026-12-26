@@ -1,0 +1,91 @@
+"""B0c920b6529: every reader of the lane ledger asks whether a process still runs for the item.
+
+A lane that only waits for its gate or its review writes nothing meanwhile. `ddflow lanes` knew
+that it works; `dispatch`, `fleet` and three reports called it stopped, and dispatch could offer
+its item to a second agent.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import time
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import lane_views as LV
+from ddflow.api._base import _load
+from ddflow.services.gates import running
+from ddflow.services.lanes import states as S
+
+VV = importlib.import_module("ddflow.api.reporting.vigil")
+
+ROOT = Path(__file__).resolve().parents[1]
+#: How the readers call it: `LN.build`, and what passes a probe on to it.
+READS = {"LN.build", "FL.ledger", "FR.ledger", "fleet_view"}
+
+
+def _reads() -> list[tuple[str, ast.Call]]:
+    found = []
+    for path in sorted((ROOT / "ddflow").rglob("*.py")):
+        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and ast.unparse(n.func) in READS:
+                found.append((f"{path.relative_to(ROOT)}:{n.lineno}", n))
+    return found
+
+
+def test_no_reader_of_the_ledger_forgets_the_probe():
+    reads = _reads()
+    assert len(reads) >= 10, "the readers are called otherwise now: name them in READS"
+    missing = [at for at, call in reads if "probe" not in {k.arg for k in call.keywords}]
+    assert missing == [], "a lane that waits for its own gate or review is shown stopped there"
+
+
+@pytest.fixture
+def lapsed(repo):
+    """A project with a lane whose lease ran out a moment ago, and nothing written since."""
+    assert run_cli(repo, "init")[0] == 0
+    (repo / ".ddflow" / "config.toml").write_text(
+        "[lease]\nttl_s = 1\ngrace_s = 0\nheartbeat_s = 1\n[lanes]\nstale_after_s = 1\n"
+    )
+    run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
+    got = run_cli(repo, "claim", "X", "--no-worktree", agent="holder")
+    assert got[0] == 0, got
+    time.sleep(2.2)
+    return repo
+
+
+def _said(repo) -> dict[str, str]:
+    """The state of the lane as each view gives it."""
+
+    def of(rows):
+        [state] = [r.get("state") or r["lane_state"] for r in rows if r["name"] == "holder"]
+        return state
+
+    pack = importlib.import_module("ddflow.api.handoff_pack").handoff(repo).data["handoff"]
+    delta = importlib.import_module("ddflow.api.reporting.delta_sections")
+    log, cfg, st = _load(repo, "")
+    ctx = delta.DeltaContext(repo, log, cfg, st, time.time(), 0.0)
+    live = [r["name"] for r in delta._lanes(ctx).data["live"]]
+    return {
+        "lanes": of(LV.lanes(repo).data["lanes"]),
+        "fleet": of(LV.lanes(repo, view="fleet").data["fleet"]),
+        "handoff": of(pack["fleet"]),
+        "vigil": of(VV.vigil_snapshot(repo).data["lanes"]),
+        "delta": S.WORKING if "holder" in live else "not live",
+    }
+
+
+def test_every_view_says_the_same_of_a_lane_that_waits_for_its_gate(lapsed):
+    stopped = _said(lapsed)
+    assert S.WORKING not in stopped.values(), "nothing runs, and its lease ran out"
+    marker = running.mark_started(lapsed, "X", "ci")  # as a gate run or a review does
+    try:
+        assert set(_said(lapsed).values()) == {S.WORKING}
+        dispatch = importlib.import_module("ddflow.api.dispatch").dispatch(lapsed, mode="plan")
+        assert "holder" not in str(dispatch.data.get("moves"))
+    finally:
+        running.clear_started(marker)
+    assert _said(lapsed) == stopped

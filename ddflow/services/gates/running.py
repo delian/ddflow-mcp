@@ -184,6 +184,17 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
+def running_since(repo: Path) -> Callable[[str], float]:
+    """The liveness probe of the lane ledger (`lanes.ledger.build`): since when the newest live
+    process recorded for an item runs (0: none; one with an unreadable start: since for ever)."""
+
+    def since(item: str) -> float:
+        runs = live_runs(repo, item) if item else []
+        return max((clock.epoch(m.at, default=1.0) for m in runs), default=0.0)
+
+    return since
+
+
 def in_flight(repo: Path, item: str, now: float) -> bool:
     """``item`` has a live registered run still WITHIN its expected duration: work in flight,
     so a lane waiting on it is neither idle nor stalled. A live run past its expected duration,

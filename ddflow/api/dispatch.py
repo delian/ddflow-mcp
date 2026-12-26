@@ -35,6 +35,7 @@ from ..services import lanes as LN
 from ..services import leases as L
 from ..services import orchestrator as ORCH
 from ..services.dispatch import actions as ACT
+from ..services.gates import running
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
 from ..services.lanes import owner as OW
@@ -487,10 +488,9 @@ def dispatch(
         st, cfg, live, sorted(live), c.limit, c.flight_slots, c.tree_slots
     )
     free = max(0, min(c.flight_slots, c.tree_slots))
-    ids = [i.id for i in p.ready]
 
     w = Weights.from_config(cfg)
-    templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
+    templates, _notes = T.load(repo / cfg.swarm.launch_templates_file)
     lanes: list[score.Lane] = []
     for name in sorted(templates):
         src = _lane_source(repo, cfg, st, name, now)
@@ -498,16 +498,14 @@ def dispatch(
             continue
         lanes.append(D.lane_of(name, src))
 
-    world, items = _world_and_items(log.read_all(), cfg, st, ids, phase, now)
+    events = log.read_all()
+    world, items = _world_and_items(events, cfg, st, [i.id for i in p.ready], phase, now)
     starts, _ = PLAN.fill(items, lanes, world, free, w)
 
     offer = plan_for(repo, log, cfg, st, purpose="view", agent=me, now=now) if phase else p
-    events = log.read_all()
-
-    ledger = LN.build(events, st, cfg, now, offer)
+    ledger = LN.build(events, st, cfg, now, offer, probe=running.running_since(repo))
     moves = PLAN.steer(AD(ledger, parallel, max_moves=cfg.lanes.advise_max))
-
-    move_rows = [{"verb": m.verb, "lane": m.lane, "text": m.text} for m in moves]
+    move_rows = [asdict(m) for m in moves]
     rows = [
         {
             "item": s.item,
