@@ -101,7 +101,9 @@ def _loaded(name: str) -> bool:
     got = subprocess.run(
         ["systemctl", "--user", "is-active", f"{name}.scope"], capture_output=True, text=True
     )
-    return got.stdout.strip() == "active"
+    state = got.stdout.strip()  # an error of systemctl is no answer, so no "stopped" either
+    assert state in ("active", "inactive", "deactivating", "failed"), (state, got.stderr)
+    return state == "active"
 
 
 def _nested(tmp_path, seconds: float, before: str = "") -> str:
