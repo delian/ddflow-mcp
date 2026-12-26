@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
+from functools import partial
 from typing import Any
 
 from ...adapters import git as GIT
@@ -27,8 +28,11 @@ from ...core.bookkeeping import LOG_LAYER
 from .. import gates as G
 from .. import mainwatch as MW
 from ..approvals import view as V
+from ..completion import changed_paths
 from ..gates import stale_head as SH
 from ..orchestrator import _pending_by_item as pending_by_item
+from .ledger import _mid_gates as mid_gates
+from .ledger import _next_gate as next_gate
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
@@ -41,20 +45,49 @@ _BAD = ("failed", "unavailable")
 _ORDER = ("critical", "high", "medium", "low", "unspecified")
 
 
-def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
-    """One running item's gates: each recorded outcome, and how many are stale, failed or hold
-    untriaged findings. A gate not yet recorded is ``pending``. Stale needs git: when git
-    cannot say, ``stale_unknown`` says so instead of counting zero."""
-    it = ctx.st.items[item_id]
-    order = G.pipeline_for(it, ctx.cfg)
-    names = [g for g in order if g in it.gates] + [g for g in it.gates if g not in order]
-    rows = [{"gate": g, "outcome": it.gates[g].outcome} for g in names]
-    untriaged = 0
-    for g in names:
-        counts = G.triage_counts(it, g) or {}
-        untriaged += int(counts.get("untriaged", 0))
+class _Own:
+    """Each item's place in ITS pipeline, asked as `show` asks: by the paths it changed, so a
+    documents-only item is not measured against the gates of a code change (Bf1f2231931). One
+    per report: the gate definitions and each item are read once, however many parts name it."""
+
+    def __init__(self, ctx: Any) -> None:
+        self.ctx = ctx
+        self.defs = G.load_gates(ctx.repo, ctx.cfg)
+        self.read: dict[str, G.GateStatus] = {}
+
+    def of(self, item_id: str) -> G.GateStatus:
+        if item_id not in self.read:
+            c, it = self.ctx, self.ctx.st.items[item_id]
+            diff = partial(changed_paths, c.repo, it)
+            self.read[item_id] = G.status(c.st, c.cfg, item_id, self.defs, diff=diff, repo=c.repo)
+        return self.read[item_id]
+
+
+def _lane_steps(own: _Own, lanes: dict[str, Any], limit: int) -> int:
+    """Put the step of ``own`` into the lane rows; how many rows were left as they are because
+    ``limit`` items were read. The lane ledger reads no git, so its next gate is the one of the
+    declared pipeline; a gate that is running now, and a last event, stay."""
+    ctx, left = own.ctx, 0
+    in_flight = mid_gates(ctx.events)
+    for part in ("live", "stale", "stopped_unfinished"):
+        rows = []
+        for r in lanes.get(part, []):
+            it = ctx.st.items.get(r["item"])
+            derived = (
+                it is not None
+                and not in_flight.get(r["name"])
+                and r["step"] == next_gate(it, ctx.cfg)
+            )
+            if derived and it.id not in own.read and len(own.read) >= limit:
+                derived, left = False, left + 1
+            rows.append({**r, "step": own.of(it.id).current or ""} if derived else r)
+        lanes[part] = rows
+    return left
+
+
+def _stale(ctx: Any, it: Any) -> tuple[list[str], bool]:
+    """The gates of ``it`` whose evidence is stale, and whether git could not say."""
     stale: list[str] = []
-    unknown = False
     try:
         if it.branch and not GIT.run(ctx.repo, "rev-parse", "--verify", "-q", it.branch).ok:
             raise OSError(f"branch {it.branch} not found")
@@ -62,13 +95,30 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
             ctx.repo,
             ctx.cfg,
             ctx.st,
-            item_id,
+            it.id,
             it.branch,
             it.base or MW.base_branch(ctx.repo, ctx.cfg),
         ):
             stale.append(line.partition(" evidence")[0])
     except READ_ERRORS:
-        unknown = True
+        return stale, True
+    return stale, False
+
+
+def gate_rows(ctx: Any, item_id: str, own: _Own | None = None) -> dict[str, Any]:
+    """One running item's gates: each recorded outcome, and how many are stale, failed or hold
+    untriaged findings. A gate not yet recorded is ``pending``. Stale needs git: when git
+    cannot say, ``stale_unknown`` says so instead of counting zero."""
+    it = ctx.st.items[item_id]
+    place = (own or _Own(ctx)).of(item_id)
+    order = [g for g in place.pipeline if g not in place.not_applicable]
+    names = [g for g in order if g in it.gates] + [g for g in it.gates if g not in order]
+    rows = [{"gate": g, "outcome": it.gates[g].outcome} for g in names]
+    untriaged = 0
+    for g in names:
+        counts = G.triage_counts(it, g) or {}
+        untriaged += int(counts.get("untriaged", 0))
+    stale, unknown = _stale(ctx, it)
     return {
         "item": item_id,
         "holder": it.lease.holder if it.lease else "",
@@ -81,7 +131,7 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     }
 
 
-def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
+def running(ctx: Any, cap: int = 0, own: _Own | None = None) -> list[dict[str, Any]]:
     """The gates of the running items. At most ``cap`` are inspected (each costs git calls); the
     rest are listed with ``skipped`` so the work is bounded and the cut is visible (0: all)."""
     grace = ctx.cfg.lease.grace_s
@@ -95,7 +145,8 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
         if i in ctx.st.items and not ctx.st.items[i].removed
     ]
     cap = max(cap, 0)
-    rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap else ids)]
+    own = own or _Own(ctx)
+    rows = [gate_rows(ctx, i, own) for i in (ids[:cap] if cap else ids)]
     # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
     if cap and len(ids) > cap:
         rest = ids[cap:]
@@ -146,7 +197,9 @@ def last_merges(ctx: Any, n: int) -> list[dict[str, Any]]:
     return list(seen.values())[-max(n, 0) :] if n > 0 else []
 
 
-def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
+def watched(
+    ctx: Any, ids: list[str], cap: int = 0, own: _Own | None = None
+) -> list[dict[str, Any]]:
     """One row per chosen item: state, gate step, holder, heartbeat age, its last merge and the
     approvals waiting for a person on it. An unknown id is a row (``found`` false), never
     fatal. At most ``cap`` rows (0: all); the cut is one ``skipped`` row naming what was left."""
@@ -156,6 +209,7 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
     # its subject): questions AND command approvals, pending only
     waiting = {i: [r["id"] for r in rows] for i, rows in pending_by_item(ctx.st, ctx.now).items()}
     landed = {m["item"]: m for m in last_merges(ctx, 10**9)}
+    own = own or _Own(ctx)
     rows: list[dict[str, Any]] = []
     for i in shown:
         it = ctx.st.items.get(i)
@@ -169,7 +223,7 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
                 "item": i,
                 "found": True,
                 "state": it.state,
-                "step": G.status(ctx.st, ctx.cfg, i).current or "",
+                "step": own.of(i).current or "",
                 "holder": lease.holder if lease else "",
                 "heartbeat_age_s": round(ctx.now - lease.renewed_at) if lease else None,
                 "merge_sha": merged.get("sha", ""),
@@ -247,15 +301,21 @@ def collect(
     approvals = got.get("approvals")
     bugs = got.get("bugs")
     main = got.get("main")
-    run = _try("running", lambda c: running(c, rows), ctx, bad)
+    own = _try("gate definitions", _Own, ctx, bad)
+    run = _try("running", lambda c: running(c, rows, own), ctx, bad)
     if run and any(r.get("stale_unknown") for r in run):
         bad.append({"part": "stale gates", "reason": "git could not say"})
     if last > 0:  # the last N merges, not a window: one cheap read of the log
         landed = _try("merges", lambda c: last_merges(c, last), ctx, bad)
     else:
         landed = _try("merges", lambda c: merges(c, rows, bad), ctx, bad)
-    watch = _try("items", lambda c: watched(c, items, rows), ctx, bad) if items else None
-    ldata = lanes.data if lanes else {}
+    watch = _try("items", lambda c: watched(c, items, rows, own), ctx, bad) if items else None
+    ldata = dict(lanes.data) if lanes else {}
+    if own and ldata:
+        left = _try("lane steps", lambda _c: _lane_steps(own, ldata, rows * GIT_PER_ROW), ctx, bad)
+        if left:
+            why = f"{left} lane(s) over the bound show the next gate of a code change"
+            bad.append({"part": "lane steps", "reason": why})
     waiting = approvals.data.get("rows", []) if approvals else None
     if waiting:
         _with_text(ctx, waiting, bad)
@@ -421,16 +481,24 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
 
     def block(
-        title: str, rows: list[str] | None, head: str = "", tail: tuple[str, ...] = ()
+        title: str,
+        rows: list[str] | None,
+        head: str = "",
+        tail: tuple[str, ...] = (),
+        newest: bool = False,
     ) -> None:
         rows = None if rows is None else [" ".join(r.split()) for r in rows]
         if rows is None:
             out.append(f"{title}: unreadable")
             return
         out.append(f"{title}: {head or len(rows)}" if (head or rows) else f"{title}: none")
+        left = len(rows) - cap_each
+        if newest and left > 0:  # oldest first: a cut takes the old ones (Bf3be96e685)
+            out.append(f"  +{left} older")
+            rows = rows[-cap_each:]
         out.extend(f"  {r}" for r in rows[:cap_each])
-        if len(rows) > cap_each:
-            out.append(f"  +{len(rows) - cap_each} more")
+        if left > 0 and not newest:
+            out.append(f"  +{left} more")
         out.extend(f"  {r}" for r in tail)  # a cut that must stay visible
 
     lane_block(data["lanes"], block)
@@ -450,7 +518,7 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     )
     watch_block(data.get("items"), block)
     block(*parts["bugs"])
-    block(*parts["merges"])
+    block(*parts["merges"], newest=True)
     bad = data["unreadable"]
     out.append(
         "Could not read: "

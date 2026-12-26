@@ -84,7 +84,7 @@ def test_codex_mcp_door_is_config_toml_in_a_lane_private_codex_home():
     text = HC.render("toml", HC.document(m, entry))
     doc = TOML.DEFAULT.loads(text)
     # the exact table codex 0.172.0 listed as enabled (probes/agents/codex/out/p12-mcp-get.stdout)
-    assert doc == {"mcp_servers": {"ddflow": entry}}
+    assert doc["mcp_servers"] == {"ddflow": entry}  # beside it: tests/test_codex_lane_quiet.py
     assert "2026-11-26" in m.note and "verified" in m.note  # [mcp] takes no [facts] overlay
 
 

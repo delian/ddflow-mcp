@@ -62,6 +62,7 @@ from . import jobfacts as JF
 from . import jobwhen_grammar as JG
 from . import mainwatch as MW
 from . import schedule as SV
+from . import schedule_seen as SEEN
 from . import schedule_spec as SP
 from . import ticks as TK
 from .logview import in_log_view, log_view, strict_view
@@ -220,13 +221,15 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
     """Could a tick do anything NOW, judged from the state a caller already holds? A cheap pre-check
     (no log read): the lazy call sites ask it so that an idle repository costs a few folds of nothing."""
     defs = SV.definitions(repo, cfg, st)
+    if SEEN.unseen(st, defs):
+        return True
     if not has_fireable(defs):
         return False
     if SF.stale_claims(st.schedule_fires, now):
         return True
     for v in JDS.evaluate(cfg, st, defs, now):
         d = defs.jobs.get(v.job)
-        if d is not None and fireable(d) and v.state in ("due", "skipped"):
+        if d is not None and fireable(d) and (v.state in ("due", "skipped") or SEEN.unrun(st, v)):
             return True
     return False
 
@@ -491,6 +494,7 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     except NONFATAL as exc:  # a runner that raises is a run that failed, never a tick that did
         SF.raise_if_fatal(exc)
         outcome, reason = SF.FAILED, f"{type(exc).__name__}: {exc}"
+    reason = SEEN.lateness(d.job, v) + reason
     _finish(env, d.job.id, key, outcome, reason, env.clock.wall(), env.clock.monotonic() - began)
     if outcome in SF.RECORDED_AS_RUN:
         _switch_off_when_finished(env, d)
@@ -644,7 +648,7 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
         )
         return
     defs = SV.definitions(env.repo, env.cfg, st)
-    if not has_fireable(defs):
+    if not (has_fireable(defs) or SEEN.unseen(st, defs)):
         return
     p = _Pass(env, rep, st, defs, rep.now, reads=SharedReads(env, st, _events=events))
     behind = SF.clock_behind_s(st.schedule_fires, rep.now, env.cfg.scheduler.clock_skew_s)
@@ -653,11 +657,13 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
         return
     _recover(p)
     _resume(p)
+    seen = SEEN.record(env.log, st, defs, rep.now, dry_run=env.dry_run, read=read_state)
+    rep.rows += [Row(jid, jid, SEEN.FIRST_SEEN, why) for jid, why in seen]
     for v in JDS.evaluate(env.cfg, st, defs, rep.now):
         d = defs.jobs.get(v.job)
         if d is None or not fireable(d):
             continue
-        if v.state == "skipped":
+        if v.state == "skipped" or SEEN.unrun(st, v):
             _record_skip(p, v, v.reason)
         elif v.due and not _judge(p, d, v):
             return

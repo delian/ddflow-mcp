@@ -333,8 +333,9 @@ def _detach_argv(raw: list[str], agent: str) -> list[str]:
     return ["--agent=" + agent, *kept, *raw[cut:]]
 
 
-def _detach_stop(pid: int) -> str:
-    """The shell command that stops the WHOLE detached review: `kill -TERM -{pid}`.
+def _detach_stop(pid: int, item: str = "") -> str:
+    """The command that stops the WHOLE detached review. For an ``item`` its lock names the run:
+    `ddflow gate cancel ITEM review`, which an agent may use too. Else `kill -TERM -{pid}`.
 
     `pid` is the detached SESSION leader the job launcher reported -- a `/bin/sh -c` wrapper
     under `setsid` (bug B-review-detach-prints-launcher-pid). A plain `kill <pid>` stops only
@@ -344,16 +345,20 @@ def _detach_stop(pid: int) -> str:
     project runs on); `services/jobs._LAUNCH` falls back to `nohup` where `setsid` is absent,
     and there the reported pid leads no group, so a group kill would stop nothing.
     """
-    return f"kill -TERM -{pid}"
+    return f"ddflow gate cancel {item} review" if item else f"kill -TERM -{pid}"
 
 
-def _detach_note(pid: int, log: str) -> str:
+def _detach_note(pid: int, log: str, item: str = "") -> str:
     """What `--detach` tells the operator: how to STOP the review, not just a pid to `kill`."""
+    whole = (
+        "ends the whole review; what reviewers finished stays"
+        if item
+        else "kills the whole detached review, not just its /bin/sh launcher"
+    )
     return (
         f"review detached as process group {pid}; it runs in its own session and outlives "
         f"this command\n"
-        f"  stop it: {_detach_stop(pid)}   (kills the whole detached review, not just its "
-        f"/bin/sh launcher)\n"
+        f"  stop it: {_detach_stop(pid, item)}   ({whole})\n"
         f"  its progress streams to {log}  (read it: tail -f {log})"
     )
 
@@ -393,12 +398,13 @@ def _detach(a, c: Ctx) -> int:
         shlex.join([sys.executable, "-P", "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
+        role=AJ.J.REVIEW_ROLE,
     )
     if out.exit != OK:
         print(out.reason, file=sys.stderr)
         return out.exit
     pid, log = out.data["pid"], out.data["log"]
-    data = {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid)}
+    data = {"id": out.data["id"], "pid": pid, "log": log, "stop": _detach_stop(pid, item)}
     seen = AJ.watch_detached(pid, log, REVIEW_STARTED)
     if seen.state == "died" or (seen.state == "exited" and seen.code != OK):
         # It refused (or failed, or was killed) before reviewing: say it HERE, with its exit
@@ -417,7 +423,7 @@ def _detach(a, c: Ctx) -> int:
         else:
             print(human, file=sys.stderr)
         return code
-    note = _detach_note(pid, log)
+    note = _detach_note(pid, log, item)
     if seen.state == "exited":
         note += "\n  it already finished (exit 0)"
     elif seen.state == "waiting":

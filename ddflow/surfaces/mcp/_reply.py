@@ -8,6 +8,7 @@ pulling the whole engine into each other.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ddflow.core.outcome import EXIT_NAMES, NOTHING, OK, REFUSED
+from ddflow.core.redact import PRIVATE_LEFT_OUT
 
 from .. import registry as _REGISTRY
 from ..mcp_bound import BOUNDS
@@ -373,3 +375,18 @@ def _text(body: str, *, error: bool = False, meta: dict | None = None) -> dict[s
     elif error:
         res["_meta"] = {"exit": 1}
     return res
+
+
+def _say_left_out(reply: dict[str, Any]) -> dict[str, Any]:
+    """Tell a caller whose text lost a `<private>` span, last and in every reply shape, unless the
+    body counts the spans itself (`private_spans`)."""
+    content = (reply.get("result") or {}).get("content")
+    if content is None:  # a protocol error carries no content to add to
+        return reply
+    for item in content:
+        with contextlib.suppress(ValueError):  # prose is no body, whatever words it holds
+            body = json.loads(item.get("text", ""))
+            if isinstance(body, dict) and "private_spans" in body:
+                return reply
+    content.append({"type": "text", "text": f"note: {PRIVATE_LEFT_OUT}"})
+    return reply

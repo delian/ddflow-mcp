@@ -290,10 +290,16 @@ def _stepper(
 ) -> Callable[[dict[str, Any]], None]:
     """The callback `_execute` calls as each item ends: it records the step together with
     everything the run has written so far, so a run that is interrupted (and never reaches its
-    closing event) still leaves the digests of the files it changed."""
+    closing event) still leaves the digests of the files it changed. An acknowledged step ran
+    nothing, so it repeats the record of the one before: of some 1200 steps a handful write, and
+    a look costs a git process per file (B5ec4e53701)."""
+    wrote: dict[str, str] = {}
 
     def on_step(rec: dict[str, Any]) -> None:
-        _step(log, run, rec, watch.progress, UW.written(repo, before))
+        nonlocal wrote
+        if rec["status"] != ACKNOWLEDGED:
+            wrote = UW.written(repo, before)
+        _step(log, run, rec, watch.progress, wrote)
 
     return on_step
 

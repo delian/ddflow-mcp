@@ -36,10 +36,23 @@ def _exists(fs: FakeFs, p: str) -> bool:
 class FakeFs:
     """An `Fs` holding `files` (path -> bytes) and `dirs` in memory."""
 
-    def __init__(self, files: dict[str, bytes] | None = None) -> None:
+    def __init__(
+        self,
+        files: dict[str, bytes] | None = None,
+        *,
+        cwd: Path | str = "/",
+        cwd_error: OSError | None = None,
+    ) -> None:
         self.files: dict[str, bytes] = {_p(k): v for k, v in (files or {}).items()}
         self.dirs: set[str] = set()
         self.calls: list[tuple[str, ...]] = []
+        self._cwd = Path(cwd)
+        self._cwd_error = cwd_error
+
+    def cwd(self) -> Path:
+        if self._cwd_error is not None:
+            raise self._cwd_error
+        return self._cwd
 
     def mkdir(self, path: Path | str) -> None:
         d = _p(path)

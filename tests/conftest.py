@@ -1,9 +1,11 @@
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from contextvars import Context, ContextVar
 from pathlib import Path
 
 import _gitquiet
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # Assigned, not defaulted: a developer's own exported value must not redirect the suite.
 os.environ["DDFLOW_LAUNCH_ROOT"] = str(Path(__file__).resolve().parents[1])
 
+from ddflow.adapters import unreviewed
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
 
@@ -28,10 +31,11 @@ _gitquiet.quiet_git(os.environ)
 # `.ddflow/local/tmp/<lane>`). A fixture directory below it must not find the enclosing project's git
 # repository (its `origin`, its hooks, its config): git stops looking at the temp root. Inherited by
 # every git process the suite starts.
-_ceiling = os.path.realpath(tempfile.gettempdir())
+# pytest's own root (`PYTEST_DEBUG_TEMPROOT`) is one too: it may be set without `TMPDIR` (B5255e1e141).
+_roots = [tempfile.gettempdir(), os.environ.get("PYTEST_DEBUG_TEMPROOT", "")]
 _have = [c for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if c]
-if _ceiling not in _have:
-    os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([_ceiling, *_have])
+_ceilings = dict.fromkeys([*(os.path.realpath(r) for r in _roots if r), *_have])
+os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_ceilings)
 
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
@@ -53,6 +57,44 @@ def dedupe_sys_path(path: list[str]) -> int:
     return dropped
 
 
+#: What this process opened of the real project's data since the last test began. Every linked
+#: worktree resolves to the primary checkout's `.ddflow`, so a test that opens "its" project by the
+#: root of the tree reads, and before the guard also wrote, the real one (bug B273df54c32).
+REAL_PROJECT_OPENED: list[str] = []
+
+
+def _note_real_project(event: str, args: tuple) -> None:
+    guard = unreviewed.active()
+    if guard is None or event not in ("open", "sqlite3.connect") or isinstance(args[0], int):
+        return
+    path = unreviewed.database_file(args[0])[0] if event != "open" else os.fsdecode(args[0])
+    if not path:
+        return
+    real, data = guard.resolve(path), guard.primary / ".ddflow"
+    own = real.is_relative_to(guard.tree) or real.is_relative_to(guard.temps)
+    # The guard itself asks the lease snapshot for the lane.
+    if real.is_relative_to(data) and not own and real != data / "local/lease-snapshot.json":
+        REAL_PROJECT_OPENED.append(str(real))
+
+
+sys.addaudithook(_note_real_project)
+
+
+#: What a test marked `reads_shared_timings` may read: how long tests took on this machine.
+SHARED_TIMINGS = ("durations.json", "test-reads.json")
+
+
+@pytest.fixture(autouse=True)
+def _never_the_real_project(request: pytest.FixtureRequest):
+    """A test works on a project of its own: one that opens the real project's data fails."""
+    REAL_PROJECT_OPENED.clear()
+    yield
+    opened = sorted(set(REAL_PROJECT_OPENED))
+    if request.node.get_closest_marker("reads_shared_timings"):
+        opened = [p for p in opened if Path(p).name not in SHARED_TIMINGS]
+    assert not opened, f"this test opened the real project's data: {opened[:4]}"
+
+
 COLLECTED_SYS_PATH: list[str] = []
 """A copy of ``sys.path`` taken right after collection deduped it. Tests that run later may
 insert repo directories again, so a test cannot judge the live path; it judges this snapshot."""
@@ -61,6 +103,25 @@ insert repo directories again, so a test cannot judge the live path; it judges t
 def pytest_collection_finish(session: pytest.Session) -> None:
     dedupe_sys_path(sys.path)
     COLLECTED_SYS_PATH[:] = sys.path
+
+
+@pytest.fixture(autouse=True)
+def _an_approval_hint_reads_no_ambient_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """An approval hint that is given no project reads the one the process stands in. For a test
+    started from this checkout that is the real one: such a call gets an empty folder instead."""
+    from ddflow.services.approvals import hints
+
+    asked, tree = hints._configured_wait, Path(__file__).resolve().parents[1]
+
+    def configured(repo):
+        with contextlib.suppress(OSError):  # a working directory that was removed is no project
+            if repo is None and Path.cwd().is_relative_to(tree):
+                repo = tmp_path_factory.getbasetemp()
+        return asked(repo)
+
+    monkeypatch.setattr(hints, "_configured_wait", configured)
 
 
 @pytest.fixture(autouse=True)
@@ -162,11 +223,11 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _standards_pass_needs_no_reviewer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`[gates].standards_needs_reviewer` (default on) records a `standards` pass that names no
-    reviewer as `partial`; the suite's many tests hand-record a bare standards pass to walk a
-    pipeline. tests/test_standards_reviewer_family.py turns it back on."""
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
+def _standards_rule_as_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[gates].standards_needs_reviewer` stays at its default: a value the runner's shell carries
+    would loosen it for a person's command, and be dropped with a warning from an agent's
+    (B9cca7478fe). A test that hand-records a `standards` pass names a reviewer."""
+    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -253,6 +314,10 @@ def pytest_configure(config: pytest.Config) -> None:
     lists see the scrubbed environment, not a lane's."""
     for var in CALLER_IDENTITY_VARS:
         os.environ.pop(var, None)
+    config.addinivalue_line(
+        "markers",
+        "reads_shared_timings: may read the test durations of this machine from the real project",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -263,6 +328,19 @@ def _no_ambient_caller_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     (the fixture also guards a test that leaked one)."""
     for var in CALLER_IDENTITY_VARS:
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _nobody_called_yet() -> None:
+    """`services.identity` keeps who called this process (a typed `--agent`, a token, an MCP call) in
+    context variables that live as long as the process. A test that ran a command in its own process
+    left them set, and the next test of the worker was an agent's: its environment settings were
+    ignored (Bac9a5de32a). Each test starts from their defaults, which an empty context holds."""
+    from ddflow.services import identity
+
+    for var in vars(identity).values():
+        if isinstance(var, ContextVar):
+            var.set(Context().run(var.get))
 
 
 @pytest.fixture(autouse=True)
@@ -348,7 +426,7 @@ def pass_pipeline(
         if gate in omit:
             continue
         extra = ["--evidence", f"{gate} evidence"]
-        if gate in ("rubber_duck", "critic"):
+        if gate in ("rubber_duck", "critic", "standards"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
     run_setup(repo, *records)

@@ -175,6 +175,11 @@ def live_surfaces(server: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+def surfaces_digest(server: Any) -> str:
+    """The digest of all of them: what a worker names in its hello and a snapshot as `interface`."""
+    return digest({"surfaces": {k: digest(v) for k, v in sorted(live_surfaces(server).items())}})
+
+
 # -- classification ---------------------------------------------------------------------
 
 

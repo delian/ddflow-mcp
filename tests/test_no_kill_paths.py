@@ -54,6 +54,8 @@ OWN_CHILD_SITES = {
     ("mcpshim/child.py", "stalled"),  # a worker that stopped answering
     ("mcpshim/child.py", "kill"),  # the Worker's own process
     ("mcpshim/child.py", "reap"),  # the Worker's own process, then waited for
+    # the check process of a hard restart, which the shim started (operator 2026-12-25, Q80a7521ccd)
+    ("mcpshim/child.py", "end"),
     ("mcpshim/shim.py", "ensure_worker"),  # a worker it spawned that failed its hello
     ("mcpshim/shim.py", "forward"),  # the current worker, on a send that cannot be answered
     ("mcpshim/retire.py", "_let_go"),  # a replaced worker that did not exit in time

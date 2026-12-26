@@ -10,6 +10,7 @@ that hand them to another agent."""
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -221,26 +222,52 @@ def split_recommended(options: list[str]) -> tuple[list[str], str]:
     return out, rec
 
 
-def recommendations(row: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """``(author, "relayer: " or "", "X, because Y")`` of each recommendation on the ask: a
-    question's own record, or an approval's requester and relayer (services/approvals/advice)."""
-    given = [(row.get("advice"), ""), (row.get("relay_advice"), "relayer: ")]
+def advised(row: dict[str, Any]) -> list[dict[str, str]]:
+    """Each recommendation on the ask as ``{by, role, recommend, why}``: a question's own record, or
+    an approval's requester and relayer (services/approvals/advice)."""
+    given = [(row.get("advice"), "requester"), (row.get("relay_advice"), "relayer")]
     if row.get("type") == QUESTION:
-        given = [(record_of(row), "")]
+        given = [(record_of(row), "requester")]
     return [
-        (
-            rec.get("by") or row["requested_by"],
-            role,
-            f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else ""),
-        )
+        {
+            "by": str(rec.get("by") or row["requested_by"]),
+            "role": role,
+            "recommend": str(rec["recommend"]),
+            "why": str(rec.get("why") or ""),
+        }
         for rec, role in given
         if rec and rec.get("recommend")
     ]
 
 
+def recommendations(row: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """``(author, "relayer: " or "", "X, because Y")`` of each of `advised`: the text is the
+    author's words, for a caller that fences it."""
+    return [
+        (
+            r["by"],
+            "relayer: " if r["role"] == "relayer" else "",
+            r["recommend"] + (f", because {r['why']}" if r["why"] else ""),
+        )
+        for r in advised(row)
+    ]
+
+
 def recommendation(row: dict[str, Any]) -> str:
-    """All of `recommendations` on one line, or ""."""
-    return "; ".join(role + text for _by, role, text in recommendations(row))
+    """All of `advised` on one line, or "". Each names its author, and an author's own words are
+    quoted, so no text can pass for a second recommendation (Ba6793e2b24)."""
+
+    def said(r: dict[str, str]) -> str:
+        who = f"relayer {r['by']}" if r["role"] == "relayer" else r["by"]
+        # an approval's choice is one of two fixed words; a question's is the asker's text
+        choice = _quoted(r["recommend"]) if row.get("type") == QUESTION else r["recommend"]
+        return f"{who}: {choice}" + (f", because {_quoted(r['why'])}" if r["why"] else "")
+
+    return "; ".join(map(said, advised(row)))
+
+
+def _quoted(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
 
 
 def waiting_on(state, agent: str, item: str, now: float) -> list[str]:
@@ -266,10 +293,22 @@ def undelivered(row: dict[str, Any]) -> bool:
     return row["type"] == QUESTION and row["state"] == ANSWERED and not row["used"]
 
 
+#: The channels whose module registers a proof check when it is imported, named as `via` records them.
+PROVING_CHANNELS = ("harness", "signed")
+
+
 def unproven(row: dict[str, Any], cfg: Config) -> str:
-    """Why an answered row cannot be shown to be a person's answer, or ""."""
-    if not row["human"] or row["source"] not in E.ANSWER_SOURCES:
+    """Why an answered row cannot be shown to be a person's answer, or "". An answer given at a
+    terminal is taken at its word (level 1): no record of it exists to check, here or where it is
+    spent, so this tells apart only what claims a channel that keeps a proof."""
+    by_rule = row.get("policy") or row["via"] == "policy"  # a standing rule's row is no person's
+    if by_rule or not row["human"] or row["source"] not in E.ANSWER_SOURCES:
         return f"the answer to {row['id']} is not recorded as a person's"
+    if row["via"] in PROVING_CHANNELS and row["via"] not in E.LEVEL_VERIFIERS:
+        # Deferred: importing the channel registers its check. The gates first: the channel
+        # reaches them through `evidence`, and entered from there the two import in a circle.
+        importlib.import_module("ddflow.services.gates")
+        importlib.import_module(f"{__package__}.{row['via']}")
     check = E.LEVEL_VERIFIERS.get(
         row["via"]
     )  # a channel that can prove its answer must, at any level

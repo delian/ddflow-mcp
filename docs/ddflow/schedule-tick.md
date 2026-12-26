@@ -90,3 +90,31 @@ finding once, through the wake sink (`services/schedule_doctor.alerts_stage`).
 
 `[scheduler]`: `tick` (`lazy` | `off`), `tick_budget_s`, `tick_min_interval_s`, `max_fires_per_tick`,
 `claim_ttl_s`, `clock_skew_s`, `pause_after_failures`. `ddflow config --set scheduler.tick off` stops the automatic tick.
+
+## Since when a job's times count
+
+- A **recorded** job counts `in` and an `every` without an anchor from the last time it was enabled or its
+  triggers changed. The due instant of `in` is stored in that event, so the time a command echoes is the
+  time it runs. Any other edit leaves the clock running.
+- A job in a **file** counts from the first tick that saw it, recorded once as `schedule.seen` with the
+  agent; changed triggers are a new sighting. Nothing scheduled before it runs: a new yearly `cron` waits
+  for its next date, and an `at` that had passed is reported `unavailable`. The record is written also for
+  a job without an action; with `[scheduler] tick = "off"` only `ddflow schedule tick` writes it. Enabling
+  a file's job again with the same triggers does not start its clock again.
+- A one-shot that is overdue because nothing ran ddflow meanwhile runs once at the next tick, and its
+  record says how late it was. Past `expires_at` it does not run: one `skipped` record says so.
+
+## Who made a job, and who ran it
+
+`ddflow schedule show ID` answers from the log; `--json` has the same under `observed`:
+
+- **created** and **changed**: when and by whom, and which fields the last change touched. For a job in a
+  file the log does not know who wrote it. With a time trigger it shows the first tick that saw it, and the
+  first that saw its present triggers; the list then says `first seen by`, never `made by`. Triggers changed
+  back to earlier ones, or not yet seen by a tick, show no time. Only the first sighting of each set of
+  triggers is recorded, so after changes to and fro the row is older than the last change. Without a time trigger no tick records it,
+  and the row says so. A `[cadence]` pass is a setting; nobody is on record for it.
+- **history**, newest last: when each occurrence was due and started, its outcome, who ran it, how long it
+  took and through which call (`via`). `last_fire` is the newest one; `schedule list` shows it too.
+- A run without an outcome shows its age against its limit (`[scheduler] claim_ttl_s`). Past the limit it
+  reads `no outcome after`, and the next tick records it `interrupted`.
