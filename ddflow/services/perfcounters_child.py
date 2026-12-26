@@ -81,8 +81,10 @@ class Meter:
     def _leaving(self, leave: Callable) -> Callable:
         @functools.wraps(leave)
         def left(code: int) -> None:
-            self.write(code)
-            leave(code)
+            try:
+                self.write(code)
+            finally:  # the counts are best effort (a closed pipe), the exit is not
+                leave(code)
 
         return left
 

@@ -13,6 +13,7 @@ baseline is the operator's decision; say why in the commit.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import tomllib
@@ -226,6 +227,21 @@ def test_a_command_that_ends_without_the_interpreters_shutdown_is_measured(capsy
     module.hard_exit(2)
     got = PC._counters(capsys.readouterr().out)
     assert ended == [2] and (got["exit"], got["reads"]) == (2, 3)
+
+
+def test_a_command_whose_reader_is_gone_still_ends(monkeypatch):
+    """The counts are best effort, the exit is not: a closed pipe must not keep a command alive."""
+    meter, ended = Meter(), []
+    module = types.SimpleNamespace(__name__="ddflow.adapters.proc", hard_exit=ended.append)
+    meter.wrap(module)
+
+    def gone(_code):
+        raise BrokenPipeError
+
+    monkeypatch.setattr(meter, "write", gone)
+    with contextlib.suppress(BrokenPipeError):  # the real `hard_exit` never returns
+        module.hard_exit(2)
+    assert ended == [2]
 
 
 def test_a_shard_opened_by_a_relative_path_is_counted():
