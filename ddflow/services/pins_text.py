@@ -82,6 +82,18 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
 
 
+def _block_of(ours: str, base: str, theirs: str) -> str:
+    """The generated block to keep, "" standing for a side that has none. One only the incoming
+    side changed is taken from it: `git merge main` in a linked worktree must not drop main's
+    regenerated region (B8bb24fad16). One both sides changed is merged (B-pinsregen-premerge-code);
+    one with no common base keeps our side."""
+    if theirs and ours == base:
+        return theirs
+    if ours and base and theirs and base != theirs != ours:
+        return _merge_block(ours, base, theirs)
+    return ours or theirs or base
+
+
 def _hole(name: str) -> str:
     return f"<<<ddflow-generated {name}>>>"
 
@@ -130,32 +142,9 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
         text = _HUNK.sub(_counts_only, text)
         code = text.count("<<<<<<< ours\n")
     b_blocks, t_blocks, o_blocks = _blocks(b), _blocks(t), _blocks(o)
-    # A block OUR side still holds at its base content while the INCOMING side changed it is
-    # carried over from the incoming side: a `git merge main` in a linked worktree must not
-    # silently drop main's regenerated region (B8bb24fad16). One both sides changed is merged
-    # (B-pinsregen-premerge-code); one with no common base keeps our side.
-    kept: dict[str, str] = {}
-    for name in set(b_blocks) | set(t_blocks) | set(o_blocks):
-        if (
-            name in t_blocks
-            and o_blocks.get(name) == b_blocks.get(name)
-            and t_blocks[name] != b_blocks.get(name)
-        ):
-            kept[name] = t_blocks[name]
-        elif name in o_blocks and name in t_blocks and name in b_blocks:
-            same = o_blocks[name] == t_blocks[name] or t_blocks[name] == b_blocks[name]
-            kept[name] = o_blocks[name]
-            if not same:
-                kept[name] = _merge_block(o_blocks[name], b_blocks[name], t_blocks[name])
-                text = _recounted(text, o_blocks[name], kept[name])
-        elif name in o_blocks:
-            kept[name] = o_blocks[name]
-        elif name in t_blocks:
-            kept[name] = t_blocks[name]
-        else:
-            kept[name] = b_blocks[name]
-    for name, block in kept.items():
-        text = text.replace(_hole(name), block)
+    for name in {**b_blocks, **t_blocks, **o_blocks}:
+        kept = _block_of(o_blocks.get(name, ""), b_blocks.get(name, ""), t_blocks.get(name, ""))
+        text = _recounted(text, o_blocks.get(name, ""), kept).replace(_hole(name), kept)
     return text.encode(), code > 0
 
 
