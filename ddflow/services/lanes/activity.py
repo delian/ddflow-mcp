@@ -29,7 +29,16 @@ from ...core.clock import epoch
 from ...core.events import Event
 
 #: What settles an item after its run: done from outside, or left to the end. Work, but no new run.
-_SETTLING = ("item.", "merge.")
+_SETTLING = ("item.", "merge.", "worktree.merged", "worktree.removed")
+#: What a run writes when it finishes, beside a gate's outcome: it was started long before.
+_FINISHED = (
+    "ci.result",
+    "job.ended",
+    "gate.out_of_order",
+    "bug.run_passed",
+    "bug.stopped_failing",
+    "ddflow.",  # the version stamps of any command, a background one's too
+)
 #: What is written about a lane, or by a machine under its name: no sign that it works.
 _BOOKKEEPING = (
     "session.ended",
@@ -70,7 +79,7 @@ def note(work: Work, e: Event, outcomes: tuple[str, ...]) -> None:
         return
     touch(work, e)
     work.any_ts = max(work.any_ts, e.ts)
-    if e.kind not in outcomes and not e.kind.startswith(_SETTLING):
+    if e.kind not in outcomes and not e.kind.startswith(_SETTLING + _FINISHED):
         work.begun_ts = max(work.begun_ts, e.ts)
 
 

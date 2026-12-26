@@ -208,6 +208,27 @@ def test_a_lane_that_gave_its_item_back_and_goes_on_is_free():
     assert lane.state in S.FREE and "works on" not in lane.detail
 
 
+LATE = ["ci.result", "job.ended", "gate.out_of_order", "bug.run_passed", "worktree.removed"]
+
+
+@pytest.mark.parametrize("kind", LATE)
+@pytest.mark.parametrize("later", [0, 2 * HOUR])
+def test_what_a_run_writes_when_it_finishes_is_no_new_run(kind, later):
+    """It was started before the end, and went on without anybody: now and once it is stale."""
+    g = _claimed()
+    g.release("lane", "L", NOW - 640)
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    g.add(kind, "L", "lane", NOW - 300, gate="ci", sha="abc", status="passed", path="p")
+    lane = _lane(g, NOW + later)
+    assert lane.state == (S.GONE if later else S.STOPPED_ENDED)
+    assert lane.detail == "its recorded run ended"
+
+    g = _claimed(ended=NOW - 600)
+    g.beat("lane", "L", NOW - 700)
+    g.add(kind, "L", "lane", NOW - 300, gate="ci", sha="abc", status="passed", path="p")
+    assert _lane(g).state == S.STOPPED_ENDED
+
+
 @pytest.mark.parametrize("end", [None, EN.UNCHECKED, EN.OK])
 def test_an_end_that_could_not_be_read_is_no_end(end):
     """It says nothing, so the lane is what it would be without it: free, for it gave back L."""
