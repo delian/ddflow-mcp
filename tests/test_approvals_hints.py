@@ -11,6 +11,7 @@ import shlex
 from pathlib import Path
 
 import pytest
+from test_approvals_harness import _canon, _file, cfg, log  # noqa: F401 -- fixtures, used by name
 
 from ddflow.services import approval as AP
 from ddflow.services import prompts as P
