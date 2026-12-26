@@ -7,12 +7,14 @@ reads them (:func:`collect`) and folds them into `durations.json`.
 
 The file is the word of unreviewed code. One value that is not what it must be refuses all of it.
 What passes can still be a wrong time for a test that exists: the store keeps several runs of each.
+
+Ports and adapters: a service over the ports there are (git's file listing, the environment, the
+processor count, atomic files) and the guard's own `active`; it adds none.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -25,11 +27,10 @@ from ..adapters.proc import cpu_count
 from ..infra import fsio
 from ..infra import worktree as W
 from .perf.testtimes import TestCase
+from .testrunner.testfiles import is_test_file
 
 ENV_VAR = "DDFLOW_DURATIONS_HANDOFF"
 SCHEMA = "durations-handoff@1"
-#: The longest test id taken.
-_ID_CHARS = 500
 _MB = 1024 * 1024
 
 
@@ -62,7 +63,7 @@ def leave(timed: dict[tuple[str, str], float], throttled: float | None) -> dict[
 def _number(value: Any, most: float) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise _Refused("a time that is not a number")
-    if not math.isfinite(value) or not 0 <= value <= most:
+    if not 0 <= value <= most:  # nor is a NaN, an infinity or a number of a hundred digits
         raise _Refused(f"a time outside 0 to {most:g}")
     return float(value)
 
@@ -90,9 +91,10 @@ def _checked(doc: Any, most_s: float) -> tuple[list[TestCase], float | None]:
             case _:
                 raise _Refused("a row that is not a file, a test and a time")
         module = file.removesuffix(".py").replace("/", ".") + "."
-        if len(test) > _ID_CHARS or not test.isprintable() or not test.startswith(module):
+        if not test.isprintable() or not test.startswith(module):
             raise _Refused("a test that is not one of its file")
         cases.append(TestCase(test, file, _number(seconds, most_s)))
+    _number(sum(c.duration_s or 0.0 for c in cases), most_s)
     return cases, share
 
 
@@ -105,14 +107,14 @@ def collect(
     branch's new tests) are left out: their times come with the first run after they landed."""
     try:
         doc = _read(left, int(float(cfg.suites.durations_max_mb) * _MB))
-        # No test takes longer than all processors together had.
+        # All tests together take no longer than all processors together had.
         cases, share = _checked(doc, max(1.0, elapsed_s) * max(1, cpu_count()))
         repo = W.repo_root(cwd)
         known = G.files(repo, "tracked", pathspec=("*.py",))
         if known is None:
             raise _Refused("git could not list the project's files")
         mine = set(known)
-        kept = [c for c in cases if c.file in mine]
+        kept = [c for c in cases if c.file in mine and is_test_file(c.file)]
         got = record(repo, kept, cfg=cfg, throttled=share)
     except FileNotFoundError:
         return ""
@@ -122,5 +124,5 @@ def collect(
         return f"not recorded: {got['reason']}"
     out = len(cases) - len(kept)
     return f"recorded: {got['tests']} test(s)" + (
-        f"; {out} left out, of files the project does not have" if out else ""
+        f"; {out} left out, of files that are no tests the project has" if out else ""
     )

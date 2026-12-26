@@ -1,2 +1,2 @@
-bytes = 6448
+bytes = 6730
 reason = "New behaviour: a lane's test times are left for the installed ddflow, which validates and records them."

@@ -33,10 +33,17 @@ GOOD = {
 }
 
 
+#: Each time is possible, all of them together are not.
+TOO_MUCH = GOOD | {
+    "cases": [["tests/test_a.py", f"tests.test_a.t{i}", 55.0] for i in range(40_000)]
+}
+
+
 @pytest.fixture
 def project(repo):
     (repo / "tests").mkdir()
     (repo / "tests/test_a.py").write_text("")
+    (repo / "tool.py").write_text("")
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "tests")
     return repo
@@ -58,7 +65,7 @@ def test_a_good_file_is_folded_in(project, tmp_path):
 def test_a_file_the_project_does_not_know_is_left_out_and_counted(project, tmp_path):
     more = [
         ["tests/test_new.py", "tests.test_new.test_x", 1.0],
-        ["docs/x.py", "docs.x.test_y", 1.0],
+        ["tool.py", "tool.test_y", 1.0],
     ]
     said = _collect(project, tmp_path, GOOD | {"cases": GOOD["cases"] + more})
     assert "1 test(s)" in said and "2 left out" in said
@@ -92,7 +99,9 @@ def _case(*change):
         json.dumps(_case((2, 1e12))),
         json.dumps(_case((1, "tests.test_b.test_one"))),
         json.dumps(_case((1, "tests.test_a.test_one\n"))),
-        json.dumps(_case((1, "tests.test_a." + "x" * 5000))),
+        json.dumps(_case((2, 10**400))),
+        json.dumps(GOOD | {"throttled": 10**400}),
+        json.dumps(TOO_MUCH),
         json.dumps(_case((1, 7))),
         json.dumps(_case((0, "../../etc/x.py"))),
         "[" * 200_000,
@@ -131,8 +140,12 @@ def test_only_a_plain_file_is_read(project, tmp_path):
 
 def test_the_gate_folds_in_what_its_command_left(project):
     code = f"import os; open(os.environ[{DH.ENV_VAR!r}], 'w').write({json.dumps(GOOD)!r})"
+    # the gate's own environment cannot send the times elsewhere
     gate = GateDef(
-        id="ci", title="ci", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+        id="ci",
+        title="ci",
+        env={DH.ENV_VAR: "/nonexistent/x"},
+        command=f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}",
     )
     outcome, ev = GR.run_command_gate(gate, project)
     assert outcome == "passed", ev

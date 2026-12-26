@@ -411,9 +411,9 @@ def _run_command_gate_uncached(
             "DDFLOW_RUNNING_GATE": gdef.id,  # a nested `ddflow ci run` leaves recording to us
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
-            HO.ENV_VAR: str(no_cache / HO.ENV_VAR),  # where a branch's ci run leaves its times
         }
         full_env |= {**gdef.env, **(env or {})}
+        full_env[HO.ENV_VAR] = str(no_cache / HO.ENV_VAR)  # a branch's ci run leaves its times here
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
