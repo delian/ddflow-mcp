@@ -184,6 +184,31 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
+def _unproven_run(repo: Path, item: str) -> bool:
+    """Whether a process lives that a marker of ``item`` NAMES but cannot prove to be its own: the
+    marker cannot be read, or has no start time (a host without /proc knows none)."""
+    for path in _dir(repo, item).glob("*.running.*.json"):
+        m, pid = _read(path), path.name.split(".")[-2]
+        unproven = m is None or (not m.pid_start and H.same_host(m.host))
+        if unproven and pid.isdecimal() and alive(int(pid)):
+            return True
+    return False
+
+
+def running_since(repo: Path) -> Callable[[str], float]:
+    """The liveness probe of the lane ledger (`lanes.ledger.build`): since when the newest live
+    process recorded for an item runs (0: none; one whose marker does not prove it, or
+    names no readable time: since for ever)."""
+
+    def since(item: str) -> float:
+        if not item:
+            return 0.0
+        starts = [clock.epoch(m.at, default=1.0) for m in live_runs(repo, item)]
+        return max(starts) if starts else float(_unproven_run(repo, item))
+
+    return since
+
+
 def in_flight(repo: Path, item: str, now: float) -> bool:
     """``item`` has a live registered run still WITHIN its expected duration: work in flight,
     so a lane waiting on it is neither idle nor stalled. A live run past its expected duration,

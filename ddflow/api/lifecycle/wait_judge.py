@@ -17,11 +17,13 @@ from ...services import waiting as WG
 from ...services.leases import expired_overlap as EO
 from .planning import plan_for
 from .reservations import (
+    STILL_RUNS,
     WAITABLE,
     _blocking_leases,
     _claim_blocker,
     _clears_on_release,
     _in_motion,
+    _occupied,
     _queued_blocker,
 )
 
@@ -291,11 +293,34 @@ def _stuck_text(stuck, interrupted: list[str]) -> str:
     )
 
 
+def _ending(blocked, held, kept, me: str) -> list[str]:
+    """The items that wait only for a gate or review that still runs, which ends by itself: free
+    ones, and the caller's own whose lapsed lease only that run keeps (``kept`` over ``held``)."""
+    mine = [i for i, lz in kept.items() if i not in held and lz.holder == me]
+    return [b.item for b in blocked if b.detail == STILL_RUNS] + mine
+
+
+def _all_stuck(st, p, others) -> list | None:
+    """The blockers, when there are some (or interrupted items) and each needs a person; else None."""
+    by_item = {b.item: b for b in p.blocked}
+    clears = any(_clears_on_release(st, b, others, by_item) for b in p.blocked)
+    return None if clears or not (p.blocked or p.interrupted) else list(p.blocked)
+
+
+def _named(blocking: list[str], others, ending: list[str]) -> str:
+    """What a wait for anything waits on: who holds it, or that a run of it goes on."""
+    held = [f"{i} ({others[i].holder})" for i in blocking]
+    return ", ".join(held + [f"{i} ({STILL_RUNS})" for i in ending])
+
+
 def _judge_any(
     st, cfg, me: str, phase: str, kind: str, now: float, live, repo: Path | None = None
 ) -> dict[str, Any]:
     """`_judge_wait` for "anything": the same ready set `next` offers."""
 
+    held = live
+    if repo is not None:  # a lapsed holder whose gate still runs will let go too
+        live = _occupied(repo, st, cfg, now)
     others = {i: lz for i, lz in live.items() if lz.holder != me}
     if repo is None:
         p = plan(st, cfg, kind=kind, phase=phase, now=now, agent=me)
@@ -321,7 +346,8 @@ def _judge_any(
         return {**out, "status": "ready", "ready": ready}
     p.blocked.extend(b for _i, b in refused)
     out["blocked"] = [plain(b) for b in p.blocked]
-    if not others:
+    ending = _ending(p.blocked, held, live, me)
+    if not others and not ending:
         return {
             **out,
             "status": "hopeless",
@@ -329,9 +355,8 @@ def _judge_any(
             "so no release is coming to wake you. `ddflow next` says what blocks the "
             "queue — it needs someone to act, not to wait.",
         }
-    by_item = {b.item: b for b in p.blocked}
-    stuck = [b for b in p.blocked if not _clears_on_release(st, b, others, by_item)]
-    if (p.blocked or p.interrupted) and len(stuck) == len(p.blocked):
+    stuck = None if ending else _all_stuck(st, p, others)
+    if stuck is not None:
         # Every blocker needs a person: a cycle, an expired lease under "report", an
         # operator's block, a dependency nobody works on. Some other agent holding an
         # unrelated lease does not change that, and sleeping to the deadline only to
@@ -346,7 +371,6 @@ def _judge_any(
     return {
         **out,
         "status": "blocked",
-        "why": f"nothing is ready ({p.summary()}); waiting on "
-        + ", ".join(f"{i} ({others[i].holder})" for i in blocking),
-        "waiting_on": blocking,
+        "why": f"nothing is ready ({p.summary()}); waiting on {_named(blocking, others, ending)}",
+        "waiting_on": list(dict.fromkeys(blocking + ending)),
     }
