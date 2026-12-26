@@ -571,7 +571,7 @@ The shipped marks (decisions D-adaptive-flow-accepted and D-unify 8); `high` shr
 
 | Signal | `low` | `high` | `critical` | In words |
 |---|---|---|---|---|
-| `load_per_core` | 0.15 | 0.75 | -- | load average per core |
+| `load_per_core` | 0.15 | 0.75 | -- | load average per usable core (the cgroup quota, else the affinity, else the cpus) |
 | `memory_pressure` | 0.75 | 0.85 | 0.95 | free memory under 15% shrinks, under 5% pauses |
 | `disk_pressure` | 0.85 | 0.90 | 0.97 | free disk under 10% shrinks, under 3% pauses |
 | `reviewer_latency_ratio` | 1.5 | 2.0 | -- | reviews taking over twice the project's usual time shrink |
