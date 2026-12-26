@@ -174,6 +174,57 @@ def test_a_run_that_ended_meanwhile_is_not_judged(tree, monkeypatch):  # noqa: F
     assert REG.read(repo, "lane-x").guard == "" and not IB.pending(repo, "coord")
 
 
+def test_the_end_of_a_run_waits_for_a_judgement_under_way(tree, monkeypatch):  # noqa: F811
+    """The judgement read the entry while the lane ran: it must not write that over the end."""
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), state=REG.RUNNING, home=str(home)))
+    monkeypatch.setattr(GD, "GRACE_S", 0.05)
+    judging, write = threading.Event(), REG.write
+
+    def slow(entry, **kw):
+        if entry.guard and entry.state == REG.RUNNING:
+            judging.set()
+            threading.Event().wait(0.5)
+        write(entry, **kw)
+
+    monkeypatch.setattr(REG, "write", slow)
+    done = threading.Event()
+    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), False, lambda *a: None, done)
+    w.event(tool())
+    assert judging.wait(10)
+    monkeypatch.setattr(S.BS, "enforce", lambda *a, **k: NS(outcome="", interrupts=0))
+    tee, t = NS(events=lambda _h: iter(())), NS(budget_usd=0)
+    cfg = S._load(repo, "")[1]
+    S._drain(tee, None, None, cfg, t, None, None, [], w)
+    REG.update(repo, "lane-x", state=REG.ENDED, ended_at=1.0)
+    w._timer.join(10)
+    now = REG.read(repo, "lane-x")
+    assert done.is_set() and (now.state, now.ended_at) == (REG.ENDED, 1.0)
+    assert now.guard == GD.NOT_LOADED
+
+
+def test_a_busy_registry_never_keeps_an_unguarded_full_access_lane_running(
+    tree,  # noqa: F811
+    monkeypatch,
+):
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    monkeypatch.setattr(GD, "GRACE_S", 0.05)
+
+    def busy(*_a):
+        raise REG.LockTimeout(repo, 0.0)
+
+    monkeypatch.setattr(REG, "locked", busy)
+    stops = []
+    e = REG.read(repo, "lane-x")
+    w = S._GuardWatch(repo, e, True, lambda *a: stops.append(a), threading.Event())
+    w.event(tool())
+    w._timer.join(10)
+    assert stops and IB.pending(repo, "coord")
+
+
 def test_status_says_that_a_lane_is_not_guarded(repo):
     from conftest import run_cli
 

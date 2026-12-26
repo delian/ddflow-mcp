@@ -342,16 +342,26 @@ class _GuardWatch:
         if self._done.is_set() or self._watch is None:
             return  # the run is over: it is not said of a lane that nobody can look at any more
         verdict = self._watch.verdict(self._watch.asked_at + GD.GRACE_S)
-        REG.update(self._repo, self._e.lane, guard=verdict)
-        if verdict != GD.NOT_LOADED:
-            return
         what = "it goes on, not guarded"
-        if self._full:
+        if verdict == GD.NOT_LOADED and self._full:  # first: no failed write may keep it running
             what = "it has full access, so it was stopped"
             self._stop(GD.SIGNAL, GD.SIGNAL, GD.WHY)
-        if self._e.master:
+        try:
+            with REG.locked(self._repo, self._e.lane):
+                REG.update(self._repo, self._e.lane, guard=verdict)
+        except REG.LockTimeout:
+            sys.stderr.write(f"spawn: guard {verdict}: not recorded, the registry is busy\n")
+        if verdict == GD.NOT_LOADED and self._e.master:
             text = f"lane {self._e.lane}: {GD.WHY}; {what}. `ddflow spawn status {self._e.lane}`"
             IB.send(self._repo, self._e.master, text, sender=self._e.lane, item=self._e.item)
+
+    def close(self) -> None:
+        """The stream is over: no judgement starts any more, and one under way is waited for, so it
+        never writes an entry it read before the end over the recorded end."""
+        self._done.set()
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer.join()
 
 
 def _heard(wd: WD.Watchdog, guard: _GuardWatch) -> Any:
@@ -364,10 +374,10 @@ def _heard(wd: WD.Watchdog, guard: _GuardWatch) -> Any:
     return event
 
 
-def _drain(tee, handle, driver, cfg, t, log, e, signals, done):
+def _drain(tee, handle, driver, cfg, t, log, e, signals, guard):
     """Read the lane's stream to its end under the budget stop. Returns the timer that stops a lane
-    the budget only INTERRUPTED (the caller cancels it), or None. The watchdog is stood down in a
-    finally: it never outlives the run, also when reading it raised."""
+    the budget only INTERRUPTED (the caller cancels it), or None. The watchdog and the guard's
+    judgement are stood down in a finally: neither outlives the run, also when reading it raised."""
     escalate = None
     try:
         verdict = BS.enforce(
@@ -387,7 +397,7 @@ def _drain(tee, handle, driver, cfg, t, log, e, signals, done):
         for _ in tee.events(handle):  # whatever the budget stop did not read
             pass
     finally:
-        done.set()
+        guard.close()
     return escalate
 
 
@@ -482,7 +492,7 @@ def supervise(repo: Path, lane: str) -> int:
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
     _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
-    escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
+    escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, guard)
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
