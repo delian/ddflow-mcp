@@ -136,3 +136,11 @@ def test_a_legacy_entry_in_the_cordis_overlay_is_flagged(tmp_path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"- insert:\n    - {json.dumps(row)}  # ddflow-row:ddflow\n")
     assert MF._legacy_entries(tmp_path) == [rel]
+
+
+def test_a_shim_that_could_not_restart_itself_says_why(tmp_path):
+    src = _registered(tmp_path)
+    (src / "mcpshim").mkdir()
+    ST.record(tmp_path, src, ST.scan(src), True, {"mcpshim/x.py": (1, 1)}, "the new shim stopped")
+    [note] = [n for n in MF._doctor_notes(tmp_path) if "MCP shim" in n]
+    assert "could not restart itself: the new shim stopped" in note

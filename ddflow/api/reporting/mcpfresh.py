@@ -82,9 +82,10 @@ def _doctor_notes(repo: Path) -> list[str]:
                 f"changed since: {how}"
             )
         for rec in _stale_shims(repo):
+            why = f"; it could not restart itself: {rec['refused']}" if rec.get("refused") else ""
             notes.append(
                 f"MCP shim (pid {rec['pid']}) runs its own code from before a change on disk, which "
-                "a worker swap does not replace: restart your agent (or reconnect the MCP server)"
+                f"a worker swap does not replace: restart your agent (or reconnect the MCP server){why}"
             )
         for rel in _legacy_entries(repo):
             notes.append(
