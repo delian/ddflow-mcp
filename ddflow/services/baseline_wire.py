@@ -13,7 +13,9 @@ needed a person to accept what was red on main all along. Here the comparison re
 * a failing id the recorded set holds, with the same failure text, is baseline-red and needs no
   person (D-baseline-red); an id outside the set is a new failure and refuses; an id whose text
   differs is run on the base to tell a real new offender from a cut repr (`on_base`);
-* a sha with no complete record is judged as before (`on_base`, at the right sha) and ONE
+* a sha whose newest complete record is an ancestor's (`[baseline].max_behind`) is judged by one
+  run of the failing ids on the sha itself: main may have moved on since (B25bb16b885);
+* a sha with no complete record at all is judged as before (`on_base`, at the right sha) and ONE
   detached run measures it (`start_measure`, single-flight per sha) so the next gate reads the
   record. The run re-runs every failure alone: one that passes alone failed under load, is
   recorded ``flaky`` and never baseline-red.
@@ -154,7 +156,6 @@ def judge(held: BS.Baseline, ids: list[str], before: dict[str, str] | None) -> d
         "unmeasured": [],
         "uncompared": [i for i in in_set if not shown.get(i) or not failing[i]],
         "base_flaky": [i for i in ids if i not in failing and i in held.flaky],
-        "missing": [i for i in ids if i not in failing and i not in held.flaky],
         "recorded": True,
         "recorded_at": held.measured_at,
         "ids": ids,
@@ -167,36 +168,31 @@ def _differs(branch: str, recorded: str) -> bool:
     return bool(branch and recorded and BS.digest_of(branch) != recorded)
 
 
-def _settle_missing(
-    found: dict[str, Any],
+def _settle_on_base(
+    near: tuple[BS.Baseline, int],
     repo: Path,
     sha: str,
     probe: Any,
+    ids: list[str],
     run: Callable[..., tuple],
     ttl_s: int,
     tree: Path,
     before: dict[str, str] | None,
 ) -> dict[str, Any]:
-    """Probe IDs absent from an ancestor (or exact) complete record on the exact SHA.
-    An absent record entry is not an answer; it must be measured, or honestly unmeasured."""
-    ids = found.get("missing") or []
-    if not ids:
-        return found
-    sub = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
-    still = [*found["still_failing"], *sub.get("still_failing", [])]
-    unmeasured = list(sub.get("unmeasured", []))
-    different = list(sub.get("different", []))
-    total = len(found["ids"])
-    out = {
+    """The answer when only an ancestor of ``sha`` has a record: the failing ``ids`` run once more on
+    ``sha`` itself, and that run decides (operator, Q380f4714d7). Main may have fixed since what the
+    record holds as red, and the branch broken it again with the same text (B25bb16b885). The record
+    still says which of them failed only under load, and spares a measurement of the whole base."""
+    held, lag = near
+    found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
+    red = found.get("still_failing") or []
+    return {
         **found,
-        "still_failing": still,
-        "different": [*found.get("different", []), *different],
-        "unmeasured": [*found.get("unmeasured", []), *unmeasured],
-        "uncompared": [*found.get("uncompared", []), *sub.get("uncompared", [])],
-        "red": len(still) == total,
+        "base_flaky": [i for i in ids if i in held.flaky and i not in red],
+        "recorded": True,
+        "recorded_at": held.measured_at,
+        "baseline_from": {"sha": held.sha, "behind": lag},
     }
-    out.pop("missing", None)
-    return out
 
 
 def _settle_different(
@@ -261,18 +257,12 @@ def compare(  # noqa: PLR0913, PLR0917 -- the gate's whole question; `apply` car
     command = (whole or probe).command
     max_behind, single = limits(cfg)
     held = BS.load(repo, sha, command, keep_days=keep)
-    near = None
-    if held is None or not held.complete:
-        near = ancestor_record(repo, sha, command, keep, max_behind)
-        held = near[0] if near else None
-    if held is not None:
+    if held is not None and held.complete:
         found = judge(held, ids, before)
         found = _settle_different(found, repo, sha, probe, run, ttl_s, tree, before)
-        if near is not None:
-            found = _settle_missing(found, repo, sha, probe, run, ttl_s, tree, before)
         found["cached"] = True
-        if near:  # read from an ancestor: say which and how far behind
-            found["baseline_from"] = {"sha": near[0].sha, "behind": near[1]}
+    elif near := ancestor_record(repo, sha, command, keep, max_behind):
+        found = _settle_on_base(near, repo, sha, probe, ids, run, ttl_s, tree, before)
     else:
         found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
         found["recorded"] = False
@@ -289,11 +279,15 @@ def compare(  # noqa: PLR0913, PLR0917 -- the gate's whole question; `apply` car
 
 
 def from_text(found: dict[str, Any]) -> str:
-    """Which ancestor's record judged this gate and how far behind it was, "" for an exact one."""
+    """Which ancestor's record stood in for the base's own, how far behind it was, and that the base
+    itself was asked; "" for an exact record."""
     src = found.get("baseline_from")
     if not src:
         return ""
-    return f"judged by the baseline of ancestor {src['sha'][:8]}, {src['behind']} commit(s) behind"
+    return (
+        f"the newest baseline is of ancestor {src['sha'][:8]}, {src['behind']} commit(s) behind, so "
+        "the failing tests ran again on the base itself"
+    )
 
 
 def stale_text(found: dict[str, Any], base: str) -> str:
