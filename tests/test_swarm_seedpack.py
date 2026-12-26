@@ -242,7 +242,7 @@ def test_from_state_imported_lesson_and_decision_keep_shared_trust(tmp_path):
         "L-i",
         "imp",
         T0,
-        title="src lesson",
+        title="task lesson",
         rule="r",
         tags=["imported"],
         seen_in=["x.md"],

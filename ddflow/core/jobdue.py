@@ -296,12 +296,11 @@ def _time(form: str) -> Kind:
             return Reading(due=False, problem=f"{form} {value!r}: {exc}")
         zone = f.zones.get(spec.zone or job.tz)
         created = f.counts_from.get(job.id) or f.defined_at.get(job.id) or None
-        last = _newest(f.runs.get(job.id, ()))
         try:
             if spec.one_shot:
                 stored = f.due_at.get(job.id, {}).get(str(value)) if form == "in" else None
                 return _one_shot(spec, job, f, zone, created, stored)
-            return _recurring(spec, job, f, zone, created, last)
+            return _recurring(spec, job, f, zone, created)
         except (SS.NoZone, SS.NoCreated) as exc:
             return Reading(due=False, problem=str(exc))
 
@@ -309,7 +308,7 @@ def _time(form: str) -> Kind:
 
 
 def _answers(run: Run, when: float) -> bool:
-    """Whether ``run`` made a one-shot's instant ``when`` done: it ran for that occurrence or for a
+    """Whether ``run`` made the occurrence at ``when`` done: it ran for that occurrence or for a
     later one (several missed are one run, the newest). A run by hand has a key of its own and
     answers none; one recorded without a key answers what lay behind it (Bdc924ba3c6)."""
     named = run.key.rpartition("@")[2] if "@" in run.key else ""
@@ -349,7 +348,6 @@ def _recurring(
     f: Facts,
     zone: tzinfo | None,
     created: float | None,
-    last: Run | None,
 ) -> Reading:
     kw = {"zone": zone, "created": created, "on_gap": job.on_gap, "on_fold": job.on_fold}
     # an occurrence at or before this is behind us
@@ -358,10 +356,16 @@ def _recurring(
         f.first_seen.get(job.id, 0.0),
         # a step counted from the clock's start: that instant itself is no occurrence
         (created or 0.0) if spec.from_created else 0.0,
-        last.at if last else 0.0,
     )
     newest = SS.prev_at_or_before(spec, f.now, **kw)
-    if newest is not None and newest > lower:
+    # and one that a run answered is done: asked of the run, not of when it was recorded, since
+    # another occurrence can fall due while a late run is going, or just before a run by hand
+    # (B7fde6b92db)
+    if (
+        newest is not None
+        and newest > lower
+        and not any(_answers(run, newest) for run in f.runs.get(job.id, ()))
+    ):
         return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")
     return Reading(due=False, next_at=SS.next_after(spec, max(f.now, lower), **kw), unit="instant")
 
