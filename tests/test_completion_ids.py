@@ -185,6 +185,11 @@ def _heavy(mods: set[str]) -> list[str]:
         "ddflow.completion_fast",
         "ddflow.services",
         "ddflow.services.completion_ids",
+        # the guard of unreviewed code, which comes before everything else
+        "ddflow.adapters",
+        "ddflow.adapters.unreviewed",
+        "ddflow.adapters.unreviewed_git",
+        "ddflow.adapters.unreviewed_words",
     }
     return sorted(m for m in mods if m.startswith("ddflow") and m not in light)
 

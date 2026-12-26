@@ -180,9 +180,10 @@ class Shim:
             return self.write({"jsonrpc": "2.0", "id": cid, "result": {}})
         if method == "initialize" and has_id and isinstance(params, dict) and not modern:
             return self.initialize(msg, params)
-        if method in ("tools/list", "prompts/list") and has_id and self.snapshot and not modern:
+        snap = self.snapshot  # read once: a swap in another thread may drop it
+        if method in ("tools/list", "prompts/list") and has_id and snap and not modern:
             reply = S.tools_list_result if method == "tools/list" else S.prompts_list_result
-            return self.write({"jsonrpc": "2.0", "id": cid, "result": reply(self.snapshot)})
+            return self.write({"jsonrpc": "2.0", "id": cid, "result": reply(snap)})
         self.forward(msg, cid, has_id, method)
 
     def cancel(self, params: Any) -> None:
@@ -224,7 +225,7 @@ class Shim:
         data = self.servable(want)
         if data is None:
             return self.forward(msg, msg["id"], True, "initialize")
-        self.snapshot = data
+        RS.served(self, data)
         reply = S.initialize_result(data, want)
         self.protocol = reply["protocolVersion"]
         self.write({"jsonrpc": "2.0", "id": msg["id"], "result": reply})
@@ -335,8 +336,7 @@ class Shim:
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
         if kind == "hello":
-            w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
-            w.ready.set()
+            RS.said_hello(self, w, frame)
         elif kind == "note":
             msg = frame["msg"]
             if SW.asked(self, w, msg):

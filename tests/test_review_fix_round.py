@@ -167,3 +167,39 @@ def test_explicit_delta_recheck_of_a_free_fix_past_the_cap_is_free(repo, tmp_pat
     # a delta that fixed nothing is still a counted round: refused past the cap
     _commit(repo, "z.py", "z = 1\n")
     assert _review(repo, delta=True).exit == 3
+
+
+def test_a_fix_round_says_that_it_cannot_show_a_finding_it_did_not_rewrite(repo, tmp_path):
+    """Bug Bdc2290216a: the free fix round is a delta too. A confirmed finding whose lines it
+    does not show is listed, so the reviewer must be told that these commits cannot settle it."""
+    prompts = _setup(repo, tmp_path)
+    cli = tmp_path / "fake-reviewer"
+    cli.write_text(
+        cli.read_text().replace(
+            "bad line\\n\\nSTATUS: FINDINGS 1",
+            "bad line\\n\\nFINDING HIGH y.py:1\\nother line\\n\\nSTATUS: FINDINGS 2",
+        )
+    )
+    _commit(repo, "y.py", "z = 1\n")
+    _review(repo)
+    for n, probe in (("1", "x.py:1 is rewritten"), ("2", "y.py:1 is guarded in x.py")):
+        code, _out, err = run_cli(
+            repo, "review", "triage", "T1", "--gate", "critic", "--finding", n,
+            "--confirmed", "--probe", probe,
+        )  # fmt: skip
+        assert code == 0, err
+    _commit(repo, "x.py", "x = 2\ny = 2\n")
+    text = _prompts_of(prompts, lambda: _review(repo))
+    assert _ev(repo)["fix_round"] is True
+    assert "SUPERSEDED" in text and "triage: confirmed -- probe: y.py:1" in text
+    assert "+z = 1" not in text
+    assert "cannot be re-checked from them" in text
+
+
+def test_a_fix_round_that_rewrote_every_finding_needs_no_such_caveat(repo, tmp_path):
+    prompts = _setup(repo, tmp_path)
+    _review(repo)
+    _commit(repo, "x.py", "x = 2\ny = 2\n")
+    text = _prompts_of(prompts, lambda: _review(repo))
+    assert _ev(repo)["fix_round"] is True and "SUPERSEDED" in text
+    assert "cannot be re-checked from them" not in text

@@ -12,10 +12,16 @@ from . import commentsyntax as CS
 
 
 def _ast_unchanged(
-    tree, base: str, paths: list[str], *, docstrings: bool = False, directive=CS.DIRECTIVE
+    tree,
+    base: str,
+    paths: list[str],
+    *,
+    docstrings: bool = False,
+    directive=CS.DIRECTIVE,
+    head: str = "HEAD",
 ) -> bool:
     """True when every changed path is a Python file whose AST is the same at ``base`` and at
-    HEAD -- so the change is format-only or comment-only (a `#` comment is not in the AST, and
+    ``head`` -- so the change is format-only or comment-only (a `#` comment is not in the AST, and
     ``ast`` does not record whitespace or indentation). The AST is the one thing a formatter and
     a comment edit keep identical while a logic change -- indentation into a block, a starred
     unpacking, a value edit -- mutates, so it is the SOUND test that `git diff -w` was not
@@ -25,12 +31,12 @@ def _ast_unchanged(
     for p in paths:
         if not p.endswith(".py"):
             return False
-        if not _is_regular(tree, base, p) or not _is_regular(tree, "HEAD", p):
+        if not _is_regular(tree, base, p) or not _is_regular(tree, head, p):
             return False
-        if _mode(tree, base, p) != _mode(tree, "HEAD", p):
+        if _mode(tree, base, p) != _mode(tree, head, p):
             return False
         before = _show(tree, base, p)
-        after = _show(tree, "HEAD", p)
+        after = _show(tree, head, p)
         if (
             before is None
             or after is None
