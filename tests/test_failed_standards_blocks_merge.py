@@ -46,6 +46,16 @@ def test_the_refusal_says_what_answers_a_standards_failure(ready):
     assert "ddflow review triage" not in text and "ddflow review T1" not in text, text
 
 
+@pytest.mark.parametrize("gate", ["standards", "critic"])
+@pytest.mark.parametrize("later", ["unavailable", "partial"])
+def test_an_outage_after_the_failure_does_not_answer_it(ready, gate, later):
+    """It replaces the gate's record, not the verdict: the item stays held."""
+    _record(ready, "failed", gate=gate)
+    _record(ready, later, gate=gate)
+    code, text = _merge(ready)
+    assert code == 3 and BLOCK in text and gate in text, text
+
+
 def test_a_clean_review_of_the_fix_opens_the_merge_again(ready):
     _record(ready, "failed", "--reviewer-model", "gemini-3-pro")
     _record(ready, "passed", "--reviewer-model", "gemini-3-pro")

@@ -48,7 +48,7 @@ def provider(st, item: str, gate: str, args: dict[str, str]) -> str:
     it = st.items.get(item)
     if it is None:
         raise ValueError(f"no such item {item!r}")
-    return state_digest(it, gate, GO.unresolved_review_failure(it, gate))
+    return state_digest(it, gate, GO.standing_failure(it, gate))
 
 
 def pointless(st, item: str, gate: str, gdef) -> str:
@@ -59,7 +59,7 @@ def pointless(st, item: str, gate: str, gdef) -> str:
         return ""  # `provider` says so
     if not is_review(gate, gdef):
         is_so = "is no review gate"
-    elif not GO.unresolved_review_failure(it, gate):
+    elif not GO.standing_failure(it, gate):
         is_so = f"reads {it.gate_outcome(gate) or 'not run'}"
     else:
         return ""

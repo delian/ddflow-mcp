@@ -101,9 +101,25 @@ def test_a_required_test_gate_that_failed_stays_unskippable(proj):
         assert code == 3 and "not skippable" in err, err
 
 
-def test_a_standards_gate_that_did_not_fail_is_skipped_as_before(proj):
-    _record(proj, "standards", "unavailable")
-    assert _skip(proj)[0] == 0 and _outcome(proj) == "skipped"
+def test_a_standards_gate_that_never_failed_is_skipped_as_before(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")
+    _record(repo, "standards", "unavailable")
+    assert _skip(repo)[0] == 0 and _outcome(repo) == "skipped"
+
+
+@pytest.mark.parametrize("gate", ["standards", "critic"])
+def test_an_outage_recorded_over_the_failure_does_not_free_the_skip(proj, gate):
+    """failed, then unavailable, then skipped: the verdict was never answered."""
+    _record(proj, gate, "failed")
+    _record(proj, gate, "unavailable", agent="bot")
+    code, _out, err = _skip(proj, gate=gate)
+    assert code == 3 and "operator's" in err, err
+    code, out, err = _request(proj, gate)
+    assert code == 0, err
+    ask = json.loads(out)["id"]
+    _approve(proj, ask)
+    assert _skip(proj, "--approval", ask, gate=gate)[0] == 0 and _outcome(proj, gate) == "skipped"
 
 
 @pytest.mark.parametrize(
@@ -111,7 +127,6 @@ def test_a_standards_gate_that_did_not_fail_is_skipped_as_before(proj):
     [
         ("critic", "passed", "reads passed"),
         ("rubber_duck", "", "reads not run"),
-        ("standards", "unavailable", "reads unavailable"),
         ("bug_hunt", "failed", "is no review gate"),
         ("unit_tests", "failed", "is no review gate"),
     ],

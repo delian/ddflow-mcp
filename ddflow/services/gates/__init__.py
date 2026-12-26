@@ -115,7 +115,11 @@ from .failed_gate import (  # noqa: F401
     skip_over_failure_refusal,
     skipped_after_failure,
 )
-from .failed_review import failed_review_blockers, unresolved_review_failure  # noqa: F401
+from .failed_review import (  # noqa: F401
+    failed_review_blockers,
+    standing_failure,
+    unresolved_review_failure,
+)
 from .hand_approve import approve, record  # noqa: F401
 from .handrecord import hand_record  # noqa: F401
 from .kill_facts import (  # noqa: F401

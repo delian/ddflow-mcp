@@ -211,6 +211,13 @@ def unresolved_review_failure(
     return _failure_and_counts(it, gate, confirmed_only=confirmed_only, known=known)[0]
 
 
+def standing_failure(it, gate: str) -> str:
+    """Why a failed review of ``gate`` still stands, or "": `unresolved_review_failure`, and a verdict
+    recorded by hand that a later outage or partial result replaced as the gate's record without
+    answering it (`why_unanswered`). What a skip sets aside, and what holds merge and complete."""
+    return unresolved_review_failure(it, gate) or why_unanswered(it, gate)
+
+
 def _failure_and_counts(
     it,
     gate: str,
@@ -312,12 +319,11 @@ def failed_review_blockers(
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
         if not is_review(g, gd):
             continue
-        if gd is not None and not gd.reviewer and it.gate_outcome(g) == "failed":
-            if hand := why_unanswered(it, g):
-                by_hand.append(f"{g} ({hand})")
-                continue
+        if gd is not None and not gd.reviewer and (hand := why_unanswered(it, g)):
+            by_hand.append(f"{g} ({hand})")
+            continue
         why, counts = _failure_and_counts(it, g, known=_filing_ids(state))
-        if why := why or settled_over_failure(it, g):
+        if why := why or why_unanswered(it, g):
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
             settles = None if why_unanswered(it, g) else counts

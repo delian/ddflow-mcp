@@ -492,7 +492,9 @@ def _failed_review_unanswered(it, gdef, gate: str, confirmed_only: bool) -> str:
     the note reads what a hard skip sees (always the False flavor past its guard)."""
     if not G.is_review(gate, gdef):
         return ""
-    return GO.unresolved_review_failure(it, gate, confirmed_only=confirmed_only)
+    if confirmed_only:
+        return GO.unresolved_review_failure(it, gate, confirmed_only=True)
+    return GO.standing_failure(it, gate)
 
 
 def _not_gated_skip_note(warning, approval_stamp, it, gdef, gate, hard_skip) -> str:
