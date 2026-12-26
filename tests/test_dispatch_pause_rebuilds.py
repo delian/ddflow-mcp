@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,12 +65,13 @@ def test_missing_index_directory_recovers_a_durable_audit_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
     log = EventLog(repo, "controller")
-    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    now = time.time()  # one instant: the fingerprint names the lease window (B03dca7936a)
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False, now=now)
     assert first.exit == 0, first.reason
     rmtree_owned(api._index_dir(repo))
     assert not api._index_dir(repo).exists()
 
-    second = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    second = dispatch(repo, agent="controller", mode="tick", briefs=False, now=now)
 
     assert second.exit == 0, second.reason
     assert second.data["fingerprint"] == first.data["fingerprint"]

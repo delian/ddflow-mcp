@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -171,17 +172,19 @@ def test_missing_projection_cannot_mask_durable_pause_validate(repo):
 def test_since_is_a_read_only_unchanged_cursor_and_tick_writes_once(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
-    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    now = time.time()  # one instant: the fingerprint names the lease window (B03dca7936a)
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False, now=now)
     assert first.exit == 0, first.reason
     assert first.data["schema"] == "dispatch@2"
 
-    again = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    again = dispatch(repo, agent="controller", mode="tick", briefs=False, now=now)
     assert [a["id"] for a in again.data["actions"]] == [a["id"] for a in first.data["actions"]]
     cursor = dispatch(
         repo,
         agent="controller",
         briefs=False,
         since=first.data["fingerprint"],
+        now=now,
     )
     assert cursor.data["unchanged"] is True
     assert cursor.data["actions"] == []
