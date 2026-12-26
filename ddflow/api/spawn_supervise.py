@@ -26,6 +26,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import outcome as O
 from ..core.schedule import dep_status
+from ..services import inbox as IB
 from ..services import jobs as J
 from ..services import modelreg
 from ..services.approvals import question as Q
@@ -39,6 +40,8 @@ from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
+from ..services.swarm import lanehooks as LH
+from ..services.swarm import lanehooks_guard as GD
 from ..services.swarm import score
 from . import ask_wake, spawn_run
 from ._base import _load, _load_fresh
@@ -59,7 +62,7 @@ class Tee:
         self, driver: Any, repo: Path, lane: str, max_bytes: int, on_event=None, on_session=None
     ) -> None:
         self._d, self._repo, self._lane, self._max = driver, repo, lane, max_bytes
-        self._on_event = on_event  # called for every event: the watchdog's "not silent"
+        self._on_event = on_event  # called with every event: the watchdog's "not silent", the guard
         self._on_session = on_session  # called once with the agent's session id (CP-backend-iface)
         self._session = ""
         self.seen: list[Any] = []
@@ -69,7 +72,7 @@ class Tee:
         for ev in self._d.events(h, idle_s):
             self.seen.append(ev)
             if self._on_event:
-                self._on_event()
+                self._on_event(ev)
             sid = ev.fields.get("session") if ev.event == "started" and ev.fields else None
             if self._on_session and isinstance(sid, str) and sid and sid != self._session:
                 self._session = sid
@@ -316,10 +319,98 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any
         ).start()
 
 
-def _drain(tee, handle, driver, cfg, t, log, e, signals, done):
+class _GuardWatch:
+    """Settles, once per run, whether the client runs the lane's guard (`lanehooks_guard`), a grace
+    time after the first tool call the guard had to see. The operator's rule (Q152da67124): a lane
+    with full access is stopped; any other goes on, shown as not guarded, and its starter is told."""
+
+    def __init__(
+        self,
+        repo: Path,
+        e: Any,
+        full_access: bool,
+        stop: Any,
+        done: threading.Event,
+        grace_s: float,
+    ) -> None:
+        self._repo, self._e, self._full, self._stop = repo, e, full_access, stop
+        self._done, self._watch = done, LH.watch(Path(e.home), grace_s)
+        self._timer: threading.Timer | None = None
+
+    def event(self, ev: Any) -> None:
+        if self._watch is None or self._timer is not None:
+            return
+        self._watch.event(ev, CLOCK.monotonic())
+        if self._watch.asked_at is not None:
+            self._timer = threading.Timer(self._watch.grace_s, self.settle)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def settle(self) -> None:
+        if self._watch is not None and not self._done.is_set():
+            self._judge(self._watch.asked_at + self._watch.grace_s)
+
+    def ended(self, exit_code: int | None, signals: list[str]) -> None:
+        """The run is over. One shorter than the grace time is judged now: a client that exited by
+        itself with 0 waited for its hooks, so no later mark can come. After a stop or a crash a check
+        may have been cut off, so nothing is said."""
+        self.close()
+        if exit_code == 0 and not signals and self._watch is not None:
+            self._judge(float("inf"), over=True)
+
+    def _judge(self, now: float, over: bool = False) -> None:
+        verdict = self._watch.verdict(now)
+        if not verdict:
+            return
+        why = GD.why(verdict)
+        what = f"it goes on, guard {verdict}"
+        if over:
+            what = "it has ended" + (", with full access all the time" if self._full else "")
+        elif why and self._full:  # first: no failed write may keep it running
+            what = "it has full access, so it was stopped"
+            self._stop(GD.SIGNAL, GD.SIGNAL, why)
+        try:
+            with REG.locked(self._repo, self._e.lane):
+                REG.update(self._repo, self._e.lane, guard=verdict)
+        except OSError as exc:  # a busy lock (LockTimeout) too: said, and the starter is still told
+            sys.stderr.write(f"spawn: {self._e.lane}: guard {verdict}, not recorded: {exc}\n")
+        if why and self._e.master:
+            text = f"lane {self._e.lane}: {why}; {what}. `ddflow spawn status {self._e.lane}`"
+            self._tell(text)
+
+    def _tell(self, text: str) -> None:
+        """The starter's inbox; what it does not take goes to the supervisor's log."""
+        e = self._e
+        try:
+            sent, why = IB.send(self._repo, e.master, text, sender=e.lane, item=e.item)
+        except OSError as exc:
+            sent, why = None, str(exc)
+        if sent is None:
+            sys.stderr.write(f"spawn: {e.master} was not told ({why}): {text}\n")
+
+    def close(self) -> None:
+        """The stream is over: no judgement starts any more, and one under way is waited for, so it
+        never writes an entry it read before the end over the recorded end."""
+        self._done.set()
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer.join()
+
+
+def _heard(wd: WD.Watchdog, guard: _GuardWatch) -> Any:
+    """What every event of the lane's stream is shown to."""
+
+    def event(ev: Any) -> None:
+        wd.touch(CLOCK.monotonic())
+        guard.event(ev)
+
+    return event
+
+
+def _drain(tee, handle, driver, cfg, t, log, e, signals, guard):
     """Read the lane's stream to its end under the budget stop. Returns the timer that stops a lane
-    the budget only INTERRUPTED (the caller cancels it), or None. The watchdog is stood down in a
-    finally: it never outlives the run, also when reading it raised."""
+    the budget only INTERRUPTED (the caller cancels it), or None. The watchdog and the guard's
+    judgement are stood down in a finally: neither outlives the run, also when reading it raised."""
     escalate = None
     try:
         verdict = BS.enforce(
@@ -339,7 +430,7 @@ def _drain(tee, handle, driver, cfg, t, log, e, signals, done):
         for _ in tee.events(handle):  # whatever the budget stop did not read
             pass
     finally:
-        done.set()
+        guard.close()
     return escalate
 
 
@@ -374,7 +465,12 @@ def supervise(repo: Path, lane: str) -> int:
         return _fail(repo, e, log, cfg, "refused", "; ".join(r.reasons)[:500])
     handle, driver = r.handle, r.driver
     REG.update(
-        repo, lane, state=REG.RUNNING, lane_pid=int(driver.status(handle).pid or 0), **_self()
+        repo,
+        lane,
+        state=REG.RUNNING,
+        lane_pid=int(driver.status(handle).pid or 0),
+        guard="",
+        **_self(),
     )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
     signals: list[str] = []
     stopped: list[str] = []
@@ -417,20 +513,23 @@ def supervise(repo: Path, lane: str) -> int:
     if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
         stop("marker")
     wd = WD.Watchdog(cfg.lanes.run_idle_s, cfg.lanes.run_wall_s, CLOCK.monotonic())
+    done = threading.Event()
+    guard = _GuardWatch(repo, e, t.full_access, stop, done, cfg.lanes.guard_grace_s)
+
     tee = Tee(
         driver,
         repo,
         lane,
         cfg.spawn.event_log_bytes,
-        lambda: wd.touch(CLOCK.monotonic()),
+        _heard(wd, guard),
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
-    done = threading.Event()
     _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
-    escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
+    escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, guard)
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
+    guard.ended(status.exit_code, signals)
     end_failed = ""
     try:
         data = r.end_record(

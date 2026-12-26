@@ -41,6 +41,8 @@ LEASE_LOST = "lease_lost"
 BUDGET_STOPPED = "budget_stopped"
 PERMISSION_STALL = "permission_stall"
 OPERATOR_STOPPED = "operator_stopped"
+#: A full-access lane whose guard the client did not run: the supervisor stopped it (B478b52204e).
+UNGUARDED = "unguarded"
 TRANSIENT = (
     "transient"  #: exit 75 (EX_TEMPFAIL), a descriptor's transient code, or a recorded restart
 )
@@ -65,6 +67,7 @@ CLASSES = (
     BUDGET_STOPPED,
     PERMISSION_STALL,
     OPERATOR_STOPPED,
+    UNGUARDED,
     NO_RESULT,
     REFUSED,
     UNCHECKED,
@@ -113,6 +116,12 @@ MOVES: dict[str, tuple[str, str]] = {
         "it went silent past the idle bound: resume it, or give the item to another lane",
         "ddflow lanes brief {lane}",
     ),
+    UNGUARDED: (
+        "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
+        "whether the client (its version, its hook settings) or an unusable mark file is the "
+        "cause; it stops again until that is repaired. Give the item to another client meanwhile",
+        "ddflow spawn status {lane}",
+    ),
     LEASE_LOST: (
         "its lease lapsed while it ran: check its worktree, then claim the item again",
         "ddflow lanes brief {lane}",
@@ -149,6 +158,7 @@ SIGNAL_ORDER = (
     ("refused", REFUSED),
     ("launch_failed", LAUNCH_FAILED),
     ("operator_stopped", OPERATOR_STOPPED),
+    ("unguarded", UNGUARDED),
     ("budget_stopped", BUDGET_STOPPED),
     ("lease_lost", LEASE_LOST),
     ("permission_stall", PERMISSION_STALL),
