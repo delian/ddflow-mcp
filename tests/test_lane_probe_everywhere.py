@@ -159,6 +159,29 @@ def test_a_lapsed_holder_whose_gate_runs_keeps_its_slot(lapsed):
     assert _next(lapsed) == ["Y"]
 
 
+def test_a_released_item_whose_gate_runs_keeps_its_slot_too(one_slot, monkeypatch):
+    """B4d639b880d: no lease is left that could count, only the run."""
+    pull = importlib.import_module("ddflow.api.lifecycle.pull")
+    dispatch = importlib.import_module("ddflow.api.dispatch").dispatch
+    assert run_cli(one_slot, "claim", "X", "--no-worktree", agent="holder")[0] == 0
+    marker = running.mark_started(one_slot, "X", "ci")
+    try:
+        assert run_cli(one_slot, "release", "X", agent="holder")[0] == 0
+        assert _next(one_slot) == [], "Y would be a second job beside the one that is allowed"
+        assert dispatch(one_slot, agent="boss").data["starts"] == []
+        assert pull.next_lane(one_slot, lane="ds").data["item"] == ""
+        for agent in ("boss", "holder"):
+            assert _waits(one_slot, agent, on=("X",)) == "blocked"
+        said = run_cli(one_slot, "wait", "--timeout", "0", agent="boss")
+        assert "X (a gate or review of it still runs)" in "".join(map(str, said))
+        code, _out, err = run_cli(one_slot, "claim", "X", "--no-worktree", agent="holder")
+        assert code == 0, f"by name it may take it back: {err}"
+        run_cli(one_slot, "release", "X", agent="holder")
+    finally:
+        running.clear_started(marker)
+    assert len(_next(one_slot)) == 1
+
+
 def test_the_plan_takes_the_repository_as_text_too(repo):
     """As it did before: callers hand on what they were given."""
     assert run_cli(repo, "init")[0] == 0
