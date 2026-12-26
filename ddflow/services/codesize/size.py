@@ -87,49 +87,53 @@ def _new_raises(repo: Path, base: str) -> list[Path]:
 
 
 def item_of(repo: Path, base: str) -> str:
-    """The item whose branch is measured: the one `ddflow/<id>` branch at HEAD or at a parent
-    of a merge (a ci scratch tree is detached); "<item id>" when that does not name one."""
-    for rev in ("HEAD", "HEAD^1", "HEAD^2"):
-        sha = G.commit_of(repo, rev)
-        if not sha or sha == base:  # a branch just claimed points at its base too
-            continue
-        r = G.run(repo, "for-each-ref", "--points-at", sha, "--format=%(refname)", "refs/heads")
-        found = [ref for ref in r.out.split() if ref.startswith("refs/heads/ddflow/")]
-        if len(found) == 1:
-            return found[0].removeprefix("refs/heads/ddflow/")
-    return "<item id>"
+    """The item being measured: the checked-out `ddflow/<id>` branch, or, in a detached tree
+    (ci), the one such branch at HEAD or at a parent of a merge; else "<item id>"."""
+    prefix = "refs/heads/ddflow/"
+    here = G.run(repo, "symbolic-ref", "-q", "HEAD")
+    if here.ok and here.out.strip().startswith(prefix):
+        return here.out.strip().removeprefix(prefix)
+    merge = G.commit_of(repo, "HEAD^2")
+    found: set[str] = set()
+    for sha in (G.commit_of(repo, rev) for rev in (("HEAD", "HEAD^1") if merge else ("HEAD",))):
+        found |= _branches_at(repo, sha, base, prefix)
+    found |= _branches_at(repo, merge, base, prefix)
+    return found.pop().removeprefix(prefix) if len(found) == 1 else "<item id>"
+
+
+def _branches_at(repo: Path, sha: str, base: str, prefix: str) -> set[str]:
+    if not sha or sha == base:  # a branch just claimed points at its base too
+        return set()
+    r = G.run(repo, "for-each-ref", "--points-at", sha, "--format=%(refname)", prefix)
+    return set(r.out.split())
+
+
+def _allowance(path: Path) -> tuple[int, str]:
+    """(bytes one raise file allows, what is wrong with it): 0 when anything is."""
+    name = f"{RAISES}/{path.name}"
+    try:
+        data = TOML.DEFAULT.read(path)
+    except (OSError, ValueError) as exc:
+        return 0, f"{name} cannot be read: {exc}"
+    size, reason = data.get("bytes"), data.get("reason")
+    if type(size) is not int or size <= 0:
+        return 0, f"{name}: `bytes` must be a positive integer"
+    if not isinstance(reason, str) or len(reason.split()) <= 1:
+        return 0, f"{name}: `reason` must say why the code has to exist"
+    return size, ""
 
 
 def raised(repo: Path, base: str) -> tuple[int, list[str]]:
     """(bytes the change's new raise files allow, what is wrong with them)."""
-    total, bad = 0, []
-    for path in _new_raises(repo, base):
-        name = f"{RAISES}/{path.name}"
-        try:
-            data = TOML.DEFAULT.read(path)
-        except (OSError, ValueError) as exc:
-            bad.append(f"{name} cannot be read: {exc}")
-            continue
-        size, reason = data.get("bytes"), data.get("reason")
-        if type(size) is not int or size <= 0:
-            bad.append(f"{name}: `bytes` must be a positive integer")
-        elif not isinstance(reason, str) or len(reason.split()) <= 1:
-            bad.append(f"{name}: `reason` must say why the code has to exist")
-        else:
-            total += size
-    return total, bad
+    found = [_allowance(path) for path in _new_raises(repo, base)]
+    return sum(size for size, _ in found), [bad for _, bad in found if bad]
 
 
 def _refusal(repo: Path, base: str, before: int, now: int, allowed: int) -> str:
     """The growth, the raise file to write and its exact content."""
     name = f"{RAISES}/{item_of(repo, base)}.toml"
-    own = 0  # what that file already allows: the new content replaces it, not adds to it
-    for path in _new_raises(repo, base):
-        if f"{RAISES}/{path.name}" == name:
-            try:
-                own = max(TOML.DEFAULT.read(path).get("bytes", 0), 0)
-            except (OSError, ValueError, TypeError):
-                own = 0
+    # What that file already allows: the new content replaces it, it does not add to it.
+    own = sum(_allowance(p)[0] for p in _new_raises(repo, base) if f"{RAISES}/{p.name}" == name)
     return (
         f"{SOURCE}/**/*.py grew by {now - before} bytes ({before} -> {now}); this change may "
         f"add {allowed}. Delete or reuse code, or raise it on purpose: write {name} with "

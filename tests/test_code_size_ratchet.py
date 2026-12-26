@@ -159,3 +159,23 @@ def test_a_detached_merge_still_names_the_item(repo):
     _git(repo, "merge", "-q", "--no-ff", "-m", "scratch", "ddflow/T2")
     [message] = size.problems(repo, size.base_commit(repo))
     assert f"{size.RAISES}/T2.toml" in message
+
+
+def test_an_invalid_raise_file_is_not_counted_into_the_number_to_write(repo):
+    _git(repo, "checkout", "-qb", "ddflow/T3")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)  # +60, on a branch with no commit yet
+    _write(repo, f"{size.RAISES}/T3.toml", 'bytes = 40\nreason = "because"\n')
+    messages = size.problems(repo, size.base_commit(repo))
+    assert f"write {size.RAISES}/T3.toml" in messages[-1]
+    assert "\nbytes = 60\n" in messages[-1]
+
+
+def test_a_detached_plain_commit_does_not_borrow_its_parents_item(repo):
+    _git(repo, "checkout", "-qb", "ddflow/OLD")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 11)
+    _git(repo, "commit", "-qam", "old")
+    _git(repo, "checkout", "-q", "--detach")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)
+    _git(repo, "commit", "-qam", "nobody's")
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"{size.RAISES}/<item id>.toml" in message
