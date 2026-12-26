@@ -1,0 +1,7 @@
+# Ratchet `deferred_imports` for ddflow.adapters.unreviewed (tests/test_architecture_guards.py).
+# The guard is imported before everything else of ddflow, in every process of a linked worktree, so
+# `.digest` (a lane name over 48 characters) and `.env` (git started without an environment of its
+# own) are imported where a decision needs them. At the top of the module they raise a completion's
+# start to 18547 lines executed, over its budget of 15000 (measured 2026-12-25,
+# tests/test_completion_ids.py::test_lookup_latency_budget). Only ever lower it.
+baseline = 2

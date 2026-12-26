@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/adapters/unreviewed.py:_NAME_MAX" = 'services/tmproot.py:LANE_NAME_MAX, needed before ddflow can be imported; a test holds the two folder names equal, structural'

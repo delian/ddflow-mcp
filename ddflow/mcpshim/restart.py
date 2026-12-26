@@ -94,7 +94,7 @@ class Restart:
         self.refused = ""
         self.trial = False
         #: The digest of the interface the client was last told of; None: it had no worker yet;
-        #: "": its lists came from a snapshot, whose digest cannot be compared with a worker's.
+        #: "": its lists came from a snapshot that does not name its interface (`served`).
         self.told: str | None = None
 
     # -- asking -------------------------------------------------------------------------------
@@ -290,13 +290,14 @@ class Restart:
     def state(self) -> dict[str, Any]:
         """What the client negotiated and was told: all that must outlive this process."""
         s, a = self.shim, AN.of(self.shim)
+        snap = s.snapshot  # read once: a swap in another thread may drop it
         with a.lock, s.lock:
             return {
                 "form": FORM,
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": "" if s.snapshot else self.told,
+                "digest": "" if snap and "interface" not in snap else self.told,
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,
@@ -401,6 +402,23 @@ def _arm(shim: Shim, stdin: Any) -> Any:
         r.refused = "the client's stream is not a descriptor"
         return stdin
     return r.input
+
+
+def served(shim: Shim, snap: dict[str, Any]) -> None:
+    """The connection is answered from `snap`: the client knows the interface that one is of. A
+    snapshot of an older ddflow names none; then the first worker cannot be compared."""
+    shim.snapshot = snap
+    shim.restart.told = snap.get("interface", shim.restart.told)
+
+
+def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:
+    """A worker names its interface, before any request reaches it. When that is another one than
+    the client was told of, the snapshot is of the past: from here on the worker answers the lists
+    (B491003f1d3)."""
+    w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
+    if shim.restart.told not in (None, w.digest):
+        shim.snapshot = None
+    w.ready.set()
 
 
 def new_worker(shim: Shim, w: Worker, *, swapped: bool = False) -> None:
