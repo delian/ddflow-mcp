@@ -162,6 +162,7 @@ def test_each_thing_a_restart_would_lose_holds_it_back(tmp_path, what):
     assert r.busy()
 
 
+@pytest.mark.usefixtures("quiet_files")
 def test_what_opens_while_the_worker_drains_puts_the_restart_off(tmp_path, monkeypatch):
     shim = new_shim(tmp_path)
     r, started = shim.restart, []
@@ -291,6 +292,7 @@ def test_a_refusal_without_a_worker_reaches_the_record(tmp_path):
     assert "OSError" in after["refused"] and after["stamp"] == before["stamp"]
 
 
+@pytest.mark.usefixtures("quiet_files")
 def test_a_restart_called_off_after_the_drain_still_knows_what_the_client_was_told(
     tmp_path, monkeypatch, asked
 ):
