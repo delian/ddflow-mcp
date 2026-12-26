@@ -13,6 +13,7 @@ from ...config import csv_list
 from ...core import outcome as O
 from ...core.events import SkewRefused
 from ...infra import worktree as W
+from ...services import file_consent as FC
 from ...services import harness_suspend as HS
 from ...services import help as H
 from ...services import pins_merge as PM
@@ -74,6 +75,8 @@ class Adoption:
     refresh_docs: bool = False
     #: Preview what `refresh_docs` would write, without writing anything (a diff mode).
     plan: bool = False
+    #: A new directory ddflow made itself (`harness record --prepare`): no file in it is shared.
+    scratch: bool = False
 
 
 #: Where `adopt` writes the files meant to be COMMITTED: the caller's own tree. The one
@@ -95,6 +98,39 @@ def _refresh(tree: Path, plan: Adoption, off: list[str]) -> list[str]:
     was adopted before."""
     actions = refresh_docs(tree, docs_dir=plan.docs, plan=plan.plan, skip_agents=off)
     return actions + HS.notes(sorted(set(off) & set(adopted_agents(tree, docs_dir=plan.docs))))
+
+
+def _refresh_outcome(
+    repo: Path, tree: Path, plan: Adoption, off: list[str], agent: str
+) -> O.Outcome:
+    """`setup` with `refresh_docs`: the documents, or a refusal with nothing written."""
+    # Documents only: no init files, hooks, MCP launches or command files, and no
+    # companion scan. Into the caller's tree like every committed file.
+    files = [] if plan.plan else FC.refresh_files(tree, plan.docs, off)
+    consent = FC.begin(repo, tree, files, agent)
+    if consent.why:
+        return O.refused("setup", consent.why, actions=[], agents=[], text="")
+    try:
+        actions = _refresh(tree, plan, off) + consent.record()
+    except ValueError as exc:
+        return O.failed("setup", str(exc), actions=[], agents=[], text="")
+
+    data = {
+        "actions": actions,
+        "agents": adopted_agents(tree, docs_dir=plan.docs),
+        "tree": str(tree),
+        "refresh_docs": True,
+        "companions_ready": [],
+        "companions_absent": [],
+        "text": "",
+    }
+    refused = [a for a in actions if isinstance(a, Refused)]
+    # A file a NEWER ddflow wrote is refused (exit 3, "upgrade ddflow to >= X"); the
+    # rest was still refreshed, so the actions are reported in full.
+    out = O.refused("setup", "; ".join(refused), **data) if refused else O.ok("setup", **data)
+
+    out.data["text"] = _human.render(out)
+    return out
 
 
 def _nothing_to_adopt(tree: Path, paused: list[str]) -> O.Outcome:
@@ -147,43 +183,26 @@ def setup(
     agents, off, paused = _suspension(cfg, asked)
     tree = files_tree(repo, called_from)
     if plan.refresh_docs:
-        # Documents only: no init files, hooks, MCP launches or command files, and no
-        # companion scan. Into the caller's tree like every committed file.
-        try:
-            actions = _refresh(tree, plan, off)
-        except ValueError as exc:
-            return O.failed("setup", str(exc), actions=[], agents=[], text="")
-
-        data = {
-            "actions": actions,
-            "agents": adopted_agents(tree, docs_dir=plan.docs),
-            "tree": str(tree),
-            "refresh_docs": True,
-            "companions_ready": [],
-            "companions_absent": [],
-            "text": "",
-        }
-        refused = [a for a in actions if isinstance(a, Refused)]
-        # A file a NEWER ddflow wrote is refused (exit 3, "upgrade ddflow to >= X"); the
-        # rest was still refreshed, so the actions are reported in full.
-        out = O.refused("setup", "; ".join(refused), **data) if refused else O.ok("setup", **data)
-
-        out.data["text"] = _human.render(out)
-        return out
+        return _refresh_outcome(repo, tree, plan, off, agent)
     if asked and not agents:
         return _nothing_to_adopt(tree, paused)
+    hooks_too = cfg.enforce.install_hooks_on_setup
+    files = [] if plan.scratch else FC.adopt_files(tree, agents, hooks=hooks_too)
+    consent = FC.begin(repo, tree, files, agent)
+    if consent.why:  # before the first write: nothing is half adopted
+        return O.refused("setup", consent.why, actions=[], agents=[], text="")
     try:
         actions = adopt(
             tree,
             agents,
             docs_dir=plan.docs,
-            install_hooks=cfg.enforce.install_hooks_on_setup,
+            install_hooks=hooks_too,
             launch=plan.launch,
             image=plan.image,
         )
     except ValueError as exc:
         return O.failed("setup", str(exc), actions=[], agents=agents, text="")
-    actions = paused + actions
+    actions = paused + actions + consent.record()
     # A project that lists pin recipes gets the merge driver and post-merge hook that
     # regenerate its pin files (DX-pins-regenerate); one without recipes is untouched.
     try:

@@ -427,6 +427,9 @@ _OLD_PROJECT = Path(__file__).parent / "fixtures" / "releases" / "0.1.3" / "proj
 def old(tmp_path: Path) -> Path:
     r = tmp_path / "old"
     shutil.copytree(_OLD_PROJECT, r)
+    from _consent import grant
+
+    grant(r, "settings.json")  # its upgrades are applied by an agent, with the operator's consent
     subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
     for k, v in (("user.email", "t@e.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
         subprocess.run(["git", "-C", str(r), "config", k, v], check=True)
