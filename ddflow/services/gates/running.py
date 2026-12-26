@@ -40,9 +40,11 @@ class UnreadableMarker(ValueError):
 class RunTerminated(KeyboardInterrupt):
     """The run's process was asked to end (SIGTERM, SIGHUP) before its command finished."""
 
-    def __init__(self, signame: str, facts: dict | None = None):
+    def __init__(self, signame: str, facts: dict | None = None, by: str = ""):
         super().__init__(signame)
         self.signame = signame
+        #: Who cancelled the run (`gates.cancel`), "" when nobody did, or nobody asked.
+        self.by = by
         #: The kill's facts (sender, ancestry, elapsed: `kill_facts.Watch.facts`), or None
         #: when `[gates].record_kill_facts` is off.
         self.facts = facts
@@ -271,14 +273,18 @@ def start_lock(repo: Path, item: str, gate: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def terminating(record_facts: bool | Callable[[], bool] = True) -> Iterator[None]:
+def terminating(
+    record_facts: bool | Callable[[], bool] = True, by: Callable[[], str] = str
+) -> Iterator[None]:
     """While active, SIGTERM, SIGHUP and SIGINT raise `RunTerminated` in the main thread
     instead of ending the process unrecorded. With ``record_facts`` the signals are read with
     ``sigtimedwait`` so the exception names the sender (`kill_facts`, KL-kill-cause). A no-op
     off the main thread (signals cannot be set there) and where the signals do not exist."""
 
     def build(watch: Watch, signame: str) -> BaseException:
-        return RunTerminated(signame, watch.facts(signame) if watch.record else None)
+        # asked when the signal arrives: the run clears its marker, and the request with it, on
+        # its way out
+        return RunTerminated(signame, watch.facts(signame) if watch.record else None, by())
 
     with capturing(build, record_facts):
         yield

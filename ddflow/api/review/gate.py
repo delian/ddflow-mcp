@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from ...services import gates as GD
 from ...services import identity as ID
 from ...services import review as RV
 from ...services.completion import changed_paths
+from ...services.gates import cancel as CAN
 from ...services.gates import measured as GR
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
@@ -27,6 +30,7 @@ from ...services.review import retry as RT
 from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
+from ..gates._cancel import may_be_cancelled
 from .delta import _DELTA_CUT_HOW
 from .findings import (
     _DELTA_KEYS,
@@ -142,6 +146,8 @@ def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outco
             f"than run without the concurrent-review lock",
             id=item,
         )
+    if (lock := _LOCK.get()) is not None:
+        lock.took(marker)
     return marker, None
 
 
@@ -213,6 +219,39 @@ def _misplaced(repo, item, agent, gate, branch, commit, called_from, force, reas
     return O.refused("review", why, id=item, gate=gate) if why else None
 
 
+class _Lock:
+    """The review lock this call took, which its owner may have ended (`gate cancel ITEM review`)
+    while the signal is caught. `_claim_or_refuse_twin` reports it here (`_LOCK`)."""
+
+    def __init__(self, repo: Path, agent: str) -> None:
+        self.repo, self.agent = repo, agent
+        self.marker: RUN.Marker | None = None
+        self._held = contextlib.ExitStack()
+
+    def __enter__(self) -> _Lock:
+        self._token = _LOCK.set(self)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _LOCK.reset(self._token)
+        self._held.close()
+
+    def took(self, marker: RUN.Marker) -> None:
+        self.marker = marker
+        log, cfg, _st = _load(self.repo, self.agent)
+        self._held.enter_context(may_be_cancelled(marker, log, cfg))
+
+    def cancelled_by(self) -> str:
+        return CAN.cancelled_by(self.marker)
+
+
+_LOCK: ContextVar[_Lock | None] = ContextVar("ddflow_review_lock", default=None)
+
+
+def _ended_how(signame: str, by: str) -> str:
+    return f"cancelled by {by} (`ddflow gate cancel`)" if by else f"terminated by {signame}"
+
+
 def _ends_on_signal(fn):
     """`fn` (a `review`) with SIGTERM/SIGHUP -- the usual `timeout` -- turned into a said and
     recorded `unavailable` (`_terminated`) instead of a silent death (Bed9d75dd1c)."""
@@ -224,11 +263,14 @@ def _ends_on_signal(fn):
         bound.apply_defaults()
         started_at = clock.now_iso()
         _begin_run()  # forget prior runs BEFORE the guard can checkpoint their files (B982d306cc8)
+        lock = _Lock(bound.arguments["repo"], bound.arguments["agent"])
         try:
-            with RUN.terminating(lambda: _record_kill_facts(bound.arguments)):
-                return fn(*a, **kw)
+            with RUN.terminating(lambda: _record_kill_facts(bound.arguments), lock.cancelled_by):
+                with lock:
+                    return fn(*a, **kw)
         except RUN.RunTerminated as stop:
-            return _terminated(dict(bound.arguments), stop.signame, started_at, stop.facts)
+            args = dict(bound.arguments)
+            return _terminated(args, stop.signame, started_at, stop.facts, stop.by)
 
     return wrapper
 
@@ -245,19 +287,17 @@ _NOTHING_REVIEWED = "nothing was reviewed, which is not a pass"
 
 
 def _terminated_gate(
-    repo, log, cfg, st, item: str, gate: str, signame: str, called_from, gates, facts=None
+    repo, log, cfg, st, item: str, gate: str, stop: RUN.RunTerminated, called_from, gates
 ) -> str:
-    """One gate's record for a review cut short by ``signame``; returns the reason recorded.
+    """One gate's record for a review ``stop`` cut short; returns the reason recorded.
 
     Chunks already checkpointed (bug B982d306cc8) become a `partial` record that keeps their
     findings -- a killed background shell loses no reviewer work; none become `unavailable`."""
+    signame, facts, how = stop.signame, stop.facts, _ended_how(stop.signame, stop.by)
     files = active_files(item, gate)
     reviewed = sorted({c for f in files for c, _r in f.chunks()})
     if not reviewed:
-        reason = (
-            f"the review was terminated by {signame} before a reviewer finished: "
-            f"{_NOTHING_REVIEWED}"
-        )
+        reason = f"the review was {how} before a reviewer finished: {_NOTHING_REVIEWED}"
         # The record carries WHAT killed it (bug B-ddflow-review-force-duplicate-round): a
         # later run over the same record must be able to say "this repeats an attempt whose
         # reviewers were paid and their findings lost", not re-run it as a fresh round.
@@ -296,7 +336,7 @@ def _terminated_gate(
     for f in files:
         evidence.update(f.evidence())
     reason = (
-        f"the review was terminated by {signame} mid-round after {len(reviewed)} chunk(s) "
+        f"the review was {how} mid-round after {len(reviewed)} chunk(s) "
         f"were reviewed ({', '.join(str(c) for c in reviewed)}); those findings are "
         f"checkpointed, the remaining chunks were not reviewed, which is not a pass"
     )
@@ -308,15 +348,20 @@ def _terminated_gate(
 
 
 def _terminated(
-    args: dict[str, Any], signame: str, started_at: str, facts: dict[str, Any] | None = None
+    args: dict[str, Any],
+    signame: str,
+    started_at: str,
+    facts: dict[str, Any] | None = None,
+    by: str = "",
 ) -> O.Outcome:
     """A review ended by SIGTERM/SIGHUP (the usual `timeout`) before its reviewers finished:
     said, and recorded per gate asked. See `_terminated_gate` for what is recorded, and
     `_keep_reviewed_round` for why a delta never over a round this run already recorded
     (Bed9d75dd1c)."""
     repo, item = args["repo"], args["item"]
+    stop = RUN.RunTerminated(signame, facts, by)
     fallback = (
-        f"the review was terminated by {signame} before a reviewer finished: {_NOTHING_REVIEWED}"
+        f"the review was {_ended_how(signame, by)} before a reviewer finished: {_NOTHING_REVIEWED}"
     )
     reasons: list[str] = []
     kept: list[str] = []
@@ -332,9 +377,7 @@ def _terminated(
                 kept.append(f"{g} = {rec.outcome}")  # this run already recorded it
                 continue
             reasons.append(
-                _terminated_gate(
-                    repo, log, cfg, st, item, g, signame, args["called_from"], gates, facts
-                )
+                _terminated_gate(repo, log, cfg, st, item, g, stop, args["called_from"], gates)
             )
     reason = "; ".join(reasons) if reasons else fallback
     if kept:
