@@ -126,6 +126,11 @@ def test_dispatch_stop_file_is_a_hard_bounded_refusal(repo, mode):
 
 
 def test_plan_alias_and_view_family_share_the_same_contract(repo):
+    """The plan's fingerprint names the lease window it was made in (now // lease.ttl_s), so the
+    calls, each a process of its own, need one that does not end between them (B03dca7936a)."""
+    window_s = 10**9
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(f"[lease]\nttl_s = {window_s}\n")
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
     code, out, err = run_cli(repo, "--json", "dispatch", "--plan", agent="controller")
