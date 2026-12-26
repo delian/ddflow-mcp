@@ -14,9 +14,9 @@ from approvals_policy_support import (  # noqa: F401
     _frozen_clock,
     _only_unavailable_gate,
     _only_unavailable_repo,
+    _open_proj_fixture,
     _person_only_baseline_red,
     _person_only_record,
-    _proj_fixture,
     _record,
     _state,
 )

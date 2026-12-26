@@ -17,9 +17,9 @@ from approvals_policy_support import (  # noqa: F401
     _frozen_clock,
     _only_unavailable_gate,
     _only_unavailable_repo,
+    _open_proj_fixture,
     _person_only_baseline_red,
     _person_only_record,
-    _proj_fixture,
     _record,
     _state,
 )
@@ -59,8 +59,8 @@ def test_an_enabled_rule_approves_its_verb_and_is_recorded_as_policy(proj):
         "granted by standing rule policy:skip_after_unavailable" in f
         for f in AU.findings(_state(proj), cfg)
     )
-    rows = AU.rows(_state(proj), cfg)
-    assert rows[0]["approver"] == "policy:skip_after_unavailable" and rows[0]["channel"] == "policy"
+    mine = next(r for r in AU.rows(_state(proj), cfg) if r["id"] == got.ask_id)
+    assert mine["approver"] == "policy:skip_after_unavailable" and mine["channel"] == "policy"
 
 
 def test_the_cap_and_the_condition_bound_a_rule(proj):
