@@ -1,7 +1,8 @@
 """`<private>...</private>` spans: the author's own mark for words that are never stored.
 
 One function, `strip_private`, for every write path (session prompt and note, memory,
-lesson, decision, the event log); it changes nothing but what `noting_private` counts. It runs BEFORE the redaction profile: a span is removed,
+lesson, decision, the event log), and `without_private` for a text that is compared or sent to the
+embedder; it changes nothing but what `noting_private` counts. It runs BEFORE the redaction profile: a span is removed,
 not masked, so neither its text nor its length reaches a record.
 
 Fails closed on a malformed mark, so a typo never leaves a secret behind:
@@ -53,7 +54,21 @@ def noting_private() -> Iterator[list[int]]:
 
 
 def strip_private(text: str) -> tuple[str, int]:
-    """``text`` without its private spans, and how many spans were stripped."""
+    """``text`` without its private spans, and how many spans were stripped, for a text about to be
+    stored: `noting_private` counts them."""
+    clean, spans = _strip(text)
+    if spans and (noted := _NOTED.get()) is not None:
+        noted.append(spans)
+    return clean, spans
+
+
+def without_private(text: str) -> str:
+    """``text`` without its private spans, for one that is compared or sent, not stored: nothing is
+    counted, so the command does not say that it left something out of a record."""
+    return _strip(text)[0]
+
+
+def _strip(text: str) -> tuple[str, int]:
     if not isinstance(text, str) or "<" not in text:
         return text, 0
     out: list[str] = []
@@ -72,8 +87,6 @@ def strip_private(text: str) -> tuple[str, int]:
         pos = m.end()
     if depth == 0:
         out.append(text[pos:])
-    if spans and (noted := _NOTED.get()) is not None:
-        noted.append(spans)
     return "".join(out), spans
 
 
