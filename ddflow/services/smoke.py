@@ -162,7 +162,7 @@ def _run(argv: list[str], root: Path, budget: _Budget) -> tuple[P.Captured, str]
     """Run ``argv`` in the remaining budget; the second value is why it did not run ('')."""
     if budget.left() <= 0:
         return P.Captured(), "budget spent before it started"
-    done = P.capture(argv, timeout=budget.left(), cwd=root, env=without_git_identity())
+    done = P.capture(argv, timeout=budget.left(), cwd=root, env=without_git_identity(root))
     if done.timed_out:
         return done, "budget ran out"
     if not done.ran:

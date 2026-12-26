@@ -325,7 +325,7 @@
   needs its own approval. The gate stays `partial`; completion only stops counting it.
   agent route: re-run with `--approval request` to file the request, a person answers it,
   then re-run with `--approval ID`. Pending requests: `ddflow approvals list`; a person
-  answers with `ddflow approvals approve ID` (see `ddflow approvals --help`).
+  answers with `ddflow approvals approve ID --digest DIGEST` (see `ddflow approvals --help`).
   
   '''
 # ---
@@ -1483,7 +1483,7 @@
     --output-file OUTPUT_FILE
     --approval APPROVAL   the id of the operator's approval of this exact override: a refused call
                           files the request and names the id; a person answers it with `ddflow
-                          approvals approve`
+                          approvals approve ID --digest DIGEST`
     --force               override ANOTHER CLONE's live lease on the item (needs --reason; recorded
                           on the event)
   
@@ -1538,7 +1538,7 @@
     --output-file OUTPUT_FILE
     --approval APPROVAL   the id of the operator's approval of this exact override: a refused call
                           files the request and names the id; a person answers it with `ddflow
-                          approvals approve`
+                          approvals approve ID --digest DIGEST`
     --force               override ANOTHER CLONE's live lease on the item (needs --reason; recorded
                           on the event)
   

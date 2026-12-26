@@ -323,8 +323,8 @@ def test_write_refuses_a_snapshot_that_would_not_reproduce(tmp_path, monkeypatch
     srv = _server(_git(tmp_path / "r"))
     real = ifacesnap.build
 
-    def bad(server, *, instructions):
-        d = real(server, instructions=instructions)
+    def bad(server, **kw):
+        d = real(server, **kw)
         d["tools"] = []
         return d
 

@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ddflow.services.gates import evidence as E
+from ddflow.services.gates import working_files as WF
 
 
 def test_split_identity_is_the_one_head_dirt_split():
@@ -44,9 +45,9 @@ def test_hash_ids_batch_the_paths_and_pair_each_with_its_id(monkeypatch):
         return R(paths)
 
     monkeypatch.setattr(E.W, "git", git)
-    paths = [f"p{n}" for n in range(E._HASH_BATCH * 2 + 5)]
-    ids = E._hash_ids(Path("."), paths)
-    assert calls == [E._HASH_BATCH, E._HASH_BATCH, 5]
+    paths = [f"p{n}" for n in range(WF.HASH_BATCH * 2 + 5)]
+    ids = WF.hash_ids(Path("."), paths)
+    assert calls == [WF.HASH_BATCH, WF.HASH_BATCH, 5]
     assert ids == [f"id-{p}" for p in paths]
 
 
@@ -59,12 +60,12 @@ def test_hash_ids_refuse_a_short_or_long_reply_that_git_called_ok(monkeypatch):
 
     for reply in ("", "a\nb\nc"):
         monkeypatch.setattr(E.W, "git", lambda cwd, *a, reply=reply: R(reply))
-        assert E._hash_ids(Path("."), ["x", "y"]) is None
+        assert WF.hash_ids(Path("."), ["x", "y"]) is None
 
 
 def test_hash_ids_name_a_dash_w_file_as_a_path(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "-w").write_text("dash")
-    ids = E._hash_ids(tmp_path, ["-w"])
+    ids = WF.hash_ids(tmp_path, ["-w"])
     assert ids is not None and len(ids) == 1
-    assert E._hash_ids(tmp_path, ["missing-file"]) is None
+    assert WF.hash_ids(tmp_path, ["missing-file"]) is None
