@@ -57,7 +57,6 @@ from ...services import upgrade_start as US
 from ...services import workflow as WF
 from ...services.approvals import audit as AUD
 from ...services.approvals import overrides as OVR
-from ...services.approvals._harness_scan import one_read
 from ...services.completion import verdict
 from ...services.export import select as export_select
 from ...services.gates import load_gates
@@ -413,13 +412,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes.extend(LOWNER.unowned_notes(events, st, cfg))
     notes += [*export_select.doctor_notes(repo, cfg, st), *_export_target_notes(repo, cfg)]
     notes.extend(RULEVIEW.notes(repo, cfg, st))
-    with one_read():  # one read of the transcript stores serves both (bug B64e4ac13f4)
-        notes.extend(
-            OVR.notes(events, st, cfg)
-        )  # forced completions, skips, typed-chat T3 uses ...
-        notes.extend(
-            AUD.findings(st, cfg)
-        )  # an approved answer without proof, an expiring approval
+    with OVR.one_read():  # both read the transcript stores once (bug B64e4ac13f4)
+        notes.extend(OVR.notes(events, st, cfg))  # forced completions, skips, chat T3 uses
+        notes.extend(AUD.findings(st, cfg))  # unproven answers, expiring approvals
     with _check(timings, "embed"):
         notes.extend(EMB.doctor_notes(cfg))  # the [rag] extra: present or not, never silent
 
