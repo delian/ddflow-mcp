@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.guard_throttled_from"
+new = "0.005"
+why = "When all lanes together used up their CPU quota the same guard took up to 3.6 times as long, and the guard budget failed on main with no guard any dearer."
+effect = "A run throttled in this share of its time or more does not count toward [ci].guard_budget_s while a guard has unthrottled samples; 0 = every run counts, as before."
+impact = "additive"

@@ -263,6 +263,7 @@ from .running import (  # noqa: F401
     live_run_any,
     live_runs,
     mark_started,
+    running_since,
     span_s,
     start_lock,
     terminating,

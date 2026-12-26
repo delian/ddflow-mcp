@@ -33,6 +33,7 @@ from ...services import swarm_metrics as SM
 from ...services.approvals import view as V
 from ...services.digest import queue as DQ
 from ...services.digest.entry import Facts
+from ...services.gates import running
 from ...services.lanes import states as LS
 from .. import controllers as CA
 from ..knowledge.bug_list import BUG_SEVERITIES
@@ -188,7 +189,10 @@ def _main(ctx: DeltaContext) -> DeltaPart:
 
 def _lanes(ctx: DeltaContext) -> DeltaPart:
     rows = [
-        lane.as_dict(ctx.now) for lane in LN.build(ctx.events, ctx.st, ctx.cfg, ctx.now, ctx.plan)
+        lane.as_dict(ctx.now)
+        for lane in LN.build(
+            ctx.events, ctx.st, ctx.cfg, ctx.now, ctx.plan, probe=running.running_since(ctx.repo)
+        )
     ]
 
     def pick(states: tuple[str, ...]) -> list[dict[str, Any]]:
