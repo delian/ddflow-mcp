@@ -1,0 +1,2 @@
+bytes = 8676
+reason = "each ci run records how long the lanes were out of CPU quota, and the guard budget leaves those runs out and says so; nothing recorded it before"

@@ -69,6 +69,7 @@ def _facts(
             "verb": r["verb"],
             "digest": r["digest"],
             "expires_at": r["expires_at"],
+            "min_level": r["min_level"],
         }
         for r in AV.waiting_for_a_person(st)
     ]

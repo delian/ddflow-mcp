@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/hook_callers.py:_LOCK_S" = 'internal timing of the names file: a hook gives up rather than hold a tool call up, and the caller then stays unnamed'

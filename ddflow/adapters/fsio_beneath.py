@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .digest import hasher
+from .unreviewed import check_at
 
 #: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
 _UNSIZED_READ_CEILING = 16 << 20
@@ -146,6 +147,7 @@ def _restore_from_quarantine(dfd: int, qfd: int, qdir: str, name: str, is_dir: b
     ``qdir``. Uses ``renameat2(RENAME_NOREPLACE)`` when supported, or ``os.link`` + ``os.unlink``
     for non-directories; never falls back to a replacing ``os.rename``."""
     if _LIBC is not None:
+        check_at(dfd, name)
         rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
         if rc == 0:
             return None
@@ -300,6 +302,18 @@ def write_all(fd: int, data: bytes) -> int:
             break
         done += n
     return done
+
+
+def append_line(path: Path | str, line: str) -> None:
+    """One whole line appended to an O_APPEND descriptor (parents created); a short write is
+    retried so a torn tail cannot glue onto the next line."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+    try:
+        write_all(fd, (line + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def fd_size(fd: int) -> int:
