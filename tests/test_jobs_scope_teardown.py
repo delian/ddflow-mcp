@@ -136,11 +136,14 @@ def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(
 
 
 @real
-def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quotes", ["{0}.scope", "held {0}.scope 2>/dev/null || systemctl"])
+def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(
+    tmp_path, monkeypatch, quotes
+):
     monkeypatch.setattr(U, "_token", lambda: "f00d" + os.urandom(3).hex())
     name = U.unit_name("test", "teardown")
     monkeypatch.setattr(U, "unit_name", lambda *_a: name)
-    look = f"systemctl --user status {name}.scope >/dev/null"
+    look = f"echo {shlex.quote(quotes.format(name))}"
     assert _scope_job(tmp_path, _nested(tmp_path, 3, first=look), True)[0] == name
     assert _loaded(name)
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) == 0, scaled(30))
@@ -148,7 +151,7 @@ def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(tmp_path,
 
 @real
 def test_a_scope_nobody_could_look_into_is_left_alone(tmp_path):
-    """No grep on PATH: whether a nested job is there is unknown, so nothing is stopped."""
+    """No grep and no cmp on PATH: whether a nested job is there is unknown, so nothing is stopped."""
     tools = tmp_path / "bin"
     tools.mkdir()
     for tool in ("sleep", "systemctl", "setsid", "sh"):

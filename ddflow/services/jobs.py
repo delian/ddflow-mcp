@@ -65,19 +65,19 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A nested job without a scope of
-#: its own (its wrapper's script writes the exit line and, unlike this one's and its forks, does not
-#: hold the line that stops this scope) or a tmux server, which carries lanes. Whatever else is left in it is what the stop is for. Builtins and one grep: it runs
-#: in the scope it looks at. Where the cgroup cannot be read the answer is no, as before; without grep it
+#: its own (its wrapper's script writes the exit line, and its command line is not this wrapper's own,
+#: which this one's forks share) or a tmux server, which carries lanes. Whatever else is left in it is what the stop is for. Builtins and `grep` and `cmp`: it runs
+#: in the scope it looks at. Where the cgroup cannot be read the answer is no, as before; without the two it
 #: is yes, for then nobody looked.
 _HELD = f"""held() {{
   cg=; while IFS=: read -r _ _ c; do cg=$c; done < /proc/self/cgroup
   [ "${{cg##*/}}" = "$1" ] || return 1
-  command -v grep >/dev/null || return 0
+  command -v grep >/dev/null && command -v cmp >/dev/null || return 0
   while read -r p; do
     [ "$p" = "$$" ] && continue
     n=; read -r n < "/proc/$p/comm" || continue
     [ "$n" = "tmux: server" ] && return 0
-    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && ! grep -qsF "held $1 2>" "/proc/$p/cmdline" && return 0
+    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && ! cmp -s "/proc/$p/cmdline" "/proc/$$/cmdline" && return 0
   done < "/sys/fs/cgroup$cg/cgroup.procs"
   return 1
 }}
