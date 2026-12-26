@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -200,6 +201,7 @@ def test_transcript_a_standing_rule_is_capped_and_recorded_as_policy(proj):
     run_cli(proj, "gate", "record", "T1", "critic", "--outcome", "failed", "--reason", "f")
     canon = GS.canon_for(_state(proj).items["T1"], "critic", "T1",
                          "failed with no triaged findings on record", "bot", "skipped")  # fmt: skip
+    open_window(proj)
     first = C.operator_gate(log, cfg, canon)
     assert first.ok and first.stamp["via"] == "policy"
     row = _row(proj, first.ask_id)

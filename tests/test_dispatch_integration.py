@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -167,7 +168,8 @@ def test_recent_completion_produces_real_verify_action(repo):
     run_cli(repo, "task", "add", "DONE", "--title", "completed")
     EventLog(repo, "fixture").append("item.completed", "DONE", {"kind": "task"})
 
-    result = dispatch(repo, agent="controller", briefs=False)
+    now = time.time()  # one instant: the fingerprint names the lease window (B03dca7936a)
+    result = dispatch(repo, agent="controller", briefs=False, now=now)
     action = next(a for a in result.data["actions"] if a["verb"] == "verify")
 
     assert action["item"] == "DONE" and action["mode"] == "auto"
@@ -187,7 +189,8 @@ def test_recent_completion_produces_real_verify_action(repo):
     )["result"]
     assert mcp["_meta"]["exit"] == code
     assert json.loads(mcp["content"][0]["text"]) == verified
-    again = dispatch(repo, agent="controller", briefs=False, since=result.data["fingerprint"])
+    cursor = result.data["fingerprint"]
+    again = dispatch(repo, agent="controller", briefs=False, since=cursor, now=now)
     assert again.data["unchanged"] is True
     assert again.data["actions"] == []
 

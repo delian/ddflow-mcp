@@ -219,6 +219,20 @@ def test_a_multiple_choice_question_answered_in_kilo_is_auto_attested(log, cfg):
     assert H.verify(got, cfg)
 
 
+def test_a_question_answered_in_the_words_of_the_window_opens_none(log, cfg):
+    """Free text is whatever the person typed. A question offers no window, so the words of that
+    choice are its answer and nothing else: proven, and no setting is written."""
+    row = _question(log, _kilo_cfg(cfg))
+    words = H.window_label(row["id"])
+    _kilo_db(cfg, [_kilo_question(H._surfaced_question(row), words)])
+    (got,) = H.attest_pending(log, cfg, repo=log.root)
+    assert got["ok"] and "window" not in got["message"], got
+    held = asks_of(_state(log))[row["id"]]
+    assert held["answer"] == words and held["opened_window"] is False
+    assert H.verify(held, cfg)
+    assert not (log.root / ".ddflow" / "config.toml").exists()
+
+
 def test_attest_all_over_the_cli_auto_attests(log, cfg, repo):
     """`ddflow approvals attest --all`: one agent-run call after the operator answers attests
     every pending request whose canonical question is answered, no id named."""
