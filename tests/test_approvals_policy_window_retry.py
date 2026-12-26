@@ -344,6 +344,33 @@ def test_a_revoked_choice_closes_the_window(proj):
     assert PO.window_start(_state(proj), cfg) == 0.0
 
 
+@pytest.mark.parametrize("revoked,opens", [("newest", False), ("older", True)])
+def test_an_earlier_choice_does_not_come_back_when_the_newest_is_revoked(
+    proj, monkeypatch, revoked, opens
+):
+    """Two choices, a minute apart. Taking the last one back means: closed. Taking back the older
+    one changes nothing, and a choice made after a revocation opens the window as ever."""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    cfg = _cfg(policy=["complete_unavailable"], standing_window_s=3600)
+    log = EventLog(proj, "bot")
+    chosen: list[str] = []
+    for _ in range(2):
+        open_window(proj, cfg)
+        chosen += [
+            i for i, r in asks_of(_state(proj)).items() if r["opened_window"] and i not in chosen
+        ]
+        frozen[0] = frozen[0] + timedelta(seconds=60)
+    assert len(chosen) == 2
+    gone = chosen[1 if revoked == "newest" else 0]
+    log.append("ask.withdrawn", gone, {"id": gone, "by": "me", "revoked": True})
+    assert (PO.window_start(_state(proj), cfg) > 0.0) is opens
+    frozen[0] = frozen[0] + timedelta(seconds=60)
+    open_window(proj, cfg)
+    assert PO.window_start(_state(proj), cfg) == frozen[0].timestamp()
+
+
 def test_a_hand_written_window_choice_never_reopens_the_window(proj, monkeypatch):
     """B490cd320a8: an agent appends an answer to its own request that claims the person chose
     `Approve + standing window`, with an invented proof. The row is worth nothing when it is spent,

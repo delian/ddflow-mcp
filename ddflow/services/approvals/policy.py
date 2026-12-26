@@ -273,6 +273,14 @@ RULES: dict[str, Rule] = {
 }
 
 
+def _revoked_choice(row: dict[str, Any], at: float) -> bool:
+    """A window choice that had been revoked by ``at``. No proof is asked: it can only close."""
+    return (
+        bool(row["opened_window"] and row.get("revoked_at"))
+        and clock.epoch(row["revoked_at"], default=0.0) <= at
+    )
+
+
 def _says_window(row: dict[str, Any]) -> bool:
     """Whether ``row`` says that the operator chose the standing window: an approval that stands,
     given in chat. Only that channel offers the choice and proves it (`harness.verify` compares
@@ -291,16 +299,22 @@ def window_start(state, cfg: Config, *, at: float = math.inf) -> float:
     `[approvals].standing_window_s` after the choice however much it is used (Be779453216), and a
     record of an automatic approval, which carries no proof, is worth nothing here
     (B74e98af992), nor is a claimed choice whose proof does not hold (B490cd320a8). Which verbs the open window covers is `[approvals].standing_verbs`,
-    whatever verb the choice was made on.
+    whatever verb the choice was made on. Revoking the newest choice closes the window: an earlier
+    choice does not come back into force.
     The fold keeps every ask row for the life of the log, so the start outlives the answer's TTL."""
     chosen = [
         (clock.epoch(r["answered_at"], default=0.0), r)
         for r in asks_of(state).values()
-        if _says_window(r)
+        if _says_window(r) or _revoked_choice(r, at)
     ]
     # newest first, so only the choices that could count have their proof read
     newest = sorted((c for c in chosen if c[0] <= at), key=lambda c: c[0], reverse=True)
-    return next((when for when, r in newest if not Q.unproven(r, cfg)), 0.0)
+    for when, row in newest:
+        if _revoked_choice(row, at):
+            return 0.0
+        if not Q.unproven(row, cfg):
+            return when
+    return 0.0
 
 
 def window_until(state, cfg: Config) -> float:
