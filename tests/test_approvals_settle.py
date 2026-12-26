@@ -7,6 +7,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from approvals_policy_support import choose_window
 from conftest import run_cli
 
 from ddflow.api import approvals_settle as AS
@@ -353,7 +354,7 @@ def test_a_window_chosen_in_an_answer_attested_earlier_is_reported_too(repo, cfg
     log = EventLog(repo, "bot")
     one = _ask(log, cfg, "a", "zed")
     row = _row(log, one)
-    E.answer(log, cfg, one, "approved", actor=PERSON, digest=row["digest"], window=True)
+    choose_window(log, cfg, one, row["digest"])
     out = AS.approvals_settle(repo, [one], agent="bot")
     assert out.exit == outcome.OK, out.reason
     said = out.data["window"][one]
@@ -497,3 +498,16 @@ def test_an_approval_of_another_command_closes_nothing(repo, cfg, chat):
     assert out.data["id"] == [other] and [r["id"] for r in out.data["refused"]] == [mine]
     rows = asks_of(fold(log.read_all(), strict=False))
     assert not W._believed(rows, rows[mine], cfg)
+
+
+def test_a_question_proves_no_window(cfg, monkeypatch):
+    chat_answer = harness.Attested(tool_use_id="tool-1", answer="left", at="now", file="c.jsonl")
+    monkeypatch.setattr(harness, "find_all", lambda c, row: [chat_answer])
+    row = {
+        "id": "Q1",
+        "type": "question",
+        "proof": "tool-1",
+        "outcome": "left",
+        "options": ["left"],
+    }
+    assert harness.verify(row, cfg) and not harness.verify({**row, "opened_window": True}, cfg)
