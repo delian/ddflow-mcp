@@ -26,6 +26,7 @@ from ..services.approvals import question as Q
 from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
+from ..services.approvals._harness_scan import one_read
 from ..services.approvals.canon import Canon, UnknownVerb
 from ..services.gates import load_gates
 from ._base import _load, events_of
@@ -306,11 +307,12 @@ def approvals_log(
             floor = clock.parse_ts(since).timestamp()
         except (ValueError, TypeError):
             return O.failed("approvals.log", f"--since {since!r} is not an ISO date or timestamp")
-    rows = AU.rows(st, cfg, verb=verb, agent=agent_filter, since=floor)
+    with one_read():  # both passes share one read of the transcript stores (bug B64e4ac13f4)
+        rows = AU.rows(st, cfg, verb=verb, agent=agent_filter, since=floor)
+        warnings = AU.findings(st, cfg, events=events_of(st) or ())
     total = len(rows)
     if limit:
         rows = rows[-limit:]
-    warnings = AU.findings(st, cfg, events=events_of(st) or ())
     warnings_total = len(warnings)
     if limit:
         # Keep the generated order: mixed warning sources have no common timestamp;
