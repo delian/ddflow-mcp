@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1275 knobs across 110 sections, every one documented in place and listed, with its default
+1276 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console

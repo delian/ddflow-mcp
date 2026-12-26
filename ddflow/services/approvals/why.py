@@ -80,22 +80,11 @@ def classify(row: dict[str, Any], cfg: Config) -> dict[str, Any]:
 
 
 def _window_at(state, cfg: Config, row: dict[str, Any]) -> tuple[float, float]:
-    """The standing window that was open when ``row`` was answered: anchored at the latest
-    in-scope standing fire BEFORE it, or at the row's own answer when it opened the window.
-    Never the live window, which a later fire may have moved."""
-    at = clock.epoch(row["answered_at"], default=0.0)
-    prior = [
-        clock.epoch(r["answered_at"], default=0.0)
-        for r in asks_of(state).values()
-        if r["id"] != row["id"]
-        and r["policy"]
-        and r["answered_at"]
-        and r["verb"] in cfg.approvals.standing_verbs
-        and r["answered_by"] != f"policy:{PO.RETRY_RULE_ID}"
-        and clock.epoch(r["answered_at"], default=0.0) <= at
-    ]
-    start = max(prior, default=at)
-    return start, start + cfg.approvals.standing_window_s
+    """The standing window that was open when ``row`` was answered: opened by the operator's
+    newest proven choice before it, (0, 0) when there is none. Never the live window, which a
+    later choice may have moved."""
+    start = PO.window_start(state, cfg, at=clock.epoch(row["answered_at"], default=0.0))
+    return (start, start + cfg.approvals.standing_window_s) if start > 0.0 else (0.0, 0.0)
 
 
 def explain(state, cfg: Config, ask_id: str) -> dict[str, Any] | None:
@@ -111,11 +100,12 @@ def explain(state, cfg: Config, ask_id: str) -> dict[str, Any] | None:
     if out["class"] == "window":
         start, expires = _window_at(state, cfg, row)
         ev["rule_match"] = PO.RULES[out["rule"]].doc if out["rule"] in PO.RULES else ""
-        ev["window_start"] = _iso(start)
-        ev["window_expires"] = _iso(expires)
+        ev["window_start"] = _iso(start) if start else ""
+        ev["window_expires"] = _iso(expires) if start else ""
         if clock.epoch(row["answered_at"], default=0.0) >= expires:
             out["anomaly"] = (
-                "the answer falls outside the standing window that was open when it was given"
+                "no standing window that the operator opened was open when it was given (an older "
+                "ddflow let automatic approvals open and extend the window themselves)"
             )
     elif out["class"] in ("retry", "policy"):
         ev["rule_match"] = (
