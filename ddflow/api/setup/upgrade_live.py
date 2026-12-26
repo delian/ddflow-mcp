@@ -26,6 +26,7 @@ above it that may import it) judges and words what they say.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -108,10 +109,13 @@ def ask(repo: Path) -> None:
     """After an upgrade: ask the running shims to restart on the shim code that is on disk now.
     Only one with [mcp].shim_hard_restart = on_upgrade that runs older code heeds it, at one of
     its coming calls. A courtesy: when it cannot be written, `servers` still calls them hard."""
+    stamps = set()
     try:
-        roots = {rec["src_root"] for rec in ST.survey(repo)[0]}
-        if roots:
-            ST.ask(repo, {ST.stamp(ST.own_scan(root)) for root in roots})
+        for root in {rec["src_root"] for rec in ST.survey(repo)[0]}:
+            with suppress(OSError, ValueError):  # a damaged record: `servers` says so
+                stamps.add(ST.stamp(ST.own_scan(root)))
+        if stamps:
+            ST.ask(repo, stamps)
     except OSError:
         pass
 

@@ -182,6 +182,22 @@ def test_a_note_that_is_no_note_asks_nothing(tmp_path, text):
     assert ST.asked(tmp_path, "0123456789ab") and not ST.asked(tmp_path, "ba9876543210")
 
 
+def test_a_damaged_record_beside_it_keeps_no_server_from_being_asked(tmp_path):
+    """The upgrade is done by then: it may not end in an error, nor leave the others out."""
+    src = tmp_path / "pkg"
+    (src / "mcpshim").mkdir(parents=True)
+    (src / "mcpshim" / "shim.py").write_text("S = 1\n")
+    ST.record(tmp_path, src, {}, True, ST.own_scan(src))
+    [good] = ST.survey(tmp_path)[0]
+    bad = {**good, "src_root": "a\0b"}
+    for found in ([bad, good], [good, bad], [bad]):
+        (tmp_path / ST.REGISTRY / ST.ASKED).unlink(missing_ok=True)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(ST, "survey", lambda _repo, found=found: (found, [], 0))
+            UL.ask(tmp_path)
+        assert ST.asked(tmp_path, ST.stamp(ST.own_scan(src))) == (good in found)
+
+
 def test_no_running_server_leaves_no_note(tmp_path):
     UL.ask(tmp_path)
     assert not (tmp_path / ST.REGISTRY).exists()
