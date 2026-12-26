@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
@@ -86,10 +87,17 @@ def _without_active_venv(env: dict[str, str]) -> dict[str, str]:
     }
 
 
-def without_git_identity(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """``env`` (default `os.environ`) without `GIT_IDENTITY_VARS`, for a test or probe child that
-    is run outside `child_env` and is otherwise given what the caller has."""
-    return {k: v for k, v in _ambient(env).items() if k not in GIT_IDENTITY_VARS}
+def without_git_identity(project: Path) -> dict[str, str]:
+    """The process environment without `GIT_IDENTITY_VARS`, for a test or probe child that is run
+    outside `child_env` and is otherwise given what the caller has. What the ``project``'s
+    `[gates].keep_env` names stays, or the probe fails where the gate passes (Ba59d3a0890); a config
+    that cannot be read keeps nothing."""
+    try:
+        keep = set(Config.load(project).gates.keep_env)
+    except (OSError, ValueError):
+        keep = set()
+    withheld = set(GIT_IDENTITY_VARS) - keep
+    return {k: v for k, v in _ambient(None).items() if k not in withheld}
 
 
 def _ambient(base: Mapping[str, str] | None) -> Mapping[str, str]:
