@@ -42,5 +42,5 @@ def _project() -> str:
     here = Path(ENV.get("PWD") or "")
     if not here.is_absolute():
         return "<project>"
-    root = checkout_root(next(p for p in here.parents if p.is_dir()))
+    root = checkout_root(next((p for p in here.parents if p.is_dir()), here))
     return shlex.quote(str(root)) if root else "<project>"

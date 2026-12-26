@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def proj(repo):
     return repo
 
 
-def _from_deleted(proj, *argv, repo_env=""):
+def _from_deleted(proj, *argv, repo_env="", pwd=None):
     """Run the real CLI in a folder of the project that is deleted before ddflow starts."""
     gone = proj / "sub" / "gone"
     gone.mkdir(parents=True)
@@ -33,7 +34,8 @@ def _from_deleted(proj, *argv, repo_env=""):
     env |= {"PYTHONPATH": CODE, "PWD": str(gone)}
     if repo_env:
         env["DDFLOW_REPO"] = repo_env
-    script = 'rmdir "$PWD" && exec "$@"'
+    say = "" if pwd is None else f"PWD={shlex.quote(pwd)}; export PWD; "
+    script = f'rmdir "$PWD" && {say}exec "$@"'
     cmd = ["sh", "-c", script, "sh", sys.executable, "-P", "-m", "ddflow", "--agent", "bot", *argv]
     got = P.capture(cmd, cwd=gone, env=env, timeout=120)
     assert not gone.exists() and "Traceback" not in got.stderr, got.stderr[-1500:]
@@ -82,6 +84,13 @@ def test_the_named_commands_can_be_pasted_when_the_path_has_a_space(proj, tmp_pa
     proj.rename(spaced)
     got = _from_deleted(spaced, "status")
     assert f"cd '{spaced}'" in got.stderr and f"--repo '{spaced}'" in got.stderr, got.stderr
+
+
+@pytest.mark.parametrize("pwd", ["/", "", "not/absolute", "/nowhere/at/all"])
+def test_a_pwd_that_tells_nothing_names_no_project(proj, pwd):
+    got = _from_deleted(proj, "status", pwd=pwd)
+    (line,) = got.stderr.strip().splitlines()
+    assert got.returncode == 2 and "--repo <project>" in line, line
 
 
 def test_a_relative_project_cannot_be_found_from_nowhere(proj):
