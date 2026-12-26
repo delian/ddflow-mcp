@@ -272,6 +272,17 @@ def test_a_re_edit_is_noticed_although_a_blob_is_missing(adopted):
     assert (G.tree_identity(adopted), G.tree_fingerprint(adopted)) == (ident, fp)
 
 
+def test_a_staged_re_edit_is_noticed_although_a_blob_is_missing(adopted):
+    """Staged, the file equals the index and no listing names it; the index's own entry does."""
+    a = _without_the_blob(adopted)
+    _git(adopted, "add", "a.py")
+    ident, fp = G.tree_identity(adopted), G.tree_fingerprint(adopted)
+    a.write_text("x = 3\n")
+    _git(adopted, "add", "a.py")
+    assert not EV.W.git(adopted, "diff", "HEAD").ok
+    assert G.tree_identity(adopted) != ident and G.tree_fingerprint(adopted) != fp
+
+
 def test_the_content_named_without_the_blob_is_what_a_whole_store_names(adopted):
     a = _without_the_blob(adopted)
     damaged = G.source_tree(adopted)
