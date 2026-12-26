@@ -90,9 +90,9 @@ def _offers(repo) -> list[str]:
     return [str(r) for r in rows if "X" in (r.get("item"),) or r.get("lane") == "holder"]
 
 
-def _waits(repo) -> str:
+def _waits(repo, agent: str = "boss") -> str:
     wait = importlib.import_module("ddflow.api.lifecycle.wait").wait
-    got = wait(repo, agent="boss", timeout_s=0).data
+    got = wait(repo, agent=agent, timeout_s=0).data
     return "ready" if got["ready"] else "blocked" if got["waitable"] else "hopeless"
 
 
@@ -199,10 +199,15 @@ def test_the_pull_and_the_launch_tick_count_the_slot_too(one_slot, monkeypatch):
 
     marker = running.mark_started(one_slot, "X", "ci")
     try:
+        assert _waits(one_slot, "holder") == "blocked", "its own run keeps the slot, and ends"
+        run_cli(one_slot, "task", "add", "Z", "--title", "needs a person", "--globs", "z.py")
+        assert run_cli(one_slot, "block", "Z", "--reason", "a decision")[0] == 0
+        assert _waits(one_slot, "holder") == "blocked", "whatever else is stuck"
         assert pull.next_lane(one_slot, lane="ds").data["item"] == ""
         assert tick() == []
     finally:
         running.clear_started(marker)
+    assert _waits(one_slot, "holder") == "ready"
     assert pull.next_lane(one_slot, lane="ds").data["item"] == "Y"
     assert tick() == ["Y"]
 

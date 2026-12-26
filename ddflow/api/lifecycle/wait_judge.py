@@ -293,9 +293,11 @@ def _stuck_text(stuck, interrupted: list[str]) -> str:
     )
 
 
-def _ending(blocked) -> list[str]:
-    """The items that wait only for a gate or review of their own that still runs: it ends."""
-    return [b.item for b in blocked if b.detail == STILL_RUNS]
+def _ending(blocked, held, kept, me: str) -> list[str]:
+    """The items that wait only for a gate or review that still runs, which ends by itself: free
+    ones, and the caller's own whose lapsed lease only that run keeps (``kept`` over ``held``)."""
+    mine = [i for i, lz in kept.items() if i not in held and lz.holder == me]
+    return [b.item for b in blocked if b.detail == STILL_RUNS] + mine
 
 
 def _named(blocking: list[str], others, ending: list[str]) -> str:
@@ -309,6 +311,7 @@ def _judge_any(
 ) -> dict[str, Any]:
     """`_judge_wait` for "anything": the same ready set `next` offers."""
 
+    held = live
     if repo is not None:  # a lapsed holder whose gate still runs will let go too
         live = _occupied(repo, st, cfg, now)
     others = {i: lz for i, lz in live.items() if lz.holder != me}
@@ -336,7 +339,7 @@ def _judge_any(
         return {**out, "status": "ready", "ready": ready}
     p.blocked.extend(b for _i, b in refused)
     out["blocked"] = [plain(b) for b in p.blocked]
-    ending = _ending(p.blocked)
+    ending = _ending(p.blocked, held, live, me)
     if not others and not ending:
         return {
             **out,
