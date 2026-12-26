@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/swarm/lanehooks_guard.py:GRACE_S" = "how long the mark of a lane's guard may take after the first tool call it had to see: the start of one check process on a busy host. It cuts nothing off by itself and is not a workload setting"

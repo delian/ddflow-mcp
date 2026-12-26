@@ -43,6 +43,7 @@ from .. import approval, harnessreg
 from ..approvals.canon import Canon
 from ..lane_driver import Result, unavailable
 from . import githook
+from . import lanehooks_guard as GD
 from . import lanehooks_plugin as PL
 from .lanehooks_check import PROBE_DIR, write_tool_matcher
 from .lanehooks_check import REFUSE as CK_REFUSE
@@ -135,6 +136,7 @@ class _Plan:
     files: dict[Path, str] = field(default_factory=dict)
     args: tuple[str, ...] = ()
     argv: list[str] = field(default_factory=list)
+    matcher: str = ""  #: the tools the client asks the hook about ("" = every one)
 
 
 def consent_subject(harness: str) -> str:
@@ -266,15 +268,20 @@ def _need_consent(harness: str, state: Any) -> Consent | None:
 
 
 def check_argv(
-    repo: Path, agent: str, worktree: Path | None = None, harness: str = ""
+    repo: Path,
+    agent: str,
+    worktree: Path | None = None,
+    harness: str = "",
+    mark: Path | None = None,
 ) -> list[str]:
     """The command every lane hook runs: the lane's own identity, the project root and, when the
     lane's harness is known, which descriptor's `lane_denied_tools` apply to it.
 
     It runs in the lane's worktree and must not import that tree's ddflow (bug Bdd1a984d38):
     `-E -P` keeps the working directory and every PYTHONPATH off the path, and the bootstrap
-    names the durable tree (an argv, so no shell and no `env` program is needed)."""
-    boot = (
+    names the durable tree (an argv, so no shell and no `env` program is needed). With ``mark`` the
+    command first leaves that file: the proof that the client runs the guard (`lanehooks_guard`)."""
+    boot = (GD.leave_mark(mark) if mark else "") + (
         f"import runpy, sys; sys.path.insert(0, {str(launch_parent())!r}); "
         "runpy.run_module('ddflow.services.swarm.lanehooks_check', "
         "run_name='__main__', alter_sys=True)"
@@ -287,7 +294,7 @@ def check_argv(
 def _plan(
     s: Strength, home: Path, repo: Path, agent: str, worktree: Path, agent_home: Path | None = None
 ) -> _Plan:
-    argv = check_argv(repo, agent, worktree, s.harness)
+    argv = check_argv(repo, agent, worktree, s.harness, GD.mark_path(home, DIR_NAME))
     if s.door == "plugin-home":
         hk = harnessreg.get(s.harness).hooks  # type: ignore[union-attr]
         sub = Path(hk.file).name or "plugin"
@@ -309,7 +316,7 @@ def _plan(
     )
     doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
     args = (own.lane_hook_flag,) if own else ("--settings", str(settings))
-    return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, args, argv)
+    return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, args, argv, matcher)
 
 
 def _refuse_location(home: Path, repo: Path, worktree: Path) -> str:
@@ -388,15 +395,17 @@ def prepare(
     files: list[Path] = []
     args: tuple[str, ...] = ()
     argv: list[str] = []
+    matcher = ""
     if s.level == PREVENT:
         if s.consent and (need := _need_consent(harness, state)) is not None:
             return need
         plan = _plan(s, home, repo, agent, worktree, agent_home)
+        GD.mark_path(home, DIR_NAME).unlink(missing_ok=True)  # an earlier run's proves nothing
         if _tracked(repo, list(plan.files)):
             return unavailable("a lane hook path is tracked by the project: refusing to write it")
         for path, text in plan.files.items():
             _write(path, text)
-        files, args, argv = list(plan.files), plan.args, plan.argv
+        files, args, argv, matcher = list(plan.files), plan.args, plan.argv, plan.matcher
         note = f"{harness}: a blocking pre-tool hook in the lane home ({s.known})"
     else:
         note = f"{harness}: no hook installed ({s.reason})"
@@ -406,12 +415,23 @@ def prepare(
         if s.level == DETECT:
             note = f"{harness}: detection at commit only, not prevention ({s.reason})"
     manifest = {
-        "harness": harness, "agent": agent, "level": s.level, "door": s.door,
+        "harness": harness, "agent": agent, "level": s.level, "door": s.door, "matcher": matcher,
         "files": [str(f) for f in files], "argv": argv, "worktree": str(worktree),
         "git": git_fallback, "template": PL.digest() if s.consent else "",
     }  # fmt: skip
     _write(home / DIR_NAME / MANIFEST, json.dumps(manifest, indent=2) + "\n")
     return Prepared(s, agent, home, tuple(files), env, args, note)
+
+
+def watch(home: Path) -> GD.Watch | None:
+    """What tells whether the client runs the blocking hook written under ``home``, or None when the
+    lane was given none (`detect`: it was never called guarded)."""
+    m = _manifest(Path(home))
+    if m is None or m.get("level") != PREVENT:
+        return None
+    h = harnessreg.get(str(m.get("harness")))
+    names = h.mcp.lane_hook_seen_as if h is not None else ()
+    return GD.Watch(GD.mark_path(Path(home), DIR_NAME), str(m.get("matcher") or ""), names)
 
 
 def listed(home: Path) -> list[Path]:

@@ -39,6 +39,7 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from ..services.swarm import lanehooks_guard as GD
 from . import spawn_look as SL
 from . import spawn_settle as SET
 from ._base import _load
@@ -534,7 +535,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
     rows = [
         {
             "id": e.lane, "state": REG.truth(e, now).state, "item": e.item,
-            "template": e.template, "master": e.master,
+            "template": e.template, "master": e.master, "guard": e.guard,
         }
         for e in every[: max(0, cap)]
     ]  # fmt: skip
@@ -542,7 +543,11 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
         if r["state"] == "gone":
             r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
-    lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    lines = [
+        f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})"
+        + ("  NOT GUARDED" if r["guard"] == GD.NOT_LOADED else "")
+        for r in rows
+    ]
     lines += [
         f"  {r['id']} is unsettled: `ddflow spawn stop {r['id']}` settles it"
         for r in rows
@@ -580,6 +585,8 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
         f"agent pid {e.lane_pid or 'not started'}",
         f"  worktree {e.worktree}\n  log {e.log}",
     ]
+    if e.guard:
+        lines.append(f"  guard {e.guard}" + (f": {GD.WHY}" if e.guard == GD.NOT_LOADED else ""))
     if e.detail:
         lines.append(f"  {e.detail}")
     if state == "gone":
