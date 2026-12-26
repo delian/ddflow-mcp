@@ -301,3 +301,56 @@ def test_a_landed_comment_that_only_ci_can_test_keeps_its_ci(repo, keep):
     _git(repo, "rm", "-q", "tests/mod.test.js")
     _git(repo, "commit", "-qm", "no reader")
     assert diff_is_trivial(it, cfg, repo, [PATH])
+
+
+def _docs_pipeline(repo) -> tuple[list[str], bool]:
+    """(the pipeline of T1, an independent reviewer is asked for) as `complete` sees it."""
+    cfg, state = Config.load(repo), _state(repo)
+    it = state.items["T1"]
+    paths = CO.changed_paths(repo, it)
+    status = G.status(state, cfg, "T1", None, diff=lambda: paths, repo=repo)
+    return status.pipeline, CO.needs_independent_reviewer(it, cfg, paths, repo)
+
+
+@pytest.mark.parametrize("how", ["by someone else", "by a plain merge"])
+def test_a_landing_that_shows_only_a_document_keeps_the_review_of_its_logic(repo, how):
+    """The base had the item's logic before `ddflow merge`, so the landing adds the document only."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    if how == "by someone else":
+        _commit(repo, PATH, "x = 2\n")
+    else:
+        _git(repo, "commit", "-qm", "records", "--allow-empty")
+        _git(repo, "merge", "-q", "--no-ff", "--no-edit", it.branch)
+    _commit(tree, "docs/a.md", "words\n")
+    it = _merge(repo)
+    assert CO.changed_paths(repo, it) == ["docs/a.md"]
+    pipeline, reviewer = _docs_pipeline(repo)
+    assert pipeline == Config.load(repo).gates.task_pipeline and reviewer
+    assert not diff_is_trivial(it, Config.load(repo), repo, ["docs/a.md"])
+
+
+def test_a_landed_documents_task_stays_one(repo):
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, "docs/a.md", "words\n")
+    _commit(tree, "docs/b.md", "more words\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.py", "u = 1\n")
+    _git(tree, "merge", "-q", "--no-edit", W.default_branch(repo))  # a sync is not its work
+    _merge(repo)
+    pipeline, reviewer = _docs_pipeline(repo)
+    assert pipeline == Config.load(repo).gates.doc_pipeline and not reviewer
+
+
+@pytest.mark.parametrize(("text", "trivial"), [("x = 1  # one\n", True), ("x = 2\n", False)])
+def test_a_squashed_landing_is_judged_like_any_other(repo, text, trivial):
+    """A squash makes one commit of the branch, which is then no ancestor of the base."""
+    it = _claimed(repo)
+    assert run_cli(repo, "config", "worktree.merge_strategy", "squash")[0] == 0
+    _commit(W.load_path(repo, it.worktree), PATH, text)
+    it = _merge(repo)
+    assert not W.git(repo, "merge-base", "--is-ancestor", it.merged_head, it.landed_after).ok
+    assert _judged(repo)[0] is trivial

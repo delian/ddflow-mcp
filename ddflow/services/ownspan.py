@@ -59,6 +59,21 @@ def own_fork(item: Item, tree: Path, base: str) -> str:
     return _fork(tree, item.base_sha, base, "HEAD")
 
 
+def branch_paths(item: Item, repo: Path) -> list[str] | None:
+    """Every path the commits of the branch that `ddflow merge` landed changed, also those the base
+    held already, which the landed range cannot show. [] when there is no such record, or the item
+    is done (it was judged then); None when git cannot answer or the branch holds work of a side
+    branch."""
+    head, start = item.merged_head, item.base_sha
+    if not (head and start and item.landed_before) or item.state == "done":
+        return []
+    if _merged_side_work(repo, start, item.landed_before, head):
+        return None
+    only = ("--first-parent", "--no-merges", "--no-renames", "--format=")
+    found = GIT.paths(repo, "log", *only, "--name-only", head, f"^{start}")
+    return None if found is None else sorted({p for p in found if p and not is_log_layer(p)})
+
+
 def landed_spans(item: Item, repo: Path, paths: list[str]) -> list[tuple[str, str, list[str]]]:
     """The (old, new, paths) spans that together are what a landed item changed: the branch
     `ddflow merge` landed, judged as before the merge, and what the landing did to the base. The
@@ -68,9 +83,9 @@ def landed_spans(item: Item, repo: Path, paths: list[str]) -> list[tuple[str, st
     head, before, after = item.merged_head, item.landed_before, item.landed_after
     if not (head and before and after and item.base_sha) or item.landed_paths:
         return []
-    for part in (before, head):  # the recorded range holds the branch, on top of the old base
-        if not W.git(repo, "merge-base", "--is-ancestor", part, after).ok:
-            return []
+    # the branch itself is no ancestor of a squashed landing; one record of ddflow's names all three
+    if not W.git(repo, "merge-base", "--is-ancestor", before, after).ok:
+        return []
     fork = _fork(repo, item.base_sha, before, head)
     own = GIT.paths(repo, "diff", "--name-only", "--no-renames", fork, head) if fork else None
     own = [p for p in own or () if not is_log_layer(p)]

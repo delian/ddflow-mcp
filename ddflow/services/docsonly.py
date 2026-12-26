@@ -19,7 +19,7 @@ from ..infra import worktree as W
 from . import commentsyntax as CS
 from . import testreach as TR
 from .ci import testscope_reads as READS
-from .ownspan import landed_spans, own_fork
+from .ownspan import branch_paths, landed_spans, own_fork
 from .pyinert import _ast_unchanged, _is_regular, _mode, _py_ast_equal, _show  # noqa: F401
 from .testselect import is_test_file, run_command
 
@@ -180,7 +180,7 @@ def _landed_kind(item: Item, cfg: Config, repo, paths: list[str], st: CS.Setting
     """The kind of a change that landed, judged on exactly the commits that landed, by the rules
     of an unlanded one (operator, Q01ea505abb). What lies uncommitted in a checkout by now is not
     the item's."""
-    if diff_is_docs_only(item, cfg, paths):
+    if diff_is_docs_only(item, cfg, paths, repo):
         return "python" if st.tier == "python" else "docs"
     if st.tier == "docs":
         return ""
@@ -250,13 +250,14 @@ def _path_kind(tree, span: tuple[str, str], path: str, st: CS.Settings) -> str:
         return ""
 
 
-def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
+def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None, repo=None) -> bool:
     """Did this TASK change only documents (every ACTUAL changed path inside
     `[gates].doc_globs`)? Then it runs the doc pipeline: a research or docs task made through
     the MCP, which has no `--kind`, has no code for `unit_tests` or an independent reviewer to
     judge (B-research-task-cannot-complete-docs-only). The ACTUAL diff decides, never the
     declared globs (B-na-required-gate): no readable diff, an empty one, a promotion and a
-    phase are never docs-only. A `research` item whose kind the project pinned in
+    phase are never docs-only. With a ``repo``, a landed item's own branch is asked too: code of
+    its that the base held already is not in ``paths``. A `research` item whose kind the project pinned in
     `[gates].kind_pipelines` keeps that pipeline."""
     if item.kind not in ("task", "research") or item.kind in cfg.gates.kind_pipelines:
         return False
@@ -265,9 +266,17 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
     # ddflow's own log layer (event shards, blobs) is no code either, once the project opts in;
     # its config is a deliverable
     log = CS.settings(cfg).tier in CS.OPTED_IN
-    return all(
-        (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths
-    )
+
+    def documents(found: list[str]) -> bool:
+        return all(
+            (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs)
+            for p in found
+        )
+
+    if not documents(paths):
+        return False
+    own = [] if repo is None else branch_paths(item, repo)
+    return own is not None and documents(own)
 
 
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
@@ -505,7 +514,7 @@ def pipeline_by_diff(
         return gates, None
     paths = diff()
     chosen = gates
-    if diff_is_docs_only(item, cfg, paths):
+    if diff_is_docs_only(item, cfg, paths, repo):
         # Documents-only is a claim about the committed DIFF alone (all its paths are docs),
         # so it does not fail closed on uncommitted work: `diff_is_trivial` below is the one
         # that checks for an untracked or dirty file beside the change, because only the
