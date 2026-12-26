@@ -367,6 +367,30 @@ def test_a_page_that_only_quotes_the_advice_is_no_conflict(tmp_path):
     assert PM.merge_driver(files) == 0
 
 
+@pytest.mark.parametrize("line", ["Mode 2 is enabled", "2 knobs"])
+def test_a_number_that_never_changed_is_a_total_only_when_it_says_of_what(line):
+    """Each side swapped one row for another, so all three have two rows and the merge three."""
+    three = (
+        _text(line, *HEAD, "| `a` | 1 |", "| `x` | 1 |"),
+        _text(line, *HEAD, "| `a` | 1 |", "| `m` | 1 |"),
+        _text(line, *HEAD, "| `a` | 1 |", "| `y` | 1 |"),
+    )
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    said = line.replace("2 knobs", "3 knobs")
+    want = _text(said, *HEAD, "| `a` | 1 |", "| `x` | 1 |", "| `y` | 1 |")
+    assert (out.decode(), conflicted) == (want, False)
+
+
+@pytest.mark.parametrize("gone", ["ours", "theirs", "both"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_block_that_was_removed_does_not_come_back(gone, changed):
+    block, other = _text("All 1 knobs"), _text("All 2 knobs" if changed else "All 1 knobs")
+    ours = "Top.\n" + ("" if gone != "theirs" else other)
+    theirs = "Top.\n" + ("" if gone != "ours" else other)
+    out, conflicted = T.merge_pin_text(ours.encode(), f"Top.\n{block}".encode(), theirs.encode())
+    assert (out.decode(), conflicted) == ("Top.\n", False)
+
+
 def test_the_command_it_names_settles_it():
     """`pins regenerate` takes a side of a conflict in a generated region, then re-records: what it
     is left with must not read as edited by hand, which the recipe refuses to rewrite."""

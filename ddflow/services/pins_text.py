@@ -23,9 +23,8 @@ from .pins_conflict import take_side
 # One conflict hunk of `git merge-file -L ours -L base -L theirs` (no diff3 base section).
 _HUNK = re.compile(r"<<<<<<< ours\n(.*?)=======\n(.*?)>>>>>>> theirs\n", re.S)
 # A number the README states as a count of generated things ("320 knobs", "5 of the 320").
-_DIGITS = re.compile(
-    r"\d+(?= (?:knobs|tools|commands|sections|flags)\b)|(?<=of the )\d+(?=\)| knobs\b)"
-)
+_THINGS = r"(?:knobs|tools|commands|sections|flags)\b"
+_DIGITS = re.compile(rf"\d+(?= {_THINGS})|(?<=of the )\d+(?=\)| knobs\b)")
 
 
 def _counts_only(m: re.Match[str]) -> str:
@@ -82,19 +81,21 @@ def _rows(block: str) -> list[list[str]]:
     return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
 
 
-def _tallies(about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
+def _tallies(about: str, tables: list[list[list[str]]], varied: bool) -> list[tuple[int, ...]]:
     """What a number followed by the words ``about`` counts, as its count in each of ``tables``:
     the sections (`a` of `a.one`) or the rows with a value the words name ("2 in the `core` tier"),
-    else the rows."""
+    else the rows. A number that never ``varied`` counts the rows only when the words name what
+    ddflow counts: "Mode 2" beside two rows is no total."""
     if re.match(r"\W*sections?\b", about):
         return [tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables)]
     named = {(n, c) for t in tables for r in t for n, c in enumerate(r) if c and f"`{c}`" in about}
+    total = varied or re.match(rf"\W*(?:\w+ )?{_THINGS}", about)
     return [
         *(
             tuple(sum(r[n : n + 1] == [c] for r in rows) for rows in tables)
             for n, c in sorted(named)
         ),
-        tuple(map(len, tables)),
+        *([tuple(map(len, tables))] if total else []),
     ]
 
 
@@ -118,7 +119,7 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
             return line
         words = _NUMBER.split(line)[1:]
         new = iter(
-            next((t[-1] for t in _tallies(about, tables) if t[:-1] == at), at[0])
+            next((t[-1] for t in _tallies(about, tables, len(set(at)) > 1) if t[:-1] == at), at[0])
             for about, at in zip(words, zip(*said, strict=True), strict=True)
         )
         return _NUMBER.sub(lambda _: str(next(new)), line)
@@ -206,7 +207,7 @@ def _block_of(ours: str, base: str, theirs: str) -> str:
         return theirs
     if ours and base and theirs and base != theirs != ours:
         return _merge_block(ours, base, theirs)
-    return ours or theirs or base
+    return ours or theirs
 
 
 def _hole(name: str) -> str:
