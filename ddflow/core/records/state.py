@@ -89,6 +89,8 @@ class State:
     #: job id -> when its clock last started: the event that enabled it or changed its triggers.
     #: Beside the definition, not in it, so a definition's digest does not move with it.
     schedule_armed: dict[str, str] = field(default_factory=dict)
+    #: job id -> its last change after it was first defined: {"at", "by", "fields"}.
+    schedule_changed: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: job id -> {the text of an `in` trigger: the instant it falls due}, as stored when the clock
     #: started; empty for a record of an older ddflow (the start above then stands in).
     schedule_due: dict[str, dict[str, str]] = field(default_factory=dict)

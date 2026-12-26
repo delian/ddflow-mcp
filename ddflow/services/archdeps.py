@@ -66,6 +66,9 @@ STDLIB_HOMES: dict[str, tuple[str, ...]] = {
         "ddflow.adapters.fsio_beneath",
         # judges raw OS calls (flags, descriptors) before any other ddflow module is imported
         "ddflow.adapters.unreviewed",
+        # notes the shim's files before anything else is imported, so it can use no other module for it
+        # (operator 2026-12-25, Q80a7521ccd)
+        "ddflow.mcpshim.early",
         "ddflow.mcpshim.fresh",  # the shim's own freshness check: its monotonic/wall clock
         "ddflow.mcpshim.shim",
         "ddflow.mcpshim.stale",  # the shim's worker registry: pid, scandir and kill, no adapters

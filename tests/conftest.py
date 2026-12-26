@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextvars import Context, ContextVar
 from pathlib import Path
 
 import _gitquiet
@@ -327,6 +328,19 @@ def _no_ambient_caller_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     (the fixture also guards a test that leaked one)."""
     for var in CALLER_IDENTITY_VARS:
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _nobody_called_yet() -> None:
+    """`services.identity` keeps who called this process (a typed `--agent`, a token, an MCP call) in
+    context variables that live as long as the process. A test that ran a command in its own process
+    left them set, and the next test of the worker was an agent's: its environment settings were
+    ignored (Bac9a5de32a). Each test starts from their defaults, which an empty context holds."""
+    from ddflow.services import identity
+
+    for var in vars(identity).values():
+        if isinstance(var, ContextVar):
+            var.set(Context().run(var.get))
 
 
 @pytest.fixture(autouse=True)
