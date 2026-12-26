@@ -28,8 +28,8 @@ UNPROVEN = "not proven"
 #: The end signal and class of a full-access lane that is stopped for it (`lanes.ended`).
 SIGNAL = "unguarded"
 WHY = (
-    "its guard did not run: a tool call went by without ddflow's lane hook being asked, so forbidden "
-    "writes and commands were not refused before they ran"
+    "nothing shows that its guard ran: a tool call went by and ddflow's lane hook left no mark, so "
+    "forbidden writes and commands may not have been refused before they ran"
 )
 _WHY = {
     NOT_LOADED: WHY,
@@ -55,8 +55,9 @@ def lay_mark(mark: Path) -> int:
 
 
 def leave_mark(mark: Path) -> str:
-    """One line of Python for the start of the check command: date the mark now, never fail."""
-    code = f"try:\n import os\n os.utime({str(mark)!r})\nexcept OSError:\n pass"
+    """One line of Python for the start of the check command: date the mark, never fail. A fixed old
+    date, not now: with coarse file times "now" could be the date the launch gave it."""
+    code = f"try:\n import os\n os.utime({str(mark)!r}, (0, 0))\nexcept OSError:\n pass"
     return f"exec({code!r}); "
 
 

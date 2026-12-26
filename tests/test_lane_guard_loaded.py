@@ -74,6 +74,14 @@ def test_a_full_disk_does_not_keep_the_guard_from_leaving_its_mark(tree):  # noq
     assert (sorted(mark.parent.iterdir()), mark.stat().st_ino) == before
 
 
+def test_a_mark_is_seen_however_coarse_the_file_times_are(tree):  # noqa: F811
+    """FAT keeps two seconds: a check within them must not leave the date the launch gave."""
+    home = prepared(tree)
+    laid = LH.watch(home, 60).laid
+    ask_guard(home)
+    assert abs(GD.mark_path(home, LH.DIR_NAME).stat().st_mtime_ns - laid) > 10**9 * 86_400
+
+
 def test_the_consented_plugin_text_is_unchanged(tree):  # noqa: F811
     """The mark is in the argv, data the template takes: nobody has to consent again."""
     from ddflow.services.swarm import lanehooks_plugin as PL
@@ -356,7 +364,7 @@ def test_status_says_that_a_lane_is_not_guarded(repo):
     REG.write(REG.Entry("lane-x", str(repo), item="X-1", guard=GD.NOT_LOADED))
     REG.write(REG.Entry("lane-y", str(repo), item="Y-1", guard=GD.LOADED))
     one = run_cli(repo, "spawn", "status", "lane-x")[1]
-    assert "guard not loaded: its guard did not run" in one
+    assert "guard not loaded: nothing shows that its guard ran" in one
     rows = run_cli(repo, "spawn", "status")[1].splitlines()
     assert [ln.endswith("NOT GUARDED") for ln in sorted(rows) if ln.startswith("lane-")][:1] == [
         True
