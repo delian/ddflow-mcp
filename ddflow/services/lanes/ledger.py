@@ -51,6 +51,16 @@ class Stall:
         return asdict(self)
 
 
+def _shown(stalls: tuple[Stall, ...], most: int) -> Sequence[Stall]:
+    """At most ``most`` of them (0: all): one of every holder first, for who blocks matters more
+    than one more item that the same lane blocks."""
+    if not most or len(stalls) <= most:
+        return stalls
+    first = list({s.holder: s for s in reversed(stalls)}.values())[::-1]
+    taken = {id(s) for s in first}
+    return [*first, *(s for s in stalls if id(s) not in taken)][:most]
+
+
 @dataclass(frozen=True)
 class Lane:
     name: str
@@ -99,13 +109,15 @@ class Lane:
     #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
     foreign_ids: tuple[FI.ForeignId, ...] = ()
 
-    def as_dict(self, now: float) -> dict[str, Any]:
+    def as_dict(self, now: float, stalls_max: int = 0) -> dict[str, Any]:
+        """``stalls_max``: at most so many stalls (0: all); ``stalls_total`` counts them all."""
         d = asdict(self)
         d.pop("assignment")
         d["foreign_ids"] = [f.display() for f in self.foreign_ids]
         if self.assignment is not None:
             d.update(self.assignment.display())
-        d["stalls"] = [s.as_dict() for s in self.stalls]
+        d["stalls"] = [s.as_dict() for s in _shown(self.stalls, stalls_max)]
+        d["stalls_total"] = len(self.stalls)
         d["ready"] = list(self.ready)
         d["waits"] = list(self.waits)
         d["for_s"] = max(0, int(now - self.since)) if self.since else 0

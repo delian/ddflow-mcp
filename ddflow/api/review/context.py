@@ -68,6 +68,14 @@ def _floor_lines(floor: str) -> list[str]:
     ]
 
 
+def _caveat_lines(kind: str, fix: bool, listed: list[dict], supers) -> list[str]:
+    """What a delta cannot show, for the prompt. A fix round is a delta too (bug Bdc2290216a):
+    only one that rewrote the lines of every ``listed`` finding goes without."""
+    if kind != "delta" or (fix and all(f.get("digest") in supers for f in listed)):
+        return []
+    return [_DELTA_CAVEAT, ""]
+
+
 def _with_previous_findings(  # noqa: PLR0913 -- the previous round plus the floor
     context: str,
     log,
@@ -100,11 +108,14 @@ def _with_previous_findings(  # noqa: PLR0913 -- the previous round plus the flo
         return context
     mine = it.triage.get(gate, {})
     cleared = _cleared_confirmed(it, gate) if kind == "delta" else set()
+    listed = [f for f in found if str(f.get("digest") or "") not in cleared]
+    if not listed:
+        return context
     look = "the commits shown" if kind == "delta" else "the whole diff"
     lines = [
         "## Previous findings on this change, and the author's triage",
         "",
-        *([_DELTA_CAVEAT, ""] if kind == "delta" and not fix else []),
+        *_caveat_lines(kind, fix, listed, supers),
         "An earlier review of this item reported the findings below. For each: if the "
         "diff now answers it (a `confirmed` one should be fixed; a `refuted` one should stay "
         "refuted by its probe), do not report it again; report it only if it still holds, "
@@ -116,21 +127,15 @@ def _with_previous_findings(  # noqa: PLR0913 -- the previous round plus the flo
         "",
         *_floor_lines(floor),
     ]
-    shown = 0
-    for f in found:
-        if str(f.get("digest") or "") in cleared:
-            continue
-        shown += 1
-        lines.extend(_finding_lines(shown, f, mine, supers))
-    if shown == 0:
-        return context
+    for n, f in enumerate(listed, 1):
+        lines.extend(_finding_lines(n, f, mine, supers))
     scope = (
         f"the delta of {item} (commits since the reviewed head)"
         if kind == "delta"
         else f"the whole diff of {item}"
     )
     say(
-        f"re-review: {scope}, with {shown} previous {gate} finding(s) "
+        f"re-review: {scope}, with {len(listed)} previous {gate} finding(s) "
         "and their triage (D-gate-economy)"
     )
     return "\n\n".join(x for x in (context.strip(), "\n".join(lines)) if x)
