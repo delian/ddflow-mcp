@@ -56,6 +56,9 @@ class Fs(Protocol):
     def cwd(self) -> Path:
         """The process's current working directory."""
 
+    def chdir(self, path: Path | str) -> None:
+        """Make the directory `path` the process's working directory."""
+
     def copy_file(self, src: Path | str, dst: Path | str) -> None:
         """Copy the file `src` to `dst` with its metadata (like `shutil.copy2`)."""
 
@@ -77,6 +80,9 @@ class LocalFs:
 
     def cwd(self) -> Path:
         return Path.cwd()
+
+    def chdir(self, path: Path | str) -> None:
+        os.chdir(path)
 
     def copy_file(self, src: Path | str, dst: Path | str) -> None:
         shutil.copy2(src, dst)

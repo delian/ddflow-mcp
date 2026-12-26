@@ -8,6 +8,7 @@ refusals and the shared recording helpers (`_landing_refusal`, `_record_landing`
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -513,8 +514,9 @@ def _dispose_tree(
     if stands_in(wt.path, *callers):
         return False, (
             f"worktree {wt.path} kept: you are standing in it, and removing it would leave "
-            f"your shell in a deleted directory. cd {W.repo_root(repo)} -- `ddflow cleanup "
-            f"--apply` removes the tree once {it.id} is complete."
+            f"your shell in a deleted directory. Leave it now: cd {shlex.quote(str(W.repo_root(repo)))} -- once "
+            f"{it.id} is complete, `ddflow cleanup --apply` removes the tree, also when another "
+            "agent runs it while you are still here."
         )
     gone = dispose_tree(repo, cfg, log, wt, item=it)
     return (True, "") if gone.removed else (False, gone.why)
