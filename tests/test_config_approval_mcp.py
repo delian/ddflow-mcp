@@ -8,6 +8,7 @@ there (Bb003f42f54).
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,15 @@ def _configure(repo, agent=AGENT, **arguments):
     call = {"name": "ddflow_configure", "arguments": {**arguments, "as_agent": agent}}
     reply = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
     return reply["result"]["content"][0]["text"]
+
+
+def _written(repo):
+    """What the two files themselves say of `health.mode`: (committed, this machine's)."""
+    said = []
+    for path in (".ddflow/config.toml", ".ddflow/local/config.toml"):
+        text = (repo / path).read_text(encoding="utf-8") if (repo / path).exists() else ""
+        said.append(tomllib.loads(text).get("health", {}).get("mode"))
+    return tuple(said)
 
 
 @pytest.mark.parametrize(
@@ -49,13 +59,14 @@ def test_the_whole_route_works_over_mcp(repo, edit):
     assert person_approves(repo, asked[1])[0] == 0
     assert "lane-a" in _configure(repo, agent="lane-b", **edit, approval=asked[1])  # not theirs
     assert mode() == "propose"
+    assert _written(repo) == (None, None)
     _configure(repo, **edit, approval=asked[1])
-    assert mode() == "apply"
+    assert mode() == "apply" and _written(repo) == (None, "apply")
     # spent: the very same change is not made a second time
     done = CW.apply_edit(repo, CW.SetPairs([("health.mode", "off")]), layer="local", person=True)
     assert not done.error and mode() == "off"
     _configure(repo, **edit, approval=asked[1])
-    assert mode() == "off"
+    assert _written(repo) == (None, "off")
 
 
 def test_an_unspent_approval_is_for_the_change_it_was_asked_for(repo):
@@ -69,8 +80,9 @@ def test_an_unspent_approval_is_for_the_change_it_was_asked_for(repo):
         _configure(repo, **{**asked, **other}, approval=found[1])
         now = Config.load(repo, env={})
         assert (now.health.mode, now.dispatch.mode) == ("propose", "propose"), other
+        assert _written(repo) == (None, None), other
     _configure(repo, **asked, approval=found[1])  # still good for its own
-    assert Config.load(repo, env={}).health.mode == "apply"
+    assert _written(repo) == (None, "apply")
 
 
 def test_the_guide_names_the_route_on_both_surfaces():
