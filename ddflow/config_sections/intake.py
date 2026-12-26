@@ -20,6 +20,7 @@ FREEZE_MODES = ("warn", "enforce", "off")
 PACK_SECTIONS = (
     "done",
     "open",
+    "feature",
     "guidance",
     "direction",
     "bugs",
@@ -75,7 +76,7 @@ class IntakeConfig:
     )
     sections: list[str] = knob(
         factory=lambda: list(PACK_SECTIONS),
-        doc="The sections `plan request` returns, in its own fixed order: done, open, guidance, direction, bugs, code, gaps, placement, milestone, ids, agent_part. A project drops the ones it has no use for; `--section` narrows one call.",
+        doc="The sections `plan request` returns, in its own fixed order: done, open, feature, guidance, direction, bugs, code, gaps, placement, milestone, ids, agent_part. A project drops the ones it has no use for; `--section` narrows one call.",
         check=_sections_check,
     )
     max_chars: int = knob(
@@ -87,6 +88,16 @@ class IntakeConfig:
         5,
         doc="The most rows one section of the pack shows; the rest are counted in its `left out` line. `--rows` sets it for one call.",
         check=int_at_least(1),
+    )
+    feature_rows: int = knob(
+        60,
+        doc="The most tasks of the matched phase the pack's feature section lists; the rest are counted in its `left out` line. Tasks that are left come first.",
+        check=int_at_least(1),
+    )
+    landing_items: int = knob(
+        200,
+        doc="The most finished tasks whose recorded commit the feature section looks up in git, in one batch; the rest read 'not checked' and say why.",
+        check=int_at_least(0),
     )
     line_chars: int = knob(
         72,

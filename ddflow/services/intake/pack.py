@@ -72,7 +72,8 @@ def _head(sec: Section) -> str:
     more, cut_lines = "", sec.extra.get("cut_lines", 0)
     capped = sec.left_out - sec.extra.get("cut_rows", 0)  # by --rows, not by the budget
     if capped:
-        more = f" (--section {sec.name} --rows {len(sec.rows) + sec.left_out})"
+        rows = len(sec.rows) + sec.left_out
+        more = f" ({sec.knob} = {rows})" if sec.knob else f" (--section {sec.name} --rows {rows})"
     if cut_lines:  # a budget cut comes back with a larger budget, never with more rows
         more += f", {cut_lines} line(s) cut to fit --max-chars"
     return f"{sec.name}: {len(sec.rows)} shown, left out: {sec.left_out}{more}{note}"
@@ -96,7 +97,7 @@ def fit(head: str, secs: list[Section], limit: int) -> str:
         rowed = [s for s in secs if s.lines]
         tailed = [s for s in reversed(secs) if s.tail]
         if rowed:
-            sec = max(rowed, key=lambda s: len(s.lines))
+            sec = max(rowed, key=lambda s: len(s.lines) / s.share)
             sec.lines.pop()
             if len(sec.rows) > len(sec.lines):  # a row and its line go together
                 sec.rows.pop()
@@ -125,6 +126,7 @@ def build(  # noqa: PLR0913 -- one keyword per knob a call may override
     max_chars: int | None = None,
     rows: int | None = None,
     floor: float | None = None,
+    landing=None,
 ) -> dict[str, Any]:
     """The pack for ``text`` as data: `sections` (each with its rows, status and what it
     left out), the bounded `text`, and which sections were `unavailable`."""
@@ -141,6 +143,7 @@ def build(  # noqa: PLR0913 -- one keyword per knob a call may override
         line=ik.line_chars,
         phase=phase,
         tag=tag,
+        landing=landing,
     )
     secs = [_run(name, ctx) for name in wanted(cfg, depth, only)]
     digest = textsim.digest(text)
