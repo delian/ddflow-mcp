@@ -155,7 +155,9 @@ def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[
     values = set()
     for name, value in environ.items():
         upper = name.upper()
-        if any(f in upper for f in fragments):  # no exemption below overrides a secret's name
+        if any(
+            f in f"_{upper}" for f in fragments
+        ):  # `_TOKEN` also names a bare TOKEN  # no exemption below overrides a secret's name
             if value.strip().lower() not in _SWITCHES:
                 values.add(value)
         elif "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):

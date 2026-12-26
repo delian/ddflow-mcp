@@ -252,3 +252,20 @@ def test_a_blob_a_committed_event_names_is_not_withheld_with_a_refused_shard(rep
     ).stdout
     assert sha and "leaky.jsonl" in note
     assert digest in held and "leaky.jsonl" not in held
+
+
+@pytest.mark.parametrize("name", ["PASSWORD", "TOKEN", "API_KEY", "SECRET", "PASSWD"])
+def test_a_variable_named_just_that_is_a_secret_too(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv(name, "correct horse")
+    assert "correct horse" not in _stored(repo, f"env = {{'{name}': 'correct horse'}}")
+
+
+def test_a_shape_inside_a_value_does_not_leave_the_rest_of_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value = "A1" * 10 + "!private-tail"
+    monkeypatch.setenv("MY_TOKEN", value)
+    stored = _stored(repo, f"env = {{'MY_TOKEN': '{value}'}}")
+    assert "A1A1" not in stored and "private-tail" not in stored

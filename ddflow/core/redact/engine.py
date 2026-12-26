@@ -187,10 +187,10 @@ def redact_text(
     tail) instead of the `[REDACTED:path]` marker; the default "marker" is the opaque form.
     """
     p = _Pass(_coerce(text))
-    _secrets(p, secret_patterns, secret_style)
-    # before the other passes, which would cut a value up and leave the rest of it
+    # before every other pass, which would cut a value up and leave the rest of it
     for value in sorted({v for v in values if v}, key=lambda v: (-len(v), v)):
         p.sub(_term(value), "env")
+    _secrets(p, secret_patterns, secret_style)
 
     if not keep_email:
         p.sub(_EMAIL, "email")
