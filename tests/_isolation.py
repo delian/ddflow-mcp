@@ -76,12 +76,10 @@ ROBOREV_RUNTIME = Path(".roborev") / "runtime"
 
 
 def _short_parent() -> Path:
-    """Where the scratch HOME is made. roborev keeps a Unix socket under ``HOME`` and a socket path
-    is at most 107 bytes: in the project's temp folder (``<root>/<lane>``) the folder all lanes share
-    (``<root>``) is one level shorter, and the lane name is a long one."""
-    tmp = Path(tempfile.gettempdir())
-    inside = tmp.parent.name == "tmp" and tmp.parent.parent.name == "local"
-    return tmp.parent if inside and tmp.parent.is_dir() else tmp
+    """Where the scratch HOME is made: the lane's own temp folder, the one place in the project
+    unreviewed code may write (bug B273df54c32). It was the folder above, which all lanes share, for
+    a real roborev daemon's Unix socket (at most 107 bytes); a stub answers for roborev now."""
+    return Path(tempfile.gettempdir())
 
 
 def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
