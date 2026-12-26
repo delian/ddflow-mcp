@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from conftest import run_cli
 
 from ddflow.api.reporting import records
@@ -105,6 +106,26 @@ def test_mcp_show_takes_ids_and_compact(repo):
     body = tool_json(reply["result"])
     assert [r["id"] for r in body["items"]] == ["T1", "T2", "NOPE"]
     assert body["missing"] == ["NOPE"] and body["items"][1]["needs"] == ["T1"]
+
+
+@pytest.mark.parametrize("beside", [{"ids": ["T2"]}, {"ids": ["NOPE"]}, {"compact": True}])
+def test_a_report_refuses_what_it_would_drop(repo, beside):
+    """Bug B887562b723: over MCP the report of the first id came back, and nothing said that the
+    others were ignored."""
+    from ddflow.surfaces.mcp import Server
+
+    _queue(repo)
+
+    def show(**arguments):
+        call = {"name": "ddflow_show", "arguments": {"id": "T1", "report": True, **arguments}}
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}
+        return Server(repo).handle(msg)["result"]
+
+    got = show(**beside)
+    text = got["content"][0]["text"]
+    assert got["_meta"]["exit"] == 3, text[:300]
+    assert f"`{next(iter(beside))}`" in text and "one call per id" in text, text[:300]
+    assert show()["_meta"]["exit"] == 0 and show(ids=[], compact=False)["_meta"]["exit"] == 0
 
 
 def test_cli_renders_an_unreadable_record_as_such_and_exits_nonzero(repo, monkeypatch):
