@@ -403,6 +403,16 @@ def _arm(shim: Shim, stdin: Any) -> Any:
     return r.input
 
 
+def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:
+    """A worker names its interface, before any request reaches it. When that is another one than
+    the client was told of, the snapshot is of the past: from here on the worker answers the lists
+    (B491003f1d3)."""
+    w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
+    if shim.restart.told not in (None, w.digest):
+        shim.snapshot = None
+    w.ready.set()
+
+
 def new_worker(shim: Shim, w: Worker, *, swapped: bool = False) -> None:
     """A worker became current. It started on the files of now, so it cannot tell that the shim's
     own code changed before: look here. When it has another interface than the client was last told
@@ -410,9 +420,5 @@ def new_worker(shim: Shim, w: Worker, *, swapped: bool = False) -> None:
     `swapped`: `hot_swap` does that itself."""
     ST.note_own(shim)
     told, shim.restart.told = shim.restart.told, w.digest
-    if told is None:
-        return
-    if w.digest != told:
-        shim.snapshot = None  # of the interface before: from here on the worker answers the lists
-    if not swapped:
+    if told is not None and not swapped:
         AN.of(shim).on_swap({"ok": True, "digest_changed": w.digest != told})
