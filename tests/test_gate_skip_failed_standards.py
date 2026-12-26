@@ -101,5 +101,23 @@ def test_a_request_whose_approval_could_not_be_spent_is_refused(proj, gate, outc
         more = ("--reviewer-model", "gemini-3-pro") if outcome == "passed" else ()
         _record(proj, gate, outcome, *more)
     code, out, err = _request(proj, gate)
-    assert code != 0 and word in out + err and "no request was filed" in out + err, (out, err)
+    assert code == 3 and word in out + err and "no request was filed" in out + err, (out, err)
     assert not asks_of(_state(proj))
+
+
+@pytest.mark.parametrize(
+    "gate,reviewer,needed",
+    [
+        ("own_check", "", False),
+        ("own_review", "different_family", True),
+        ("bug_hunt", "same_family_ok", True),
+    ],
+)
+def test_the_projects_own_definition_says_what_a_review_is(proj, gate, reviewer, needed):
+    """The request and the skip judge a gate alike, also one the project defines or changes."""
+    gates = proj / ".ddflow" / "gates.toml"
+    named = f'reviewer = "{reviewer}"\n' if reviewer else ""
+    gates.write_text(f'[gate.{gate}]\ntitle = "own"\n{named}')
+    _record(proj, gate, "failed")
+    assert _request(proj, gate)[0] == (0 if needed else 3)
+    assert _skip(proj, gate=gate)[0] == (3 if needed else 0)
