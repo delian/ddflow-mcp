@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import ddflow.services.gates  # noqa: F401 -- approvals imports cleanly only after the gates
+from ddflow.api import approvals as API
 from ddflow.api.reporting import health as HL
 from ddflow.config import Config
 from ddflow.core.model import fold
@@ -131,3 +132,15 @@ def test_the_approvals_log_reads_an_unreadable_store_once(
     assert isinstance(getattr(AU, command)(fold([]), cfg), list)
 
     assert len(reads) == 1
+
+
+def test_one_approvals_log_command_shares_one_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[object] = []
+    monkeypatch.setattr(API.AU, "rows", lambda *a, **k: held.append(S._READ.get()) or [])
+    monkeypatch.setattr(API.AU, "findings", lambda *a, **k: held.append(S._READ.get()) or [])
+
+    API.approvals_log(repo)
+
+    assert len(held) == 2 and held[0] is not None and held[0] is held[1]
