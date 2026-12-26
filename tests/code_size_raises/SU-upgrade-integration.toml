@@ -1,0 +1,2 @@
+bytes = 3999
+reason = "ddflow upgrade can ask the running MCP servers to restart themselves: the request, the check that the shim runs only what was asked for, and the report of it"
