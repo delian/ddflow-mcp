@@ -61,7 +61,11 @@ class _Main:
 
     def run(self, commit: str, ids: Sequence[str]) -> Seen:
         with self.tree_of(commit) as (tree, why):
-            got = self.look(tree, ids) if tree is not None else Seen(why=str(why))
+            got = (
+                self.look(tree, ids)
+                if tree is not None
+                else Seen(why=str(why or "no tree could be made"))
+            )
         if got.why:
             self.lost.append((commit, got.why))
             raise _Lost(f"the tests could not be run at {commit[:12]}: {got.why}")
@@ -115,6 +119,8 @@ def walk(
 ) -> Walk:
     """Where in ``shas`` (the waiting landings on the first-parent line of ``head``, oldest first)
     each of ``failing`` starts to fail."""
+    if not failing:
+        return Walk(False, "the whole suite failed and no failing test is known")
     main = _Main(head, shas, tuple(failing), look, tree_of)
     try:
         starts = {one: main.first_failure(one) for one in main.failing}

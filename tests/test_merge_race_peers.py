@@ -18,6 +18,7 @@ from test_merge_head_race import (
 
 from ddflow.config import Config
 from ddflow.infra.worktree import _merge_provenance as MP
+from ddflow.infra.worktree import _mergeattempt as MA
 
 
 def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypatch):
@@ -246,7 +247,7 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
     start = _run(repo, "rev-parse", "HEAD")
     assert _join(repo).ok
     original = W.git
-    real_retry = M._merge_retrying_stash
+    real_retry = MA._merge_retrying_stash
     destructive = []
 
     def git(where, *args, **kw):
@@ -263,7 +264,7 @@ def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeyp
         return real_retry(tree, args, cfg)
 
     monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
+    monkeypatch.setattr(MA, "_merge_retrying_stash", retry)
 
     r, start, protected, provenance = M._after_lost_race(
         repo,
@@ -292,13 +293,13 @@ def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_pa
     start = _run(repo, "rev-parse", "HEAD")
     assert _join(repo).ok
     original = W.git
-    real_retry = M._merge_retrying_stash
+    real_retry = MA._merge_retrying_stash
 
     def retry(tree, args, cfg):
         assert original(repo, "merge", "--no-ff", "--no-commit", "item").ok
         return real_retry(tree, args, cfg)
 
-    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
+    monkeypatch.setattr(MA, "_merge_retrying_stash", retry)
 
     r, start, protected, provenance = M._after_lost_race(
         repo,

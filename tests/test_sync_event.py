@@ -70,6 +70,8 @@ def test_sync_records_a_branch_synced_event_with_the_merge_and_gate_outcomes(rep
         "passed",
         "--evidence",
         "ran",
+        "--model",
+        "gemini-2.5-pro",
         "--agent",
         ME,
     )

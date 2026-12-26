@@ -20,8 +20,12 @@ from ..api import mcp_snapshot
 from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
+from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF
 from . import ifacedigest as D
 from . import mcp_protocol as proto
+
+#: `[mcp].shim_hard_restart` as the number the shim reads.
+_HARD_RESTART = {"off": RESTART_OFF, "auto": RESTART_AUTO}
 
 
 def limits(server: Any) -> dict[str, Any]:
@@ -40,6 +44,7 @@ def limits(server: Any) -> dict[str, Any]:
             "init_max_age_s": mcp.init_snapshot_max_age_s,
             "announce": int(mcp.announce_list_changed),
             "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
+            "hard_restart": _HARD_RESTART[mcp.shim_hard_restart],
             "stale_check_every_s": mcp.shim_stale_check_every_s,
             "observe_timeout_s": mcp.observe_timeout_s,
             "observe_silent_sessions": mcp.observe_silent_sessions,
@@ -53,7 +58,9 @@ def limits(server: Any) -> dict[str, Any]:
 
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
     """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
-    it was written for (the tier follows the client) and the shim's limits."""
+    it was written for (the tier follows the client) and the shim's limits. `digest` is of this
+    tier; `interface` is of all, as in a worker's hello, for the shim to compare: of a server of
+    its own, because taking it switches the tier and `server` may be answering a request."""
     info = getattr(server, "client_info", None)
     name = info.get("name", "") if isinstance(info, dict) else ""
     return {
@@ -70,6 +77,7 @@ def build(server: Any, *, instructions: str) -> dict[str, Any]:
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
         "prompts": server._m_prompts_list({"id": 0}, False)["result"]["prompts"],
+        "interface": D.surfaces_digest(type(server)(server.repo)),
     }
 
 

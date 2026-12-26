@@ -227,6 +227,7 @@ def _result_problem(
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
+        or _human_removed(repo, edit, prev, text, layer)
         or KeyRefused(
             AG.problem(
                 _parsed(prev),
@@ -235,7 +236,6 @@ def _result_problem(
                 operator=operator,
             )
         )
-        or _human_removed(repo, edit, prev, text, layer)
         or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
     )
 

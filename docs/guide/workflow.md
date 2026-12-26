@@ -367,7 +367,7 @@ in `.ddflow/local/models.toml`). A person approves a template at its current dig
 has the approval route: `ddflow lanes approve NAME --approval request` (MCP: `ddflow_lanes`
 with `view=approve`, `lane=NAME`, `approval=request`) files a request that shows the template's
 name, digest, harness, route, family, budget and trust; the operator answers it in chat
-(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID`, and the
+(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID --digest DIGEST`, and the
 same call with `--approval ID` records the approval as theirs, once, and only while the
 template still has that digest. The login pass-through consents take the same route
 (`auth:<harness>`, whose request lists the exact files, and `revoke-auth:<harness>`), so
@@ -1586,6 +1586,12 @@ part that matters.
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
+* **Ending your own gate run.** The hook refuses `kill` on a live gate run. A lane ends its own
+  superseded one with `ddflow gate cancel <item> <gate>` (MCP: `ddflow_gate action=cancel`): the
+  run's process alone is signalled, it ends its children, frees its suite slot and records
+  `unavailable` with who cancelled it, never a pass or a failure. Refused: another lane's run, one
+  whose owner is not known, a call from inside the run. A process that cannot be identified again
+  is listed, never signalled.
 * **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
   the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
   read from the vendor's documentation and **none was observed to block a live client** by

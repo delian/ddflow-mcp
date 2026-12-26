@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import announce as AN
 from . import proto as WP
+from . import restart as RS
 from . import retire as RT
 from . import stale as ST
 from .child import Worker
@@ -48,6 +49,17 @@ def _pid(w: Worker | None) -> int | None:
     return w.proc.pid if w is not None else None
 
 
+def asked(shim: Shim, w: Worker, msg: dict[str, Any]) -> bool:
+    """Whether a worker's note asks the shim for a swap or a hard restart (then it is under way)."""
+    if "id" in msg or msg.get("method") not in (METHOD, RS.METHOD):
+        return False
+    if msg["method"] == METHOD:
+        start(shim, w)
+    else:
+        shim.restart.request()
+    return True
+
+
 def start(shim: Shim, asker: Worker) -> None:
     """Swap in the background (the reader thread of the asking worker must not block). Only the
     current worker may ask: a draining or replaced one asking again would loop the swaps."""
@@ -67,15 +79,24 @@ def hot_swap(
         vars(shim)["swapping"] = True
     try:
         old, result = _switch(shim, argv or shim.argv, shim.env if env is None else env)
+        _untold(shim, +1)  # until the client heard of it, a hard restart would lose the news
     finally:
         vars(shim)["swapping"] = False  # the next swap need not wait for this one's old worker
-    if not result["ok"]:
+    try:
+        if not result["ok"]:
+            return result
+        if old is not None:
+            state = RT.retire(shim, old)
+            result.update({k: k == state for k in (RT.DRAINED, RT.KILLED, RT.RETIRING)})
+        AN.of(shim).on_swap(result)  # tell the client, if the interface changed
         return result
-    if old is not None:
-        state = RT.retire(shim, old)
-        result.update({k: k == state for k in (RT.DRAINED, RT.KILLED, RT.RETIRING)})
-    AN.of(shim).on_swap(result)  # tell the client, if the interface changed
-    return result
+    finally:
+        _untold(shim, -1)
+
+
+def _untold(shim: Shim, n: int) -> None:
+    with shim.lock:
+        vars(shim)["untold_swaps"] = vars(shim).get("untold_swaps", 0) + n
 
 
 def _switch(
@@ -109,6 +130,7 @@ def _switch(
             if old is not None:
                 shim.retiring.append(old)
     ST.record_worker(shim, new)
+    RS.new_worker(shim, new, swapped=old is not None)
     log("swap: new worker is current")
     result: dict[str, Any] = {
         "ok": True,

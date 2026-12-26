@@ -25,6 +25,7 @@ from ...services import forbidden as FB
 from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
 from ...services import harnessreg as HR
+from ...services import hook_callers as HC
 from ...services import hookdoors as HD
 from ...services import hookio as HI
 from ...services import hookwriters as HW
@@ -41,6 +42,7 @@ from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
     _hook_remedy,
     _hook_spec,
     _hooks_status,
+    _matcher_lines,
     _precompact_line,
     _pretool_line,
     _prompt_hook_line,
@@ -73,7 +75,13 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
 
 
 def _agent_hooks_outcome(
-    repo: Path, action: str, claude: bool, harness: str, *, tree: Path | None = None
+    repo: Path,
+    action: str,
+    claude: bool,
+    harness: str,
+    *,
+    tree: Path | None = None,
+    agent: str = "",
 ) -> O.Outcome:
     """`hooks install|uninstall` for the agents' own hooks: the Claude flag and any
     harness the descriptors name, all of them when given together (the first problem
@@ -100,6 +108,8 @@ def _agent_hooks_outcome(
         if got.exit != O.OK:
             return got
         msgs.append(got.data["message"])
+    if action == "install":
+        msgs += _matcher_lines(tree, agent, claude, harness)
     return O.ok(
         "hooks",
         message="\n".join(msgs),
@@ -279,6 +289,9 @@ def _lease_guard(
     if not paths or cfg.locks.mode == "off":
         return None
     me = who()
+    launched = me.source in ("env", "explicit")  # named from outside, as a launcher does
+    if me.source == "derived" and (known := HC.name_of(repo, HC.sub_id(p.raw))):
+        me = ID.AgentId(known, "explicit")  # the name this subagent holds its lease under
     code, text = CK.verdict(
         repo,
         me.id,
@@ -288,6 +301,7 @@ def _lease_guard(
         # Provenance, not comparison with a name, distinguishes an actually derived
         # identity from an explicit/ambient name that merely has the same string.
         derived_identity=me.source == "derived",
+        project_only=not launched,
     )
     if code != CK.REFUSE:
         if text:  # allowed without having been checked (B-pretool-drops-not-checked-note)
@@ -317,6 +331,8 @@ def _command_guard(
         return None
     refusal = FB.check(command, cfg, cwd=p.cwd or Path.cwd())
     if refusal is None:
+        if not dry_run:
+            HC.learn(repo, HC.sub_id(p.raw), command)
         return None
     msg = refusal.message() + (FB.built_in_note(unread) if unread else "")
     with GR.Attempt() as noted:  # an unrecorded refusal is still a refusal
@@ -620,7 +636,7 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     _log, cfg, _st = _load(repo, agent)
     if action in ("install", "uninstall") and (claude or harness):
         tree = W.files_tree(repo, where)
-        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree)
+        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

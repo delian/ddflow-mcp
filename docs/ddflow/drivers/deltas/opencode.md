@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.13 fmt=1 sha=c93da1143725 -->
+<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=277609db7041 -->
 # Delta: opencode
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -16,11 +16,22 @@ Only the items below differ.
    a `task`/`subtask` lane: only a plan whose selected route is `native` may emit one. Nothing
    persists between requests, so across requests the handoff is the printed `ddflow next` +
    `ddflow cadence` at the turn's end; the wave position is ddflow's own committed event
-   log. Stop only on an operator answer (an approval, a policy decision) or when the scope is empty.
+   log. Stop only when everything left needs an operator answer (see 3) or the scope is empty.
 2. **Subagents.** Follow the planner, not the subagent feature's label: an opencode
    `task`/`subtask` loop is not presumed nonblocking, and the generic long-work route remains a
    detached supervised/headless process while its blocking facts are `yes` or uncertain.
-3. **Asking the operator.** Ask and stop.
+3. **Asking the operator.** ddflow does not read a typed answer or a question tool answer from
+   this harness. Post the request at once in a plain message with the command the operator runs
+   in their own terminal, `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a
+   question `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way:
+   the operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'` (ITEM is the task that waits). A subagent hands the request to its parent, which does
+   the same.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
 

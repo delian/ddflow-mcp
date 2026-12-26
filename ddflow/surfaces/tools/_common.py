@@ -177,14 +177,14 @@ def _configure_reported(repo, a, agent, called_from=None):
         local=bool(a.get("local")),
         defaults=bool(a.get("defaults")),
     )
-    if edit.defaults and (edit.set or edit.append_toml):
-        # As the CLI refuses `defaults` beside the flags it cannot honour (`test_a_flag_...`),
-        # so over MCP the same combination is refused rather than having the `set`/`toml`
-        # silently dropped by `configure`'s `defaults` short-circuit.
+    given = {"set": edit.set, "toml": edit.append_toml, "filter": edit.filter, "local": edit.local}
+    if edit.defaults and (stray := [f"`{name}`" for name, value in given.items() if value]):
+        # As the CLI refuses `defaults` beside the flags it cannot honour, so over MCP the same
+        # combination is refused: `configure`'s `defaults` short-circuit would drop them silently.
         return O.refused(
             "config",
-            "`defaults` prints the packaged file instead of the knobs: give `set` or `toml` "
-            "without it",
+            "`defaults` prints the packaged file instead of the knobs: give "
+            f"{' and '.join(stray)} without it",
             rows=[],
             text="",
         )
@@ -203,7 +203,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     return out
 
 
-def _bisect(repo, a):
+def _bisect(repo, a, agent=""):
     """`ddflow_bisect`. `glob`, `repeat` and `max_runs` are CLI-only: the tools/list byte budget."""
     from ...api import bisect as B
 
@@ -217,6 +217,7 @@ def _bisect(repo, a):
         repeat=a.get("repeat", 1),
         max_runs=a.get("max_runs", 200),
         members=a.get("members", "") or "",
+        agent=agent,
     )
 
 

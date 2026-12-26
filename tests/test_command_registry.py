@@ -197,8 +197,8 @@ WAIT = Command(
         Param(
             "job",
             default="",
-            help="wait for a job (a detached review's run handle) instead of an item, lease or "
-            "approval: until its process is over and its round is recorded",
+            help="wait for a job instead of an item, lease or approval, until it is over: a detached "
+            "review's run handle (ready once its round is recorded) or any other job id",
         ),
         Param("token", default="", help="resume token from an earlier wait"),
         Param(
@@ -237,7 +237,7 @@ APPROVE = Command(
         "needs its own approval. The gate stays `partial`; completion only stops counting it.\n"
         "agent route: re-run with `--approval request` to file the request, a person answers it,\n"
         "then re-run with `--approval ID`. Pending requests: `ddflow approvals list`; a person\n"
-        "answers with `ddflow approvals approve ID` (see `ddflow approvals --help`)."
+        "answers with `ddflow approvals approve ID --digest DIGEST` (see `ddflow approvals --help`)."
     ),
     params=(
         Param("id", positional=True),

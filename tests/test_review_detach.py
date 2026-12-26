@@ -222,7 +222,8 @@ def test_detach_relaunches_the_review_as_the_resolved_holder(monkeypatch):
 
     called: dict = {}
 
-    def fake_detach(repo, item, command, *, cwd="", log_file="", agent=""):
+    def fake_detach(repo, item, command, *, cwd="", log_file="", agent="", role=""):
+        assert role == "review", "the wait on the job judges it by its round"
         called.update(item=item, command=command, agent=agent)
         return SimpleNamespace(exit=0, data={"id": "j", "pid": 1, "log": "/tmp/l"}, reason="")
 
@@ -272,7 +273,7 @@ def test_detach_note_names_a_stop_command_that_reaches_the_review():
 
 def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
     """The real `--detach` flow, not just `_detach_note`: the prose AND the structured record
-    both carry `kill -TERM -<pid>` (bug B-review-detach-prints-launcher-pid). A consumer that
+    both carry the command that ends it (bug B-review-detach-prints-launcher-pid). A consumer that
     reads the `pid` field and runs plain `kill` on it still stops only the `/bin/sh -c`
     wrapper, so the stop command has to travel with the record, not only in a sentence."""
     from types import SimpleNamespace
@@ -281,7 +282,8 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
 
     captured: dict = {}
 
-    def fake_detach(repo, item, command, *, cwd="", log_file="", agent=""):
+    def fake_detach(repo, item, command, *, cwd="", log_file="", agent="", role=""):
+        assert role == "review", "the wait on the job judges it by its round"
         return SimpleNamespace(
             exit=0, data={"id": "j", "pid": 2618834, "log": "/tmp/review.log"}, reason=""
         )
@@ -302,8 +304,9 @@ def test_detach_emits_a_stop_command_in_the_prose_and_the_data(monkeypatch):
         json=False,
     )
     assert CR._detach(a, c) == CR.OK
-    assert "kill -TERM -2618834" in captured["human"]
-    assert captured["data"]["stop"] == "kill -TERM -2618834"
+    # the item's review is ended by name: the shell hook lets an agent use that, not a kill
+    assert "ddflow gate cancel T1 review" in captured["human"]
+    assert captured["data"]["stop"] == "ddflow gate cancel T1 review"
 
 
 def test_detach_stop_command_kills_the_review_child_not_only_the_leader(tmp_path):

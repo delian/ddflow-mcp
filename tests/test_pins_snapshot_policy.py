@@ -182,3 +182,53 @@ def test_a_pin_file_excluded_on_purpose_is_never_quoted(proj):
     assert gone.files and gone.pin_block(cfg) == ""
     _kept, gone = REX.filter_diff(diff, [], ["snaps/"])
     assert "SECRET_TOKEN" in gone.pin_block(cfg)
+
+
+# -- long lines (B2e4e36d454) ------------------------------------------------------------------
+
+
+def _quoted(old: str, new: str, chars: int = 60) -> list[str]:
+    d = PE.diff_text("pin.json", old.encode(), new.encode())
+    return PE.diff_lines(PE.Preview((d,)), max_lines=12, chars=chars)[2:]
+
+
+def test_a_change_far_into_a_long_line_is_quoted_with_its_size():
+    """Both lines were cut to their first characters, so `-` and `+` carried the same text."""
+    head, tail = "a" * 900, "z" * 900
+    minus, plus = _quoted(f"{head}OLD{tail}\n", f"{head}FRESH{tail}\n")
+    assert "OLD" in minus and "FRESH" not in minus and minus.lstrip().startswith("-")
+    assert "FRESH" in plus and plus.lstrip().startswith("+")
+    assert "from character 901" in minus and "3 of 1803 characters" in minus
+    assert "from character 901" in plus and "5 of 1805 characters" in plus
+    assert max(len(minus), len(plus)) < 160
+
+
+def test_text_only_added_to_a_long_line_is_told_on_both_sides():
+    head = "a" * 900
+    minus, plus = _quoted(head + "\n", head + "more\n")
+    assert "0 of 900 characters" in minus and "4 of 904 characters" in plus and "more" in plus
+
+
+def test_a_change_of_white_space_only_in_a_long_line_is_named():
+    head = "a" * 900
+    for ln in _quoted(f"{head} b\n", f"{head}   b\n"):
+        assert "white space or control characters only" in ln
+
+
+def test_each_long_line_is_compared_with_its_own_partner():
+    old = "".join(f"{n}{'x' * 200}old{n}\n" for n in range(3))
+    new = "".join(f"{n}{'x' * 200}new{n}\n" for n in range(3))
+    got = _quoted(old, new)
+    assert [f"old{n}" in got[n] and f"new{n}" in got[n + 3] for n in range(3)] == [True] * 3
+
+
+def test_short_and_unpaired_lines_are_quoted_as_before():
+    assert _quoted("one\n", "two\n") == ["      -one", "      +two"]
+    (only,) = _quoted("", "b" * 200 + "\n")
+    assert only == "      +" + "b" * 59 + " ..."
+
+
+def test_a_person_sees_the_same_window_in_the_approval_request():
+    d = PE.diff_text("p", (("a" * 900) + "OLD\n").encode(), (("a" * 900) + "NEW\n").encode())
+    out = "\n".join(PE.evidence_lines(PE.Preview((d,)), items=["T1"], max_lines=12, chars=60))
+    assert "OLD" in out and "NEW" in out

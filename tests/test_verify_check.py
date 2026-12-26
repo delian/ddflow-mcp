@@ -39,7 +39,8 @@ def test_an_honest_completion_is_not_accused(repo):
     _task(repo, "w.py,tests/test_w.py")
     sha = _commit(repo, {"w.py": "x = 1\n", "tests/test_w.py": "def test_w():\n    pass\n"})
     for g in ("research", "rules", "implement", "rubber_duck", "critic", "standards"):
-        run_cli(repo, "gate", "record", "T1", g, "--outcome", "passed", "--evidence", "e")
+        by = ["--model", "gemini-2.5-pro"] if g == "standards" else []
+        run_cli(repo, "gate", "record", "T1", g, "--outcome", "passed", "--evidence", "e", *by)
     for g in ("unit_tests", "bug_hunt", "dedupe", "merge"):
         run_cli(repo, "gate", "record", "T1", g, "--outcome", "passed", "--evidence", "e")
     # `complete` itself demands a proven independent reviewer; verify is tested on the

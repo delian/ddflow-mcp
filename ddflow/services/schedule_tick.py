@@ -1,8 +1,8 @@
 """The schedule tick: lazy, bounded, idempotent evaluation of due jobs (SJ-tick).
 
-ddflow has no daemon (D-sched-no-daemon-r2), so "a job is due" is acted on by whatever ddflow call
-comes next -- brief, session start, merge, complete -- through ONE entry, `run`, or from an external
-timer through `ddflow schedule tick`. The semantics are the operator's (D-schedule-semantics-2026-11-23)
+With no daemon (D-sched-no-daemon-r2), "a job is due" is acted on by whatever ddflow call comes
+next -- brief, session start, merge, complete -- through ONE entry, `run`, or from an external timer
+through `ddflow schedule tick`. The semantics are the operator's (D-schedule-semantics-2026-11-23)
 and `core.jobdue` does the due arithmetic (kinds, run key, jitter, missed policy, needs); this module
 decides what to DO with a due occurrence:
 
@@ -42,9 +42,9 @@ later wake-up delivery and bound moments) register in `STAGES`: ONE dispatch, no
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -62,9 +62,12 @@ from . import jobfacts as JF
 from . import jobwhen_grammar as JG
 from . import mainwatch as MW
 from . import schedule as SV
+from . import schedule_seen as SEEN
 from . import schedule_spec as SP
 from . import ticks as TK
 from .logview import in_log_view, log_view, strict_view
+from .schedule_clock import AtClock  # noqa: F401  (callers read it here)
+from .schedule_load import Loaded
 
 TICK_NAME = "schedule.tick"
 
@@ -78,6 +81,7 @@ WOULD_FIRE, NO_RUNNER, BLOCKED = "would-fire", "no-runner", "blocked"
 CONDITION_FALSE = "condition-false"
 #: Row states that never land in the log.
 UNWRITTEN = (WOULD_FIRE, NO_RUNNER, BLOCKED, CONDITION_FALSE)
+SPENT = "budget: the time this tick had is spent"
 
 
 @dataclass
@@ -97,6 +101,12 @@ class TickEnv:
     #: Builds the facts a job's condition reads: (env, state, job, now) -> `jobfacts.FactCtx`. None:
     #: `default_fact_ctx` (the Git port, the log's events, main's state, each read only when needed).
     fact_ctx: Callable[[TickEnv, State, Schedule, float], JF.FactCtx] | None = None
+    #: The load of the command this tick rides on (`schedule_load`).
+    loaded: Loaded | None = None
+
+    def left_s(self) -> float:
+        """Seconds of the tick's budget left."""
+        return float("inf") if self.deadline is None else self.deadline - self.clock.monotonic()
 
 
 @dataclass
@@ -178,29 +188,6 @@ Stage = Callable[[TickEnv, TickReport], None]
 STAGES: Registry[Stage] = Registry("tick stage", order="registered")
 
 
-class AtClock:
-    """A Clock whose wall time is a given instant (`ddflow schedule tick --now`, a what-would-fire
-    question); monotonic time and sleeping are the base clock's."""
-
-    def __init__(self, base: Clock, wall: float) -> None:
-        self._base, self._wall = base, float(wall)
-
-    def wall(self) -> float:
-        return self._wall
-
-    def wall_ns(self) -> int:
-        return round(self._wall * 1_000_000_000)
-
-    def monotonic(self) -> float:
-        return self._base.monotonic()
-
-    def now_utc(self) -> datetime:
-        return datetime.fromtimestamp(self._wall, UTC)
-
-    def sleep(self, seconds: float) -> None:
-        self._base.sleep(seconds)
-
-
 # -- helpers --------------------------------------------------------------------------------------
 
 
@@ -223,16 +210,7 @@ def digest_of(job: Schedule) -> str:
 
 def paused_until(job: Schedule, now: float) -> str:
     """The instant a `schedule pause --until` holds ``job`` until, while it is still ahead; else ""."""
-    return pause_covers(job, now)
-
-
-def pause_covers(job: Schedule, at: float) -> str:
-    """The pause instant when an occurrence at ``at`` falls before it, else "". The instant is kept after
-    the pause ends (only `paused_by` is cleared), so an occurrence scheduled INSIDE the pause and judged by
-    the first tick after it is still recorded skipped, never run late."""
-    if not job.paused_until:
-        return ""
-    return job.paused_until if clock.epoch(job.paused_until, default=0.0) > at else ""
+    return SF.pause_covers(job, now)
 
 
 def has_fireable(defs: SV.Definitions) -> bool:
@@ -243,15 +221,35 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
     """Could a tick do anything NOW, judged from the state a caller already holds? A cheap pre-check
     (no log read): the lazy call sites ask it so that an idle repository costs a few folds of nothing."""
     defs = SV.definitions(repo, cfg, st)
+    if SEEN.unseen(st, defs):
+        return True
     if not has_fireable(defs):
         return False
     if SF.stale_claims(st.schedule_fires, now):
         return True
     for v in JDS.evaluate(cfg, st, defs, now):
         d = defs.jobs.get(v.job)
-        if d is not None and fireable(d) and v.state in ("due", "skipped"):
+        if d is not None and fireable(d) and (v.state in ("due", "skipped") or SEEN.unrun(st, v)):
             return True
     return False
+
+
+def judged(env: TickEnv) -> tuple[State, list[Any]] | None:
+    """The command's load when a stage may judge from it; None: it reads the log."""
+    held = env.loaded
+    return (held.state, held.events) if held and not env.dry_run and held.usable() else None
+
+
+def _jobs_idle(env: TickEnv, now: float) -> bool:
+    """Does the command's load already say the jobs stage would do nothing at all?"""
+    if (held := judged(env)) is None:
+        return False
+    st = held[0]
+    return not (
+        pending(env.repo, env.cfg, st, now)  # also a dead claim
+        or SF.clock_behind_s(st.schedule_fires, now, env.cfg.scheduler.clock_skew_s)
+        or any(SF.pause_over(j, now) for j in st.schedules.values())
+    )
 
 
 def read_state(log: EventLog) -> State | None:
@@ -269,6 +267,17 @@ def read_state(log: EventLog) -> State | None:
 def _read(log: EventLog) -> tuple[State | None, list[Any]]:
     """`read_state`, and the events it folded (the jobs stage hands them to the conditions' facts, so
     a tick reads the log once for both)."""
+    if in_log_view():
+        try:
+            st, events = strict_view(log)
+        except ValueError:
+            return None, []
+        # This stage keeps notes in these two, and the view's State follows what it writes: with
+        # copies no fire is noted twice.
+        st = copy.copy(st)
+        st.schedules = copy.deepcopy(st.schedules)
+        st.schedule_fires = copy.deepcopy(st.schedule_fires)
+        return st, events
     events = list(log.read_all())
     if log.skipped_lines:
         return None, events
@@ -276,15 +285,6 @@ def _read(log: EventLog) -> tuple[State | None, list[Any]]:
         return fold(events, strict=True), events
     except ValueError:
         return None, events
-
-
-def _trigger_fires_in_hour(st: State, now: float) -> int:
-    return sum(
-        1
-        for fires in st.trigger_fires.values()
-        for f in fires
-        if now - clock.epoch(str(f.get("at", "")), default=0.0) < SF.HOUR_S
-    )
 
 
 # -- the writes -----------------------------------------------------------------------------------
@@ -314,13 +314,15 @@ def _claim(
             why["text"] = "another session claimed this occurrence"
             return False
         cur = st.schedules.get(job)
-        held = pause_covers(cur, cover) if cur is not None and cover is not None else ""
+        held = SF.pause_covers(cur, cover) if cur is not None and cover is not None else ""
         why["text"] = f"paused until {held} (recorded before the claim)" if held else ""
         return not held
 
     with log_view(), env.log.decide_then_append(free) as is_free:
         if not is_free:
             return why["text"] or "not claimed"
+        if env.left_s() <= 0:  # the wait for the log took it: the occurrence stays due
+            return SPENT
         env.log.append(
             "schedule.fire.claimed",
             job,
@@ -388,17 +390,12 @@ class _Pass:
     #: The job-independent sources the conditions read, read at most once in this pass.
     reads: SharedReads | None = None
 
-    def left_s(self) -> float:
-        if self.env.deadline is None:
-            return float("inf")
-        return self.env.deadline - self.env.clock.monotonic()
-
     def cap_reason(self) -> str:
         cfg = self.env.cfg
         if self.claimed >= cfg.scheduler.max_fires_per_tick:
             return f"[scheduler].max_fires_per_tick = {cfg.scheduler.max_fires_per_tick}"
         used = SF.hourly_claims(self.st.schedule_fires, self.now) + self.claimed
-        used += _trigger_fires_in_hour(self.st, self.now)
+        used += SF.hourly_trigger_fires(self.st.trigger_fires, self.now)
         if used >= cfg.triggers.max_fires_per_hour:
             return f"[triggers].max_fires_per_hour = {cfg.triggers.max_fires_per_hour} ({used} in the last hour)"
         return ""
@@ -417,13 +414,7 @@ def _resume(p: _Pass) -> None:
     """A `pause --until` whose instant has passed ends with ONE `schedule.updated` (decided under the
     append lock from the log as it is now, so two sessions write one resume). A dry run writes nothing."""
     for jid, job in sorted(p.st.schedules.items()):
-        if (
-            job.removed
-            or not job.paused_until
-            or not job.paused_by
-            or paused_until(job, p.now)
-            or p.env.dry_run
-        ):
+        if p.env.dry_run or not SF.pause_over(job, p.now):
             continue
         stamp = job.paused_until
 
@@ -483,20 +474,27 @@ def _fire(p: _Pass, d: SV.Defined, v: JD.Verdict, runner: FireRunner) -> None:
     if refused.startswith("paused until"):
         _record_skip(p, v, refused)
         return
+    if refused == SPENT and not manual:  # `fire_now` returns its row
+        p.rep.stopped = SPENT
+        return
     if refused:
         p.rep.rows.append(Row(d.job.id, key, BLOCKED, refused))
         return
     p.claimed += 1
     p.running.add(d.job.id)
     began = env.clock.monotonic()
+    # A claimed job always starts, even when writing the claim took the rest of the budget and the
+    # command has gone on: a claimed key never fires again, so not starting it would lose the run.
+    # Giving a claim back is B648e13bc72.
     try:
-        result = runner(FireCtx(env, d.job, v, key, p.left_s()))
+        result = runner(FireCtx(env, d.job, v, key, p.env.left_s()))
         outcome, reason = result.outcome, result.reason
         if outcome not in (SF.RAN, SF.FAILED, SF.AWAITING_APPROVAL, SF.UNAVAILABLE):
             outcome, reason = SF.FAILED, f"the runner answered {result.outcome!r}, not an outcome"
     except NONFATAL as exc:  # a runner that raises is a run that failed, never a tick that did
         SF.raise_if_fatal(exc)
         outcome, reason = SF.FAILED, f"{type(exc).__name__}: {exc}"
+    reason = SEEN.lateness(d.job, v) + reason
     _finish(env, d.job.id, key, outcome, reason, env.clock.wall(), env.clock.monotonic() - began)
     if outcome in SF.RECORDED_AS_RUN:
         _switch_off_when_finished(env, d)
@@ -590,8 +588,8 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if (stop := p.cap_reason()) and not p.env.dry_run:
         p.rep.stopped = f"cap: {stop}"
         return False
-    if p.left_s() <= 0:
-        p.rep.stopped = "budget: the tick's time budget is spent"
+    if p.env.left_s() <= 0:
+        p.rep.stopped = SPENT
         return False
     if v.run_key in SF.claimed_keys(p.st.schedule_fires.get(v.job, ())):
         return True
@@ -602,7 +600,7 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
             Row(v.job, v.run_key, NO_RUNNER, f"no runner for the {kind!r} action yet")
         )
         return True
-    if held := pause_covers(d.job, v.scheduled if v.scheduled is not None else p.now):
+    if held := SF.pause_covers(d.job, v.scheduled if v.scheduled is not None else p.now):
         _record_skip(p, v, f"paused until {held}")
         return True
     streak, why = SF.paused(
@@ -632,12 +630,17 @@ def _judge(p: _Pass, d: SV.Defined, v: JD.Verdict) -> bool:
     if verdict.decision != JG.FIRE:
         _record_skip(p, v, f"condition unavailable: {verdict.reason or 'it could not be decided'}")
         return True
+    if p.env.left_s() <= 0:  # the condition took it
+        p.rep.stopped = SPENT
+        return False
     _fire(p, d, v, runner)
-    return True
+    return p.rep.stopped != SPENT
 
 
 def jobs_stage(env: TickEnv, rep: TickReport) -> None:
     """Recover dead claims, then claim and run every due occurrence inside the caps."""
+    if _jobs_idle(env, rep.now):
+        return
     st, events = _read(env.log)
     if st is None:
         rep.stopped = (
@@ -645,7 +648,7 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
         )
         return
     defs = SV.definitions(env.repo, env.cfg, st)
-    if not has_fireable(defs):
+    if not (has_fireable(defs) or SEEN.unseen(st, defs)):
         return
     p = _Pass(env, rep, st, defs, rep.now, reads=SharedReads(env, st, _events=events))
     behind = SF.clock_behind_s(st.schedule_fires, rep.now, env.cfg.scheduler.clock_skew_s)
@@ -654,11 +657,13 @@ def jobs_stage(env: TickEnv, rep: TickReport) -> None:
         return
     _recover(p)
     _resume(p)
+    seen = SEEN.record(env.log, st, defs, rep.now, dry_run=env.dry_run, read=read_state)
+    rep.rows += [Row(jid, jid, SEEN.FIRST_SEEN, why) for jid, why in seen]
     for v in JDS.evaluate(env.cfg, st, defs, rep.now):
         d = defs.jobs.get(v.job)
         if d is None or not fireable(d):
             continue
-        if v.state == "skipped":
+        if v.state == "skipped" or SEEN.unrun(st, v):
             _record_skip(p, v, v.reason)
         elif v.due and not _judge(p, d, v):
             return
@@ -680,6 +685,10 @@ def run(env: TickEnv, *, stages: list[str] | None = None) -> TickReport:
     if env.deadline is None:
         env.deadline = env.clock.monotonic() + float(env.cfg.scheduler.tick_budget_s)
     for name in stages or list(STAGES):
+        if env.left_s() <= 0:  # cut: a later tick does the rest
+            rep.notes += [rep.stopped] if rep.stopped else []  # a cap the jobs met
+            rep.stopped = SPENT
+            break
         try:
             STAGES[name](env, rep)
         except NONFATAL as exc:

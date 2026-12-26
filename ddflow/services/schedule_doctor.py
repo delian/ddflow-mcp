@@ -36,9 +36,11 @@ from ..core.model import State
 from ..core.schedule_fields import _is_one_shot
 from . import jobdue as JDS
 from . import schedule as SV
+from . import schedule_provenance as PV
 from . import schedule_tick as ST
 from . import triggers as TR
 from . import watches as SW
+from .logview import view_events
 from .wake import sinks
 
 PROBLEM, NOTE = "problem", "note"
@@ -291,7 +293,7 @@ def doctor_findings(repo: Path, cfg: Config, st: State, now: float) -> tuple[lis
 
 
 def observe(cfg: Config, st: State, defs: SV.Definitions, now: float) -> dict[str, dict[str, Any]]:
-    """Per job: its state now, last run, next run, how late the due occurrence is, the failure
+    """Per job: its state now, who created and last changed it, last run, next run, how late the due occurrence is, the failure
     streak and the paused flag, and the history (the fire records the fold keeps, newest last).
     Reads only; appends nothing."""
     verdicts = {v.job: v for v in JDS.evaluate(cfg, st, defs, now)}
@@ -304,7 +306,10 @@ def observe(cfg: Config, st: State, defs: SV.Definitions, now: float) -> dict[st
         limit = cfg.scheduler.pause_after_failures
         out[jid] = {
             "state": v.state if v else "",
+            **PV.origin(st, d),
             "last_run": ran[-1].get("at", "") if ran else "",
+            "last_run_by": ran[-1].get("by", "") if ran else "",
+            "last_fire": _history_row(entries[-1], now) if entries else {},
             "next_run": clock.iso_at(v.next_at if v.next_at is not None else v.runs_at)
             if v is not None and (v.next_at is not None or v.runs_at is not None)
             else "",
@@ -315,19 +320,13 @@ def observe(cfg: Config, st: State, defs: SV.Definitions, now: float) -> dict[st
             "paused": bool(limit and streak >= limit),
             "paused_until": ST.paused_until(d.job, now),
             "last_failure": _short(why),
-            "history": [_history_row(e) for e in entries],
+            "history": [_history_row(e, now) for e in entries],
         }
     return out
 
 
-def _history_row(e: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "key": e.get("key", ""),
-        "state": e.get("state", ""),
-        "at": e.get("finished_at") or e.get("at", ""),
-        "via": e.get("finished_via") or e.get("via", ""),
-        "reason": _short(e.get("reason", "")),
-    }
+def _history_row(e: dict[str, Any], now: float) -> dict[str, Any]:
+    return {**PV.fire_row(e, now), "reason": _short(e.get("reason", ""))}
 
 
 # -- the alert stage: findings through the wake sinks ---------------------------------------------
@@ -341,16 +340,21 @@ def alerts_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     ]
     if not subscribers:
         return
+
+    def undelivered(st: State, events: list) -> list:
+        found = findings(env.repo, env.cfg, st, rep.now)
+        sent = {(e.subject, (e.data or {}).get("reason")) for e in events if e.kind == "wake.sent"}
+        return [
+            (a, f) for f in found for a in subscribers if (a, f"{WAKE_KEY} {f.key}") not in sent
+        ]
+
+    held = ST.judged(env)
+    if held is not None and not undelivered(*held):
+        return
     st = ST.read_state(env.log)
     if st is None:
         return
-    found = findings(env.repo, env.cfg, st, rep.now)
-    sent = {
-        (e.subject, (e.data or {}).get("reason"))
-        for e in env.log.read_all()
-        if e.kind == "wake.sent"
-    }
-    todo = [(a, f) for f in found for a in subscribers if (a, f"{WAKE_KEY} {f.key}") not in sent]
+    todo = undelivered(st, view_events(env.log))
     if env.dry_run:
         rep.stages["alerts"] = f"{len(todo)} to deliver"
         return

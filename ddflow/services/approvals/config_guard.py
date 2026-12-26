@@ -12,16 +12,14 @@ identity."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
-from ...config import RENAMED
-
-#: The config sections the comparisons below read (and every `[gate.<id>]` table).
-SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge", "review", "premerge")
+from ...config import RENAMED, Config
+from .config_free import is_free
 
 ON = "accept_chat_for_t3"
 FORBID = "forbid_chat_for_t3"
-UNIT_TESTS = "unit_tests"
 _MISSING = object()
 
 #: Settings whose own documentation says an agent may not change them without a person (the
@@ -45,6 +43,22 @@ APPROVAL_SENSITIVE_KEYS = (
 #: rule ships on, so the section that scopes it is a person's).
 _APPROVALS_DIRECTED = frozenset({"accept_harness", ON, FORBID})
 FORBIDDEN_COMMANDS = "hooks.forbidden_commands"
+#: Judged by direction below: changing one of them the tighter way needs nobody.
+_DIRECTED = frozenset(
+    {
+        "gates.required", "gates.doc_globs", "gates.task_pipeline", "gates.phase_pipeline",
+        "gates.doc_pipeline", "gates.promotion_pipeline", "gates.kind_pipelines",
+        "enforce.commit_without_lease", "merge.when_main_red", "review.max_rounds",
+        "approvals.accept_harness", "agent.require_operator_token", "hooks.allowed_commands",
+        f"approvals.{ON}", f"approvals.{FORBID}",
+    }
+)  # fmt: skip
+#: The fields of a `[gate.<id>]` table that say nothing about what the gate runs or how it is
+#: judged. Every other one needs a person, one this version does not know included.
+GATE_FREE = frozenset({"title", "description", "timeout_s"})
+#: Tables that are no `[section]` and have a guard of their own: a reviewer counts only once a
+#: person approves it (`reviewer_trust`); a macro is text an agent reads.
+_OWN_GUARD = frozenset({"gate", "reviewer", "macro", "format"})
 #: `merge.when_main_red`, loosest first.
 _RED_RANK = {"allow": 0, "warn": 1, "promiscuous": 2, "hold": 3}
 
@@ -64,7 +78,8 @@ def _value(data: dict[str, Any], section: str, knob: str):
 def _refusal(key: str) -> str:
     return (
         f"loosening [{key}] needs the operator. Tightening it is allowed, but when the "
-        "direction cannot be established the edit is refused."
+        "direction cannot be established the edit is refused. An agent asks with "
+        f"`ddflow config {key} VALUE --approval request`."
     )
 
 
@@ -114,7 +129,7 @@ def _pipeline_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
         "promotion_pipeline",
     )
     for knob in pipeline_keys:
-        if problem := _unit_tests_refusal(old, new, knob, f"gates.{knob}"):
+        if problem := _dropped_gate_refusal(old, new, knob, f"gates.{knob}"):
             return problem
 
     old_kinds = old.get("kind_pipelines")
@@ -126,12 +141,12 @@ def _pipeline_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     old_map = old_kinds if isinstance(old_kinds, dict) else {}
     new_map = new_kinds if isinstance(new_kinds, dict) else {}
     for kind in sorted(set(old_map) | set(new_map)):
-        if problem := _unit_tests_refusal(old_map, new_map, kind, f"gates.kind_pipelines.{kind}"):
+        if problem := _dropped_gate_refusal(old_map, new_map, kind, f"gates.kind_pipelines.{kind}"):
             return problem
     return ""
 
 
-def _unit_tests_refusal(prev: dict[str, Any], now: dict[str, Any], knob: str, key: str) -> str:
+def _dropped_gate_refusal(prev: dict[str, Any], now: dict[str, Any], knob: str, key: str) -> str:
     before, after = prev.get(knob, _MISSING), now.get(knob, _MISSING)
     if before == after:
         return ""
@@ -141,12 +156,8 @@ def _unit_tests_refusal(prev: dict[str, Any], now: dict[str, Any], knob: str, ke
         or not all(isinstance(v, str) for v in before)
         or not all(isinstance(v, str) for v in after)
     ):
-        # Adding an explicit pipeline WITH unit_tests is clearly tightening. Otherwise
-        # the inherited value is unknown and the direction counts as loosening.
-        if before is _MISSING and isinstance(after, list) and UNIT_TESTS in after:
-            return ""
-        return _refusal(key)
-    return _refusal(key) if UNIT_TESTS in before and UNIT_TESTS not in after else ""
+        return _refusal(key)  # the inherited value is unknown: it counts as loosening
+    return "" if set(before) <= set(after) else _refusal(key)
 
 
 def _mode_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
@@ -259,30 +270,87 @@ def _approvals_changed(prev: dict[str, Any], now: dict[str, Any]) -> list[str]:
 
 
 def _rounds_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
-    """`[review].max_rounds` lowered (D-skip-at-round-cap-default): the round-cap skip rule
-    answers once the cap is reached, so a lower cap reaches it sooner. 0 is unlimited, the
-    highest budget; a value whose direction cannot be told counts as lowering."""
+    """`[review].max_rounds` changed. Lower, and the round-cap skip rule, which answers once the cap
+    is reached, answers sooner (D-skip-at-round-cap-default); higher or 0, unlimited, and the
+    extra rounds the operator approves one at a time need no approval (Qc2b66dc53e)."""
     before, after = _value(prev, "review", "max_rounds"), _value(now, "review", "max_rounds")
     if not _differs(before, after):
         return ""
-
-    def budget(v: object) -> float | None:
-        if type(v) is not int or v < 0:
-            return None
-        return float("inf") if v == 0 else float(v)
-
-    old, new = budget(before), budget(after)
-    if old is not None and new is not None and new >= old:
-        return ""
     return (
-        "lowering [review.max_rounds] needs the operator: the standing round-cap skip rule "
-        "answers once the cap is reached. Raising it is allowed; when the direction cannot be "
-        "established the edit is refused. Re-run with `--approval request`, then spend the "
-        "answered ID."
+        "changing [review.max_rounds] needs the operator: a lower cap lets the standing round-cap "
+        "skip rule answer sooner, a higher one skips the approvals of extra review rounds. Re-run "
+        "with `--approval request`, then spend the answered ID."
     )
 
 
-def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
+def _protected_changes(
+    prev: dict[str, Any], now: dict[str, Any], effective: tuple[dict, dict] | None
+) -> list[str]:
+    """The settings the edit changes that are not on the free list, a gate's fields included. A
+    value written as it already stood in force (``effective``) is no change."""
+    found = []
+    for section in sorted({*prev, *now} - _OWN_GUARD):
+        tables = [t if isinstance(t, dict) else {} for t in (prev.get(section), now.get(section))]
+        for knob in sorted({*tables[0], *tables[1]}):
+            key = f"{section}.{knob}"
+            key = RENAMED[key][0] if key in RENAMED else key
+            if (
+                is_free(key)
+                or key in _DIRECTED
+                or not _differs(_dotted(prev, key), _dotted(now, key))
+            ):
+                continue
+            if effective and not _differs(*(_dotted(side, key) for side in effective)):
+                continue
+            found.append(key)
+    return found + _changed_gate_fields(prev, now, effective)
+
+
+def _changed_gate_fields(
+    prev: dict[str, Any], now: dict[str, Any], effective: tuple[dict, dict] | None
+) -> list[str]:
+    """`gate.<id>.<field>` for each field of a gate there was that the edit changes."""
+    found: list[str] = []
+    fields = {f for side in (prev, now) for f in _gate_fields(side)} - GATE_FREE - {"human"}
+    known = _known_gates(prev, effective[0] if effective else {})
+    for field in sorted(fields):
+        was, is_now = _gate_field(prev, field), _gate_field(now, field)
+        stood, stands = (_gate_field(side, field) for side in effective or ({}, {}))
+        found += [
+            f"gate.{gid}.{field}"
+            for gid in sorted({*was, *is_now} & known)
+            if _differs(was.get(gid, _MISSING), is_now.get(gid, _MISSING))
+            and (gid not in stood or _differs(stood[gid], stands.get(gid, _MISSING)))
+        ]
+    return found
+
+
+def _known_gates(prev: dict[str, Any], effective: dict[str, Any]) -> set[str]:
+    """The gates there were before the edit: declared, or in a pipeline. The fields of a gate it
+    ADDS loosen nothing (its command has its own check)."""
+    declared = prev.get("gate")
+    pipelines = (effective.get("gates"), asdict(Config().gates))
+    listed = {
+        gid
+        for table in pipelines
+        for knob, value in (table or {}).items()
+        if knob.endswith("_pipeline") and isinstance(value, list)
+        for gid in value
+    }
+    return listed | set(declared if isinstance(declared, dict) else ())
+
+
+def _gate_fields(data: dict[str, Any]) -> set[str]:
+    gates = data.get("gate")
+    specs = gates.values() if isinstance(gates, dict) else ()
+    return {field for spec in specs if isinstance(spec, dict) for field in spec}
+
+
+def agent_problem(
+    prev: dict[str, Any],
+    now: dict[str, Any],
+    effective: tuple[dict[str, Any], dict[str, Any]] | None = None,
+) -> str:
     """Why an AGENT may not turn ``prev`` into ``now`` without a person's approval, or "".
     Judged on the parsed files, so no spelling of an edit walks past it."""
     if changed := [
@@ -308,6 +376,12 @@ def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             f"refusing agent edit of {FORBIDDEN_COMMANDS}: weakening the command guard "
             "needs a person's approval; re-run with `--approval request`, then spend the "
             "answered ID."
+        )
+    if keys := _protected_changes(prev, now, effective):
+        return (
+            f"refusing agent config edit of {', '.join(keys)}: what ddflow runs, how a gate is "
+            "judged and whether a guard holds need a person's approval; re-run with `--approval "
+            "request`, then spend the answered ID."
         )
     return ""
 
@@ -338,7 +412,7 @@ def problem(
         return refused
     if operator:
         return ""
-    return _loosening(*(effective or (prev, now))) or agent_problem(prev, now)
+    return _loosening(*(effective or (prev, now))) or agent_problem(prev, now, effective)
 
 
 def _loosening(prev: dict[str, Any], now: dict[str, Any]) -> str:

@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "schedule.seen"
+why = "A job that a file defines has no creation time in the log. The first tick that sees it records one, with the agent: nothing scheduled before it runs, and `in` and an unanchored `every` count from it."
+impact = "additive"

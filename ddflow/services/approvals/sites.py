@@ -39,6 +39,15 @@ INFRASTRUCTURE: dict[str, int] = {
     # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
     # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
     "ddflow/api/lifecycle/merge.py:merge": 1,
+    # `gate cancel` reads the marker only to let a person end any lane's run; an agent ends its own
+    # and is refused for another's, with no approval route: the owner or the operator does it.
+    "ddflow/api/gates/_cancel.py:cancel": 1,
+    # `hooks install` reads the marker to choose: a person's widens the matcher of a hook already
+    # there, an agent's names what it misses. Nothing is refused, so nothing to approve.
+    "ddflow/api/setup/hooks_agents.py:_matcher_lines": 1,
+    # The runners' command check asks whether the caller is an agent, as the shell hook only sees
+    # agents; a refused command has no approval route: the operator runs it in their own shell.
+    "ddflow/services/forbidden_runners.py:refused": 1,
     # Record verbs with no approval route either. `record ack` is the operator's act alone (the kind
     # declares it `operator_only`; an agent is refused, over MCP naming the marker): there is no
     # verb an agent could be approved for, so nothing to digest. `_weakening` only reads the marker
