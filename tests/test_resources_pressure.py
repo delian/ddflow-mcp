@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.adapters.host_resources import Resources
+from ddflow.config import Config
 from ddflow.config_sections.resources import ResourcesConfig
 from ddflow.core.resources import LEVELS, Marks, pressure
 from ddflow.services import resourcepressure as RP
@@ -90,6 +91,22 @@ def test_a_config_override_changes_the_level():
     assert pressure(r, RP.marks_from(gov, tight)).level == "overloaded"
 
 
+def _marks(given: dict[str, float]) -> Marks:
+    return RP.marks_from({}, {**DEFAULTS, **given}, given)
+
+
+def test_the_loaded_config_says_which_marks_were_set(tmp_path):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text(
+        "[resources]\ndisk_busy_pct = 95.0\ndisk_overloaded_pct = 93.0\ninode_busy_pct = 97.0\n"
+        "mem_available_overloaded_pct = 40.0\n"
+    )
+    marks = RP.marks_of(Config.load(tmp_path))
+    assert marks.disk == (93.0, 93.0), "both set: the stricter one"
+    assert marks.inode == (97.0, 97.0), "only busy set: the default gives way"
+    assert marks.mem_available == (40.0, 40.0), "only overloaded set: the default gives way"
+
+
 @pytest.mark.parametrize(
     "stem,over,value",
     [("disk", 80.0, 83.0), ("inode", 70.0, 75.0), ("psi", 5.0, 7.0), ("mem_available", 40.0, 35.0)],
@@ -97,7 +114,7 @@ def test_a_config_override_changes_the_level():
 def test_an_overloaded_mark_stricter_than_the_busy_default_counts(stem, over, value):
     """Bug B2e1c21be43: the user set only the overloaded mark, past which the figure is; the busy
     default, which nobody chose, moved it back and the level read ok."""
-    marks = RP.marks_from({}, {**DEFAULTS, f"{stem}_overloaded_pct": over})
+    marks = _marks({f"{stem}_overloaded_pct": over})
     assert getattr(marks, stem) == (over, over), "busy moves to the mark that was set"
     field = {"disk": "disk_used_pct", "inode": "inode_used_pct", "psi": "psi_cpu"}.get(
         stem, "mem_available_pct"
@@ -115,15 +132,16 @@ def test_a_cpu_overloaded_mark_stricter_than_the_governors_busy_mark_counts():
 
 def test_a_busy_mark_set_later_than_the_overloaded_default_is_kept():
     """The other way round: somebody raised busy only. The default gives way there too."""
-    marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 95.0, "mem_available_busy_pct": 5.0})
+    marks = _marks({"disk_busy_pct": 95.0, "mem_available_busy_pct": 5.0})
     assert marks.disk == (95.0, 95.0) and marks.mem_available == (5.0, 5.0)
     gov = {"load_per_core": {"low": 0.6, "high": 0.8}}
     assert RP.marks_from(gov, {**DEFAULTS, "cpu_busy_pct": 90.0}).cpu == (90.0, 90.0)
 
 
 def test_with_both_marks_set_and_inverted_the_stricter_one_counts():
-    marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 90.0, "disk_overloaded_pct": 80.0})
-    assert marks.disk == (80.0, 80.0)
+    assert _marks({"disk_busy_pct": 90.0, "disk_overloaded_pct": 80.0}).disk == (80.0, 80.0)
+    same_as_shipped = {"disk_busy_pct": 95.0, "disk_overloaded_pct": 93.0}
+    assert _marks(same_as_shipped).disk == (93.0, 93.0), "set, though to the default's value"
 
 
 def test_marks_in_their_order_are_left_as_they_are():
