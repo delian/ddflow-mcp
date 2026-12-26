@@ -529,3 +529,17 @@ def test_logic_the_base_wrote_too_is_the_bases_after_a_sync_before_and_after_the
     before = diff_is_trivial(it, cfg, repo, [PATH])
     it = _merge(repo)
     assert before is diff_is_trivial(it, cfg, repo, [PATH]) is True
+
+
+@pytest.mark.parametrize("landed", [False, True])
+def test_a_pipeline_the_project_pinned_for_tasks_is_kept_for_documents(repo, landed):
+    """`[gates].kind_pipelines` names `task`: a documents-only change runs that pipeline whole."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), "docs/a.md", "words\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    cfg.gates.kind_pipelines = {"task": ["rules", "critic", "ci", "merge"]}
+    if landed:
+        it = _merge(repo)
+    assert not diff_is_trivial(it, cfg, repo, ["docs/a.md"])
+    assert CO.needs_independent_reviewer(it, cfg, ["docs/a.md"], repo)

@@ -185,7 +185,8 @@ def _unlanded_source_kind(
     tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
     if not tracked.ok or tracked.out.strip():
         return ""
-    return _span_kind(cfg, tree, (fork, "HEAD", paths), st)
+    kind = _span_kind(cfg, tree, (fork, "HEAD", paths), st)
+    return "" if kind == "docs" else kind  # no code at all: `diff_is_docs_only` has answered for it
 
 
 def _landed_kind(item: Item, cfg: Config, repo, paths: list[str], st: CS.Settings) -> str:
@@ -199,8 +200,9 @@ def _landed_kind(item: Item, cfg: Config, repo, paths: list[str], st: CS.Setting
     kinds = [_span_kind(cfg, repo, span, st) for span in landed_spans(item, repo, paths)]
     if not kinds or not all(kinds):
         return ""
-    # the strongest of them: one span may hold documents only
-    return next(k for k in ("docstring", "comment", "python", "docs") if k in kinds)
+    # one span may hold documents only, not all: `diff_is_docs_only` has answered for those, or the
+    # project pinned a pipeline of its own for tasks and keeps it whole
+    return next((k for k in ("docstring", "comment", "python") if k in kinds), "")
 
 
 def _span_kind(cfg: Config, tree, span: tuple[str, str, list[str]], st: CS.Settings) -> str:
