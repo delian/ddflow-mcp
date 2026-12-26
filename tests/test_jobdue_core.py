@@ -494,3 +494,15 @@ def test_an_instant_finer_than_its_key_is_answered_by_it():
         assert not done.due and done.next_at == pytest.approx(start + 7200, abs=0.001), done
         assert JD.evaluate(job1, tfacts(start + 7300, runs, created=start)).due, start
     assert finer, "no case of the kind this test is about"
+
+
+def test_the_start_of_the_clock_is_no_occurrence_however_it_is_rounded():
+    """A new `every 1h` first runs an hour later, also when its start rounds up in a run key."""
+    job1 = tjob("t", ("every", "1h"), missed="once")
+    up = 0
+    for n in range(60):
+        start = T0 + n * 0.0137137137
+        up += clock.epoch(clock.iso_at(start)) > start
+        v = JD.evaluate(job1, tfacts(start + 10, created=start))
+        assert not v.due and v.next_at == pytest.approx(start + 3600, abs=0.001), (start, v)
+    assert up, "no case of the kind this test is about"
