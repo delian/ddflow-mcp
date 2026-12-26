@@ -480,7 +480,8 @@ def test_a_run_of_an_older_occurrence_recorded_last_does_not_open_a_newer_one():
 
 def test_an_instant_finer_than_its_key_is_answered_by_it():
     """The key holds the instant rounded to the microsecond, and a job in a file counts from the
-    tick's clock, which is finer: in about every third case the instant is later than its key."""
+    tick's clock, which is finer: in about every third case the instant is later than its key. It
+    never ran twice, since its key is known, but the verdict lost the time of the next run."""
     job1 = tjob("t", ("every", "1h"), missed="once")
     finer = 0
     for n in range(60):
@@ -489,6 +490,7 @@ def test_an_instant_finer_than_its_key_is_answered_by_it():
         assert due.due and due.scheduled is not None
         finer += due.scheduled > clock.epoch(due.run_key.partition("@")[2])
         runs = {"t": [ran(start + 3700, key=due.run_key)]}
-        assert not JD.evaluate(job1, tfacts(start + 3800, runs, created=start)).due, start
+        done = JD.evaluate(job1, tfacts(start + 3800, runs, created=start))
+        assert not done.due and done.next_at == pytest.approx(start + 7200, abs=0.001), done
         assert JD.evaluate(job1, tfacts(start + 7300, runs, created=start)).due, start
     assert finer, "no case of the kind this test is about"
