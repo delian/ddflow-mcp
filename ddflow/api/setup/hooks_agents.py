@@ -12,8 +12,10 @@ from ...core import outcome as O
 from ...services import claudehooks as CH
 from ...services import enforce as E
 from ...services import harnessreg as HR
+from ...services import hook_matcher as HM
 from ...services import hookwriters as HW
 from ...services import launchers as LA
+from ...services.identity import agent_marker
 from . import hooks_plugin as HP
 
 
@@ -73,16 +75,27 @@ def _precompact_line(repo: Path) -> str:
     return _state_line(CH.state_spec(repo, h), f"not installed (`ddflow hooks install {h.flag}`)")
 
 
+def _matcher_lines(tree: Path, agent: str, claude: bool, harness: str) -> list[str]:
+    """After an install: the tools the pre-tool hook was not asked about, added for a person; for
+    an agent only named, because it changes what every agent of the project is refused."""
+    ids = [i for i, on in ((HR.default_id(), claude), (harness, bool(harness))) if on]
+    specs = [s for i in ids if (h := HR.get(i)) is not None for s in HW.specs(h)]
+    act = HM.lag if agent_marker(agent) else HM.widen
+    return [line for s in specs if (line := act(tree, s))]
+
+
 def _pretool_line(repo: Path) -> str:
 
     h = _hook_spec(HR.default_id(), "pre-tool")
     if h is None:
         return "not installed (ddflow has no PreToolUse hook for this harness)"
-    return _state_line(
+    line = _state_line(
         CH.state_spec(repo, h),
         f"not installed (`ddflow hooks install {h.flag}` refuses pkill, git stash, git push and "
         "force flags before they run)",
     )
+    lag = HM.lag(repo, h)
+    return f"{line}, but {lag}" if lag else line
 
 
 def _harness_hooks(repo: Path, action: str, harness: str) -> O.Outcome:

@@ -42,6 +42,9 @@ INFRASTRUCTURE: dict[str, int] = {
     # `gate cancel` reads the marker only to let a person end any lane's run; an agent ends its own
     # and is refused for another's, with no approval route: the owner or the operator does it.
     "ddflow/api/gates/_cancel.py:cancel": 1,
+    # `hooks install` reads the marker to choose: a person's widens the matcher of a hook already
+    # there, an agent's names what it misses. Nothing is refused, so nothing to approve.
+    "ddflow/api/setup/hooks_agents.py:_matcher_lines": 1,
     # The runners' command check asks whether the caller is an agent, as the shell hook only sees
     # agents; a refused command has no approval route: the operator runs it in their own shell.
     "ddflow/services/forbidden_runners.py:refused": 1,
