@@ -16,10 +16,9 @@ Only the items below differ.
    already there, and a worktree inside an ephemeral clone is a directory the merge step
    cannot reach. The lease still stops the cloud agent and a local one taking one item.
 4. **Asking the operator.** The cloud agent leaves the request in the PR, with its id, digest,
-   expiry and what waits for it. In the CLI no chat answer
-   is read from this harness. Post
-   the request at once in a plain message with the command the operator runs in their own
-   terminal, `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   expiry and what waits for it. In the CLI no chat answer is read from this harness. Post the
+   request at once in a plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
    `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
    operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
    when it expires and what waits for it, and keep working. Wait in the background with
@@ -27,7 +26,7 @@ Only the items below differ.
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`.
+   ID'` (ITEM is the task that waits).
 5. **Where the rules live.** `AGENTS.md`, or `.github/copilot-instructions.md`. The CLI
    also reads `CLAUDE.md` and follows `@relative/path` includes.
 6. **Copilot Fusion (`copilot --model fusion`).** Fusion can route a task across

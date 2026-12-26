@@ -683,3 +683,31 @@ def test_the_advertised_terminal_commands_are_accepted_as_printed(
     assert "unrecognized" not in err and "no such option" not in err.lower(), err
     assert code == 0, out + err
     assert asks_of(fold(log.read_all(), strict=False))[row["id"]]["outcome"] == outcome
+
+
+def test_every_text_says_which_item_to_pause(log, cfg, repo):
+    for name, text in (_said(repo, log, cfg) | {"driver line": H.driver_line()}).items():
+        assert "ITEM is the task that waits" in text, name
+
+
+def test_the_short_driver_line_leaves_a_way_to_resume_too():
+    text = H.driver_line()
+    assert "wait in the foreground only when nothing else is left to do" in text
+    assert "`ddflow pause ITEM" in text and "'ddflow wait --approval ID'" in text
+
+
+def test_the_chat_channel_points_to_the_whole_route():
+    chat = NOTIFY.HarnessChannel(payload=lambda a: {}, read=lambda a: None)
+    text = chat.relay(NOTIFY.Approval(GOOD, "t", "d" * 16)).detail
+    assert f"`ddflow approvals ask {GOOD}` prints the whole route" in text
+
+
+def test_a_cloud_session_keeps_working_as_well():
+    assert "keep working" in _asking("devin").split("In the CLI")[0]
+
+
+@pytest.mark.parametrize("harness", ["dsh", "hermes"])
+def test_a_run_nobody_watches_still_shows_the_request(harness):
+    first = _asking(harness).split("Elsewhere")[0]
+    assert "print the request (id, digest, expiry and what waits for it)" in first
+    assert "never run the refused act" in first

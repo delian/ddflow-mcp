@@ -36,9 +36,9 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`. Open the question tool only when nothing else is left to do; after its answer run
-   `ddflow approvals attest ID`, which records it. A subagent hands the request to its parent,
-   which does the same.
+   ID'` (ITEM is the task that waits). Open the question tool only when nothing else is left to
+   do; after its answer run `ddflow approvals attest ID`, which records it. A subagent hands the
+   request to its parent, which does the same.
 4. **File references.** `@path`.
 5. **Commands.** Invoke the standard `implement` MCP prompt. An MCP prompt is not a
    slash-command file, so Kilo needs no command file for it. `ddflow adopt` writes no

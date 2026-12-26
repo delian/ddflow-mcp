@@ -20,7 +20,7 @@ items below differ. Grok Build is xAI's terminal agent (binary `grok`), not the 
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`.
+   ID'` (ITEM is the task that waits).
 4. **Instructions.** Grok reads `AGENTS.md` (also `Agents.md`, `AGENT.md`) from the current
    directory up to the repo root, and Claude Code's instruction files, so `CLAUDE.md` works.
 5. **MCP.** `.grok/config.toml`, a `[mcp_servers.ddflow]` table (`grok mcp add --scope

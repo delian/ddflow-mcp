@@ -21,8 +21,9 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`. Only when nothing else is left to do, put it in `request_user_input_async` where your
-   session offers it, then run `ddflow approvals attest ID`, which records the answer.
+   ID'` (ITEM is the task that waits). Only when nothing else is left to do, put it in
+   `request_user_input_async` where your session offers it, then run
+   `ddflow approvals attest ID`, which records the answer.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.
 6. **Sandboxing.** Codex may run with restricted filesystem access. Worktrees are created

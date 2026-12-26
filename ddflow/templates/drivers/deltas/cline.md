@@ -19,7 +19,7 @@ Only the items below differ.
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`.
+   ID'` (ITEM is the task that waits).
 4. **File references.** `@path`.
 5. **Where the rules live.** `.clinerules/` — a directory of Markdown files at the repo
    root, version-controlled. `ddflow adopt` writes **`.clinerules/ddflow.md`** with the

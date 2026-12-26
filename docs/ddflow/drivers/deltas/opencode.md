@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=4bb023c80ebe -->
+<!-- ddflow:begin drivers/deltas/opencode ddflow=0.2.16 fmt=1 sha=277609db7041 -->
 # Delta: opencode
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -30,7 +30,8 @@ Only the items below differ.
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`. A subagent hands the request to its parent, which does the same.
+   ID'` (ITEM is the task that waits). A subagent hands the request to its parent, which does
+   the same.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** `AGENTS.md`.
 

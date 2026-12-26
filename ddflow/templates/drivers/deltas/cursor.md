@@ -26,7 +26,7 @@ Only the items below differ.
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`.
+   ID'` (ITEM is the task that waits).
 4. **File references.** `@file` / `@folder` in chat; plain paths in tool calls.
 5. **Where the rules live.** Cursor's precedence is
    *Team Rules > Project Rules > User Rules > `.cursorrules` > `AGENTS.md`*, so

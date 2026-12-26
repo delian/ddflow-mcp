@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=935549eea5b7 -->
+<!-- ddflow:begin drivers/deltas/vscode ddflow=0.2.16 fmt=1 sha=01df2a9fd671 -->
 # Delta: VS Code (any agent)
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -36,7 +36,7 @@ Only the items below differ.
    between steps, and wait in the foreground only when nothing else is left to do. While it is
    open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
    resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
-   ID'`.
+   ID'` (ITEM is the task that waits).
 5. **Where the rules live.** `AGENTS.md`. VS Code has no rules format of its own.
 
 ## MCP registration

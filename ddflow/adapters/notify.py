@@ -319,7 +319,8 @@ class HarnessChannel:
                 f"request {approval.ask_id}, digest {approval.digest[:12]}: {_POST_FIRST}. Post what "
                 f"`ddflow approvals show {approval.ask_id}` prints (its expiry is there), then relay "
                 f"again. `ddflow wait --approval {approval.ask_id}` in the background tells you of the "
-                "answer; while it is open, repeat it at the end of your turn"
+                "answer; while it is open, repeat it at the end of your turn. "
+                f"`ddflow approvals ask {approval.ask_id}` prints the whole route, how to resume included"
             ),
             courier=self._payload(approval),
         )
