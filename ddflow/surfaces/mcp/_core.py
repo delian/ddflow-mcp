@@ -234,6 +234,7 @@ OFFLOADED = frozenset(
         "ddflow_bisect",
         "ddflow_bug_fixed",
         "ddflow_ci",
+        "ddflow_gate_cancel",
         "ddflow_gate_run",
         "ddflow_gate_verify",
         "ddflow_review",

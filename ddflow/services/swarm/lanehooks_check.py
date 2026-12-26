@@ -28,6 +28,7 @@ import re
 import shlex
 import sys
 from collections.abc import Callable, Collection, Mapping
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -48,6 +49,7 @@ from ...services import question_route as QR
 from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
+from . import write_place as WP
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
@@ -236,6 +238,8 @@ def _mine(repo: Path, agent: str) -> tuple[list[str], list[str]]:
 
 def _self_managed(rel: str) -> bool:
     """ddflow's own bookkeeping paths; a directory prefix matches only on its boundary."""
+    if rel.startswith(WP.TREES + "/"):
+        return False  # a worktree's files are its lane's work, not ddflow's bookkeeping
     return any(rel.startswith(m) if m.endswith("/") else rel == m for m in SELF_MANAGED)
 
 
@@ -399,6 +403,24 @@ def _identity_for_tree(
     return named, None, ""
 
 
+def _is_probe(raw: str, cwd: Path, root: Path | None) -> bool:
+    rels = (_relative(raw, cwd, base) for base in (root, cwd))
+    return any(r is not None and (r == PROBE_DIR or r.startswith(PROBE_DIR + "/")) for r in rels)
+
+
+def _uncovered(repo: Path, lease: dict[str, Any], item: str, raw: str, rel: str) -> str:
+    """Why ``lease`` does not cover ``rel`` of its own worktree, or ""."""
+    holder = str(lease.get("holder", ""))
+    snap = hooksnap.read(repo)
+    if lease.get("mode") == "lazy":
+        lazy = (item, list(lease.get("held", [])), snap.shared, snap.new_files)
+        return _lazy_verdict(repo, holder, lazy, [(raw, rel)])[1]
+    globs = lease.get("globs", [])
+    if _self_managed(rel) or any(inside(rel, g) for g in (*globs, *snap.shared)):
+        return ""
+    return f"lane {holder}: {rel} is outside the item's lease globs ({', '.join(globs)}) of {item}"
+
+
 def verdict(
     repo: Path,
     agent: str,
@@ -407,10 +429,38 @@ def verdict(
     root: Path | None = None,
     *,
     derived_identity: bool = False,
+    project_only: bool = False,
 ) -> tuple[int, str]:
-    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers."""
+    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers.
+    ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
+    if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
+        return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
+    by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
+    if by_tree.refused:
+        return REFUSE, f"{by_tree.refused}; {OPTIONS}"
+    rest = [p for p in by_tree.rest if not project_only or _relative(p, cwd, repo) is not None]
+    if not rest:
+        return 0, by_tree.note
+    return _by_caller(repo, agent, rest, cwd, root, derived_identity)
+
+
+def _by_tree(repo: Path, agent: str, paths: list[str], cwd: Path, derived: bool) -> WP.Judged:
+    who = agent or ENV.get("DDFLOW_AGENT", "") or ""
+    named, covered = bool(who) and not derived, partial(_uncovered, repo)
+    return WP.judge(repo, who, paths, cwd, CLOCK.wall(), named=named, covered=covered)
+
+
+def _by_caller(
+    repo: Path,
+    agent: str,
+    paths: list[str],
+    cwd: Path,
+    root: Path | None,
+    derived_identity: bool,
+) -> tuple[int, str]:
+    """The other paths, judged by the caller's own leases."""
     agent, leased_root, outside = _identity_for_tree(
         repo, agent, cwd, derived_identity=derived_identity
     )
@@ -418,9 +468,6 @@ def verdict(
         return REFUSE, outside
     root = leased_root or root
     rels = [(p, _relative(p, cwd, root)) for p in paths]
-    for raw, rel in rels:
-        if rel is not None and (rel == PROBE_DIR or rel.startswith(PROBE_DIR + "/")):
-            return REFUSE, f"ddflow lane hook probe: {raw} is refused on purpose (the hook fired)"
     try:
         lazy = _lazy(repo, agent)
         mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
