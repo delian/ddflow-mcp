@@ -51,20 +51,21 @@ def _cells(line: str) -> list[str]:
 
 
 def _identity(blocks: Iterable[str]) -> Callable[[str], str]:
-    """What names a line of these blocks: of a table row, as many first cells as tell the rows of
-    each block apart (README/tools starts with the group many rows share); else the line, less
-    its counts."""
+    """What names a line of these blocks. Of a table row, the first column whose cells tell the
+    rows of each block apart: the tool in README/tools, where the group is first and can change.
+    With no such column, the whole row; of any other line, the line less its numbers."""
     tables = [[_cells(x) for x in b.split("\n") if x.startswith("|")] for b in blocks]
-    most = max((len(r) for t in tables for r in t), default=1)
-    width = next(
-        (
-            w
-            for w in range(1, most)
-            if all(len({*map(tuple, (r[:w] for r in t))}) == len(t) for t in tables)
-        ),
-        most,
+    least = min((len(r) for t in tables for r in t), default=0)
+    key = next(
+        (n for n in range(least) if all(len({r[n] for r in t}) == len(t) for t in tables)), None
     )
-    return lambda x: "|".join(_cells(x)[:width]) if x.startswith("|") else _NUMBER.sub("#", x)
+
+    def name(line: str) -> str:
+        if not line.startswith("|"):
+            return _NUMBER.sub("#", line)
+        return line if key is None else f"| {_cells(line)[key]}"
+
+    return name
 
 
 def _rows(block: str) -> list[list[str]]:
@@ -75,17 +76,19 @@ def _rows(block: str) -> list[list[str]]:
     return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
 
 
-def _tallies(line: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
-    """What ``line`` may be counting, each as its count in every one of ``tables``: the rows, the
-    sections (`a` of `a.one`), or the rows with a value the line names ("2 in the `core` tier")."""
-    named = {(n, c) for rows in tables for r in rows for n, c in enumerate(r) if c and c in line}
+def _tallies(about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
+    """What a number followed by the words ``about`` counts, as its count in each of ``tables``:
+    the sections (`a` of `a.one`) or the rows with a value the words name ("2 in the `core` tier"),
+    else the rows."""
+    if re.match(r"\W*sections?\b", about):
+        return [tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables)]
+    named = {(n, c) for t in tables for r in t for n, c in enumerate(r) if c and f"`{c}`" in about}
     return [
-        tuple(map(len, tables)),
-        tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables),
         *(
             tuple(sum(r[n : n + 1] == [c] for r in rows) for rows in tables)
             for n, c in sorted(named)
         ),
+        tuple(map(len, tables)),
     ]
 
 
@@ -107,9 +110,10 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
         said = stated.get(_NUMBER.sub("#", line), [])
         if line.startswith("|") or len(said) != len(sides):
             return line
-        tallies = _tallies(line, tables)
+        words = _NUMBER.split(line)[1:]
         new = iter(
-            next((t[-1] for t in tallies if t[:-1] == at), at[0]) for at in zip(*said, strict=True)
+            next((t[-1] for t in _tallies(about, tables) if t[:-1] == at), at[0])
+            for about, at in zip(words, zip(*said, strict=True), strict=True)
         )
         return _NUMBER.sub(lambda _: str(next(new)), line)
 
@@ -128,7 +132,11 @@ def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) 
             out.append(line)  # ours: added or changed here
         elif key in now:
             out.append(now[key])
-    out += [x for x in theirs if name(x) not in {name(x) for x in ours} | set(was)]
+    have = {name(x) for x in ours}
+    reworded = any(not x.startswith("|") and name(x) not in have for x in base)
+    out += [
+        x for x in theirs if name(x) not in have | set(was) and (x.startswith("|") or not reworded)
+    ]
     return "".join(sorted(out, key=name) if in_order else out)
 
 

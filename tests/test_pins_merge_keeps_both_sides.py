@@ -253,3 +253,44 @@ def test_a_new_section_counts_too():
     three = (page("a.x", "a.y", "z.z"), page("a.x", "z.z"), page("a.x", "m.n", "z.z"))
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     assert (out.decode(), conflicted) == (page("a.x", "a.y", "m.n", "z.z"), False)
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs", "want"),
+    [
+        (  # both add one tool, each under its own group
+            [A, B, ("Queue", "same", "all"), Z],
+            [A, B, ("Rules", "same", "all"), Z],
+            [A, B, ("Queue", "same", "all"), Z],
+        ),
+        (  # both move one, to different groups
+            [A, ("Rules", "claim", "core"), Z],
+            [A, ("Other", "claim", "core"), Z],
+            [A, ("Rules", "claim", "core"), Z],
+        ),
+    ],
+)
+def test_one_tool_is_one_row_whatever_group_it_is_in(ours, theirs, want):
+    out, conflicted = T.merge_pin_text(*(_tools(*r).encode() for r in (ours, [A, B, Z], theirs)))
+    assert (out.decode(), conflicted) == (_tools(*want), False)
+
+
+def test_a_number_is_corrected_for_what_it_counts_not_for_what_it_equals():
+    """Both sides add a row in one new section: rows and sections had the same numbers so far."""
+
+    def page(*keys: str) -> bytes:
+        body = f"All {len(keys)} knobs across {len({k[0] for k in keys})} sections\n\n"
+        body += "| Knob | N |\n|---|---|\n" + "\n".join(f"| `{k}` | 1 |" for k in keys)
+        sha = content_digest(body, length=12)
+        return f"<!-- ddflow:begin T sha={sha} -->\n{body}\n<!-- ddflow:end T -->\n".encode()
+
+    three = (page("a.x", "b.x", "c.m"), page("a.x", "b.x"), page("a.x", "b.x", "c.n"))
+    assert T.merge_pin_text(*three) == (page("a.x", "b.x", "c.m", "c.n"), False)
+
+
+def test_a_line_both_sides_reworded_is_there_once():
+    def page(intro: str) -> bytes:
+        return f"<!-- ddflow:begin T sha=0 -->\n{intro}\n<!-- ddflow:end T -->\n".encode()
+
+    out, conflicted = T.merge_pin_text(page("Our words."), page("The words."), page("Their words."))
+    assert not conflicted and b"Our words." in out and b"Their words." not in out
