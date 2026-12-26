@@ -1,2 +1,2 @@
-bytes = 1829
+bytes = 2033
 reason = "a command that re-checks many recorded answers keeps what it has read of the transcript stores: each was read again for every answer, and doctor did not finish"

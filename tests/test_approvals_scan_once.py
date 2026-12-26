@@ -13,7 +13,9 @@ import pytest
 import ddflow.services.gates  # noqa: F401 -- approvals imports cleanly only after the gates
 from ddflow.api.reporting import health as HL
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.services.approvals import _harness_scan as S
+from ddflow.services.approvals import audit as AU
 from ddflow.services.approvals import overrides as OVR
 
 ASKS = 5
@@ -110,3 +112,22 @@ def test_a_store_written_during_the_command_is_read_once(
     assert len(reads) == 1
     S.scan_kilo(db, "q", "Q1", 0.0)  # outside it the change is seen
     assert len(reads) == 2
+
+
+@pytest.mark.parametrize("command", ["rows", "findings"])
+def test_the_approvals_log_reads_an_unreadable_store_once(
+    tmp_path: Path, reads: list[str], monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    asks = {
+        k: {**v, "requested_by": "a", "tier": "T2", "min_level": 1, "answered_at": "", "used": 3,
+            "uses": 3, "notify": 0, "policy": "", "human": True, "source": "harness",
+            "code_hash": "", "answered_digest": "d" * 64, "use_ttl_s": 0}
+        for k, v in _spent_asks(uses=3).items()
+    }  # fmt: skip
+    monkeypatch.setattr(AU, "asks_of", lambda state: asks)
+    cfg = Config()
+    cfg.approvals.transcript_dirs = [str(_broken_store(tmp_path))]
+
+    assert isinstance(getattr(AU, command)(fold([]), cfg), list)
+
+    assert len(reads) == 1
