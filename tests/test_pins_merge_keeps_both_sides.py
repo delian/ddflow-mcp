@@ -155,3 +155,59 @@ def test_any_mix_of_changes_gives_the_page_the_recipe_would_write():
             if (value := theirs.get(k) if mine == base.get(k) else mine) is not None:
                 want[k] = value
         assert _merged(ours, theirs, base) == (_page(want), False), (ours, base, theirs)
+
+
+def _tools(*rows: tuple[str, str, str]) -> str:
+    """README/tools as `api/readme_tools.py` renders it: the first cell is the GROUP, shared by
+    many rows, and the summary gives a count per tier beside the total."""
+    core, std = (sum(t == tier for _, _, t in rows) for tier in ("core", "standard"))
+    body = (
+        f"<details><summary>All {len(rows)} MCP tools by their own name (the flat list): {core} in "
+        f"the `core` tier, {std} more in `standard`, {len(rows) - core - std} more in `all`"
+        "</summary>\n\n| Group | Tool | Tier | What it does |\n|---|---|---|---|\n"
+    )
+    body += "".join(f"| {g} | `{n}` | {t} | Does {n}. |\n" for g, n, t in rows) + "\n</details>"
+    sha = content_digest(body, length=12)
+    return (
+        f"<!-- ddflow:begin README/tools sha={sha} -->\n{body}\n<!-- ddflow:end README/tools -->\n"
+    )
+
+
+A, B, Z = ("Queue", "next", "core"), ("Queue", "claim", "core"), ("Rules", "rule", "all")
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs", "want"),
+    [
+        (
+            [A, ("Queue", "mine", "all"), B, Z],
+            [A, B, Z, ("Rules", "yours", "standard")],
+            [A, ("Queue", "mine", "all"), B, Z, ("Rules", "yours", "standard")],
+        ),
+        (  # in one group, at one place
+            [A, B, ("Queue", "mine", "all"), Z],
+            [A, B, ("Queue", "yours", "standard"), Z],
+            [A, B, ("Queue", "mine", "all"), ("Queue", "yours", "standard"), Z],
+        ),
+    ],
+)
+def test_tools_of_one_group_are_not_taken_for_one_row(ours, theirs, want):
+    out, conflicted = T.merge_pin_text(*(_tools(*r).encode() for r in (ours, [A, B, Z], theirs)))
+    assert not conflicted
+    assert out.decode() == _tools(*want)
+
+
+def test_a_new_section_counts_too():
+    """README/knobs: `N knobs across M sections`, in the block and in the page's first lines."""
+
+    def page(*keys: str) -> str:
+        said = f"{len(keys)} knobs across {len({k.split('.')[0] for k in keys})} sections"
+        body = f"All {said}\n\n| Knob | Default |\n|---|---|\n"
+        body += "\n".join(f"| `{k}` | 1 |" for k in keys)
+        sha = content_digest(body, length=12)
+        mark = "<!-- ddflow:{} README/knobs{} -->"
+        return f"{said}, documented.\n{mark.format('begin', f' sha={sha}')}\n{body}\n{mark.format('end', '')}\n"
+
+    three = (page("a.x", "a.y", "z.z"), page("a.x", "z.z"), page("a.x", "m.n", "z.z"))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert (out.decode(), conflicted) == (page("a.x", "a.y", "m.n", "z.z"), False)

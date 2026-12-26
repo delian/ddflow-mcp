@@ -11,7 +11,8 @@ the hunks that conflict take our side, the rest of both sides is kept, and the r
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 
 from ..core.digest import content_digest
@@ -41,12 +42,29 @@ _BLOCK = re.compile(r"<!-- ddflow:begin (\S+)[^\n]*?-->.*?<!-- ddflow:end \1 -->
 _HUNK3 = re.compile(r"<{7} ours\n(.*?)\|{7} base\n(.*?)={7}\n(.*?)>{7} theirs\n", re.S)
 #: A block as a recipe writes it: each marker on a line of its own.
 _OWN_LINES = re.compile(r"<!-- [^\n>]*-->\n(?:.*\n)?<!-- [^\n>]*-->", re.S)
+_NUMBER = re.compile(r"(?<![\w.])\d+(?![\w.])")
 _SHA = re.compile(r"(?<= sha=)[0-9a-f]+")
 
 
-def _row(line: str) -> str:
-    """What a generated line is about: a table row's first cell, else the line less its counts."""
-    return line[1:].partition("|")[0].strip() if line.startswith("|") else _DIGITS.sub("#", line)
+def _cells(line: str) -> list[str]:
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+
+
+def _identity(blocks: Iterable[str]) -> Callable[[str], str]:
+    """What names a line of these blocks: of a table row, as many first cells as tell the rows of
+    each block apart (README/tools starts with the group many rows share); else the line, less
+    its counts."""
+    tables = [[_cells(x) for x in b.split("\n") if x.startswith("|")] for b in blocks]
+    most = max((len(r) for t in tables for r in t), default=1)
+    width = next(
+        (
+            w
+            for w in range(1, most)
+            if all(len({*map(tuple, (r[:w] for r in t))}) == len(t) for t in tables)
+        ),
+        most,
+    )
+    return lambda x: "|".join(_cells(x)[:width]) if x.startswith("|") else _NUMBER.sub("#", x)
 
 
 def _count(block: str) -> int:
@@ -55,38 +73,44 @@ def _count(block: str) -> int:
     return len(re.findall(r"^\|", block, re.M)) - 2 * heads
 
 
-def _recounted(text: str, sides: Iterable[tuple[str, int]], rows: int) -> str:
-    """``text`` with the stated row count corrected to ``rows``, on the lines that give it: in each
-    of ``sides`` (its text, its rows) the line states that side's own count, so a number that only
-    happens to be the same stays."""
-    said = [
-        ({_DIGITS.sub("#", x) for x in side.split("\n") if str(n) in _DIGITS.findall(x)}, str(n))
-        for side, n in sides
-    ]
-    about, old = set.intersection(*(lines for lines, _ in said)), {n for _, n in said}
-    return "\n".join(
-        _DIGITS.sub(lambda m: str(rows) if m[0] in old else m[0], x)
-        if _DIGITS.sub("#", x) in about
-        else x
-        for x in text.split("\n")
-    )
+def _recounted(text: str, sides: list[tuple[str, int]], rows: int) -> str:
+    """``text`` with the lines that state a table's row count corrected, ``sides`` being (its text,
+    its rows) for ours, the base and theirs. A line counts when each side has it with its own
+    count, so a number that only happens to be the same stays. The count becomes ``rows``; what
+    else the line counts (sections, rows of a tier) moves by what both sides changed: right unless
+    both made the same change, and then the pin check, which renders the page, says stale."""
+    stated: dict[str, list[list[int]]] = {}
+    for side, n in sides:
+        for line in side.split("\n"):
+            numbers = [int(x) for x in _NUMBER.findall(line)]
+            if n in numbers and not line.startswith("|"):
+                stated.setdefault(_NUMBER.sub("#", line), []).append(numbers)
+
+    def corrected(line: str) -> str:
+        said = stated.get(_NUMBER.sub("#", line), [])
+        if line.startswith("|") or len(said) != len(sides):
+            return line
+        own = tuple(n for _, n in sides)
+        new = iter([rows if at == own else at[0] - at[1] + at[2] for at in zip(*said, strict=True)])
+        return _NUMBER.sub(lambda _: str(next(new)), line)
+
+    return "\n".join(map(corrected, text.split("\n")))
 
 
-def _rows_of_both(m: re.Match[str]) -> str:
+def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) -> str:
     """A hunk both sides wrote in a generated block: our lines, less what they alone dropped,
     with the lines they alone added or changed. A row both changed stays ours: the recipe says."""
     ours, base, theirs = (x.splitlines(keepends=True) for x in m.groups())
-    was, now = {_row(x): x for x in base}, {_row(x): x for x in theirs}
+    was, now = {name(x): x for x in base}, {name(x): x for x in theirs}
     out = []
     for line in ours:
-        key = _row(line)
+        key = name(line)
         if was.get(key) != line:
             out.append(line)  # ours: added or changed here
         elif key in now:
             out.append(now[key])
-    out += [x for x in theirs if _row(x) not in {_row(x) for x in ours} | set(was)]
-    in_order = [_row(x) for x in ours] == sorted(_row(x) for x in ours)
-    return "".join(sorted(out, key=_row) if in_order else out)
+    out += [x for x in theirs if name(x) not in {name(x) for x in ours} | set(was)]
+    return "".join(sorted(out, key=name) if in_order else out)
 
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
@@ -98,7 +122,10 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
     if code < 0:
         return ours
-    rest = _HUNK3.sub(_rows_of_both, out.decode("utf-8", errors="replace") + "\n")[:-1]
+    name = _identity((o, b, t))
+    rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
+    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows))
+    rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
     rest = _recounted(rest, [(x, _count(x)) for x in (o, b, t)], _count(rest))
     body = rest.rsplit("\n", 1)[0]
     return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
