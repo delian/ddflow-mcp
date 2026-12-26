@@ -316,11 +316,13 @@ def window_line(state, cfg: Config, now: float) -> str:
     if not cfg.approvals.policy or now >= until:
         return ""
     since = until - cfg.approvals.standing_window_s
+    # the rules that need the window: neither the retry rule nor ddflow's own acceptances
+    windowed = {f"policy:{rule}" for rule in RULES}
     given = sum(
         1
         for r in asks_of(state).values()
         if r["policy"]
-        and r["answered_by"] != f"policy:{RETRY_RULE_ID}"
+        and r["answered_by"] in windowed
         and clock.epoch(r["answered_at"], default=0.0) >= since
     )
     return (

@@ -106,6 +106,20 @@ def test_use_never_extends_the_window(proj, monkeypatch):
     assert PO.window_line(_state(proj), cfg, frozen[0].timestamp()) == ""
 
 
+def test_the_line_counts_only_what_the_window_gave(proj, monkeypatch):
+    """ddflow's own acceptance of a red base, and the retry rule, need no window: neither is one of
+    its approvals."""
+    frozen = _frozen_clock(monkeypatch)
+    log = EventLog(proj, "bot")
+    cfg = _cfg(policy=["complete_unavailable"], standing_window_s=120)
+    open_window(proj, cfg)
+    for rule in ("baseline_red_auto", PO.RETRY_RULE_ID):
+        canon = Canon(verb="approve.partial", agent="bot", item="T1", target=rule, state="s")
+        PO.record_auto(log, cfg, canon, "accepted", rule)
+    line = PO.window_line(_state(proj), cfg, frozen[0].timestamp())
+    assert " 0 automatic approval(s)" in line, line
+
+
 def test_a_hand_written_automatic_approval_never_reopens_the_window(proj, monkeypatch):
     """B74e98af992: such a row carries no proof, so it must not count for anything."""
     from datetime import timedelta
