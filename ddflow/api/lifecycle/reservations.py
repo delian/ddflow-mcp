@@ -31,7 +31,7 @@ from ...services.gates import running
 STILL_RUNS = "a gate or review of it still runs"
 
 
-def with_running(repo: Path, st, cfg, now: float | None):
+def _with_running(repo: Path, st, cfg, now: float | None):
     """``st`` with the lapsed lease of every item whose gate or review still runs taken as live:
     its holder waits for that run. So its slot and files are in use and it is not interrupted.
 
@@ -53,8 +53,8 @@ def with_running(repo: Path, st, cfg, now: float | None):
 
 
 def _occupied(repo: Path, st, cfg, now: float) -> dict:
-    """The leases that count as live, `with_running`."""
-    return with_running(repo, st, cfg, now).active_leases(now, cfg.lease.grace_s)
+    """The leases that count as live, `_with_running`."""
+    return _with_running(repo, st, cfg, now).active_leases(now, cfg.lease.grace_s)
 
 
 def _reservation_hold(repo: Path, st, cfg, me: str, now: float | None = None):
