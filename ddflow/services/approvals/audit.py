@@ -67,7 +67,11 @@ def rows(
                 "uses": r["uses"],
                 "spent_by": [c["by"] for c in r["consumed"]],
                 "notify": r["notify"],
-                **({"recommended": adv} if (adv := Q.recommendation(r)) else {}),
+                **(
+                    {"recommended": adv, "recommendations": Q.advised(r)}
+                    if (adv := Q.recommendation(r))
+                    else {}
+                ),
                 **WH.tag(r, cfg),
             }
         )

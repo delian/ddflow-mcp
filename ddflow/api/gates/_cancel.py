@@ -23,6 +23,9 @@ from ...services.procs.ledger import descends
 from .._base import _load
 from ._query import sweep_dead_runs
 
+#: The name a review of an item runs under, whichever gates it is for (`api.review.gate`).
+REVIEW = "review"
+
 
 def caller(log, cfg) -> C.Owner:
     """The caller as a run's owner is recorded: its name, whether that was given, its session."""
@@ -47,9 +50,15 @@ def cancel(repo: Path, item: str, gate: str, *, agent: str = "") -> O.Outcome:
     runs = [m for m in RUN.live_runs(repo, item) if m.gate == gate]
     if not runs:
         what = "" if item in st.items else f"no such item {item!r}; "
+        also = (
+            f". The item is being reviewed: `ddflow gate cancel {item} {REVIEW}` ends that whole "
+            "review, for every gate it is for"
+            if gate != REVIEW and any(m.gate == REVIEW for m in RUN.live_runs(repo, item))
+            else ""
+        )
         return O.nothing(
             "gate.cancel",
-            f"{what}no run of {gate} on {item} is going on this host: nothing to cancel",
+            f"{what}no run of {gate} on {item} is going on this host: nothing to cancel{also}",
             gate=gate,
         )
     me, person = caller(log, cfg), not agent_marker(agent)
@@ -120,4 +129,6 @@ def _ended(
             f"{C.GRACE_S:g}s. Look again with `ddflow gate status {item}`.",
             **data,
         )
-    return O.ok("gate.cancel", outcome="unavailable", **data)
+    # a review records each of its gates itself: partial where a reviewer had finished some
+    outcome = "cancelled" if gate == REVIEW else "unavailable"
+    return O.ok("gate.cancel", outcome=outcome, **data)
