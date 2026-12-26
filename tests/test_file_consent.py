@@ -91,6 +91,15 @@ def test_a_call_over_mcp_is_an_agents(bare):
     assert out.exit == 3 and "consent" in out.reason
 
 
+def test_a_command_that_cannot_work_says_so_and_does_not_ask(bare):
+    before = files(bare)
+    out = setup(bare, A.Adoption(agents="claude,nosuch"), agent="bob")
+    assert out.exit == 1 and "nosuch" in out.reason and "consent" not in out.reason
+    out = setup(bare, A.Adoption(agents="claude", refresh_docs=True), agent="bob")
+    assert out.exit == 1 and "has not been adopted" in out.reason
+    assert files(bare) == before
+
+
 def test_a_docs_refresh_does_not_put_the_block_back_unasked(bare):
     assert run_cli(bare, "adopt", "--agents", "codex")[0] == 0
     (bare / ".ddflow/config.toml").write_text("")  # an install from before consents were recorded

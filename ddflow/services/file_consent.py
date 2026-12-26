@@ -31,7 +31,7 @@ from . import configwrite as CW
 from . import harnessreg as HR
 from . import hookwriters as HW
 from .adapters import managed_files_consented
-from .adopt import AGENT_TARGETS, NATIVE_RULES, adopted_agents
+from .adopt import AGENT_TARGETS, NATIVE_RULES, adopted_agents, has_been_adopted
 from .adopt._aider import _aider_lists_agents_md
 from .adopt._docs import _wants_claude_pointer
 from .adopt._scaffold import CONSENT_KEY, consents_in, consents_literal
@@ -96,13 +96,19 @@ def rules_files(root: Path, ids: Iterable[str]) -> list[str]:
 
 
 def adopt_files(root: Path, ids: Iterable[str], *, hooks: bool = True) -> list[str]:
-    """Every file `adopt` writes for these agents that another tool may write too."""
+    """Every file `adopt` writes for these agents that another tool may write too; none when it
+    does not know one of them, for then it refuses before it writes."""
     ids = list(ids)
+    if any(i not in AGENT_TARGETS for i in ids):
+        return []
     return rules_files(root, ids) + mcp_files(ids) + (hook_files(ids) if hooks else [])
 
 
 def refresh_files(root: Path, docs_dir: str, skip: Iterable[str]) -> list[str]:
-    """What `adopt --refresh-docs` writes: the instruction files of the adopted agents."""
+    """What `adopt --refresh-docs` writes: the instruction files of the adopted agents,
+    none in a project it refuses because ddflow was never adopted there."""
+    if not has_been_adopted(root, docs_dir=docs_dir):
+        return []
     off = set(skip)
     return rules_files(root, [a for a in adopted_agents(root, docs_dir=docs_dir) if a not in off])
 
