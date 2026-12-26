@@ -490,7 +490,7 @@ def dispatch(
     free = max(0, min(c.flight_slots, c.tree_slots))
 
     w = Weights.from_config(cfg)
-    templates, _notes = T.load(repo / cfg.swarm.launch_templates_file)
+    templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
     lanes: list[score.Lane] = []
     for name in sorted(templates):
         src = _lane_source(repo, cfg, st, name, now)

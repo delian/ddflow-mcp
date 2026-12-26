@@ -89,3 +89,10 @@ def test_every_view_says_the_same_of_a_lane_that_waits_for_its_gate(lapsed):
     finally:
         running.clear_started(marker)
     assert _said(lapsed) == stopped
+
+
+def test_the_plan_takes_the_repository_as_text_too(repo):
+    """As it did before: callers hand on what they were given."""
+    assert run_cli(repo, "init")[0] == 0
+    plan = importlib.import_module("ddflow.api.dispatch").dispatch
+    assert plan(str(repo), mode="plan").exit == plan(repo, mode="plan").exit
