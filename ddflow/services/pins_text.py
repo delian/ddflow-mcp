@@ -81,15 +81,14 @@ def _rows(block: str) -> list[list[str]]:
     return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
 
 
-def _tallies(about: str, tables: list[list[list[str]]], varied: bool) -> list[tuple[int, ...]]:
+def _tallies(about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
     """What a number followed by the words ``about`` counts, as its count in each of ``tables``:
     the sections (`a` of `a.one`) or the rows with a value the words name ("2 in the `core` tier"),
-    else the rows. A number that never ``varied`` counts the rows only when the words name what
-    ddflow counts: "Mode 2" beside two rows is no total."""
+    or, when they name what ddflow counts, the rows: "Mode 2" beside two rows is no total."""
     if re.match(r"\W*sections?\b", about):
         return [tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables)]
     named = {(n, c) for t in tables for r in t for n, c in enumerate(r) if c and f"`{c}`" in about}
-    total = varied or re.match(rf"\W*(?:\w+ )?{_THINGS}", about)
+    total = re.match(rf"\W*(?:\w+ )?{_THINGS}", about)
     return [
         *(
             tuple(sum(r[n : n + 1] == [c] for r in rows) for rows in tables)
@@ -119,7 +118,7 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
             return line
         words = _NUMBER.split(line)[1:]
         new = iter(
-            next((t[-1] for t in _tallies(about, tables, len(set(at)) > 1) if t[:-1] == at), at[0])
+            next((t[-1] for t in _tallies(about, tables) if t[:-1] == at), at[0])
             for about, at in zip(words, zip(*said, strict=True), strict=True)
         )
         return _NUMBER.sub(lambda _: str(next(new)), line)

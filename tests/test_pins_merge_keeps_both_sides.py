@@ -381,6 +381,18 @@ def test_a_number_that_never_changed_is_a_total_only_when_it_says_of_what(line):
     assert (out.decode(), conflicted) == (want, False)
 
 
+def test_a_setting_that_happens_to_follow_the_row_count_is_no_total():
+    rows = ["| `a` | 1 |", "| `b` | 1 |"]
+    three = (
+        _text("Mode 3 is enabled", *HEAD, *rows, "| `x` | 1 |"),
+        _text("Mode 2 is enabled", *HEAD, *rows),
+        _text("Mode 4 is enabled", *HEAD, *rows, "| `y` | 1 |", "| `z` | 1 |"),
+    )
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    added = (f"| `{k}` | 1 |" for k in "xyz")
+    assert (out.decode(), conflicted) == (_text("Mode 3 is enabled", *HEAD, *rows, *added), False)
+
+
 @pytest.mark.parametrize("gone", ["ours", "theirs", "both"])
 @pytest.mark.parametrize("changed", [False, True])
 def test_a_block_that_was_removed_does_not_come_back(gone, changed):
