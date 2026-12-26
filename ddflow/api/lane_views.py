@@ -15,6 +15,7 @@ from types import MappingProxyType
 from ..adapters import proc as PROC
 from ..adapters import procscan as PS
 from ..core import outcome as O
+from ..core.clock import epoch
 from ..infra import worktree as W
 from ..services import approval as AP
 from ..services import coordinator_view as CV
@@ -357,8 +358,14 @@ def external_rows(repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAU
 
 
 def _live_run(repo: Path):
-    """The liveness probe of the no-claim view: a live pid in the live-run registry."""
-    return lambda item: bool(item) and bool(running.live_runs(repo, item))
+    """The liveness probe of the lanes: since when the newest live pid that the live-run registry
+    has for an item runs (0: none; one with an unreadable start runs since for ever)."""
+
+    def since(item: str) -> float:
+        runs = running.live_runs(repo, item) if item else []
+        return max((epoch(m.at, default=1.0) for m in runs), default=0.0)
+
+    return since
 
 
 def _ended(data: dict, events, cfg) -> O.Outcome:
