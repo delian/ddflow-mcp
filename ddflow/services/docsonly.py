@@ -19,6 +19,7 @@ from ..infra import worktree as W
 from . import commentsyntax as CS
 from . import testreach as TR
 from .ci import testscope_reads as READS
+from .ownspan import branch_paths, landed_spans, own_fork
 from .pyinert import _ast_unchanged, _is_regular, _mode, _py_ast_equal, _show  # noqa: F401
 from .testselect import is_test_file, run_command
 
@@ -77,10 +78,32 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     kind = _trivial_kind_raw(item, cfg, repo, paths)
     if kind in ("", "python") or not paths:
         return kind
-    tree = _item_tree(item, repo)
-    if tree is not None and _foreign_reader(cfg, tree, list(paths)):
+    tree, asked = _item_tree(item, repo), list(paths)
+    if item.landed_after and repo is not None:
+        # the tests that read it are the repository's now, and the range leaves out what the base had
+        own = branch_paths(item, repo)
+        if own is None or _tests_edited(cfg, repo):
+            return ""
+        tree, asked = repo, sorted({*paths, *own})
+    if tree is not None and _foreign_reader(cfg, tree, asked):
         return ""
     return kind
+
+
+def _tests_edited(cfg: Config, repo) -> bool:
+    """Whether a tracked file in this checkout that is a test, or whose committed version holds one or
+    embeds a document, differs from its commit: what reads the change cannot be told from the files
+    then. True when git cannot answer."""
+    edited = GIT.paths(repo, "diff", "--name-only", "--no-renames", "HEAD")
+    if edited is None:
+        return True
+    st = CS.settings(cfg)
+    return any(
+        _is_test_source(p, st)
+        or _HOLDS_TEST.search((_show(repo, "HEAD", p) or b"").decode("utf-8", "replace"))
+        for p in edited
+        if not is_log_layer(p)
+    )
 
 
 def _foreign_reader(cfg: Config, tree: Path, paths: list[str]) -> bool:
@@ -118,49 +141,6 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
     return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
-def _merged_side_work(tree: Path, start: str, base: str) -> bool:
-    """Whether the branch merged anything but the base since ``start``: work of a side branch is
-    the item's too, and the base may hold it already under a merge of its own. True when git
-    cannot answer."""
-    merges = W.git(tree, "rev-list", "--first-parent", "--merges", "--parents", "HEAD", f"^{start}")
-    if not merges.ok:
-        return True
-    joined = {p for line in merges.out.splitlines() for p in line.split()[2:]}
-    if not joined:
-        return False
-    mainline = W.git(tree, "rev-list", "--first-parent", base, f"^{start}")
-    return not mainline.ok or not joined <= set(mainline.out.split())
-
-
-def _own_fork(item: Item, tree: Path, base: str) -> str:
-    """The commit this item's own change starts from in ``tree`` (fork..HEAD is that change), or ""
-    when the tree cannot show it. Judged against the tip of the base instead, a change that is on
-    the base by then read as unchanged, however it got there (B42815fb116). "" once the item
-    landed, in the primary checkout on a branch other than the item's, when HEAD is inside the
-    base, when part of the branch is on the base or its start is unknown, and when git cannot
-    answer: the change is then not trivial."""
-    if item.merged_sha or item.landed_after:
-        return ""
-    if not item.worktree:
-        branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
-        if not (branch.ok and item.branch and branch.out == item.branch):
-            return ""
-    if not item.base_sha:  # an adopted or imported tree: where its work began is not on record
-        return ""
-    own = ("rev-list", "--first-parent", "--count", "HEAD", f"^{item.base_sha}")
-    every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
-    if not (every.ok and left.ok and every.out == left.out):
-        return ""  # part of it is on the base unrecorded: what is left is not the whole change
-    if _merged_side_work(tree, item.base_sha, base):
-        return ""
-    head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
-    if not (head.ok and fork.ok) or fork.out == head.out:
-        return ""
-    # a base whose history was rewritten since shares only an older commit, which is not the start
-    since = W.git(tree, "merge-base", "--is-ancestor", item.base_sha, fork.out)
-    return fork.out if since.ok else ""
-
-
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
     "comment" (format-only or comment-only code, beside any documents), "docstring" (as
@@ -181,6 +161,8 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     st = CS.settings(cfg)
     if st.tier == "off":
         return ""
+    if item.landed_before and item.landed_after and repo is not None:
+        return _landed_kind(item, cfg, repo, paths, st)
     tree = _item_tree(item, repo)
     if tree is None:
         # No tree to inspect: a pure path-list judgement. Uncommitted work lives in a
@@ -193,21 +175,58 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
         return "python" if st.tier == "python" else "docs"
     if st.tier == "docs":  # a source edit, a comment included, is code
         return ""
-    base = item.base or W.default_branch(repo)
-    fork = _own_fork(item, tree, base)
+    return _unlanded_source_kind(item, cfg, repo, tree, paths, st)
+
+
+def _unlanded_source_kind(
+    item: Item, cfg: Config, repo, tree: Path, paths: list[str], st: CS.Settings
+) -> str:
+    """The kind of a change to source files in the item's own ``tree``: its committed change from
+    where it left the base; an uncommitted edit of a changed file fails closed."""
+    if item.merged_sha or item.landed_after:  # landed, and which commits did it is not on record
+        return ""
+    fork = own_fork(item, tree, item.base or W.default_branch(repo))
     if not fork:
         return ""
-    if st.tier == "python":
-        return _shipped_python_tier(tree, fork, paths)
-    return _is_format_or_comment(tree, fork, paths, _inert_paths(cfg, paths, st), st)
-
-
-def _shipped_python_tier(tree, base: str, paths: list[str]) -> str:
-    """The tier as it was before the knob: "python" when every changed path is a Python file with
-    the same parse tree (comments are not read), committed, else ""."""
+    # `:(literal)` on each path: `git diff` path args are glob patterns too, so a tracked
+    # file that does not glob-match its own name (``[a].py`` as a char class) would read as
+    # an empty diff and skip the dirty fail-close.
     tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
-    same = tracked.ok and not tracked.out.strip()
-    return "python" if same and _ast_unchanged(tree, base, paths, directive=None) else ""
+    if not tracked.ok or tracked.out.strip():
+        return ""
+    kind = _span_kind(cfg, tree, (fork, "HEAD", paths), st)
+    return "" if kind == "docs" else kind  # no code at all: `diff_is_docs_only` has answered for it
+
+
+def _landed_kind(item: Item, cfg: Config, repo, paths: list[str], st: CS.Settings) -> str:
+    """The kind of a change that landed, judged on exactly the commits that landed, by the rules
+    of an unlanded one (operator, Q01ea505abb). What lies uncommitted in a checkout by now is not
+    the item's."""
+    if diff_is_docs_only(item, cfg, paths, repo):
+        return "python" if st.tier == "python" else "docs"
+    if st.tier == "docs":
+        return ""
+    kinds = [_span_kind(cfg, repo, span, st) for span in landed_spans(item, repo, paths)]
+    if not kinds or not all(kinds):
+        return ""
+    # one span may hold documents only, not all: `diff_is_docs_only` has answered for those, or the
+    # project pinned a pipeline of its own for tasks and keeps it whole
+    return next((k for k in ("docstring", "comment", "python") if k in kinds), "")
+
+
+def _span_kind(cfg: Config, tree, span: tuple[str, str, list[str]], st: CS.Settings) -> str:
+    """How the committed change ``span`` (old, new, paths) alters no behavior, "" when it may."""
+    old, new, paths = span
+    if st.tier == "python":  # the tier as it was before the knob: comments are not read
+        return "python" if _ast_unchanged(tree, old, paths, directive=None, head=new) else ""
+    inert = _inert_paths(cfg, paths, st)
+    code = [p for p in paths if p not in inert]
+    kinds = [_path_kind(tree, (old, new), p, st) for p in code]
+    if not all(kinds):
+        return ""
+    if not kinds:
+        return "docs"
+    return "docstring" if "docstring" in kinds else "comment"
 
 
 def _inert_paths(cfg: Config, paths: list[str], st: CS.Settings) -> set[str]:
@@ -227,51 +246,29 @@ def _inert_paths(cfg: Config, paths: list[str], st: CS.Settings) -> set[str]:
     }
 
 
-def _is_format_or_comment(
-    tree, base: str, paths: list[str], inert: set[str], st: CS.Settings
-) -> str:
-    """ "comment" or "docstring" when the item's own committed change to ``paths`` is format-only,
-    comment-only or (the latter) docstring-only code beside ``inert`` paths, else "". Uncommitted
-    edits fail closed (only the committed change is judged), and so does a new file among the
-    code (a file absent at ``base`` has no readable base side)."""
-    code = [p for p in paths if p not in inert]
-    if not code:
-        return ""
-    # `:(literal)` on each path: `git diff` path args are glob patterns too, so a tracked
-    # file that does not glob-match its own name (``[a].py`` as a char class) would read as
-    # an empty diff and skip the dirty fail-close. Literal-match the dirty check the same
-    # way `_mode` matches the mode check.
-    tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
-    if not tracked.ok or tracked.out.strip():
-        return ""
-    kinds = [_path_kind(tree, base, p, st) for p in code]
-    if not all(kinds):
-        return ""
-    return "docstring" if "docstring" in kinds else "comment"
-
-
-def _path_kind(tree, base: str, path: str, st: CS.Settings) -> str:
+def _path_kind(tree, span: tuple[str, str], path: str, st: CS.Settings) -> str:
     """ "comment", "docstring" or "" for one changed source file: Python by its parse tree, any
     other language `commentsyntax` describes by its whole-line-comment rule, an unknown language
     as code. A file that is no regular file, changed mode, is new or unreadable is code."""
+    base, head = span
     syn = CS.syntax_for(path, st.syntaxes)
     if syn is None:
         return ""
-    if not _is_regular(tree, base, path) or not _is_regular(tree, "HEAD", path):
+    if not _is_regular(tree, base, path) or not _is_regular(tree, head, path):
         return ""
-    if _mode(tree, base, path) != _mode(tree, "HEAD", path):
+    if _mode(tree, base, path) != _mode(tree, head, path):
         return ""
     if syn.exact == "python":
-        if _ast_unchanged(tree, base, [path], directive=st.directive):
+        if _ast_unchanged(tree, base, [path], directive=st.directive, head=head):
             return "comment"
-        if _ast_unchanged(tree, base, [path], docstrings=True, directive=st.directive):
+        if _ast_unchanged(tree, base, [path], docstrings=True, directive=st.directive, head=head):
             # a doctest (`>>>`) in either version is executed by the project's own runner
-            both = (_show(tree, base, path) or b"") + (_show(tree, "HEAD", path) or b"")
+            both = (_show(tree, base, path) or b"") + (_show(tree, head, path) or b"")
             return (
                 "" if any(m.encode() in both for m in CS.EXECUTED_EXAMPLE_MARKERS) else "docstring"
             )
         return ""
-    before, after = _show(tree, base, path), _show(tree, "HEAD", path)
+    before, after = _show(tree, base, path), _show(tree, head, path)
     if before is None or after is None:
         return ""
     try:
@@ -280,13 +277,14 @@ def _path_kind(tree, base: str, path: str, st: CS.Settings) -> str:
         return ""
 
 
-def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
+def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None, repo=None) -> bool:
     """Did this TASK change only documents (every ACTUAL changed path inside
     `[gates].doc_globs`)? Then it runs the doc pipeline: a research or docs task made through
     the MCP, which has no `--kind`, has no code for `unit_tests` or an independent reviewer to
     judge (B-research-task-cannot-complete-docs-only). The ACTUAL diff decides, never the
     declared globs (B-na-required-gate): no readable diff, an empty one, a promotion and a
-    phase are never docs-only. A `research` item whose kind the project pinned in
+    phase are never docs-only. With a ``repo``, a landed item's own branch is asked too: code of
+    its that the base held already is not in ``paths``. A `research` item whose kind the project pinned in
     `[gates].kind_pipelines` keeps that pipeline."""
     if item.kind not in ("task", "research") or item.kind in cfg.gates.kind_pipelines:
         return False
@@ -295,9 +293,17 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
     # ddflow's own log layer (event shards, blobs) is no code either, once the project opts in;
     # its config is a deliverable
     log = CS.settings(cfg).tier in CS.OPTED_IN
-    return all(
-        (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths
-    )
+
+    def documents(found: list[str]) -> bool:
+        return all(
+            (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs)
+            for p in found
+        )
+
+    if not documents(paths):
+        return False
+    own = [] if repo is None else branch_paths(item, repo)
+    return own is not None and documents(own)
 
 
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
@@ -416,7 +422,9 @@ def tests_reading(
     }
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
-    listed = GIT.files(tree, "all") or []
+    listed = GIT.files(tree, "all")
+    if listed is None:  # no reader found is not "no test reads it": the run must not be narrowed
+        return picked, {"(the test files)": "git could not list them, so any may read the change"}
     tests = [p for p in sorted(set(listed)) if _is_test_source(p, st)]
     found, cut = READS.readers(
         READS.build(tree, [t for t in tests if t.endswith(".py")]), code,
@@ -535,7 +543,7 @@ def pipeline_by_diff(
         return gates, None
     paths = diff()
     chosen = gates
-    if diff_is_docs_only(item, cfg, paths):
+    if diff_is_docs_only(item, cfg, paths, repo):
         # Documents-only is a claim about the committed DIFF alone (all its paths are docs),
         # so it does not fail closed on uncommitted work: `diff_is_trivial` below is the one
         # that checks for an untracked or dirty file beside the change, because only the

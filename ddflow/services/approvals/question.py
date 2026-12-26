@@ -222,26 +222,52 @@ def split_recommended(options: list[str]) -> tuple[list[str], str]:
     return out, rec
 
 
-def recommendations(row: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """``(author, "relayer: " or "", "X, because Y")`` of each recommendation on the ask: a
-    question's own record, or an approval's requester and relayer (services/approvals/advice)."""
-    given = [(row.get("advice"), ""), (row.get("relay_advice"), "relayer: ")]
+def advised(row: dict[str, Any]) -> list[dict[str, str]]:
+    """Each recommendation on the ask as ``{by, role, recommend, why}``: a question's own record, or
+    an approval's requester and relayer (services/approvals/advice)."""
+    given = [(row.get("advice"), "requester"), (row.get("relay_advice"), "relayer")]
     if row.get("type") == QUESTION:
-        given = [(record_of(row), "")]
+        given = [(record_of(row), "requester")]
     return [
-        (
-            rec.get("by") or row["requested_by"],
-            role,
-            f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else ""),
-        )
+        {
+            "by": str(rec.get("by") or row["requested_by"]),
+            "role": role,
+            "recommend": str(rec["recommend"]),
+            "why": str(rec.get("why") or ""),
+        }
         for rec, role in given
         if rec and rec.get("recommend")
     ]
 
 
+def recommendations(row: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """``(author, "relayer: " or "", "X, because Y")`` of each of `advised`: the text is the
+    author's words, for a caller that fences it."""
+    return [
+        (
+            r["by"],
+            "relayer: " if r["role"] == "relayer" else "",
+            r["recommend"] + (f", because {r['why']}" if r["why"] else ""),
+        )
+        for r in advised(row)
+    ]
+
+
 def recommendation(row: dict[str, Any]) -> str:
-    """All of `recommendations` on one line, or ""."""
-    return "; ".join(role + text for _by, role, text in recommendations(row))
+    """All of `advised` on one line, or "". Each names its author, and an author's own words are
+    quoted, so no text can pass for a second recommendation (Ba6793e2b24)."""
+
+    def said(r: dict[str, str]) -> str:
+        who = f"relayer {r['by']}" if r["role"] == "relayer" else r["by"]
+        # an approval's choice is one of two fixed words; a question's is the asker's text
+        choice = _quoted(r["recommend"]) if row.get("type") == QUESTION else r["recommend"]
+        return f"{who}: {choice}" + (f", because {_quoted(r['why'])}" if r["why"] else "")
+
+    return "; ".join(map(said, advised(row)))
+
+
+def _quoted(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
 
 
 def waiting_on(state, agent: str, item: str, now: float) -> list[str]:

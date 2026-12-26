@@ -167,7 +167,7 @@ def test_cli_files_and_renders_the_recommendation(repo):
     _c, pend, _e = run_cli(repo, "approvals", "pending")
     assert "sqlite, because it needs no server" in pend
     _c, log, _e = run_cli(repo, "approvals", "log")
-    assert qid in log and "recommended: sqlite, because it needs no server" in log
+    assert qid in log and '"sqlite", because "it needs no server"' in log
     out = AH.approvals_ask(repo, qid)
     body = json.dumps(out.data["input"])
     assert "recommended by the asker: it needs no server" in body
@@ -205,7 +205,9 @@ def test_the_mcp_ask_has_no_new_parameter_and_still_carries_a_recommendation(rep
     )
     assert out.exit == 0
     (row,) = [r for r in _asks(repo).values() if r["type"] == Q.QUESTION]
-    assert row["options"] == ["a", "b"] and Q.recommendation(row) == "a, because it is smaller"
+    assert row["options"] == ["a", "b"] and Q.recommendation(row) == (
+        'lane-a: "a", because "it is smaller"'
+    )
     got = mcp.Server(repo, called_from=repo).handle(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     )
