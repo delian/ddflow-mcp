@@ -11,7 +11,19 @@ The driver is `templates/drivers/implement-phase.md`. Read and follow it in full
 2. **Subagents.** Codex 0.172.0 offers the model `spawn_agent` / `wait_agent` (seen in a probe,
    semantics unverified); parallel Codex processes are the verified route, and ddflow's leases make
    that safe.
-3. **Asking the operator.** Plain text, then stop.
+3. **Asking the operator.** ddflow does not read a typed answer from this harness. Post the
+   request at once as plain text with the command the operator can run in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'` (ITEM is the task that waits). Only when nothing else is left to do, put it in
+   `request_user_input_async` where your session offers it, then run
+   `ddflow approvals attest ID`, which records the answer.
 4. **File references.** Plain paths.
 5. **Instructions file.** Codex reads `AGENTS.md` — point it at the canonical driver.
 6. **Sandboxing.** Codex may run with restricted filesystem access. Worktrees are created

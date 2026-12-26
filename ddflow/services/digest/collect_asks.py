@@ -8,6 +8,8 @@ from __future__ import annotations
 from shlex import quote
 from typing import Any
 
+from ..approvals import hints as HI
+from ..approvals import sites as SITES
 from ..ask import engine as E
 from . import entry as N
 from .sources import SOURCES
@@ -71,9 +73,17 @@ def _entries(st, cfg, now, kind: str) -> list[N.Entry]:
                 command=(
                     f"ddflow approvals answer {rid} --text '<answer>'"
                     if is_q
-                    else f"ddflow approvals approve {rid}"
+                    else HI.terminal_answer(rid, row["min_level"]).strip("`")
+                    if row["min_level"] <= SITES.L1
+                    else f"ddflow approvals show {rid}"
                 ),
-                answer="" if is_q else f"approve or deny request {rid}",
+                answer=(
+                    ""
+                    if is_q
+                    else f"approve or deny request {rid}"
+                    if row["min_level"] <= SITES.L1
+                    else HI.terminal_answer(rid, row["min_level"])
+                ),
                 blocks=[item] if item in st.items else [],
                 agents=[who],
                 chat_ref="" if is_q else row["id"],
