@@ -13,7 +13,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -32,11 +31,26 @@ posix = pytest.mark.skipif(
 )
 
 
-def _launch(repo: Path, *extra: str, detach: bool = True) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+#: The launcher's watch bound in these end-to-end runs. The shipped 15 s is what a loaded host
+#: can spend just starting the launched process; past it the launcher rightly says `waiting`,
+#: which is not what these tests are about (Bc8ead22998).
+WATCH_S = 150.0
+_LAUNCHER = (
+    "from ddflow.api import jobs\n"
+    f"jobs.watch_detached.__kwdefaults__['watch_s'] = {WATCH_S}\n"
+    "from ddflow.surfaces.startup import main\n"
+    "raise SystemExit(main())\n"
+)
+
+
+def _launch(
+    repo: Path, *extra: str, detach: bool = True, pythonpath: Path | None = None
+) -> subprocess.CompletedProcess:
+    paths = [str(p) for p in (pythonpath, Path(__file__).resolve().parents[1]) if p]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
     env.pop("DDFLOW_AGENT", None)
     return subprocess.run(
-        [sys.executable, "-m", "ddflow", *extra, "--repo", str(repo), "review", "T1", "--gate",
+        [sys.executable, "-c", _LAUNCHER, *extra, "--repo", str(repo), "review", "T1", "--gate",
          "critic", "--branch", "feat", *(["--detach"] if detach else [])],
         capture_output=True, text=True, env=env, timeout=180,
     )  # fmt: skip
@@ -78,15 +92,34 @@ def test_under_json_an_at_once_refusal_is_the_json_body(repo, tmp_path):
 @posix
 def test_a_review_that_starts_returns_once_it_started_not_when_it_ends(repo, tmp_path):
     _setup(repo, tmp_path)
-    (tmp_path / "slow").write_text("40")  # the reviewer works 40 s after the review started
-    t0 = time.monotonic()
+    # Longer than the launch's own 180 s timeout: a launcher that joined the review fails there.
+    (tmp_path / "slow").write_text("600")
     p = _launch(repo, "--json")
-    elapsed = time.monotonic() - t0
     assert p.returncode == 0, (p.stdout, p.stderr)
     body = json.loads(p.stdout)
     assert body["state"] == "started", body
-    assert elapsed < 30, f"the launcher waited {elapsed:.1f} s: it joined the review"
+    assert J.alive(body["pid"]), "the launcher waited for the review to end: it joined it"
     os.killpg(body["pid"], 15)
+
+
+@posix
+def test_a_startup_slower_than_the_shipped_watch_bound_is_still_seen_to_start(repo, tmp_path):
+    """Bc8ead22998: on a loaded host the launched run took longer than DETACH_WATCH_S to reach
+    its first reviewer, and the end-to-end tests read the honest 'waiting' as a failure."""
+    _setup(repo, tmp_path)
+    (tmp_path / "slow").write_text("600")
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(
+        "import time\n"
+        "argv = open('/proc/self/cmdline', 'rb').read().split(b'\\0')\n"
+        "if b'review' in argv and b'--detach' not in argv:\n"
+        f"    time.sleep({AJ.DETACH_WATCH_S + 3})\n"
+    )
+    p = _launch(repo, "--json", pythonpath=hook)
+    body = json.loads(p.stdout)
+    os.killpg(body["pid"], 15)
+    assert body["state"] == "started", body
 
 
 # --- the watch, with a fake clock and a fake liveness probe ---------------------------------------
