@@ -18,6 +18,7 @@ from ...core import digest as D
 from ...core.events import Event
 from ...core.gcpause import paused
 from .. import fsio
+from ._dead_temps import collect_dead_temps
 from ._memo import (  # noqa: F401  (read_memo, reads_once: re-exported)
     _READ_MEMO,
     READ_LOCK,
@@ -188,7 +189,8 @@ class _ReadMixin:
         """Remove the snapshots of other code untouched for `[log].snapshot_stale_days`, and the
         pre-fingerprint `read-snapshot.bin` once it is that old; then, while all snapshots
         together exceed `max_bytes` (default `[log].snapshot_max_mb`), the oldest of the
-        others. Best effort."""
+        others; and what killed writes left (`collect_dead_temps`). Best effort."""
+        collect_dead_temps(self.dir.parent / "local", self.log_cfg.snapshot_stale_days)
         stem = SNAPSHOT_FILE.removesuffix(".bin")
         cutoff = time.time() - self.log_cfg.snapshot_stale_days * 86400
         if max_bytes is None:
@@ -235,6 +237,7 @@ class _ReadMixin:
         ):  # bounded: a sweep repeated for a forgotten dir is harmless
             _SNAP_SWEPT.clear()
         _SNAP_SWEPT.add(self.dir)
+        collect_dead_temps(self.dir.parent / "local", self.log_cfg.snapshot_stale_days)
         stem = SNAPSHOT_FILE.removesuffix(".bin")
         for f in (self.dir.parent / "local").glob(f"{stem}*.bin"):
             if re.fullmatch(rf"{re.escape(stem)}(-[0-9a-f]{{16}})?\.bin", f.name):
