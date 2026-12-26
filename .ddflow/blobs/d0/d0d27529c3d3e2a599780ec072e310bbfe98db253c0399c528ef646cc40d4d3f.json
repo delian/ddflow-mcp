@@ -1,0 +1,1 @@
+{"ids":["tests/test_gate_output_evidence.py::test_gate_record_keeps_the_output_file_it_digests","tests/test_upgrade_apply_core.py::test_applying_hooks_installs_them_backs_up_and_records","tests/test_gate_evidence_once.py::test_record_with_an_output_file_keeps_the_same_evidence_and_its_own_extras"],"sha":"b69e82c605940a0f7542271f170e694c25b3be7b"}

@@ -15,7 +15,8 @@ Only the items below differ.
    mapping `tier:fast|balanced|deep` to model choice, and a re-read of `next` after each
    merge or park. Keep the wave alive until each dispatched window/terminal has exited
    (merged or parked) and `ddflow next` reports no ready and no held/blocked; stop only on
-   that empty scope or a question/operator gate. Within one request run the gates — merge or
+   that empty scope or when
+   everything left waits for the operator (see 4). Within one request run the gates — merge or
    park — re-reading `next` after each until the scope is empty; end the request with
    `ddflow_next` and `ddflow_cadence` output only as the handoff to the next invocation.
    Nothing persists between requests, so printing the handoff IS the restart point, and the
@@ -24,7 +25,17 @@ Only the items below differ.
 3. **Subagents.** None with worktree isolation. For parallelism open a second window on
    the same repo, or run another agent in a terminal; ddflow's leases coordinate
    *processes*, so each claims its own item and gets its own worktree.
-4. **Asking the operator.** Ask in chat and stop.
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'` (ITEM is the task that waits).
 5. **Where the rules live.** `AGENTS.md`. VS Code has no rules format of its own.
 
 ## MCP registration

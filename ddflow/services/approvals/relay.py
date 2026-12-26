@@ -24,6 +24,7 @@ from ...core.model import fold
 from ..ask import engine as E
 from ..logview import transaction_state
 from . import harness as H
+from . import hints
 
 #: The AskUserQuestion tool takes at most this many questions in one call.
 MAX_QUESTIONS = 4
@@ -145,8 +146,11 @@ def batch(
         "typed": [
             {
                 "id": r["id"],
-                "say": f"approve {r['id']} <first {cfg.approvals.min_digest_chars}+ digest characters>"
-                f" (or deny ...) typed in the person's own chat; `ddflow approvals show {r['id']}`",
+                "say": hints.typed_only(
+                    r["id"],
+                    f"{cfg.approvals.min_digest_chars}+ ",
+                    "ddflow approvals relay --attest",
+                ),
             }
             for r in typed
         ],
