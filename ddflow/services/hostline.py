@@ -42,7 +42,7 @@ def host_line(
     if not cfg.resources.surface_line:
         return ""
     injected = probe is not None
-    marks = RP.marks_from(cfg.schedule.signals, RP.section_of(cfg))
+    marks = RP.marks_of(cfg)
     key = (str(repo), repr(marks))  # another config's marks judge the same reading differently
     with _lock:  # lookup, read and store are one critical section: one sample per window
         hit = _cache.get(key)
@@ -90,7 +90,7 @@ def doctor_notes(repo: Path, cfg: Any, probe: HostResources | None = None) -> li
         probe = hostprobe.default_probe(repo, repo / ".ddflow" / "worktrees")
         probe.timeout_s = _READ_BUDGET_S  # type: ignore[attr-defined]
     reading = probe.read()
-    judged = pressure(reading, RP.marks_from(cfg.schedule.signals, RP.section_of(cfg)))
+    judged = pressure(reading, RP.marks_of(cfg))
     notes = [compact(reading, judged)] if judged.level != "ok" else []
     missing = [f for f in FIELDS if getattr(reading, f) is None]
     if missing:
