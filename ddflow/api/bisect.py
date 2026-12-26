@@ -11,10 +11,11 @@ import re
 from pathlib import Path, PurePath
 from typing import Any
 
-from ..config import csv_list
+from ..config import Config, csv_list
 from ..core import outcome as O
 from ..infra import worktree as W
 from ..services import bisect as B
+from ..services import forbidden_runners as FR
 from ..services.ci import member_probe as MP
 from ._base import _load
 
@@ -145,6 +146,7 @@ def bisect(
     repeat: int = 1,
     max_runs: int = 200,
     members: str = "",
+    agent: str = "",
 ) -> O.Outcome:
     """Find which earlier test file makes `victim` fail only after it.
 
@@ -159,6 +161,8 @@ def bisect(
     """
     if not victim.strip():
         return O.failed("bisect", "name the victim: the test that fails only in full-suite order")
+    if why := FR.refused(cmd, Config.load(repo), agent=agent, cwd=repo, runs_suites=True):
+        return O.refused("bisect", why)
     if members:
         return _members(repo, victim, cmd, members, timeout_s, max_runs)
     runs: list[B.Run] = []
