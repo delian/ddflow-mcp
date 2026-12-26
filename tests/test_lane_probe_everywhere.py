@@ -78,17 +78,38 @@ def _said(repo) -> dict[str, str]:
     }
 
 
+def _offers(repo) -> list[str]:
+    """What dispatch tells another agent to do about the item, in both forms of its answer."""
+    data = importlib.import_module("ddflow.api.dispatch").dispatch(repo, agent="boss").data
+    rows = [*data["starts"], *data["actions"], *data["moves"]]
+    return [str(r) for r in rows if "X" in (r.get("item"),) or r.get("lane") == "holder"]
+
+
 def test_every_view_says_the_same_of_a_lane_that_waits_for_its_gate(lapsed):
     stopped = _said(lapsed)
     assert S.WORKING not in stopped.values(), "nothing runs, and its lease ran out"
     marker = running.mark_started(lapsed, "X", "ci")  # as a gate run or a review does
     try:
         assert set(_said(lapsed).values()) == {S.WORKING}
-        dispatch = importlib.import_module("ddflow.api.dispatch").dispatch(lapsed, mode="plan")
-        assert "holder" not in str(dispatch.data.get("moves"))
+        assert _offers(lapsed) == [], "its own gate runs: nobody else is to touch the item"
     finally:
         running.clear_started(marker)
     assert _said(lapsed) == stopped
+    assert _offers(lapsed), "nothing runs any more: now it is to be recovered"
+
+
+def test_a_ready_item_whose_gate_still_runs_is_not_offered(repo):
+    """Given back while its gate was running: the queue calls it ready, the run is not over."""
+    assert run_cli(repo, "init")[0] == 0
+    run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
+    assert _offers(repo), "it is free"
+    marker = running.mark_started(repo, "X", "ci")
+    try:
+        assert _offers(repo) == []
+        assert "claim X" not in run_cli(repo, "next", agent="boss")[1]
+    finally:
+        running.clear_started(marker)
+    assert _offers(repo) and "X" in run_cli(repo, "next", agent="boss")[1]
 
 
 def test_the_plan_takes_the_repository_as_text_too(repo):

@@ -126,7 +126,7 @@ from .lane_chains import lane_chains
 from .lifecycle.planning import limit_now, plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
-from .lifecycle.reservations import _reservation_hold
+from .lifecycle.reservations import _occupied, _reservation_hold
 
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
@@ -482,7 +482,7 @@ def dispatch(
         now=now,
     )
     parallel = limit_now(repo, log, cfg, st)
-    live = st.active_leases(now, cfg.lease.grace_s)
+    live = _occupied(repo, st, cfg, now)
     c = caps(st, cfg, live, parallel)  # the two caps in force, counted across the queue
     slot_shares, reserved = open_slots(
         st, cfg, live, sorted(live), c.limit, c.flight_slots, c.tree_slots
