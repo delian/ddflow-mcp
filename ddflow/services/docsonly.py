@@ -91,10 +91,19 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
 
 
 def _tests_edited(cfg: Config, repo) -> bool:
-    """Whether a tracked test in this checkout differs from its commit: what the tests read cannot be
-    told from its files then. True when git cannot answer."""
+    """Whether a tracked file in this checkout that is a test, or whose committed version holds one or
+    embeds a document, differs from its commit: what reads the change cannot be told from the files
+    then. True when git cannot answer."""
     edited = GIT.paths(repo, "diff", "--name-only", "--no-renames", "HEAD")
-    return edited is None or any(_is_test_source(p, CS.settings(cfg)) for p in edited)
+    if edited is None:
+        return True
+    st = CS.settings(cfg)
+    return any(
+        _is_test_source(p, st)
+        or _HOLDS_TEST.search((_show(repo, "HEAD", p) or b"").decode("utf-8", "replace"))
+        for p in edited
+        if not is_log_layer(p)
+    )
 
 
 def _foreign_reader(cfg: Config, tree: Path, paths: list[str]) -> bool:

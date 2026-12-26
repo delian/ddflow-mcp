@@ -543,3 +543,23 @@ def test_a_pipeline_the_project_pinned_for_tasks_is_kept_for_documents(repo, lan
         it = _merge(repo)
     assert not diff_is_trivial(it, cfg, repo, ["docs/a.md"])
     assert CO.needs_independent_reviewer(it, cfg, ["docs/a.md"], repo)
+
+
+def test_a_source_file_that_embedded_the_change_counts_as_an_edited_reader(repo):
+    """`src/embed.go` builds the document into the program; an uncommitted edit drops the mark."""
+    embed = "package src\n\n//go:embed docs/a.md\nvar doc string\n"
+    _commit(repo, "src/embed.go", embed)
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 1  # one\n")
+    _commit(tree, "docs/a.md", "words\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    it = _merge(repo)
+    paths = CO.changed_paths(repo, it)
+    assert not diff_is_trivial(it, cfg, repo, paths)
+    (repo / "src" / "embed.go").write_text("package src\n")
+    assert not diff_is_trivial(it, cfg, repo, paths), "its committed version reads the document"
+    _git(repo, "commit", "-qam", "no embed")
+    (repo / "src" / "embed.go").write_text("package src\n\n// a note\n")
+    assert diff_is_trivial(it, cfg, repo, paths)
