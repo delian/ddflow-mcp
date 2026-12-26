@@ -354,6 +354,7 @@ class _GuardWatch:
         """The run is over. One shorter than the grace time is judged now: a client that exited by
         itself with 0 waited for its hooks, so no later mark can come. After a stop or a crash a check
         may have been cut off, so nothing is said."""
+        self.close()
         if exit_code == 0 and not signals and self._watch is not None:
             self._judge(float("inf"), over=True)
 

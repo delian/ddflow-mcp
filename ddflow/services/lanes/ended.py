@@ -118,7 +118,7 @@ MOVES: dict[str, tuple[str, str]] = {
     ),
     UNGUARDED: (
         "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
-        "whether the client (its version, its hook settings) or a home that takes no file is the "
+        "whether the client (its version, its hook settings) or an unusable mark file is the "
         "cause; it stops again until that is repaired. Give the item to another client meanwhile",
         "ddflow spawn status {lane}",
     ),

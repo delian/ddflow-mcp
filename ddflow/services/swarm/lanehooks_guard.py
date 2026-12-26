@@ -3,13 +3,13 @@ only the client decides whether it runs it. opencode 2.x did not for weeks, and 
 reported as guarded.
 
 The proof costs no change to the consented plugin text: the command every lane hook runs
-(`lanehooks.check_argv`) first leaves a MARK in the lane's home. The supervisor sees the lane's tool
+(`lanehooks.check_argv`) first dates a MARK file in the lane's home. The supervisor sees the lane's tool
 calls in its stream; a call the guard had to be asked about, with no mark a grace time later, means
 that the guard did not run. The operator decided what follows (Q152da67124): a lane with full access
 is stopped, any other goes on and is shown as not guarded.
 
-Ports and adapters: one file's existence, read with pathlib, and a trial write through
-`infra.fsio`; the time and what follows are the caller's."""
+Ports and adapters: one file's date (pathlib), laid through `infra.fsio`; the time and
+what follows are the caller's."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from ...infra.fsio import atomic_write
 #: The mark's file name, beside the lane hook manifest.
 MARK = "guard-ran"
 LOADED, NOT_LOADED = "loaded", "not loaded"
-#: No mark, but none could be left either: the lane's home takes no file (a full disk, read-only).
+#: No mark, but none could be left either: its file is gone, or the lane's home is read-only.
 UNPROVEN = "not proven"
 #: The end signal and class of a full-access lane that is stopped for it (`lanes.ended`).
 SIGNAL = "unguarded"
@@ -33,8 +33,8 @@ WHY = (
 )
 _WHY = {
     NOT_LOADED: WHY,
-    UNPROVEN: "it cannot be told whether its guard runs: the lane's home takes no file, so the guard "
-    "cannot leave its mark there",
+    UNPROVEN: "it cannot be told whether its guard runs: the file where the guard leaves its mark is "
+    "gone or cannot be changed",
 }
 
 
@@ -47,10 +47,25 @@ def mark_path(home: Path, dir_name: str) -> Path:
     return Path(home) / dir_name / MARK
 
 
+def lay_mark(mark: Path) -> int:
+    """At the launch: the mark's file, new, and its date (ns). It exists from the start, so the guard
+    only has to date it anew, which a full disk does not prevent."""
+    atomic_write(mark, "")
+    return mark.stat().st_mtime_ns
+
+
 def leave_mark(mark: Path) -> str:
-    """One line of Python for the start of the check command: leave the mark, never fail."""
-    code = f"try:\n open({str(mark)!r}, 'a').close()\nexcept OSError:\n pass"
+    """One line of Python for the start of the check command: date the mark now, never fail."""
+    code = f"try:\n import os\n os.utime({str(mark)!r})\nexcept OSError:\n pass"
     return f"exec({code!r}); "
+
+
+def marked(mark: Path, laid: int) -> bool:
+    """Whether the guard left its mark since the launch, which ``laid`` it."""
+    try:
+        return mark.stat().st_mtime_ns != laid
+    except OSError:
+        return False
 
 
 def lines(guard: str) -> list[str]:
@@ -63,15 +78,15 @@ def flag(guard: str) -> str:
     return {NOT_LOADED: "  NOT GUARDED", UNPROVEN: "  GUARD NOT PROVEN"}.get(guard, "")
 
 
-def _takes_files(folder: Path) -> bool:
-    """Whether a mark could have been left: tried, since a full disk shows only when written to."""
-    probe = folder / f"{MARK}-probe"
+def _markable(mark: Path) -> bool:
+    """Whether the guard could have left its mark: the same act, tried here."""
     try:
-        atomic_write(probe, "probe")
-        probe.unlink()
+        there = mark.exists()
+        if there:
+            mark.touch()
+        return there
     except OSError:
         return False
-    return True
 
 
 @dataclass
@@ -81,6 +96,7 @@ class Watch:
     asked about every tool), ``seen_as`` further names the client's stream gives those tools."""
 
     mark: Path
+    laid: int  #: the date the launch gave it (`lay_mark`)
     grace_s: float
     matcher: str = ""
     seen_as: tuple[str, ...] = ()
@@ -100,8 +116,8 @@ class Watch:
         """LOADED, NOT_LOADED, UNPROVEN, or "" while it cannot be told; told once."""
         if self.settled or self.asked_at is None:
             return ""
-        if self.mark.exists():
+        if marked(self.mark, self.laid):
             self.settled = LOADED
         elif now - self.asked_at >= self.grace_s:
-            self.settled = NOT_LOADED if _takes_files(self.mark.parent) else UNPROVEN
+            self.settled = NOT_LOADED if _markable(self.mark) else UNPROVEN
         return self.settled

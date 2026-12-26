@@ -33,6 +33,12 @@ def prepared(tree, harness="kilo", **kw):  # noqa: F811
     return home
 
 
+def left(home):
+    """Whether the guard left its mark since the last launch."""
+    w = LH.watch(home, 60)
+    return GD.marked(w.mark, w.laid)
+
+
 def ask_guard(home):
     """Run the check command as the client's hook does."""
     argv = json.loads((home / LH.DIR_NAME / LH.MANIFEST).read_text())["argv"]
@@ -42,21 +48,30 @@ def ask_guard(home):
 
 def test_the_check_leaves_its_mark_and_a_new_launch_starts_without_one(tree):  # noqa: F811
     home = prepared(tree)
-    mark = GD.mark_path(home, LH.DIR_NAME)
-    assert not mark.exists()
+    assert not left(home)
     got = ask_guard(home)
     assert got.returncode == 0, got.stderr
-    assert mark.exists()
+    assert left(home)
     prepared(tree)
-    assert not mark.exists(), "an earlier run's mark proves nothing about this one"
+    assert not left(home), "an earlier run's mark proves nothing about this one"
 
 
 def test_a_mark_that_cannot_be_written_never_stops_the_check(tree):  # noqa: F811
     home = prepared(tree)
     mark = GD.mark_path(home, LH.DIR_NAME)
-    mark.mkdir()
+    mark.unlink()
     got = ask_guard(home)
     assert got.returncode == 0 and "Traceback" not in got.stderr, got.stderr
+
+
+def test_a_full_disk_does_not_keep_the_guard_from_leaving_its_mark(tree):  # noqa: F811
+    """The file is there from the launch: the check writes no byte and makes no file."""
+    home = prepared(tree)
+    mark = GD.mark_path(home, LH.DIR_NAME)
+    before = sorted(mark.parent.iterdir()), mark.stat().st_ino
+    ask_guard(home)
+    assert left(home) and mark.stat().st_size == 0
+    assert (sorted(mark.parent.iterdir()), mark.stat().st_ino) == before
 
 
 def test_the_consented_plugin_text_is_unchanged(tree):  # noqa: F811
@@ -91,7 +106,7 @@ def test_a_client_that_asks_about_some_tools_is_judged_by_those_only(tree):  # n
     assert w.asked_at is None
     w.event(tool("Edit"), 2.0)
     assert w.asked_at == 2.0
-    w = GD.Watch(home / "m", 60, "^Bash$|^apply_patch$", ("command_execution", "file_change"))
+    w = GD.Watch(home / "m", 0, 60, "^Bash$|^apply_patch$", ("command_execution", "file_change"))
     w.event(tool("web_search"), 1.0)
     assert w.asked_at is None
     w.event(tool("command_execution"), 2.0)
@@ -167,7 +182,7 @@ def test_the_supervisor_shows_every_stream_event_to_the_guard_watch(tree, monkey
 
 
 @pytest.mark.parametrize("full_access", [False, True])
-def test_a_home_that_takes_no_file_is_not_called_an_unloaded_guard(
+def test_a_mark_that_cannot_be_left_is_not_called_an_unloaded_guard(
     tree,  # noqa: F811
     full_access,
 ):
@@ -185,13 +200,10 @@ def test_a_home_that_takes_no_file_is_not_called_an_unloaded_guard(
         threading.Event(),
         0.05,
     )
-    (home / LH.DIR_NAME).chmod(0o500)
-    try:
-        assert ask_guard(home).returncode == 0
-        w.event(tool())
-        w._timer.join(10)
-    finally:
-        (home / LH.DIR_NAME).chmod(0o700)
+    GD.mark_path(home, LH.DIR_NAME).unlink()  # for every user, root too: it cannot be dated
+    assert ask_guard(home).returncode == 0
+    w.event(tool())
+    w._timer.join(10)
     assert REG.read(repo, "lane-x").guard == GD.UNPROVEN
     assert [a[2] for a in stops] == ([GD.why(GD.UNPROVEN)] if full_access else [])
     (told,) = IB.pending(repo, "coord")
@@ -235,8 +247,7 @@ def test_a_judgement_is_told_once(tree):  # noqa: F811
     e = REG.read(repo, "lane-x")
     w = S._GuardWatch(repo, e, False, lambda *a: None, threading.Event(), 0.05)
     w.event(tool())
-    w._timer.join(10)
-    w.close()
+    w.ended(0, [])  # it waits for the timer's own judgement, or takes its place
     w.ended(0, [])
     assert len(IB.pending(repo, "coord")) == 1
 

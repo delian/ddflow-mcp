@@ -282,7 +282,7 @@ def check_argv(
     It runs in the lane's worktree and must not import that tree's ddflow (bug Bdd1a984d38):
     `-E -P` keeps the working directory and every PYTHONPATH off the path, and the bootstrap
     names the durable tree (an argv, so no shell and no `env` program is needed). With ``mark`` the
-    command first leaves that file: the proof that the client runs the guard (`lanehooks_guard`)."""
+    command first dates that file: the proof that the client runs the guard (`lanehooks_guard`)."""
     boot = (GD.leave_mark(mark) if mark else "") + (
         f"import runpy, sys; sys.path.insert(0, {str(launch_parent())!r}); "
         "runpy.run_module('ddflow.services.swarm.lanehooks_check', "
@@ -397,16 +397,16 @@ def prepare(
     files: list[Path] = []
     args: tuple[str, ...] = ()
     argv: list[str] = []
-    matcher = ""
+    matcher, laid = "", 0
     if s.level == PREVENT:
         if s.consent and (need := _need_consent(harness, state)) is not None:
             return need
         plan = _plan(s, home, repo, agent, worktree, agent_home)
-        GD.mark_path(home, DIR_NAME).unlink(missing_ok=True)  # an earlier run's proves nothing
         if _tracked(repo, list(plan.files)):
             return unavailable("a lane hook path is tracked by the project: refusing to write it")
         for path, text in plan.files.items():
             _write(path, text)
+        laid = GD.lay_mark(GD.mark_path(home, DIR_NAME))
         files, args, argv, matcher = list(plan.files), plan.args, plan.argv, plan.matcher
         note = f"{harness}: a blocking pre-tool hook in the lane home ({s.known})"
     else:
@@ -418,6 +418,7 @@ def prepare(
             note = f"{harness}: detection at commit only, not prevention ({s.reason})"
     manifest = {
         "harness": harness, "agent": agent, "level": s.level, "door": s.door, "matcher": matcher,
+        "mark_laid": laid,
         "files": [str(f) for f in files], "argv": argv, "worktree": str(worktree),
         "git": git_fallback, "template": PL.digest() if s.consent else "",
     }  # fmt: skip
@@ -434,7 +435,7 @@ def watch(home: Path, grace_s: float) -> GD.Watch | None:
     h = harnessreg.get(str(m.get("harness")))
     names = h.mcp.lane_hook_seen_as if h is not None else ()
     mark = GD.mark_path(Path(home), DIR_NAME)
-    return GD.Watch(mark, grace_s, str(m.get("matcher") or ""), names)
+    return GD.Watch(mark, int(m.get("mark_laid") or 0), grace_s, str(m.get("matcher") or ""), names)
 
 
 def listed(home: Path) -> list[Path]:
