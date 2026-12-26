@@ -758,6 +758,39 @@ uv run pytest tests/ -q -n auto      # unit/integration tests, in parallel (pyte
 python3 demos/run_all.py             # 6 end-to-end scenarios, 219 assertions
 ```
 
+### The source-size ratchet
+
+**A change may not make `ddflow/**/*.py` bigger** unless it says why
+(`tests/test_code_size_ratchet.py`, part of every selected run). It compares the change with
+its fork from `main`, in bytes; comments and docstrings count, tests, docs, TOML and templates
+do not. Moving, merging or deleting code needs nothing.
+
+To raise it on purpose, add one new file named after your item,
+`tests/code_size_raises/<item id>.toml`, with exactly these two lines:
+
+```toml
+bytes = 4200
+reason = "why this code has to exist"
+```
+
+The refusal names that file and gives the number to write; you write the reason (at least two
+words). `bytes` is all the change may add. Only raise files that are new in the change count,
+and each item has its own, so parallel branches never conflict. If the change already has its
+file and grows further, set `bytes` to the new number the refusal gives.
+
+By hand, from the repository root:
+
+```sh
+scripts/ci/code-size total     # bytes now, on the base, and the difference
+scripts/ci/code-size check     # the ratchet; exit 1 refused, 2 could not measure
+scripts/ci/code-size clones    # near-clone functions
+scripts/ci/code-size unused    # modules, functions and settings nothing reaches
+```
+
+The two reports are candidates to read, not proof that something can go.
+
+### Tests of a change
+
 While working on an item, `ddflow tests --item <id>` (MCP: `ddflow_tests`) lists the
 tests the change reaches — changed test files, tests importing a changed module directly
 or one step removed, tests named after a changed file, everything under a changed
