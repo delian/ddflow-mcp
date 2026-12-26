@@ -94,6 +94,11 @@ class IntakeConfig:
         doc="The most tasks of the matched phase the pack's feature section lists; the rest are counted in its `left out` line. Tasks that are left come first.",
         check=int_at_least(1),
     )
+    feature_share: int = knob(
+        8,
+        doc="How many lines the feature section keeps for one of another section's when the pack is over its budget: it is the one that says what is left. 1 treats it like the others.",
+        check=int_at_least(1),
+    )
     landing_items: int = knob(
         200,
         doc="The most finished tasks whose recorded commit the feature section looks up in git, in one batch; the rest read 'not checked' and say why.",

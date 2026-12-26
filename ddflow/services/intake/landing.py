@@ -12,10 +12,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...adapters import git as G
 from ...adapters import git_landed as GL
 from ...core.globs import inside
 from ...core.records import Item
-from ...infra import git as G
 
 FOUND = "landing evidence found"
 NO_COMMIT = "no commit recorded"
@@ -31,8 +31,8 @@ _RECORDS = ".ddflow/"
 class Landing:
     label: str
     commit: str = ""
-    #: How many files the commit left changed or added.
-    paths: int = 0
+    #: The files the commit left changed or added.
+    paths: list[str] = field(default_factory=list)
     #: Those of them the base no longer has.
     missing: list[str] = field(default_factory=list)
     why: str = ""
@@ -69,11 +69,13 @@ class _Base:
         label = FOUND
         if sha in self.missing:
             label = OFF_BASE
+        elif not mine:
+            return Landing(NOT_CHECKED, sha, why="the commit changed none of the item's files")
         elif any(sha.startswith(u) for u in self.undone):
             label = REVERTED
         elif gone:
             label = MOVED
-        return Landing(label, sha, len(mine), gone)
+        return Landing(label, sha, mine, gone)
 
 
 def evidence(
@@ -98,11 +100,16 @@ def evidence(
         return out | {it.id: Landing(NOT_CHECKED, sha, why=changed) for it, sha in todo}
     by_base: dict[str, list[tuple[Item, str]]] = {}
     for it, sha in todo:
-        whole = next((s for s in changed if s.startswith(sha)), "")
-        if not whole:
-            out[it.id] = Landing(NOT_CHECKED, sha, why="git does not know the commit")
+        whole = [s for s in changed if s.startswith(sha)]
+        if len(whole) != 1:
+            why = (
+                "its commit is not in this repository"
+                if not whole
+                else "its commit id is too short"
+            )
+            out[it.id] = Landing(NOT_CHECKED, sha, why=why)
         else:
-            by_base.setdefault(it.base or default_base(), []).append((it, whole))
+            by_base.setdefault(it.base or default_base(), []).append((it, whole[0]))
     for name, pairs in by_base.items():
         base = _Base(repo, name, sorted({sha for _it, sha in pairs}))
         out |= {it.id: base.judge(it, sha, changed[sha]) for it, sha in pairs}

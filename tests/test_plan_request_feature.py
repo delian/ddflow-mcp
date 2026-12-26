@@ -119,6 +119,34 @@ def test_a_claimed_task_is_not_offered(feature):
     assert _row(sec, "SU-swap")["holder"] == "alice"
 
 
+def test_only_what_the_scheduler_would_offer_can_start(feature):
+    """Also not: work waiting for its review, merged but not completed, left by a lost agent,
+    or writing a file another agent holds."""
+    import time
+
+    log = EventLog(feature, "agent-test")
+    for iid in ("SU-review", "SU-merged", "SU-lost", "SU-clash", "SU-holder"):
+        _task(log, iid, f"Part {iid}", parent="P-soft", globs=["src/one.py"] if iid in ("SU-clash", "SU-holder") else [])  # fmt: skip
+    log.append("pr.opened", "SU-review", {"number": 1, "url": "https://example.invalid/1"})
+    log.append("worktree.merged", "SU-merged", {"sha": "a" * 40, "into": "main"})
+    log.append("item.started", "SU-lost", {})  # and nobody holds it
+    log.append(
+        "lease.acquired",
+        "SU-holder",
+        {"holder": "alice", "ttl_s": 3600, "at": time.time(), "globs": ["src/one.py"]},
+    )
+    sec, out = _feature(feature)
+    assert set(sec["can_start"]) == {"UPG-on-request", "SU-swap"}, sec["rows"]
+    for iid in ("SU-review", "SU-merged", "SU-lost", "SU-clash"):
+        assert _row(sec, iid)["why"], iid
+    assert "SU-lost can start" not in out.data["text"]
+
+
+def test_an_end_to_end_test_is_found_past_the_cut_of_its_title(feature):
+    _task(EventLog(feature, "agent-test"), "SU-last", "x" * 90 + " end-to-end", parent="P-soft")
+    assert "SU-last" in _feature(feature)[0]["open_e2e"]
+
+
 def test_only_the_decisions_the_tasks_cite_are_named(feature):
     sec, out = _feature(feature)
     assert [d["id"] for d in sec["decisions"]] == ["D-flow-r3"]
@@ -152,7 +180,7 @@ def test_a_merge_commit_names_what_it_brought(feature):
     _git(feature, "merge", "-q", "--no-ff", "-m", "merge SU-a", "side")
     _done(EventLog(feature, "agent-test"), "SU-a", _git(feature, "rev-parse", "HEAD"))
     row = _row(_feature(feature)[0], "SU-a")
-    assert (row["label"], row["paths"]) == (FOUND, 1)
+    assert (row["label"], row["files"]) == (FOUND, ["src/side.py"]), "not what main had already"
 
 
 def test_done_without_a_commit(feature):
@@ -180,6 +208,14 @@ def test_a_commit_that_was_reverted_and_one_whose_revert_was_reverted(feature):
     sec, _out = _feature(feature)
     assert _row(sec, "SU-gone")["label"] == REVERTED
     assert _row(sec, "SU-back")["label"] == FOUND
+
+
+def test_a_commit_that_changed_none_of_the_items_files_is_no_evidence(feature):
+    log = EventLog(feature, "agent-test")
+    _done(log, "SU-a", _commit(feature, "docs/other.md"))
+    log.append("task.updated", "SU-a", {"landed_paths": ["src/feature.py"]})
+    row = _row(_feature(feature)[0], "SU-a")
+    assert row["label"] == NOT_CHECKED and "none of the item's files" in row["why"]
 
 
 def test_a_path_that_was_renamed_later(feature):

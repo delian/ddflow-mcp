@@ -14,8 +14,8 @@ from collections import Counter
 
 from ...core.graph import closure, find_cycles
 from ...core.progress.tallies import phase_of
-from ...core.records import DONE, Item
-from ...core.schedule import inherited_deps, plan_blocker
+from ...core.records import DONE, REVIEW, Item
+from ...core.schedule import inherited_deps, interrupted, item_blocker
 from .. import planlint as LINT
 from .context import EMPTY, Ctx, Section, cut
 from .landing import FOUND, NOT_CHECKED, Landing
@@ -23,9 +23,6 @@ from .landing import FOUND, NOT_CHECKED, Landing
 OPEN = "open"
 _E2E = re.compile(r"\be2e\b|\bend[- ]to[- ]end\b", re.IGNORECASE)
 LIMIT = "a commit shows that something landed; it does not prove that it works as asked"
-#: This section is the answer to "is it done, what is left": when the text is over its budget it
-#: gives up one line where the others give up one of this many.
-SHARE = 8
 
 
 def _phase(ctx: Ctx) -> tuple[str, list[str]]:
@@ -60,11 +57,23 @@ class _Plan:
             return {"id": iid, "state": "not in the queue", "phase": ""}
         return {"id": iid, "state": it.state, "phase": phase_of(self.ctx.st, iid)}
 
-    def blocked(self, it: Item):
-        return plan_blocker(
-            self.ctx.st, self.ctx.cfg, it,
-            in_cycle=self.in_cycle, cycles=self.cycles, now=self.ctx.now, live=self.live,
+    def held_up(self, it: Item) -> tuple[list[str], str]:
+        """(the unfinished work ``it`` waits for, any other reason it cannot start): the
+        scheduler's own rules, so this never offers what `next` would not."""
+        if it.state == REVIEW:
+            return [], "waits for its review"
+        if it.merged_sha:
+            return [], "merged, not completed"
+        if it.id in self.live:
+            return [], ""
+        blocked = item_blocker(
+            self.ctx.st, self.ctx.cfg, it, self.live,
+            agent="", now=self.ctx.now, in_cycle=self.in_cycle, cycles=self.cycles,
         )  # fmt: skip
+        if blocked is not None:
+            waits = blocked.waiting_on if blocked.reason in ("deps", "umbrella") else []
+            return waits, "" if waits else blocked.detail
+        return [], interrupted(self.ctx.st, it, self.live)
 
     def elsewhere(self, waits: list[str]) -> list[dict]:
         """The unfinished items outside the phase that hold it up, nearest first."""
@@ -88,20 +97,20 @@ def _row(ctx: Ctx, plan: _Plan, it: Item, landing: dict[str, Landing]) -> dict:
         return row | {
             "label": f"recorded done, {got.label}",
             "commit": got.commit,
-            "paths": got.paths,
+            "paths": len(got.paths),
+            "files": got.paths[: ctx.rows],
             "missing": got.missing[: ctx.rows],
             "why": got.why,
         }
     if it.terminal:
         return row | {"label": it.state}
-    blocked = plan.blocked(it)
+    waits, why = plan.held_up(it)
     holder = ctx.held_by(it)
-    waits = [plan.where(b) for b in blocked.waiting_on] if blocked else []
     return row | {
         "holder": holder,
-        "waits_for": waits,
-        "why": blocked.detail if blocked and not waits else "",
-        "can_start": not blocked and not holder,
+        "waits_for": [plan.where(w) for w in waits],
+        "why": why,
+        "can_start": not (holder or waits or why),
     }
 
 
@@ -163,7 +172,7 @@ def _facts(ctx: Ctx, plan: _Plan, tasks: list[Item], rows: list[dict]) -> dict:
         "can_start": [r["id"] for r in left if r["can_start"]],
         "blockers_elsewhere": plan.elsewhere(list(waits)),
         "decisions": _decisions(ctx, tasks),
-        "open_e2e": [r["id"] for r in left if _E2E.search(f"{r['id']} {r['title']}")],
+        "open_e2e": [t.id for t in tasks if not t.terminal and _E2E.search(f"{t.id} {t.title}")],
     }
 
 
@@ -208,7 +217,7 @@ def feature(ctx: Ctx) -> Section:
         left_out=len(rows) - len(shown),
         note=f"phase {phase}: " + ", ".join(f"{n} {k}" for k, n in facts["counts"].items()) + also,
         tail=_tail(ctx, rows, facts),
-        share=SHARE,
+        share=ctx.cfg.intake.feature_share,
         knob="[intake].feature_rows",
         extra={"phase": phase, **facts},
     )
