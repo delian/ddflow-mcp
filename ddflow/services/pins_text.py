@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from difflib import SequenceMatcher
 from functools import partial
 from pathlib import Path
 
 from ..core.digest import content_digest
 from ..infra import fsio
 from ..infra import git as G
+from .pins_conflict import take_side
 
 # One conflict hunk of `git merge-file -L ours -L base -L theirs` (no diff3 base section).
 _HUNK = re.compile(r"<<<<<<< ours\n(.*?)=======\n(.*?)>>>>>>> theirs\n", re.S)
@@ -43,6 +43,9 @@ _BLOCK = re.compile(r"<!-- ddflow:begin (\S+)[^\n]*?-->.*?<!-- ddflow:end \1 -->
 _HUNK3 = re.compile(r"<{7} ours\n(.*?)\|{7} base\n(.*?)={7}\n(.*?)>{7} theirs\n", re.S)
 #: A block as a recipe writes it: each marker on a line of its own.
 _OWN_LINES = re.compile(r"<!-- [^\n>]*-->\n(?:.*\n)?<!-- [^\n>]*-->", re.S)
+#: What a conflict in generated text says on its last line: the recipe settles it, not a person.
+SETTLE = "text ddflow generates; settle any other conflict, then `ddflow pins regenerate` writes it"
+Name = Callable[[str], str]
 _NUMBER = re.compile(r"(?<![\w.])\d+(?![\w.])")
 _SHA = re.compile(r"(?<= sha=)[0-9a-f]+")
 
@@ -51,7 +54,7 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
 
 
-def _identity(blocks: Iterable[str]) -> Callable[[str], str]:
+def _identity(blocks: Iterable[str]) -> Name:
     """What names a line of these blocks. Of a table row, the first column whose cells tell the
     rows of each block apart, one of `marked` names before any other: the tool in README/tools,
     where the group is first and can change. With no such column, the whole row; of any other
@@ -122,10 +125,9 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
     return "\n".join(map(corrected, text.split("\n")))
 
 
-def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) -> str:
-    """A hunk both sides wrote in a generated block: our lines, less what they alone dropped,
-    with the lines they alone added or changed. A row both changed stays ours: the recipe says."""
-    ours, base, theirs = (x.splitlines(keepends=True) for x in m.groups())
+def _merged_rows(ours: list[str], base: list[str], theirs: list[str], name: Name) -> list[str]:
+    """Our lines, less what they alone dropped, with the lines they alone added or changed. A line
+    both changed stays ours: the recipe says."""
     was, now = {name(x): x for x in base}, {name(x): x for x in theirs}
     out = []
     for line in ours:
@@ -134,17 +136,22 @@ def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) 
             out.append(line)  # ours: added or changed here
         elif key in now:
             out.append(now[key])
-    have = {name(x) for x in ours}
-    new = [x for x in theirs if name(x) not in have | set(was)]
-    # a line of the base neither side has is one both reworded: ours is there, and of their new
-    # lines the one most like it is not added
-    for line in base:
-        said = [x for x in new if not x.startswith("|")]
-        if said and not line.startswith("|") and name(line) not in have | set(now):
-            new.remove(max(said, key=lambda x, was=line: SequenceMatcher(None, was, x).ratio()))
-    out += new
+    return out + [x for x in theirs if name(x) not in {name(x) for x in ours} | set(was)]
+
+
+def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
+    """A hunk both sides wrote in a generated block, merged by `_merged_rows`. Text both reworded is
+    left a conflict: which of their lines replaced ours cannot be told."""
+    sides = [x.splitlines(keepends=True) for x in m.groups()]
+    kept = {name(x) for x in (*sides[0], *sides[2])}
+    lost = ""
+    mine, _, their = ("".join(x for x in side if not x.startswith("|")) for side in sides)
+    if mine != their and any(not x.startswith("|") and name(x) not in kept for x in sides[1]):
+        lost = f"<<<<<<< ours\n{mine}=======\n{their}>>>>>>> theirs: {SETTLE}\n"
+        sides = [[x for x in side if x.startswith("|")] for side in sides]
+    out = _merged_rows(*sides, name)
     rows_only = all(x.startswith("|") for x in out)
-    return "".join(sorted(out, key=name) if in_order and rows_only else out)
+    return lost + "".join(sorted(out, key=name) if in_order and rows_only else out)
 
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
@@ -161,7 +168,8 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows))
     rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
     rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
-    body = rest.rsplit("\n", 1)[0]
+    # the stamp of what `pins regenerate` starts from: our side of a conflict left in it
+    body = take_side(rest, "ours").rsplit("\n", 1)[0]
     return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
 
 
@@ -205,8 +213,8 @@ def _merge_file(files: tuple[bytes, bytes, bytes], *flags: str) -> tuple[int, by
 
 def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool]:
     """(result, conflicted): the pin file's three versions merged. ``conflicted`` is true when
-    the result holds conflict markers because of prose both sides edited; content git cannot
-    merge at all (binary) keeps our side."""
+    the result holds conflict markers because of prose, or a generated block's text, both sides
+    edited; content git cannot merge at all (binary) keeps our side."""
     try:
         o, b, t = (x.decode("utf-8") for x in (ours, base, theirs))
     except UnicodeDecodeError:  # no blocks can be told apart: merge the bytes, conflicts stay
@@ -232,7 +240,7 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
         if name in o_blocks and name in b_blocks and name in t_blocks:
             text = _recounted(text, [(_holed(x), _blocks(x)[name]) for x in (o, b, t)], kept)
         text = text.replace(_hole(name), kept)
-    return text.encode(), code > 0
+    return text.encode(), code > 0 or SETTLE in text
 
 
 def merge_into(ours: Path, base: Path, theirs: Path) -> bool:

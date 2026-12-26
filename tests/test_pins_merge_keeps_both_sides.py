@@ -10,6 +10,8 @@ import re
 import pytest
 
 from ddflow.core.digest import content_digest
+from ddflow.services import pins_conflict as CF
+from ddflow.services import pins_merge as PM
 from ddflow.services import pins_text as T
 
 BASE = {"a.one": "1", "b.two": "2", "c.three": "3"}
@@ -288,14 +290,6 @@ def test_a_number_is_corrected_for_what_it_counts_not_for_what_it_equals():
     assert T.merge_pin_text(*three) == (page("a.x", "b.x", "c.m", "c.n"), False)
 
 
-def test_a_line_both_sides_reworded_is_there_once():
-    def page(intro: str) -> bytes:
-        return f"<!-- ddflow:begin T sha=0 -->\n{intro}\n<!-- ddflow:end T -->\n".encode()
-
-    out, conflicted = T.merge_pin_text(page("Our words."), page("The words."), page("Their words."))
-    assert not conflicted and b"Our words." in out and b"Their words." not in out
-
-
 def test_the_tool_names_the_row_even_when_every_group_has_one():
     """The group column is unique by chance then: the marked name is still what the row is about."""
     base = [("Queue", "next", "core"), ("Rules", "rule", "all")]
@@ -305,15 +299,65 @@ def test_the_tool_names_the_row_even_when_every_group_has_one():
     assert (out.decode(), conflicted) == (_tools(*ours), False)
 
 
-def test_a_line_only_they_added_beside_one_we_reworded_is_kept():
-    def page(*lines: str) -> bytes:
-        body = "".join(f"{x}\n" for x in lines)
-        return f"<!-- ddflow:begin T sha=0 -->\n{body}<!-- ddflow:end T -->\n".encode()
+def _text(*lines: str) -> str:
+    """A generated block with a sentence, as README/tools has, above its table."""
+    body = "".join(f"{x}\n" for x in lines)
+    sha = content_digest(body.rstrip("\n"), length=12)
+    return f"<!-- ddflow:begin T sha={sha} -->\n{body}<!-- ddflow:end T -->\n"
 
-    out, _ = T.merge_pin_text(
-        page("Our words."), page("The words."), page("The words.", "And risks.")
+
+HEAD = ("", "| Knob | N |", "|---|---|")
+
+
+def test_a_line_only_they_added_beside_one_only_we_reworded_is_kept():
+    three = (_text("Our words."), _text("The words."), _text("The words.", "And risks."))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert (out.decode(), conflicted) == (_text("Our words.", "And risks."), False)
+
+
+def test_text_both_sides_reworded_is_a_conflict_that_says_how_to_settle_it():
+    """No rule can tell which of their lines replaced ours, so nothing is guessed or dropped."""
+    three = (
+        _text("Our words.", *HEAD, "| `a` | 1 |", "| `x` | 1 |"),
+        _text("The words.", *HEAD, "| `a` | 1 |"),
+        _text("Their words.", "And risks.", *HEAD, "| `a` | 1 |", "| `y` | 1 |"),
     )
-    assert b"Our words.\nAnd risks.\n" in out and b"The words." not in out
-    for theirs in (("Their words.", "And risks."), ("And risks.", "Their words.")):  # any order
-        out, _ = T.merge_pin_text(page("Our words."), page("The words."), page(*theirs))
-        assert b"Our words.\nAnd risks.\n" in out and b"Their words." not in out
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    text = out.decode()
+    assert conflicted
+    for kept in ("Our words.", "Their words.", "And risks.", "| `x` | 1 |", "| `y` | 1 |"):
+        assert text.count(kept) == 1, kept
+    (marker,) = re.findall(r"^>{7} .*$", text, re.M)
+    assert "`ddflow pins regenerate`" in marker
+
+
+def test_the_command_it_names_settles_it():
+    """`pins regenerate` takes a side of a conflict in a generated region, then re-records: what it
+    is left with must not read as edited by hand, which the recipe refuses to rewrite."""
+    ours, base, theirs = (
+        _text(f"{w} words.", *HEAD, "| `a` | 1 |") for w in ("Our", "The", "Their")
+    )
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    assert conflicted
+    settled = CF.settle("README.md", out.decode())
+    assert settled.refused == [] and settled.text == ours
+
+
+def test_the_merge_says_it_too(tmp_path, capsys):
+    files = []
+    for name, words in (("ours", "Our"), ("base", "The"), ("theirs", "Their")):
+        (tmp_path / name).write_text(_text(f"{words} words."))
+        files.append(str(tmp_path / name))
+    assert PM.merge_driver(files) == 1
+    assert "`ddflow pins regenerate`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("now", [(), ("New.",)], ids=["both dropped it", "both wrote the same"])
+def test_text_both_sides_changed_alike_is_no_conflict(now):
+    three = (
+        _text(*HEAD, "| `a` | 2 |", *now),
+        _text(*HEAD, "| `a` | 1 |", "Old."),
+        _text(*HEAD, "| `a` | 3 |", *now),
+    )
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert (out.decode(), conflicted) == (three[0], False)
