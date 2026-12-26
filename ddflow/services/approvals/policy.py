@@ -273,12 +273,17 @@ RULES: dict[str, Rule] = {
 }
 
 
-def _revoked_choice(row: dict[str, Any], at: float) -> bool:
-    """A window choice that had been revoked by ``at``. No proof is asked: it can only close."""
-    return (
-        bool(row["opened_window"] and row.get("revoked_at"))
-        and clock.epoch(row["revoked_at"], default=0.0) <= at
-    )
+def _as_of(row: dict[str, Any], at: float) -> dict[str, Any]:
+    """``row`` as it stood ``at``: a revocation that came later had not happened yet, and what the
+    window gave until then stays given."""
+    if clock.epoch(row.get("revoked_at") or "", default=0.0) <= at:
+        return row
+    return {**row, "state": ANSWERED, "revoked_at": "", "revoked_by": ""}
+
+
+def _revoked_choice(row: dict[str, Any]) -> bool:
+    """A window choice taken back. No proof is asked: it can only close."""
+    return bool(row["opened_window"] and row.get("revoked_at"))
 
 
 def _says_window(row: dict[str, Any]) -> bool:
@@ -304,13 +309,13 @@ def window_start(state, cfg: Config, *, at: float = math.inf) -> float:
     The fold keeps every ask row for the life of the log, so the start outlives the answer's TTL."""
     chosen = [
         (clock.epoch(r["answered_at"], default=0.0), r)
-        for r in asks_of(state).values()
-        if _says_window(r) or _revoked_choice(r, at)
+        for r in (_as_of(row, at) for row in asks_of(state).values())
+        if _says_window(r) or _revoked_choice(r)
     ]
     # newest first, so only the choices that could count have their proof read
     newest = sorted((c for c in chosen if c[0] <= at), key=lambda c: c[0], reverse=True)
     for when, row in newest:
-        if _revoked_choice(row, at):
+        if _revoked_choice(row):
             return 0.0
         if not Q.unproven(row, cfg):
             return when

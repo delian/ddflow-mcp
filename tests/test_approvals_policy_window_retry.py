@@ -371,6 +371,23 @@ def test_an_earlier_choice_does_not_come_back_when_the_newest_is_revoked(
     assert PO.window_start(_state(proj), cfg) == frozen[0].timestamp()
 
 
+def test_what_the_window_gave_before_a_revocation_stays_explained(proj, monkeypatch):
+    """History is judged as it stood: `approvals why` asks when the window had been opened by then."""
+    from datetime import timedelta
+
+    frozen = _frozen_clock(monkeypatch)
+    cfg = _cfg(policy=["complete_unavailable"], standing_window_s=3600)
+    log = EventLog(proj, "bot")
+    open_window(proj, cfg)
+    opened = frozen[0].timestamp()
+    (chosen,) = (i for i, r in asks_of(_state(proj)).items() if r["opened_window"])
+    frozen[0] = frozen[0] + timedelta(seconds=60)
+    log.append("ask.withdrawn", chosen, {"id": chosen, "by": "me", "revoked": True})
+    state = _state(proj)
+    assert PO.window_start(state, cfg, at=opened + 30) == opened, "it was open then"
+    assert PO.window_start(state, cfg, at=opened + 90) == PO.window_start(state, cfg) == 0.0
+
+
 def test_a_hand_written_window_choice_never_reopens_the_window(proj, monkeypatch):
     """B490cd320a8: an agent appends an answer to its own request that claims the person chose
     `Approve + standing window`, with an invented proof. The row is worth nothing when it is spent,
