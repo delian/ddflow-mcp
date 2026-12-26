@@ -13,6 +13,7 @@ import json
 
 from ...core.digest import content_digest
 from ..gates import failed_review as GO
+from ..gates.reviewers import is_review
 from .canon import Canon
 
 VERB = "gate.skip.failed_review"
@@ -47,4 +48,23 @@ def provider(st, item: str, gate: str, args: dict[str, str]) -> str:
     it = st.items.get(item)
     if it is None:
         raise ValueError(f"no such item {item!r}")
-    return state_digest(it, gate, GO.unresolved_review_failure(it, gate))
+    return state_digest(it, gate, GO.standing_failure(it, gate))
+
+
+def pointless(st, item: str, gate: str, gdef) -> str:
+    """Why a request to skip ``gate`` (``gdef``: the project's definition of it) asks for nothing, so
+    that its approval could never be spent (B71a2c96488); "" when the skip needs one."""
+    it = st.items.get(item)
+    if it is None:
+        return ""  # `provider` says so
+    if not is_review(gate, gdef):
+        is_so = "is no review gate"
+    elif not GO.standing_failure(it, gate):
+        is_so = f"reads {it.gate_outcome(gate) or 'not run'}"
+    else:
+        return ""
+    return (
+        f"{item}.{gate} {is_so}: only a skip over a FAILED review is the operator's to approve, so "
+        f"no request was filed. `ddflow gate skip {item} {gate} --reason ...` needs none; a required "
+        "gate that failed cannot be skipped at all: fix it and run it again"
+    )

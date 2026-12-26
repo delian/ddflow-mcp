@@ -24,13 +24,16 @@ from ddflow import FORMAT_LEVEL, __version__
 
 from ...core import digest as D
 from ...core import textsim
+from ._fold_sources import changed as changed_sources
 
 SCHEMA = 12
-#: Bump when the FOLD (how events become state) or the projection changes what an index
-#: holds without a SCHEMA change. The index is keyed on this, not on a hash of the source,
-#: so a developer edit or a patch upgrade does not cold-rebuild (bug Bece55b8a77).
+#: A new value when the FOLD (how events become state) or the projection changes what an index
+#: holds without a SCHEMA change: `scripts/ci/fold-rev new` makes one. It is opaque, not a
+#: counter: two branches would both count to the same number. The index is keyed on this, not on
+#: a hash of the source, so a patch upgrade does not cold-rebuild (bug Bece55b8a77); code that is
+#: not the code it was declared for keeps an index of its own (`_fold_sources`).
 #: `DDFLOW_INDEX_KEY=source` keys on the source hash again (the pre-0.2.11 behaviour).
-FOLD_REV = 1
+FOLD_REV = "1"
 
 #: At most this many index files are kept (this one included); `DDFLOW_INDEX_MAX_FILES`.
 INDEX_MAX_FILES = 3
@@ -44,15 +47,24 @@ MIN_FINGERPRINT_SOURCES = 3
 _INDEX_FILE = re.compile(r"^index\.db(-[0-9a-f]{16})?(-wal|-shm|-lock|-rebuilding\..*)?$")
 
 
+def _has_source() -> bool:
+    """Whether the core's source is here to compare: not in a zipped or bytecode-only install,
+    which is a release, and a release is recorded."""
+    return len(list(Path(__file__).resolve().parents[2].glob("core/*.py"))) >= (
+        MIN_FINGERPRINT_SOURCES
+    )
+
+
 @functools.lru_cache(maxsize=1)
 def code_fingerprint() -> str:
-    """What built an index, in 16 hex digits: the source of the fold and of the projection
-    (everything under `ddflow/core/` and this module), SCHEMA, the similarity VERSION and
-    the on-disk FORMAT_LEVEL. A change to any of them is a different index, so nobody has
-    to remember to bump a constant, and two checkouts running different code each keep their
-    own index instead of rebuilding each other's (D-compat)."""
+    """What an index holds, in 16 hex digits: SCHEMA, `FOLD_REV`, the similarity VERSION and the
+    on-disk FORMAT_LEVEL. For code that is not what `FOLD_REV` was declared for (an edit, a branch
+    that has not recorded its change) it is a hash of the source instead: such code neither reads
+    nor publishes the index others use."""
     pkg = sys.modules[__package__]
-    if os.environ.get("DDFLOW_INDEX_KEY", "").strip().lower() != "source":
+    by_source = os.environ.get("DDFLOW_INDEX_KEY", "").strip().lower() == "source"
+    strays = changed_sources()
+    if not by_source and (not strays or not _has_source()):
         # Explicit key (r-derived-cache-bounded): what the index holds, not what built it.
         return D.hasher(
             f"{pkg.SCHEMA}/{pkg.FOLD_REV}/{textsim.VERSION}/{FORMAT_LEVEL}".encode()
@@ -69,11 +81,13 @@ def code_fingerprint() -> str:
     # core files only — counting the seven package files too would make the check always
     # false in a zipped/bytecode-only install and the release could no longer stand in.
     core_sources = sorted(core.rglob("*.py"))
-    sources = sorted([*core_sources, *here.parent.rglob("*.py")])
+    sources = sorted({*core_sources, *here.parent.rglob("*.py")})
     for f in sources:
         h.update(f.relative_to(root).as_posix().encode())
         with contextlib.suppress(OSError):
             h.update(f.read_bytes())
+    for path, digest in strays.items():  # those outside the two packages above, too
+        h.update(f"{path} {digest}".encode())
     if len(core_sources) < MIN_FINGERPRINT_SOURCES:
         # No source tree to read (a zipped or bytecode-only install): the release stands in
         # for the code rather than the fingerprint silently becoming a constant.

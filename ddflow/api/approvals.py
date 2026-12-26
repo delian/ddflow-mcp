@@ -27,6 +27,7 @@ from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
+from ..services.gates import load_gates
 from ._base import _load, events_of
 from .ask_wake import ring
 
@@ -232,6 +233,10 @@ def approvals_request(
         recommend, why = mark.lower(), why or AD.clipped(cfg, reason)
     if refused := AD.problem(cfg, recommend, why):  # before filing: nothing half-filed
         return O.refused("approvals.request", refused)
+    if verb == GS.VERB:
+        gdef = load_gates(repo, cfg).get(target)
+        if needless := GS.pointless(st, item, target, gdef):
+            return O.refused("approvals.request", needless)
     try:
         canon = Canon(verb=verb, agent=log.agent_id, item=item, target=target,
                       state=provider(st, item, target, {}))  # fmt: skip

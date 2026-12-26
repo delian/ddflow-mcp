@@ -34,6 +34,13 @@ class GateDef:
     #: The gate's instruction carries the architecture checklist (`review_checklist`, the review
     #: gates: critic, rubber_duck, standards): data on the definition, not a branch on its id.
     review_checklist: bool = False
+    #: The interpreter the gate's command runs Python with (a path, relative to where the gate
+    #: runs, or a name on PATH; e.g. ".venv/bin/python"). Set, the gate first precompiles
+    #: `[gates].pycache_warm` into its private bytecode cache with it, hash-checked, which
+    #: saves every Python process of the command that compiling. Empty (the default): no
+    #: warm-up. Nothing is guessed from the command. The warm-up imports installed modules,
+    #: so their top-level code runs before the command.
+    pycache_python: str = ""
     #: Edits that MUST make this gate fail. Each `{file, old, new}` is applied to the
     #: worktree, the gate is run, and a non-zero exit is required before the file is
     #: restored. A gate with no registered mutation is a gate nobody has shown can go
