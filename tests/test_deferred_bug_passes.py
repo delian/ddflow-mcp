@@ -437,6 +437,8 @@ def test_shell_completion_names_a_bugs_state_as_the_record_does(tmp_path, extra)
 
     index = tmp_path / "index.db-0123456789abcdef"
     with sqlite3.connect(index) as con:
+        con.execute("create table meta(k text, v text)")
+        con.execute("insert into meta values('schema', '12')")
         con.execute(f"create table bugs(id text, fixed_at text, invalid_at text{extra})")
         con.execute("insert into bugs(id, fixed_at, invalid_at) values('B1', 't', 't')")
         con.commit()
