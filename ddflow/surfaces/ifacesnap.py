@@ -20,12 +20,12 @@ from ..api import mcp_snapshot
 from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
-from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF
+from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
 from . import ifacedigest as D
 from . import mcp_protocol as proto
 
 #: `[mcp].shim_hard_restart` as the number the shim reads.
-_HARD_RESTART = {"off": RESTART_OFF, "auto": RESTART_AUTO}
+_HARD_RESTART = {"off": RESTART_OFF, "on_upgrade": RESTART_ON_UPGRADE, "auto": RESTART_AUTO}
 
 
 def limits(server: Any) -> dict[str, Any]:
