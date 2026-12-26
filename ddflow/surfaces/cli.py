@@ -242,9 +242,22 @@ def _named_project(args: argparse.Namespace) -> str:
     return getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or ""
 
 
+def _parsed(
+    parser: argparse.ArgumentParser, argv: list[str] | None, typed: list[str]
+) -> argparse.Namespace:
+    try:
+        return parser.parse_args(argv)
+    except SystemExit as exc:
+        # argparse's error() exits 2 on a bad command line (usage to stderr, no body) before
+        # `remembered_streams` runs (B831b6afddc); --help/--version exit 0 with their own output.
+        if exc.code == NOTHING and "--json" in typed:
+            emit_json(refusal_body(NOTHING, "usage error", EXIT_NAMES.get(NOTHING, "failed")))
+        raise
+
+
 def _from_deleted_cwd(argv: list[str] | None) -> int:
     """Settle a working directory that is gone (`api.deleted_cwd`): OK to go on, else the refusal."""
-    args = build_parser().parse_args(argv)
+    args = _parsed(build_parser(), argv, list(sys.argv[1:] if argv is None else argv))
     why = deleted_cwd.leave(_named_project(args))
     if not why:
         return OK
@@ -264,14 +277,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     typed = list(sys.argv[1:] if argv is None else argv)
     verbs, flags = _cli_vocabulary(parser)
-    try:
-        args = parser.parse_args(argv)
-    except SystemExit as exc:
-        # argparse's error() exits 2 on a bad command line (usage to stderr, no body) before
-        # `remembered_streams` runs (B831b6afddc); --help/--version exit 0 with their own output.
-        if exc.code == NOTHING and "--json" in typed:
-            emit_json(refusal_body(NOTHING, "usage error", EXIT_NAMES.get(NOTHING, "failed")))
-        raise
+    args = _parsed(parser, argv, typed)
     # What was typed, for the commands a refusal tells the caller to run instead.
     args._argv = typed
     # An old command, group or flag name still works (D-compat): said once, on stderr, so

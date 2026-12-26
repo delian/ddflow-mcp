@@ -66,6 +66,11 @@ def test_the_project_can_come_from_the_environment(proj):
     assert got.returncode == 0 and "T1" in got.stdout, got
 
 
+def test_a_bad_command_line_has_its_json_body_here_too(proj):
+    got = _from_deleted(proj, "--json", "--repo", str(proj), "not-a-command")
+    assert got.returncode == 2 and "usage error" in json.dumps(json.loads(got.stdout)), got
+
+
 def test_a_project_that_cannot_be_entered_is_refused_in_one_line(proj, tmp_path):
     got = _from_deleted(proj, "--repo", str(tmp_path / "gone-too"), "status")
     (line,) = got.stderr.strip().splitlines()
