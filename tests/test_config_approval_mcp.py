@@ -15,6 +15,7 @@ from conftest import run_cli
 from test_approvals_mcp import person_approves
 
 from ddflow.config import Config
+from ddflow.services import configwrite as CW
 from ddflow.surfaces.mcp import Server
 
 AGENT = "lane-a"
@@ -50,9 +51,26 @@ def test_the_whole_route_works_over_mcp(repo, edit):
     assert mode() == "propose"
     _configure(repo, **edit, approval=asked[1])
     assert mode() == "apply"
-    off = {"set": "health.mode", "value": "off", "local": True}
-    _configure(repo, **off, approval=asked[1])  # spent, and for another value
-    assert mode() == "apply"
+    # spent: the very same change is not made a second time
+    done = CW.apply_edit(repo, CW.SetPairs([("health.mode", "off")]), layer="local", person=True)
+    assert not done.error and mode() == "off"
+    _configure(repo, **edit, approval=asked[1])
+    assert mode() == "off"
+
+
+def test_an_unspent_approval_is_for_the_change_it_was_asked_for(repo):
+    assert run_cli(repo, "init")[0] == 0
+    asked = {"set": "health.mode", "value": "apply", "local": True}
+    found = re.search(
+        r"approval (Q[0-9a-f]+) requested", _configure(repo, **asked, approval="request")
+    )
+    assert found and person_approves(repo, found[1])[0] == 0
+    for other in ({"value": "off"}, {"set": "dispatch.mode", "value": "launch"}, {"local": False}):
+        _configure(repo, **{**asked, **other}, approval=found[1])
+        now = Config.load(repo, env={})
+        assert (now.health.mode, now.dispatch.mode) == ("propose", "propose"), other
+    _configure(repo, **asked, approval=found[1])  # still good for its own
+    assert Config.load(repo, env={}).health.mode == "apply"
 
 
 def test_the_guide_names_the_route_on_both_surfaces():
