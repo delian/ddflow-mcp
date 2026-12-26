@@ -4,6 +4,7 @@ tree (D-lease-hold-limit-r2, D-gate-economy-r3)."""
 
 from __future__ import annotations
 
+import pytest
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -390,3 +391,35 @@ def test_a_reconcile_names_only_the_source_files_not_the_log_layer(repo):
         },
     )
     assert _record(repo, fork, before, head)["files"] == ["src/x.py"]
+
+
+@pytest.mark.parametrize("name", ["src/caf\u00e9.py", 'src/say "hi".py', "src/[x].py"])
+def test_a_reconcile_of_a_file_with_an_unusual_name_is_recorded(repo, name):
+    # B26ba21fec1: git quotes such a name in a plain listing, so it matched nothing and the
+    # landing over another item's change of the same file asked for no tests.
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    fork, before, head = _fork_scenario(repo, {name: "mine\n"}, {name: "theirs\n"})
+    assert _record(repo, fork, before, head)["files"] == [name]
+
+
+def test_a_file_the_branch_already_carries_as_main_has_it_is_no_reconcile(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    same = {"src/caf\u00e9.py": "same\n"}
+    fork, before, head = _fork_scenario(repo, same, same)
+    assert not _record(repo, fork, before, head)
+
+
+def test_a_file_the_item_renamed_while_main_changed_it_is_a_reconcile(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    body = "".join(f"line {n}\n" for n in range(30))
+    _commit_file(repo, "src/old.py", body, "before the fork")
+    fork, before, _ = _fork_scenario(repo, {}, {"src/old.py": body + "main\n"})
+    _git(repo, "checkout", "-q", "item")
+    _git(repo, "mv", "src/old.py", "src/new.py")
+    _git(repo, "commit", "-qm", "item: rename")
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main-line")
+    assert _record(repo, fork, before, head)["files"] == ["src/old.py"]
