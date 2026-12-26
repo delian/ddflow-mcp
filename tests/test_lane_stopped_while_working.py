@@ -199,6 +199,15 @@ def test_a_lane_resumed_after_a_recorded_end_and_a_release_works_with_no_ended_s
     assert "ddflow claim L" in lane.detail
 
 
+def test_a_lane_that_gave_its_item_back_and_goes_on_is_free():
+    """Nothing of it ever ended, so it was not cut off from the item: it is done with it."""
+    g = _claimed()
+    g.release("lane", "L", NOW - 600)
+    g.add("session.prompt", "s1", "lane", NOW - 300, text="what else?")
+    lane = _lane(g)
+    assert lane.state in S.FREE and "works on" not in lane.detail
+
+
 @pytest.mark.parametrize("ended_before", [False, True])
 def test_a_lane_that_gave_its_item_back_itself_is_free(ended_before):
     """Also when an earlier run of it was recorded as ended: the release is the newest word."""
