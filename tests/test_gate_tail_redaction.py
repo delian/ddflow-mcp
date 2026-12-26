@@ -33,8 +33,9 @@ def _env_dump(value: str) -> str:
 
 def _stored(repo: Path, tail: str) -> str:
     log = EventLog(repo)
-    log.append("gate.failed", "T1", {"gate": "ci", "by": "a", "evidence": {"tail": tail}})
-    return log.shard.read_text()
+    ev = log.append("gate.failed", "T1", {"gate": "ci", "by": "a", "evidence": {"tail": tail}})
+    assert json.dumps(ev.data["evidence"]["tail"]) in log.shard.read_text()  # that is what is kept
+    return json.dumps(ev.data)
 
 
 def test_an_account_id_in_an_environment_dump_is_not_stored(repo: Path) -> None:
@@ -70,8 +71,17 @@ def test_a_value_of_the_callers_environment_is_not_stored(
         ("MY_SECRET", "/9j+slashfirst"),
         ("A_TOKEN", "abc1234"),
         ("B_TOKEN", "s3cr3"),
+        ("C_TOKEN", "q7"),
+        ("D_TOKEN", "ddflow"),  # a public name is still a secret when the variable says so
     ],
-    ids=["a-session-token", "starts-with-a-slash", "seven-characters", "five-characters"],
+    ids=[
+        "a-session-token",
+        "starts-with-a-slash",
+        "seven-characters",
+        "five-characters",
+        "two-characters",
+        "a-public-name",
+    ],
 )
 def test_no_exemption_overrides_a_secret_name(
     repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
@@ -130,10 +140,11 @@ def test_the_event_commit_leaves_out_a_shard_that_holds_one(repo: Path) -> None:
 
 
 def test_a_line_already_committed_does_not_block_its_shard(repo: Path) -> None:
+    """Compared as it stands, spaces around it and all."""
     events = repo / EC.EVENTS
     events.mkdir(parents=True, exist_ok=True)
     shard = events / "old.jsonl"
-    shard.write_text(json.dumps({"data": {"tail": _env_dump(_new_id())}}) + "\n")
+    shard.write_text("  " + json.dumps({"data": {"tail": _env_dump(_new_id())}}) + " \n")
     subprocess.run(["git", "-C", str(repo), "add", "-f", str(shard)], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "old"], check=True)
     with shard.open("a") as f:

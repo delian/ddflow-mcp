@@ -92,14 +92,15 @@ def redactor(
     if profile not in PROFILES:
         raise ValueError(f"unknown redaction profile {profile!r}; one of {', '.join(PROFILES)}")
     base = PROFILES[profile]
-    words = list(names_for(cfg) if names is None else names)
+    values: list[str] = []
     if profile == "log" and (cfg is None or cfg.log.redact_builtin_shapes):
         secretish = (cfg.gates if cfg is not None else GatesConfig()).secret_name_patterns
-        words += env_values(ENV.snapshot(), secretish)  # as the event log does (Bf712a904e0)
+        values = env_values(ENV.snapshot(), secretish)  # as the event log does (Bf712a904e0)
     return Redactor(
         profile,
         secret_patterns=session_patterns(cfg),
-        names=words,
+        names=names_for(cfg) if names is None else names,
+        values=values,
         **_resolved(
             base.hostname if hostname is None else hostname,
             base.home if home is None else home,

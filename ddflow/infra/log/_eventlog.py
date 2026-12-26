@@ -428,8 +428,8 @@ class EventLog(_GuardMixin, _ReadMixin):
                 patterns, cached = session_secret_patterns(SessionConfig()), False
                 self._model_names = frozenset()  # nothing is spared on a fallback
                 builtin, secretish = True, GatesConfig().secret_name_patterns
-            if builtin:  # what a command prints of the caller's environment (Bf712a904e0)
-                names.extend(env_values(ENV.snapshot(), secretish))
+            # what a command prints of the caller's environment (bug Bf712a904e0)
+            values = env_values(ENV.snapshot(), secretish) if builtin else []
             host = H.hostname()
             # the `log` profile's machine-local inputs, as `services.redact_report.redactor`
             # resolves them: this machine's hostname and $HOME, no repo root
@@ -439,6 +439,7 @@ class EventLog(_GuardMixin, _ReadMixin):
                     "log",
                     secret_patterns=patterns,
                     names=[n for n in names if n not in spared],
+                    values=values,
                     hostname=host,
                     home=os.path.expanduser("~"),
                 )

@@ -163,6 +163,7 @@ def redact_text(
     secret_style: str = "marker",
     home_style: str = "marker",
     keep_email: bool = False,
+    values: Iterable[str] = (),
 ) -> Redacted:
     """Redact `text` for an upstream report. Returns the text and a count per kind.
 
@@ -176,6 +177,8 @@ def redact_text(
     Secrets use `secret_patterns` (the
     session `redact_patterns` and `redact_extra`; the services layer supplies them from the
     config, since `core` cannot read it).
+    `values` are literal values that must not be stored (the caller's environment), as whole
+    words, however short and whatever word they are: unlike `names`, nothing is excused.
     `keep_email` skips ONLY the e-mail pass (a field a declared exemption names, see
     `core.redact.log.LOG_EXEMPT_DEF_FIELDS`); secrets, paths, hosts and names are still masked.
     `secret_style` "mask" keeps the surrounding words (`api_key: [REDACTED]`, the event
@@ -185,6 +188,9 @@ def redact_text(
     """
     p = _Pass(_coerce(text))
     _secrets(p, secret_patterns, secret_style)
+    # before the other passes, which would cut a value up and leave the rest of it
+    for value in sorted({v for v in values if v}, key=lambda v: (-len(v), v)):
+        p.sub(_term(value), "env")
 
     if not keep_email:
         p.sub(_EMAIL, "email")

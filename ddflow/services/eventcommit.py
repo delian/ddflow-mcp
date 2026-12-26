@@ -555,13 +555,13 @@ def _refused(repo: Path, taken: dict[str, bytes]) -> str:
         return ""
     found, gone = [], {}
     for rel in list(taken):
-        old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}")
-        known = set(old.out.splitlines()) if old.ok else set()
-        new = taken[rel].decode("utf-8", errors="replace").splitlines()
+        old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}", binary=True)  # text is stripped
+        known = set(_lines(old.out_bytes or b"")) if old.ok else set()
+        new = _lines(taken[rel])
         hits = [
             f"{rel}:{n} ({shape})"
             for n, line in enumerate(new, 1)
-            if line.strip() and line.strip() not in known and (shape := line_hit(line))
+            if line.strip() and line not in known and (shape := line_hit(line))
         ]
         if hits:
             found += hits
@@ -574,6 +574,10 @@ def _refused(repo: Path, taken: dict[str, bytes]) -> str:
         del taken[rel]
     done = "left out" if mode == "block" else "committed with a warning"
     return f"{done}, a line looks like a credential: {', '.join(found[:_NAMED_ORPHANS])}"
+
+
+def _lines(data: bytes) -> list[str]:
+    return data.decode("utf-8", errors="replace").splitlines()
 
 
 def _names(files: dict[str, bytes]) -> set[str]:
