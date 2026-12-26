@@ -203,7 +203,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     return out
 
 
-def _bisect(repo, a):
+def _bisect(repo, a, agent=""):
     """`ddflow_bisect`. `glob`, `repeat` and `max_runs` are CLI-only: the tools/list byte budget."""
     from ...api import bisect as B
 
@@ -217,6 +217,7 @@ def _bisect(repo, a):
         repeat=a.get("repeat", 1),
         max_runs=a.get("max_runs", 200),
         members=a.get("members", "") or "",
+        agent=agent,
     )
 
 

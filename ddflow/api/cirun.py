@@ -17,6 +17,7 @@ from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services import deferred as D
 from ..services import eventcommit as EC
+from ..services import forbidden_runners as FR
 from ..services import mainwatch as MW
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
@@ -370,6 +371,8 @@ def run(
     branch whose item is gone) takes the selected tests too: the selection needs only the diff
     against the base (B-ci-selected-runs-full-suite); it just records no gate."""
     log, cfg, st = _load(repo, agent)
+    if why := FR.refused(command, cfg, agent=agent, cwd=repo, log=log, runs_suites=True):
+        return O.refused("ci", why)
     # 0 is "no per-run limit" (the integrator passes its own, possibly 0); only a real one is bounded
     if timeout_s and not 0 < timeout_s <= cfg.gates.max_run_timeout_s:
         return O.refused(
