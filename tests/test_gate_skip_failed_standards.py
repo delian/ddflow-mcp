@@ -81,6 +81,26 @@ def test_a_review_that_passes_after_the_fix_is_recorded_without_approval(proj):
     assert _outcome(proj) == "passed"
 
 
+@pytest.mark.parametrize("gate", ["standards", "critic"])
+def test_a_required_review_that_failed_is_the_operators_to_set_aside_too(proj, gate):
+    """[gates].required makes a failed TEST gate unskippable for everyone; a failed review stays
+    the operator's to waive, which is what the refusal of merge tells them to do."""
+    assert run_cli(proj, "config", "gates.required", f'["{gate}"]')[0] == 0
+    _record(proj, gate, "failed")
+    code, _out, err = _skip(proj, gate=gate)
+    assert code == 3 and "operator's" in err and "not skippable" not in err, err
+    ask = _refusal_id(err)
+    _approve(proj, ask)
+    assert _skip(proj, "--approval", ask, gate=gate)[0] == 0 and _outcome(proj, gate) == "skipped"
+
+
+def test_a_required_test_gate_that_failed_stays_unskippable(proj):
+    _record(proj, "unit_tests", "failed")
+    for agent in ("bot", ""):
+        code, _out, err = _skip(proj, gate="unit_tests", agent=agent)
+        assert code == 3 and "not skippable" in err, err
+
+
 def test_a_standards_gate_that_did_not_fail_is_skipped_as_before(proj):
     _record(proj, "standards", "unavailable")
     assert _skip(proj)[0] == 0 and _outcome(proj) == "skipped"

@@ -552,7 +552,7 @@ def _agent_skip_refusal(
 
     DX-skip-failed-gate: a skip of any other REQUIRED gate that is FAILED is refused for
     everyone (`skip_over_failure_refusal`); a failure is recorded as one, or as unavailable."""
-    if hard_skip and not (gdef and gdef.reviewer):
+    if hard_skip and not G.is_review(gate, gdef):
         if why := OC.skip_over_failure_refusal(it, gate, item, required):
             return O.refused("gate.record", why, id=item, gate=gate, outcome=""), {}
     if not (hard_skip or hand) or not G.is_review(gate, gdef):
