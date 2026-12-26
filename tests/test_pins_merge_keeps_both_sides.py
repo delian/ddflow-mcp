@@ -387,3 +387,28 @@ def test_a_block_edited_by_hand_does_not_come_out_with_a_clean_stamp(edited):
     assert "by hand" in out and "`b.x`" in out and "`b.y`" in out
     sha, body = re.search(r"sha=(\w+) -->\n(.*)\n<!-- ddflow:end", out, re.S).groups()
     assert content_digest(body, length=12) != sha
+
+
+def test_two_tables_that_count_alike_each_keep_their_own_total():
+    """README holds several, and prose that counts in the same words: a total may not be written
+    into another table, whichever comes first, and each stays stamped for what it says."""
+
+    def block(name: str, *keys: str) -> str:
+        body = f"All {len(keys)} knobs\n\n| Knob | N |\n|---|---|\n"
+        body += "\n".join(f"| `{k}` | 1 |" for k in keys)
+        sha = content_digest(body, length=12)
+        return f"<!-- ddflow:begin {name} sha={sha} -->\n{body}\n<!-- ddflow:end {name} -->\n"
+
+    def page(a: tuple, b: tuple) -> str:
+        return f"All {len(a)} knobs\n" + block("A", *a) + "Between.\n" + block("B", *b)
+
+    grown, alike = (("a", "x"), ("a",), ("a", "y")), (("a", "z"), ("a",), ("a", "z"))
+    for first, second, want in (
+        (grown, alike, page(("a", "x", "y"), ("a", "z"))),
+        (alike, grown, page(("a", "z"), ("a", "x", "y"))),
+    ):
+        three = (page(f, s).encode() for f, s in zip(first, second, strict=True))
+        out, conflicted = T.merge_pin_text(*three)
+        assert not conflicted
+        # the sentence outside could be about either: only the tables themselves are certain
+        assert out.decode().split("\n", 1)[1] == want.split("\n", 1)[1]

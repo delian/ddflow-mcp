@@ -175,7 +175,7 @@ def _stamped(head: str, rest: str, sides: list[str]) -> str:
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says."""
     if not all(_OWN_LINES.fullmatch(x) for x in (ours, base, theirs)):
-        return ours  # content beside a marker: which part is a row cannot be told
+        return ours  # content beside a marker, as no recipe writes it: kept whole, no conflict
     (head, o), (_, b), (_, t) = (x.split("\n", 1) for x in (ours, base, theirs))
     flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
     code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
@@ -228,6 +228,21 @@ def _merge_file(files: tuple[bytes, bytes, bytes], *flags: str) -> tuple[int, by
         return (-1 if r.err else code), merged
 
 
+def _filled(text: str, sides: tuple[str, str, str]) -> str:
+    """The merged prose ``text`` with its holes filled by the blocks of ``sides``, merged. The
+    prose is recounted while every block is still out of it: a total is one table's own."""
+    blocks = [_blocks(x) for x in sides]
+    names = [n for n in dict.fromkeys(n for bs in blocks for n in bs) if _hole(n) in text]
+    kept = {n: _block_of(*(bs.get(n, "") for bs in blocks)) for n in names}
+    for name in names:
+        if all(name in bs for bs in blocks):
+            said = [(_holed(x), bs[name]) for x, bs in zip(sides, blocks, strict=True)]
+            text = _recounted(text, said, kept[name])
+    for name in names:
+        text = text.replace(_hole(name), kept[name])
+    return text
+
+
 def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool]:
     """(result, conflicted): the pin file's three versions merged. ``conflicted`` is true when
     the result holds conflict markers because of prose, or a generated block's text, both sides
@@ -249,14 +264,7 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
     if code > 0:
         text = _HUNK.sub(_counts_only, text)
         code = text.count("<<<<<<< ours\n")
-    b_blocks, t_blocks, o_blocks = _blocks(b), _blocks(t), _blocks(o)
-    for name in {**b_blocks, **t_blocks, **o_blocks}:
-        if _hole(name) not in text:
-            continue  # dropped by a side, or by both
-        kept = _block_of(o_blocks.get(name, ""), b_blocks.get(name, ""), t_blocks.get(name, ""))
-        if name in o_blocks and name in b_blocks and name in t_blocks:
-            text = _recounted(text, [(_holed(x), _blocks(x)[name]) for x in (o, b, t)], kept)
-        text = text.replace(_hole(name), kept)
+    text = _filled(text, (o, b, t))
     return text.encode(), code > 0 or SETTLE in text
 
 

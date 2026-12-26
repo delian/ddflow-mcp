@@ -31,7 +31,8 @@ def merge_driver(paths: str | list[str]) -> int:
     does, a generated region both sides changed merged row by row (`pins_text`); the post-merge
     hook then re-records every stale pin. ``paths`` is what git passes (`%A %O %B`: ours, the
     common ancestor, theirs); a lone path keeps ours. 1 (a conflict) for prose both sides edited, and
-    for generated text both reworded, where it says that `pins regenerate` settles it."""
+    for generated text both reworded, where it says that `pins regenerate` settles it. A region with
+    content on a marker's own line, which no recipe writes, is kept whole as ours."""
     given = [paths] if isinstance(paths, str) else list(paths)
     ours, base, theirs = [*given, "", "", ""][:3]
     if not Path(ours or "-").exists():
