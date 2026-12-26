@@ -163,8 +163,10 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
         code = text.count("<<<<<<< ours\n")
     b_blocks, t_blocks, o_blocks = _blocks(b), _blocks(t), _blocks(o)
     for name in {**b_blocks, **t_blocks, **o_blocks}:
+        if _hole(name) not in text:
+            continue  # dropped by a side, or by both
         kept = _block_of(o_blocks.get(name, ""), b_blocks.get(name, ""), t_blocks.get(name, ""))
-        if kept not in (o_blocks.get(name), t_blocks.get(name)):  # merged: neither count is right
+        if name in o_blocks and name in b_blocks and name in t_blocks:
             sides = [(_holed(x), _count(_blocks(x)[name])) for x in (o, b, t)]
             text = _recounted(text, sides, _count(kept))
         text = text.replace(_hole(name), kept)

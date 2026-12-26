@@ -4,6 +4,7 @@ linked worktree nothing re-records the table afterwards."""
 
 from __future__ import annotations
 
+import random
 import re
 
 import pytest
@@ -111,3 +112,37 @@ def test_a_table_without_code_marks_is_counted_too():
         page("a", "b", "c", "z"),
         False,
     )
+
+
+def test_a_table_that_is_gone_on_one_side_or_both_breaks_nothing():
+    whole, bare = _page(BASE), "Prose.\n3 knobs, listed here.\n\nAfter.\n"
+    grown = _page(BASE | {"n": "1"})
+
+    def merged(*three: str) -> tuple[str, bool]:
+        out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+        return out.decode(), conflicted
+
+    assert merged(bare, whole, bare) == (bare, False)
+    assert merged(bare, whole, whole) == (bare, False)
+    assert merged(whole, whole, bare) == (bare, False)
+    assert merged(whole, bare, bare) == (whole, False)  # new on our side
+    assert merged(bare, bare, whole) == (whole, False)  # new on theirs
+    assert "README/knobs" in merged(grown, bare, whole)[0]  # new on both, with no base to merge by
+
+
+def test_any_mix_of_changes_gives_the_page_the_recipe_would_write():
+    """Rows added, dropped and changed at random on either side: the exact page, count and stamp."""
+    keys, rng = [f"k.{c}" for c in "abcdefgh"], random.Random(7)
+    for _ in range(300):
+        base = {k: "1" for k in keys if rng.random() < 0.6}
+        ours, theirs = (
+            {k: v for k, v in base.items() if rng.random() < 0.85}
+            | {k: rng.choice("123") for k in keys if rng.random() < 0.25}
+            for _side in range(2)
+        )
+        want = {}
+        for k in keys:
+            mine = ours.get(k)
+            if (value := theirs.get(k) if mine == base.get(k) else mine) is not None:
+                want[k] = value
+        assert _merged(ours, theirs, base) == (_page(want), False), (ours, base, theirs)
