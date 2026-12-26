@@ -11,6 +11,7 @@ the hunks that conflict take our side, the rest of both sides is kept, and the r
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.digest import content_digest
@@ -46,10 +47,27 @@ def _row(line: str) -> str:
     return line[1:].partition("|")[0].strip() if line.startswith("|") else _DIGITS.sub("#", line)
 
 
-def _recounted(text: str, was: str, now: str) -> str:
-    """``text`` with each stated count of the rows of block ``was`` made that of ``now``."""
-    had, has = (str(len(re.findall(r"^\| `", b, re.M))) for b in (was, now))
-    return _DIGITS.sub(lambda m: has if m[0] == had else m[0], text)
+def _count(block: str) -> int:
+    """The rows of a block's tables: not a table's header, nor the line under it."""
+    heads = len(re.findall(r"^\|[-:| ]+$", block, re.M))
+    return len(re.findall(r"^\|", block, re.M)) - 2 * heads
+
+
+def _recounted(text: str, sides: Iterable[tuple[str, int]], rows: int) -> str:
+    """``text`` with the stated row count corrected to ``rows``, on the lines that give it: in each
+    of ``sides`` (its text, its rows) the line states that side's own count, so a number that only
+    happens to be the same stays."""
+    said = [
+        ({_DIGITS.sub("#", x) for x in side.split("\n") if str(n) in _DIGITS.findall(x)}, str(n))
+        for side, n in sides
+    ]
+    about, old = set.intersection(*(lines for lines, _ in said)), {n for _, n in said}
+    return "\n".join(
+        _DIGITS.sub(lambda m: str(rows) if m[0] in old else m[0], x)
+        if _DIGITS.sub("#", x) in about
+        else x
+        for x in text.split("\n")
+    )
 
 
 def _rows_of_both(m: re.Match[str]) -> str:
@@ -71,13 +89,15 @@ def _rows_of_both(m: re.Match[str]) -> str:
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says."""
+    if not all("\n" in x for x in (ours, base, theirs)):
+        return ours  # all on one line: no rows to tell apart
     (head, o), (_, b), (_, t) = (x.split("\n", 1) for x in (ours, base, theirs))
     flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
     code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
     if code < 0:
         return ours
     rest = _HUNK3.sub(_rows_of_both, out.decode("utf-8", errors="replace") + "\n")[:-1]
-    rest = _recounted(rest, ours, rest)
+    rest = _recounted(rest, [(x, _count(x)) for x in (o, b, t)], _count(rest))
     body = rest.rsplit("\n", 1)[0]
     return _SHA.sub(lambda m: content_digest(body, length=len(m[0])), head) + "\n" + rest
 
@@ -144,7 +164,10 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
     b_blocks, t_blocks, o_blocks = _blocks(b), _blocks(t), _blocks(o)
     for name in {**b_blocks, **t_blocks, **o_blocks}:
         kept = _block_of(o_blocks.get(name, ""), b_blocks.get(name, ""), t_blocks.get(name, ""))
-        text = _recounted(text, o_blocks.get(name, ""), kept).replace(_hole(name), kept)
+        if kept not in (o_blocks.get(name), t_blocks.get(name)):  # merged: neither count is right
+            sides = [(_holed(x), _count(_blocks(x)[name])) for x in (o, b, t)]
+            text = _recounted(text, sides, _count(kept))
+        text = text.replace(_hole(name), kept)
     return text.encode(), code > 0
 
 

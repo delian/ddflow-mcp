@@ -83,3 +83,31 @@ def test_prose_both_sides_edited_is_still_a_conflict():
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     assert conflicted and b"Ours." in out and b"Theirs." in out
     assert b"`b.x`" in out and b"`b.y`" in out
+
+
+def test_a_block_on_one_line_is_kept_as_ours_and_breaks_nothing():
+    one = "<!-- ddflow:begin N sha=0 -->{}<!-- ddflow:end N -->\n"
+    three = (one.format(x).encode() for x in ("ours", "base", "theirs"))
+    assert T.merge_pin_text(*three) == (one.format("ours").encode(), False)
+
+
+def test_a_count_of_something_else_is_left_alone():
+    """The same number, in prose neither side touched and in another block."""
+    other = "<!-- ddflow:begin README/other sha=0 -->\n4 knobs elsewhere\n<!-- ddflow:end README/other -->\n"
+    tail = f"Setting 4 knobs is enough.\n{other}"
+    pages = (BASE | {"b.x": "x"}, BASE, BASE | {"b.y": "y"})
+    out, _ = T.merge_pin_text(*((_page(r) + tail).encode() for r in pages))
+    assert out.decode() == _page(BASE | {"b.x": "x", "b.y": "y"}) + tail
+
+
+def test_a_table_without_code_marks_is_counted_too():
+    def page(*names: str) -> bytes:
+        rows = "".join(f"| {n} | 1 |\n" for n in names)
+        body = f"All {len(names)} tools\n\n| Tool | N |\n|---|:-:|\n{rows}"
+        sha = content_digest(body.rstrip("\n"), length=12)
+        return f"<!-- ddflow:begin T sha={sha} -->\n{body}<!-- ddflow:end T -->\n".encode()
+
+    assert T.merge_pin_text(page("a", "b", "z"), page("a", "z"), page("a", "c", "z")) == (
+        page("a", "b", "c", "z"),
+        False,
+    )
