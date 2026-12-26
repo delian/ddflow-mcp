@@ -45,8 +45,6 @@ def _ask_id(text: str) -> str:
 
 
 def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo, monkeypatch):
-    # the suite's own loosening is ignored for an agent, with a line on stderr
-    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
     run_cli(repo, "init")
     command = ["{python}", "-c", "from pathlib import Path\nPath('recipe-ran').touch()"]
     recipe = json.dumps(command)

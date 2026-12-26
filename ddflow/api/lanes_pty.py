@@ -20,6 +20,7 @@ from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
+from ..services import forbidden_runners as FR
 from ..services import lane_iolog as IO
 from ..services import lane_iolog_view as IV
 from ..services.lanes.safe import safe
@@ -78,6 +79,8 @@ def lanes_pty(
     if why := _ambiguous(args, kind):
         return O.failed(KIND, why, **_shape(lane, why))
     if args.get("cmd"):
+        if why := FR.refused(str(args["cmd"]), cfg, agent=agent, cwd=repo):
+            return O.refused(KIND, why, **_shape(lane, why))
         return _start(repo, cfg, lane, str(args["cmd"]), name)
     sock = SP.socket_path(work)
     if args.get("attach"):

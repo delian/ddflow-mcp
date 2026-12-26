@@ -332,6 +332,11 @@ MIGRATED_WIRE_SHAPES: dict[str, tuple[list[str], dict[str, object]]] = {
     "ddflow_help": (["help"], {}),
     "ddflow_prompts": (["prompts", "list"], {}),
     "ddflow_configure": (["config", "--explain"], {}),
+    # Nothing runs there, so both surfaces say so and exit 2.
+    "ddflow_gate_cancel": (
+        ["gate", "cancel", "T1", "unit_tests"],
+        {"id": "T1", "gate": "unit_tests"},
+    ),
     "ddflow_gate_verify": (
         ["gate", "verify", "T1", "unit_tests"],
         {"id": "T1", "gate": "unit_tests"},

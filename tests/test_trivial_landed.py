@@ -1,0 +1,197 @@
+"""A landed change is never excused as "no behavior change" by comparing the wrong trees
+(B42815fb116): once an item landed, the tree it is judged in is not its own branch."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import run_cli
+
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
+from ddflow.services import completion as CO
+from ddflow.services import gates as G
+from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_trivial
+
+PATH = "src/mod.py"
+
+
+def _git(tree, *args: str) -> None:
+    got = W.git(tree, *args)
+    assert got.ok, got.err
+
+
+def _commit(tree, path: str, content: str) -> None:
+    f = tree / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(content)
+    _git(tree, "add", path)
+    _git(tree, "commit", "-qm", f"change {path}")
+
+
+def _state(repo):
+    return fold(EventLog(repo).read_all())
+
+
+def _claimed(repo, *flags: str):
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    _commit(repo, PATH, "x = 1\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    code, out, err = run_cli(repo, "claim", "T1", *flags, agent="a1")
+    assert code == 0, out + err
+    return _state(repo).items["T1"]
+
+
+def _judged(repo) -> tuple[bool, bool, list[str]]:
+    """(trivial, an independent reviewer is asked for, the pipeline) of T1 as `complete` sees it."""
+    cfg = Config.load(repo)
+    cfg.gates.task_pipeline = [*cfg.gates.task_pipeline, "ci"]
+    state = _state(repo)
+    it = state.items["T1"]
+    paths = CO.changed_paths(repo, it)
+    assert paths == [PATH]
+    status = G.status(state, cfg, "T1", None, diff=lambda: paths, repo=repo)
+    return (
+        diff_is_trivial(it, cfg, repo, paths),
+        CO.needs_independent_reviewer(it, cfg, paths, repo),
+        status.pipeline,
+    )
+
+
+def _assert_reviewed(repo) -> None:
+    trivial, reviewer, pipeline = _judged(repo)
+    assert not trivial
+    assert reviewer
+    assert set(TRIVIAL_EXCUSED_GATES) <= set(pipeline), pipeline
+
+
+@pytest.mark.parametrize("keep", [(), ("--keep",)], ids=["tree-removed", "tree-kept"])
+def test_a_landed_logic_change_keeps_its_review_whatever_branch_is_checked_out(repo, keep):
+    """The primary checkout on a side branch that holds the landing (or the kept worktree, whose
+    base moved past it) shows no difference from the base for the item's files."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 2\n")
+    code, out, err = run_cli(repo, "merge", "T1", *keep, agent="a1")
+    assert code == 0, out + err
+    _git(repo, "checkout", "-qb", "other")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    assert _state(repo).items["T1"].landed_after
+    _assert_reviewed(repo)
+
+
+@pytest.mark.parametrize("how", [("merge", "-q", "--no-ff", "-m", "land"), ("cherry-pick",)])
+def test_a_kept_worktree_landed_by_plain_git_keeps_its_review(repo, how):
+    """No landing is recorded and the worktree is the item's own, but the base holds the same
+    change, under the same commit or another one."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _git(repo, *how, it.branch)
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    it = _state(repo).items["T1"]
+    assert not it.landed_after and it.worktree
+    cfg = Config.load(repo)
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    assert CO.needs_independent_reviewer(it, cfg, [PATH], repo)
+
+
+@pytest.mark.parametrize("ff", ["--no-ff", "--ff-only"])
+def test_a_comment_after_an_unrecorded_landing_does_not_excuse_the_landed_logic(repo, ff):
+    """The logic went to the base by a plain merge; the kept worktree then gets a comment. What is
+    left of the branch is only a comment, but the item is not."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "merge", "-q", ff, it.branch)
+    _commit(tree, PATH, "x = 2  # two\n")
+    it = _state(repo).items["T1"]
+    assert it.base_sha and not it.landed_after
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_logic_that_came_in_through_a_side_branch_keeps_its_review(repo):
+    """The side branch is merged into the item's branch and, by plain git, into the base as well:
+    the base and the branch then agree on the file, and no commit of the branch itself shows it."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _git(repo, "branch", "side", it.base_sha)
+    side = repo.parent / "side"
+    _git(repo, "worktree", "add", "-q", str(side), "side")
+    _commit(side, PATH, "x = 2\n")
+    _git(tree, "merge", "-q", "--no-ff", "--no-edit", "side")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "side")
+    assert not diff_is_trivial(_state(repo).items["T1"], Config.load(repo), repo, [PATH])
+
+
+def test_a_change_judged_after_the_base_was_rewritten_keeps_its_review(repo):
+    """The item turns 2 back into 1. The rewritten base shares only the older commit that also has
+    1, so from there the change looks like none."""
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    _commit(repo, PATH, "x = 1\n")
+    old = W.rev(repo, "HEAD")
+    _commit(repo, PATH, "x = 2\n")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "src/**")
+    assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
+    it = _state(repo).items["T1"]
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1\n")
+    _git(repo, "checkout", "-qB", W.default_branch(repo), old, "--force")
+    _commit(repo, PATH, "x = 3\n")
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_an_item_whose_start_is_not_on_record_keeps_its_review(repo):
+    """An adopted or imported tree: nothing tells whether part of its work landed already."""
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
+    it.base_sha = ""
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_comment_only_change_stays_trivial_after_a_sync(repo):
+    """Merging the base into the branch lands nothing: the change is still only a comment."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 1  # one\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+    _git(tree, "merge", "-q", "--no-edit", W.default_branch(repo))
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_change_committed_without_a_worktree_keeps_its_review(repo):
+    """Work committed straight to the base records no landing, so only the checked-out branch
+    tells that the tree is not the item's own."""
+    _claimed(repo, "--no-worktree")
+    _commit(repo, PATH, "x = 2\n")
+    _git(repo, "commit", "--amend", "-qm", "T1: change")
+    _git(repo, "checkout", "-qb", "other")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.txt", "u\n")
+
+    it = _state(repo).items["T1"]
+    assert not it.landed_after and not it.worktree
+    assert not diff_is_trivial(it, Config.load(repo), repo, [PATH])
+
+
+def test_a_format_only_change_on_the_items_own_branch_is_still_trivial(repo):
+    """Work without a worktree, judged on the branch the item recorded, is the item's own."""
+    _git(repo, "checkout", "-qb", "feat")
+    it = _claimed(repo, "--no-worktree")
+    it.branch, it.base = "feat", W.default_branch(repo)
+    it.base_sha = W.rev(repo, "HEAD")
+    _git(repo, "branch", "-f", it.base, "HEAD")
+    _commit(repo, PATH, "x  =  1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    assert diff_is_trivial(it, Config.load(repo), repo, [PATH])
