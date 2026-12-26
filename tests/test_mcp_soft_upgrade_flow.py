@@ -141,18 +141,34 @@ def test_auto_needs_no_command_and_the_report_says_so(client):
     assert row["class"] == UL.SOFT and "restarts itself" in row["why"]
 
 
-def test_a_failed_upgrade_asks_nobody(tmp_path, monkeypatch):
-    UPG = importlib.import_module("ddflow.api.setup.upgrade")  # (the package has a function of it)
+@pytest.mark.parametrize(
+    ("returns", "asks"),
+    [
+        (None, False),
+        ({"failed": 1, "exit": 1}, False),
+        ({"refused": 1, "exit": 3}, False),
+        ({"unavailable": 1, "exit": 2}, True),
+        ({}, True),
+    ],
+    ids=["raises", "failed", "refused", "a step could not run", "applied"],
+)
+def test_only_an_upgrade_that_went_through_asks(tmp_path, monkeypatch, returns, asks):
+    upg = importlib.import_module("ddflow.api.setup.upgrade")  # (the package has a function of it)
     asked = []
-    monkeypatch.setattr(UPG, "ask_servers", asked.append)
+    monkeypatch.setattr(upg, "ask_servers", asked.append)
 
-    def fails(*_a, **_kw):
-        raise ValueError("no")
+    def apply(*_a, **_kw):
+        if returns is None:
+            raise ValueError("no")
+        done = {k: [] for k in upg._APPLIED_FIELDS} | {"text": "", "exit": 0}
+        return done | {"failed": 0, "refused": 0, "unavailable": 0} | returns
 
-    monkeypatch.setattr(UPG.UA, "apply", fails)
-    os.makedirs(tmp_path / ".git")
-    assert api.upgrade(tmp_path, apply="all").exit != 0
-    assert asked == []
+    monkeypatch.setattr(upg.UA, "apply", apply)
+    (tmp_path / ".git").mkdir()
+    assert api.upgrade(tmp_path, apply="all").exit == (
+        1 if returns is None else returns.get("exit", 0)
+    )
+    assert bool(asked) == asks
 
 
 @pytest.mark.parametrize("text", ["", "x" * 50_000, "\udcff", "{}", "0123456789ab extra"])

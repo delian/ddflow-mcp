@@ -361,7 +361,8 @@ def _upgrade_apply(
     data = UP.build(repo, log, cfg, st)
     data["applied"] = {k: done[k] for k in _APPLIED_FIELDS}
     left = "Up to date." if data["up_to_date"] else f"{data['total']} item(s) remain in the plan."
-    ask_servers(repo)
+    if not (done["failed"] or done["refused"]):  # else it is not the upgrade that was wanted
+        ask_servers(repo)
     data["servers"] = running_servers(repo)
     data["text"] = "\n".join([f"{done['text']}\n{left}".strip(), *render_servers(data["servers"])])
     return O.Outcome(kind="upgrade", data=data, exit=done["exit"], reason=_apply_reason(done))

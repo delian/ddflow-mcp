@@ -355,6 +355,21 @@ def test_asking_with_nothing_new_changes_nothing(client):
     assert "hard restart" not in c.err.read_text()
 
 
+def test_a_change_that_was_taken_back_restarts_nothing(client, tmp_path):
+    """It was wanted, a running call held it back, and then there was no reason left."""
+    c, go = client(stale_swap=0), tmp_path / "go"
+    c.call()
+    c.new_code()
+    held = c.send("tools/call", hold=str(go))
+    time.sleep(LONG_ENOUGH)
+    c.new_code(NEW_PING, OLD_PING)
+    time.sleep(LONG_ENOUGH)
+    go.write_text("")
+    assert c.recv()["id"] == held
+    time.sleep(LONG_ENOUGH)
+    assert c.call("ping") == {} and DONE not in c.err.read_text()
+
+
 def test_restarts_are_bounded(client):
     c = client(restart_max=1, restart_window_s=3600.0)
     c.call()
