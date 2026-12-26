@@ -59,6 +59,14 @@ def _cfg_of(log: EventLog) -> Config:
         return Config()
 
 
+def _cwd() -> str:
+    """The caller's working directory, or blank when that directory no longer exists."""
+    try:
+        return str(Path.cwd())
+    except OSError:
+        return ""
+
+
 def start(
     log: EventLog,
     cfg: Config,
@@ -69,7 +77,7 @@ def start(
     mailbox: dict | None = None,
 ) -> str:
     sid = session_id or new_session_id(cfg, log.read_all())
-    data = {"model": model, "tool": agent_tool, "cwd": str(Path.cwd())}
+    data = {"model": model, "tool": agent_tool, "cwd": _cwd()}
     if mailbox:
         data["mailbox"] = mailbox
     log.append("session.started", sid, data)
@@ -223,7 +231,7 @@ def resolve(
         {
             "model": model,
             "tool": tool or HR.detect(os.environ),
-            "cwd": str(Path.cwd()),
+            "cwd": _cwd(),
             "implicit": True,
         },
     )
@@ -368,12 +376,12 @@ def capture_prompt(
         return "duplicate"
     # Only a prompt that is accepted opens or reopens its session: a duplicate firing must not.
     if not is_started(events, sid):
-        log.append("session.started", sid, {"model": model, "tool": tool, "cwd": str(Path.cwd())})
+        log.append("session.started", sid, {"model": model, "tool": tool, "cwd": _cwd()})
     elif _is_ended(events, sid):  # a prompt on an ended session reopens it
         log.append(
             "session.started",
             sid,
-            {"model": model, "tool": tool, "cwd": str(Path.cwd()), "resumed": True},
+            {"model": model, "tool": tool, "cwd": _cwd(), "resumed": True},
         )
     log.append("session.prompt", sid, {"text": clean, "item": "", "redactions": n, "auto": True})
     return "recorded"
