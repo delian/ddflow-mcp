@@ -8,6 +8,7 @@ which still names the deleted directory, through `adapters.env`."""
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 from ..adapters.env import DEFAULT as ENV
@@ -21,20 +22,25 @@ def gone() -> bool:
 def leave(project: str) -> str:
     """Move the process out of a deleted directory into ``project``, the one named by `--repo` or
     DDFLOW_REPO ("" for none); why the command cannot run when that is not possible, else ""."""
-    if project and Path(project).is_absolute() and Path(project).is_dir():
-        move_to(Path(project))
-        return ""
+    if project and Path(project).is_absolute():
+        try:
+            move_to(Path(project))
+            return ""
+        except OSError as exc:  # gone too, or not ours to enter
+            return f"cannot work in {project}: {exc.strerror}, and the current directory is deleted"
+    root = _project()
     return (
         "the directory this command was started in no longer exists (a finished worktree is "
-        f"removed by `ddflow cleanup`). Go to the project (`cd {_project()}`), or name it by its "
-        f"full path: `ddflow --repo {_project()} ...`, or DDFLOW_REPO"
+        f"removed by `ddflow cleanup`). Go to the project (`cd {root}`), or name it by its "
+        f"full path: `ddflow --repo {root} ...`, or DDFLOW_REPO"
     )
 
 
 def _project() -> str:
-    """The checkout the deleted directory was in, as far as the shell's `PWD` tells."""
+    """The checkout the deleted directory was in, as far as the shell's `PWD` tells, as a shell
+    reads it."""
     here = Path(ENV.get("PWD") or "")
     if not here.is_absolute():
         return "<project>"
     root = checkout_root(next(p for p in here.parents if p.is_dir()))
-    return str(root) if root else "<project>"
+    return shlex.quote(str(root)) if root else "<project>"

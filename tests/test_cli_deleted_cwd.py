@@ -66,6 +66,19 @@ def test_the_project_can_come_from_the_environment(proj):
     assert got.returncode == 0 and "T1" in got.stdout, got
 
 
+def test_a_project_that_cannot_be_entered_is_refused_in_one_line(proj, tmp_path):
+    got = _from_deleted(proj, "--repo", str(tmp_path / "gone-too"), "status")
+    (line,) = got.stderr.strip().splitlines()
+    assert got.returncode == 2 and "gone-too" in line and "No such file" in line, line
+
+
+def test_the_named_commands_can_be_pasted_when_the_path_has_a_space(proj, tmp_path):
+    spaced = tmp_path / "my project"
+    proj.rename(spaced)
+    got = _from_deleted(spaced, "status")
+    assert f"cd '{spaced}'" in got.stderr and f"--repo '{spaced}'" in got.stderr, got.stderr
+
+
 def test_a_relative_project_cannot_be_found_from_nowhere(proj):
     got = _from_deleted(proj, "--repo", "..", "status")
     assert got.returncode == 2 and "no longer exists" in got.stderr, got
