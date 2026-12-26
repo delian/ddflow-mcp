@@ -37,7 +37,7 @@ def window_now(state, cfg: Config, now: float) -> tuple[bool, str]:
     """Whether the standing window is open at ``now``, and that in words, for an answer that chose
     it: read from the EFFECTIVE config and the answers. `attest` writes one layer, which another
     may override, and its message is gone for an answer it took earlier."""
-    until = PO.window_start(state, cfg) + cfg.approvals.standing_window_s
+    until = PO.window_until(state, cfg)
     if set(WINDOW_CHOICE_POLICY) <= set(cfg.approvals.policy) and now < until:
         return True, f"open until {clock.iso_at(until, timespec='seconds')}"
     return False, "chosen with this answer, but not open now"
