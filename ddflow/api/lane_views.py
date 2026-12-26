@@ -101,8 +101,7 @@ def _lead_text(ledger, roster, st, at: float, agent: str, max_asks: int, repo: P
 def _lead_outcome(
     ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict
 ) -> O.Outcome:
-    """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
-    data["lanes"] = lane_rows(roster.shown, cfg, at)
+    """`view=lead`: the summary text (the lanes are in ``data``), exit 2 with no lanes, else ok."""
     data.update(roster.counts())
     data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
     if not roster.shown:
@@ -532,11 +531,10 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return _brief(data, ledger, lane, (events, st, cfg, at, offer), Path(repo))
     if view == "advise":
         return _advise(data, ledger, limit, (log, st, cfg, events, at))
-    if view == "lead":
-        roster = LN.select_roster(ledger, cfg, show_all=show_all)
-        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     roster = LN.select_roster(ledger, cfg, show_all=show_all)
     data["lanes"] = lane_rows(roster.shown, cfg, at, show_all)
+    if view == "lead":
+        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
     data["text"] += HL.text_suffix(Path(repo), cfg)

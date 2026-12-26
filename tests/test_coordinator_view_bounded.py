@@ -46,6 +46,18 @@ def test_the_view_of_a_big_queue_fits_in_one_answer(tmp_path, monkeypatch, view)
     assert len(json.dumps(out.data, indent=2)) < cfg.output.max_chars
 
 
+@pytest.mark.parametrize("view", ["state", "lead", "coordinator"])
+@pytest.mark.parametrize("show_all", [True, False])
+def test_all_means_all_in_every_view_that_lists_lanes(tmp_path, monkeypatch, view, show_all):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("")
+    ledger, _cfg = _ledger()
+    monkeypatch.setattr(LV.LN, "build", lambda *_a, **_kw: ledger)
+    lanes = LV.lanes(tmp_path, view=view, now=T0 + 60, show_all=show_all).data["lanes"]
+    assert max(len(ln["stalls"]) for ln in lanes) == (ITEMS if show_all else HOLDERS)
+
+
 def test_the_lanes_of_a_big_queue_fit_in_one_answer():
     ledger, cfg = _ledger()
     waiting = [ln for ln in ledger if ln.state == S.WAIT_GLOB]
