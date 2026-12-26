@@ -411,7 +411,9 @@ def tests_reading(
     }
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
-    listed = GIT.files(tree, "all") or []
+    listed = GIT.files(tree, "all")
+    if listed is None:  # no reader found is not "no test reads it": the run must not be narrowed
+        return picked, {"(the test files)": "git could not list them, so any may read the change"}
     tests = [p for p in sorted(set(listed)) if _is_test_source(p, st)]
     found, cut = READS.readers(
         READS.build(tree, [t for t in tests if t.endswith(".py")]), code,

@@ -30,7 +30,9 @@ def _merged_side_work(tree: Path, start: str, base: str, head: str) -> bool:
 def _fork(tree: Path, start: str, base: str, head: str) -> str:
     """Where the change that ends at ``head`` leaves ``base``, given that the item's work began at
     ``start``; "" when part of it is on the base, when it holds work of a side branch, when there
-    is no change and when git cannot answer."""
+    is no change and when git cannot answer. After a sync that is the synced base: a line both
+    sides wrote is then the base's, reviewed there, before the merge and after it alike (one rule,
+    operator Q01ea505abb)."""
     own = ("rev-list", "--first-parent", "--count", head, f"^{start}")
     every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
     if not (every.ok and left.ok and every.out == left.out):

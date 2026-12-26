@@ -512,3 +512,35 @@ def test_tests_edited_in_the_checkout_cannot_say_what_reads_a_landed_change(repo
     (repo / "src" / "other.py").write_text("somebody else's work\n")
     _git(repo, "add", "src/other.py")
     assert diff_is_trivial(it, cfg, repo, [PATH]), "an edit that is no test says nothing"
+
+
+def test_files_git_cannot_list_never_mean_that_no_test_reads_the_change(repo, monkeypatch):
+    from ddflow.services import docsonly as DO
+
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    it = _merge(repo)
+    assert diff_is_trivial(it, cfg, repo, [PATH])
+    real = DO.GIT.files
+    monkeypatch.setattr(
+        DO.GIT, "files", lambda tree, kind="all", **kw: None if kind == "all" else real(tree, kind, **kw)
+    )  # fmt: skip
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+
+
+def test_logic_the_base_wrote_too_is_the_bases_after_a_sync_before_and_after_the_merge(repo):
+    """One rule on both sides of the merge (operator, Q01ea505abb): what is left of the change on top
+    of the synced base is a comment."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    _commit(repo, PATH, "x = 2\n")
+    _git(tree, "merge", "-q", "--no-edit", W.default_branch(repo))
+    _commit(tree, PATH, "x = 2  # two\n")
+    cfg = Config.load(repo)
+    before = diff_is_trivial(it, cfg, repo, [PATH])
+    it = _merge(repo)
+    assert before is diff_is_trivial(it, cfg, repo, [PATH]) is True
