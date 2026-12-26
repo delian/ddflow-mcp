@@ -528,6 +528,16 @@ def test_a_test_flaky_at_the_ancestor_is_asked_on_the_base_too(repo, history) ->
     assert red["red"] is True and red["base_flaky"] == [], red
     green = _compare(repo, _cfg(max_behind=150), repo, [A], run=_base_fails())
     assert green["red"] is False and green["base_flaky"] == [A], green
+    other = _compare(
+        repo, _cfg(max_behind=150), repo, [A], run=_base_fails(A), before={A: "assert 5 == 6"}
+    )
+    assert other["different"] == [A] and other["base_flaky"] == [], other
+    blind = _compare(repo, _cfg(max_behind=150), repo, [A], run=_not_measured)
+    assert blind["unmeasured"] == [A] and blind["base_flaky"] == [], blind
+
+
+def _not_measured(g, where=None):
+    return "unavailable", {"exit": 2, "summary": ["could not measure"], "failed_tests": []}
 
 
 def test_an_exact_record_still_answers_without_a_run(repo, history) -> None:

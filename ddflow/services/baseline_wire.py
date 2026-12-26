@@ -182,13 +182,13 @@ def _settle_on_base(
     """The answer when only an ancestor of ``sha`` has a record: the failing ``ids`` run once more on
     ``sha`` itself, and that run decides (operator, Q380f4714d7). Main may have fixed since what the
     record holds as red, and the branch broken it again with the same text (B25bb16b885). The record
-    still says which of them failed only under load, and spares a measurement of the whole base."""
+    still says which of those that pass there failed under load, and spares a measurement of the whole base."""
     held, lag = near
     found = BR.on_base(repo, sha, probe, ids, run, ttl_s, tree, before)
-    red = found.get("still_failing") or []
+    open_ = {i for k in ("still_failing", "different", "unmeasured") for i in found.get(k) or ()}
     return {
         **found,
-        "base_flaky": [i for i in ids if i in held.flaky and i not in red],
+        "base_flaky": [i for i in ids if i in held.flaky and i not in open_],
         "recorded": True,
         "recorded_at": held.measured_at,
         "baseline_from": {"sha": held.sha, "behind": lag},
