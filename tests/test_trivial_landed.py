@@ -464,38 +464,23 @@ def test_a_file_the_base_had_already_still_brings_the_test_that_reads_it(repo):
 
 
 @pytest.mark.parametrize("by_hand", [False, True])
-@pytest.mark.parametrize("logic", [False, True])
-def test_an_item_whose_start_is_not_on_record_shows_its_branch_from_the_base(repo, logic, by_hand):
-    """An adopted tree. The base got the same logic from someone else before the landing."""
+def test_a_landed_branch_with_no_recorded_start_counts_as_code(repo, by_hand):
+    """An adopted tree (operator, Q0082edb27a). Code of the branch that was moved to the base before,
+    here by a fast-forward, is in no record: only the document shows."""
     it = _claimed(repo)
     tree = W.load_path(repo, it.worktree)
-    if logic:
-        _commit(tree, PATH, "x = 2\n")
     _commit(tree, "docs/a.md", "words\n")
-    _git(repo, "add", "-A")
-    _commit(repo, "unrelated.py", "u = 1\n")
-    if logic:
-        _commit(repo, PATH, "x = 2\n")
     it = _merge(repo, "--keep")
+    paths, cfg = CO.changed_paths(repo, it), Config.load(repo)
+    assert paths == ["docs/a.md"] and diff_is_docs_only(it, cfg, paths, repo)
     it.base_sha = ""
     if by_hand:
         it.merged_head = ""
-    assert diff_is_docs_only(it, Config.load(repo), ["docs/a.md"], repo) is not logic
-
-
-def test_an_adopted_branch_that_a_plain_merge_landed_before_keeps_its_review(repo):
-    """Its logic is on the base under a merge commit; the start of the work is not on record."""
-    it = _claimed(repo)
-    tree = W.load_path(repo, it.worktree)
-    _commit(tree, PATH, "x = 2\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "records", "--allow-empty")
-    _git(repo, "merge", "-q", "--no-ff", "--no-edit", it.branch)
-    _commit(tree, "docs/a.md", "words\n")
-    it = _merge(repo, "--keep")
-    it.base_sha = ""
-    assert CO.changed_paths(repo, it) == ["docs/a.md"]
-    assert not diff_is_docs_only(it, Config.load(repo), ["docs/a.md"], repo)
+    assert not diff_is_docs_only(it, cfg, paths, repo)
+    assert not diff_is_trivial(it, cfg, repo, paths)
+    assert CO.needs_independent_reviewer(it, cfg, paths, repo)
+    it.state = "done"
+    assert diff_is_docs_only(it, cfg, paths, repo), "a finished item was judged when it finished"
 
 
 def test_tests_edited_in_the_checkout_cannot_say_what_reads_a_landed_change(repo):
