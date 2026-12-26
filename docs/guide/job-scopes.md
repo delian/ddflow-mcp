@@ -14,6 +14,9 @@ does not stop it: nothing that ddflow runs is killed because the job around it e
 when its last process does, so a daemon left behind beside such work keeps it loaded until that daemon
 ends or you stop the scope (`systemctl --user stop <unit>.scope`).
 
+The wrapper looks once, when the job's command has ended. A helper the command left behind is what the
+stop is for: anything it starts after that look goes with it.
+
 Limit, stated honestly: a companion daemon that a job started now ends with that job's scope and the
 next job starts it again. Running a shared daemon in a unit of its own (`ddflow-daemon-<tool>`, so
 that concurrent jobs share one) needs the companion descriptor to say how its daemon starts and
