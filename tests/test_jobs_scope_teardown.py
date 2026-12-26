@@ -106,9 +106,9 @@ def _loaded(name: str) -> bool:
     return state == "active"
 
 
-def _nested(tmp_path, seconds: float, before: str = "") -> str:
+def _nested(tmp_path, seconds: float, before: str = "", first: str = ":") -> str:
     """A command that starts a job without a scope, which ends by itself after ``seconds``."""
-    inner = f"sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
+    inner = f"{first}; sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
     code = (
         f"from pathlib import Path; from ddflow.services import jobs as J; {before}"
         f"J.launch({inner!r}, Path({str(tmp_path)!r}), Path({str(tmp_path / 'inner.log')!r}))"
@@ -131,6 +131,17 @@ def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(
     assert J.logged_exit(str(tmp_path / "inner.log")) == 0
     assert (tmp_path / "inner.done").exists()
     wait_until(lambda: not _loaded(name), scaled(30))  # it goes with the last process in it
+
+
+@real
+def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "_token", lambda: "f00d" + os.urandom(3).hex())
+    name = U.unit_name("test", "teardown")
+    monkeypatch.setattr(U, "unit_name", lambda *_a: name)
+    look = f"systemctl --user status {name}.scope >/dev/null"
+    assert _scope_job(tmp_path, _nested(tmp_path, 3, first=look), True)[0] == name
+    assert _loaded(name)
+    wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) == 0, scaled(30))
 
 
 @real
