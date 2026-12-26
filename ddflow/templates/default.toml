@@ -563,6 +563,7 @@ coordinator_max_rows = 15
 brief_notes = 3
 brief_text_chars = 1200
 stop_grace_s = 10
+guard_grace_s = 60
 event_buffer = 1000
 scope = "none"
 job_unit = "auto"
