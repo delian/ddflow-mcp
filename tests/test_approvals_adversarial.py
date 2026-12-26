@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -265,6 +266,7 @@ def test_auto_approval_never_reaches_a_higher_tier(repo, log, monkeypatch):
     monkeypatch.setitem(PO.RULES, "t2rule", PO.Rule("t2rule", VERB_T2, "x", always))
     monkeypatch.setitem(PO.RULES, "t3rule", PO.Rule("t3rule", VERB_T3, "x", always))
     cfg.approvals.policy = ["t2rule", "t3rule"]
+    open_window(repo)
     ok = C.operator_gate(log, cfg, _canon(), reason="r", now=T0)
     assert ok.ok and ok.stamp["via"] == "policy"
     t3 = _canon(VERB_T3, target="")  # item T1 exists, the rule matches, the window covers the verb
