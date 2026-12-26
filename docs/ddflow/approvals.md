@@ -43,6 +43,20 @@ dedupe and `approvals withdraw` are per requester too.
 A lane's open question (not a gated command) takes the same channels: `ddflow approvals question`
 files it, and `ddflow wait --approval ID` returns the answer. See [question-relay.md](question-relay.md).
 
+**A request never stops the work** (decision `D105d35364c`). An agent posts it at once in a plain
+message with its id, digest, expiry and what waits for it, repeats it at the end of its turn while it
+is open, and takes other work while it waits in the background; it opens a question dialog only when nothing
+else is left to do. A subagent hands its request to its parent. How you answer in the chat depends
+on what ddflow can read there: in Claude Code you type `approve ID DIGEST` or `deny ID DIGEST`, the
+line the message ends with; in Kilo and Codex you answer in the question tool; from opencode and
+every other harness no chat answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal.
+A tier-3 act cannot be approved this way: you run the refused act yourself there
+(`ddflow approvals show ID` names it). After a chat answer
+the agent runs `ddflow approvals attest ID`, which records it. The typed line is for approvals only:
+a question that is not an approval has no typed form and is answered in the question tool or with
+`ddflow approvals answer ID --text ...`. The wording is the `approvals` prompt: `ddflow prompts show
+approvals` prints it, and a `[prompts]` override replaces it as long as it keeps the route.
+
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
 approves nothing beyond what the Limits section says.
@@ -69,8 +83,9 @@ them) and flags an approval whose proof does not hold as an anomaly;
 
 ## Relaying to a control agent
 
-A control agent runs one command per round: `ddflow approvals relay` prints every waiting request
-and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
+A control agent posts the waiting requests in a plain message and keeps working; it puts them in a
+question dialog only when nothing else is left to do. For that dialog `ddflow approvals relay` prints
+every waiting request and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
 each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
 --attest` attests each answered one from the transcript, tidies, and prints the next batch. The
 tidy step withdraws, with the reason recorded, a request that an identical already-approved

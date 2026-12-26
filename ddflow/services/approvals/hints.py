@@ -20,6 +20,7 @@ from ...config_sections.agent import ASK_WAIT_MAX_S
 from ...infra import worktree as W
 from .. import agent_brief as AB
 from .. import prompts as P
+from . import sites
 
 NAME = "approvals"
 #: The CLI and MCP faces of filing an ask (the declared tool table pins them, see
@@ -34,11 +35,61 @@ _ID = re.compile(r"Q[0-9a-f]{10}")
 _MUST_NAME = ("--approval", "ddflow approvals ask")
 
 
-#: Used when no template renders: a refusal is never left without its route.
+#: What a typed-only (tier-3) act says where no typed answer is read: a reply there is never found.
+TYPED_ONLY_ELSEWHERE = (
+    "In any other harness no chat answer counts for this act: the operator runs the command "
+    "themselves at their own terminal."
+)
+
+
+def terminal_answer(ask_id: str, min_level: int, *, repo: Path | str | None = None) -> str:
+    """How the operator answers one approval request at their terminal: every text that names it
+    asks here. An answer there proves level L1; an act that needs more (tier 3) is refused with it."""
+    at = f" --repo {shlex.quote(str(repo))}" if repo else ""
+    if min_level > sites.L1:
+        return (
+            "this tier-3 act cannot be approved with a command: the operator runs the act themselves "
+            f"at their own terminal (`ddflow approvals show {ask_id}{at}` names it)"
+        )
+    return f"`ddflow approvals approve {ask_id}{at} --digest DIGEST`"
+
+
+#: What goes with a posted request, whoever posts it: its deadline and what waits (r-no-silent-limbo),
+#: and how to learn of the answer without stopping. The `route` sections say the same.
+WHILE_OPEN = (
+    "Say when it expires and what waits for it. Wait in the background with "
+    "`ddflow wait --approval {id}`; with no background jobs, look at `ddflow approvals show {id}` "
+    "between steps, and wait in the foreground only when nothing else is left to do. While it is "
+    "open, repeat it at the end of your turn. A turn that ends with it open leaves the way to resume: "
+    "`ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval {id}'` "
+    "(ITEM is the task that waits)."
+)
+
+
+def typed_only(ask_id: str, digits: str, record: str, *, repo: Path | str | None = None) -> str:
+    """The whole route of an act only a TYPED answer counts for (tier 3, opted in on the host):
+    the refusal, `approvals ask` and the relay all say this. ``record`` attests the answer."""
+    text = (
+        f"Post what `ddflow approvals show {ask_id}` prints to the person now, in a plain message, "
+        f"digest included, and keep working. {WHILE_OPEN.format(id=ask_id)} Where your driver delta "
+        f"says ddflow reads typed answers, they type `approve {ask_id} <first {digits}digest "
+        f"characters>` (or `deny ...`) in their own chat; then run `{record}`, which records it. An "
+        f"AskUserQuestion answer is not accepted for this act. {TYPED_ONLY_ELSEWHERE}"
+    )
+    return _name_repo(text, repo) if repo else text
+
+
+#: Used when no template renders: a refusal is never left without its route. The same steps, in
+#: the same order, as the shipped `route` section.
 _FALLBACK = (
-    "This is the operator's act, not yours. Ask them in chat with `ddflow approvals ask {id}` "
-    "(MCP: `ddflow_session action=ask`); `--approval request` files the ask if none exists. "
-    "Re-run this command with `--approval {id}` once they have answered."
+    "This is the operator's act, not yours. `--approval request` files the ask if none exists. Run "
+    "`ddflow approvals ask {id}` (MCP: `ddflow_session action=ask`), post what it returns in a "
+    "plain message and keep working. " + WHILE_OPEN + " A subagent hands it to its parent. "
+    "Open your question tool only when nothing else is left to do and your driver delta says ddflow "
+    "reads its answers. After an answer in the chat run "
+    "`ddflow approvals attest {id}`, which records it (an answer given in the terminal is recorded "
+    "already), then re-run this command with "
+    "`--approval {id}`."
 )
 
 
@@ -56,6 +107,8 @@ def _section(name: str, repo: Path | None, overrides: dict[str, str] | None) -> 
 #: A `` `ddflow ...` `` follow-up command in a route (the verbatim line the agent re-runs),
 #: matched only when it never carries a ``--repo``: a command that already names one keeps it.
 _CMD = re.compile(r"`ddflow [^`]*`")
+#: The command inside one: what `ddflow pause` keeps for whoever resumes.
+_LATER = re.compile(r"--next '(ddflow [^']*)'")
 
 
 def _name_repo(text: str, repo: Path | str) -> str:
@@ -75,9 +128,12 @@ def _name_repo(text: str, repo: Path | str) -> str:
     # backslash escapes, and a repo root containing a backslash would corrupt the command.
     def _add(m: re.Match[str]) -> str:
         span = m.group(0)
-        if "--repo" in span:
-            return span
-        return span[:-1] + f" --repo {quoted}`"
+        later = _LATER.search(span)  # a command kept for later is run from anywhere too
+        outer = span if later is None else span[: later.start()] + span[later.end() :]
+        if later and "--repo" not in later[1]:
+            kept = shlex.quote(f"{later[1]} --repo {quoted}")
+            span = f"{span[: later.start()]}--next {kept}{span[later.end() :]}"
+        return span if "--repo" in outer else span[:-1] + f" --repo {quoted}`"
 
     return _CMD.sub(_add, text)
 

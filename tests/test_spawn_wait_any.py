@@ -87,7 +87,13 @@ def test_two_failed_runs_of_one_lane_with_no_end_time_are_two_events():
 def test_a_question_or_approval_of_a_lane_is_attention_for_it():
     asks = [
         {"id": "Q1", "requested_by": "h-a", "type": "question", "verb": ""},
-        {"id": "Q2", "requested_by": "h-a", "type": "approval", "verb": "review.force"},
+        {
+            "id": "Q2",
+            "requested_by": "h-a",
+            "type": "approval",
+            "verb": "review.force",
+            "min_level": 1,
+        },
         {"id": "Q3", "requested_by": "someone-else", "type": "question", "verb": ""},
     ]
     got = AT.scan([_lane("a", state="running", klass=None)], asks, set(), cap=10)
@@ -265,7 +271,7 @@ def test_an_unreadable_entry_is_named_beside_a_readable_running_lane_on_timeout(
 
 def test_an_ask_event_keeps_the_digest_and_expiry():
     ask = {"id": "A", "requested_by": "h-a", "type": "approval", "verb": "v",
-           "digest": "d123", "expires_at": "2026-12-20T00:00:00Z"}  # fmt: skip
+           "digest": "d123", "expires_at": "2026-12-20T00:00:00Z", "min_level": 1}  # fmt: skip
     got = AT.scan([_lane("a", state="running", klass=None)], [ask], set(), cap=5)
     assert got.events[0]["digest"] == "d123" and got.events[0]["expires_at"].startswith("2026")
 
