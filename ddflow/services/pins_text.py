@@ -52,13 +52,14 @@ def _cells(line: str) -> list[str]:
 
 def _identity(blocks: Iterable[str]) -> Callable[[str], str]:
     """What names a line of these blocks. Of a table row, the first column whose cells tell the
-    rows of each block apart: the tool in README/tools, where the group is first and can change.
-    With no such column, the whole row; of any other line, the line less its numbers."""
-    tables = [[_cells(x) for x in b.split("\n") if x.startswith("|")] for b in blocks]
+    rows of each block apart, one of `marked` names before any other: the tool in README/tools,
+    where the group is first and can change. With no such column, the whole row; of any other
+    line, the line less its numbers."""
+    tables = [_rows(b) for b in blocks]
     least = min((len(r) for t in tables for r in t), default=0)
-    key = next(
-        (n for n in range(least) if all(len({r[n] for r in t}) == len(t) for t in tables)), None
-    )
+    apart = [n for n in range(least) if all(len({r[n] for r in t}) == len(t) for t in tables)]
+    marked = [n for n in apart if all(r[n].startswith("`") for t in tables for r in t)]
+    key = next(iter(marked + apart), None)
 
     def name(line: str) -> str:
         if not line.startswith("|"):
@@ -133,11 +134,16 @@ def _rows_of_both(m: re.Match[str], name: Callable[[str], str], in_order: bool) 
         elif key in now:
             out.append(now[key])
     have = {name(x) for x in ours}
-    reworded = any(not x.startswith("|") and name(x) not in have for x in base)
-    out += [
-        x for x in theirs if name(x) not in have | set(was) and (x.startswith("|") or not reworded)
-    ]
-    return "".join(sorted(out, key=name) if in_order else out)
+    new = [x for x in theirs if name(x) not in have | set(was)]
+    # a line of the base neither side has is one both reworded: ours is there, theirs is not added
+    both = sum(not x.startswith("|") and name(x) not in have and name(x) not in now for x in base)
+    for line in new:
+        if line.startswith("|") or both == 0:
+            out.append(line)
+        else:
+            both -= 1
+    rows_only = all(x.startswith("|") for x in out)
+    return "".join(sorted(out, key=name) if in_order and rows_only else out)
 
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:

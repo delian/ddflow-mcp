@@ -294,3 +294,26 @@ def test_a_line_both_sides_reworded_is_there_once():
 
     out, conflicted = T.merge_pin_text(page("Our words."), page("The words."), page("Their words."))
     assert not conflicted and b"Our words." in out and b"Their words." not in out
+
+
+def test_the_tool_names_the_row_even_when_every_group_has_one():
+    """The group column is unique by chance then: the marked name is still what the row is about."""
+    base = [("Queue", "next", "core"), ("Rules", "rule", "all")]
+    ours = [("Queue", "next", "standard"), ("Rules", "rule", "all")]
+    theirs = [("Other", "next", "core"), ("Rules", "rule", "all")]
+    out, conflicted = T.merge_pin_text(*(_tools(*r).encode() for r in (ours, base, theirs)))
+    assert (out.decode(), conflicted) == (_tools(*ours), False)
+
+
+def test_a_line_only_they_added_beside_one_we_reworded_is_kept():
+    def page(*lines: str) -> bytes:
+        body = "".join(f"{x}\n" for x in lines)
+        return f"<!-- ddflow:begin T sha=0 -->\n{body}<!-- ddflow:end T -->\n".encode()
+
+    out, _ = T.merge_pin_text(
+        page("Our words."), page("The words."), page("The words.", "And risks.")
+    )
+    assert b"Our words.\nAnd risks.\n" in out and b"The words." not in out
+    both = page("Our words."), page("The words."), page("Their words.", "And risks.")
+    out, _ = T.merge_pin_text(*both)
+    assert b"Our words.\nAnd risks.\n" in out and b"Their words." not in out
