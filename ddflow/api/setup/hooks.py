@@ -289,6 +289,7 @@ def _lease_guard(
     if not paths or cfg.locks.mode == "off":
         return None
     me = who()
+    launched = me.source in ("env", "explicit")  # named from outside, as a launcher does
     if me.source == "derived" and (known := HC.name_of(repo, HC.sub_id(p.raw))):
         me = ID.AgentId(known, "explicit")  # the name this subagent holds its lease under
     code, text = CK.verdict(
@@ -300,6 +301,7 @@ def _lease_guard(
         # Provenance, not comparison with a name, distinguishes an actually derived
         # identity from an explicit/ambient name that merely has the same string.
         derived_identity=me.source == "derived",
+        project_only=not launched,
     )
     if code != CK.REFUSE:
         if text:  # allowed without having been checked (B-pretool-drops-not-checked-note)

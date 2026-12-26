@@ -36,7 +36,7 @@ def _tree(repo, item):
     return repo / ".ddflow" / "worktrees" / item
 
 
-def _hook(repo, cwd, tool, args, *, sub="", named="", harness="claude"):
+def _run(repo, cwd, tool, args, *, sub="", named="", harness="claude"):
     env = {k: v for k, v in os.environ.items() if k not in ("DDFLOW_AGENT", "DDFLOW_TOKEN")}
     env |= {"PYTHONPATH": str(ROOT), **({"DDFLOW_AGENT": named} if named else {})}
     payload = {"session_id": "s-1", "cwd": str(cwd), "tool_name": tool, "tool_input": args}
@@ -47,6 +47,11 @@ def _hook(repo, cwd, tool, args, *, sub="", named="", harness="claude"):
         [sys.executable, "-m", "ddflow", *words],
         capture_output=True, text=True, cwd=cwd, env=env, input=json.dumps(payload), timeout=300,
     )  # fmt: skip
+    return p
+
+
+def _hook(repo, cwd, tool, args, **kw):
+    p = _run(repo, cwd, tool, args, **kw)
     assert p.returncode == 0, p.stderr
     return _denied(p.stdout), p.stderr
 
@@ -196,6 +201,56 @@ def test_local_notes_and_logs_are_free_for_everyone(proj, cwd, named):
     stands = proj if cwd == "primary" else _tree(proj, "L-1")
     path = proj / ".ddflow" / "local" / "notes" / "x.log"
     assert _write(proj, path, cwd=stands, named=named)[0] == ""
+
+
+# -- outside the project ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stands", ["primary", "tree"])
+@pytest.mark.parametrize("sub", ["", "sub-1"])
+def test_a_file_outside_the_project_is_no_leases_business(proj, tmp_path, stands, sub):
+    """Operator, Qc3ea33ae02: "Only check files inside the project". Scratch files and an agent's own
+    notes are its harness's to allow; no lease covers them."""
+    if sub:
+        _says(proj, sub, f"ddflow --agent {A} claim L-1")
+    cwd = proj if stands == "primary" else _tree(proj, "L-1")
+    for path in (tmp_path / "scratch" / "x.txt", proj.parent / "proj-notes" / "x.md"):
+        assert _write(proj, path, cwd=cwd, sub=sub)[0] == "", path
+
+
+@pytest.mark.parametrize("harness", ["claude", "qwen", "grok"])
+def test_a_lane_named_by_its_launcher_is_still_held_to_its_worktree(proj, tmp_path, harness):
+    """The operator was told that launched lanes stay as strict. Some agents have no check of the
+    lane's own (`swarm.lanehooks.strength` says `detect`): for them this is the only one."""
+    tree = _tree(proj, "L-1")
+    outside = {"file_path": str(tmp_path / "x.txt"), "content": "x"}
+    p = _run(proj, tree, "Write", outside, named=A, harness=harness)
+    assert "outside the lane worktree" in p.stdout + p.stderr, (harness, p.stdout, p.stderr)
+
+
+def test_a_link_into_the_project_is_inside_it(proj, tmp_path):
+    (tmp_path / "link").symlink_to(proj)
+    for named in ("", A):
+        assert _write(proj, tmp_path / "link" / "src.py", named=named)[0] != "", named
+        dots = f"{tmp_path}/scratch/../link/src.py"
+        assert _write(proj, dots, named=named)[0] != "", named
+
+
+def test_a_call_that_also_writes_inside_is_judged_for_that(proj, tmp_path):
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    both = [str(tmp_path / "x.txt"), str(proj / "src.py")]
+    code, why = CK.verdict(proj, A, both, _tree(proj, "L-1"), proj, project_only=True)
+    assert code == CK.REFUSE and "src.py" in why and "x.txt" not in why, why
+
+
+def test_a_launched_lanes_own_door_stays_as_strict(proj, tmp_path):
+    """A headless lane is held to its worktree by its plugin, which asks for no such exception."""
+    from ddflow.services.swarm import lanehooks_check as CK
+
+    tree = _tree(proj, "L-1")
+    code, why = CK.verdict(proj, A, [str(tmp_path / "x.txt")], tree, tree)
+    assert code == CK.REFUSE and "outside the lane worktree" in why, why
 
 
 def test_the_config_files_in_it_are_not(proj):

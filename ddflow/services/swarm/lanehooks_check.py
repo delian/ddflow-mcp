@@ -409,7 +409,7 @@ def _is_probe(raw: str, cwd: Path, root: Path | None) -> bool:
 
 
 def _uncovered(repo: Path, lease: dict[str, Any], item: str, raw: str, rel: str) -> str:
-    """Why ``lease`` does not cover ``rel`` of its own worktree, or "" (`write_place.judge`)."""
+    """Why ``lease`` does not cover ``rel`` of its own worktree, or ""."""
     holder = str(lease.get("holder", ""))
     snap = hooksnap.read(repo)
     if lease.get("mode") == "lazy":
@@ -429,24 +429,27 @@ def verdict(
     root: Path | None = None,
     *,
     derived_identity: bool = False,
+    project_only: bool = False,
 ) -> tuple[int, str]:
-    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers."""
+    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers.
+    ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
-    if by_tree.refused or not by_tree.rest:
-        return (REFUSE, f"{by_tree.refused}; {OPTIONS}") if by_tree.refused else (0, by_tree.note)
-    return _by_caller(repo, agent, by_tree.rest, cwd, root, derived_identity)
+    if by_tree.refused:
+        return REFUSE, f"{by_tree.refused}; {OPTIONS}"
+    rest = [p for p in by_tree.rest if not project_only or _relative(p, cwd, repo) is not None]
+    if not rest:
+        return 0, by_tree.note
+    return _by_caller(repo, agent, rest, cwd, root, derived_identity)
 
 
 def _by_tree(repo: Path, agent: str, paths: list[str], cwd: Path, derived: bool) -> WP.Judged:
-    """The paths that lie in a worktree, judged by the lease on it (`write_place`)."""
-    asked = agent or ENV.get("DDFLOW_AGENT", "") or ""
-    named = bool(asked) and not derived
-    covered = partial(_uncovered, repo)
-    return WP.judge(repo, asked, paths, cwd, CLOCK.wall(), named=named, covered=covered)
+    who = agent or ENV.get("DDFLOW_AGENT", "") or ""
+    named, covered = bool(who) and not derived, partial(_uncovered, repo)
+    return WP.judge(repo, who, paths, cwd, CLOCK.wall(), named=named, covered=covered)
 
 
 def _by_caller(
@@ -457,7 +460,7 @@ def _by_caller(
     root: Path | None,
     derived_identity: bool,
 ) -> tuple[int, str]:
-    """The paths in no worktree, judged by the caller's own leases."""
+    """The other paths, judged by the caller's own leases."""
     agent, leased_root, outside = _identity_for_tree(
         repo, agent, cwd, derived_identity=derived_identity
     )
