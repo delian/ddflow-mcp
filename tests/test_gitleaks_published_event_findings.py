@@ -10,12 +10,15 @@ reports of a line the same fingerprint, so five entries clear all seven. Like `_
 `test_gitleaks_allowlist_fixtures.py`, this test drives the real binaries (tests sit outside the
 ports-and-adapters layers; the scans skip when gitleaks or their commits are absent, the
 fingerprint checks always run).
+Operator 2026-12-26 (Q5eead2c511, "narrow exception for that commit") accepted one finding more, in
+the unpushed commit 87f8dfec69: the same way, one full fingerprint.
 No secret value is read, printed or stored: scans run with `--redact`, results are counted.
 """
 
 from __future__ import annotations
 
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -35,6 +38,10 @@ _FINGERPRINTS = {
     f"{_C2}:{_BF}:{_RULE}:565",
     f"{_C2}:{_BF}:{_RULE}:567",
 }
+_C3 = "87f8dfec69dfd7f20fc936fee7808dab1bf68203"
+_C3_FILE = ".ddflow/events/impl-fastanswers.jsonl"
+_C3_RULE = "cloud-account-identity-uuid"
+_C3_LINE = 835
 _CI_RANGE = "3e6fc8137c..811e5e6a2c60"
 
 
@@ -111,3 +118,42 @@ def test_the_entries_are_what_clears_the_two_commits(tmp_path):
 )
 def test_the_ci_range_has_no_leaks():
     assert _scan(_CI_RANGE, ROOT / ".gitleaksignore") == 0
+
+
+def test_the_account_id_commit_is_excused_by_exactly_one_fingerprint():
+    """Neither a second entry for the commit, nor one that names the file or the rule without a
+    commit (gitleaks applies that form to every commit)."""
+    named = {e for e in _entries() if e.startswith(_C3) or _C3_FILE in e or _C3_RULE in e}
+    assert named == {f"{_C3}:{_C3_FILE}:{_C3_RULE}:{_C3_LINE}"}
+
+
+@pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())
+@pytest.mark.skipif(not _have(_C3), reason="the account id commit is not in this clone")
+def test_the_entry_is_what_clears_the_account_id_commit(tmp_path):
+    bare = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--shared", "--no-checkout", str(ROOT), str(bare)], check=True
+    )
+    opts = f"--no-walk {_C3}"
+    assert _scan(opts, source=bare) == 7, "without the entry the finding must still be reported"
+    assert _scan(opts, ROOT / ".gitleaksignore") == 0
+
+
+@pytest.mark.skipif(_gitleaks() is None, reason=skip_reason())
+def test_a_new_account_id_on_the_excused_line_of_the_excused_file_is_still_caught(tmp_path):
+    """The entry excuses one commit: the same rule, file and line in any other one still fires."""
+    repo = tmp_path / "repo"
+    shard = repo / _C3_FILE
+    shard.parent.mkdir(parents=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+    def commit(value: str) -> None:
+        shard.write_text("{}\n" * (_C3_LINE - 1) + f'{{"account_uuid": "{value}"}}\n', "utf-8")
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "--no-verify", "-m", "x"], check=True)
+
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    commit("00000000-0000-0000-0000-000000000000")
+    assert _scan("HEAD", ROOT / ".gitleaksignore", repo) == 0, "a placeholder is no finding"
+    commit(str(uuid.uuid4()))
+    assert _scan("HEAD", ROOT / ".gitleaksignore", repo) == 7

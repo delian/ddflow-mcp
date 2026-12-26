@@ -189,6 +189,15 @@ trusted. `DDFLOW_INDEX_GC=0` turns the cap off; `DDFLOW_INDEX_KEY=source` restor
 source-hash key (use it while editing `ddflow/core/` fold code without bumping `FOLD_REV`).
 Rollback: delete `.ddflow/index.db*`.
 
+**Leftover temporary files.** A write that was killed half-way leaves a file such as
+`.ddflow/local/.read-snapshot-<key>.bin.<12 hex digits>.tmp`. ddflow deletes such a file by itself
+when all three hold: its name is one of four that ddflow alone uses there (`read-snapshot`,
+`shard-marks`, `lease-live`, `lease-seen`), it is more than 7 days old (more, if
+`[log].snapshot_stale_days` is), and the Linux kernel confirms that no program has it open. All of
+it can be rebuilt from the log. Elsewhere than on Linux the files stay; deleting one by hand is safe
+once no ddflow is running. The operator approved exactly this rule (Qd37f301c7a); a wider one needs
+a new answer.
+
 ---
 
 ## 5. Two branches diverged, or a merge brought duplicate events

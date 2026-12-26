@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from ..core import outcome as O
@@ -21,9 +21,10 @@ def fleet_view(
     cfg: Any,
     now: float,
     plan: Any,
+    probe: Callable[[str], float] | None = None,
 ) -> O.Outcome:
     """Fill ``data`` with the registry (``fleet``) or one resume (``resume``)."""
-    lanes = FL.ledger(events, st, cfg, now, plan)
+    lanes = FL.ledger(events, st, cfg, now, plan, probe=probe)
     entries = FL.registry(events, lanes, st, cfg, now)
     data["lanes"] = []  # the window's ledger is the state view's: these views answer alone
     if view == "fleet":

@@ -27,6 +27,7 @@ from ...core import flowsignals as FSX
 from ...core import outcome as O
 from ...services import lanes as LN
 from ...services.approvals import view as V
+from ...services.gates import running
 from ...services.review import engine as RVE
 from ...services.review import model as RVM
 from .._base import _load
@@ -177,7 +178,7 @@ def vigil_snapshot(repo: Path, *, agent: str = "") -> O.Outcome:
     now = time.time()
     plan = plan_for(repo, log, cfg, st, purpose="view", agent=log.agent_id, now=now, events=events)
     by_severity = _open_by_severity(st.bugs)
-    ledger = LN.build(events, st, cfg, now, plan)
+    ledger = LN.build(events, st, cfg, now, plan, probe=running.running_since(repo))
     lanes = [
         {
             "name": d["name"],
