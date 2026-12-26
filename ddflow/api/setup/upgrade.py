@@ -21,6 +21,7 @@ from ...services import upgrade_plan as UP
 from ...services import upgrade_status as UST
 from .._base import _load
 from .session import _START_REPORTS
+from .upgrade_live import ask as ask_servers
 from .upgrade_live import render as render_servers
 from .upgrade_live import servers as running_servers
 
@@ -360,6 +361,7 @@ def _upgrade_apply(
     data = UP.build(repo, log, cfg, st)
     data["applied"] = {k: done[k] for k in _APPLIED_FIELDS}
     left = "Up to date." if data["up_to_date"] else f"{data['total']} item(s) remain in the plan."
+    ask_servers(repo)
     data["servers"] = running_servers(repo)
     data["text"] = "\n".join([f"{done['text']}\n{left}".strip(), *render_servers(data["servers"])])
     return O.Outcome(kind="upgrade", data=data, exit=done["exit"], reason=_apply_reason(done))

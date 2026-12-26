@@ -1,0 +1,153 @@
+"""SU-upgrade-integration: `ddflow upgrade --apply` asks the running MCP servers to take the new code.
+
+Live: a shim of the test's own (a copy of the package in a temp directory) and the real
+`ddflow upgrade`. Nothing here looks for, signals or restarts a server the test did not start.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import time
+
+import pytest
+from hard_restart_support import DONE, LONG_ENOUGH, NEW_PING, OLD_PING
+
+from ddflow import api
+from ddflow.api.setup import upgrade_live as UL
+from ddflow.mcpshim import restart as RS
+from ddflow.mcpshim import stale as ST
+
+pytest_plugins = ("hard_restart_support",)
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="a process is replaced in place")
+
+
+def _upgrade(c):
+    out = api.upgrade(c.repo, apply="all")
+    [row] = out.data["servers"]
+    assert row["pid"] == c.proc.pid
+    return row
+
+
+def _calls_until(c, want, seconds=20):
+    """Keep calling: an idle server looks at nothing."""
+    end = time.monotonic() + seconds
+    while c.call("ping") != want:
+        assert time.monotonic() < end, c.err.read_text()
+        c.call()
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("swap", [1, 0])
+def test_on_upgrade_restarts_after_the_command_and_not_before(client, swap):
+    c = client(RS.ON_UPGRADE, stale_swap=swap)
+    c.call()
+    c.new_code()
+    c.call()  # it finds the change, and swaps its worker
+    time.sleep(LONG_ENOUGH)
+    c.call()
+    assert c.call("ping") == {}, "nobody ran the upgrade yet"
+    [row] = UL.servers(c.repo)
+    assert row["class"] == UL.HARD and "ddflow upgrade --apply" in row["why"]
+    row = _upgrade(c)
+    assert row["class"] == UL.SOFT and "restarts itself" in row["why"]
+    _calls_until(c, {"new": True})
+    c.said(DONE)
+    c.call()  # its new worker is there, and on record
+    assert [r["class"] for r in UL.servers(c.repo)] == [UL.CURRENT]
+    assert _upgrade(c)["class"] == UL.CURRENT
+    c.call()
+    time.sleep(LONG_ENOUGH)
+    c.call()
+    assert c.err.read_text().count(DONE) == 1, "asking again with nothing new changes nothing"
+
+
+def test_code_that_came_after_the_command_is_not_covered_by_it(client):
+    c = client(RS.ON_UPGRADE)
+    c.call()
+    c.new_code()
+    _upgrade(c)
+    c.new_code(NEW_PING, OLD_PING.replace("{}}", '{"other": True}}'))
+    for _ in range(3):
+        c.call()
+        time.sleep(LONG_ENOUGH / 2)
+    assert c.call("ping") == {}, "that code was never applied"
+    _upgrade(c)
+    _calls_until(c, {"other": True})
+
+
+def test_off_ignores_the_command(client):
+    c = client(RS.OFF)
+    c.call()
+    c.new_code()
+    row = _upgrade(c)
+    assert row["class"] == UL.HARD and "ddflow upgrade" not in row["why"]
+    c.call()
+    time.sleep(LONG_ENOUGH)
+    c.call()
+    assert c.call("ping") == {} and DONE not in c.err.read_text()
+
+
+def test_new_code_that_fails_its_check_leaves_the_old_shim_and_is_hard_again(client):
+    c = client(RS.ON_UPGRADE)
+    c.call()
+    c.new_code("import json\n", "import json\n)\n")
+    _upgrade(c)
+    end = time.monotonic() + 30
+    while "the old shim keeps serving" not in c.err.read_text():
+        assert time.monotonic() < end, c.err.read_text()
+        c.call()
+        time.sleep(0.1)
+    [row] = UL.servers(c.repo)
+    assert row["class"] == UL.HARD and "SyntaxError" in row["why"]
+    assert c.call("ping") == {}
+
+
+def test_auto_needs_no_command_and_the_report_says_so(client):
+    c = client(RS.AUTO)
+    c.call()
+    c.new_code()
+    [row] = UL.servers(c.repo)
+    assert row["class"] == UL.SOFT and "restarts itself" in row["why"]
+
+
+def test_a_failed_upgrade_asks_nobody(tmp_path, monkeypatch):
+    UPG = importlib.import_module("ddflow.api.setup.upgrade")  # (the package has a function of it)
+    asked = []
+    monkeypatch.setattr(UPG, "ask_servers", asked.append)
+
+    def fails(*_a, **_kw):
+        raise ValueError("no")
+
+    monkeypatch.setattr(UPG.UA, "apply", fails)
+    os.makedirs(tmp_path / ".git")
+    assert api.upgrade(tmp_path, apply="all").exit != 0
+    assert asked == []
+
+
+@pytest.mark.parametrize("text", ["", "x" * 50_000, "\udcff", "{}", "0123456789ab extra"])
+def test_a_note_that_is_no_note_asks_nothing(tmp_path, text):
+    path = tmp_path / ST.REGISTRY / ST.ASKED
+    path.parent.mkdir(parents=True)
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    assert not ST.asked(tmp_path, "0123456789ab")
+    assert ST.survey(tmp_path) == ([], [], 0), "it is no record of a server"
+    ST.ask(tmp_path, {"0123456789ab"})
+    assert ST.asked(tmp_path, "0123456789ab") and not ST.asked(tmp_path, "ba9876543210")
+
+
+def test_no_running_server_leaves_no_note(tmp_path):
+    UL.ask(tmp_path)
+    assert not (tmp_path / ST.REGISTRY).exists()
+
+
+def test_a_note_that_cannot_be_written_is_said_not_raised(client, monkeypatch):
+    c = client(RS.ON_UPGRADE)
+    c.call()
+    c.new_code()
+
+    def full(*_a):
+        raise OSError("no space")
+
+    monkeypatch.setattr(ST, "ask", full)
+    assert _upgrade(c)["class"] == UL.HARD

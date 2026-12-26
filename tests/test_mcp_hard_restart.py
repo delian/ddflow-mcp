@@ -213,7 +213,8 @@ def test_a_call_on_the_current_worker_is_finished_first(client, tmp_path):
     c.call()
     c.new_code()
     go = tmp_path / "go"
-    held = c.send("tools/call", hold=str(go), note=RS.METHOD)
+    c.asks()
+    held = c.send("tools/call", hold=str(go))
     time.sleep(LONG_ENOUGH)
     ping = c.send("ping")
     assert c.recv(timeout=5)["id"] == ping, "the shim must not stand still while it waits"
@@ -313,8 +314,10 @@ def test_off_leaves_the_reading_and_the_shim_alone(client):
     time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}
     assert DONE not in c.err.read_text()
-    c.call(note=RS.METHOD)
-    c.said("hard restart is off")
+    c.asks()
+    c.call()
+    time.sleep(LONG_ENOUGH)
+    assert c.call("ping") == {} and "hard restart" not in c.err.read_text()
     assert SH.DEFAULTS["hard_restart"] == RS.OFF
 
 
@@ -325,7 +328,8 @@ def test_on_upgrade_restarts_only_when_asked(client):
     c.call()
     time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}, "a change alone restarts nothing"
-    c.call(note=RS.METHOD)
+    c.asks()
+    c.call()
     c.said(DONE)
     assert c.call("ping") == {"new": True}
 
@@ -344,7 +348,8 @@ def test_auto_works_with_the_worker_swap_off(client):
 def test_asking_with_nothing_new_changes_nothing(client):
     c = client(RS.ON_UPGRADE)
     pid = c.call()["pid"]
-    c.call(note=RS.METHOD)
+    c.asks()
+    c.call()
     time.sleep(LONG_ENOUGH)
     assert c.call()["pid"] == pid
     assert "hard restart" not in c.err.read_text()

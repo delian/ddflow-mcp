@@ -4,7 +4,8 @@ A worker swap never replaces the shim, so a change of the shim's own code used t
 reconnect by hand. With `[mcp].shim_hard_restart` on, the shim execs its own launch command
 again: same pid, same descriptors, so the client keeps its connection and sees a slower next call.
 
-    1. wanted: asked for by a worker (`METHOD`), or (`auto`) the shim's code changed on disk;
+    1. wanted: the shim's code changed on disk, and (`on_upgrade`) `ddflow upgrade` asked for that
+       code (`stale.asked`) or (`auto`) nobody needs to;
     2. tried: the same launch, environment and state run as a separate process, which must answer
        `CHECK` with the state it took over and the stamp of the code it runs. The old shim keeps
        serving meanwhile;
@@ -55,7 +56,6 @@ STATE_ENV = "DDFLOW_MCP_SHIM_STATE"
 #: The form of the handed-over state: another form is not adopted (and so fails the try).
 FORM = 1
 #: The notification a worker sends (as a `note`) to ask for a hard restart.
-METHOD = "notifications/ddflow/restart"
 #: The request only a shim on trial answers.
 CHECK = "ddflow/shim/restart-check"
 OFF, ON_UPGRADE, AUTO = RESTART_OFF, RESTART_ON_UPGRADE, RESTART_AUTO
@@ -99,13 +99,25 @@ class Restart:
 
     # -- asking -------------------------------------------------------------------------------
 
-    def auto(self) -> bool:
-        """Whether a change of the shim's own code is reason enough, and it can be done at all
-        (else `refused` has said why since the start)."""
+    def waits(self) -> bool:
+        """Whether it restarts when `ddflow upgrade` asks, and it can be done at all (else
+        `refused` has said why since the start)."""
+        return self.shim.lim["hard_restart"] == ON_UPGRADE and self.input is not None
+
+    def look(self) -> None:
+        """At a look that finds the worker current: `ddflow upgrade` may ask at any time after the
+        shim's own code was found changed."""
+        if self.shim.own_said and self.waits():
+            ST.note_own(self.shim)
+
+    def willing(self, now: str) -> bool:
+        """Whether the code `now` on disk is reason enough to restart: with `auto` any is."""
+        if self.waits():
+            return ST.asked(self.shim.repo, now)
         return self.shim.lim["hard_restart"] == AUTO and self.input is not None
 
     def noticed(self, now: str) -> None:
-        """`auto` saw the code `now` on disk. One that failed for good was refused already."""
+        """The code `now` is on disk and wanted. One that failed for good was refused already."""
         if self.tries.get(now, 0) < self.shim.lim["restart_max"]:
             self.request()
 
