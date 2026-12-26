@@ -56,19 +56,23 @@ def test_no_spelling_lowers_max_rounds_for_an_agent(repo, name, layer):
     assert _text(repo, layer) == ""
 
 
-def test_lowering_a_project_value_is_refused_and_raising_is_not(repo):
+def test_changing_a_project_value_is_refused_either_way(repo):
+    """Lower reaches the skip rule sooner; higher skips the extra-round approvals the operator
+    gives one at a time (their answer Qc2b66dc53e; raising was free before it)."""
     _seed(repo, "file", "[review]\nmax_rounds = 4\n")
     assert isinstance(_agent(repo, _pairs("review.max_rounds", "3")).error, CW.KeyRefused)
     assert tomllib.loads(_text(repo, "file"))["review"]["max_rounds"] == 4
-    assert _agent(repo, _pairs("review.max_rounds", "5")).error == ""
-    assert tomllib.loads(_text(repo, "file"))["review"]["max_rounds"] == 5
+    for more in ("5", "0"):  # 0 = unlimited
+        raised = _agent(repo, _pairs("review.max_rounds", more)).error
+        assert isinstance(raised, CW.KeyRefused) and "--approval request" in raised, raised
+    assert tomllib.loads(_text(repo, "file"))["review"]["max_rounds"] == 4
+    assert _agent(repo, _pairs("review.max_rounds", "4")).error == ""  # as it stands: no change
 
 
-def test_unlimited_is_not_lower_but_a_cap_from_unlimited_is(repo):
-    """0 = unlimited: going to 0 raises the budget; going from 0 to any cap lowers it."""
-    _seed(repo, "file", "[review]\nmax_rounds = 4\n")
-    assert _agent(repo, _pairs("review.max_rounds", "0")).error == ""
-    assert isinstance(_agent(repo, _pairs("review.max_rounds", "9")).error, CW.KeyRefused)
+def test_what_happens_past_the_cap_is_the_operators_too(repo):
+    refused = _agent(repo, _pairs("review.on_exceed", "warn")).error
+    assert isinstance(refused, CW.KeyRefused) and "review.on_exceed" in refused, refused
+    assert CW.apply_edit(repo, _pairs("review.on_exceed", "warn"), person=True).error == ""
 
 
 def test_dropping_a_raised_project_value_back_to_the_default_is_lowering():

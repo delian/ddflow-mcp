@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.shim_hard_restart"
+new = '"off"'
+why = "Whether the MCP shim may replace itself with its new code without a reconnect of the agent."
+impact = "additive"

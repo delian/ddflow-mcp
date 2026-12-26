@@ -197,8 +197,8 @@ WAIT = Command(
         Param(
             "job",
             default="",
-            help="wait for a job (a detached review's run handle) instead of an item, lease or "
-            "approval: until its process is over and its round is recorded",
+            help="wait for a job instead of an item, lease or approval, until it is over: a detached "
+            "review's run handle (ready once its round is recorded) or any other job id",
         ),
         Param("token", default="", help="resume token from an earlier wait"),
         Param(

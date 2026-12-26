@@ -51,6 +51,16 @@ from .baseline import (  # noqa: F401
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
 from .branch_held import hold_ci_run, off_branch, untested  # noqa: F401
+from .cancel import (  # noqa: F401
+    Owner,
+    Stopped,
+    cancellable,
+    cancelled_by,
+    not_the_owner,
+    run_owner,
+    stop,
+    why_ended,
+)
 from .deferred_outcome import (  # noqa: F401
     RED_PROOF_GATE,
     awaits_deferred_run,
@@ -173,6 +183,11 @@ from .outcomes import (  # noqa: F401
 from .regression_collect import tree_provides  # noqa: F401
 from .regression_diag import describe_run, load_snapshot  # noqa: F401
 from .regression_env import isolate_regression_code_roots  # noqa: F401
+from .regression_later import (  # noqa: F401
+    place_tests,
+    support_files,
+    verify_with_later_tests,
+)
 from .regression_run import NO_TEST_RAN, not_a_failure, not_a_pass  # noqa: F401
 from .regression_testfix import (  # noqa: F401
     VERIFIED_BY_MUTATION,
@@ -237,6 +252,7 @@ from .runner import (  # noqa: F401
 from .running import (  # noqa: F401
     Marker,
     RunTerminated,
+    UnreadableMarker,
     claim_started,
     clear_started,
     dead_runs,

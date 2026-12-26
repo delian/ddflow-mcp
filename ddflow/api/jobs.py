@@ -16,6 +16,7 @@ from ..core import ids as IDS
 from ..core import outcome as O
 from ..core.model import fold
 from ..infra import worktree as W
+from ..services import forbidden_runners as FR
 from ..services import jobs as J
 from ..services.lanes import unit as UNIT
 from ..services.logview import transaction_state, used_now
@@ -140,6 +141,8 @@ def job_run(
     where = Path(cwd) if cwd else (W.load_path(repo, it.worktree) if it.worktree else repo)
     if not where.is_dir():
         return O.failed("job.started", f"working directory {where} does not exist", id="")
+    if why := FR.refused(command, cfg, agent=agent, cwd=where, log=log):
+        return O.refused("job.started", why, id="")
     # The log path is chosen BEFORE the id exists, so it is named for the item and a
     # stamp; the id then records it.
     # A token, not the time alone: two launches for one item in the same second shared a

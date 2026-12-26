@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.13 fmt=1 sha=0050219e204e -->
+<!-- ddflow:begin drivers/deltas/kilo-cline ddflow=0.2.13 fmt=1 sha=ec8522911e75 -->
 # Delta: Kilo / Cline / Roo
 
 The driver is `templates/drivers/implement-phase.md`. Read and follow it in full.
@@ -37,7 +37,7 @@ MCP registration in `.kilo/kilo.json`:
 
 ```json
 { "mcp": { "ddflow": {
-    "type": "local", "command": ["python3", "-m", "ddflow", "--repo", ".", "mcp"],
+    "type": "local", "command": ["python3", "-P", "-m", "ddflow", "--repo", ".", "mcp"],
     "enabled": true } } }
 ```
 

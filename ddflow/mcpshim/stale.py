@@ -16,7 +16,8 @@ Windows has no such ctime: there a rewrite that keeps size and mtime is not seen
 Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
 must stay small), so its filesystem, pid and PATH reads are direct, as `wire`, `clientstore` and
 `child` already do; the doctor service reaches them only through this module.
-Stdlib only (the shim imports this module); a scan never raises: what it cannot stat is skipped.
+Stdlib only (the shim imports this module, and before its baseline is taken: it imports no other
+shim module than `wire`, `mcpshim/__init__.py`); a scan never raises: what it cannot stat is skipped.
 `stamp` is a short digest of a scan, for logs, swap results and the registry doctor reads.
 """
 
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -40,6 +42,8 @@ SHOWN = 4
 SETTLE_NS = 2_000_000_000
 #: The shim's own code below the package root: this directory and this file, nothing else.
 OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
+
+_RECORDING = threading.Lock()
 
 Scan = dict[str, tuple[int, int]]  # path below the root, `/` between -> (size, crc32)
 _Seen = tuple[int, int, int]  # (mtime_ns, size, ctime_ns)
@@ -150,6 +154,16 @@ def own_scan(root: Path | str) -> Scan:
     return found
 
 
+def own_settled(root: Path | str) -> bool:
+    """Whether the shim's own code has been left alone for `SETTLE_NS`. A merge writes many files
+    in a row: a shim that starts in between would import half of it. The directories count too: a
+    removed file shows nowhere else."""
+    top = Path(root)
+    sigs = [_seen(top / rel) for rel in ("", OWN_DIR, *own_scan(root))]
+    newest = max((sig[2] for sig in sigs if sig is not None), default=0)
+    return not 0 <= time.time_ns() - newest < SETTLE_NS  # (a time in the future is no news)
+
+
 def stamp(files: Scan) -> str:
     """A 12-hex digest of a scan (change detection, not security): equal for equal source."""
     text = "\n".join(f"{n}\0{m}\0{z}" for n, (m, z) in sorted(files.items()))
@@ -168,17 +182,27 @@ REGISTRY = Path(".ddflow") / "local" / "mcp-servers"
 MAX_RECORDS = 64
 
 
+def _pid_of(name: str) -> int:
+    """The process a record file is named after, 0 when it is named after none. Only the name
+    `record` gives it counts, so a process has one file."""
+    stem = name.removesuffix(".json")
+    pid = int(stem) if stem.isascii() and stem.isdecimal() else 0
+    return pid if name == f"{pid}.json" else 0
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # (a number no process can have)
         return False
     except OSError:
         return True  # exists, another user's
     return True
 
 
-def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan) -> None:
+def record(
+    repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan, refused: str = ""
+) -> None:
     """Say, for `ddflow doctor`, which source this shim's current worker started on and which
     code the shim itself (`own`) runs. Never raises (a courtesy), writes atomically, and drops
     the records of shims that are gone."""
@@ -186,7 +210,7 @@ def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own:
     try:
         where.mkdir(parents=True, exist_ok=True)
         for old in sorted(where.glob("*.json"))[:MAX_RECORDS]:
-            if old.stem.isdigit() and not _alive(int(old.stem)):
+            if (pid := _pid_of(old.name)) and not _alive(pid):
                 old.unlink(missing_ok=True)
         data = {
             "pid": os.getpid(),
@@ -194,6 +218,7 @@ def record(repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own:
             "stamp": stamp(files),
             "swap": swap,
             "shim": stamp(own),
+            "refused": refused,  # why the shim could not restart itself ("": it did not try)
         }
         tmp = where / f".{os.getpid()}.tmp"
         with tmp.open("w", encoding="utf-8") as out:
@@ -210,32 +235,78 @@ def forget(repo: Path | str) -> None:
         pass
 
 
-def records(repo: Path | str) -> list[dict]:
-    """The records of the shims still running (a dead pid, or a malformed file, is skipped)."""
-    out: list[dict] = []
-    for path in sorted((Path(repo) / REGISTRY).glob("*.json"))[:MAX_RECORDS]:
+def _read(path: Path, pid: int) -> dict | None:
+    """The record of `pid` in `path`, or None when it is not one."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or type(data.get("pid")) is not int or data["pid"] != pid:
+        return None
+    # `shim` and `refused` came later: a record without them is an older shim's, not a damaged one
+    late = all(isinstance(data.get(k, ""), str) for k in ("shim", "refused"))
+    texts = all(isinstance(data.get(k), str) for k in ("stamp", "src_root"))
+    return data if late and texts and isinstance(data.get("swap"), bool) else None
+
+
+def survey(repo: Path | str) -> tuple[list[dict], list[int], int]:
+    """What the registry says of the shims that run now: their records, the pids of those whose
+    record is damaged or cannot be read, and how many were not looked at (at most `MAX_RECORDS`
+    are). No registry is no shim; one that cannot be listed raises OSError."""
+    where = Path(repo) / REGISTRY
+    try:
+        with os.scandir(where) as entries:
+            pids = [_pid_of(e.name) for e in entries]
+    except FileNotFoundError:
+        return [], [], 0
+    running = sorted(p for p in pids if p and _alive(p))
+    found: list[dict] = []
+    unread: list[int] = []
+    for pid in running[:MAX_RECORDS]:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        ok = isinstance(data, dict) and isinstance(data.get("pid"), int)
-        if ok and isinstance(data.get("stamp"), str) and isinstance(data.get("src_root"), str):
-            if _alive(data["pid"]):
-                out.append(data)
-    return out
+            data = _read(where / f"{pid}.json", pid)
+        except FileNotFoundError:
+            continue  # it ended just now
+        if data is None:
+            unread.append(pid)
+        else:
+            found.append(data)
+    return found, unread, max(0, len(running) - MAX_RECORDS)
+
+
+def records(repo: Path | str) -> list[dict]:
+    """The records of the shims still running, for a courtesy: what cannot be read is left out,
+    and nothing raises (`survey` tells the difference)."""
+    try:
+        return survey(repo)[0]
+    except OSError:
+        return []
 
 
 def record_worker(shim, worker) -> None:
-    """Register `worker` as the one `shim` now serves with (called once it IS current)."""
-    swap = bool(shim.lim["stale_swap"])
-    record(shim.repo, shim.src_root, worker.src.files, swap, shim.own)
+    """Register `worker` as the one `shim` now serves with (called once it IS current). None: say
+    again what the last one started on, with the shim's news (`restart.refused`)."""
+    with _RECORDING:  # a swap and the reader may both have news: one file, the last news last
+        if worker is not None:
+            vars(shim)["served_src"] = worker.src.files
+        files = vars(shim).get("served_src")
+        if files is not None:
+            swap = bool(shim.lim["stale_swap"])
+            record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
 
 
 def note_own(shim) -> bool:
     """Whether the shim's own code changed since it started (logged once): a worker swap cannot
     bring that in, so the client must start a new shim."""
-    old = stamp(own_scan(shim.src_root)) != stamp(shim.own)
+    now = stamp(own_scan(shim.src_root))
+    old = now != stamp(shim.own)
+    auto = shim.restart.auto()
     if old and not shim.own_said:
-        log("the shim's own code changed: restart your agent to run the new shim")
+        todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
+        log(f"the shim's own code changed: {todo}")
     shim.own_said = shim.own_said or old
+    if old and auto:
+        shim.restart.noticed(now)
     return old

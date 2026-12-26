@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..infra.worktree import default_branch, git
+from ..infra.worktree import default_branch, git, git_paths
 
 OK = "ok"
 REWRITTEN = "rewritten"
@@ -77,14 +77,14 @@ def _candidates(repo: Path, branch: str, paths: list[str], depth: int = 400) -> 
     equivalent is looked for."""
     args = ["log", "--format=%H", f"-n{depth}", branch]
     if paths:
-        args += ["--", *paths[:20]]
+        args += ["--", *(f":(literal){p}" for p in paths[:20])]  # a name, never a pattern
     r = git(repo, *args, timeout=60)
     return r.out.split() if r.ok else []
 
 
 def _paths_of(repo: Path, sha: str) -> list[str]:
-    r = git(repo, "show", "--first-parent", "-m", "--name-only", "--format=", sha, timeout=60)
-    return [p for p in r.out.splitlines() if p.strip()] if r.ok else []
+    show = ("show", "--first-parent", "-m", "--name-only", "--format=", sha)
+    return [p for p in git_paths(repo, *show, timeout=60) or [] if p]
 
 
 def _mentions(repo: Path, commit: str, item: str) -> bool:

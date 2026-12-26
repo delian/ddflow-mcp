@@ -192,6 +192,7 @@ def test_launch_log_adapter_keeps_the_command_in_its_owned_group(monkeypatch, tm
     assert shlex.split(proc_log.shell_line(command, 256, log)) == [
         "exec",
         sys.executable,
+        "-P",  # never the code of the directory it is started in
         "-m",
         "ddflow.adapters.proc_log",
         "256",

@@ -9,11 +9,13 @@ waiter could claim. Dead, lapsed, self and disjoint waiters never block.
 
 from __future__ import annotations
 
+import itertools
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -25,6 +27,8 @@ from ddflow.core import outcome as O
 from ddflow.services import waits as WT
 
 HOLDER, B, C = "agent-a", "agent-b", "agent-c"
+#: How long a process that has only to end may take on a busy host (the suite's own limit is above it).
+PROCESS_S = 180
 
 
 @pytest.fixture
@@ -108,7 +112,7 @@ def test_a_waiter_past_its_deadline_never_blocks(proj):
 def test_the_reservation_lapses_after_the_window(proj):
     p = _wait_until_woken(proj, B, "TB")
     assert A.release(proj, "HOT", agent=HOLDER).ok
-    p.wait(30)
+    p.wait(PROCESS_S)
     assert _claim(proj, "TC", C).exit == O.REFUSED, "inside the window the place is kept"
     (kept,) = [w for w in WT.live_waiters(proj) if w.agent == B]
     assert 0 < kept.until - time.time() <= 300, "the window is [lease].waiter_reservation_s"
@@ -224,17 +228,35 @@ def _wait_until_woken(repo: Path, agent: str, item: str, window: int = 0) -> sub
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     env.pop("DDFLOW_AGENT", None)
     p = subprocess.Popen([sys.executable, "-c", code, str(repo), item, agent], env=env)
-    deadline = time.time() + 20
-    while time.time() < deadline and not WT.live_waiters(repo):
+    # no deadline here: the process ends by itself (timeout_s above), and only its start depends on
+    # the host, so it is waited for as long as it lives
+    while p.poll() is None and not WT.live_waiters(repo):
         time.sleep(0.05)
     assert WT.live_waiters(repo), "the wait never registered"
     return p
 
 
+def test_a_wait_that_starts_slowly_is_waited_for(proj, monkeypatch):
+    """B1d40e4f093: a busy host needed more than 20 s to start the process, and the tests failed on
+    their own clock. Every look at the clock is 30 s later here."""
+    later = itertools.count(time.time(), 30)
+    slow = SimpleNamespace(time=lambda: next(later), sleep=time.sleep)
+    monkeypatch.setattr(sys.modules[__name__], "time", slow)
+    p = _wait_until_woken(proj, B, "TB")
+    monkeypatch.undo()
+    assert A.release(proj, "HOT", agent=HOLDER).ok
+    p.wait(PROCESS_S)
+
+
+def test_a_wait_that_ends_before_it_registers_is_no_endless_wait(proj):
+    with pytest.raises(AssertionError, match="never registered"):
+        _wait_until_woken(proj, B, "NO-SUCH-ITEM")
+
+
 def test_a_woken_wait_keeps_its_place_after_its_process_is_gone(proj):
     p = _wait_until_woken(proj, B, "TB")
     assert A.release(proj, "HOT", agent=HOLDER).ok
-    p.wait(30)
+    p.wait(PROCESS_S)
     assert not WT._pid_alive(p.pid), "the waiting process must be gone for this to mean anything"
     kept = WT.live_waiters(proj)
     assert [(w.agent, w.item, w.woken) for w in kept] == [(B, "TB", True)]
@@ -296,7 +318,7 @@ def test_wait_for_anything_agrees_with_next_when_a_slot_is_freed(proj):
 def test_a_refusal_while_woken_renews_the_same_place(proj):
     p = _wait_until_woken(proj, B, "TB")
     assert A.release(proj, "HOT", agent=HOLDER).ok
-    p.wait(30)
+    p.wait(PROCESS_S)
     (before,) = WT.live_waiters(proj)
     WT.queue(proj, B, "TB", waiting_on=["X"], reason="again", window_s=900)
     (after,) = WT.live_waiters(proj)  # still ONE place, and it is the original one

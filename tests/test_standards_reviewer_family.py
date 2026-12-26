@@ -9,13 +9,7 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from conftest import run_cli
-
-
-@pytest.fixture(autouse=True)
-def _on(monkeypatch):
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "true")
 
 
 def _item(repo):

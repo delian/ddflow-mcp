@@ -41,6 +41,7 @@ from ...core.globs import inside
 from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
+from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
 from ...services import harnessreg
 from ...services import question_route as QR
@@ -555,6 +556,11 @@ def main(argv: list[str] | None = None) -> int:
             code, said = verdict(repo, a.agent, paths, cwd, root)
             return _refused((code, said))
 
+        def config() -> tuple[int, str] | None:
+            paths = paths_of(payload, cfg.locks.write_tools)
+            why = FC.tool_problem(repo, tool_args(payload), paths, cwd)
+            return (REFUSE, why) if why else None
+
         def record(refusal: Any) -> None:
             log = EventLog(repo, a.agent, log_cfg=cfg.log)
             FB.record(log, cfg, refusal, "", "lane-plugin")
@@ -573,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
                     lambda: _refused(
                         denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)
                     ),
+                    config,
                     lease,
                     command,
                 )

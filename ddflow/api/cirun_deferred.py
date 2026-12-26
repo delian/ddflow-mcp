@@ -3,7 +3,7 @@ tell, and the bug of each failing test file (split from `api.cirun`, which runs 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,12 @@ from ..services import deferred as D
 from ..services import repro_facts as RF
 from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
+from ..services.ci import flaky_rerun as FR
+from ..services.ci import member_probe as MP
+from ..services.ci.alone import Runs, looker
+from ..services.ci.landing_order import landings
 from ..services.ci.member_probe import FOUND, Culprit
+from ..services.ci.scratch import merge_tree
 from ..services.gates import runner as GR
 from ..services.gates.deferred_outcome import gates_to_settle
 from ..services.gates.defs import GateDef
@@ -38,7 +43,7 @@ class SuiteRun:
     """What the one suite run of a tick printed, for everything it records afterwards."""
 
     repo: Path
-    cfg: object
+    cfg: Any
     head: str
     runner: object = None
     output: str = ""
@@ -92,6 +97,70 @@ class SuiteRun:
             self.cfg, head=self.head, log=self.log, output=self.output, ids=ids, load=load
         )
         return f"member search: {self.search_why}\n{said}" if self.search_why else said
+
+    def _tree(self, commit: str) -> Any:
+        return merge_tree(self.repo, commit, "")
+
+    def history_search(self, suite: Any, covered: Sequence[D.Request]) -> D.Search:
+        """The search for the merges of ``covered`` that broke a failing test: the project's own test
+        command on commits of main, at most `[ci].full_suite_probe_max` runs."""
+
+        def search(failing: list[str]) -> Culprit:
+            cap = self.cfg.ci.full_suite_probe_max
+            if cap <= 0:
+                why = "no search: [ci].full_suite_probe_max is 0"
+                return self.searched(Culprit(MP.UNAVAILABLE, why, suspects=()))
+            look = looker(suite.command, suite.env, self.cfg, Runs(cap))
+            find = D.history_search(self.repo, self.head, covered, look, self._tree)
+            return self.searched(find(failing))
+
+        return search
+
+    def flaky_rerun(self, suite: Any) -> Callable[[list[str]], FR.Rerun]:
+        """Which failing tests of the run pass by themselves at the very commit it tested."""
+
+        def again(failing: list[str]) -> FR.Rerun:
+            red = redactor("log", self.cfg)
+            limit = self.cfg.ci.full_suite_flaky_max
+            look = looker(suite.command, suite.env, self.cfg, Runs(FR.runs_needed(limit)))
+            with self._tree(self.head) as (tree, why):
+                if tree is None:
+                    lost = red.text(str(why)).text  # reaches the committed event log
+                    return FR.Rerun(why=f"the failing tests could not be run again: {lost}")
+                got = FR.rerun(tree, failing, look, limit)
+            return replace(got, why=red.text(got.why).text)
+
+        return again
+
+    def touched(self, ids: Sequence[str], covered: Sequence[D.Request]) -> set[str]:
+        """The items of ``covered`` whose merge added or changed one of the tests ``ids``."""
+        files = {self.runner.file_of(i) for i in ids}
+        return D.touched_by(self.repo, self.head, covered, files)
+
+    def file_flaky(self, ids: Sequence[str], agent: str) -> None:
+        """A bug for each flaky test, or a sighting on the open bug that already names it, whoever
+        filed that. It failed in this run and passed alone at the same commit: recorded so, which is
+        what marks a bug flaky (`bug.run_passed`), when the test is all the bug is about."""
+        for one in ids:
+            log, _cfg, st = _load(self.repo, agent)
+            naming = [b for b in st.bugs.values() if b.open and one in b.test_ids]
+            held = next((b for b in naming if b.test_ids == [one]), naming[0] if naming else None)
+            if held is None:
+                file = self.runner.file_of(one)
+                title = f"{D.BUG_TITLE}{file} fails (flaky): {one}"
+                self.file_bug(D.BugPlan(file, (one,), (), title), agent)
+                bugs = _load(self.repo, agent)[2].bugs.values()
+                held = next((b for b in bugs if b.open and b.title == title), None)
+            else:
+                said = f"flaky again\n{self._evidence([one])}"
+                log.append("bug.found", held.id, {"found_evidence": said, "suite_run": self.facts})
+            if held is None:
+                continue  # not filed ([bugs] refused it): the run's own record still names it
+            self.sighted.append(held.id)
+            if held.test_ids == [one]:
+                failure = _load(self.repo, agent)[2].bugs[held.id].failure
+                alone = {"sha": self.head, "run": f"{self.run_id}-alone"}
+                log.append("bug.run_passed", held.id, {**alone, **failure})
 
     def searched(self, found: Culprit) -> Culprit:
         """``found`` with its report and probe reasons redacted (they reach the committed event
@@ -209,22 +278,36 @@ class SuiteRun:
         )
 
 
+def _another_landing(it: Any, sha: str) -> bool:
+    """Whether ``it``'s gates are of another landing than ``sha``: it landed again, or was reopened
+    for rework, while the run of ``sha`` was going (Bd0c8c45346)."""
+    if it is None or not sha:
+        return False
+    return it.merged_sha != sha if it.merged_sha else bool(it.reopened_merge)
+
+
 def record_deferred_outcome(
     repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
-) -> None:
+) -> str:
     """Record what the scheduled run settled for ``item``: each gate left to it (`gates_to_settle`)
-    becomes passed or failed (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
-    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
-    into the scope so a re-landing is never read as settled by a run of the earlier one."""
+    becomes passed or failed (it was a deferred partial), on evidence only a ddflow run can write
+    (`ran_by`), on a completed item too. An item still awaiting keeps its partial. ``sha`` is the
+    landing the run settled (its request's), stamped into the scope. Gates of another landing are
+    left alone: the newer landing has a request of its own. "" when everything there was to record is
+    recorded, else why it is not: the caller keeps the request."""
     if state not in (D.PASSED, D.FAILED):
-        return
+        return ""
+    held = _load(repo, agent)[2].items.get(item)
+    if held is None or _another_landing(held, sha):  # removed, or not this landing's gates
+        return ""
     note = f"deferred whole-suite run: {verdict.why or state}"
     if state == D.FAILED and verdict.failing:
         note += f"; failing: {', '.join(verdict.failing[:8])}"
     if log := (getattr(verdict, "evidence", None) or {}).get("output_log"):
         note += f"; full output: {log}"
-    for gate in gates_to_settle(_load(repo, agent)[2].items.get(item)):
-        record(
+    refused: list[str] = []
+    for gate in gates_to_settle(held):
+        got = record(
             repo,
             item,
             gate,
@@ -242,6 +325,25 @@ def record_deferred_outcome(
             ),
             agent=agent,
         )
+        if not got.ok:
+            refused.append(f"{gate}: {got.reason}")
+    return "; ".join(refused)
+
+
+def item_recorder(
+    repo: Path, head: str, requests: Sequence[D.Request], agent: str
+) -> Callable[[str, str, D.Verdict], str]:
+    """`record_deferred_outcome` for the landing of each item that the run of ``head`` holds: its
+    last one there, when it landed more than once."""
+    in_order = [r for at in landings(repo, head, requests)[0] for r in at.requests]
+    landed = {r.item: r.sha for r in [*requests, *in_order]}
+
+    def one(item: str, state: str, verdict: D.Verdict) -> str:
+        if item not in landed:  # asked for after this run read its requests
+            return "this run does not know which landing of it was tested"
+        return record_deferred_outcome(repo, item, state, verdict, agent, landed[item])
+
+    return one
 
 
 def record_unavailable(log, why: str, output_log: str) -> None:

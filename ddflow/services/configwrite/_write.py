@@ -18,6 +18,7 @@ from .. import reviewer_trust as RT
 from .. import shared_files as SF
 from .. import workflow as WF
 from ..approvals import config_guard as AG
+from ..approvals import config_record as CR
 from ..identity import agent_marker
 from ._edits import (
     DEFAULT_GUARDS,
@@ -226,6 +227,7 @@ def _result_problem(
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
+        or _human_removed(repo, edit, prev, text, layer)
         or KeyRefused(
             AG.problem(
                 _parsed(prev),
@@ -234,7 +236,6 @@ def _result_problem(
                 operator=operator,
             )
         )
-        or _human_removed(repo, edit, prev, text, layer)
         or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
     )
 
@@ -248,6 +249,27 @@ def _checkout(repo: Path, layer: str, tree: Path | None) -> tuple[Path, Path | N
     if tree is None or layer == "local" or Path(tree).resolve() == repo.resolve():
         return repo, None
     return Path(tree), Path(tree)
+
+
+def _settle(
+    repo: Path,
+    edit: Edit,
+    path: Path,
+    prev: str,
+    text: str,
+    operator: bool,
+    *,
+    elsewhere: bool,
+) -> None:
+    """Record that this judged write is where its values come from (`approvals.config_record`)."""
+    if elsewhere:
+        old, new = CR.said_by([_parsed(prev)]), CR.said_by([_parsed(text)])
+        CR.will_land(repo, {k: v for k, v in new.items() if old.get(k) != v})
+        return
+    before, now, own = CR.states(repo, path, prev, text)
+    pairs = edit.pairs if operator and isinstance(edit, SetPairs) else ()
+    named = {".".join(_key_parts(k) or [k]) for k, _v in pairs}
+    CR.wrote(repo, before, now, named & own)
 
 
 def apply_edit(
@@ -325,6 +347,7 @@ def apply_edit(
                 RT.write(repo, path, text, agent=agent, **trust)
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
+            _settle(repo, edit, path, prev, text, operator, elsewhere=committed is not None)
     added: list[str] = []
     if layer == "file" and own == "config.toml" and not dry_run:
         added = SF.sync_attributes(home)

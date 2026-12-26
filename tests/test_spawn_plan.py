@@ -310,6 +310,19 @@ def test_a_route_gives_the_provider_qualified_model_to_the_worker():
     assert argv[argv.index("--model") + 1] == "ddflow-lan/m1"
 
 
+@pytest.mark.parametrize("worker", ["claude", "codex", "kilo", "opencode"])
+def test_a_route_with_an_address_of_its_own_is_never_dropped_from_a_plain_command(worker):
+    """B2fa906eb80: the plan passed only `--model ddflow-lan/m1`, a provider name that exists in no
+    config but a supervised lane's, and said nothing of the address."""
+    route = P.RouteInfo(id="lan", model_arg="ddflow-lan/m1", key_env="LAN_KEY", own_endpoint=True)
+    plan = P.plan(_spec(worker, route="lan", model=""), _inputs(worker, route=route))
+    row = next(c for c in plan.considered if c["route"] == "process")
+    assert row["usable"] is False
+    assert "'lan'" in row["why"] and "ddflow spawn --run" in row["why"]
+    assert plan.route == "manual"  # a person can still set the endpoint up by hand, and is told to
+    assert row["why"] in plan.notes
+
+
 def test_adopt_needs_an_existing_worktree():
     plan = P.plan(_spec("kilo", worktree="adopt"), _inputs("kilo", item=P.ItemInfo("X1", "")))
     assert [r["code"] for r in plan.refused] == ["worktree_missing"]
@@ -432,9 +445,11 @@ def test_a_route_with_an_unset_key_is_refused_by_name_and_a_set_one_plans(repo, 
     monkeypatch.setenv("XA_SPAWN_TEST_KEY", "k-not-printed")
     ok = api.spawn(repo, **args)
     assert ok.exit == 0, ok.reason
-    argv = ok.data["plan"]["agent_action"]["argv"]
-    assert argv[argv.index("--model") + 1].endswith("/served-1")
+    # B2fa906eb80: the route has an address, which a plain command cannot carry; it says so
+    assert ok.data["plan"]["route"] == "manual"
+    assert any("ddflow spawn --run" in n for n in ok.data["plan"]["notes"])
     assert "k-not-printed" not in json.dumps(ok.data)
+    assert "http://h:8000" not in json.dumps(ok.data), "the address is local data"
 
 
 def test_a_descriptor_facts_are_topped_up_from_the_table():
