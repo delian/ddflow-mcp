@@ -95,6 +95,15 @@ def test_a_wider_matcher_of_the_operators_own_is_left(proj, matcher):
     assert _groups(proj)[0]["matcher"] == matcher
 
 
+@pytest.mark.parametrize("broken", ["[", "("])
+def test_a_matcher_that_is_no_pattern_is_replaced_not_kept(proj, broken):
+    _old(proj, matcher=broken)
+    assert "not asked about Bash, Edit" in _said(proj, "hooks", "status")[1]
+    assert _said(proj, "hooks", "install", "--claude")[0] == 0
+    assert _groups(proj)[0]["matcher"] == CH.PRETOOL_MATCHER
+    assert "not asked about" not in _said(proj, "hooks", "status")[1]
+
+
 def test_the_projects_own_write_tools_count(proj):
     assert run_cli(proj, "config", "locks.write_tools", '["mcp__fs__write"]')[0] == 0
     assert "mcp__fs__write" in _said(proj, "hooks", "status")[1]

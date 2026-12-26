@@ -37,6 +37,16 @@ def _asks(matcher: Any, tool: str) -> bool:
         return False
 
 
+def _is_pattern(matcher: Any) -> bool:
+    """Whether ``matcher`` can be kept: one that is no valid pattern names nothing, and would spoil
+    whatever is added to it."""
+    try:
+        re.compile(str(matcher))
+    except re.error:
+        return False
+    return True
+
+
 def _ours(data: dict[str, Any], h: CH.HookSpec, path: Path) -> list[dict[str, Any]]:
     """The groups that hold our hook."""
     groups = CH._groups(data, h.event)
@@ -78,7 +88,7 @@ def widen(repo: Path, h: CH.HookSpec) -> str:
     path = CH.settings_path(repo, h.file)
     data = CH._read(path)
     group = _ours(data, h, path)[0]
-    matcher = "|".join([str(group["matcher"]), *missing])
+    matcher = "|".join([str(group["matcher"])] * _is_pattern(group["matcher"]) + missing)
     own = [x for x in group["hooks"] if CH._ours(x, h.marker)]
     if len(own) == len(group["hooks"]):
         group["matcher"] = matcher

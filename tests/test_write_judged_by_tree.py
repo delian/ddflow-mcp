@@ -104,6 +104,64 @@ def test_only_the_claiming_verbs_name_a_subagent(proj):
     assert _write(proj, _tree(proj, "L-1") / "L-1" / "a.py", sub="sub-1")[0] == ""
 
 
+def test_subagents_that_claim_at_once_keep_their_names(proj):
+    """Each hook is a process of its own: none may write the file from what it read before."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ddflow.services import hook_callers as HC
+
+    def one(n):
+        HC.learn(proj, f"sub-{n}", f"ddflow --agent lane-{n} claim L-1")
+
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(one, range(40)))
+    assert [HC.name_of(proj, f"sub-{n}") for n in range(40)] == [f"lane-{n}" for n in range(40)]
+
+
+def test_a_name_just_renewed_is_the_last_to_be_forgotten(proj, monkeypatch):
+    from ddflow.services import hook_callers as HC
+
+    monkeypatch.setattr(HC, "_KEPT", 3)
+    for n in (1, 2, 3):
+        HC.learn(proj, f"sub-{n}", f"ddflow --agent lane-{n} claim L-1")
+    HC.learn(proj, "sub-1", "ddflow --agent lane-1 heartbeat L-1")
+    HC.learn(proj, "sub-4", "ddflow --agent lane-4 claim L-1")
+    assert [bool(HC.name_of(proj, f"sub-{n}")) for n in (1, 2, 3, 4)] == [True, False, True, True]
+
+
+def test_a_lapsed_lease_is_not_replaced_by_another_of_the_callers(proj):
+    """Only a tree no lease speaks for may be its caller's own making."""
+    assert run_cli(proj, "release", "L-2", agent=B)[0] == 0
+    assert run_cli(proj, "task", "add", "N-1", "--title", "n", "--globs", "n/*")[0] == 0
+    assert run_cli(proj, "claim", "N-1", "--no-worktree", agent=B)[0] == 0
+    _lapse(proj, "L-1")
+    why = _write(proj, _tree(proj, "L-1") / "n" / "a.py", named=B)[0]
+    assert "L-1" in why, why
+    own = _tree(proj, "made-by-hand")  # no lease ever named it
+    own.mkdir()
+    assert _write(proj, own / "n" / "x.py", cwd=own, named=B)[0] == ""
+
+
+def _lapse(repo, item):
+    from ddflow.core import leasesnap
+
+    path = leasesnap.path_of(repo)
+    data = json.loads(path.read_text())
+    data["leases"][item]["renewed_at"] = 1.0
+    path.write_text(json.dumps(data))
+
+
+def test_a_holder_without_a_typed_name_is_known_wherever_it_stands(proj):
+    """It claimed under the name derived from its folder; an unclaimed tree does not make it
+    nobody."""
+    assert run_cli(proj, "task", "add", "D-1", "--title", "d", "--globs", "D-1/*")[0] == 0
+    assert run_cli(proj, "claim", "D-1")[0] == 0
+    stale = _tree(proj, "stale")
+    stale.mkdir()
+    assert _write(proj, _tree(proj, "D-1") / "D-1" / "a.py", cwd=stale)[0] == ""
+    assert "no live lease" not in _write(proj, _tree(proj, "D-1") / "D-1" / "a.py", cwd=stale)[1]
+
+
 def test_a_tree_nobody_holds_is_not_bookkeeping(proj):
     _coordinator_holds_a_lease(proj)
     assert run_cli(proj, "release", "L-1", agent=A)[0] == 0

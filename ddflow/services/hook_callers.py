@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..adapters.fsio import atomic_write, read_text
+from ..adapters.fsio import LockTimeout, atomic_write, file_lock, read_text
 from . import forbidden as FB
 
 NAME = "hook-callers.json"
@@ -26,7 +26,9 @@ NAME = "hook-callers.json"
 _VERBS = frozenset({"claim", "heartbeat"})
 #: The most subagents remembered; the oldest go first.
 _KEPT = 500
-_SOFT = (OSError, ValueError, TypeError, AttributeError)
+#: How long a hook waits for another that is writing the file.
+_LOCK_S = 2.0
+_SOFT = (OSError, ValueError, TypeError, AttributeError, LockTimeout)
 
 
 def sub_id(raw: Any) -> str:
@@ -67,13 +69,15 @@ def learn(repo: Path, sub: str, command: str) -> None:
     if not sub:
         return
     try:
-        name = name_in(command)
-        known = _read(repo)
-        if not name or known.get(sub) == name:
+        if not (name := name_in(command)):
             return
-        known.pop(sub, None)
-        kept = dict(list(known.items())[-(_KEPT - 1) :]) | {sub: name}
-        atomic_write(_path(repo), json.dumps(kept), fsync=False)
+        with file_lock(_path(repo).with_suffix(".lock"), _LOCK_S):
+            known = _read(repo)
+            if list(known.items())[-1:] == [(sub, name)]:
+                return
+            known.pop(sub, None)  # the newest stands last, a renewed name too
+            kept = dict(list(known.items())[-(_KEPT - 1) :]) | {sub: name}
+            atomic_write(_path(repo), json.dumps(kept), fsync=False)
     except _SOFT:  # the caller stays unnamed
         return
 

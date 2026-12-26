@@ -31,12 +31,14 @@ TREES = ".ddflow/worktrees"
 @dataclass(frozen=True)
 class Place:
     """A file in a worktree: the tree's folder, the path in it, and the live lease on the tree
-    (None: nobody holds one), with the item it is of."""
+    (None: nobody holds one), with the item it is of. ``spoken_for``: a lease names the tree, live
+    or not."""
 
     tree: Path
     rel: str
     item: str
     lease: dict[str, Any] | None
+    spoken_for: bool = True
 
 
 @dataclass
@@ -75,7 +77,7 @@ def place(repo: Path, real: Path, snap: Any, now: float) -> Place | None:
     if inside is None or inside == ".":
         return None
     name, _, rel = inside.partition("/")
-    return Place(trees / name, rel or ".", name, None)
+    return Place(trees / name, rel or ".", name, None, spoken_for=False)
 
 
 @dataclass(frozen=True)
@@ -83,21 +85,17 @@ class _Caller:
     agent: str
     #: Whether ``agent`` is who writes: a name given, or the holder of the tree they stand in.
     known: bool
-    #: Whether they stand in a worktree nobody holds.
-    adrift: bool = False
 
 
 def _caller(repo: Path, agent: str, named: bool, here: Path, snap: Any, now: float) -> _Caller:
     """Who writes. One who gave no name but stands in a worktree is the lane that holds it, or, where
-    nobody does, no lane at all: either way not the lane of another tree."""
+    nobody does, the name their folder gives them: either way not just any lane."""
     if named:
         return _Caller(agent, True)
     stands = place(repo, here, snap, now)
     if stands is None:
         return _Caller(agent, False)
-    if stands.lease is None:
-        return _Caller(agent, True, adrift=True)
-    return _Caller(str(stands.lease.get("holder", "")), True)
+    return _Caller(str((stands.lease or {}).get("holder") or agent), True)
 
 
 def judge(
@@ -129,7 +127,7 @@ def judge(
         if at is None:
             out.rest.append(raw)
             continue
-        lease = at.lease or _own_without_a_tree(snap, who, now)
+        lease = at.lease or (None if at.spoken_for else _own_without_a_tree(snap, who, now))
         out.refused = _why_not(at, lease, who, snap, now) or covered(
             lease or {}, at.item, raw, at.rel
         )
@@ -151,7 +149,7 @@ def _own_without_a_tree(snap: Any, who: _Caller, now: float) -> dict[str, Any] |
 
 
 def _why_not(at: Place, lease: dict[str, Any] | None, who: _Caller, snap: Any, now: float) -> str:
-    if who.known and (who.adrift or not snap.live_for(who.agent, now)):
+    if who.known and not snap.live_for(who.agent, now):
         whose = f" ({at.rel} lies in the worktree of {at.item})"
         return f"lane {who.agent} holds no live lease: stop; do not write any file{whose}"
     lane = f"lane {who.agent}: " if who.known else ""
