@@ -426,7 +426,7 @@ def worktree_entries(cwd: Path | str) -> TreeEntries | None:
         return None
     root = Path(top.out)
     index = _git_z(root, "ls-files", "-s", "-z")
-    changed = GIT.changed(root)
+    changed = _changed_files(root)
     untracked = GIT.files(root, "untracked")
     if index is None or changed is None or untracked is None:
         return None
@@ -453,6 +453,16 @@ def worktree_entries(cwd: Path | str) -> TreeEntries | None:
         elif kind == "hash":
             to_hash.append((path, value))
     return out if _hash_into(root, out, to_hash) else None
+
+
+def _changed_files(root: Path) -> list[str] | None:
+    """Tracked files whose working copy may differ from the index; None when git cannot say.
+
+    `git diff` reads the old content, so one missing blob fails it (Bf2ef1ebd82). `diff-files`
+    compares only what the index knows of each file: it can name one that did not change, whose
+    hash is then the one the index holds."""
+    exact = _git_z(root, "diff", "--name-only", "-z", "--no-renames")
+    return exact if exact is not None else _git_z(root, "diff-files", "--name-only", "-z")
 
 
 def _working_entry(
