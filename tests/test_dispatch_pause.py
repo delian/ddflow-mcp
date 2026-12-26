@@ -577,7 +577,10 @@ def test_wait_modes_and_budget_preserve_bounded_inspection(
 
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
-    planned = dispatch(repo, agent="controller", mode="plan", briefs=False)
+    # One instant for the plan and the tick: the fingerprint holds `now // lease.ttl_s`, so
+    # two wall-clock readings across a bucket's end name two different ticks (B68dc5d84b4).
+    now = api.CLOCK.wall()
+    planned = dispatch(repo, agent="controller", mode="plan", briefs=False, now=now)
     fingerprint = planned.data["fingerprint"]
     stream = {"fingerprint": fingerprint, "tick_id": planned.data["tick_id"]}
     assert api._begin_tick(EventLog(repo, "other-session"), stream) == "reserve"
@@ -603,11 +606,28 @@ def test_wait_modes_and_budget_preserve_bounded_inspection(
         assert "automatic wait and scheduled retries are disabled" in action["why"]
         assert "question" not in action
         assert "retry_after_s" not in action
-        blocked = dispatch(repo, agent="controller", mode="tick", briefs=False)
+        blocked = dispatch(repo, agent="controller", mode="tick", briefs=False, now=now)
         assert blocked.exit == 2
         assert blocked.data["actions"][0]["mode"] == "off"
         assert _pending.exists()
         assert api.FS.read_json(_pending) == reservation_before
+
+
+def test_wait_modes_survive_a_ttl_boundary_between_plan_and_tick(repo, monkeypatch):
+    """B68dc5d84b4: the tick fingerprint holds `now // lease.ttl_s`. A test that reads the
+    wall clock separately for the plan and the tick fails whenever a bucket ends between
+    them; here one always does."""
+    import ddflow.api.dispatch as api
+    from ddflow.config import Config
+
+    ttl = Config.load(repo).lease.ttl_s
+    boundary = (int(time.time()) // ttl + 1) * ttl
+    readings = iter([boundary - 1])
+    monkeypatch.setattr(
+        api, "CLOCK", SimpleNamespace(wall=lambda: next(readings, boundary + 1))
+    )
+
+    test_wait_modes_and_budget_preserve_bounded_inspection(repo, "off", 8, "off", "wait", 0)
 
 
 def test_rebuild_returns_valid_unpaused_boolean_not_unavailability(repo):
