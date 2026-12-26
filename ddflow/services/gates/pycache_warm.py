@@ -36,7 +36,8 @@ def _warm_for_gate(
 ) -> dict[str, Any]:
     """Warm `prefix` with `python` and return the evidence; `{}` when the gate asks for none: no
     interpreter named, no modules or time configured, or the gate set another prefix."""
-    g, python = cfg.gates, gdef.pycache_python
+    g = cfg.gates
+    python = gdef.pycache_python
     if not python or not g.pycache_warm or g.pycache_warm_timeout_s <= 0:
         return {}
     if env.get("PYTHONPYCACHEPREFIX") != prefix:

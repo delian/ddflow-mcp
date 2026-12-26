@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 from ._kinds import kind_pipelines_problem
 
 
@@ -219,6 +219,7 @@ class GatesConfig:
     pycache_warm_timeout_s: int = knob(
         180,
         doc="The longest the precompiling of `[gates].pycache_warm` may take, in seconds, before it is cut and the command runs as without it. 0 turns it off.",
+        check=int_at_least(0),
     )
     scrub_secret_names: str = knob(
         "warn",
