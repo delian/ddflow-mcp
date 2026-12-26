@@ -107,9 +107,11 @@ answer already recorded (by an earlier settle) is messaged again but not recorde
 window ends `standing_window_s` after that choice (the choice sets it to 24 hours). The option
 itself says what every agent may then do without asking you, and the way out:
 `ddflow config --set approvals.policy '[]'` at your terminal, with `--local` when this machine's own
-settings hold the list (`approvals revoke` works only until the approval is used). Automatic
-approvals never open or extend it, and `doctor`, `approvals log` and the brief say when an open
-window ends and how many approvals it gave.
+settings hold the list. When the environment holds it, no settings command beats it: set
+`DDFLOW_APPROVALS_POLICY='[]'` there, and do not just remove it, which uncovers the list the choice
+wrote. (`approvals revoke` works only until the approval is used.) Automatic approvals never open or
+extend it, and `doctor`, `approvals log` and the brief say when an open window ends and how many
+approvals it gave.
 Each rule is capped (`policy_max_uses` per item and
 target), bounded by the standing window (`standing_window_s`, at most 24 hours, over
 `standing_verbs`), recorded as `policy:<rule>` and never as you, and reported in `approvals log` and

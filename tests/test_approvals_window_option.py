@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from pathlib import Path
 
 import pytest
 from conftest import run_cli
@@ -142,3 +143,11 @@ def test_a_list_held_in_the_environment_is_emptied_there(log, cfg, repo, monkeyp
 def test_it_stays_short_enough_to_be_read(cfg):
     text = WC.description(cfg)
     assert text.startswith("Approve this command.") and len(text) < 1100
+
+
+def test_the_guide_gives_the_same_ways_out():
+    guide = " ".join(
+        (Path(WC.__file__).parents[3] / "docs/ddflow/approvals.md").read_text().split()
+    )
+    for way in ("--set approvals.policy '[]'`", "`--local`", "`DDFLOW_APPROVALS_POLICY='[]'`"):
+        assert way in guide, way
