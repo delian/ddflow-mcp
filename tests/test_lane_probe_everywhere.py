@@ -207,13 +207,24 @@ def test_the_pull_and_the_launch_tick_count_the_slot_too(one_slot, monkeypatch):
     assert tick() == ["Y"]
 
 
-def test_a_marker_that_cannot_be_read_counts_while_its_process_lives(repo):
-    """Its name still says which process: that is not "nothing runs"."""
+@pytest.mark.parametrize("marker_is", ["unreadable", "without a start time", "of another host"])
+def test_a_marker_that_proves_nothing_counts_while_its_process_lives(repo, marker_is):
+    """Its name still says which process: that is not "nothing runs". A host without /proc never
+    knows a start time. Of another host nothing can be said from here, as before."""
     assert run_cli(repo, "init")[0] == 0
     run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
     marker = running.mark_started(repo, "X", "ci")
     path = Path(marker.path)
-    path.write_text("{")
-    assert _next(repo) == [] and running.running_since(repo)("X") > 0
+    data = json.loads(path.read_text())
+    path.write_text(
+        {
+            "unreadable": "{",
+            "without a start time": json.dumps({**data, "pid_start": ""}),
+            "of another host": json.dumps({**data, "pid_start": "", "host": "elsewhere"}),
+        }[marker_is]
+    )
+    runs = marker_is != "of another host"
+    assert _next(repo) == ([] if runs else ["X"])
+    assert (running.running_since(repo)("X") > 0) == runs
     path.rename(path.with_name("ci.running.999999999.json"))
     assert _next(repo) == ["X"], "and that process is gone"
