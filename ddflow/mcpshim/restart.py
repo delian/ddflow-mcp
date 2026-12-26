@@ -410,5 +410,9 @@ def new_worker(shim: Shim, w: Worker, *, swapped: bool = False) -> None:
     `swapped`: `hot_swap` does that itself."""
     ST.note_own(shim)
     told, shim.restart.told = shim.restart.told, w.digest
-    if told is not None and not swapped:
+    if told is None:
+        return
+    if w.digest != told:
+        shim.snapshot = None  # of the interface before: from here on the worker answers the lists
+    if not swapped:
         AN.of(shim).on_swap({"ok": True, "digest_changed": w.digest != told})
