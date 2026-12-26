@@ -27,6 +27,37 @@ WINDOW_SEP = "; standing window: "
 ENABLED = "enabled"
 
 
+#: What each rule of the choice lets an agent do, for the person who decides: the act and its limit.
+ALLOWS = {
+    "claim_unavailable": "take over an item from an agent whose lease has run out",
+    "complete_unavailable": "complete an item although required checks could not run, ran only in "
+    "part or were skipped (never over a check that failed)",
+    "skip_after_unavailable": "skip a failed review whose reviewer could not be reached {runs} times",
+    "accept_baseline_red": "accept a check that is red only from tests that already fail on the base "
+    "branch",
+}
+
+
+def description(cfg: Config) -> str:
+    """The choice in the person's words: what it allows, for whom, how long, how often, the way out.
+    A rule whose command is not in `[approvals].standing_verbs` never fires, so it is not claimed."""
+    on = [r for r in WINDOW_CHOICE_POLICY if PO.RULES[r].verb in cfg.approvals.standing_verbs]
+    acts = "; ".join(
+        f"{ALLOWS[r].format(runs=cfg.approvals.policy_unavailable_runs)} ({PO.RULES[r].verb})"
+        for r in on
+    )
+    others = [r for r in cfg.approvals.policy if r not in WINDOW_CHOICE_POLICY]
+    woken = (
+        f" Other standing rules that are on now may act too: {', '.join(others)}." if others else ""
+    )
+    return (
+        f"Approve this command. Also, for {WINDOW_CHOICE_HOURS} hours from now, let every agent in "
+        f"this project do these without asking you, each at most {cfg.approvals.policy_max_uses} "
+        f"times for one item: {acts}.{woken} Each use is listed in `ddflow approvals log`. To end it "
+        "sooner, run `ddflow config --set approvals.policy '[]'` in your own terminal."
+    )
+
+
 def window_part(message: str) -> str:
     """What a successful `attest` message says of the standing window, or "" when that was not
     the choice: whether it is open now, or why it is not."""
