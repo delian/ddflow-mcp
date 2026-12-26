@@ -8,6 +8,7 @@ writer that is merely stopped still holds its file, so the kernel is asked, not 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -226,14 +227,22 @@ def test_a_write_error_that_only_close_reports_publishes_nothing(tmp_path, monke
 
 @pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
 def test_no_descriptor_is_left_open(tmp_path, write):
-    fds = Path("/proc/self/fd")
-    if not fds.is_dir():
+    if not Path("/proc/self/fd").is_dir():
         pytest.skip("no /proc on this platform")
-    _write(write, tmp_path / "doc", "first")
-    before = len(os.listdir(fds))
+    with (tmp_path / "seen").open("wb"):
+        assert _open_below(tmp_path) == [str(tmp_path / "seen")], "it sees an open file"
     for n in range(20):
         _write(write, tmp_path / "doc", str(n))
-    assert len(os.listdir(fds)) == before
+    assert _open_below(tmp_path) == []
+
+
+def _open_below(folder: Path) -> list[str]:
+    """What this process has open below ``folder``: other threads' files do not count."""
+    out = []
+    for fd in Path("/proc/self/fd").iterdir():
+        with contextlib.suppress(OSError):  # closed since it was listed
+            out.append(str(fd.readlink()))
+    return [f for f in out if f.startswith(f"{folder}/")]
 
 
 @pytest.mark.parametrize("write", ["atomic_write", "atomic_file"])
