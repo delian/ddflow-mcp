@@ -115,6 +115,8 @@ def test_b92_stop_returns_a_bounded_executable_continuation_for_paused_work(repo
 def test_b92_stop_surfaces_an_existing_approval_instead_of_resuming_past_it(repo):
     """B92d56a6af6: stop must not turn a person-only wait into an automatic claim."""
     _claimed(repo)
+    failed = ("--outcome", "failed", "--reason", "a finding")  # only that can be set aside
+    assert run_cli(repo, "gate", "record", "T1", "critic", *failed)[0] == 0
     code, out, err = _as(
         repo,
         AGENT,

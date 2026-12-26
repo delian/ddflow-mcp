@@ -461,6 +461,9 @@ def _unclean_paused_worktree(repo: Path) -> Path:
 
 
 def _request_paused_approval(repo: Path, item: str = "PAUSED", target: str = "critic") -> None:
+    failed = ("--outcome", "failed", "--reason", "a finding")  # only that can be set aside
+    code, out, err = run_cli(repo, "gate", "record", item, target, *failed)
+    assert code == 0, out + err
     code, out, err = run_cli(
         repo,
         "approvals",
