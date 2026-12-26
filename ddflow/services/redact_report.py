@@ -11,7 +11,8 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
-from ..config import Config, SessionConfig
+from ..adapters.env import DEFAULT as ENV
+from ..config import Config, GatesConfig, SessionConfig
 from ..core.redact import (
     PROFILES,
     PUBLIC_NAMES,
@@ -21,7 +22,7 @@ from ..core.redact import (
     private_addresses,
     redact_text,
 )
-from ..core.secret_shapes import session_secret_patterns
+from ..core.secret_shapes import env_values, session_secret_patterns
 from ..infra import hostinfo as H
 
 __all__ = [
@@ -91,10 +92,14 @@ def redactor(
     if profile not in PROFILES:
         raise ValueError(f"unknown redaction profile {profile!r}; one of {', '.join(PROFILES)}")
     base = PROFILES[profile]
+    words = list(names_for(cfg) if names is None else names)
+    if profile == "log" and (cfg is None or cfg.log.redact_builtin_shapes):
+        secretish = (cfg.gates if cfg is not None else GatesConfig()).secret_name_patterns
+        words += env_values(ENV.snapshot(), secretish)  # as the event log does (Bf712a904e0)
     return Redactor(
         profile,
         secret_patterns=session_patterns(cfg),
-        names=names_for(cfg) if names is None else names,
+        names=words,
         **_resolved(
             base.hostname if hostname is None else hostname,
             base.home if home is None else home,

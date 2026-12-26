@@ -23,6 +23,8 @@ from pathlib import Path
 
 from ..adapters import git as G
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
+from ..core.secret_shapes import line_hit
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
 
@@ -504,6 +506,7 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
                 left.append(rel)
             else:
                 taken[rel] = data
+    refused = _refused(repo, taken)  # this commit runs no hooks, so it is its own door
     split = split_loose_blobs(repo)
     if split is None:
         return stop(
@@ -519,7 +522,9 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
         except OSError:
             left.append(rel)
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    orphan_note = _uncommitted_blob_note(orphans, "no event names")
+    orphan_note = "; ".join(
+        filter(None, [refused, _uncommitted_blob_note(orphans, "no event names")])
+    )
     if not taken:
         # Only orphans left: the log itself is committed, so it is not "not committed".
         if skipped:
@@ -539,6 +544,32 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     except (KeyError, IndexError, ValueError):
         message = f"events: {reason}"
     return None, message, taken, skipped
+
+
+def _refused(repo: Path, taken: dict[str, bytes]) -> str:
+    """Take out of ``taken`` each shard whose NEW lines hold what the commit check refuses
+    (`[enforce].event_secrets`), and say where: never the value (bug Bf712a904e0)."""
+    mode = Config.load(repo).enforce.event_secrets
+    if mode == "off":
+        return ""
+    found = []
+    for rel in list(taken):
+        old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}")
+        known = set(old.out.splitlines()) if old.ok else set()
+        new = taken[rel].decode("utf-8").splitlines()
+        hits = [
+            f"{rel}:{n} ({shape})"
+            for n, line in enumerate(new, 1)
+            if line.strip() and line.strip() not in known and (shape := line_hit(line))
+        ]
+        if hits:
+            found += hits
+            if mode == "block":
+                del taken[rel]
+    if not found:
+        return ""
+    done = "left out" if mode == "block" else "committed with a warning"
+    return f"{done}, a line looks like a credential: {', '.join(found[:_NAMED_ORPHANS])}"
 
 
 def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:

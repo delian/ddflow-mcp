@@ -1,0 +1,125 @@
+"""What the log stores of a command's output carries none of the caller's environment.
+
+Bug Bf712a904e0: pytest prints a function's arguments in a traceback, so a test that failed
+inside a function given the environment put account and organisation ids into the gate's
+`tail`, and the event commit, which runs no hooks, took them to main."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tomllib
+import uuid
+from pathlib import Path
+
+import pytest
+
+from ddflow.core import secret_shapes as S
+from ddflow.infra.log import EventLog
+from ddflow.services import enforce_secrets as ES
+from ddflow.services import eventcommit as EC
+from ddflow.services.redact_report import redactor
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())  # made at run time: this file holds no identifier
+
+
+def _env_dump(value: str) -> str:
+    """What a traceback shows of an environment that was passed to a function."""
+    name = "CLAUDE_CODE_BRIDGE_OWNER_" + "ACCOUNT_" + "UUID"
+    return f"env = {{'PATH': '/usr/bin', '{name}': '{value}', 'CI': '1'}}\nE   AssertionError"
+
+
+def _stored(repo: Path, tail: str) -> str:
+    log = EventLog(repo)
+    log.append("gate.failed", "T1", {"gate": "ci", "by": "a", "evidence": {"tail": tail}})
+    return log.shard.read_text()
+
+
+def test_an_account_id_in_an_environment_dump_is_not_stored(repo: Path) -> None:
+    """The caller's environment need not hold it: a test can print one it made up or was given."""
+    value = _new_id()
+    stored = _stored(repo, _env_dump(value))
+    assert value not in stored and "AssertionError" in stored
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BRIDGE_CARRIER", _new_id()),  # an id by its form, whatever the variable is called
+        ("MY_SERVICE_API_KEY", "plain words only here"),  # [gates].secret_name_patterns
+        ("CLOUD_ACCOUNT", "880011223344"),
+        ("WORK_EMAIL_ADDRESS", "operator at example"),
+    ],
+    ids=["a-uuid", "a-secret-name", "an-account", "an-email"],  # never the value
+)
+def test_a_value_of_the_callers_environment_is_not_stored(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    stored = _stored(repo, f"assert got == expected\nE  got: {value!r}\n")
+    assert value not in stored and "expected" in stored
+    assert value not in redactor("log").text(f"printed {value} here").text  # a repro bundle
+
+
+def test_ordinary_environment_values_stay_readable(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _new_id()
+    monkeypatch.setenv("SOME_SESSION_ID", session)  # ddflow looks sessions up by it
+    monkeypatch.setenv("BUILD_FLAVOUR", "release-candidate")
+    monkeypatch.setenv("SHORT_TOKEN", "true")
+    stored = _stored(repo, f"release-candidate true {session}")
+    assert "release-candidate true" in stored and session in stored
+
+
+def test_the_shape_is_the_rule_gitleaks_runs() -> None:
+    """What the secret scan would refuse on main is refused before it gets there."""
+    config = tomllib.loads((Path(__file__).resolve().parents[1] / ".gitleaks.toml").read_text())
+    (rule,) = [r for r in config["rules"] if r["id"] == "cloud-account-identity-uuid"]
+    head, capture, tail = rule["regex"].partition("([0-9a-f]{8}-")
+    shape = dict(S.SHAPES)["cloud-account-identity-uuid"]
+    assert shape.startswith(head) and shape.endswith(capture[1:] + tail[: tail.rindex(")")] + ")")
+    assert not S.shape_hit("account_id = " + "0" * 8 + "-0000-0000-0000-" + "0" * 12)
+
+
+def test_the_commit_check_refuses_an_account_id(repo: Path) -> None:
+    line = json.dumps({"data": {"evidence": {"tail": _env_dump(_new_id())}}})
+    assert ES.line_hit(line)
+
+
+def test_the_event_commit_leaves_out_a_shard_that_holds_one(repo: Path) -> None:
+    """A line no writer redacted (an older ddflow, a hand edit) stays off the branch."""
+    value = _new_id()
+    events = repo / EC.EVENTS
+    events.mkdir(parents=True, exist_ok=True)
+    (events / "clean.jsonl").write_text('{"kind": "x"}\n')
+    dirty = events / "leaky.jsonl"
+    dirty.write_text(json.dumps({"data": {"tail": _env_dump(value)}}) + "\n")
+
+    sha, note = EC.commit_shards(repo, "test")
+
+    assert sha and "leaky.jsonl:1" in note and value not in note
+    held = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "--name-only", "HEAD", f"{EC.EVENTS}/"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "clean.jsonl" in held and "leaky.jsonl" not in held
+
+
+def test_a_line_already_committed_does_not_block_its_shard(repo: Path) -> None:
+    events = repo / EC.EVENTS
+    events.mkdir(parents=True, exist_ok=True)
+    shard = events / "old.jsonl"
+    shard.write_text(json.dumps({"data": {"tail": _env_dump(_new_id())}}) + "\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-f", str(shard)], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "old"], check=True)
+    with shard.open("a") as f:
+        f.write('{"kind": "x"}\n')
+
+    sha, note = EC.commit_shards(repo, "test")
+
+    assert sha and "old.jsonl" not in note

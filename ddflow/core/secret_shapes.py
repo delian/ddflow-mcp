@@ -19,7 +19,13 @@ more, so `token = 5` and prose about tokens are left alone, and a JSON-quoted ke
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterable, Iterator, Mapping
+
+#: The UUIDs that are written on purpose (`.gitleaks.toml` excuses the same three).
+_PLACEHOLDER = r"(?!0{8}-0{4}-0{4}-0{4}-0{12}|11111111-2222-3333-4444-555555555555|12345678-1234-1234-1234-123456789012)"
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 _L = r"(?<![0-9A-Za-z])"  # not inside a longer alphanumeric word
 
@@ -106,6 +112,15 @@ SHAPES: tuple[tuple[str, str], ...] = (
         "tenant-identity-uuid",
         r"(?i)[\"'](?:tid|oid|gid|tenant(?:id)?|org(?:anization)?(?:id)?|account(?:id)?|owner(?:id)?)[\"']\s*:\s*[\"'][0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[\"']",
     ),
+    # `.gitleaks.toml`'s rule of this name, byte for byte, plus its excused placeholders
+    (
+        "cloud-account-identity-uuid",
+        r"""(?i)(?:account|org|organi[sz]ation|tenant|owner)[\w.\- \t\\":'{\[\]]{0,24}?(?:[:=]\s*\{[^{}]{0,120}?\\*["']?(?:uuid|id)\\*["']?[ \t]*[:=]|[:=])\s*(?:\[(?:\s*\\*["']?(?:0{8}-0{4}-0{4}-0{4}-0{12}|11111111-2222-3333-4444-555555555555|12345678-1234-1234-1234-123456789012)\\*["']?\s*,\s*)*|(?:-[ \t]+(?:0{8}-0{4}-0{4}-0{4}-0{12}|11111111-2222-3333-4444-555555555555|12345678-1234-1234-1234-123456789012)\s+)*-[ \t]+)?\s*\\*["']?"""
+        + _PLACEHOLDER
+        + "("
+        + _UUID
+        + ")",
+    ),
     (
         "assigned-secret",
         r"(?i)(?:api[-_]?key|(?:access|auth|private)[-_]?key|(?<![A-Za-z0-9])key|secret|token|passw(?:or)?d)[\w-]{0,40}[\"']?\s*[:=]\s*[\"']?"
@@ -118,6 +133,33 @@ SHAPES: tuple[tuple[str, str], ...] = (
 def shape_patterns() -> list[str]:
     """The regexes of `SHAPES`, in order."""
     return [rx for _name, rx in SHAPES]
+
+
+#: Words of a variable's name that make its value the caller's identity, beside the secret
+#: fragments of `[gates].secret_name_patterns`.
+_IDENTITY_WORDS = frozenset({"ACCOUNT", "EMAIL", "ORG", "ORGANIZATION", "TENANT", "UUID"})
+#: A shorter value is a flag or a count, and masking it would cut ordinary words out of a record.
+_MIN_VALUE = 8
+
+
+def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[str]:
+    """The VALUES of the caller's variables that must not be stored: of a variable named like
+    a secret (``secret_names``) or an identity, and any value that is a UUID. A command's
+    output can print its whole environment (bug Bf712a904e0). Session ids are left: records
+    are looked up by them. A path is left to the home-path pass."""
+    fragments = [f.upper() for f in secret_names if f]
+    values = set()
+    for name, value in environ.items():
+        upper = name.upper()
+        if "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):
+            continue
+        if (
+            _IDENTITY_WORDS & set(upper.split("_"))
+            or any(f in upper for f in fragments)
+            or re.fullmatch("(?i)" + _UUID, value)
+        ):
+            values.add(value)
+    return sorted(values)
 
 
 def session_secret_patterns(session: object, builtin: bool = True) -> list[str]:
@@ -145,4 +187,32 @@ def shape_hit(text: str, *, generic: bool = False) -> str:
     for name, rx in _COMPILED:
         if (generic or name != GENERIC) and rx.search(text) is not None:
             return name
+    return ""
+
+
+def _leaves(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _leaves(k)
+            yield from _leaves(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _leaves(v)
+
+
+def line_hit(line: str) -> str:
+    """The shape name a shard line matches (raw, or once its JSON escapes are decoded), or ""."""
+    hit = shape_hit(line)
+    if hit:
+        return hit
+    try:
+        doc = json.loads(line)
+    except ValueError:
+        return ""
+    for leaf in _leaves(doc):
+        hit = shape_hit(leaf)
+        if hit:
+            return hit
     return ""

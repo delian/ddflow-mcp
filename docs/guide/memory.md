@@ -19,3 +19,14 @@ Malformed marks fail closed:
 Tags are case-insensitive and tolerate inner blanks. Only the bare word is a mark: a tag that says
 more, such as `<private/header.h>` or `<private key>`, is ordinary text and is stored. The function is
 `ddflow.core.redact.strip_private`; it runs before the redaction profile.
+
+## Command output and the caller's environment
+
+A command's output is stored (a gate's tail, a CI result, a repro bundle), and a traceback can print
+the whole environment. While `[log].redact_builtin_shapes` is on, the values of the caller's
+variables are masked in it: those named like a secret (`[gates].secret_name_patterns`) or an identity
+(`ACCOUNT`, `ORG`, `ORGANIZATION`, `TENANT`, `EMAIL`, `UUID` as a word of the name), and any value
+that is a UUID. Session ids, paths and values under 8 characters are left. Cloud account ids are
+also matched by their shape, the rule `.gitleaks.toml` runs. The event-log commit runs no hooks, so
+it applies `[enforce].event_secrets` itself: under `block`, a shard with a new line that looks like a
+credential is left out, and the note names the shard and line.
