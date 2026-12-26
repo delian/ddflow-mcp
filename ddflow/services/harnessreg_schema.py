@@ -151,6 +151,9 @@ class Mcp:
     lane_hook_file: str = ""
     lane_hook_flag: str = ""
     lane_hook_matcher: str = ""
+    #: names the agent's run stream gives the tools of ``lane_hook_matcher`` when it has its own words
+    #: for them: what the supervisor looks for to tell whether the hook runs (B478b52204e)
+    lane_hook_seen_as: tuple[str, ...] = ()
     #: The agent's MCP tool/request timeout, so a ddflow call that takes tens of seconds under load
     #: is not cut off (B-lane-mcp-timeout-under-load). ``tool_timeout_key`` is the key INSIDE the
     #: ddflow server entry (codex ``tool_timeout_sec``, opencode/kilo ``timeout``);
