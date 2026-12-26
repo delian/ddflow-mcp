@@ -63,8 +63,8 @@ def code_fingerprint() -> str:
     nor publishes the index others use."""
     pkg = sys.modules[__package__]
     by_source = os.environ.get("DDFLOW_INDEX_KEY", "").strip().lower() == "source"
-    unrecorded = _fold_sources.changed()
-    if not by_source and (not unrecorded or not _has_source()):
+    strays = _fold_sources.changed()
+    if not by_source and (not strays or not _has_source()):
         # Explicit key (r-derived-cache-bounded): what the index holds, not what built it.
         return D.hasher(
             f"{pkg.SCHEMA}/{pkg.FOLD_REV}/{textsim.VERSION}/{FORMAT_LEVEL}".encode()
@@ -81,7 +81,7 @@ def code_fingerprint() -> str:
     # core files only — counting the seven package files too would make the check always
     # false in a zipped/bytecode-only install and the release could no longer stand in.
     core_sources = sorted(core.rglob("*.py"))
-    also = [root.parent / path for path in unrecorded if path.endswith(".py")]
+    also = [root.parent / path for path in strays if path.endswith(".py")]
     sources = sorted({*core_sources, *here.parent.rglob("*.py"), *also})
     for f in sources:
         h.update(f.relative_to(root).as_posix().encode())

@@ -4,6 +4,7 @@ does it keeps out of the shared index (PS-fold-rev-guard)."""
 from __future__ import annotations
 
 import shutil
+import types
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -17,7 +18,9 @@ from ddflow.infra.store import _fold_sources as FS
 ROOT = Path(__file__).resolve().parents[1]
 #: Its input is source files, so no import closure can select it.
 ALWAYS = True
-TOOL = SourceFileLoader("fold_rev_tool", str(ROOT / "scripts/ci/fold-rev")).load_module()
+TOOL = types.ModuleType("fold_rev_tool")
+TOOL.__file__ = str(ROOT / "scripts/ci/fold-rev")
+SourceFileLoader("fold_rev_tool", str(ROOT / "scripts/ci/fold-rev")).exec_module(TOOL)
 HANDLER = "ddflow/core/model_handlers.py"
 
 
