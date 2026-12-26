@@ -208,6 +208,18 @@ def test_a_lane_that_gave_its_item_back_and_goes_on_is_free():
     assert lane.state in S.FREE and "works on" not in lane.detail
 
 
+@pytest.mark.parametrize("end", [None, EN.UNCHECKED, EN.OK])
+def test_an_end_that_could_not_be_read_is_no_end(end):
+    """It says nothing, so the lane is what it would be without it: free, for it gave back L."""
+    g = _claimed()
+    g.release("lane", "L", NOW - 640)
+    if end:
+        g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": end})
+    g.add("gate.started", "L", "lane", NOW - 300, gate="ci")
+    state = _lane(g).state
+    assert state == S.WORKING if end == EN.OK else state in S.FREE
+
+
 @pytest.mark.parametrize("ended_before", [False, True])
 def test_a_lane_that_gave_its_item_back_itself_is_free(ended_before):
     """Also when an earlier run of it was recorded as ended: the release is the newest word."""

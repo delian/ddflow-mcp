@@ -369,6 +369,13 @@ def _proven_run_end(
     return epoch(end[0]) >= max(ownership, kept_beat, f.work.begun_at())
 
 
+def _runs_again(f: _Facts, end: tuple[str, dict[str, Any]] | None) -> bool:
+    """Whether the lane started something after a recorded run end (one that could be read)."""
+    return (
+        end is not None and end[1].get("class") != UNCHECKED and f.work.begun_at() > epoch(end[0])
+    )
+
+
 def _finished(st: State, item: str) -> bool:
     it = st.items.get(item)
     return it is None or it.terminal
@@ -523,8 +530,7 @@ def _lane(
         stale_after_s=cfg.lanes.stale_after_s or cfg.lease.ttl_s,
     )
     if held is None or held.lease is None:
-        run_goes_on = run_end is not None and f.work.begun_at() > epoch(run_end[0])
-        resumed = works and (bool(ended_at) or run_goes_on)
+        resumed = works and (bool(ended_at) or _runs_again(f, run_end))
         lane = _free_lane(name, f, st, plan, cfg, now, last, ended_at, proven_end, resumed)
     else:
         # Only a unique current item claim can bind a run end to a still-held lease. A
