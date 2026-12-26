@@ -290,13 +290,14 @@ class Restart:
     def state(self) -> dict[str, Any]:
         """What the client negotiated and was told: all that must outlive this process."""
         s, a = self.shim, AN.of(self.shim)
+        snap = s.snapshot  # read once: a swap in another thread may drop it
         with a.lock, s.lock:
             return {
                 "form": FORM,
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": "" if s.snapshot and "interface" not in s.snapshot else self.told,
+                "digest": "" if snap and "interface" not in snap else self.told,
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,

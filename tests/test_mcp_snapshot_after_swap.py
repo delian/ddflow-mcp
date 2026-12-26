@@ -106,8 +106,8 @@ def test_no_old_list_is_given_once_the_new_worker_is_current(shim, monkeypatch, 
     assert _asks(shim, "tools/list") == "worker"
 
 
-def test_a_snapshot_that_goes_while_it_is_read_is_no_error(shim):
-    """Another thread drops it between the look whether it is there and the answer from it."""
+def _goes_after_one_read(shim, snap) -> None:
+    """Another thread drops the snapshot between two reads of it."""
 
     class Going(type(shim)):
         reads = 0
@@ -115,7 +115,7 @@ def test_a_snapshot_that_goes_while_it_is_read_is_no_error(shim):
         @property
         def snapshot(self):
             self.reads += 1
-            return OLD if self.reads == 1 else None
+            return snap if self.reads == 1 else None
 
         @snapshot.setter
         def snapshot(self, _value):
@@ -123,7 +123,18 @@ def test_a_snapshot_that_goes_while_it_is_read_is_no_error(shim):
 
     del shim.__dict__["snapshot"]
     shim.__class__ = Going
+
+
+def test_a_snapshot_that_goes_while_a_list_is_answered_is_no_error(shim):
+    _goes_after_one_read(shim, OLD)
     assert _asks(shim, "tools/list") == "snapshot"
+
+
+@pytest.mark.parametrize(("more", "digest"), [({}, ""), ({"interface": "one"}, "one")])
+def test_a_snapshot_that_goes_while_the_state_is_taken_is_no_error(shim, more, digest):
+    """A hard restart is tried in a thread of its own, beside the swaps."""
+    _goes_after_one_read(shim, {**OLD, **more})
+    assert shim.restart.state()["digest"] == digest
 
 
 def _initialized(tmp_path, monkeypatch, **more):
