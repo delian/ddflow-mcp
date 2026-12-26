@@ -731,6 +731,7 @@ shim_drain_timeout_s = 30.0
 shim_retiring_max = 3
 shim_retire_max_s = 21600.0
 shim_stale_check_every_s = 2.0
+shim_hard_restart = "off"
 shim_max_line_bytes = 16777216
 announce_list_changed = true
 tools_list_ttl_ms = 30000

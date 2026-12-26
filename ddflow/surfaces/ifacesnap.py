@@ -20,8 +20,12 @@ from ..api import mcp_snapshot
 from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
+from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF
 from . import ifacedigest as D
 from . import mcp_protocol as proto
+
+#: `[mcp].shim_hard_restart` as the number the shim reads.
+_HARD_RESTART = {"off": RESTART_OFF, "auto": RESTART_AUTO}
 
 
 def limits(server: Any) -> dict[str, Any]:
@@ -40,6 +44,7 @@ def limits(server: Any) -> dict[str, Any]:
             "init_max_age_s": mcp.init_snapshot_max_age_s,
             "announce": int(mcp.announce_list_changed),
             "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
+            "hard_restart": _HARD_RESTART[mcp.shim_hard_restart],
             "stale_check_every_s": mcp.shim_stale_check_every_s,
             "observe_timeout_s": mcp.observe_timeout_s,
             "observe_silent_sessions": mcp.observe_silent_sessions,
