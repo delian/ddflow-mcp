@@ -90,6 +90,34 @@ def test_a_config_override_changes_the_level():
     assert pressure(r, RP.marks_from(gov, tight)).level == "overloaded"
 
 
+@pytest.mark.parametrize(
+    "stem,over,value",
+    [("disk", 80.0, 83.0), ("inode", 70.0, 75.0), ("psi", 5.0, 7.0), ("mem_available", 40.0, 35.0)],
+)
+def test_an_overloaded_mark_stricter_than_the_busy_default_counts(stem, over, value):
+    """Bug B2e1c21be43: the user set only the overloaded mark, past which the figure is; the busy
+    default, which nobody chose, moved it back and the level read ok."""
+    marks = RP.marks_from({}, {**DEFAULTS, f"{stem}_overloaded_pct": over})
+    assert getattr(marks, stem) == (over, over), "busy moves to the mark that was set"
+    field = {"disk": "disk_used_pct", "inode": "inode_used_pct", "psi": "psi_cpu"}.get(
+        stem, "mem_available_pct"
+    )
+    got = pressure(Resources(**{field: value}), marks)
+    assert (got.level, got.signal) == ("overloaded", field)
+
+
+def test_a_cpu_overloaded_mark_stricter_than_the_governors_busy_mark_counts():
+    gov = {"load_per_core": {"low": 0.6, "high": 0.8}}
+    marks = RP.marks_from(gov, {**DEFAULTS, "cpu_overloaded_pct": 50.0})
+    assert marks.cpu == (50.0, 50.0)
+    assert pressure(Resources(cpu_pct=55.0), marks).level == "overloaded"
+
+
+def test_marks_in_their_order_are_left_as_they_are():
+    marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 70.0, "disk_overloaded_pct": 80.0})
+    assert marks.disk == (70.0, 80.0) and marks.mem_available == (25.0, 10.0)
+
+
 def test_zero_override_means_follow_the_governor_not_zero_percent():
     base = {**DEFAULTS, "cpu_busy_pct": 0.0, "cpu_overloaded_pct": 0.0}
     gov = {"load_per_core": {"low": 0.15, "high": 0.75}}

@@ -16,8 +16,9 @@ from ..core.resources import Marks
 
 
 def _ordered(busy: float, over: float, higher_worse: bool) -> tuple[float, float]:
-    """A mistyped pair never inverts the band: overloaded is at least as bad as busy."""
-    return (busy, max(busy, over)) if higher_worse else (busy, min(busy, over))
+    """The pair with busy no later than overloaded. In an inverted pair the stricter mark counts, so
+    busy moves: an overloaded mark somebody set is never put off by a busy default (B2e1c21be43)."""
+    return (min(busy, over), over) if higher_worse else (max(busy, over), over)
 
 
 def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Marks:
