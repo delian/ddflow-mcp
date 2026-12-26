@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 from ._kinds import kind_pipelines_problem
 
 
@@ -211,6 +211,15 @@ class GatesConfig:
     keep_env: list[str] = knob(
         factory=list,
         doc='Variables a gate command keeps although `scrub_env` removes them, e.g. `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling agent. Empty by default. `[ci].keep_env` does the same for the CI command alone.',
+    )
+    pycache_warm: list[str] = knob(
+        factory=lambda: ["pytest"],
+        doc="Modules a command gate that names its interpreter (`gate.<id>.pycache_python`) precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. A module of the tree is never imported: its whole package is compiled, together with what those sources import from outside the tree. Installed modules are imported once to learn what they load, so their top-level code runs before the command. Name your project's main packages and the test runner here. A command that mentions `check-hash-based-pycs` is left cold. Recorded in the gate evidence (`pycache_warm`); never changes the outcome. Empty turns it off.",
+    )
+    pycache_warm_timeout_s: int = knob(
+        180,
+        doc="The longest the precompiling of `[gates].pycache_warm` may take, in seconds, before it is cut and the command runs as without it. 0 turns it off.",
+        check=int_at_least(0),
     )
     scrub_secret_names: str = knob(
         "warn",
