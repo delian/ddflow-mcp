@@ -14,6 +14,7 @@ from ...core.handlers.asks import asks_of
 from ..actors import Actor
 from ..ask import engine as E
 from . import audit as AU
+from . import hints
 
 AskRefused = E.AskRefused
 
@@ -76,7 +77,7 @@ def answer_form(r: dict[str, Any]) -> str:
             f"ddflow approvals ask {r['id']} (then `ddflow approvals attest {r['id']}`), or a "
             f"person runs `ddflow approvals answer {r['id']} --text ANSWER`"
         )
-    return f"ddflow approvals approve {r['id']}"
+    return hints.terminal_answer(r["id"], r["min_level"]).strip("`")
 
 
 def _answer_form(r: dict[str, Any]) -> str:
@@ -121,7 +122,7 @@ def pending_line(
     return (
         f"{len(rows)} {noun} wait for the operator: {names}{more}. "
         "`ddflow approvals pending` lists them with their digests; a person answers an "
-        "approval with `ddflow approvals approve ID`, a question in chat (`ddflow approvals "
+        "approval the way it is listed, a question in chat (`ddflow approvals "
         "ask ID` surfaces it, `ddflow approvals attest ID` records the answer)." + expiring
     )
 
