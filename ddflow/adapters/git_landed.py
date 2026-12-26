@@ -21,8 +21,8 @@ def files_at(repo: Path, rev: str) -> list[str] | None:
 @dataclass(frozen=True)
 class Commit:
     parents: tuple[str, ...]
-    #: path -> whether the commit left it there (False: it removed it).
-    files: dict[str, bool]
+    #: path -> what the commit did to it, git's letter: A added, M changed, T its type, D removed.
+    files: dict[str, str]
 
 
 def commits(repo: Path, shas: list[str]) -> dict[str, Commit] | str:
@@ -35,14 +35,18 @@ def commits(repo: Path, shas: list[str]) -> dict[str, Commit] | str:
     if not r.ok:
         return r.err or "git log failed"
     out: dict[str, Commit] = {}
-    for part in (r.out_bytes or b"").decode("utf-8", "surrogateescape").split(_MARK)[1:]:
-        head, _, rest = part.partition("\0")
-        sha, *parents = head.split()
-        # One newline of git's own stands between the commit and its first change; any other
-        # belongs to a name.
-        words = rest.removeprefix("\n").split("\0")
-        changes = zip(words[::2], words[1::2], strict=False)
-        out[sha] = Commit(tuple(parents), {path: how != "D" for how, path in changes if how})
+    words = iter((r.out_bytes or b"").decode("utf-8", "surrogateescape").split("\0"))
+    files: dict[str, str] = {}
+    for raw in words:
+        # A commit's line or the kind of a change; the name after a kind is taken as it is,
+        # whatever it holds.
+        word = raw.lstrip("\n")
+        if word.startswith(_MARK):
+            sha, *parents = word[1:].split()
+            files = {}
+            out[sha] = Commit(tuple(parents), files)
+        elif word:
+            files[next(words)] = word
     return out
 
 

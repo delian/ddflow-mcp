@@ -32,9 +32,9 @@ _RECORDS = ".ddflow/"
 class Landing:
     label: str
     commit: str = ""
-    #: The files the commit left changed or added.
+    #: The files the landing added, changed or removed.
     paths: list[str] = field(default_factory=list)
-    #: Those of them the base no longer has.
+    #: Those it left there that the base no longer has.
     missing: list[str] = field(default_factory=list)
     why: str = ""
 
@@ -92,20 +92,29 @@ class _Base:
         parts = self.parts.get(it.id, [sha])
         if not parts or any(p not in self.known for p in parts):
             return Landing(NOT_CHECKED, sha, why="its range of commits could not be read")
-        left: dict[str, bool] = {}
-        for part in parts:
-            left |= self.known[part].files
-        mine = [
-            p
-            for p, there in left.items()
-            if there and not p.startswith(_RECORDS)
-            and any(inside(p, g) for g in it.landed_paths or ("**",))
-        ]  # fmt: skip
-        gone = [p for p in mine if p not in self.files]
-        label = MOVED if gone else FOUND if mine else NO_FILES
-        if any(part.startswith(u) for part in parts for u in self.undone):
+        kept, dropped = self._outcome(it, parts)
+        gone = [p for p in kept if p not in self.files]
+        restored = [p for p in dropped if p in self.files]
+        label = MOVED if gone else FOUND if kept or dropped else NO_FILES
+        if restored or any(part.startswith(u) for part in parts for u in self.undone):
             label = REVERTED
-        return Landing(label, sha, mine, gone)
+        return Landing(label, sha, [*kept, *dropped], gone)
+
+    def _outcome(self, it: Item, parts: list[str]) -> tuple[list[str], list[str]]:
+        """(the item's files the landing left added or changed, those it removed). A file it both
+        added and removed was never there for anybody else, and is neither."""
+        steps: dict[str, list[str]] = {}
+        for part in parts:
+            for path, how in self.known[part].files.items():
+                steps.setdefault(path, []).append(how)
+        mine = {
+            path: how
+            for path, how in steps.items()
+            if not path.startswith(_RECORDS)
+            and any(inside(path, g) for g in it.landed_paths or ("**",))
+        }
+        kept = [p for p, how in mine.items() if how[-1] != "D"]
+        return kept, [p for p, how in mine.items() if how[-1] == "D" and how[0] != "A"]
 
 
 def evidence(

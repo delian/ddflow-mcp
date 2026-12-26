@@ -99,6 +99,7 @@ def test_the_upgrade_question_finds_the_tasks_that_share_no_word_with_it(feature
 def test_what_can_start_and_what_waits_for_another_phase(feature):
     sec, out = _feature(feature)
     assert set(sec["can_start"]) == {"UPG-on-request", "SU-swap"}
+    assert "free lanes are not checked" in out.data["text"], "nor promised"
     row = _row(sec, "SU-facade-mode")
     assert row["label"] == "open"
     assert row["waits_for"] == [{"id": "MTD-call", "state": "open", "phase": "P-tools"}]
@@ -209,6 +210,17 @@ def test_a_commit_that_was_reverted_and_one_whose_revert_was_reverted(feature):
     sec, _out = _feature(feature)
     assert _row(sec, "SU-gone")["label"] == REVERTED
     assert _row(sec, "SU-back")["label"] == FOUND
+
+
+def test_a_landing_that_removes_a_file_is_evidence_until_the_file_is_back(feature):
+    _commit(feature, "src/legacy.py")
+    _git(feature, "rm", "-q", "src/legacy.py")
+    _git(feature, "commit", "-q", "-m", "drop it")
+    _done(EventLog(feature, "agent-test"), "SU-a", _git(feature, "rev-parse", "HEAD"))
+    row = _row(_feature(feature)[0], "SU-a")
+    assert (row["label"], row["files"]) == (FOUND, ["src/legacy.py"])
+    _commit(feature, "src/legacy.py")
+    assert _row(_feature(feature)[0], "SU-a")["label"] == REVERTED
 
 
 def test_a_commit_that_changed_none_of_the_items_files_is_no_evidence(feature):

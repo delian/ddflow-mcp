@@ -33,7 +33,7 @@ def test_a_restored_commit_is_not_reverted_whatever_the_clocks_said():
 
 def test_every_name_comes_back_as_it_is():
     t = TempRepo()
-    names = ["plain.py", "end\n", "\nstart", "sp ace \u00e9.md"]
+    names = ["plain.py", "end\n", "\nstart", "sp ace \u00e9.md", "a\x01b.py", "\x01" + "a" * 40]
     for name in names:
         Path(t.path, name).write_text("x")
     G.run(t.path, "add", "-A", check=True)

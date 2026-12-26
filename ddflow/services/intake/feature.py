@@ -22,6 +22,7 @@ from .landing import FOUND, NOT_CHECKED, Landing
 
 OPEN = "open"
 _E2E = re.compile(r"\be2e\b|\bend[- ]to[- ]end\b", re.IGNORECASE)
+READY = "can start: free lanes are not checked (`ddflow next`)"
 LIMIT = "a commit shows that something landed; it does not prove that it works as asked"
 
 
@@ -194,6 +195,7 @@ def _tail(ctx: Ctx, rows: list[dict], facts: dict) -> list[str]:
         ),
         _listed("open end-to-end tests", facts["open_e2e"], str, ctx.rows),
         f"not checked because: {cut('; '.join(unchecked), 2 * ctx.line)}" if unchecked else "",
+        READY if facts["can_start"] else "",
         LIMIT if done else "",
     ]
     return [line for line in lines if line]
