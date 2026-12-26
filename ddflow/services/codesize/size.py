@@ -91,8 +91,9 @@ def item_of(repo: Path, base: str) -> str:
     (ci), the one such branch at HEAD or at a parent of a merge; else "<item id>"."""
     prefix = "refs/heads/ddflow/"
     here = G.run(repo, "symbolic-ref", "-q", "HEAD")
-    if here.ok and here.out.strip().startswith(prefix):
-        return here.out.strip().removeprefix(prefix)
+    if here.ok:  # attached: the branch says, and a branch of another kind names no item
+        ref = here.out.strip()
+        return ref.removeprefix(prefix) if ref.startswith(prefix) else "<item id>"
     merge = G.commit_of(repo, "HEAD^2")
     found: set[str] = set()
     for sha in (G.commit_of(repo, rev) for rev in (("HEAD", "HEAD^1") if merge else ("HEAD",))):

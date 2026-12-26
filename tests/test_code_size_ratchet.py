@@ -179,3 +179,12 @@ def test_a_detached_plain_commit_does_not_borrow_its_parents_item(repo):
     _git(repo, "commit", "-qam", "nobody's")
     [message] = size.problems(repo, size.base_commit(repo))
     assert f"{size.RAISES}/<item id>.toml" in message
+
+
+def test_a_branch_of_another_kind_does_not_borrow_an_items_name(repo):
+    _git(repo, "checkout", "-qb", "ddflow/T4")
+    _write(repo, "ddflow/a.py", "x = 1\n" * 20)
+    _git(repo, "commit", "-qam", "grow")
+    _git(repo, "checkout", "-qb", "topic")
+    [message] = size.problems(repo, size.base_commit(repo))
+    assert f"{size.RAISES}/<item id>.toml" in message
