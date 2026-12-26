@@ -1591,7 +1591,11 @@ part that matters.
   run's process alone is signalled, it ends its children, frees its suite slot and records
   `unavailable` with who cancelled it, never a pass or a failure. Refused: another lane's run, one
   whose owner is not known, a call from inside the run. A process that cannot be identified again
-  is listed, never signalled.
+  is listed, never signalled. A review is ended the same way with `ddflow gate cancel <item>
+  review`, under the same refusals: it ends the whole review, for every gate it is for, and keeps
+  what its reviewers finished (a gate whose reviewer had finished some of it is recorded
+  `partial`, one with nothing finished `unavailable`). `ddflow review --detach` prints this
+  command.
 * **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
   the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
   read from the vendor's documentation and **none was observed to block a live client** by
