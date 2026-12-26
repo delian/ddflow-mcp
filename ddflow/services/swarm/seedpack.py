@@ -11,13 +11,15 @@ cannot close it. The handoff is written by an earlier lane, so it is always trus
 rule files to fill a `SeedInput`. This is the one record-pack format: the handoff capsule
 (LC-capsule) and the resume pack (CC-resume-pack) reuse ``fence_line``/``Knobs``, they do
 not add a third. Priority when the budget is short: item, decisions, rules, lessons,
-handoff; an entry that does not fit whole is cut, then dropped and named in ``Seed.dropped``.
+handoff; but the first decision, rule and lesson are placed before the rest of any, so a long
+section never empties the next ones. An entry that does not fit whole is cut, then dropped and named
+in ``Seed.dropped``; what is left out is counted in one closing line with the command that shows it.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from ...config import Config
 from ...core.budget import chars_for
 from ...core.provenance import DATA_RULE, Origin, decision_origin, fence, lesson_origin
 from ..guidance.kinds import governing
+from ..guidance.resolve import resolve
 from ..guidance.ruleview import project_rules
 from ..redact_report import redactor
 
@@ -32,6 +35,12 @@ from ..redact_report import redactor
 ORDER = ("decisions", "rules", "lessons", "handoff")
 _KIND = {"decisions": "decision", "rules": "rule", "lessons": "lesson", "handoff": "handoff"}
 _MARK = "…"
+#: How a lane reads the rest of a section, "{item}" being its item.
+_REST = {
+    "decisions": ("decision(s)", "ddflow decision applicable {item}"),
+    "rules": ("rule(s)", "ddflow rule list"),
+    "lessons": ("lesson(s)", "ddflow recall --item {item}"),
+}
 
 
 @dataclass(frozen=True)
@@ -84,6 +93,7 @@ class Seed:
     preamble: str
     sections: tuple[tuple[str, str], ...]
     dropped: tuple[str, ...] = ()
+    more: str = ""  #: what was left out and how to read it, "" when nothing was
 
 
 def default_redact() -> Callable[[str], str]:
@@ -132,7 +142,6 @@ def build(
 ) -> Seed:
     red = redact or default_redact()
     room = chars_for(knobs.max_tokens) - len(DATA_RULE)
-    dropped: list[str] = []
     sections: list[tuple[str, str]] = []
 
     brief = Rec(inp.item_id, inp.item_title, inp.item_body, trust="unknown")
@@ -155,33 +164,70 @@ def build(
         "rules": (inp.rules[: knobs.max_rules], knobs.entry_chars),
         "lessons": (inp.lessons[: knobs.max_lessons], knobs.entry_chars),
     }
+    # what each section has in all; one a knob switched off is not advertised
+    total = {n: len(getattr(inp, n)) for n in _REST if pools[n][0]}
     if inp.handoff:
         pools["handoff"] = (
             (Rec("handoff", "", inp.handoff, trust="unknown", by=inp.handoff_by),),
             knobs.handoff_chars,
         )
-    for name in ORDER:
-        recs, cap = pools.get(name, ((), 0))
-        lines: list[str] = []
-        cost = _head(name)
-        for r in recs:
-            got = fence_line(
-                _KIND[name], r, red, cap, room - cost - sum(map(len, lines)) - len(lines)
-            )
-            if got is None:
-                dropped.append(r.id)
-                continue
-            lines.append(got)
-        if lines:
-            sections.append((name, "\n".join(lines)))
-            room -= cost + sum(map(len, lines)) + len(lines) - 1
-    return Seed(DATA_RULE, tuple(sections), tuple(dropped))
+    shown, dropped = _fill(pools, room, red)
+    more = _rest_line(inp.item_id, total, shown)
+    if more:  # the line needs room of its own: fill again beside its longest form
+        longest = len(_rest_line(inp.item_id, total, {})) + 1
+        again, dropped_again = _fill(pools, room - longest, red)
+        if longest < room and again:
+            shown, dropped = again, dropped_again
+            more = _rest_line(inp.item_id, total, shown)
+        else:
+            more = ""  # not even one entry would fit beside it
+    sections += [(n, "\n".join(shown[n])) for n in ORDER if n in shown]
+    return Seed(DATA_RULE, tuple(sections), tuple(dropped), more)
+
+
+def _fill(
+    pools: Mapping[str, tuple[Sequence[Rec], int]], room: int, red: Callable[[str], str]
+) -> tuple[dict[str, list[str]], list[str]]:
+    """(the lines of each section, the ids that found no room): the first decision, rule and lesson,
+    then the rest in priority order, within ``room`` characters."""
+    lines: dict[str, dict[int, str]] = {}
+    dropped: list[str] = []
+    first = [(n, 0) for n in _REST if pools[n][0]]
+    rest = [(n, i) for n in ORDER for i in range(len(pools.get(n, ((), 0))[0]))]
+    for name, i in [*first, *rest]:
+        recs, cap = pools[name]
+        have = lines.get(name, {})
+        if i in have:
+            continue
+        cost = 1 if have else _head(name)
+        got = fence_line(_KIND[name], recs[i], red, cap, room - cost)
+        if got is None:
+            if recs[i].id not in dropped:
+                dropped.append(recs[i].id)
+            continue
+        lines.setdefault(name, {})[i] = got
+        room -= cost + len(got)
+    ordered = {n: [text for _i, text in sorted(found.items())] for n, found in lines.items()}
+    return ordered, dropped
+
+
+def _rest_line(item: str, total: Mapping[str, int], shown: Mapping[str, Sequence[str]]) -> str:
+    """What of ``total`` is not ``shown``, and the command for each kind; "" when all is."""
+    left = {n: count - len(shown.get(n, ())) for n, count in total.items()}
+    said = [
+        f"{n} more {_REST[name][0]}: `{_REST[name][1].format(item=item)}`"
+        for name, n in left.items()
+        if n > 0
+    ]
+    return "Not shown for want of room: " + "; ".join(said) + "." if said else ""
 
 
 def render(seed: Seed) -> str:
     out = [seed.preamble]
     for name, text in seed.sections:
         out.append(f"## {name}\n{text}")
+    if seed.more:
+        out.append(seed.more)
     return "\n".join(out)
 
 
@@ -195,7 +241,9 @@ def from_state(
 ) -> SeedInput:
     """Fill a `SeedInput` from the folded ``state`` and the rule files of ``repo``.
 
-    Decisions and lessons carry the trust `core.provenance` gives them; a rule file records
+    The decisions and rules are those that govern the item's files (`guidance.resolve`, as at every
+    other door): the newest decision first, a decision of these files before a project-wide one; the
+    rules by priority. A lesson has to share a word with the item. Decisions and lessons carry the trust `core.provenance` gives them; a rule file records
     no author trust, so it is shown as an agent's (never promoted to operator)."""
     item = state.items[item_id]
     scoped, always = governing(state, list(item.globs))
@@ -206,13 +254,23 @@ def from_state(
         )
     )
 
-    def hits(les) -> tuple[int, str]:
-        words = set(
-            re.findall(r"[a-z0-9]{4,}", f"{les.title} {les.rule} {' '.join(les.tags)}".lower())
-        )
-        return (-len(text & words), les.id)
+    def says(les) -> str:
+        """The rule, or for a lesson recorded without one its why and how."""
+        return les.rule or " ".join(x for x in (les.why, les.how) if x)
 
-    lessons = sorted((les for les in state.lessons.values() if les.live), key=hits)
+    def shared(les) -> int:
+        words = f"{les.title} {says(les)} {' '.join(les.tags)}".lower()
+        return len(text & set(re.findall(r"[a-z0-9]{4,}", words)))
+
+    lessons = sorted(
+        (les for les in state.lessons.values() if les.live and shared(les)),
+        key=lambda les: (-shared(les), les.id),
+    )
+
+    def newest(found):
+        return sorted(found, key=lambda d: d.at, reverse=True)
+
+    rules = resolve(project_rules(repo), globs=item.globs, categories=item.tags)
     return SeedInput(
         item_id=item.id,
         item_title=item.title,
@@ -220,13 +278,20 @@ def from_state(
         globs=tuple(item.globs),
         needs=tuple(item.needs),
         decisions=tuple(
-            _rec(d.id, d.title, d.decision, decision_origin(d)) for d in [*scoped, *always]
+            _rec(d.id, d.title, d.decision, decision_origin(d))
+            for d in [*newest(scoped), *newest(always)]
         ),
         rules=tuple(
-            Rec(r.id, r.title, r.body, "agent", str(r.provenance.get("by", "")))
-            for r in project_rules(repo)
+            Rec(
+                a.record.id,
+                a.record.title,
+                a.record.body,
+                "agent",
+                str(a.record.provenance.get("by", "")),
+            )
+            for a in rules
         ),
-        lessons=tuple(_rec(les.id, les.title, les.rule, lesson_origin(les)) for les in lessons),
+        lessons=tuple(_rec(les.id, les.title, says(les), lesson_origin(les)) for les in lessons),
         handoff=handoff,
         handoff_by=handoff_by,
     )

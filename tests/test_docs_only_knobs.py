@@ -145,9 +145,9 @@ def test_a_comment_fix_with_a_regression_test_and_no_reader_selects_the_regressi
 ):
     cfg = _with_ci(Config.load(repo))
     run_cli(repo, "init")
+    _commit(repo, "src/mod.py", "# a\nx = 1\n")  # before the claim: the item edits it, not adds it
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
     assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
-    _commit(repo, "src/mod.py", "# a\nx = 1\n")
     _add_commit(_tree(repo), "src/mod.py", "# b\nx = 1\n")
     monkeypatch.setattr(TSC, "_regression", lambda st, it: {"tests/test_regression.py"})
     sc = _scope(repo, cfg)
