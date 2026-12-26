@@ -461,3 +461,23 @@ def test_a_file_the_base_had_already_still_brings_the_test_that_reads_it(repo):
     _git(repo, "rm", "-q", "tests/a.test.js")
     _git(repo, "commit", "-qm", "no reader")
     assert diff_is_trivial(it, cfg, repo, paths)
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+@pytest.mark.parametrize("logic", [False, True])
+def test_an_item_whose_start_is_not_on_record_shows_its_branch_from_the_base(repo, logic, by_hand):
+    """An adopted tree. The base got the same logic from someone else before the landing."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    if logic:
+        _commit(tree, PATH, "x = 2\n")
+    _commit(tree, "docs/a.md", "words\n")
+    _git(repo, "add", "-A")
+    _commit(repo, "unrelated.py", "u = 1\n")
+    if logic:
+        _commit(repo, PATH, "x = 2\n")
+    it = _merge(repo, "--keep")
+    it.base_sha = ""
+    if by_hand:
+        it.merged_head = ""
+    assert diff_is_docs_only(it, Config.load(repo), ["docs/a.md"], repo) is not logic
