@@ -21,6 +21,7 @@ def _index(d: Path, name="index.db-aaaaaaaa", mtime=None) -> Path:
     p = d / ".ddflow" / name
     con = sqlite3.connect(p)
     con.executescript("""
+    create table meta(k text, v text); insert into meta values('schema', '12');
     create table items(id text, kind text, title text, state text);
     create table bugs(id text, fixed_at text, invalid_at text);
     create table widgets(id text, status text);
@@ -236,6 +237,7 @@ def test_irregular_plurals_and_lock_knob(tmp_path, monkeypatch):
     p = tmp_path / "index.db-dddddddd"
     con = sqlite3.connect(p)
     con.executescript(
+        "create table meta(k text, v text); insert into meta values('schema', '12'); "
         "create table memories(id text); create table classes(id text);"
         "insert into memories values('mem-1'); insert into classes values('c1');"
     )

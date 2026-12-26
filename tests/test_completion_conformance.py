@@ -160,6 +160,7 @@ def test_canary_a_synthetic_command_completes_with_no_completion_code(tmp_path):
 
 def _widget_index(d: Path) -> str:
     con = sqlite3.connect(d / "index.db-wwwwwwww")
+    con.executescript("create table meta(k text, v text); insert into meta values('schema', '12');")
     con.execute("create table widgets(id text, status text)")
     con.execute("insert into widgets values('W1','live')")
     con.commit()
