@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ...core import clock
 from ...core.admission import glob_conflict
-from ...core.model import ABANDONED, DONE, REVIEW
+from ...core.model import ABANDONED, DONE, REVIEW, Lease
 from ...core.schedule import (
     Blocked,
     capacities,
@@ -32,24 +32,28 @@ STILL_RUNS = "a gate or review of it still runs"
 
 
 def _with_running(repo: Path, st, cfg, now: float | None):
-    """``st`` with the lapsed lease of every item whose gate or review still runs taken as live:
-    its holder waits for that run. So its slot and files are in use and it is not interrupted.
-
-    Known limit, tracked as B4d639b880d: an item RELEASED while its run goes on has no lease to
-    keep. `_reservation_hold` withholds the item itself, but its slot counts as free."""
+    """``st`` with every item whose gate or review still runs taken as held: a lapsed lease as
+    live, for its holder waits for that run, and an item given back meanwhile as held by the run.
+    So its slot and tree are in use, and it is not interrupted. For counting and offers only."""
     now = time.time() if now is None else now
     runs = running.running_since(repo)
     grace = cfg.lease.grace_s
     kept = {
-        i: replace(it, lease=replace(it.lease, renewed_at=now, expired_at=""))
+        i: replace(it, lease=_kept_lease(it, now))
         for i, it in st.items.items()
-        if it.lease and not it.terminal and not it.lease.live(now, grace) and runs(i)
+        if not it.terminal and not (it.lease and it.lease.live(now, grace)) and runs(i)
     }
     if not kept:
         return st
     out = copy.copy(st)
     out.items = {**st.items, **kept}
     return out
+
+
+def _kept_lease(it, now: float) -> Lease:
+    if it.lease:
+        return replace(it.lease, renewed_at=now, expired_at="")
+    return Lease(STILL_RUNS, now, now, ttl_s=60, worktree=it.worktree)
 
 
 def _occupied(repo: Path, st, cfg, now: float) -> dict:
