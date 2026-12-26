@@ -189,6 +189,11 @@ def _busy(repo: Path) -> str:
     git_dir = Path(gd.out.strip())
     if (git_dir / "index.lock").exists():
         return "another git command holds the index"
+    return _unfinished(git_dir)
+
+
+def _unfinished(git_dir: Path) -> str:
+    """The merge, rebase or pick that is open in the checkout, or ""."""
     for marker in ("MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"):
         if (git_dir / marker).exists():
             return f"a {marker.lower().replace('_head', '')} is in progress"
@@ -240,17 +245,15 @@ def commit_shards(
     ``hold`` is a context manager factory (the log's `transaction`). Under it the shards are
     read ONCE, each checked to hold whole lines, and nothing else is done (`_read_plan`).
     Then, outside it, a private index is built on
-    HEAD as it is at that moment with exactly those bytes, and committed -- with the project's
-    hooks SKIPPED (`--no-verify`): the event log holds no code, so a pre-commit suite or a
-    commit-msg hook only delays the commit (a commit-msg hook alone ran over 2 minutes) and
-    lets another lane's commit race in (bug B-events-commit-races-shared-main). The commit is
-    therefore of the bytes that were checked, whatever a writer appends meanwhile (that line
-    waits for the next door), and no other ddflow command waits for a hook. A commit that
-    lands before this one begins cannot be reverted by it: git takes the parent when the
-    commit begins and refuses to move HEAD if it is no longer there ("cannot lock ref"), which
-    is reported as a refusal; the short span before the commit begins (a `rev-parse`, a
-    `read-tree` and an `update-index`) is checked afterwards, and a commit that landed in it
-    is remade on top of that commit.
+    HEAD as it is at that moment with exactly those bytes, and committed WITHOUT the project's
+    hooks: the event log holds no code, so a pre-commit suite or a commit-msg hook only delays
+    the commit (a commit-msg hook alone ran over 2 minutes) and lets another lane's commit race
+    in (bug B-events-commit-races-shared-main). The commit is therefore of the bytes that were
+    checked, whatever a writer appends meanwhile (that line waits for the next door), and no
+    other ddflow command waits for a hook. A commit that lands meanwhile is never reverted:
+    this one is made again on top of it (`_commit_on_head`).
+
+    No merge of ddflow's runs meanwhile either: the checkout's merge lock is held.
 
     Two doors would still move HEAD together, so the commit and the resetting of the shared
     index sit under a lock of their own (in the git directory) that only event-log commits
@@ -264,6 +267,24 @@ def commit_shards(
     (B-events-commit-sweeps-other-lanes-shards). Another lane's dirty shard stays on disk for
     its own door. None commits every dirty shard and its named blobs together as before."""
     repo = Path(repo)
+    held = contextlib.ExitStack()
+    try:  # a commit in the middle of a merge deletes its state, or commits it without its files
+        held.enter_context(W.merge_lock(repo, wait_s))
+    except W.LockUnknown as exc:
+        return "", f"event log not committed: {exc}"
+    except LockTimeout:
+        return "", (
+            "event log not committed: another merge or event-log commit ran in this checkout "
+            f"for over {wait_s}s"
+        )
+    with held:
+        return _commit_shards(repo, reason, template, hold=hold, wait_s=wait_s, only=only)
+
+
+def _commit_shards(
+    repo: Path, reason: str, template: str, *, hold, wait_s: float, only: frozenset[str] | None
+) -> tuple[str, str]:
+    """`commit_shards`, with the checkout's merge lock held."""
     hold = hold or contextlib.nullcontext
     git_dir = W.git(repo, "rev-parse", "--absolute-git-dir")
     held = contextlib.ExitStack()
@@ -283,88 +304,109 @@ def commit_shards(
         if private is None:
             return "", "event log not committed: not a git repository"
         try:
+            # before the shards are read: see `_commit_on_head`
+            head = W.git(repo, "rev-parse", "-q", "--verify", "HEAD")
+            if not head.ok and (head.code != 1 or head.unavailable):  # 1: no commit yet
+                return "", f"event log not committed: git could not say what HEAD is: {head.err}"
+            read_at = head.out if head.ok else ""
             early, message, taken, skipped = _read_plan(repo, reason, template, only, hold)
             if early is not None:
                 return early
-            taken, why = _commit_scoped_blobs(repo, taken, only, private, message)
+            everything = dict(taken)
+            taken, why = _commit_scoped_blobs(repo, taken, only, private, message, read_at)
             if why:
                 return "", why
-            # The index is built on HEAD as it is NOW, just before the commit, so the commit
-            # rewrites nothing a commit made since the shards were read had changed.
-            base, built = _private_index(repo, taken, private)
-            if built:
-                return "", f"event log not committed: {built}"
-            env = {"GIT_INDEX_FILE": str(private)}
-            built_tree = W.git(repo, "write-tree", env=env)
-            # The event log holds no code, so the project's hooks only delay it (a commit-msg
-            # hook alone ran over 2 minutes) and let another lane's commit race in -- skip them
-            # (bug B-events-commit-races-shared-main). The serialized lock above is the one path.
-            done = W.git(repo, "commit", "--no-verify", "-m", message, env=env)
-            if not done.ok:
-                return "", f"event log not committed: {(done.err or done.out).strip()[-300:]}"
-            # The shared index still holds these paths as they were before the commit.
-            W.git(repo, "reset", "-q", "--", *taken)
-            ours = _printed_sha(repo, done.out, built_tree.out.strip()) if built_tree.ok else None
-            if ours is None:
-                skipped = "; ".join(
-                    filter(
-                        None,
-                        [
-                            skipped,
-                            "could not check HEAD against the event-log commit: see `git log`",
-                        ],
-                    )
-                )
-            else:
-                parent = W.rev(repo, f"{ours}^")
-                if parent and parent != base:  # a commit landed just before ours began
-                    skipped = "; ".join(
-                        filter(None, [skipped, _rebuild_on(repo, taken, private, ours)])
-                    )
+            made, why = _commit_on_head(repo, taken, private, message, read_at)
+            if why:
+                # evidence that landed on its own still needs the index brought up to it
+                landed = {p: d for p, d in everything.items() if p not in taken}
+                late = _update_shared_index(repo, landed) if landed else ""
+                return "", "; ".join(filter(None, [f"event log not committed: {why}", late]))
+            # A merge begun by hand meanwhile did not change these paths (git refuses one over a
+            # file that is uncommitted, or staged otherwise than HEAD), so it gets the lines too.
+            late = _update_shared_index(repo, everything)
+            skipped = "; ".join(filter(None, [skipped, made, late]))
             return W.rev(repo, "HEAD"), skipped
         finally:
             private.unlink(missing_ok=True)
 
 
-#: The summary line `git commit` prints: "[branch sha] subject" (the sha is as long as
-#: core.abbrev says, 4 and up). The subject is whatever a commit-msg hook made of it, so only the
-#: bracket is read.
-_SUMMARY = re.compile(r"^\[[^\]]*?([0-9a-f]{4,64})\]", re.MULTILINE)
+#: How often the commit is made again because somebody else's landed first.
+_REMADE = 5
 
 
-def _printed_sha(repo: Path, printed: str, tree: str) -> str | None:
-    """The full sha of the commit ``git commit`` says it made, read from what it printed, never
-    from HEAD or from a message: HEAD may have moved since, and a hook may have rewritten the
-    message. Hooks print too (a post-commit hook after the summary), so a candidate counts only
-    when it is a one-parent commit holding ``tree``, the tree this door built; the last such one
-    wins. None when none is."""
-    for short in reversed(_SUMMARY.findall(printed)):
-        info = W.git(repo, "log", "-1", "--format=%H%n%T%n%P", f"{short}^{{commit}}", "--")
-        if not info.ok:
-            continue
-        sha, found_tree, parents = [*info.out.split("\n"), "", "", ""][:3]
-        if found_tree.strip() == tree and len(parents.split()) == 1:
-            return sha.strip()
-    return None
+def _signing(repo: Path) -> tuple[list[str], str]:
+    """(the option that signs a commit where the project signs, why git could not say): never an
+    unsigned commit where a signed one may be owed."""
+    asked = W.git(repo, "config", "--type=bool", "commit.gpgsign")
+    unset = asked.code == 1 and not asked.unavailable
+    if not asked.ok and not unset:
+        return [], f"git could not say whether commits are signed: {asked.err[-200:]}"
+    return (["-S"] if asked.out == "true" else []), ""
 
 
-def _rebuild_on(repo: Path, taken: dict[str, bytes], index: Path, head: str) -> str:
-    """``head`` is the event-log commit this door made, and it was made on a HEAD that was no
-    longer the current one: its tree is the old HEAD's, so it undoes the commit that landed in
-    between. Make it again on its real parent (replacing HEAD only if HEAD is still ``head``):
-    a note saying what was done."""
-    parent = W.rev(repo, f"{head}^")
-    _, why = _private_index(repo, taken, index, onto=parent)
-    msg = W.git(repo, "log", "-1", "--format=%B", head)
-    tree = W.git(repo, "write-tree", env={"GIT_INDEX_FILE": str(index)})
-    new = W.git(repo, "commit-tree", tree.out.strip(), "-p", parent, input=msg.out + "\n")
-    if not why and msg.ok and tree.ok and new.ok:
-        if W.git(repo, "update-ref", "HEAD", new.out.strip(), head).ok:
-            return "a commit landed just before the event-log commit began: it was made again on top of it"
-    return (
-        f"HEAD moved while the event log was committed (was {parent[:12]}) and the commit could "
-        f"not be remade on it: it may undo that commit, check `git log` ({why or new.err})"
-    )
+def _changed_since(repo: Path, taken: dict[str, bytes], read_at: str, base: str) -> bool:
+    """Did a commit after ``read_at`` change a file of ``taken``? True too when git cannot say."""
+    if base == read_at:
+        return False
+    if not read_at:  # there was no commit yet, and now there is
+        return True
+    theirs = W.git(repo, "diff", "--name-only", "--no-renames", read_at, base, z=True).paths()
+    return theirs is None or bool(set(theirs) & set(taken))
+
+
+def _landed(repo: Path, made: str) -> bool | None:
+    """Does HEAD hold the commit ``made``, perhaps under a later one? None: git cannot say."""
+    r = W.git(repo, "merge-base", "--is-ancestor", made, "HEAD")
+    return {0: True, 1: False}.get(r.code)
+
+
+def _commit_on_head(
+    repo: Path, taken: dict[str, bytes], index: Path, message: str, read_at: str
+) -> tuple[str, str]:
+    """Commit ``taken`` on top of HEAD: ``(note, why not)``. ``read_at`` is what HEAD was before
+    those bytes were read: a commit since then that changed one of their files is newer than they
+    are, so they are never laid over it.
+
+    Not `git commit`: that takes its parents from ``MERGE_HEAD`` when a merge is open, and
+    deletes the merge's state when it ends, so it would record somebody's merge without its
+    files (Bf355bd43db). The commit is written with HEAD as its one parent and HEAD is moved to
+    it only while it still is that parent; a commit that landed in between is kept, and this one
+    is made again on top of it."""
+    signing, why = _signing(repo)
+    if why:
+        return "", why
+    note = ""
+    for _ in range(_REMADE):
+        base, built = _private_index(repo, taken, index)
+        if built:
+            return "", built
+        if _changed_since(repo, taken, read_at, base):
+            return "", "another commit changed the same shards; the next door commits these lines"
+        if busy := _unfinished(index.parent):  # begun by hand since the shards were read
+            return "", busy
+        tree = W.git(repo, "write-tree", env={"GIT_INDEX_FILE": str(index)})
+        if not tree.ok:
+            return "", f"git could not write the tree: {tree.err[-200:]}"
+        parent = ["-p", base] if base else []
+        new = W.git(
+            repo, "commit-tree", tree.out, *parent, *signing,
+            "-m", message.strip(),
+        )  # fmt: skip
+        if not new.ok:
+            return "", (new.err or new.out).strip()[-300:]
+        moved = W.git(repo, "update-ref", "-m", "commit: event log", "HEAD", new.out, base)
+        landed = moved.ok or _landed(repo, new.out)  # git may move HEAD and then run out of time
+        if landed:
+            return note, ""
+        if landed is None:
+            return "", (
+                f"git did not say whether it was made ({new.out[:12]}): look at `git -C {repo} log`"
+            )
+        if W.rev(repo, "HEAD") == base:
+            return "", (moved.err or moved.out).strip()[-300:]
+        note = "a commit landed just before the event-log commit: it was made again on top of it"
+    return "", f"other commits landed first {_REMADE} times"
 
 
 def _commit_scoped_blobs(
@@ -373,6 +415,7 @@ def _commit_scoped_blobs(
     only: frozenset[str] | None,
     index: Path,
     message: str,
+    read_at: str,
 ) -> tuple[dict[str, bytes], str]:
     """(shards left to commit, why not): scoped blobs first land without a lane's shard."""
     if only is None:
@@ -381,37 +424,48 @@ def _commit_scoped_blobs(
     if not neutral:
         return taken, ""
     shards = {p: d for p, d in taken.items() if p not in neutral}
-    why = _commit_neutral(repo, neutral, index, message + " (shared evidence)")
+    why = _commit_neutral(repo, neutral, index, message + " (shared evidence)", read_at)
     return shards, why
 
 
-def _commit_neutral(repo: Path, taken: dict[str, bytes], index: Path, message: str) -> str:
+def _commit_neutral(
+    repo: Path, taken: dict[str, bytes], index: Path, message: str, read_at: str
+) -> str:
     """Commit out-of-line evidence without a lane's shard, or return why it was not committed.
 
-    This uses the same private index and event-commit lock as the following shard commit. A
-    compare-and-swap ref update makes a foreign HEAD change a refusal rather than a lost update;
-    the next door can retry both commits with every source file still on disk."""
-    base, built = _private_index(repo, taken, index)
-    if built:
-        return f"event log not committed: {built}"
-    env = {"GIT_INDEX_FILE": str(index)}
-    tree = W.git(repo, "write-tree", env=env)
-    if not tree.ok:
-        return f"event log not committed: git could not write the shared-evidence tree: {tree.err[-200:]}"
-    try:
-        made = G.commit_tree(repo, tree.out.strip(), message, parent=base)
-    except G.GitError as exc:
-        return f"event log not committed: git could not commit shared evidence: {str(exc)[-200:]}"
-    moved = W.git(repo, "update-ref", "HEAD", made, base)
-    if not moved.ok:
-        return (
-            "event log not committed: HEAD moved before shared evidence landed; "
-            f"the shard and blob remain uncommitted: {moved.err[-200:]}"
-        )
-    # The shared index predates this HEAD too. Reset these paths now, including when the
-    # following shard commit fails, so no later door misclassifies the committed blobs as loose.
-    W.git(repo, "reset", "-q", "--", *taken)
+    Made as the following shard commit is (`_commit_on_head`: signed where the project signs, HEAD
+    moved only from the commit it was made on); the next door can retry both with every source
+    file still on disk. The shared index is brought up to it at once, also when the shard commit
+    then fails, so no later door takes the committed blobs for loose ones."""
+    _note, why = _commit_on_head(repo, taken, index, message, read_at)
+    if why:
+        return f"event log not committed: shared evidence: {why}"
+    # Landed. An index that is still busy is no failure of it: the door brings the index up to both
+    # commits at its end, and says so if it cannot.
+    _update_shared_index(repo, taken)
     return ""
+
+
+#: How often the shared index is asked for, and the pause before each new try.
+_INDEX_TRIES = 20
+_INDEX_PAUSE_S = 0.1
+
+
+def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:
+    """Bring the shared index to the commit just made for the paths of ``taken``: "" or what is
+    left to do. Until then it stages the lines' removal, which the next plain `git commit` would
+    make, so a busy index is waited for and a failure is said."""
+    for left in range(_INDEX_TRIES, 0, -1):
+        done = W.git(repo, "reset", "-q", "--", *taken)
+        if done.ok:
+            return ""
+        if left > 1:
+            CLOCK.sleep(_INDEX_PAUSE_S)
+    return (
+        "a commit is made, but the index still holds its files as they were before it "
+        f"({(done.err or done.out).strip()[-200:]}): run `git -C {repo} reset -q -- {EVENTS} "
+        f"{BLOBS}` before anything is committed by hand"
+    )
 
 
 def _uncommitted_blob_note(paths: list[str], why: str) -> str:

@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/services/gates/cancel.py:GRACE_S" = 'how long `gate cancel` waits for the answer; it cuts nothing off: past it the command says the run has not ended yet, and the run goes on ending'
+"ddflow/services/gates/cancel.py:EXIT_S" = 'how long a process may take to exit after its run is over, before a server that lives on is told from one that ends: internal timing'
+"ddflow/services/gates/cancel.py:POLL_S" = 'how often the wait looks: internal timing'

@@ -77,6 +77,7 @@ class RouteInfo:
     key_env: str = ""  #: the NAME of the key variable, "" = a keyless endpoint
     key_ok: bool = True  #: the key resolved on THIS machine (never its value)
     problem: str = ""  #: why the route cannot be used at all ("" = usable)
+    own_endpoint: bool = False  #: it has an address of its own (never carried here: local data)
 
 
 @dataclass(frozen=True)
@@ -386,6 +387,7 @@ def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> lis
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"
             why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
+            why = why or RR.endpoint_why(spec, inp.route)
             out.append({"route": r, "usable": not why, "why": why or "headless argv known"})
         elif r == "manual":
             out.append({"route": r, "usable": True, "why": "a brief a person can carry"})
@@ -620,6 +622,8 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         # the template names the model: the harness-default line is about other routes
         p.unverified = [u for u in p.unverified if "spawn.require_model" not in u["why"]]
         return p
+    if chosen == "manual" and (why := RR.endpoint_why(spec, inp.route)):
+        p.notes.append(why)
     p.record = _record(spec, chosen, cwd, model)
     _route_body(spec, inp, p, model, profile, cwd)
     return p

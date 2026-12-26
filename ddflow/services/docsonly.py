@@ -118,6 +118,49 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
     return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
+def _merged_side_work(tree: Path, start: str, base: str) -> bool:
+    """Whether the branch merged anything but the base since ``start``: work of a side branch is
+    the item's too, and the base may hold it already under a merge of its own. True when git
+    cannot answer."""
+    merges = W.git(tree, "rev-list", "--first-parent", "--merges", "--parents", "HEAD", f"^{start}")
+    if not merges.ok:
+        return True
+    joined = {p for line in merges.out.splitlines() for p in line.split()[2:]}
+    if not joined:
+        return False
+    mainline = W.git(tree, "rev-list", "--first-parent", base, f"^{start}")
+    return not mainline.ok or not joined <= set(mainline.out.split())
+
+
+def _own_fork(item: Item, tree: Path, base: str) -> str:
+    """The commit this item's own change starts from in ``tree`` (fork..HEAD is that change), or ""
+    when the tree cannot show it. Judged against the tip of the base instead, a change that is on
+    the base by then read as unchanged, however it got there (B42815fb116). "" once the item
+    landed, in the primary checkout on a branch other than the item's, when HEAD is inside the
+    base, when part of the branch is on the base or its start is unknown, and when git cannot
+    answer: the change is then not trivial."""
+    if item.merged_sha or item.landed_after:
+        return ""
+    if not item.worktree:
+        branch = W.git(tree, "rev-parse", "--abbrev-ref", "HEAD")
+        if not (branch.ok and item.branch and branch.out == item.branch):
+            return ""
+    if not item.base_sha:  # an adopted or imported tree: where its work began is not on record
+        return ""
+    own = ("rev-list", "--first-parent", "--count", "HEAD", f"^{item.base_sha}")
+    every, left = W.git(tree, *own), W.git(tree, *own, f"^{base}")
+    if not (every.ok and left.ok and every.out == left.out):
+        return ""  # part of it is on the base unrecorded: what is left is not the whole change
+    if _merged_side_work(tree, item.base_sha, base):
+        return ""
+    head, fork = W.git(tree, "rev-parse", "HEAD"), W.git(tree, "merge-base", base, "HEAD")
+    if not (head.ok and fork.ok) or fork.out == head.out:
+        return ""
+    # a base whose history was rewritten since shares only an older commit, which is not the start
+    since = W.git(tree, "merge-base", "--is-ancestor", item.base_sha, fork.out)
+    return fork.out if since.ok else ""
+
+
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
     "comment" (format-only or comment-only code, beside any documents), "docstring" (as
@@ -151,16 +194,12 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     if st.tier == "docs":  # a source edit, a comment included, is code
         return ""
     base = item.base or W.default_branch(repo)
-    # A tree whose HEAD IS the base holds no committed change of this item to judge: the
-    # item already landed (the primary checkout after `merge`), so base-vs-HEAD is empty and
-    # reads as "AST unchanged". Fail closed: the landed logic change is not trivial.
-    head = W.git(tree, "rev-parse", "HEAD")
-    basecommit = W.git(tree, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
-    if not head.ok or not basecommit.ok or head.out == basecommit.out:
+    fork = _own_fork(item, tree, base)
+    if not fork:
         return ""
     if st.tier == "python":
-        return _shipped_python_tier(tree, base, paths)
-    return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths, st), st)
+        return _shipped_python_tier(tree, fork, paths)
+    return _is_format_or_comment(tree, fork, paths, _inert_paths(cfg, paths, st), st)
 
 
 def _shipped_python_tier(tree, base: str, paths: list[str]) -> str:

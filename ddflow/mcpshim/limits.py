@@ -15,6 +15,8 @@ from typing import Any
 
 from . import snapshot as S
 
+#: The `hard_restart` limit: `[mcp].shim_hard_restart` off, on_upgrade, auto.
+RESTART_OFF, RESTART_ON_UPGRADE, RESTART_AUTO = 0, 1, 2
 #: Fallbacks before a snapshot carries the `[mcp]` knobs (shim_* and init_snapshot_max_age_s).
 DEFAULTS = {
     "restart_max": 3,
@@ -25,6 +27,7 @@ DEFAULTS = {
     "retire_max_s": 21600.0,
     "max_line_bytes": 16 * 1024 * 1024,
     "init_max_age_s": 300.0,
+    "hard_restart": 0,
     "announce": 1,
     "stale_swap": 1,
     "stale_check_every_s": 2.0,
@@ -42,6 +45,7 @@ CEILINGS = {
     "retire_max_s": 86400.0,
     "max_line_bytes": 64 * 1024 * 1024,
     "init_max_age_s": 7 * 86400.0,
+    "hard_restart": 2,
     "announce": 1,
     "stale_swap": 1,
     "stale_check_every_s": 3600.0,
@@ -59,6 +63,7 @@ _FLOORS = {  # a smaller value would defeat the limit it sets (a window no start
     "retire_max_s": 1.0,
     "max_line_bytes": 1024,
     "init_max_age_s": 0,
+    "hard_restart": 0,
     "announce": 0,
     "stale_swap": 0,
     "stale_check_every_s": 0,

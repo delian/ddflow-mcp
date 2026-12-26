@@ -102,3 +102,25 @@ def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     except subprocess.TimeoutExpired as exc:  # say WHICH command, with what it printed
         seen = f"stdout={_text(exc.stdout)!r} stderr={_text(exc.stderr)!r}"
         raise AssertionError(f"`ddflow {said}` did not finish within {limit:.0f}s: {seen}") from exc
+
+
+def person_sets(repo, section: str, line: str):
+    """A guarded setting as a person writes it, in the machine-local file: an agent's `ddflow
+    config` and its environment may not change one (`approvals.env_guard`). Merged into what the
+    file already holds. Returns a call that puts the file back as it was."""
+    from ddflow.adapters import toml as TOML
+
+    local = Path(repo) / ".ddflow" / "local" / "config.toml"
+    before = local.read_text() if local.exists() else None
+    doc = TOML.DEFAULT.loads(before or "")
+    doc.setdefault(section, {}).update(TOML.DEFAULT.loads(line))
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(TOML.DEFAULT.dumps(doc))
+
+    def undo() -> None:
+        if before is None:
+            local.unlink()
+        else:
+            local.write_text(before)
+
+    return undo

@@ -72,6 +72,17 @@ It leaves its changes uncommitted and ends; a trusted session reviews the diff, 
 the gates. The lane's lease is not renewed from inside (`[lease].ttl_s`), so take the item over
 before committing.
 
+### What fails inside the confinement
+
+Seen in an offline run of codex-cli 0.172.0 (2026-12-24); the lane's instructions say the same:
+
+* a command with `tty=true` (`openpty` is refused), so there is no `write_stdin` into a running
+  shell;
+* multiprocessing semaphores (no `/dev/shm`);
+* Unix sockets;
+* to list a parent directory of the worktree: a pytest whose rootdir is outside the worktree fails;
+* to create anything at the worktree's top level (`.pytest_cache`, `.venv`).
+
 ### STILL POSSIBLE (the approval states these)
 
 * `chmod`, `chown`, timestamps and extended attributes of your other files can still be changed;
@@ -95,8 +106,8 @@ before committing.
 * without `full_access`: the git pre-commit lease check and the merge and complete gates;
 * the supervisor's idle stop (`[lanes].run_idle_s`).
 
-A lane has no final message in `spawn status --result` (bug B87e0cab8a5), and no steering,
-resume, `max_turns`, `effort` or cost figure.
+A lane's final message in `spawn status --result` is the last agent message of its turn. A lane
+has no steering, resume, `max_turns`, `effort` or cost figure.
 
 ## Not verified
 
