@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import shutil
 import tomllib
+import types
 import warnings
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -214,6 +215,17 @@ def test_one_counter_may_not_pay_for_another():
     got = {"reads": 1, "folds": 3, "plans": PC.NOT_EXERCISED}
     worse, better = judge("r", got, {"reads": 2, "folds": 1})
     assert worse == ["r: folds 3, the baseline says 1"] and len(better) == 1
+
+
+def test_a_command_that_ends_without_the_interpreters_shutdown_is_measured(capsys):
+    """A short command leaves through `hard_exit`: nothing after it runs, the counts included."""
+    meter, ended = Meter(), []
+    module = types.SimpleNamespace(__name__="ddflow.adapters.proc", hard_exit=ended.append)
+    meter.wrap(module)
+    meter.counts["reads"] = 3
+    module.hard_exit(2)
+    got = PC._counters(capsys.readouterr().out)
+    assert ended == [2] and (got["exit"], got["reads"]) == (2, 3)
 
 
 def test_a_shard_opened_by_a_relative_path_is_counted():

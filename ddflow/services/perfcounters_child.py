@@ -37,6 +37,9 @@ WRAPPED: tuple[tuple[str, str, str], ...] = (
     ("appends", "ddflow.infra.log._eventlog", "EventLog._write"),
     ("event_locks", "ddflow.infra.log._eventlog", "_flock"),
 )
+#: (module, function) by which a command ends its process without the interpreter's shutdown: the
+#: counters are written before it, for nothing runs after it.
+LEAVES = ("ddflow.adapters.proc", "hard_exit")
 #: Counted by the interpreter itself, so always exercised.
 WATCHED = ("shard_opens", "processes", "modules", "collections")
 
@@ -72,6 +75,21 @@ class Meter:
             *owners, attr = dotted.split(".")
             owner = functools.reduce(getattr, owners, module)
             setattr(owner, attr, self._counted(counter, getattr(owner, attr)))
+        if module.__name__ == LEAVES[0]:
+            setattr(module, LEAVES[1], self._leaving(getattr(module, LEAVES[1])))
+
+    def _leaving(self, leave: Callable) -> Callable:
+        @functools.wraps(leave)
+        def left(code: int) -> None:
+            self.write(code)
+            leave(code)
+
+        return left
+
+    def write(self, code: Any) -> None:
+        """The counters and the exit code, as the last line of output."""
+        sys.stdout.write(f"\n{MARK}{json.dumps({'exit': code or 0, **self.report()})}\n")
+        sys.stdout.flush()
 
     def _counted(self, counter: str, fn: Callable) -> Callable:
         @functools.wraps(fn)
@@ -93,7 +111,7 @@ class _Wrapper(importlib.abc.MetaPathFinder):
 
     def __init__(self, meter: Meter) -> None:
         self.meter = meter
-        self.names = {m for _c, m, _n in WRAPPED}
+        self.names = {LEAVES[0], *(m for _c, m, _n in WRAPPED)}
 
     def find_spec(self, fullname: str, path: Any, target: Any = None) -> Any:
         if fullname not in self.names:
@@ -123,5 +141,4 @@ def main(module: str, *argv: str) -> None:
         code: Any = 0
     except SystemExit as exc:
         code = exc.code
-    counts = {"exit": code or 0, **meter.report()}
-    sys.stdout.write(f"\n{MARK}{json.dumps(counts)}\n")
+    meter.write(code)

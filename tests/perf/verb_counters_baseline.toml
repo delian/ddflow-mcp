@@ -12,8 +12,8 @@
 # `named` has DDFLOW_AGENT set; `unnamed` makes ddflow work out who is calling.
 
 [verbs]
-"attest, named" = { reads = 2, folds = 2 }
-"attest, unnamed" = { reads = 2, folds = 2 }
+"attest, named" = { reads = 1, folds = 1 }
+"attest, unnamed" = { reads = 1, folds = 1 }
 "brief, named" = { reads = 1, folds = 3, plans = 1 }
 "brief, unnamed" = { reads = 2, folds = 3, plans = 1 }
 "bug search, named" = { reads = 1, folds = 1 }
@@ -54,8 +54,8 @@
 "search, unnamed" = { reads = 1, folds = 1 }
 "session list, named" = { reads = 1, folds = 1 }
 "session list, unnamed" = { reads = 1, folds = 1 }
-"session prompt, named" = { reads = 2, folds = 1 }
-"session prompt, unnamed" = { reads = 2, folds = 1 }
+"session prompt, named" = { reads = 1, folds = 1 }
+"session prompt, unnamed" = { reads = 1, folds = 1 }
 "show, named" = { reads = 1, folds = 1 }
 "show, unnamed" = { reads = 1, folds = 1 }
 "show many, named" = { reads = 1, folds = 1 }
