@@ -212,3 +212,17 @@ def test_the_gates_interpreter_is_a_config_setting(repo):
     gates = load_gates(repo, Config.load(repo))
     assert gates["unit_tests"].pycache_python == ".venv/bin/python"
     assert gates["ci"].pycache_python == ""
+
+
+def test_an_optimized_gate_is_warmed_through_its_environment(tree):
+    """A `-O` on the command line is not read. `PYTHONOPTIMIZE` in the gate's `env` reaches the
+    warm-up and the command alike, so the command finds the opt-1 pycs compiled for it."""
+    (tree / "opt.py").write_text(
+        "import importlib.util, pathlib, sys\n"
+        "src = str(pathlib.Path('probe_pkg/used.py').resolve())\n"
+        "pyc = pathlib.Path(importlib.util.cache_from_source(src))\n"
+        "print(sys.flags.optimize, '.opt-1.' in pyc.name, pyc.is_file())\n"
+    )
+    outcome, ev = _run(tree, "opt.py", _cfg(), env={"PYTHONOPTIMIZE": "1"})
+    assert outcome == "passed", ev
+    assert "1 True True" in ev["tail"], ev["tail"]

@@ -195,6 +195,9 @@ imported; installed modules are imported, so their top-level code runs before th
 command that mentions `check-hash-based-pycs` is left cold, and a warm-up that fails or times
 out is recorded in the evidence and changes no outcome.
 
+A `-O` on the command line is not read. For an optimized gate set `env = { PYTHONOPTIMIZE = "1" }`
+on the gate: the warm-up and the command then use the same cache files.
+
 ### All knobs
 
 The table is generated from the knob declarations themselves (`uv run python -m
