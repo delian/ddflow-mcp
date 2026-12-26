@@ -16,17 +16,17 @@ from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services import deferred as D
+from ..services import eventcommit as EC
+from ..services import forbidden_runners as FR
 from ..services import mainwatch as MW
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
-from ..services.ci import member_probe as MP
 from ..services.ci import member_report as MR
 from ..services.ci import outlog as OL
 from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
-from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
 from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
@@ -35,7 +35,13 @@ from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
 from .ci import lease_tick, status
-from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
+from .cirun_deferred import (  # noqa: F401 -- record_deferred_outcome: re-exported, callers read it here
+    SuiteRun,
+    item_recorder,
+    open_failures,
+    record_deferred_outcome,
+    record_unavailable,
+)
 from .cirun_marker import in_flight
 from .cirun_marker import suite_class as _suite_class
 from .gates import Evidence, record
@@ -365,6 +371,8 @@ def run(
     branch whose item is gone) takes the selected tests too: the selection needs only the diff
     against the base (B-ci-selected-runs-full-suite); it just records no gate."""
     log, cfg, st = _load(repo, agent)
+    if why := FR.refused(command, cfg, agent=agent, cwd=repo, log=log, runs_suites=True):
+        return O.refused("ci", why)
     # 0 is "no per-run limit" (the integrator passes its own, possibly 0); only a real one is bounded
     if timeout_s and not 0 < timeout_s <= cfg.gates.max_run_timeout_s:
         return O.refused(
@@ -489,7 +497,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     info = {
         "enabled": interval > 0,
         "pending": [r.item for r in pending],
-        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait),
+        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait, last=store.last_result()),
         "interval_s": interval,
         "max_wait_s": wait,
     }
@@ -505,7 +513,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    suite_run = SuiteRun(repo, cfg, head, runner)
+    suite_run = SuiteRun(repo, cfg, head, runner, before=open_failures(_st))
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
@@ -517,35 +525,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if runner is not None and _ignores_paths(gate, tree, runner):
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
-            outputs: list[str] = []  # of this run of the command alone
-            outcome, ev = GR.run_command_gate(
-                gate,
-                tree,
-                cfg=cfg,
-                keep_output=lambda out: outputs.append(out) or "",
-            )
-            suite_run.keep(outcome, ev, "".join(outputs))
-            return outcome, ev, suite_run.output
+            return suite_run.execute(gate, tree)
 
-    def search(failing):
-        oldest = D.covered(pending, is_ancestor)
-        base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
-        member = MP.command_runner(command, cfg, timeout_s=0)
-        cap = cfg.ci.full_suite_probe_max
-        if not base or cap <= 0:
-            why = (
-                "no search: [ci].full_suite_probe_max is 0"
-                if cap <= 0
-                else "no search: no commit before the oldest pending merge"
-            )
-            return suite_run.searched(MP.Culprit(MP.UNAVAILABLE, why, suspects=()))
-        found = D.default_search(repo, base, oldest, cap, member, cfg.ci.tail_chars)(failing)
-        return suite_run.searched(found)
-
-    landed = {r.item: r.sha for r in pending}  # each covered request's own landing
-
-    def record_item(item: str, state: str, verdict) -> None:
-        record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
+    covered = D.covered(pending, is_ancestor)
+    record_item = item_recorder(repo, head, [*pending, *covered], agent)
 
     result = DR.tick(
         now=now,
@@ -558,7 +541,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         runner=runner,
         is_ancestor=is_ancestor,
         execute=execute,
-        search=search,
+        search=suite_run.history_search(suite, covered),
+        rerun=suite_run.flaky_rerun(suite),
+        touched=lambda ids: suite_run.touched(ids, covered),
+        file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
         record=record_item,
         file_bug=lambda plan: suite_run.file_bug(plan, agent),
         absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
@@ -566,13 +552,14 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         force=run,
         backoff_s=cfg.ci.full_suite_backoff_s,
         clock=CLOCK.wall,
+        credit=lambda: suite_run.credit(agent),
     )
     state = result.verdict.state if result.verdict else ""
     after = store.requests()  # what still awaits a run now, not before this one
     info = {
         **info,
         "pending": [r.item for r in after],
-        "line": DR.awaiting_line(after, now=now, max_wait_s=wait),
+        "line": DR.awaiting_line(after, now=now, max_wait_s=wait, last=store.last_result()),
     }
     data = {
         "ran": result.ran,
@@ -581,7 +568,13 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
+        "not_recorded": list(result.not_recorded),
+        "flaky": list(result.verdict.flaky) if result.verdict else [],
         "sighted": suite_run.sighted,
+        "reopened": suite_run.reopened,
+        "closed": suite_run.closed,
+        "held": suite_run.held,
+        "uncredited": suite_run.uncredited,
         "output_log": suite_run.log,
         "blocked_probes": MR.rows(result.verdict.probes_run, cfg.ci.tail_chars)
         if result.verdict
@@ -590,6 +583,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     }
     if state == D.UNAVAILABLE:
         record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
+    if result.ran:  # the detached run is no lane: no later door of its own commits its events
+        data |= EC.commit_at(_log, cfg, "complete", "scheduled whole-suite run")
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)

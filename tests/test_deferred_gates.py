@@ -59,6 +59,8 @@ def branch(repo, stubs):
     _write(
         repo,
         {
+            # the suite the scheduled run runs: with none nothing could be left to it
+            ".ddflow/config.toml": "[gate.unit_tests]\ncommand = 'pytest -q'\n",
             ".pre-commit-config.yaml": HOOKS,
             "pkg/__init__.py": "",
             "pkg/mod.py": "A = 1\n",

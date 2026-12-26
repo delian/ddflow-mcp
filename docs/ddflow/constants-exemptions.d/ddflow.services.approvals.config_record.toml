@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/approvals/config_record.py:LOCK_WAIT_S" = 'internal timing of the record lock: a check beside a config write gives up rather than hold it up, not a workload setting'
+"ddflow/services/approvals/config_record.py:VALUE_CHARS" = 'how many characters of a value one note shows (a display cut; the config file holds the whole value)'

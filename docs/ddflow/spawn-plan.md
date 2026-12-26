@@ -49,7 +49,9 @@ item=I` (`blocking=true timeout=N`). Prompt: "get kilo to do X1" -> `ddflow spaw
   kill file is absent, a person approved a lane template for the worker and an `--item` is named;
   the template names the model and budget, so a run needs no `--model`; a `--model` or `--route`
   picks the approved template that names exactly it (none: the `process` route), and an explicit
-  `--budget-usd`, `--effort`, `--permissions` or `--task` keeps the `process` route. Each template is judged by the refusals `--run`
+  `--budget-usd`, `--effort`, `--permissions` or `--task` keeps the `process` route. A catalog
+  `--route` with an address of its own never takes the `process` route: ddflow writes that address
+  only into a supervised lane's config, so the plan is `run`, or `manual` with a note. Each template is judged by the refusals `--run`
   itself applies (route, key NAME, endpoint slots, caps); the call carries the caller's `--depth`.
   With a remote server the lane runs on that host, in its own worktree there (the `reason`
   says so). The caller reads `spawn status <lane>` at most once a minute until the lane is no

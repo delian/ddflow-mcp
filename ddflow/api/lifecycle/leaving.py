@@ -445,6 +445,22 @@ def _report_exit(log, rows: list[dict[str, Any]]) -> None:
     log.append(XR.EVENT, log.agent_id, {"lane": log.agent_id, "items": items, "last_step": last})
 
 
+def _leave_nothing(log, cfg, st) -> O.Outcome:
+    """`stop` of a caller that holds nothing. An agent that only files records (a planner, a
+    researcher) still has its own event log to commit; one that merely wears a holder's name has
+    not."""
+    why, somebody_else = _nothing_held(log, cfg, st)
+    done = {} if somebody_else else _commit_events(log, cfg, "stop", "stop")
+    if sha := done.get("events_committed"):
+        why += f"; its event log committed as {sha[:10]}"
+    if note := done.get("events_note"):
+        why += f"; event log: {note}"
+    empty: dict[str, list] = {
+        k: [] for k in ("actions", "completed", "parked", "paused", "left", "lost", "kept")
+    }
+    return O.nothing("stop", why, **empty, **done)
+
+
 def stop(
     repo: Path,
     *,
@@ -460,17 +476,7 @@ def stop(
     log, cfg, st = _load_fresh(repo, agent)
     held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
-        return O.nothing(
-            "stop",
-            _nothing_held(log, cfg, st),
-            actions=[],
-            completed=[],
-            parked=[],
-            paused=[],
-            left=[],
-            lost=[],
-            kept=[],
-        )
+        return _leave_nothing(log, cfg, st)
     ctx = Leaving(note.strip(), agent, auto, called_from, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 

@@ -107,7 +107,7 @@ def test_the_commit_holds_exactly_the_bytes_that_were_checked(repo, monkeypatch)
     real = EC.W.git
 
     def append_during_commit(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree":
             with shard.open("a") as f:
                 f.write(line[:20])  # a writer mid-line while the hooks run
         return real(root, *args, **kw)
@@ -150,10 +150,8 @@ def test_an_unreadable_blob_is_named_not_silently_dropped(repo):
 
 
 def test_a_commit_that_lands_during_the_commit_is_not_reverted(repo, monkeypatch):
-    """git takes the parent when the commit begins and will not move HEAD from elsewhere: the
-    event-log commit is refused, the other commit stays, and the lines wait for the next door.
-    No hook runs now (--no-verify), so the landing commit is simulated before the event-log
-    commit begins (bug B-events-commit-races-shared-main)."""
+    """HEAD is moved only while it still is the commit's parent: the commit that landed stays, and
+    the event-log commit is made again on top of it (bug B-events-commit-races-shared-main)."""
     from ddflow.services import eventcommit as EC
 
     run_cli(repo, "init")
@@ -169,8 +167,11 @@ def test_a_commit_that_lands_during_the_commit_is_not_reverted(repo, monkeypatch
 
     real = EC.W.git
 
+    once = []
+
     def land_during_commit(root, *args, **kw):
-        if args and args[0] == "commit":
+        if args and args[0] == "commit-tree" and not once:
+            once.append(1)
             (repo / "other.txt").write_text("v2\n")
             _git(repo, "add", "other.txt")
             _git(repo, "commit", "-qm", "landed", "--no-verify")

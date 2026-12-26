@@ -41,6 +41,7 @@ from .forbidden_compound import (
     shell_heredocs,
     strip_openers,
 )
+from .forbidden_config import refusal as config_refusal
 from .forbidden_discard import (  # noqa: F401  (the names this module's callers and tests still read here)
     _CHECKOUT_VALUED,
     _DURATION,
@@ -89,6 +90,7 @@ from .forbidden_shell import (  # noqa: F401  (the names this module's callers a
     heredoc_substitutions,
 )
 from .forbidden_venv import refusal as venv_refusal
+from .gates.cancel import run_owner
 from .guard_runs import Attempt, first_refusal
 
 #: One question about one command: its refusal, or None.
@@ -503,19 +505,16 @@ def _instead(entry: str, words: list[str] | None = None) -> str:
             else _FLAG_INSTEAD
         )
     words = entry.split()
-    return (
-        _INSTEAD.get(" ".join(words[:2]))
-        or _INSTEAD.get(words[0])
-        or "ask the operator, who can lift it"
-    )
+    return _INSTEAD.get(" ".join(words[:2])) or _INSTEAD.get(words[0]) or "ask the operator"
 
 
 def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     """A `kill` naming a live gate run's pid (Bdc36133113): see `gate_kill_guard`. One whose pids
     cannot be looked up is refused too: a stopped run costs hours, a refused kill a retry."""
-    if not words or words[0].rsplit("/", 1)[-1] != "kill":
+    head = _head(words)  # behind `X=1`, `env`, `sudo`, `command`: the command's own word
+    if not head or head[0].rsplit("/", 1)[-1] != "kill":
         return None
-    args = _args(words)
+    args = _args(head)
     hit = None
     with Attempt() as looked:
         hit = GK.live_target(args, cwd) if GK.pids_of(args) else None
@@ -525,10 +524,11 @@ def _gate_kill_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
     if hit is None:
         return None
     pid, m = hit
-    instead = (
-        f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`; kill only a process you "
-        "started, and if it is yours lift this with DDFLOW_HOOKS_ALLOW=all"
-    )
+    instead = f"leave it: pid {pid} is the live gate run `{m.item} {m.gate}`"
+    if run_owner(m) is not None:
+        instead += (
+            f"; if it is your own, `ddflow gate cancel {m.item} {m.gate}` ends it and records it"
+        )
     return Refusal(f"kill {pid}", " ".join(words)[:200], instead, True, gate_run=True)
 
 
@@ -616,7 +616,11 @@ def load_config(repo: Path) -> tuple[Config, Exception | None]:
         words = [*cfg.hooks.forbidden_commands, *cfg.hooks.allowed_commands]
         if not all(isinstance(w, str) for w in words):
             raise ValueError("[hooks] forbidden_commands or allowed_commands is no list of words")
-    return (cfg, None) if read.error is None else (Config(), read.error)
+    if read.error is None:
+        return cfg, None
+    cfg = Config()
+    cfg.root = Path(repo)
+    return cfg, read.error
 
 
 def built_in_note(why: Exception) -> str:
@@ -667,6 +671,7 @@ def _guards(
             continue
         for raw in entries:
             yield partial(_listed_refusal, words, raw, lifted, lambda: is_primary_here(cmds, cwd))
+        yield partial(config_refusal, words, cfg.root, places, lifted)
         yield from _data_guards(words, cwd, lifted, env, places, adrift)
 
 

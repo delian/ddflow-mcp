@@ -14,7 +14,7 @@ None.
 
 {% endif %}
 {% for b in s.bugs %}
-- `{{ b.id }}` {% if b.title %}**{{ b.title | md_escape }}**{% if b.summary %}: {% endif %}{% endif %}{% if b.summary %}{{ b.summary | md_escape }}{% endif %}{% if b.severity %} [{{ b.severity }}]{% endif %}{% if b.scope %} [{{ b.scope }}]{% endif %}{% if s.name == "open" %} _(found {{ b.found }}{% if b.age_days >= 0 %}, {{ b.age_days }}d old{% endif %}{% if b.item %}, in {{ b.item }}{% endif %})_{% elif s.name == "fixed" %} _(fixed {{ b.fixed }}{% if b.test %}; test `{{ b.test }}`{% if b.more_tests %} +{{ b.more_tests }}{% endif %}{% endif %})_{% else %} _(invalid {{ b.invalid }}{% if b.reason %}: {{ b.reason | md_escape }}{% endif %})_{% endif %}
+- `{{ b.id }}` {% if b.title %}**{{ b.title | md_escape }}**{% if b.summary %}: {% endif %}{% endif %}{% if b.summary %}{{ b.summary | md_escape }}{% endif %}{% if b.severity %} [{{ b.severity }}]{% endif %}{% if b.scope %} [{{ b.scope }}]{% endif %}{% if s.name == "open" %} _(found {{ b.found }}{% if b.age_days >= 0 %}, {{ b.age_days }}d old{% endif %}{% if b.item %}, in {{ b.item }}{% endif %})_{% elif s.name == "fixed" %} _(fixed {{ b.fixed }}{% if b.test %}; test `{{ b.test }}`{% if b.more_tests %} +{{ b.more_tests }}{% endif %}{% endif %})_{% elif s.name == "stopped_failing" %} _(closed {{ b.stopped }}: failed at {{ b.failed_at }}, passes at {{ b.passes_at }}, no fix identified)_{% else %} _(invalid {{ b.invalid }}{% if b.reason %}: {{ b.reason | md_escape }}{% endif %})_{% endif %}
 
 {% endfor %}
 {% if s.hidden %}

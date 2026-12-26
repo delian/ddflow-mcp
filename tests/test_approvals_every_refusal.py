@@ -44,7 +44,7 @@ def _ask_id(text: str) -> str:
     return found.group(1)
 
 
-def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo):
+def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo, monkeypatch):
     run_cli(repo, "init")
     command = ["{python}", "-c", "from pathlib import Path\nPath('recipe-ran').touch()"]
     recipe = json.dumps(command)

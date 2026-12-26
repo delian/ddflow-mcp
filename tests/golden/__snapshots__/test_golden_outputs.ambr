@@ -974,6 +974,16 @@
           whose check id contains a pytest node (`::`), or matches none of these,
           still needs its regression test. Default: ruff, (CI: Lint), format, bandit,
           (CI: Static security scan).
+      bugs.close_after_passes = 3   [default]
+          How many separate deferred whole-suite runs must pass every test a bug filed
+          by such a run names, since it last failed, before the bug is closed as
+          `stopped_failing` (default 3): it failed at one commit, passes at another,
+          and no fix was identified. A run that is red elsewhere counts for the files
+          that passed in it; a skipped, deselected or uncollected test is no pass. A
+          bug that fails again after a pass, or passes on the very commit it failed
+          at, is marked flaky and stays open; a closed one is reopened by the next
+          failure. 1 is refused: one pass is what a flaky test does. 0 closes none
+          automatically (`ddflow bug stopped-failing <id>` still can, on 3 runs).
       bugs.named_scope_at = 20   [default]
           How many files a bug's text may name (a `path/name.ext` token in its
           summary) before the fix task's default globs fall back to the inherited item
@@ -1375,10 +1385,20 @@
           `full_suite_interval_s`). The max wait does not override it: an overdue
           request never starts the next whole suite back to back.
       ci.full_suite_probe_max = 40   [default]
-          At most this many probe runs the member search of a failed deferred run may
-          spend narrowing the failing test ids over the covered merges (default 40; 0
-          = no search: every covered merge stays awaiting and is named a suspect). A
-          runner that cannot narrow by test id never searches.
+          At most this many test runs a failed deferred run may spend on finding the
+          merge each failing test starts to fail at, on commits of main (default 40;
+          about 7 runs place a failure among 120 merges, and 3 more confirm it; 0 = no
+          search: every covered merge stays awaiting and is named a suspect). A runner
+          that cannot narrow by test id never searches.
+      ci.full_suite_flaky_max = 5   [default]
+          How many flaky tests a deferred whole-suite run may have and still settle
+          the merges it covered (default 5; 0 = none: one flaky test leaves every
+          merge waiting). A failing test of the run is run again at the same commit:
+          one that then passes twice alone is flaky, named in the record and filed as
+          a bug of its own; one that fails again is a real failure and keeps main red.
+          More flaky tests than this settle nothing. A merge that added or changed one
+          of the flaky tests keeps waiting whatever the number. It decides what counts
+          as green, so an agent needs a person's approval to change it.
       ci.full_suite_bug_max = 5   [default]
           At most this many bugs one failed deferred whole-suite run files (default
           5), one per failing test file; the failures of the files left out are named
@@ -2623,9 +2643,10 @@
           The most test files a selected unit_tests run (and `ddflow tests --item`)
           takes (default 100; 0 = no bound). Past it the farthest tests are cut --
           two-hop importers first, then direct importers, never a test the change
-          itself touches -- and the cut set is recorded in the gate evidence. The
-          whole suite still runs in the merge queue, on the integration cadence and at
-          phase end (D-test-economy-r2).
+          itself touches or one that declares `GOVERNS` for a changed path (those run
+          on top of the bound) -- and the cut set is recorded in the gate evidence.
+          The whole suite still runs in the merge queue, on the integration cadence
+          and at phase end (D-test-economy-r2).
       gates.unit_tests_hub_importers = 100   [default]
           A module imported by this many files or more (default 100; 0 = no hubs) is a
           HUB: the selection's import walk does not continue through it (a test that
@@ -4631,7 +4652,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_bug_stopped_failing', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -4640,10 +4661,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
-          spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335
-          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
-          the list. Read once at server start, like `tools`.
+          bug_duplicate, bug_stopped_failing, paths, archdeps, constellation, watch,
+          render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call
+          of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use
+          daily belongs out of the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
@@ -4872,6 +4893,22 @@
           request; `on_upgrade = off` turns the look off (ceiling 3600). Not
           `stale_check_every_s`, which is the server's look at the installed version.
           Read by the shim from the interface snapshot, once per connection.
+      mcp.shim_hard_restart = 'off'   [default]
+          Whether the shim may replace ITSELF when its own code changed on disk (a
+          worker swap never does that). `off` (default): it never does; the shim log
+          and `ddflow doctor` say to restart the agent. `auto`: whenever its code
+          changed. The process and the client's connection stay, with the negotiated
+          protocol, the client, the declared agent and the listen streams; the next
+          call is slower by one worker start. It waits until no call runs, first tries
+          the new shim in a separate process, and on any doubt keeps the old one
+          serving and says why. Tries are bounded by `shim_restart_max` per
+          `shim_restart_window_s`. Not possible on Windows, which cannot replace a
+          process in place. Read by the shim from the interface snapshot, once per
+          connection. An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'off', the strictest (the process is never
+          replaced; the agent is told to restart); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
@@ -8610,13 +8647,19 @@
       worktree.stash_retries = 4   [default]
           How many times a real merge into a tree with uncommitted tracked work is
           retried when git reports a transient pre-merge failure that merged nothing
-          (`fatal: stash failed`, or a lost `MERGE_MSG` read -- B-merge-stash-failed-
-          transient). Each retry is the identical command; a merge already begun is
-          never repeated.
+          (`fatal: stash failed`, or an index another process holds -- B-merge-stash-
+          failed-transient). Each retry is the identical command; a merge already
+          begun is never repeated.
       worktree.stash_retry_pause_s = 0.25   [default]
           The first pause (seconds) before retrying a transient pre-merge failure that
-          merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth
-          retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).
+          merged nothing (`fatal: stash failed`, or an index another process holds);
+          the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-
+          transient).
+      worktree.merge_wait_s = 600.0   [default]
+          Seconds a merge waits for another ddflow merge or event-log commit in the
+          same checkout. They run one at a time, because a second one in the middle of
+          a merge deletes its state. Past the wait the merge is refused, nothing is
+          merged, and the same command can be run again. 0 tries once.
       worktree.max_parallel = 0   [default]
           Ceiling on simultaneously active task worktrees. Guards disk and CPU; the
           scheduler queues beyond it rather than refusing. 0 (the default) means

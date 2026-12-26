@@ -365,7 +365,15 @@ under `.ddflow/backups/`) or `snapshot` (a git tag); `--restore` puts either bac
 asked, this project's stamp, the plan with each step's state (`pending`, `running`, `done`,
 `failed`, `unavailable`, `needs operator confirmation`, `waived`), the backups, and the agents and MCP servers
 last seen on an older ddflow, which must restart (from the `ddflow.seen` stamps and
-`skew.overridden` events). It exits 0 when nothing is pending and 1 otherwise. `--history` lists
+`skew.overridden` events). `--status` and `--apply` also list the MCP servers of this project that
+run now, each as `soft` (only its worker's code changed: it takes the new code by itself at one of
+its coming calls, no restart), `hard` (restart its agent or reconnect the server, with the reason:
+the shim's own code changed, its worker swap is off, or it was started by a ddflow that did not
+record what it runs), `current`, or `unknown` (its record could not be read). It is a listing:
+nothing is swapped or restarted by it. A server that has not started its worker yet (it does so at
+its first call that needs one) keeps no record and is not listed, nor is one started without the
+shim. The word `soft` says nothing about a changed tool list yet.
+`--status` exits 0 when nothing is pending and 1 otherwise. `--history` lists
 the upgrades the log records. Both only read.
 
 **Orchestrate and resume.** Every step of an `--apply` is an `upgrade.applied` event (a `run` id

@@ -10,6 +10,10 @@ either way): it gets its `lane.ended` of class `transient` (the supervisor's own
 signal), its lease is released so the item is ready again and the next lane resumes under the
 SAME holder identity, and the registry entry is ended. Nothing here signals a process.
 
+Only the DEAD lane's lease is released: one of its holder that nobody claimed or renewed since the
+boot. By the time this runs another agent may have the item, or the same one may have come back by
+hand; that lease is somebody's work and stays (Bbc7e3174fb).
+
 Idempotent: a boot already evented is not evented again, an ended lane is not ended twice. The
 read of the restart record and of the registry are the existing stores; the log is the caller's.
 """
@@ -71,14 +75,23 @@ def settle(repo: Path, log: Any, cfg: Config, *, now: float | None = None) -> li
                 "lanes": sorted(e.lane for e in dead),
             },
         )
-    return [_end(repo, log, cfg, e, rec, at) for e in dead]
+    return [_end(repo, log, cfg, e, rec, at, boot_time) for e in dead]
 
 
 def _num(v: Any) -> float:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else 0.0
 
 
-def _end(repo: Path, log: Any, cfg: Config, e: REG.Entry, rec: dict[str, Any], at: float) -> dict:
+def _end(
+    repo: Path,
+    log: Any,
+    cfg: Config,
+    e: REG.Entry,
+    rec: dict[str, Any],
+    at: float,
+    boot_time: float,
+) -> dict:
+    holder = e.holder or e.lane
     why = f"the host restarted (boot {str(rec['previous'])[:8]} -> {str(rec['boot_id'])[:8]})"
     data = EN.record(
         log.append,
@@ -90,13 +103,19 @@ def _end(repo: Path, log: Any, cfg: Config, e: REG.Entry, rec: dict[str, Any], a
         detail=why,
     )
     released = bool(e.item) and leases.release(
-        log, e.item, holder=e.holder or e.lane, note=f"{e.lane}: {why}"
+        log,
+        e.item,
+        holder=holder,
+        note=f"{e.lane}: {why}",
+        only=lambda lease: (
+            lease.holder == holder and max(lease.acquired_at, lease.renewed_at) < boot_time
+        ),
     )
     REG.update(repo, e.lane, state=REG.ENDED, ended_at=at, detail=f"transient; {why}")
     return {
         "lane": e.lane,
         "item": e.item,
-        "holder": e.holder or e.lane,
+        "holder": holder,
         "class": (data or {}).get("class", EN.TRANSIENT),
         "released": released,
     }

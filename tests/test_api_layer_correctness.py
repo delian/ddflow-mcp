@@ -218,7 +218,10 @@ def test_doctor_calls_a_broken_workflow_a_PROBLEM_not_a_note(repo):
     out = api.doctor(repo)
     assert out.exit == FAIL, "an undefined gate in the pipeline reported as healthy"
     assert any("ghost_gate" in p for p in out.data["problems"]), out.data
-    assert not any("ghost_gate" in n for n in out.data["notes"]), (
+    # the edit itself is reported too, in a note that quotes the new value: that is another fact
+    edited = "config: changed outside ddflow"
+    notes = [n for n in out.data["notes"] if not n.startswith(edited)]
+    assert not any("ghost_gate" in n for n in notes), (
         f"filed as a note, so `doctor` exits 0: {out.data['notes']}"
     )
     assert "PROBLEM:" in out.data["text"], out.data["text"][:300]

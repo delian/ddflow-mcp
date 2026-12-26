@@ -31,6 +31,7 @@ MCP_RARE_TOOLS = (
     "ddflow_restart",
     "ddflow_kill",
     "ddflow_bug_duplicate",
+    "ddflow_bug_stopped_failing",
     "ddflow_paths",
     "ddflow_archdeps",
     "ddflow_constellation",
@@ -53,6 +54,9 @@ MCP_OUTPUT_SCHEMAS = ("off", "on")
 MCP_TASKS = ("off", "auto")
 #: `[mcp].on_upgrade`.
 MCP_ON_UPGRADE = ("notify", "reexec", "off")
+#: `[mcp].shim_hard_restart`. (The shim knows a third, `on_upgrade`: SU-upgrade-integration adds
+#: it here with the command that asks for it.)
+MCP_HARD_RESTART = ("off", "auto")
 #: A lane name of `[mcp].lane_tools` becomes part of a file name: no separators, and it starts
 #: with a letter or digit, so never a dot or an option-like dash.
 _LANE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -116,7 +120,7 @@ class McpConfig:
 
     rare_tools: list[str] = knob(
         factory=lambda: list(MCP_RARE_TOOLS),
-        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
+        doc="The rarely used tools: out of the flat `all` tier of `tools/list` (`full` lists them) and their OPTIONAL arguments out of their family's union schema, so the always-on list stays inside its byte budget. Tool names, with or without the `ddflow_` prefix; a name this version does not know (a newer release's) is ignored. Nothing is removed: each stays callable by its own name and by its family `action` (`ddflow_view action=perf`), takes the same arguments, and `ddflow_help` names what a tier hides. The default is the measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, bug_stopped_failing, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use daily belongs out of the list. Read once at server start, like `tools`.",
         check=_rare_tools_problem,
     )
 
@@ -284,6 +288,12 @@ class McpConfig:
             if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
             else "must be a number, 0 or more, and finite"
         ),
+    )
+    shim_hard_restart: str = knob(
+        "off",
+        doc="Whether the shim may replace ITSELF when its own code changed on disk (a worker swap never does that). `off` (default): it never does; the shim log and `ddflow doctor` say to restart the agent. `auto`: whenever its code changed. The process and the client's connection stay, with the negotiated protocol, the client, the declared agent and the listen streams; the next call is slower by one worker start. It waits until no call runs, first tries the new shim in a separate process, and on any doubt keeps the old one serving and says why. Tries are bounded by `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows, which cannot replace a process in place. Read by the shim from the interface snapshot, once per connection.",
+        choices=MCP_HARD_RESTART,
+        strictest=("off", "the process is never replaced; the agent is told to restart"),
     )
     shim_max_line_bytes: int = knob(
         16777216,

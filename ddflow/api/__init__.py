@@ -90,6 +90,7 @@ from .flow import (
     version_show,
 )
 from .gates import Evidence as GateEvidence
+from .gates import cancel as gate_cancel
 from .gates import list_gates as gate_list
 from .gates import record as gate_record
 from .gates import run as gate_run
@@ -118,6 +119,7 @@ from .knowledge import (
     bug_fixed,
     bug_found,
     bug_invalid,
+    bug_stopped_failing,
     bug_tag,
     dedupe_bugs,
     dupes,
@@ -293,6 +295,7 @@ __all__ = [
     "bug_fixed",
     "bug_found",
     "bug_invalid",
+    "bug_stopped_failing",
     "bug_tag",
     "cadence",
     "cap_blas_threads",
@@ -332,6 +335,7 @@ __all__ = [
     "first_call_preamble",
     "flow_choose",
     "flow_show",
+    "gate_cancel",
     "gate_list",
     "gate_record",
     "gate_run",

@@ -109,7 +109,7 @@ def test_a_pytest_with_no_target_is_refused(cmd):
     assert r is not None, f"{cmd!r} would run the whole suite and was let through"
     msg = r.message()
     assert "whole suite" in msg.lower() and "ddflow ci run" in msg and "gate run" in msg, msg
-    assert "DDFLOW_HOOKS_ALLOW=pytest" in msg and "pytest tests/" in msg, msg
+    assert "DDFLOW_HOOKS_ALLOW" not in msg and "pytest tests/" in msg, msg
 
 
 @pytest.mark.parametrize("cmd", ALLOWED)

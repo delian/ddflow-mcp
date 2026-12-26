@@ -40,8 +40,7 @@ does).
 
 Accepted limits: an unreadable instructions template is reported as a changed one (the
 digest still diverges, so no verdict is wrong); schema compatibility is the conservative subset check of `ifaceschema` (see
-its limits); `classify_surfaces` and `live_surfaces` have no caller until SU-upgrade-integration
-and SU-announce; the facade tools do not exist yet (MTD-search-call).
+its limits); `classify_surfaces` has no caller until SU-upgrade-integration; the facade tools do not exist yet (MTD-search-call).
 
 Pure functions over plain data; only `live_snapshot` touches a running `Server`.
 """
@@ -57,7 +56,8 @@ from ..core import digest as DG
 from ..mcpshim.proto import PROTO_MAJOR
 from . import mcp_protocol as proto
 from .ifaceschema import output_problems, schema_problems
-from .tools.tiers import TIERS
+from .tools.profiles import PROFILES
+from .tools.tiers import FULL, TIERS
 
 #: Bumped when the canonical form changes, so a digest of one form is never compared to another.
 FORM = 1
@@ -159,12 +159,13 @@ def live_snapshot(
 
 
 def live_surfaces(server: Any) -> dict[str, dict[str, Any]]:
-    """Every surface a server can expose, by name: one per tool tier and the facade. The
-    server's own tier is restored; the result is what `classify_surfaces` compares."""
+    """Every surface a server can expose, by name: one per tool list `[mcp].tools` can choose (the
+    flat tiers, `full`, and the profiles, whose family tools no flat tier holds) and the facade.
+    The server's own tier is restored; the result is what `classify_surfaces` compares."""
     own = server.tier
     try:
         out = {}
-        for tier in TIERS:
+        for tier in (*TIERS, FULL, *PROFILES):
             server.tier = tier
             out[tier] = live_snapshot(server)
         server.tier = "all"  # the facade lists its two tools whatever tier the server runs at

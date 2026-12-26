@@ -16,9 +16,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ...adapters.test_runner import Caps
+from ...adapters.test_runner import NO_RESULTS, Caps
 from .counts import counts_of, last_count_line
-from .formats import READERS, Row, json_lines, json_records
+from .formats import PASSED_READERS, READERS, Row, json_lines, json_records
 from .formats import regex as regex_reader
 from .shell import _segments, single_invocation
 
@@ -266,6 +266,16 @@ class DeclaredRunner:
 
     def failures(self, text: str) -> list[dict[str, str]]:
         return self._reader(text) if self._reader else []
+
+    def report_env(self, env: Mapping[str, str], path: Path) -> dict[str, str]:
+        return {}  # its output is what there is
+
+    def unpassed(self, text: str, report: str, ids: Sequence[str]) -> dict[str, str]:
+        read = PASSED_READERS.get(self.spec.result_format)
+        failed = {row["id"] for row in self.failures(text)}
+        passed = set(read(text)) - failed if read else set()
+        other = "not run" if read else NO_RESULTS
+        return {i: "failed" if i in failed else other for i in ids if i not in passed}
 
     def ran_nothing(self, text: str) -> bool:
         """True when ``text`` shows no test ran: counts that sum to zero, or no sign of a test in

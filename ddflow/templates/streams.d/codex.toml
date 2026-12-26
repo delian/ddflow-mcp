@@ -9,7 +9,8 @@
 #
 # A command is announced once, by its item.started line (status in_progress): that line is the `tool`
 # event; its completion is skipped. An agent_message is `progress` (its text). The first matching rule
-# decides a line.
+# decides a line. The final answer is the last agent_message, and `turn.completed` carries no text:
+# `carry` puts the newest `progress` text of the turn on `settled` (B87e0cab8a5).
 
 [[rule]]
 emit = "started"
@@ -20,6 +21,7 @@ fields = { session = "thread_id" }
 emit = ["usage", "settled"]
 when = { path = "type", equals = "turn.completed" }
 fields = { input_tokens = "usage.input_tokens", output_tokens = "usage.output_tokens", cache_read = "usage.cached_input_tokens", cache_write = "usage.cache_write_input_tokens" }
+carry = { text = "progress" }
 
 [[rule]]
 emit = "error"
@@ -41,8 +43,6 @@ emit = "progress"
 when = { path = "item.type", equals = "agent_message" }
 fields = { text = "item.text" }
 
-# KNOWN LIMITS (roborev job 7740; the direct parser in services/lanes/codex_exec.py keeps both):
-#  - the final answer arrives on item.completed (progress) and turn.completed carries no text, and a
-#    rule sees one line, so `settled` has no text: bug B87e0cab8a5.
-#  - turn.failed reads error.message and error reads message only; other spellings of a failure
-#    reason are lost to the generic lane (the direct parser accepts message, error.message, error).
+# KNOWN LIMIT (roborev job 7740; the direct parser in services/lanes/codex_exec.py does better):
+#  turn.failed reads error.message and error reads message only; other spellings of a failure
+#  reason are lost to the generic lane (the direct parser accepts message, error.message, error).

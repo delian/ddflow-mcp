@@ -246,7 +246,9 @@ def test_an_unknown_review_knob_is_skipped_not_fatal(repo, tmp_path):
     assert cfg.review.max_rounds == 2
 
 
-def test_mcp_configure_sets_it_on_both_layers_and_tells_the_operator(repo, tmp_path):
+def test_mcp_configure_leaves_the_budget_to_the_operator_and_tells_them_of_the_rest(repo, tmp_path):
+    """The operator's answer Qc2b66dc53e: raising the limit, or changing what happens past it,
+    needs their approval. What an agent may still tune is told to them."""
     from ddflow.surfaces.mcp import Server
 
     _setup(repo, tmp_path)
@@ -262,13 +264,15 @@ def test_mcp_configure_sets_it_on_both_layers_and_tells_the_operator(repo, tmp_p
         )
         return json.dumps(reply)
 
-    shared = call(set="review.max_rounds", value="0")
-    assert "operator" in shared.lower(), shared
-    assert Config.load(repo).review.max_rounds == 0
-    local = call(set="review.on_exceed", value="warn", local=True)
-    assert "operator" in local.lower(), local
+    was = Config.load(repo).review.max_rounds
+    for local in (False, True):
+        for key, value in (("review.max_rounds", "0"), ("review.on_exceed", "warn")):
+            refused = call(set=key, value=value, local=local)
+            assert key in refused and "--approval request" in refused, refused
     cfg = Config.load(repo)
-    assert cfg.review.on_exceed == "warn" and cfg.sources["review.on_exceed"] == "local"
+    assert (cfg.review.max_rounds, cfg.review.on_exceed) == (was, "refuse")
+    told = call(set="review.delta_default", value="false", local=True)
+    assert "NOTE FOR THE OPERATOR" in told and "review.delta_default" in told, told
     # an unrelated knob carries no such notice
     assert "operator" not in call(set="lease.ttl_s", value="1800").lower()
 
@@ -396,16 +400,18 @@ def test_an_appended_review_table_is_reported_and_the_revert_names_the_knob(repo
     # D-plain-keys (B7a1ed66cb9): a quoted header is refused and changes nothing ...
     quoted_header = _configure(repo, toml='["review"]\nmax_rounds = 0\non_exceed = "warn"')
     assert "not a plain key" in quoted_header and "operator" not in quoted_header.lower()
-    # ... and the plain one is applied and reported to the operator.
-    reply = _configure(repo, toml='[review]\nmax_rounds = 0\non_exceed = "warn"')
-    assert "operator" in reply.lower(), reply
-    assert "review.max_rounds 2" in reply and "review.on_exceed" in reply and "refuse" in reply
+    # ... the plain one is the operator's to approve (Qc2b66dc53e) ...
+    refused = _configure(repo, toml='[review]\nmax_rounds = 0\non_exceed = "warn"')
+    assert "--approval request" in refused and "NOTE FOR THE OPERATOR" not in refused, refused
+    # ... and the knob an agent may tune is applied and reported, with the way back.
+    reply = _configure(repo, toml="[review]\ndelta_default = false")
+    assert "NOTE FOR THE OPERATOR" in reply and "review.delta_default false" in reply, reply
     # D-plain-keys: the quoted spelling is refused, naming the plain key ...
-    quoted = _configure(repo, set='"review".on_exceed', value="refuse", local=True)
-    assert "use review.on_exceed" in quoted, quoted
-    # ... and the plain key reverts it, naming the one knob it changed.
-    only = _configure(repo, set="review.on_exceed", value="refuse", local=True)
-    assert "review.on_exceed refuse" in only and "review.max_rounds 2" not in only
+    quoted = _configure(repo, set='"review".delta_default', value="true", local=True)
+    assert "use review.delta_default" in quoted, quoted
+    # ... and the plain key names the one knob it changed.
+    only = _configure(repo, set="review.delta_default", value="true", local=True)
+    assert "review.delta_default" in only and "review.max_rounds 2" not in only
     commented = _configure(repo, set="lease.ttl_s", value="1800")
     assert "operator" not in commented.lower()
 

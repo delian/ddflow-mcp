@@ -28,11 +28,11 @@ from typing import Any
 from ...config import Config
 from ...config_sections._layers import LAYERS, layer_path, read_toml
 from ...core import clock
-from ...core.model import fold
 from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
+from ..logview import view_state
 from . import advice as AD
 from . import policy as PO
 from . import question as Q
@@ -52,6 +52,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     expand_roots,
     scan_kilo,
 )
+from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -126,19 +127,6 @@ def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
 
 def labels(ask_id: str) -> tuple[str, str]:
     return (f"Approve {ask_id}", f"Deny {ask_id}")
-
-
-#: The "approve + standing window" choice: how long it opens the window (hours, the window's
-#: cap) and which generic standing rules it switches on. It is COUNT-independent of the
-#: retry-threshold knob: this is the operator's IN-QUESTION opt-in, the retry rule is the
-#: ask-refused-count fallback.
-WINDOW_CHOICE_HOURS = 24
-WINDOW_CHOICE_POLICY = (
-    "complete_unavailable",
-    "claim_unavailable",
-    "skip_after_unavailable",
-    "accept_baseline_red",
-)
 
 
 def window_label(ask_id: str) -> str:
@@ -586,7 +574,9 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
             for h in find_all(cfg, row)
         )
     return any(
-        _proves(h, row.get("proof"), cfg) and _outcome(h.answer, row["id"]) == row.get("outcome")
+        _proves(h, row.get("proof"), cfg)
+        and _outcome(h.answer, row["id"]) == row.get("outcome")
+        and (h.answer == window_label(row["id"]) or not row.get("opened_window"))
         for h in find_all(cfg, row)
     )
 
@@ -622,7 +612,7 @@ def attest(
     the person's own config, when ``repo`` names the repository."""
     if not cfg.approvals.accept_harness:
         return False, "the harness channel is off ([approvals].accept_harness)"
-    row = E.get(fold(log.read_all(), strict=False), ask_id)
+    row = E.get(view_state(log), ask_id)
     if row is None:
         return False, f"no ask {ask_id}"
     t3 = row.get("min_level", 0) > LEVEL
@@ -670,7 +660,7 @@ def attest(
     tail = ""
     if hit.answer == window_label(ask_id):
         if repo is None:
-            tail = " (the standing window was not written: no repository path)"
+            tail = "the standing window was not written: no repository path"
         else:
             res = CW.apply_edit(
                 repo,
@@ -684,11 +674,12 @@ def attest(
                 person=True,
             )
             if res.error:
-                tail = f" (approved, but the standing window could not be enabled: {res.error})"
+                tail = f"approved, but the standing window could not be enabled: {res.error}"
             else:
-                tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
+                tail = f"{ENABLED} the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
     said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
-    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
+    message = f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at})"
+    return True, message + (WINDOW_SEP + tail if tail else "")
 
 
 def attest_pending(
@@ -701,7 +692,7 @@ def attest_pending(
     terminal and no `approve --all`. Each result is ``{"id", "ok", "message"}`` for one
     request that `attest` considered (nothing is invented: unanswered requests come back
     ``ok: False`` with `attest`'s waiting message)."""
-    state = fold(log.read_all(), strict=False)
+    state = view_state(log)
     done: list[dict[str, Any]] = []
     for row in E.pending(state, now):
         ok, message = attest(log, cfg, row["id"], repo=repo, now=now)
