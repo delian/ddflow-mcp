@@ -43,6 +43,7 @@ from ..adapters import fs as _fs
 from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core.outcome import NOTHING, OK, REFUSED
+from ..core.redact import PRIVATE_LEFT_OUT
 from . import mcp_upgrade as _upgrade
 
 #: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
@@ -304,6 +305,9 @@ def fresh_write(
     # A refused claim is a result to act on, as it is when this server runs it.
     answered = (OK, NOTHING, REFUSED) if claim else (OK, NOTHING)
     content = [{"type": "text", "text": text}]
+    if PRIVATE_LEFT_OUT in stderr and PRIVATE_LEFT_OUT not in text:
+        # the CLI says it on stderr, which is not in the answer when there is any stdout
+        content.append({"type": "text", "text": f"note: {PRIVATE_LEFT_OUT}"})
     if unavailable or code not in (OK, NOTHING, REFUSED):  # it may have died part way
         content.append({"type": "text", "text": _landed(name, args).strip()})
     return {

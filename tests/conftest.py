@@ -28,10 +28,11 @@ _gitquiet.quiet_git(os.environ)
 # `.ddflow/local/tmp/<lane>`). A fixture directory below it must not find the enclosing project's git
 # repository (its `origin`, its hooks, its config): git stops looking at the temp root. Inherited by
 # every git process the suite starts.
-_ceiling = os.path.realpath(tempfile.gettempdir())
+# pytest's own root (`PYTEST_DEBUG_TEMPROOT`) is one too: it may be set without `TMPDIR` (B5255e1e141).
+_roots = [tempfile.gettempdir(), os.environ.get("PYTEST_DEBUG_TEMPROOT", "")]
 _have = [c for c in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep) if c]
-if _ceiling not in _have:
-    os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([_ceiling, *_have])
+_ceilings = dict.fromkeys([*(os.path.realpath(r) for r in _roots if r), *_have])
+os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_ceilings)
 
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
@@ -162,11 +163,11 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _standards_pass_needs_no_reviewer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`[gates].standards_needs_reviewer` (default on) records a `standards` pass that names no
-    reviewer as `partial`; the suite's many tests hand-record a bare standards pass to walk a
-    pipeline. tests/test_standards_reviewer_family.py turns it back on."""
-    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
+def _standards_rule_as_shipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[gates].standards_needs_reviewer` stays at its default: a value the runner's shell carries
+    would loosen it for a person's command, and be dropped with a warning from an agent's
+    (B9cca7478fe). A test that hand-records a `standards` pass names a reviewer."""
+    monkeypatch.delenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -348,7 +349,7 @@ def pass_pipeline(
         if gate in omit:
             continue
         extra = ["--evidence", f"{gate} evidence"]
-        if gate in ("rubber_duck", "critic"):
+        if gate in ("rubber_duck", "critic", "standards"):
             extra += ["--model", reviewer]
         records.append(["gate", "record", item, gate, "--outcome", "passed", *extra])
     run_setup(repo, *records)

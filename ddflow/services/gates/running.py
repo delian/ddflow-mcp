@@ -29,6 +29,13 @@ from ..jobs import alive, proc_start
 from .kill_facts import Watch, capturing
 from .runner import RUNS_DIR
 
+#: The files `cancel` keeps beside a marker: who may cancel the run, and who did.
+BESIDE = ("owner", "cancel")
+
+
+class UnreadableMarker(ValueError):
+    """A run's marker is there and cannot be read: whether the run lives is not known."""
+
 
 class RunTerminated(KeyboardInterrupt):
     """The run's process was asked to end (SIGTERM, SIGHUP) before its command finished."""
@@ -101,8 +108,12 @@ def mark_started(
 
 
 def clear_started(m: Marker | None) -> None:
+    """Remove the marker, and what `cancel` wrote beside it."""
     if m is not None and m.path:
-        Path(m.path).unlink(missing_ok=True)
+        path = Path(m.path)
+        path.unlink(missing_ok=True)
+        for what in BESIDE:
+            path.with_name(f"{m.gate}.{what}.{m.pid}.json").unlink(missing_ok=True)
 
 
 def _read(path: Path) -> Marker | None:
@@ -140,12 +151,16 @@ def gate_run_for_pid(repo: Path, pid: int) -> Marker | None:
     The question a lane kill-guard asks before it lets an agent's kill command reach ``pid``:
     a kilo agent's shell was SIGTERMing detached gate runs. The running registry is the
     truth (pid and start time verified, so a reused pid does not match); a process
-    environment is not, since `/proc/<pid>/environ` never shows a later edit."""
+    environment is not, since `/proc/<pid>/environ` never shows a later edit.
+    Raises `UnreadableMarker` when a marker whose NAME carries ``pid`` is there and cannot be
+    read; one that vanished meanwhile is a run that ended."""
     root = Path(repo) / ".ddflow" / RUNS_DIR
     if pid <= 0 or not root.is_dir():
         return None
     for path in sorted(root.glob("*/*.running.*.json")):
         m = _read(path)
+        if m is None and path.name.endswith(f".running.{pid}.json") and path.exists():
+            raise UnreadableMarker(f"{path} cannot be read")
         if m is not None and m.pid == pid and H.same_host(m.host) and _is_live(m):
             return m
     return None
