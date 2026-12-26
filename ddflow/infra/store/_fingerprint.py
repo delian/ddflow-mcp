@@ -24,7 +24,7 @@ from ddflow import FORMAT_LEVEL, __version__
 
 from ...core import digest as D
 from ...core import textsim
-from . import _fold_sources
+from ._fold_sources import changed as changed_sources
 
 SCHEMA = 12
 #: A new value when the FOLD (how events become state) or the projection changes what an index
@@ -63,7 +63,7 @@ def code_fingerprint() -> str:
     nor publishes the index others use."""
     pkg = sys.modules[__package__]
     by_source = os.environ.get("DDFLOW_INDEX_KEY", "").strip().lower() == "source"
-    strays = _fold_sources.changed()
+    strays = changed_sources()
     if not by_source and (not strays or not _has_source()):
         # Explicit key (r-derived-cache-bounded): what the index holds, not what built it.
         return D.hasher(

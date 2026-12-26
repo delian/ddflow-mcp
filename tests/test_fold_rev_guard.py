@@ -43,15 +43,12 @@ def key(monkeypatch):
     monkeypatch.delenv("DDFLOW_INDEX_KEY", raising=False)
 
     def of(tree: Path) -> str:
-        monkeypatch.setattr(FS, "changed", lambda real=FS.changed: _real_changed(tree))
+        monkeypatch.setattr(FP, "changed_sources", lambda: FS.changed(tree))
         S.code_fingerprint.cache_clear()
         return S.code_fingerprint()
 
     yield of
     S.code_fingerprint.cache_clear()
-
-
-_real_changed = FS.changed
 
 
 def test_the_fold_is_the_one_fold_rev_was_declared_for():
@@ -192,7 +189,7 @@ def test_the_key_did_not_change_with_this_guard(monkeypatch):
     from ddflow.core import textsim
 
     monkeypatch.delenv("DDFLOW_INDEX_KEY", raising=False)
-    monkeypatch.setattr(FS, "changed", dict)
+    monkeypatch.setattr(FP, "changed_sources", dict)
     monkeypatch.setattr(S, "FOLD_REV", "1")
     S.code_fingerprint.cache_clear()
     want = D.hasher(f"{S.SCHEMA}/{1}/{textsim.VERSION}/{FORMAT_LEVEL}".encode()).hexdigest()[:16]
