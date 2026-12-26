@@ -8,8 +8,16 @@ from __future__ import annotations
 import re
 import shlex
 
+import pytest
 from conftest import run_cli
-from test_approvals_harness import _file, _state, cfg, log  # noqa: F401 -- fixtures, used by name
+from test_approvals_harness import (  # noqa: F401 -- fixtures, used by name
+    _answered,
+    _asked,
+    _file,
+    _transcript,
+    cfg,
+    log,
+)
 
 from ddflow.config import Config
 from ddflow.services.approvals import harness as H
@@ -41,7 +49,7 @@ def test_the_choice_says_what_it_allows_for_whom_and_how_long(log, cfg):
 
 def test_every_rule_it_switches_on_is_said_with_its_command():
     """A rule added to the choice cannot ship without its words, and the words keep its limits."""
-    assert set(WC.ALLOWS) == set(WC.WINDOW_CHOICE_POLICY)
+    assert set(WC.ALLOWS) == set(PO.RULES)  # any rule: a machine's own list may name each
     text = WC.description(Config())
     for rule in WC.WINDOW_CHOICE_POLICY:
         assert PO.RULES[rule].verb in text, rule
@@ -52,7 +60,10 @@ def test_every_rule_it_switches_on_is_said_with_its_command():
 def test_the_numbers_are_the_projects_own(cfg):
     cfg.approvals.policy_max_uses, cfg.approvals.policy_unavailable_runs = 7, 5
     text = WC.description(cfg)
-    assert "at most 7 times for one item" in text and "could not be reached 5 times" in text
+    assert (
+        "at most 7 times for the same item and target" in text
+        and "could not be reached 5 times" in text
+    )
 
 
 def test_an_act_outside_the_projects_scope_is_not_claimed(cfg):
@@ -63,25 +74,63 @@ def test_an_act_outside_the_projects_scope_is_not_claimed(cfg):
     assert "claim.force" not in text and "complete an item" not in text
 
 
-def test_the_way_out_it_names_closes_the_window(log, cfg, repo, monkeypatch):
-    """Revoking is refused once the approval is spent, so that is not the way it may name."""
+def _chosen(log, cfg, repo) -> None:
+    """The person picks the 24-hour choice, and the lane attests it."""
+    row = _file(log, cfg)
+    pick = _answered(row["text"], H.window_label(row["id"]))
+    _transcript(cfg, "s1", [_asked(row["text"]), pick])
+    ok, message = H.attest(log, cfg, row["id"], repo=repo)
+    assert ok, message
+
+
+def _rules_said(text: str) -> set[str]:
+    return {r for r, words in WC.ALLOWS.items() if words.split("{")[0].split(" (")[0] in text}
+
+
+@pytest.mark.parametrize("own", [None, ["claim_unavailable", "pins_regenerate"], []])
+def test_it_claims_the_rules_that_are_on_after_the_choice(log, cfg, repo, own):
+    """A machine's own list wins over the one the choice writes, so that list is what it says."""
+    run_cli(repo, "init")
+    if own is not None:
+        local = repo / ".ddflow" / "local" / "config.toml"
+        local.parent.mkdir(parents=True, exist_ok=True)
+        verbs = ["claim.force", "complete.force", "pins.regenerate", "gate.skip.failed_review"]
+        local.write_text(
+            f"[approvals]\npolicy = {own}\nstanding_verbs = {verbs}\n".replace("'", '"')
+        )
+    said = _rules_said(WC.description(Config.load(repo)))
+    _chosen(log, cfg, repo)
+    now = Config.load(repo)
+    fires = {r for r in now.approvals.policy if PO.RULES[r].verb in now.approvals.standing_verbs}
+    assert said == fires
+
+
+@pytest.mark.parametrize("own", [None, ["claim_unavailable"]])
+def test_the_way_out_it_names_leaves_no_rule_on(log, cfg, repo, monkeypatch, own):
+    """Run as printed, in the layer that wins; revoking is refused once the approval is spent."""
     run_cli(repo, "init")
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
-    (command,) = re.findall(r"`(ddflow config [^`]*)`", WC.description(cfg))
-    code, out, err = run_cli(repo, "config", "--set", "approvals.policy", "accept_baseline_red")
-    assert code == 0, out + err
-    assert Config.load(repo).approvals.policy == ["accept_baseline_red"]
+    if own is not None:
+        code, out, err = run_cli(repo, "config", "--set", "approvals.policy", *own, "--local")
+        assert code == 0, out + err
+    _chosen(log, cfg, repo)
+    text = WC.description(Config.load(repo))
+    (command,) = re.findall(r"`(ddflow config [^`]*)`", text)
+    assert Config.load(repo).approvals.policy
     code, out, err = run_cli(repo, *shlex.split(command)[1:])
     assert code == 0, out + err
     assert Config.load(repo).approvals.policy == []
-    assert "revoke" not in WC.description(cfg)
+    assert "revoke" not in text
 
 
-def test_a_rule_that_is_on_already_is_not_hidden(cfg):
-    """An open window wakes every standing rule that is on, not only those the choice adds."""
-    assert "skip_exhausted_rounds_triaged" in WC.description(cfg)  # shipped on
-    cfg.approvals.policy = []
-    assert "Other standing rules" not in WC.description(cfg)
+def test_a_list_held_in_the_environment_names_the_variable(repo, monkeypatch):
+    """No settings command beats it, so none may be offered as the way out."""
+    run_cli(repo, "init")
+    monkeypatch.setenv("DDFLOW_APPROVALS_POLICY", "claim_unavailable")
+    held = Config.load(repo)
+    assert held.approvals.policy == ["claim_unavailable"]
+    text = WC.description(held)
+    assert "DDFLOW_APPROVALS_POLICY" in text and "ddflow config" not in text
 
 
 def test_it_stays_short_enough_to_be_read(cfg):

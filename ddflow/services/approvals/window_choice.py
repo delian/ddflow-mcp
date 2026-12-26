@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ...config import Config
 from ...core import clock
 from . import policy as PO
@@ -27,34 +29,53 @@ WINDOW_SEP = "; standing window: "
 ENABLED = "enabled"
 
 
-#: What each rule of the choice lets an agent do, for the person who decides: the act and its limit.
+#: What each standing rule lets an agent do, for the person who decides: the act and its limit.
 ALLOWS = {
     "claim_unavailable": "take over an item from an agent whose lease has run out",
     "complete_unavailable": "complete an item although required checks could not run, ran only in "
     "part or were skipped (never over a check that failed)",
     "skip_after_unavailable": "skip a failed review whose reviewer could not be reached {runs} times",
+    "skip_exhausted_rounds_triaged": "skip a failed review whose rounds are used up and whose every "
+    "finding has a verdict (you are told of each)",
     "accept_baseline_red": "accept a check that is red only from tests that already fail on the base "
     "branch",
+    "pins_snapshot": "re-record a snapshot of expected behaviour, for a small change inside the "
+    "item's own files",
+    "pins_regenerate": "re-record a generated file you listed, once for an item",
 }
+#: The layers above the committed file the choice is written to: a value from one of them wins.
+_ABOVE_FILE = ("local", "env")
+
+
+def _after(cfg: Config, knob: str, chosen: Any) -> Any:
+    """What `[approvals].<knob>` is once the choice wrote ``chosen`` to the committed file."""
+    own = cfg.sources.get(f"approvals.{knob}", "").startswith(_ABOVE_FILE)
+    return getattr(cfg.approvals, knob) if own else chosen
 
 
 def description(cfg: Config) -> str:
     """The choice in the person's words: what it allows, for whom, how long, how often, the way out.
-    A rule whose command is not in `[approvals].standing_verbs` never fires, so it is not claimed."""
-    on = [r for r in WINDOW_CHOICE_POLICY if PO.RULES[r].verb in cfg.approvals.standing_verbs]
+    It tells the rules that will be on, which are the machine's own where that sets them, less
+    those whose command `[approvals].standing_verbs` does not list: they never fire."""
+    rules = _after(cfg, "policy", WINDOW_CHOICE_POLICY)
+    on = [r for r in rules if r in PO.RULES and PO.RULES[r].verb in cfg.approvals.standing_verbs]
+    if not on:
+        return "Approve this command. Nothing more: this project's settings switch every rule off."
     acts = "; ".join(
         f"{ALLOWS[r].format(runs=cfg.approvals.policy_unavailable_runs)} ({PO.RULES[r].verb})"
         for r in on
     )
-    others = [r for r in cfg.approvals.policy if r not in WINDOW_CHOICE_POLICY]
-    woken = (
-        f" Other standing rules that are on now may act too: {', '.join(others)}." if others else ""
-    )
+    hours = _after(cfg, "standing_window_s", WINDOW_CHOICE_HOURS * 3600) / 3600
+    held = cfg.sources.get("approvals.policy", "")
+    way = "run `ddflow config --set approvals.policy '[]'"
+    way += f"{' --local' if held.startswith('local') else ''}` in your own terminal"
+    if held.startswith("env"):
+        way = "take DDFLOW_APPROVALS_POLICY out of the environment ddflow runs in"
     return (
-        f"Approve this command. Also, for {WINDOW_CHOICE_HOURS} hours from now, let every agent in "
-        f"this project do these without asking you, each at most {cfg.approvals.policy_max_uses} "
-        f"times for one item: {acts}.{woken} Each use is listed in `ddflow approvals log`. To end it "
-        "sooner, run `ddflow config --set approvals.policy '[]'` in your own terminal."
+        f"Approve this command. Also, for {hours:g} hours from now, let every agent in this project "
+        f"do these without asking you, each at most {cfg.approvals.policy_max_uses} times for the "
+        f"same item and target: {acts}. Each use is listed in `ddflow approvals log`. To end it "
+        f"sooner, {way}."
     )
 
 
