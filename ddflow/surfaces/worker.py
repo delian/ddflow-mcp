@@ -117,7 +117,7 @@ def server_handler(repo: Path) -> Handler:
         if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
             due, srv.snapshot_due = srv.snapshot_due, None
             with contextlib.suppress(OSError, ValueError):  # a cache never costs the answer
-                _snapfast.write_after(srv, due, digest_for)
+                _snapfast.write_after(srv, due)
         return reply
 
     return handle
@@ -125,8 +125,7 @@ def server_handler(repo: Path) -> Handler:
 
 def live_digest(repo: Path) -> str:
     """The interface digest of the code this worker runs (all tiers and the facade)."""
-    surfaces = D.live_surfaces(Server(repo))
-    return D.digest({"surfaces": {k: D.digest(v) for k, v in sorted(surfaces.items())}})
+    return D.surfaces_digest(Server(repo))
 
 
 def _internal_error(msg: dict[str, Any], exc: BaseException) -> dict[str, Any] | None:

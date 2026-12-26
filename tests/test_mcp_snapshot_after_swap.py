@@ -14,6 +14,7 @@ from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import snapshot as S
 from ddflow.mcpshim import swap as SW
 from ddflow.surfaces import worker as W
+from ddflow.surfaces.mcp import _snapfast
 
 OLD = {"tools": [{"name": "old"}], "prompts": [{"name": "old"}]}
 
@@ -175,13 +176,19 @@ def test_a_restart_hands_on_which_interface_the_snapshot_was_of(tmp_path, monkey
     assert shim.restart.state()["digest"] == "then"
 
 
-def test_the_snapshot_a_worker_writes_names_the_interface_its_hello_names(tmp_path):
+@pytest.mark.parametrize("through", ["worker", "a server without a shim"])
+def test_every_snapshot_names_the_interface_a_workers_hello_names(tmp_path, through):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / ".ddflow").mkdir()
     (tmp_path / ".ddflow" / "config.toml").write_text("")
     params = {"protocolVersion": "2025-11-25", "clientInfo": {"name": "scripted"}}
     msg = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
-    W.server_handler(tmp_path)({}, msg, lambda _note: None)
+    if through == "worker":
+        W.server_handler(tmp_path)({}, msg, lambda _note: None)
+    else:
+        server = W.Server(tmp_path)
+        assert server.handle(msg) and _snapfast.write_after(server, server.snapshot_due)
+        assert server.tier == W.Server(tmp_path).tier, "the live server is left alone"
     data = S.read(tmp_path)
     assert data is not None and data["interface"] == W.live_digest(tmp_path) != data["digest"]
 
@@ -200,10 +207,10 @@ def test_a_digest_that_cannot_be_computed_never_costs_the_answer(tmp_path, monke
     (tmp_path / ".ddflow").mkdir()
     (tmp_path / ".ddflow" / "config.toml").write_text("")
 
-    def broken(_repo):
+    def broken(_server):
         raise RuntimeError("no such surface")
 
-    monkeypatch.setattr(W, "live_digest", broken)
+    monkeypatch.setattr(W.D, "live_surfaces", broken)
     params = {"protocolVersion": "2025-11-25", "clientInfo": {"name": "scripted"}}
     msg = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
     assert W.server_handler(tmp_path)({}, msg, lambda _note: None)["result"]["instructions"]
