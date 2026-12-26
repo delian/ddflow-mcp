@@ -1,0 +1,2 @@
+bytes = 9260
+reason = "A new measurement: what each verb costs in log reads, folds and plans, counted in a child process and held by a baseline."

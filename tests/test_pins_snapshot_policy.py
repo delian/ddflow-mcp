@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -58,6 +59,7 @@ def proj(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "snaps/**")
     code, _o, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")
     assert code == 0, err
+    open_window(repo)
     return repo
 
 

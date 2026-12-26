@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.guard_grace_s"
+new = "60"
+why = "How long a lane's guard may take to show that it runs depends on how fast the host starts a process. (B478b52204e)"
+effect = "Additive: a new check of spawned lanes uses it; no existing setting changes."
+impact = "additive"

@@ -1,0 +1,66 @@
+# What each verb costs, measured by tests/perf/test_verb_counters.py (PF-verb-read-counters).
+#
+# reads: whole-log reads that looked at the shards (a second one in a command may parse only what
+#        was appended since the first, but it still visits every shard)
+# folds: State constructions from the whole log
+# plans: planner runs
+#
+# A counter a row leaves out is not exercised by that verb; it is a regression when it appears.
+#
+# These only go DOWN: a verb that costs more fails; one that costs less passes and warns with the
+# line to put here, which keeps the gain. Raising a row is the operator's decision.
+# `named` has DDFLOW_AGENT set; `unnamed` makes ddflow work out who is calling.
+
+[verbs]
+"attest, named" = { reads = 1, folds = 1 }
+"attest, unnamed" = { reads = 1, folds = 1 }
+"brief, named" = { reads = 1, folds = 3, plans = 1 }
+"brief, unnamed" = { reads = 2, folds = 3, plans = 1 }
+"bug search, named" = { reads = 1, folds = 1 }
+"bug search, unnamed" = { reads = 1, folds = 1 }
+"coordinator-report, named" = { reads = 1, folds = 1, plans = 1 }
+"coordinator-report, unnamed" = { reads = 1, folds = 1, plans = 1 }
+"doctor, named" = { reads = 7, folds = 4, plans = 2 }
+"doctor, unnamed" = { reads = 7, folds = 4, plans = 2 }
+"gate record, named" = { reads = 1, folds = 2 }
+"gate record, unnamed" = { reads = 2, folds = 2 }
+"gate status, named" = { reads = 1, folds = 1 }
+"gate status, unnamed" = { reads = 1, folds = 1 }
+"hook pre_tool, named" = {  }
+"hook pre_tool, unnamed" = {  }
+"hook prompt, named" = { reads = 3 }
+"hook prompt, unnamed" = { reads = 4, folds = 1 }
+"list bug, named" = { reads = 1, folds = 1 }
+"list bug, unnamed" = { reads = 1, folds = 1 }
+"list phase, named" = { reads = 1, folds = 1, plans = 1 }
+"list phase, unnamed" = { reads = 1, folds = 1, plans = 1 }
+"list task, named" = { reads = 1, folds = 1 }
+"list task, unnamed" = { reads = 1, folds = 1 }
+"mcp start, named" = { reads = 3, folds = 3 }
+"mcp start, unnamed" = { reads = 3, folds = 3 }
+"mcp start and one show, named" = { reads = 13, folds = 11, plans = 1 }
+"mcp start and one show, unnamed" = { reads = 17, folds = 15, plans = 1 }
+"mcp start and two shows, named" = { reads = 14, folds = 12, plans = 1 }
+"mcp start and two shows, unnamed" = { reads = 20, folds = 18, plans = 1 }
+"next, named" = { reads = 1, folds = 1, plans = 1 }
+"next, unnamed" = { reads = 1, folds = 1, plans = 1 }
+"phase tasks, named" = { reads = 1, folds = 1 }
+"phase tasks, unnamed" = { reads = 1, folds = 1 }
+"plan request, named" = { reads = 1, folds = 1 }
+"plan request, unnamed" = { reads = 1, folds = 1 }
+"recall, named" = { reads = 2, folds = 1 }
+"recall, unnamed" = { reads = 2, folds = 1 }
+"search, named" = { reads = 1, folds = 1 }
+"search, unnamed" = { reads = 1, folds = 1 }
+"session list, named" = { reads = 1, folds = 1 }
+"session list, unnamed" = { reads = 1, folds = 1 }
+"session prompt, named" = { reads = 1, folds = 1 }
+"session prompt, unnamed" = { reads = 1, folds = 1 }
+"show, named" = { reads = 1, folds = 1 }
+"show, unnamed" = { reads = 1, folds = 1 }
+"show many, named" = { reads = 1, folds = 1 }
+"show many, unnamed" = { reads = 1, folds = 1 }
+"similar, named" = { reads = 1, folds = 1 }
+"similar, unnamed" = { reads = 1, folds = 1 }
+"status, named" = { reads = 1, folds = 1, plans = 1 }
+"status, unnamed" = { reads = 1, folds = 1, plans = 1 }

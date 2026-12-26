@@ -485,14 +485,16 @@ def _evidence_fields(
 
 def _failed_review_unanswered(it, gdef, gate: str, confirmed_only: bool) -> str:
     """Why ``gate``'s FAILED review outcome is still unanswered, or "" -- the empty
-    string for a gate with no reviewer too, so "a failed review stands" is ONE
+    string for a gate that is no review (`G.is_review`) too, so "a failed review stands" is ONE
     expression everywhere (roborev job 3680: the refusal below and the not-gated note
     above each computed `gdef is not None and gdef.reviewer and why` by hand).
     ``confirmed_only`` mirrors `unresolved_review_failure`'s: the refusal varies it,
     the note reads what a hard skip sees (always the False flavor past its guard)."""
-    if gdef is None or not gdef.reviewer:
+    if not G.is_review(gate, gdef):
         return ""
-    return GO.unresolved_review_failure(it, gate, confirmed_only=confirmed_only)
+    if confirmed_only:
+        return GO.unresolved_review_failure(it, gate, confirmed_only=True)
+    return GO.standing_failure(it, gate)
 
 
 def _not_gated_skip_note(warning, approval_stamp, it, gdef, gate, hard_skip) -> str:
@@ -552,10 +554,10 @@ def _agent_skip_refusal(
 
     DX-skip-failed-gate: a skip of any other REQUIRED gate that is FAILED is refused for
     everyone (`skip_over_failure_refusal`); a failure is recorded as one, or as unavailable."""
-    if hard_skip and not (gdef and gdef.reviewer):
+    if hard_skip and not G.is_review(gate, gdef):
         if why := OC.skip_over_failure_refusal(it, gate, item, required):
             return O.refused("gate.record", why, id=item, gate=gate, outcome=""), {}
-    if not (hard_skip or hand) or gdef is None or not gdef.reviewer:
+    if not (hard_skip or hand) or not G.is_review(gate, gdef):
         return None, {}
     why = _failed_review_unanswered(it, gdef, gate, confirmed_only=not hard_skip)
     marker = agent_marker(agent) if why else ""
@@ -567,12 +569,17 @@ def _agent_skip_refusal(
         if decision.ok:
             return None, decision.stamp
         route = " " + decision.message
+    again = (
+        f"re-run `ddflow review {item} --gate {gate}`"
+        if gdef and gdef.reviewer
+        else f"have the fixed commit reviewed (`roborev review <sha>`) and record {gate}"
+    )
     return (
         O.refused(
             "gate.record",
             f"{gate} failed ({why}); setting it aside past those findings is the operator's "
-            f"override, and this call is an agent's ({marker}). Fix and re-run "
-            f"`ddflow review {item} --gate {gate}`, or get the operator's approval.{route}",
+            f"override, and this call is an agent's ({marker}). Fix and "
+            f"{again}, or get the operator's approval.{route}",
             id=item,
             gate=gate,
             outcome="",
