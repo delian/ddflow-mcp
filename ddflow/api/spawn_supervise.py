@@ -324,9 +324,17 @@ class _GuardWatch:
     time after the first tool call the guard had to see. The operator's rule (Q152da67124): a lane
     with full access is stopped; any other goes on, shown as not guarded, and its starter is told."""
 
-    def __init__(self, repo: Path, e: Any, full_access: bool, stop: Any, done: threading.Event):
+    def __init__(
+        self,
+        repo: Path,
+        e: Any,
+        full_access: bool,
+        stop: Any,
+        done: threading.Event,
+        grace_s: float,
+    ) -> None:
         self._repo, self._e, self._full, self._stop = repo, e, full_access, stop
-        self._done, self._watch = done, LH.watch(Path(e.home))
+        self._done, self._watch = done, LH.watch(Path(e.home), grace_s)
         self._timer: threading.Timer | None = None
 
     def event(self, ev: Any) -> None:
@@ -334,25 +342,26 @@ class _GuardWatch:
             return
         self._watch.event(ev, CLOCK.monotonic())
         if self._watch.asked_at is not None:
-            self._timer = threading.Timer(GD.GRACE_S, self.settle)
+            self._timer = threading.Timer(self._watch.grace_s, self.settle)
             self._timer.daemon = True
             self._timer.start()
 
     def settle(self) -> None:
         if self._done.is_set() or self._watch is None:
             return  # the run is over: it is not said of a lane that nobody can look at any more
-        verdict = self._watch.verdict(self._watch.asked_at + GD.GRACE_S)
+        verdict = self._watch.verdict(self._watch.asked_at + self._watch.grace_s)
+        why = GD.why(verdict)
         what = "it goes on, not guarded"
-        if verdict == GD.NOT_LOADED and self._full:  # first: no failed write may keep it running
+        if why and self._full:  # first: no failed write may keep it running
             what = "it has full access, so it was stopped"
-            self._stop(GD.SIGNAL, GD.SIGNAL, GD.WHY)
+            self._stop(GD.SIGNAL, GD.SIGNAL, why)
         try:
             with REG.locked(self._repo, self._e.lane):
                 REG.update(self._repo, self._e.lane, guard=verdict)
         except OSError as exc:  # a busy lock (LockTimeout) too: said, and the starter is still told
             sys.stderr.write(f"spawn: {self._e.lane}: guard {verdict}, not recorded: {exc}\n")
-        if verdict == GD.NOT_LOADED and self._e.master:
-            text = f"lane {self._e.lane}: {GD.WHY}; {what}. `ddflow spawn status {self._e.lane}`"
+        if why and self._e.master:
+            text = f"lane {self._e.lane}: {why}; {what}. `ddflow spawn status {self._e.lane}`"
             self._tell(text)
 
     def _tell(self, text: str) -> None:
@@ -491,7 +500,7 @@ def supervise(repo: Path, lane: str) -> int:
         stop("marker")
     wd = WD.Watchdog(cfg.lanes.run_idle_s, cfg.lanes.run_wall_s, CLOCK.monotonic())
     done = threading.Event()
-    guard = _GuardWatch(repo, e, t.full_access, stop, done)
+    guard = _GuardWatch(repo, e, t.full_access, stop, done, cfg.lanes.guard_grace_s)
 
     tee = Tee(
         driver,

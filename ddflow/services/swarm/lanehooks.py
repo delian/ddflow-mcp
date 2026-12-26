@@ -425,7 +425,7 @@ def prepare(
     return Prepared(s, agent, home, tuple(files), env, args, note)
 
 
-def watch(home: Path) -> GD.Watch | None:
+def watch(home: Path, grace_s: float) -> GD.Watch | None:
     """What tells whether the client runs the blocking hook written under ``home``, or None when the
     lane was given none (`detect`: it was never called guarded)."""
     m = _manifest(Path(home))
@@ -433,7 +433,8 @@ def watch(home: Path) -> GD.Watch | None:
         return None
     h = harnessreg.get(str(m.get("harness")))
     names = h.mcp.lane_hook_seen_as if h is not None else ()
-    return GD.Watch(GD.mark_path(Path(home), DIR_NAME), str(m.get("matcher") or ""), names)
+    mark = GD.mark_path(Path(home), DIR_NAME)
+    return GD.Watch(mark, grace_s, str(m.get("matcher") or ""), names)
 
 
 def listed(home: Path) -> list[Path]:

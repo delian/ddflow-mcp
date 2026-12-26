@@ -154,11 +154,15 @@ claim is refused or raises puts the ended entry back as it was.
 
 ddflow writes its guard (a hook, or a plugin for opencode and kilo) into the lane's home, but only the
 client runs it. The guard's own command leaves a mark on every call. When a tool call that the guard had
-to see goes by in the lane's stream and no mark is there a minute later, the guard did not run:
+to see goes by in the lane's stream and no mark is there `lanes.guard_grace_s` seconds later (default 60;
+raise it on a host that starts processes slowly), the guard did not run:
 
 - a lane with `full_access` is stopped (end class `unguarded`), since it may not start without a guard;
 - any other lane goes on, still checked at commit, and `spawn status` shows `guard not loaded`, the list
   `NOT GUARDED`; whoever started it gets a message.
+
+When the lane's home takes no file (a full disk), the mark cannot be left either: that is shown as `guard
+not proven`, never as a guard that did not run. A lane with `full_access` is stopped for it all the same.
 
 A lane whose client has no blocking hook at all (`detect`) was never called guarded and is not judged.
 

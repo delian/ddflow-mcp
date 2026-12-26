@@ -117,9 +117,9 @@ MOVES: dict[str, tuple[str, str]] = {
         "ddflow lanes brief {lane}",
     ),
     UNGUARDED: (
-        "its client did not run ddflow's guard, so it was stopped: the client's version or its hook "
-        "settings are the cause; it stops again until that is repaired. Give the item to another "
-        "client meanwhile",
+        "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
+        "whether the client (its version, its hook settings) or a home that takes no file is the "
+        "cause; it stops again until that is repaired. Give the item to another client meanwhile",
         "ddflow spawn status {lane}",
     ),
     LEASE_LOST: (

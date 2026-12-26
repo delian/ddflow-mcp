@@ -4,7 +4,6 @@ the check command leaves a mark; a tool call the guard had to see, with no mark,
 from __future__ import annotations
 
 import json
-import subprocess
 import threading
 from types import SimpleNamespace as NS
 
@@ -12,6 +11,7 @@ import pytest
 from test_lane_hooks import _isolated_git, approved, tree  # noqa: F401 -- fixtures
 
 from ddflow.api import spawn_supervise as S
+from ddflow.infra import proc as P
 from ddflow.services import inbox as IB
 from ddflow.services.lanes import ended as EN
 from ddflow.services.lanes import registry as REG
@@ -34,7 +34,7 @@ def ask_guard(home):
     """Run the check command as the client's hook does."""
     argv = json.loads((home / LH.DIR_NAME / LH.MANIFEST).read_text())["argv"]
     call = json.dumps({"tool_name": "bash", "tool_input": {"command": "ls"}, "cwd": str(home)})
-    return subprocess.run(argv, input=call, capture_output=True, text=True, timeout=120)
+    return P.capture(argv, timeout=120, input=call)
 
 
 def test_the_check_leaves_its_mark_and_a_new_launch_starts_without_one(tree):  # noqa: F811
@@ -68,14 +68,14 @@ def test_the_consented_plugin_text_is_unchanged(tree):  # noqa: F811
 
 def test_the_guard_is_judged_a_grace_time_after_the_first_call_it_had_to_see(tree):  # noqa: F811
     home = prepared(tree)
-    w = LH.watch(home)
+    w = LH.watch(home, 60)
     w.event(NS(event="usage", fields={}), 0.0)
     assert w.verdict(1e6) == "", "no tool was called"
     w.event(tool(), 10.0)
     w.event(tool(), 50.0)
-    assert w.verdict(10.0 + GD.GRACE_S - 1) == ""
-    assert w.verdict(10.0 + GD.GRACE_S) == GD.NOT_LOADED
-    w = LH.watch(home)
+    assert w.verdict(69.0) == ""
+    assert w.verdict(70.0) == GD.NOT_LOADED
+    w = LH.watch(home, 60)
     w.event(tool(), 10.0)
     ask_guard(home)
     assert w.verdict(11.0) == GD.LOADED
@@ -83,12 +83,12 @@ def test_the_guard_is_judged_a_grace_time_after_the_first_call_it_had_to_see(tre
 
 def test_a_client_that_asks_about_some_tools_is_judged_by_those_only(tree):  # noqa: F811
     home = prepared(tree, "claude")
-    w = LH.watch(home)
+    w = LH.watch(home, 60)
     w.event(tool("Read"), 1.0)
     assert w.asked_at is None
     w.event(tool("Edit"), 2.0)
     assert w.asked_at == 2.0
-    w = GD.Watch(home / "m", "^Bash$|^apply_patch$", ("command_execution", "file_change"))
+    w = GD.Watch(home / "m", 60, "^Bash$|^apply_patch$", ("command_execution", "file_change"))
     w.event(tool("web_search"), 1.0)
     assert w.asked_at is None
     w.event(tool("command_execution"), 2.0)
@@ -96,7 +96,7 @@ def test_a_client_that_asks_about_some_tools_is_judged_by_those_only(tree):  # n
 
 
 def test_a_lane_that_never_had_a_blocking_guard_is_not_judged(tree):  # noqa: F811
-    assert LH.watch(prepared(tree, "gemini")) is None
+    assert LH.watch(prepared(tree, "gemini"), 60) is None
 
 
 @pytest.mark.parametrize("full_access", [False, True])
@@ -108,10 +108,9 @@ def test_a_full_access_lane_is_stopped_and_any_other_goes_on_not_guarded(
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), item="X-1", master="coord", home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
     stops, done = [], threading.Event()
     e = REG.read(repo, "lane-x")
-    w = S._GuardWatch(repo, e, full_access, lambda *a: stops.append(a), done)
+    w = S._GuardWatch(repo, e, full_access, lambda *a: stops.append(a), done, 0.05)
     w.event(tool())
     w._timer.join(10)
     assert REG.read(repo, "lane-x").guard == GD.NOT_LOADED
@@ -126,9 +125,13 @@ def test_a_lane_whose_guard_ran_is_left_alone(tree, monkeypatch):  # noqa: F811
     home = prepared(tree)
     ask_guard(home)
     REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
     w = S._GuardWatch(
-        repo, REG.read(repo, "lane-x"), True, lambda *a: pytest.fail("stopped"), threading.Event()
+        repo,
+        REG.read(repo, "lane-x"),
+        True,
+        lambda *a: pytest.fail("stopped"),
+        threading.Event(),
+        0.05,
     )
     w.event(tool())
     w._timer.join(10)
@@ -150,9 +153,8 @@ def test_the_supervisor_shows_every_stream_event_to_the_guard_watch(tree, monkey
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
     stops, done = [], threading.Event()
-    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), True, lambda *a: stops.append(a), done)
+    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), True, lambda *a: stops.append(a), done, 0.05)
     stream = [NS(event="started", fields={}, seq=0), tool()]
     driver = NS(events=lambda _h, _idle=None: iter(stream))
     tee = S.Tee(driver, repo, "lane-x", 10_000, S._heard(WD.Watchdog(0, 0, 0.0), w))
@@ -161,14 +163,57 @@ def test_the_supervisor_shows_every_stream_event_to_the_guard_watch(tree, monkey
     assert stops, "the lane went on unguarded"
 
 
+@pytest.mark.parametrize("full_access", [False, True])
+def test_a_home_that_takes_no_file_is_not_called_an_unloaded_guard(
+    tree,  # noqa: F811
+    full_access,
+):
+    """The guard ran but could not leave its mark: that is said as it is. A full-access lane is
+    stopped all the same, for nothing shows that it is guarded."""
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    stops = []
+    w = S._GuardWatch(
+        repo,
+        REG.read(repo, "lane-x"),
+        full_access,
+        lambda *a: stops.append(a),
+        threading.Event(),
+        0.05,
+    )
+    (home / LH.DIR_NAME).chmod(0o500)
+    try:
+        assert ask_guard(home).returncode == 0
+        w.event(tool())
+        w._timer.join(10)
+    finally:
+        (home / LH.DIR_NAME).chmod(0o700)
+    assert REG.read(repo, "lane-x").guard == GD.UNPROVEN
+    assert [a[2] for a in stops] == ([GD.why(GD.UNPROVEN)] if full_access else [])
+    (told,) = IB.pending(repo, "coord")
+    assert "cannot be told" in told.text and GD.WHY not in told.text
+
+
+def test_the_grace_time_is_the_operators_to_set(tree):  # noqa: F811
+    from ddflow.config import Config
+
+    repo, _wt, _home = tree
+    assert Config.load(repo).lanes.guard_grace_s == 60
+    w = LH.watch(prepared(tree), 300)
+    w.event(tool(), 0.0)
+    assert w.verdict(299.0) == "" and w.verdict(300.0) == GD.NOT_LOADED
+
+
 def test_a_run_that_ended_meanwhile_is_not_judged(tree, monkeypatch):  # noqa: F811
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
     done = threading.Event()
     done.set()
-    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), True, lambda *a: pytest.fail("stopped"), done)
+    w = S._GuardWatch(
+        repo, REG.read(repo, "lane-x"), True, lambda *a: pytest.fail("stopped"), done, 0.05
+    )
     w.event(tool())
     w._timer.join(10)
     assert REG.read(repo, "lane-x").guard == "" and not IB.pending(repo, "coord")
@@ -179,7 +224,6 @@ def test_the_end_of_a_run_waits_for_a_judgement_under_way(tree, monkeypatch):  #
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), state=REG.RUNNING, home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
     judging, write = threading.Event(), REG.write
 
     def slow(entry, **kw):
@@ -190,7 +234,7 @@ def test_the_end_of_a_run_waits_for_a_judgement_under_way(tree, monkeypatch):  #
 
     monkeypatch.setattr(REG, "write", slow)
     done = threading.Event()
-    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), False, lambda *a: None, done)
+    w = S._GuardWatch(repo, REG.read(repo, "lane-x"), False, lambda *a: None, done, 0.05)
     w.event(tool())
     assert judging.wait(10)
     monkeypatch.setattr(S.BS, "enforce", lambda *a, **k: NS(outcome="", interrupts=0))
@@ -211,7 +255,6 @@ def test_a_busy_registry_never_keeps_an_unguarded_full_access_lane_running(
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
 
     def busy(*_a):
         raise REG.LockTimeout(repo, 0.0)
@@ -219,7 +262,7 @@ def test_a_busy_registry_never_keeps_an_unguarded_full_access_lane_running(
     monkeypatch.setattr(REG, "locked", busy)
     stops = []
     e = REG.read(repo, "lane-x")
-    w = S._GuardWatch(repo, e, True, lambda *a: stops.append(a), threading.Event())
+    w = S._GuardWatch(repo, e, True, lambda *a: stops.append(a), threading.Event(), 0.05)
     w.event(tool())
     w._timer.join(10)
     assert stops and IB.pending(repo, "coord")
@@ -235,7 +278,6 @@ def test_a_notice_the_inbox_does_not_take_goes_to_the_log(
     repo, _wt, _home = tree
     home = prepared(tree)
     REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
-    monkeypatch.setattr(GD, "GRACE_S", 0.05)
 
     def send(*_a, **_k):
         if refusal == "error":
@@ -244,7 +286,7 @@ def test_a_notice_the_inbox_does_not_take_goes_to_the_log(
 
     monkeypatch.setattr(IB, "send", send)
     e = REG.read(repo, "lane-x")
-    w = S._GuardWatch(repo, e, False, lambda *a: pytest.fail("stopped"), threading.Event())
+    w = S._GuardWatch(repo, e, False, lambda *a: pytest.fail("stopped"), threading.Event(), 0.05)
     w.event(tool())
     w._timer.join(10)
     said = capsys.readouterr().err
