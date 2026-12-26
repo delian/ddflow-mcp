@@ -69,8 +69,9 @@ def test_a_value_of_the_callers_environment_is_not_stored(
         ("SESSION_TOKEN", "opaque-value-here"),
         ("MY_SECRET", "/9j+slashfirst"),
         ("A_TOKEN", "abc1234"),
+        ("B_TOKEN", "s3cr3"),
     ],
-    ids=["a-session-token", "starts-with-a-slash", "seven-characters"],
+    ids=["a-session-token", "starts-with-a-slash", "seven-characters", "five-characters"],
 )
 def test_no_exemption_overrides_a_secret_name(
     repo: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
@@ -86,8 +87,10 @@ def test_ordinary_environment_values_stay_readable(
     monkeypatch.setenv("SOME_SESSION_ID", session)  # ddflow looks sessions up by it
     monkeypatch.setenv("BUILD_FLAVOUR", "release-candidate")
     monkeypatch.setenv("SHORT_TOKEN", "true")
-    stored = _stored(repo, f"release-candidate true {session}")
-    assert "release-candidate true" in stored and session in stored
+    monkeypatch.setenv("OTHER_TOKEN", "disabled")
+    monkeypatch.setenv("EMPTYISH_TOKEN", "1")
+    stored = _stored(repo, f"release-candidate true disabled 1 {session}")
+    assert "release-candidate true disabled 1" in stored and session in stored
 
 
 def test_the_shape_is_the_rule_gitleaks_runs() -> None:

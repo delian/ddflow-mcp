@@ -140,8 +140,10 @@ def shape_patterns() -> list[str]:
 _IDENTITY_WORDS = frozenset({"ACCOUNT", "EMAIL", "ORG", "ORGANIZATION", "TENANT", "UUID"})
 #: A shorter value is a flag or a count, and masking it would cut ordinary words out of a record.
 _MIN_VALUE = 8
-#: A secret-named variable's floor is lower: `true` and `false` still stay.
-_MIN_SECRET = 6
+#: What a secret-named variable holds when it is a switch, not a secret: masking these words would
+#: cut them out of every record. Anything else it holds goes, however short.
+_SWITCHES = frozenset({"", "0", "1", "disabled", "enabled", "false", "no", "none", "null", "off",
+                       "on", "true", "unset", "yes"})  # fmt: skip
 
 
 def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[str]:
@@ -154,7 +156,7 @@ def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[
     for name, value in environ.items():
         upper = name.upper()
         if any(f in upper for f in fragments):  # no exemption below overrides a secret's name
-            if len(value) >= _MIN_SECRET:
+            if value.strip().lower() not in _SWITCHES:
                 values.add(value)
         elif "SESSION" in upper or len(value) < _MIN_VALUE or value.startswith(("/", "~")):
             continue
