@@ -55,8 +55,7 @@ if TYPE_CHECKING:
 STATE_ENV = "DDFLOW_MCP_SHIM_STATE"
 #: The form of the handed-over state: another form is not adopted (and so fails the try).
 FORM = 1
-#: The notification a worker sends (as a `note`) to ask for a hard restart.
-#: The request only a shim on trial answers.
+#: The request a new shim on trial answers with the state it took over.
 CHECK = "ddflow/shim/restart-check"
 OFF, ON_UPGRADE, AUTO = RESTART_OFF, RESTART_ON_UPGRADE, RESTART_AUTO
 #: One environment string must stay far below the kernel's 128 KiB.
