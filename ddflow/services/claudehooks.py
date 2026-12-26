@@ -210,11 +210,17 @@ def _config(repo: Path) -> Config:
     return Config.load(primary, committed=None if same else Path(repo))
 
 
+def matcher_of(repo: Path, h: HookSpec) -> str | None:
+    """The matcher `h` is installed with: its row's, and the project's own write tools."""
+    if h.name == "pre-tool" and h.matcher:
+        return write_tool_matcher(h.matcher, _config(repo).locks.write_tools)
+    return h.matcher
+
+
 def install_spec(repo: Path, h: HookSpec) -> str:
-    """Add (or refresh) `h` in its settings file."""
-    matcher = h.matcher
-    if h.name == "pre-tool" and matcher:
-        matcher = write_tool_matcher(matcher, _config(repo).locks.write_tools)
+    """Add (or refresh) `h` in its settings file. The matcher of one already there stays
+    (`hook_matcher.widen` is the person's)."""
+    matcher = matcher_of(repo, h)
     return install(
         repo,
         command(h),
