@@ -271,7 +271,11 @@ def cancel_body(out, _a) -> dict:
 
 
 def cancel_text(out, a) -> str:
-    lines = [f"{a['id']}.{a['gate']}: the run was cancelled and is recorded unavailable"]
+    lines = [
+        f"{a['id']}: the review was cancelled; each gate it was for keeps what reviewers finished"
+        if out.data["outcome"] == "cancelled"
+        else f"{a['id']}.{a['gate']}: the run was cancelled and is recorded unavailable"
+    ]
     if out.data["killed"]:
         lines.append(f"  processes it left behind, killed: {out.data['killed']}")
     if out.data["left"]:
