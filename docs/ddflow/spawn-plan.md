@@ -150,6 +150,27 @@ run that never started, which also frees the claim and is not counted against `s
 `spawn resume <lane>` (or, with no session, a fresh `spawn --run`) is the next call. A `resume` whose
 claim is refused or raises puts the ended entry back as it was.
 
+## Is the lane really guarded?
+
+ddflow writes its guard (a hook, or a plugin for opencode and kilo) into the lane's home, but only the
+client runs it. The guard's own command leaves a mark on every call. When a tool call that the guard had
+to see goes by in the lane's stream and no mark is there `lanes.guard_grace_s` seconds later (default 60;
+raise it on a host that starts processes slowly), the guard did not run:
+
+- a lane with `full_access` is stopped (end class `unguarded`), since it may not start without a guard;
+- any other lane goes on, still checked at commit, and `spawn status` shows `guard not loaded`, the list
+  `NOT GUARDED`; whoever started it gets a message.
+
+The mark is a file made at the launch; the guard only dates it, so a full disk does not prevent it. When
+the file is gone or cannot be changed (a read-only home), or the launch's record of the guard is lost,
+that is shown as `guard not proven`, never as a guard that did not run. A lane with `full_access` is
+stopped for it all the same.
+
+A run that ends by itself with exit 0 before that time is judged at its end; one that crashed or was
+stopped so early is not, since the check may have been cut off.
+
+A lane whose client has no blocking hook at all (`detect`) was never called guarded and is not judged.
+
 ## Results back to the master (AA-spawn-result)
 
 `ddflow spawn status <lane> --result` adds the lane's `result`; `ddflow spawn wait <lane> [--timeout S]`
