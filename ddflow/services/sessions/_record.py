@@ -12,8 +12,8 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Iterable
-from pathlib import Path
 
+from ...adapters import fs as FS
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
@@ -62,7 +62,7 @@ def _cfg_of(log: EventLog) -> Config:
 def _cwd() -> str:
     """The caller's working directory, or blank when that directory no longer exists."""
     try:
-        return str(Path.cwd())
+        return str(FS.DEFAULT.cwd())
     except OSError:
         return ""
 
