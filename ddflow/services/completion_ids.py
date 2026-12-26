@@ -24,6 +24,10 @@ import sqlite3
 
 #: A file name that is an index (hex fingerprint), not a sidecar or a rebuild temp.
 INDEX_NAME = re.compile(r"^index\.db-[0-9a-f]{6,}$")
+#: The index schemas whose tables and state columns are read right here (`infra.store.SCHEMA`; a
+#: test holds this version's among them). The newest index may be another version's, whose columns
+#: can mean something else: a wrong state is worse than no candidate.
+SCHEMAS = ("11", "12")
 DEFAULT_LIMIT = 200
 #: Columns that hold a record's state, in the order they are preferred.
 STATE_COLUMNS = ("state", "status")
@@ -220,6 +224,14 @@ def _query_ids(con, prefix, kind, state, limit) -> list[str]:
     return sorted(set(ids))[:limit]
 
 
+def _known(con) -> bool:
+    """Whether the index says that it is of a schema in `SCHEMAS`: one that says nothing is not."""
+    if not con.execute("select 1 from sqlite_master where name = 'meta'").fetchone():
+        return False
+    row = con.execute("select v from meta where k = 'schema'").fetchone()
+    return row is not None and str(row[0]) in SCHEMAS
+
+
 def _guard(fn, index, *args):
     """Run ``fn(con, *args)`` against the index; [] on any failure at all."""
     try:
@@ -228,7 +240,7 @@ def _guard(fn, index, *args):
             return []
         con = _connect(path)
         try:
-            return fn(con, *args)
+            return fn(con, *args) if _known(con) else []
         finally:
             con.close()
     except Exception:

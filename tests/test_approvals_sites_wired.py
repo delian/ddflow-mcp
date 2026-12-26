@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.core.handlers.asks import asks_of
@@ -223,6 +224,7 @@ def test_a_standing_policy_claim_force_over_an_empty_approval_still_lands(proj, 
         "T1",
         {"holder": "gone", "at": 0.0, "ttl_s": 1, "globs": ["t.py"]},
     )
+    open_window(proj)
 
     calls = []
 
