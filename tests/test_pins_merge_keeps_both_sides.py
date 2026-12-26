@@ -332,6 +332,41 @@ def test_text_both_sides_reworded_is_a_conflict_that_says_how_to_settle_it():
     assert "`ddflow pins regenerate`" in marker
 
 
+@pytest.mark.parametrize("swap", [False, True], ids=["they reworded", "we reworded"])
+def test_a_reworded_total_and_a_changed_one_are_a_conflict_not_two_lines(swap):
+    """The rows say 4, the new sentence was written of 3: no side has the line to keep."""
+    counted = _text("All 4 knobs", *HEAD, "| `a` | 1 |", "| `x` | 1 |")
+    base = _text("All 3 knobs", *HEAD, "| `a` | 1 |")
+    worded = _text("There are 3 knobs", *HEAD, "| `a` | 1 |")
+    ours, theirs = (worded, counted) if swap else (counted, worded)
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    text = out.decode()
+    assert conflicted and "`ddflow pins regenerate`" in text
+    first, second = text.index("All 4 knobs"), text.index("There are 3 knobs")
+    assert min(first, second) < text.index("=======") < max(first, second)
+    assert text.count("| `x` | 1 |") == 1
+
+
+def test_a_total_one_side_reworded_and_the_other_left_alone_takes_the_new_words():
+    base = _text("All 3 knobs", *HEAD, "| `a` | 1 |")
+    ours = _text("All 3 knobs", *HEAD, "| `a` | 2 |")
+    theirs = _text("There are 3 knobs", *HEAD, "| `a` | 1 |")
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    assert (out.decode(), conflicted) == (
+        _text("There are 3 knobs", *HEAD, "| `a` | 2 |"),
+        False,
+    )
+
+
+def test_a_page_that_only_quotes_the_advice_is_no_conflict(tmp_path):
+    """The words of the marker in prose are prose: the merge is clean and says nothing."""
+    files = []
+    for name, rows in (("ours", {"a.new": "x"}), ("base", {}), ("theirs", {"c.new": "y"})):
+        (tmp_path / name).write_text(_page(BASE | rows, f"It ends with: {T.SETTLE}"))
+        files.append(str(tmp_path / name))
+    assert PM.merge_driver(files) == 0
+
+
 def test_the_command_it_names_settles_it():
     """`pins regenerate` takes a side of a conflict in a generated region, then re-records: what it
     is left with must not read as edited by hand, which the recipe refuses to rewrite."""

@@ -45,6 +45,7 @@ _HUNK3 = re.compile(r"<{7} ours\n(.*?)\|{7} base\n(.*?)={7}\n(.*?)>{7} theirs\n"
 _OWN_LINES = re.compile(r"<!-- [^\n>]*-->\n(?:.*\n)?<!-- [^\n>]*-->", re.S)
 #: What a conflict in generated text says on its last line: the recipe settles it, not a person.
 SETTLE = "text ddflow generates; settle any other conflict, then `ddflow pins regenerate` writes it"
+_LAST = f">>>>>>> theirs: {SETTLE}\n"
 Name = Callable[[str], str]
 _NUMBER = re.compile(r"(?<![\w.])\d+(?![\w.])")
 _SHA = re.compile(r"(?<= sha=)[0-9a-f]+")
@@ -141,13 +142,19 @@ def _merged_rows(ours: list[str], base: list[str], theirs: list[str], name: Name
 
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
     """A hunk both sides wrote in a generated block, merged by `_merged_rows`. Text both reworded is
-    left a conflict: which of their lines replaced ours cannot be told."""
+    left a conflict: which of their lines replaced ours cannot be told. So is a line one side
+    reworded and the other gave a new count: the new words were written of the old one."""
     sides = [x.splitlines(keepends=True) for x in m.groups()]
-    kept = {name(x) for x in (*sides[0], *sides[2])}
+    names = [{name(x) for x in side} for side in sides]
+
+    def settled(line: str) -> bool:
+        """One side left it alone, or both still have it, perhaps with another count."""
+        return line in sides[0] or line in sides[2] or name(line) in names[0] & names[2]
+
     lost = ""
     mine, _, their = ("".join(x for x in side if not x.startswith("|")) for side in sides)
-    if mine != their and any(not x.startswith("|") and name(x) not in kept for x in sides[1]):
-        lost = f"<<<<<<< ours\n{mine}=======\n{their}>>>>>>> theirs: {SETTLE}\n"
+    if mine != their and not all(x.startswith("|") or settled(x) for x in sides[1]):
+        lost = f"<<<<<<< ours\n{mine}=======\n{their}{_LAST}"
         sides = [[x for x in side if x.startswith("|")] for side in sides]
     out = _merged_rows(*sides, name)
     rows_only = all(x.startswith("|") for x in out)
@@ -243,6 +250,11 @@ def _filled(text: str, sides: tuple[str, str, str]) -> str:
     return text
 
 
+def to_regenerate(text: str) -> bool:
+    """Whether a merge left ``text`` a conflict in what ddflow generates."""
+    return f"\n{_LAST}" in text
+
+
 def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool]:
     """(result, conflicted): the pin file's three versions merged. ``conflicted`` is true when
     the result holds conflict markers because of prose, or a generated block's text, both sides
@@ -265,7 +277,7 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
         text = _HUNK.sub(_counts_only, text)
         code = text.count("<<<<<<< ours\n")
     text = _filled(text, (o, b, t))
-    return text.encode(), code > 0 or SETTLE in text
+    return text.encode(), code > 0 or to_regenerate(text)
 
 
 def merge_into(ours: Path, base: Path, theirs: Path) -> bool:

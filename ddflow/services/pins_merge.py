@@ -19,7 +19,7 @@ from ..infra.fsio import atomic_write, replace_text
 from . import shared_files as SF
 from .enforce import command_line, hooks_dir
 from .pins import load_recipes, pin_files, regenerate
-from .pins_text import SETTLE, merge_into
+from .pins_text import SETTLE, merge_into, to_regenerate
 
 #: The merge driver's name in `.gitattributes` and `git config merge.<name>.driver`.
 DRIVER = "pinsregen"
@@ -41,7 +41,7 @@ def merge_driver(paths: str | list[str]) -> int:
         return 0
     if not merge_into(Path(ours), Path(base), Path(theirs)):
         return 0
-    if SETTLE.encode() in Path(ours).read_bytes():
+    if to_regenerate(Path(ours).read_text(encoding="utf-8", errors="replace")):
         _say(f"both sides reworded {SETTLE}")
     return 1
 
