@@ -147,7 +147,7 @@ def _lapse(repo, item):
 
     path = leasesnap.path_of(repo)
     data = json.loads(path.read_text())
-    data["leases"][item]["renewed_at"] = 1.0
+    data["data"]["leases"][item]["renewed_at"] = 1.0
     path.write_text(json.dumps(data))
 
 
