@@ -96,7 +96,7 @@ def test_a_recorded_source_edit_does_not_change_the_explicit_key(monkeypatch):
     unrecorded one does is in test_fold_rev_guard.py."""
     before = S.code_fingerprint()
     S.code_fingerprint.cache_clear()
-    monkeypatch.setattr(_fold_sources, "changed", list)
+    monkeypatch.setattr(_fold_sources, "changed", dict)
     monkeypatch.setattr(Path, "read_bytes", lambda self: b"edited core source")
     try:
         assert S.code_fingerprint() == before

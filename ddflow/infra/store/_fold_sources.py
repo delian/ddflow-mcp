@@ -48,12 +48,13 @@ def sources(root: Path = _ROOT) -> dict[str, str]:
     return {p.relative_to(root).as_posix(): file_hash(p) for p in found}
 
 
-def changed(root: Path = _ROOT) -> list[str]:
-    """The files that are not what was recorded, new and missing ones too; the record itself when
-    it cannot be read."""
+def changed(root: Path = _ROOT) -> dict[str, str]:
+    """The files that are not what was recorded, new and missing ones too; when the record cannot
+    be read, it and all of them. With what each holds now ("": gone, or unreadable)."""
     try:
         want = recorded(root)
     except (OSError, ValueError):
-        return [RECORD]
+        want = {RECORD: "unreadable"}
     have = sources(root)
-    return sorted(p for p in want.keys() | have.keys() if want.get(p) != have.get(p))
+    paths = sorted(want.keys() | have.keys())
+    return {p: have.get(p, "") for p in paths if want.get(p) != have.get(p)}

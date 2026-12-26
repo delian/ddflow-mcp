@@ -1,2 +1,2 @@
-bytes = 3120
+bytes = 3217
 reason = "New guard: the source of the fold is recorded, so changed fold code cannot use the shared index unseen."

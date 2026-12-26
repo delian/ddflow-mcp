@@ -23,7 +23,10 @@ REV = re.compile(r'^FOLD_REV = "([^"]*)"$', re.M)
 
 
 def write(root: Path = ROOT, *, new: bool = False) -> str:
-    """Record the source as it is; returns FOLD_REV."""
+    """Record the source as it is; returns FOLD_REV. Nothing is written when a file of it cannot
+    be read: a record with a gap would vouch for what nobody saw."""
+    if unread := sorted(path for path, digest in FS.sources(root).items() if not digest):
+        raise OSError(f"cannot read {', '.join(unread)}: nothing was recorded")
     home = root / "ddflow/infra/store/_fingerprint.py"
     text = home.read_text(encoding="utf-8")
     if new:
@@ -36,7 +39,12 @@ def write(root: Path = ROOT, *, new: bool = False) -> str:
 def main(argv: list[str]) -> int:
     verb = argv[0] if len(argv) == 1 else ""
     if verb in ("accept", "new"):
-        print(f'FOLD_REV = "{write(new=verb == "new")}", {len(FS.recorded(ROOT))} files recorded')
+        try:
+            rev = write(new=verb == "new")
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        print(f'FOLD_REV = "{rev}", {len(FS.recorded(ROOT))} files recorded')
         return 0
     if verb != "check":
         print(__doc__)
