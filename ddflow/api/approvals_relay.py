@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..core import outcome as O
 from ..core.model import fold
+from ..services.approvals import hints as HI
 from ..services.approvals import relay as RL
 from ..services.approvals import view as V
 from . import approvals_harness as AH
@@ -36,8 +37,15 @@ def _batch_text(data: dict, lines: list[str]) -> str:
             f" {data['more']} more wait: run this again after the answers." if data["more"] else ""
         )
         out.append(
-            "Put `input` to the person with AskUserQuestion, unaltered (each question carries "
-            "its request id and digest), then run `ddflow approvals relay --attest` (it attests "
+            "Post these requests to the person now, in a plain message, unaltered (each question "
+            "carries its request id and digest), and keep working. "
+            + HI.WHILE_OPEN.format(id="ID")
+            + f" ID is each of {', '.join(data['ids'])}."
+            + " `input` is for the dialog: put it in AskUserQuestion only when nothing else is left to do and your driver delta says ddflow reads its answers. Where "
+            "ddflow reads no chat answer, the person runs `ddflow approvals approve ID --digest DIGEST` "
+            "(or `deny`; for a question `ddflow approvals answer ID --text ANSWER`) in their own "
+            "terminal. After answers in the chat run `ddflow approvals relay --attest` "
+            "(it attests "
             f"each answered one, tidies, and prints the next batch).{more}\n"
             + json.dumps(data["input"], indent=2, ensure_ascii=False)
         )

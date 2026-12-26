@@ -9,7 +9,17 @@ Only the items below differ.
    `ddflow cadence` as the handoff. The one-request loop is the operator's; the
    within-request loop is yours.
 2. **Subagents.** Cline's `task` tool, one claimed item each.
-3. **Asking the operator.** The `question` tool.
+3. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'` (ITEM is the task that waits).
 4. **File references.** `@path`.
 5. **Where the rules live.** `.clinerules/` — a directory of Markdown files at the repo
    root, version-controlled. `ddflow adopt` writes **`.clinerules/ddflow.md`** with the
