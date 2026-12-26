@@ -9,3 +9,7 @@ ca9b217ca11acd0caa68d5feb18d2417b518f067:.ddflow/events/bl171-b175-b179.jsonl:ge
 01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:564
 01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:565
 01e9ad025870ea5925fc0c34bc71c1a815075df0:.ddflow/events/bf-2.jsonl:generic-api-key:567
+
+# Operator 2026-12-26 (Q5eead2c511: "narrow exception for that commit"): the one finding in the
+# unpushed commit 87f8dfec69; the line was cleared in 45b87cf1d5, history is not rewritten.
+87f8dfec69dfd7f20fc936fee7808dab1bf68203:.ddflow/events/impl-fastanswers.jsonl:cloud-account-identity-uuid:835
