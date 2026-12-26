@@ -102,7 +102,17 @@ answer already recorded (by an earlier settle) is messaged again but not recorde
 ## Standing rules (off by default, but one)
 
 `[approvals].policy` lists rules you switch on. One ships on: `skip_exhausted_rounds_triaged`
-(next section). Each is capped (`policy_max_uses` per item and
+(next section). None of them does anything until you open the standing window: choose
+`Approve <id> + standing window (24h)` when you answer a request of a routine command in chat. The
+window ends `standing_window_s` after that choice (the choice sets it to 24 hours). The option
+itself says what every agent may then do without asking you, and the way out:
+`ddflow config --set approvals.policy '[]'` at your terminal, with `--local` when this machine's own
+settings hold the list. When the environment holds it, no settings command beats it: set
+`DDFLOW_APPROVALS_POLICY='[]'` there, and do not just remove it, which uncovers the list the choice
+wrote. (`approvals revoke` works only until the approval is used.) Automatic approvals never open or
+extend it, and `doctor`, `approvals log` and the brief say when an open window ends and how many
+approvals it gave.
+Each rule is capped (`policy_max_uses` per item and
 target), bounded by the standing window (`standing_window_s`, at most 24 hours, over
 `standing_verbs`), recorded as `policy:<rule>` and never as you, and reported in `approvals log` and
 `doctor`. They cover T2 only: a rule is never applied to a verb that needs more than L1.
@@ -139,7 +149,7 @@ approval for you): "let agents regenerate the generated pin files without asking
 `ddflow config --local --set approvals.standing_verbs '["complete.force","claim.force","gate.skip.failed_review","approve.partial","pins.regenerate"]'`
 (over MCP: `ddflow_configure` with the same key and value); change the list with
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
-`doctor`. The rule has a standing window of its own (`standing_window_s`, opened by its first use and extended by each later one): its uses never open or extend the window of `complete.force` and the other rules, and the window choice in a chat answer is not offered for it.
+`doctor`. It works inside the same standing window as the other rules. The window choice is not offered on a pins request itself: make it on a request of another routine command. Keep at least one of those (such as `complete.force`) in `standing_verbs`: with only `pins.regenerate` there, no request ever offers the choice, so the window cannot be opened.
 
 ## The round-cap review skip (on by default)
 
@@ -163,7 +173,7 @@ review gate without asking you, only when ddflow verifies every condition from i
 - the skip is a plain skip (recorded `skipped`, never a hand-recorded pass or unavailable) and gives
   a reason.
 
-Any condition that fails leaves the request for you. It stays inside the standing window, at most
+Any condition that fails leaves the request for you. It works only inside a standing window you opened, at most
 `policy_max_uses` times per item and gate, is recorded as `policy:skip_exhausted_rounds_triaged`, and
 notifies you in `approvals log` and `doctor`.
 

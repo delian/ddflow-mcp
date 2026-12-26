@@ -25,7 +25,7 @@ def resources(repo: Path, *, agent: str = "") -> O.Outcome:
     probe = _PROBE_FACTORY(repo, repo / ".ddflow" / "worktrees")
     r = probe.read()
     cfg = Config.load(repo)
-    judged = pressure(r, RP.marks_from(cfg.schedule.signals, RP.section_of(cfg)))
+    judged = pressure(r, RP.marks_of(cfg))
     extra = {"level": judged.level, "signal": judged.signal, "hint": judged.hint}
     if all(getattr(r, f) is None for f in R.FIELDS):
         # nothing could be measured: "could not tell" is exit 2, never a quiet success
