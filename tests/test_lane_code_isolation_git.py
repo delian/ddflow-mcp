@@ -29,6 +29,7 @@ _files, _git, _run = S._files, S._git, S._run
         "for-each-ref",
         "stash list",
         "tag",
+        "tag --list -- x",
         "archive HEAD .gitignore",
         "ls-files -o",
         "var GIT_COMMITTER_IDENT",
@@ -59,6 +60,7 @@ def test_git_may_ask(lane, words):
         "branch x",
         "branch -D ddflow/T1",
         "tag x",
+        "tag -- --list",
         "config user.name y",
         "symbolic-ref HEAD refs/heads/x",
         "commit --allow-empty -m x",
@@ -203,6 +205,7 @@ def test_a_checkout_named_apart_is_what_counts(lane):
         "(L/'o6/.git/config').write_text('[core]\\nworktree = %s # x\\n' % P); "
         "g('reset', '--hard', cwd=L/'o6')",
         "g('clone', '-q', '-c', 'core.worktree=' + str(P), str(L/'o6'), str(L/'o6c'))",
+        "g('clone', '-q', '--config=core.worktree=' + str(P), str(L/'o6'), str(L/'o6d'))",
     ],
     ids=[
         "an included file",
@@ -211,6 +214,7 @@ def test_a_checkout_named_apart_is_what_counts(lane):
         "another section",
         "a comment",
         "a clone",
+        "a clone, attached",
     ],
 )
 def test_a_checkout_that_settings_may_name_is_not_trusted(lane, setting):
@@ -391,7 +395,7 @@ def test_files_are_merged_where_they_lie(lane):
     merge = "subprocess.run(['git', 'merge-file', '-q', %s, 'y', 'z'], cwd=L, check=True)"
     assert _run(lane, make + merge % "'x'") == "done"
     before = _files(lane[0])
-    for option in ("'-L', 'x'", "'-L', '--stdout'", "'--marker-size', '7'", "'--'"):
+    for option in ("'-L', 'x'", "'-Lupstream'", "'-L', '--stdout'", "'--marker-size', '7'", "'--'"):
         shared = f"{option}, str(P/'.ddflow/local/shared.json')"
         assert _run(lane, make + merge % shared).startswith("UnreviewedWrite"), option
     assert _files(lane[0]) == before

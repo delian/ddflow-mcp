@@ -153,7 +153,8 @@ _TAKES_NEXT = {
 def _prints(rest: list[str]) -> bool:
     """Whether `merge-file` prints the result: `-p`, alone or among other letters, `--stdout`."""
     options, _words = _split("merge-file", rest)
-    return any(o == "--stdout" or (o[1:2] != "-" and "p" in o) for o in options)
+    # What follows an "L" is a label (`-Lupstream`), whatever its letters.
+    return any(o == "--stdout" or (o[1:2] != "-" and "p" in o.partition("L")[0]) for o in options)
 
 
 def _written_files(verb: str, rest: list[str]) -> list[str]:
@@ -264,7 +265,9 @@ def _question(verb: str, rest: list[str], known: frozenset[str]) -> bool:
     asked, words, left = set(), [], iter(rest)
     for word in left:
         name, attached, _value = word.partition("=")
-        if not word.startswith("-"):
+        if word == "--":
+            words += left  # names from here on, whatever they look like
+        elif not word.startswith("-"):
             words.append(word)
         elif f"{name}=" in known:
             asked.add(name)

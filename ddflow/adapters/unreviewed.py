@@ -107,7 +107,7 @@ def database_file(name: Any) -> tuple[str, bool]:
     # Of a repeated option sqlite takes the last `mode` and the first `immutable`.
     mode = next((value for key, value in reversed(options) if key == "mode"), "")
     fixed = next((value for key, value in options if key == "immutable"), "")
-    if mode == "memory":
+    if mode == "memory" or path == ":memory:":
         return "", True
     return path, mode == "ro" or fixed == "1"
 

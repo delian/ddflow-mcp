@@ -155,7 +155,11 @@ class GitJudge:
         others = [files, *(_sent_to([], env, "", name) for name in _GIT_PLACES)]
         strange = any(_strange(n, v) for n, v in options) or _set_by_variables(env)
         if verb in ("init", "clone"):
-            strange = strange or not _known_making(rest) or any(map(_redirects, rest))
+            strange = (
+                strange
+                or not _known_making(rest)
+                or any(_redirects(w.removeprefix("--config=")) for w in rest)
+            )
             place, apart = _made_at(place, verb, rest)
             elsewhere = strange or named or any(others) or self._touches_ours(place, [apart])
             if not elsewhere and self._new_repository(place):

@@ -105,6 +105,10 @@ ALLOWED = {
         "sqlite3.connect('file:%s?mode=ro' % (P/'.ddflow/local/q.db'), uri=True)"
         ".execute('select * from t')"
     ),
+    "a database in memory": (
+        "os.chdir(P); sqlite3.connect('file::memory:?cache=shared', uri=True)"
+        ".execute('create table t(x)')"
+    ),
     "a folder that is there": "(P/'.ddflow/local').mkdir(parents=True, exist_ok=True)",
     "a file that is not there": "(P/'.ddflow/local/none').unlink(missing_ok=True)",
 }
