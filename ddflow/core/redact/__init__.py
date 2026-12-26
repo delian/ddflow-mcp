@@ -66,6 +66,7 @@ _SUBMODULE_OF = {
     "private_note": "private",
     "strip_private": "private",
     "strip_private_fields": "private",
+    "without_private": "private",
     # log
     "LOG_EXEMPT_DEF_FIELDS": "log",
     "LOG_NO_NETWORK_FIELDS": "log",
