@@ -413,7 +413,7 @@ def test_collect_with_no_row_count_inspects_at_most_the_default(repo, monkeypatc
     ctx = _ctx_with_leases(repo, 4)
     seen = []
     real = LR.gate_rows
-    monkeypatch.setattr(LR, "gate_rows", lambda c, i: (seen.append(i), real(c, i))[1])
+    monkeypatch.setattr(LR, "gate_rows", lambda c, i, own: (seen.append(i), real(c, i, own))[1])
     monkeypatch.setattr(ctx.cfg.delta, "rows", 2)
     data = LR.collect(ctx, {}, 0)
     assert len(seen) == 2

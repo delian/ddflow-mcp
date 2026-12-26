@@ -349,6 +349,7 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
         return why
     if inp.spawn.require_model and not spec.model:
         return "the native call would use the caller's unnamed model"
+    own_tree = "worktree" in f.native.arguments.values()  # it always starts in a new one
     asked = [
         k
         for k, v in (
@@ -356,6 +357,7 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
             ("budget", spec.budget_usd),
             ("permissions", spec.permissions or inp.spawn.default_profile),
             ("route", inp.route),
+            ("worktree", spec.worktree if own_tree and spec.worktree != "new" else ""),
         )
         if v not in ("", None)
     ]

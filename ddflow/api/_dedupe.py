@@ -26,12 +26,14 @@ add function: ``task_add`` already carries twelve (BACKLOG B179).
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
 from ..core import textsim
+from ..core.redact import without_private
 from ..infra.store import Store, similar_records
 from ..services import bugsim
 from ..services import searchcore as SC
@@ -175,6 +177,8 @@ def _assess(repo: Path, log, cfg: Config, st, rec: Record) -> tuple[Any, list[di
     dd = cfg.dedupe
     if dd.on_match == "off" or rec.kind not in dd.kinds:
         return sim.Assessment("off"), [], ""
+    # compared as it will be stored: words marked private neither match nor show (Bfa3be6efed)
+    rec = replace(rec, title=without_private(rec.title), body=without_private(rec.body))
     try:
         store = Store(repo, cfg)
         store.ensure(log)

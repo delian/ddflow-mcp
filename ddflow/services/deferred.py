@@ -377,8 +377,8 @@ def touched_by(repo: Path, head: str, requests: Sequence[Request], files: set[st
     line, lost = LO.landings(repo, head, requests)
     out = {r.item for r in lost}
     for at in line:
-        got = W.git(repo, "diff", "--name-only", "--no-renames", f"{at.sha}^1", at.sha)
-        if not got.ok or files & set(got.out.splitlines()):
+        got = W.git_paths(repo, "diff", "--name-only", "--no-renames", f"{at.sha}^1", at.sha)
+        if got is None or files & set(got):
             out |= {r.item for r in at.requests}
     return out
 
