@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import ddflow.services.gates  # noqa: F401 -- approvals imports cleanly only after the gates
+from ddflow.api.reporting import health as HL
 from ddflow.config import Config
 from ddflow.services.approvals import _harness_scan as S
 from ddflow.services.approvals import overrides as OVR
@@ -81,6 +82,18 @@ def test_each_ask_is_verified_once_however_often_it_was_spent(
 
     assert len(OVR.rows([], None, Config())) == ASKS * 4
     assert len(checked) == ASKS
+
+
+def test_doctor_reads_the_stores_once_for_both_of_its_checks(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[object] = []
+    monkeypatch.setattr(HL.OVR, "notes", lambda *a: held.append(S._READ.get()) or [])
+    monkeypatch.setattr(HL.AUD, "findings", lambda *a: held.append(S._READ.get()) or [])
+
+    HL.doctor(repo)
+
+    assert len(held) == 2 and held[0] is not None and held[0] is held[1]
 
 
 def test_a_store_written_during_the_command_is_read_once(
