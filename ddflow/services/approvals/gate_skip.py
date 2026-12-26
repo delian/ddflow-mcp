@@ -65,5 +65,6 @@ def pointless(st, item: str, gate: str, gdef) -> str:
         return ""
     return (
         f"{item}.{gate} {is_so}: only a skip over a FAILED review is the operator's to approve, so "
-        f"no request was filed. `ddflow gate skip {item} {gate} --reason ...` answers by itself"
+        f"no request was filed. `ddflow gate skip {item} {gate} --reason ...` needs none; a required "
+        "gate that failed cannot be skipped at all: fix it and run it again"
     )

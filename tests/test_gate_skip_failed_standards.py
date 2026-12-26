@@ -122,6 +122,7 @@ def test_a_request_whose_approval_could_not_be_spent_is_refused(proj, gate, outc
         _record(proj, gate, outcome, *more)
     code, out, err = _request(proj, gate)
     assert code == 3 and word in out + err and "no request was filed" in out + err, (out, err)
+    assert "fix it and run it again" in out + err, (out, err)  # a required gate has no skip
     assert not asks_of(_state(proj))
 
 
