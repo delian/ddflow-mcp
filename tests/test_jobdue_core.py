@@ -9,6 +9,7 @@ deterministic spread); run keys (job + scheduled instant) so one occurrence runs
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC
 
 import pytest
@@ -506,3 +507,13 @@ def test_the_start_of_the_clock_is_no_occurrence_however_it_is_rounded():
         v = JD.evaluate(job1, tfacts(start + 10, created=start))
         assert not v.due and v.next_at == pytest.approx(start + 3600, abs=0.001), (start, v)
     assert up, "no case of the kind this test is about"
+
+
+def test_an_occurrence_right_after_the_first_sighting_is_not_rounded_away():
+    """Seen a tenth of a microsecond before 09:00: that occurrence is still ahead of it."""
+    f = tfacts(_NINE + 1, zones={**_zones(), "UTC": UTC}, jid="daily")
+    seen = _NINE - 2.4e-7
+    assert seen < _NINE and clock.iso_at(seen) == clock.iso_at(_NINE)
+    job1 = tjob("daily", ("cron", "0 9 * * *"), missed="once", tz="UTC")
+    v = JD.evaluate(job1, replace(f, first_seen={"daily": seen}, counts_from={"daily": seen}))
+    assert v.due and v.run_key == _key(_NINE), v

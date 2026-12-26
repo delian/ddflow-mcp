@@ -307,28 +307,15 @@ def _time(form: str) -> Kind:
     return read
 
 
-def _answered(run: Run) -> float | None:
-    """The instant of the occurrence ``run`` answered: the one in its key, or for a run recorded
-    without one the time of its record; None for a run by hand, which answers none."""
-    named = run.key.rpartition("@")[2] if "@" in run.key else ""
-    if named.startswith("manual-"):
-        return None
-    return clock.epoch(named, default=run.at)
-
-
-def _in_a_key(at: float) -> float:
-    """``at`` as a run key holds it, to the microsecond. Two instants are compared only when both are:
-    the clock is finer, and a rounded one can lie on either side of itself."""
-    return clock.epoch(clock.iso_at(at))
-
-
 def _answers(run: Run, when: float) -> bool:
-    """Whether ``run`` made a one-shot's instant ``when`` done: it ran for that occurrence or for a
+    """Whether ``run`` made the occurrence at ``when`` done: it ran for that occurrence or for a
     later one (several missed are one run, the newest). A run by hand has a key of its own and
     answers none; one recorded without a key answers what lay behind it (Bdc924ba3c6)."""
-    at = _answered(run)
+    named = run.key.rpartition("@")[2] if "@" in run.key else ""
+    if named.startswith("manual-"):
+        return False
     # by its text first: the key holds the instant rounded to the microsecond
-    return at is not None and (run.key.endswith(f"@{clock.iso_at(when)}") or at >= when)
+    return named == clock.iso_at(when) or clock.epoch(named, default=run.at) >= when
 
 
 def _one_shot(
@@ -369,12 +356,16 @@ def _recurring(
         f.first_seen.get(job.id, 0.0),
         # a step counted from the clock's start: that instant itself is no occurrence
         (created or 0.0) if spec.from_created else 0.0,
-        # the newest occurrence a run answered: not when it was recorded, since another one can fall
-        # due while a late run is going, or just before a run by hand (B7fde6b92db)
-        *(_answered(run) or 0.0 for run in f.runs.get(job.id, ())),
     )
     newest = SS.prev_at_or_before(spec, f.now, **kw)
-    if newest is not None and _in_a_key(newest) > _in_a_key(lower):
+    # and one that a run answered is done: asked of the run, not of when it was recorded, since
+    # another occurrence can fall due while a late run is going, or just before a run by hand
+    # (B7fde6b92db)
+    if (
+        newest is not None
+        and newest > lower
+        and not any(_answers(run, newest) for run in f.runs.get(job.id, ()))
+    ):
         return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")
     return Reading(due=False, next_at=SS.next_after(spec, max(f.now, lower), **kw), unit="instant")
 
