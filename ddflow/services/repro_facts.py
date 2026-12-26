@@ -206,7 +206,7 @@ def test_run(repo: Path, test_id: str, nbytes: int, timeout_s: int) -> dict[str,
     # belongs to the run being reproduced.
     env = {
         k: v
-        for k, v in without_git_identity().items()
+        for k, v in without_git_identity(repo).items()
         if k.upper() != "PYTEST_ADDOPTS" and not k.upper().startswith("PYTEST_XDIST_")
     }
     got = P.capture(argv, timeout=timeout_s, cwd=where, env=env)

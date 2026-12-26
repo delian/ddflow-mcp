@@ -72,6 +72,6 @@ def unmatched(cfg: Config, row: dict[str, Any], found: Transcripts, level: int) 
         else f"no answer to {ask_id} matching the payload's question text"
     )
     return (
-        f"{said}, in the transcripts under {where}: put `ddflow approvals ask {ask_id}` to the "
-        "person with AskUserQuestion, unaltered, first"
+        f"{said}, in the transcripts under {where}: show the person what `ddflow approvals ask "
+        f"{ask_id}` returns, unaltered, first"
     )

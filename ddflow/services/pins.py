@@ -204,7 +204,7 @@ def _run(
     re-record what it is checking."""
     # Not the caller's git repository: run by the post-merge hook this inherits GIT_DIR and
     # GIT_INDEX_FILE, and the tests it runs then commit "init" to the worktree (B683c75d7b3).
-    env = {k: v for k, v in without_git_identity().items() if k not in REPO_VARS}
+    env = {k: v for k, v in without_git_identity(repo).items() if k not in REPO_VARS}
     env.pop(ROUTE_ENV, None)
     env.update({**dict(r.env), ROUTE_ENV: "1"} if write else {})
     if not write:
