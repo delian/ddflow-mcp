@@ -212,6 +212,43 @@ def test_a_lane_that_gave_its_item_back_itself_is_free(ended_before):
     assert _lane(g).state in S.FREE
 
 
+@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize("since", ["before the end", "after the end"])
+def test_a_process_started_after_a_recorded_end_is_another_run(held, since):
+    """A review or a `ci run` writes no event when it starts. One the ended run left behind
+    proves nothing; one that began later was started by somebody."""
+    g = _claimed()
+    g.beat("lane", "L", NOW - 900)
+    if not held:
+        g.release("lane", "L", NOW - 640)
+    g.add("lane.ended", "L", "supervisor", NOW - 600, lane="lane", item="L", **{"class": EN.OK})
+    began = NOW - (700 if since == "before the end" else 300)
+    lane = _lane(g, probe=lambda item: began if item == "L" else 0.0)
+    if since == "after the end":
+        assert lane.state == S.WORKING and lane.end_class == "" and lane.remedy == ""
+    else:
+        assert lane.state == S.STOPPED_ENDED and lane.end_class == EN.OK
+
+
+def test_the_view_asks_the_registry_since_when_a_process_runs(tmp_path):
+    from ddflow.api.lane_views import _live_run
+    from ddflow.core.clock import epoch
+    from ddflow.services.gates import running
+
+    since = _live_run(tmp_path)
+    assert since("L") == 0 and since("") == 0
+    marker = running.mark_started(tmp_path, "L", "ci")
+    try:
+        assert since("L") == epoch(marker.at) > 1
+        assert since("M") == 0
+        path = Path(marker.path)
+        path.write_text(path.read_text().replace(marker.at, "no time"))
+        assert since("L") > 0, "it runs, whatever its marker says about the start"
+    finally:
+        running.clear_started(marker)
+    assert since("L") == 0
+
+
 @pytest.mark.parametrize("kind", ["item.merged", "item.completed", "merge.recorded"])
 def test_settling_the_item_after_a_recorded_end_is_no_new_run(kind):
     g = _claimed()

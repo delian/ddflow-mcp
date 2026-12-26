@@ -363,10 +363,10 @@ def _proven_run_end(
     if f.claims.get(item, 0) != 1:
         return False  # a repeated same-item claim has no attempt id linking it to this end
     ownership = max(
-        (epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts, f.work.begun_ts) if ts),
+        (epoch(ts) for ts in (f.item_ts, f.beat_ts, f.activity_ts) if ts),
         default=0.0,
     )
-    return epoch(end[0]) >= max(ownership, kept_beat)
+    return epoch(end[0]) >= max(ownership, kept_beat, f.work.begun_at())
 
 
 def _finished(st: State, item: str) -> bool:
@@ -443,7 +443,8 @@ def _free_lane(
     detail = "its last session ended" if session_ended_at else "its recorded run ended"
     ended = proven_end or (bool(session_ended_at) and not resumed)
     lane = _free(name, f, st, plan, ended, last, cfg, now, detail=detail)
-    recent = now - epoch(f.work.touched.get(f.item, "")) <= cfg.lanes.window_s
+    touched = max(epoch(f.work.touched.get(f.item, "")), f.work.running_since)
+    recent = now - touched <= cfg.lanes.window_s
     if resumed and recent and _left_alone(st, f.item):
         why = f"it works on {f.item} with no lease: ddflow claim {f.item}"
         return replace(lane, state=S.WORKING, detail=why, ready=(), stalls=())
@@ -505,7 +506,6 @@ def _lane(
     plan: Plan,
     mid_gates: dict[str, str],
     run_end: tuple[str, dict[str, Any]] | None,
-    probe: Callable[[str], bool] | None = None,
 ) -> Lane:
     sess = st.sessions.get(f.session)
     session_ended = bool(sess and sess.ended_at)
@@ -521,11 +521,9 @@ def _lane(
         lease_ended_at=epoch(f.released_ts) if f.released_ts else 0.0,
         now=now,
         stale_after_s=cfg.lanes.stale_after_s or cfg.lease.ttl_s,
-        item=displayed_item if held_live or _left_alone(st, displayed_item) else "",
-        probe=probe,
     )
     if held is None or held.lease is None:
-        run_goes_on = run_end is not None and epoch(f.work.begun_ts) > epoch(run_end[0])
+        run_goes_on = run_end is not None and f.work.begun_at() > epoch(run_end[0])
         resumed = works and (bool(ended_at) or run_goes_on)
         lane = _free_lane(name, f, st, plan, cfg, now, last, ended_at, proven_end, resumed)
     else:
@@ -602,7 +600,7 @@ def _claims_background(st: State, lane: Lane, phrases: Sequence[str]) -> str:
 
 
 def with_no_claim(
-    lanes: Sequence[Lane], st: State, cfg: Config, probe: Callable[[str], bool] | None = None
+    lanes: Sequence[Lane], st: State, cfg: Config, probe: Callable[[str], float] | None = None
 ) -> list[Lane]:
     """A stopped lane that ended its turn saying work is still running is shown as having
     made NO CLAIM, unless ``probe(item)`` finds a live pid recorded for its item (the live-run
@@ -632,10 +630,10 @@ def build(
     cfg: Config,
     now: float,
     plan: Plan,
-    probe: Callable[[str], bool] | None = None,
+    probe: Callable[[str], float] | None = None,
 ) -> list[Lane]:
     """Every lane active inside ``cfg.lanes.window_s`` (or holding a live lease), by name.
-    ``probe`` says whether a live process is recorded for an item (none: no process is known)."""
+    ``probe`` says since when the newest live process recorded for an item runs (0: none runs)."""
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
     ends = ends_by_lane_item(events)
@@ -663,9 +661,12 @@ def build(
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
                 wait_rows = WG.rows(st, cfg, now)
-            displayed_item = held.id if held is not None and held.lease is not None else f.item
+            leased = held is not None and held.lease is not None
+            displayed_item = held.id if held is not None and leased else f.item
             end = ends.get(name, {}).get(displayed_item)
-            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end, probe)
+            if probe is not None and (leased or _left_alone(st, displayed_item)):
+                f.work.running_since = float(probe(displayed_item))
+            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
             lane = replace(
                 lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())

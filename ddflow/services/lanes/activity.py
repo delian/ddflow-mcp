@@ -9,19 +9,20 @@ starts a second agent in its worktree. So what the lane itself wrote afterwards 
 * its session ended: only what an agent starts (a prompt, a gate's start), after that end. A gate
   that was running in the background reports its outcome later and proves nothing. A new claim or
   a renewal is not counted here: the ledger reads it from the lease itself;
-* either way: a process recorded for its item that still runs (the caller's probe).
+* either way: a process recorded for its item that still runs (`Work.running_since`, the
+  caller's probe).
 
-A run end the supervisor recorded (`lane.ended`) is no sign but a fact. Only what an agent starts
-after it (`Work.begun_ts`) shows another run; `ledger._proven_run_end` asks for that.
+A run end the supervisor recorded (`lane.ended`) is no sign but a fact. Only what is started after
+it, by an agent or as a process (`Work.begun_at`), shows another run; `ledger._proven_run_end`
+asks for that.
 Unknown event kinds count as work: a lane wrongly shown working costs a wait, one wrongly shown
 stopped costs the work of two agents.
 
-Pure: events, times and the probe are arguments. Ports and adapters: none.
+Pure: events and times are arguments. Ports and adapters: none.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ...core.clock import epoch
@@ -50,6 +51,12 @@ class Work:
     begun_ts: str = ""
     #: What it held or did something with -> when last. What is long ago it no longer works on.
     touched: dict[str, str] = field(default_factory=dict)
+    running_since: float = 0.0  #: start of the newest process running for its item (0: none)
+
+    def begun_at(self) -> float:
+        """When it last started something: an event says so, or a process that runs (a review
+        writes no event at its start)."""
+        return max(epoch(self.begun_ts), self.running_since)
 
 
 def touch(work: Work, e: Event) -> None:
@@ -74,8 +81,6 @@ def still_works(
     lease_ended_at: float,
     now: float,
     stale_after_s: float,
-    item: str,
-    probe: Callable[[str], bool] | None,
 ) -> bool:
     """Whether the lane works although its lease ran out or its session ended at
     ``session_ended_at`` (0: it did not). ``lease_ended_at``: the last release or expiry on
@@ -83,4 +88,4 @@ def still_works(
     newest = epoch(work.begun_ts if session_ended_at else work.any_ts)
     if newest > max(session_ended_at, lease_ended_at) and now - newest < stale_after_s:
         return True
-    return bool(probe is not None and item and probe(item))
+    return bool(work.running_since)
