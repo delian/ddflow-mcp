@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-from ..api import cap_blas_threads
+from ..api import cap_blas_threads, deleted_cwd
 from ..api import items as A_ITEMS
 from ..api import loops as _loops
 from ..api import progress as _progress
@@ -237,7 +237,27 @@ def _guard_foreign_launch() -> int:
     return guard_foreign_launch()
 
 
+def _named_project(args: argparse.Namespace) -> str:
+    """The project the caller named with `--repo` or DDFLOW_REPO, "" for none."""
+    return getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or ""
+
+
+def _from_deleted_cwd(argv: list[str] | None) -> int:
+    """Settle a working directory that is gone (`api.deleted_cwd`): OK to go on, else the refusal."""
+    args = build_parser().parse_args(argv)
+    why = deleted_cwd.leave(_named_project(args))
+    if not why:
+        return OK
+    print(f"ddflow: {why}", file=sys.stderr)
+    if getattr(args, "json", False):
+        emit_json(refusal_body(NOTHING, why, EXIT_NAMES.get(NOTHING, "failed")))
+    return NOTHING
+
+
 def _main(argv: list[str] | None = None) -> int:
+    # Before anything else: the guard below and half the commands ask for the working directory.
+    if deleted_cwd.gone() and (code := _from_deleted_cwd(argv)) != OK:
+        return code
     guarded = _guard_foreign_launch()
     if guarded != OK:
         return guarded
@@ -261,7 +281,7 @@ def _main(argv: list[str] | None = None) -> int:
     # The schema every object body of this run is tagged with (D-compat-json-views).
     tagged = set_command(
         command_for_path(parsed_path(args), ROUTED_PATHS, COVERING_TOOLS, args),
-        getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd(),
+        _named_project(args) or Path.cwd(),
     )
     with remembered_streams() as (out, said), noting_private() as left_out:
         try:

@@ -1,0 +1,77 @@
+"""A command run from a folder that is gone says so in one line, or works when it is told the project
+(Beb9859882a): the shell of a lane whose worktree somebody cleaned up. Every command died in a
+FileNotFoundError traceback, from `Path.cwd()`."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+
+from ddflow.infra import proc as P
+
+CODE = str(Path(__file__).resolve().parents[1])
+COMMANDS = [("show", "T1"), ("status",), ("complete", "T1", "--check"), ("session", "note", "hi")]
+
+
+@pytest.fixture
+def proj(repo):
+    run_cli(repo, "init")
+    assert run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")[0] == 0
+    return repo
+
+
+def _from_deleted(proj, *argv, repo_env=""):
+    """Run the real CLI in a folder of the project that is deleted before ddflow starts."""
+    gone = proj / "sub" / "gone"
+    gone.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if k != "DDFLOW_REPO"}
+    env |= {"PYTHONPATH": CODE, "PWD": str(gone)}
+    if repo_env:
+        env["DDFLOW_REPO"] = repo_env
+    script = 'rmdir "$PWD" && exec "$@"'
+    cmd = ["sh", "-c", script, "sh", sys.executable, "-P", "-m", "ddflow", "--agent", "bot", *argv]
+    got = P.capture(cmd, cwd=gone, env=env, timeout=120)
+    assert not gone.exists() and "Traceback" not in got.stderr, got.stderr[-1500:]
+    return got
+
+
+@pytest.mark.parametrize("argv", COMMANDS)
+def test_without_a_project_it_says_what_to_do_in_one_line(proj, argv):
+    got = _from_deleted(proj, *argv)
+    assert got.returncode == 2 and not got.stdout, got
+    (line,) = got.stderr.strip().splitlines()
+    assert "no longer exists" in line and "DDFLOW_REPO" in line and f"--repo {proj}" in line, line
+
+
+def test_the_refusal_has_a_json_body(proj):
+    got = _from_deleted(proj, "--json", "status")
+    body = json.loads(got.stdout)
+    assert got.returncode == 2 and "no longer exists" in json.dumps(body), body
+
+
+@pytest.mark.parametrize("argv", COMMANDS)
+def test_with_the_project_named_the_command_works(proj, argv):
+    got = _from_deleted(proj, "--repo", str(proj), *argv)
+    assert got.returncode == run_cli(proj, *argv, agent="bot")[0], got
+    assert "no longer exists" not in got.stderr
+
+
+def test_the_project_can_come_from_the_environment(proj):
+    got = _from_deleted(proj, "show", "T1", repo_env=str(proj))
+    assert got.returncode == 0 and "T1" in got.stdout, got
+
+
+def test_a_relative_project_cannot_be_found_from_nowhere(proj):
+    got = _from_deleted(proj, "--repo", "..", "status")
+    assert got.returncode == 2 and "no longer exists" in got.stderr, got
+
+
+def test_a_folder_that_exists_is_left_alone(proj, monkeypatch):
+    monkeypatch.chdir(proj / ".ddflow")
+    assert run_cli(proj, "status")[0] == 0
+    assert Path.cwd() == proj / ".ddflow"
