@@ -45,11 +45,6 @@ def calling_dir() -> Path | None:
         return None
 
 
-def move_to(directory: Path) -> None:
-    """Make ``directory`` this process's working directory (one that stood in a deleted one)."""
-    os.chdir(directory)
-
-
 def checkout_root(path: Path) -> Path | None:
     """The git working tree ``path`` stands in (the nearest directory at or above it with a
     `.git` entry: a directory in the primary checkout, a pointer file in a linked worktree),

@@ -3,7 +3,8 @@ cleaned up. Half the commands ask for the current directory somewhere, so it is 
 any of them runs: with the project named by a full path the process moves there, without one the
 command is refused in one line.
 
-Ports and adapters: the directory is read through `infra.paths.calling_dir`; the shell's own `PWD`,
+Ports and adapters: the directory is read through `infra.paths.calling_dir` and changed through the
+`Fs` port; the shell's own `PWD`,
 which still names the deleted directory, through `adapters.env`."""
 
 from __future__ import annotations
@@ -11,20 +12,21 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+from ..adapters import fs as FS
 from ..adapters.env import DEFAULT as ENV
-from ..infra.paths import calling_dir, checkout_root, move_to
+from ..infra.paths import calling_dir, checkout_root
 
 
 def gone() -> bool:
     return calling_dir() is None
 
 
-def leave(project: str) -> str:
+def leave(project: str, fs: FS.Fs = FS.DEFAULT) -> str:
     """Move the process out of a deleted directory into ``project``, the one named by `--repo` or
     DDFLOW_REPO ("" for none); why the command cannot run when that is not possible, else ""."""
     if project and Path(project).is_absolute():
         try:
-            move_to(Path(project))
+            fs.chdir(project)
             return ""
         except OSError as exc:  # gone too, or not ours to enter
             return f"cannot work in {project}: {exc.strerror}, and the current directory is deleted"

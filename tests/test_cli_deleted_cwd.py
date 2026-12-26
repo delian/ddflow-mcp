@@ -98,6 +98,15 @@ def test_a_relative_project_cannot_be_found_from_nowhere(proj):
     assert got.returncode == 2 and "no longer exists" in got.stderr, got
 
 
+def test_the_process_moves_through_the_port():
+    from ddflow.adapters.fakes.fs import FakeFs
+    from ddflow.api import deleted_cwd
+
+    fs = FakeFs({"/work/project/a.py": b""}, cwd_error=FileNotFoundError("gone"))
+    assert deleted_cwd.leave("/work/project", fs) == "" and fs.cwd() == Path("/work/project")
+    assert "cannot work in /work/other" in deleted_cwd.leave("/work/other", fs)
+
+
 def test_a_folder_that_exists_is_left_alone(proj, monkeypatch):
     monkeypatch.chdir(proj / ".ddflow")
     assert run_cli(proj, "status")[0] == 0
