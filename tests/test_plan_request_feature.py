@@ -212,6 +212,16 @@ def test_a_commit_that_was_reverted_and_one_whose_revert_was_reverted(feature):
     assert _row(sec, "SU-back")["label"] == FOUND
 
 
+def test_an_odd_file_name_stays_on_its_line_and_exact_in_the_data(feature):
+    odd = "src/old\n\x1bname.py"
+    _done(EventLog(feature, "agent-test"), "SU-a", _commit(feature, odd))
+    _git(feature, "rm", "-q", odd)
+    _git(feature, "commit", "-q", "-m", "gone")
+    sec, out = _feature(feature)
+    assert _row(sec, "SU-a")["missing"] == [odd]
+    assert "src/old\\n\\x1bname.py" in out.data["text"] and "\x1b" not in out.data["text"]
+
+
 def test_a_landing_that_removes_a_file_is_evidence_until_the_file_is_back(feature):
     _commit(feature, "src/legacy.py")
     _git(feature, "rm", "-q", "src/legacy.py")

@@ -119,6 +119,11 @@ def _where(w: dict) -> str:
     return f"{w['id']} ({w['state']}{', ' + w['phase'] if w['phase'] else ''})"
 
 
+def _shown(path: str) -> str:
+    """A file's name on one line: git allows any character in it, a terminal does not."""
+    return path if path.isprintable() else ascii(path)
+
+
 def _line(r: dict) -> str:
     head = f"{r['id']} {'can start' if r.get('can_start') else r['label']}"
     if r.get("holder"):
@@ -130,7 +135,7 @@ def _line(r: dict) -> str:
     if r.get("commit") and r["label"].endswith(FOUND):
         return f"{head} {r['commit'][:10]}, {r['paths']} file(s)"
     if r.get("missing"):
-        head += f": {', '.join(r['missing'])}"
+        head += f": {', '.join(map(_shown, r['missing']))}"
     return f"{head}: {r['title']}" if r["label"] == OPEN else head
 
 
