@@ -227,3 +227,28 @@ def test_a_variable_set_after_the_first_write_is_masked_too(
         {"gate": "ci", "by": "a", "evidence": {"tail": "got opaque-value-here"}},
     )
     assert "opaque-value-here" not in ev.data["evidence"]["tail"]
+
+
+def test_a_blob_a_committed_event_names_is_not_withheld_with_a_refused_shard(repo: Path) -> None:
+    events, digest = repo / EC.EVENTS, "b" * 64
+    events.mkdir(parents=True, exist_ok=True)
+    kept = events / "kept.jsonl"
+    kept.write_text(json.dumps({"data": {"ref": f"sha256:{digest}"}}) + "\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-f", str(kept)], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "event"], check=True)
+    blob = repo / EC.BLOBS / "bb" / f"{digest}.json"  # written, not yet committed
+    blob.parent.mkdir(parents=True)
+    blob.write_text('"output"')
+    line = {"data": {"tail": _env_dump(_new_id()), "ref": f"sha256:{digest}"}}
+    (events / "leaky.jsonl").write_text(json.dumps(line) + "\n")
+
+    sha, note = EC.commit_shards(repo, "test")
+
+    held = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "-r", "--name-only", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert sha and "leaky.jsonl" in note
+    assert digest in held and "leaky.jsonl" not in held

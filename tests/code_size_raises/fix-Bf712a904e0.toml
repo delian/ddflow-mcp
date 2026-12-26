@@ -1,2 +1,2 @@
-bytes = 6100
+bytes = 6751
 reason = "environment values and cloud account ids are masked at write time, and the hook-free event commit checks its own new lines: neither existed"

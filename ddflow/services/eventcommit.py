@@ -569,11 +569,26 @@ def _refused(repo: Path, taken: dict[str, bytes]) -> str:
                 gone[rel] = taken.pop(rel)
     if not found:
         return ""
-    orphaned = _names(gone) - _names(taken)
+    orphaned = _names(gone) - _still_named(repo, gone)
     for rel in [r for r in taken if r.startswith(BLOBS + "/") and Path(r).stem in orphaned]:
         del taken[rel]
     done = "left out" if mode == "block" else "committed with a warning"
     return f"{done}, a line looks like a credential: {', '.join(found[:_NAMED_ORPHANS])}"
+
+
+def _still_named(repo: Path, gone: dict[str, bytes]) -> set[str]:
+    """The blob digests a surviving event names: of every shard here, and of a refused shard
+    what HEAD already holds. A blob one of them needs is not withheld."""
+    files = {}
+    for shard in (repo / EVENTS).glob("*.jsonl"):
+        rel = f"{EVENTS}/{shard.name}"
+        if rel in gone:
+            old = W.git(repo, "cat-file", "blob", f"HEAD:{rel}", binary=True)
+            files[rel] = old.out_bytes or b"" if old.ok else b""
+        else:
+            with contextlib.suppress(OSError):
+                files[rel] = shard.read_bytes()
+    return _names(files)
 
 
 def _lines(data: bytes) -> list[str]:
