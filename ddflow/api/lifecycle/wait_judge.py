@@ -300,6 +300,13 @@ def _ending(blocked, held, kept, me: str) -> list[str]:
     return [b.item for b in blocked if b.detail == STILL_RUNS] + mine
 
 
+def _all_stuck(st, p, others) -> list | None:
+    """The blockers, when there are some (or interrupted items) and each needs a person; else None."""
+    by_item = {b.item: b for b in p.blocked}
+    clears = any(_clears_on_release(st, b, others, by_item) for b in p.blocked)
+    return None if clears or not (p.blocked or p.interrupted) else list(p.blocked)
+
+
 def _named(blocking: list[str], others, ending: list[str]) -> str:
     """What a wait for anything waits on: who holds it, or that a run of it goes on."""
     held = [f"{i} ({others[i].holder})" for i in blocking]
@@ -348,9 +355,8 @@ def _judge_any(
             "so no release is coming to wake you. `ddflow next` says what blocks the "
             "queue — it needs someone to act, not to wait.",
         }
-    by_item = {b.item: b for b in p.blocked}
-    stuck = [b for b in p.blocked if not _clears_on_release(st, b, others, by_item)]
-    if (p.blocked or p.interrupted) and len(stuck) == len(p.blocked):
+    stuck = None if ending else _all_stuck(st, p, others)
+    if stuck is not None:
         # Every blocker needs a person: a cycle, an expired lease under "report", an
         # operator's block, a dependency nobody works on. Some other agent holding an
         # unrelated lease does not change that, and sleeping to the deadline only to

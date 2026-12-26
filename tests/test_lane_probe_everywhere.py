@@ -214,6 +214,18 @@ def test_the_pull_and_the_launch_tick_count_the_slot_too(one_slot, monkeypatch):
     assert tick() == ["Y"]
 
 
+def test_an_own_run_is_worth_waiting_for_when_all_else_needs_a_person(lapsed):
+    """Only X, whose run ends by itself, and Z, which no wait brings back."""
+    run_cli(lapsed, "task", "add", "Z", "--title", "needs a person", "--globs", "z.py")
+    assert run_cli(lapsed, "block", "Z", "--reason", "a decision")[0] == 0
+    assert _waits(lapsed, "holder") != "blocked", "no run: nothing here ends by itself"
+    marker = running.mark_started(lapsed, "X", "ci")
+    try:
+        assert _waits(lapsed, "holder", on=("X",)) == "blocked"
+    finally:
+        running.clear_started(marker)
+
+
 @pytest.mark.parametrize("marker_is", ["unreadable", "without a start time", "of another host"])
 def test_a_marker_that_proves_nothing_counts_while_its_process_lives(repo, marker_is):
     """Its name still says which process: that is not "nothing runs". A host without /proc never
