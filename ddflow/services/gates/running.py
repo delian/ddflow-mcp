@@ -204,7 +204,7 @@ def running_since(repo: Path) -> Callable[[str], float]:
         if not item:
             return 0.0
         starts = [clock.epoch(m.at, default=1.0) for m in live_runs(repo, item)]
-        return max(starts, default=float(_unproven_run(repo, item)))
+        return max(starts) if starts else float(_unproven_run(repo, item))
 
     return since
 
