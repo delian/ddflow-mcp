@@ -438,3 +438,26 @@ def test_a_document_committed_straight_to_the_base_is_judged_alone(repo):
     for branch in ("", W.default_branch(repo)):
         it.branch = branch
         assert diff_is_docs_only(it, cfg, ["docs/a.md"], repo)
+
+
+def test_a_file_the_base_had_already_still_brings_the_test_that_reads_it(repo):
+    """Only `ci` runs the JavaScript test of a.py; the landing shows b.py alone."""
+    _commit(repo, "tests/a.test.js", "fs.readFileSync('src/a.py')\n")
+    for name in ("a", "b"):
+        _commit(repo, f"src/{name}.py", "x = 1\n")
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    for name in ("a", "b"):
+        _commit(tree, f"src/{name}.py", "x = 1  # one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _commit(repo, "src/a.py", "x = 1  # one\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    it = _merge(repo)
+    paths = CO.changed_paths(repo, it)
+    assert paths == ["src/b.py"]
+    assert not diff_is_trivial(it, cfg, repo, paths)
+    _git(repo, "rm", "-q", "tests/a.test.js")
+    _git(repo, "commit", "-qm", "no reader")
+    assert diff_is_trivial(it, cfg, repo, paths)

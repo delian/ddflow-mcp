@@ -78,9 +78,14 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     kind = _trivial_kind_raw(item, cfg, repo, paths)
     if kind in ("", "python") or not paths:
         return kind
-    # once landed, the tests that read it are the repository's; the item's tree may be gone
-    tree = repo if item.landed_after and repo is not None else _item_tree(item, repo)
-    if tree is not None and _foreign_reader(cfg, tree, list(paths)):
+    tree, asked = _item_tree(item, repo), list(paths)
+    if item.landed_after and repo is not None:
+        # the tests that read it are the repository's now, and the range leaves out what the base had
+        own = branch_paths(item, repo)
+        if own is None:
+            return ""
+        tree, asked = repo, sorted({*paths, *own})
+    if tree is not None and _foreign_reader(cfg, tree, asked):
         return ""
     return kind
 
