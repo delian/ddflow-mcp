@@ -297,3 +297,12 @@ def test_a_package_linked_into_the_tree_is_the_tree(tmp_path):
     got = DEFAULT.warm(sys.executable, cwd=tree, env=env, modules=("linked",), timeout_s=120)
     assert got.compiled and not got.error, got
     assert not (tree / "ran").exists(), "the warm-up executed a linked package of the tree"
+
+
+def test_the_fake_resolves_a_relative_interpreter_from_the_given_folder(tmp_path):
+    (tmp_path / "only_here" / "bin").mkdir(parents=True)
+    (tmp_path / "only_here" / "bin" / "python").write_text("")
+    env = {"PYTHONPYCACHEPREFIX": "p"}
+    fake = FakePyCompiler()
+    got = fake.warm("only_here/bin/python", cwd=tmp_path, env=env, modules=(), timeout_s=1)
+    assert not got.error, got

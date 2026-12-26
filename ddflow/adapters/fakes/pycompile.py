@@ -31,7 +31,7 @@ class FakePyCompiler:
         self.envs.append(dict(env))
         if not env.get("PYTHONPYCACHEPREFIX"):
             return WarmResult(error="no private pycache prefix")
-        if Path(python).name != python and not Path(python).exists():  # a bare name is on PATH
+        if Path(python).name != python and not (cwd / python).exists():  # a bare name is on PATH
             return WarmResult(error=f"FileNotFoundError: {python}")
         parts = {m: Path(cwd, *m.split(".")) for m in modules}
         missing = tuple(

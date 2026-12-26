@@ -115,7 +115,13 @@ def test_no_precompiling_unless_the_gate_asks_for_it(tree, python, gates, env):
 
 
 @pytest.mark.parametrize(
-    "option", ["--check-hash-based-pycs never", '--check-hash-based-pycs ne""ver']
+    "option",
+    [
+        "--check-hash-based-pycs never",
+        '--check-hash-based-pycs ne""ver',
+        '--check-hash-based-pyc""s never',
+        "--check-hash-ba\\sed-pycs never",
+    ],
 )
 def test_a_command_that_mentions_hash_checking_is_left_cold(tree, option):
     """`never` trusts a hash-based pyc unread: a module edited after the warm-up would run old.
@@ -226,3 +232,12 @@ def test_an_optimized_gate_is_warmed_through_its_environment(tree):
     outcome, ev = _run(tree, "opt.py", _cfg(), env={"PYTHONOPTIMIZE": "1"})
     assert outcome == "passed", ev
     assert "1 True True" in ev["tail"], ev["tail"]
+
+
+def test_the_warm_ups_record_is_kept_when_the_command_turns_out_missing(tree):
+    g = GateDef(
+        id="probe", command="no-such-program-anywhere", cwd="repo", pycache_python=sys.executable
+    )
+    outcome, ev = run_command_gate(g, tree, cfg=_cfg())
+    assert outcome == "unavailable", ev
+    assert ev["pycache_warm"]["compiled"] >= 1, ev

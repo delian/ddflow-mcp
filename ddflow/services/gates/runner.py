@@ -439,7 +439,7 @@ def _run_command_gate_uncached(
                 "waited_s": round(busy.waited_s, 6),
             }
     if not p.ran:
-        ev = _unavailable_evidence(gdef, p, conf)
+        ev = {**_unavailable_evidence(gdef, p, conf), **warmed}
         if p.kind == cmdrunner.TIMEOUT:
             _keep_output_log(ev, p.output, keep_output, log_host)
         return "unavailable", ev

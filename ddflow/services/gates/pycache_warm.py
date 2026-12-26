@@ -23,6 +23,8 @@ from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
 from .defs import GateDef
 
+_SHELL_QUOTING = str.maketrans("", "", "'\"\\")
+
 
 def _warm_for_gate(
     cfg: Config,
@@ -39,8 +41,9 @@ def _warm_for_gate(
         return {}
     if env.get("PYTHONPYCACHEPREFIX") != prefix:
         return {}
-    # `--check-hash-based-pycs never` would run a stale pyc; the value is not read.
-    if "check-hash-based-pycs" in gdef.command:
+    # `--check-hash-based-pycs never` would run a stale pyc; the value is not read, and the
+    # quotes and backslashes a shell removes from a word are removed first.
+    if "check-hash-based-pycs" in gdef.command.translate(_SHELL_QUOTING):
         return {"pycache_warm": {"skipped": "the command sets how pycs are checked"}}
     began = CLOCK.monotonic()
     got = compiler.warm(
