@@ -349,11 +349,21 @@ class _GuardWatch:
         try:
             with REG.locked(self._repo, self._e.lane):
                 REG.update(self._repo, self._e.lane, guard=verdict)
-        except REG.LockTimeout:
-            sys.stderr.write(f"spawn: guard {verdict}: not recorded, the registry is busy\n")
+        except OSError as exc:  # a busy lock (LockTimeout) too: said, and the starter is still told
+            sys.stderr.write(f"spawn: {self._e.lane}: guard {verdict}, not recorded: {exc}\n")
         if verdict == GD.NOT_LOADED and self._e.master:
             text = f"lane {self._e.lane}: {GD.WHY}; {what}. `ddflow spawn status {self._e.lane}`"
-            IB.send(self._repo, self._e.master, text, sender=self._e.lane, item=self._e.item)
+            self._tell(text)
+
+    def _tell(self, text: str) -> None:
+        """The starter's inbox; what it does not take goes to the supervisor's log."""
+        e = self._e
+        try:
+            sent, why = IB.send(self._repo, e.master, text, sender=e.lane, item=e.item)
+        except OSError as exc:
+            sent, why = None, str(exc)
+        if sent is None:
+            sys.stderr.write(f"spawn: {e.master} was not told ({why}): {text}\n")
 
     def close(self) -> None:
         """The stream is over: no judgement starts any more, and one under way is waited for, so it

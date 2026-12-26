@@ -225,6 +225,33 @@ def test_a_busy_registry_never_keeps_an_unguarded_full_access_lane_running(
     assert stops and IB.pending(repo, "coord")
 
 
+@pytest.mark.parametrize("refusal", ["full", "error"])
+def test_a_notice_the_inbox_does_not_take_goes_to_the_log(
+    tree,  # noqa: F811
+    monkeypatch,
+    capsys,
+    refusal,
+):
+    repo, _wt, _home = tree
+    home = prepared(tree)
+    REG.write(REG.Entry("lane-x", str(repo), master="coord", home=str(home)))
+    monkeypatch.setattr(GD, "GRACE_S", 0.05)
+
+    def send(*_a, **_k):
+        if refusal == "error":
+            raise OSError("the inbox is full")
+        return None, "the inbox is full"
+
+    monkeypatch.setattr(IB, "send", send)
+    e = REG.read(repo, "lane-x")
+    w = S._GuardWatch(repo, e, False, lambda *a: pytest.fail("stopped"), threading.Event())
+    w.event(tool())
+    w._timer.join(10)
+    said = capsys.readouterr().err
+    assert "coord was not told (the inbox is full)" in said and "lane-x" in said
+    assert REG.read(repo, "lane-x").guard == GD.NOT_LOADED
+
+
 def test_status_says_that_a_lane_is_not_guarded(repo):
     from conftest import run_cli
 
