@@ -62,14 +62,18 @@ def own_fork(item: Item, tree: Path, base: str) -> str:
 def branch_paths(item: Item, repo: Path) -> list[str] | None:
     """Every path the landed item's own commits changed, also those the base held already, which the
     landed range cannot show: the branch `ddflow merge` recorded, or for a landing recorded by hand
-    the item's branch while it exists. [] when there is neither, or the item is done (it was
-    judged then); None when git cannot answer or the branch holds work of a side branch."""
+    the item's branch. [] when the item never had one of its own or its start is not on record (the
+    range is then all there is), or it is done (it was judged then); None when the branch is gone,
+    holds work of a side branch, or git cannot answer."""
     start = item.base_sha
     if not (start and item.landed_before) or item.state == "done":
         return []
-    head = item.merged_head or (W.rev(repo, item.branch) if item.branch else "")
-    if not head:
+    branch = item.branch if item.branch != (item.base or W.default_branch(repo)) else ""
+    if not (item.merged_head or branch):
         return []
+    head = item.merged_head or W.rev(repo, branch)
+    if not head:
+        return None
     if _merged_side_work(repo, start, item.landed_before, head):
         return None
     # of a merge commit, the files that differ from both sides: what was written while merging

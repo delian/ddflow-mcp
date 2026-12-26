@@ -12,7 +12,7 @@ from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import completion as CO
 from ddflow.services import gates as G
-from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_trivial
+from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_docs_only, diff_is_trivial
 
 PATH = "src/mod.py"
 
@@ -396,3 +396,45 @@ def test_a_landing_recorded_by_hand_asks_the_branch_that_is_still_there(repo, lo
     pipeline, reviewer = _docs_pipeline(repo)
     gates = Config.load(repo).gates
     assert (pipeline == gates.task_pipeline) is logic and reviewer is logic
+    _git(repo, "worktree", "remove", "--force", str(tree))
+    _git(repo, "branch", "-D", it.branch)
+    pipeline, reviewer = _docs_pipeline(repo)
+    assert pipeline == gates.task_pipeline and reviewer, "what the branch held is not known now"
+
+
+@pytest.mark.parametrize(("text", "trivial"), [("x = 1  # one\n", True), ("x = 2\n", False)])
+def test_a_comment_the_base_had_already_beside_a_landed_document(repo, text, trivial):
+    """The landing shows the document only; with comments and documents the item stays excused, as
+    before the merge, and with logic it does not."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, text)
+    _commit(tree, "docs/a.md", "words\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _commit(repo, PATH, text)
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    assert diff_is_trivial(it, cfg, repo, [PATH, "docs/a.md"]) is trivial
+    it = _merge(repo)
+    paths = CO.changed_paths(repo, it)
+    assert paths == ["docs/a.md"]
+    assert diff_is_trivial(it, cfg, repo, paths) is trivial
+
+
+def test_a_document_committed_straight_to_the_base_is_judged_alone(repo):
+    """The item's branch is the base: what others commit there is not its work."""
+    _claimed(repo, "--no-worktree")
+    assert run_cli(repo, "update", "T1", "--add-globs", "docs/**", agent="a1")[0] == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _commit(repo, "docs/a.md", "words\n")
+    sha = W.rev(repo, "HEAD")
+    _commit(repo, "other.py", "o = 1\n")
+    code, out, err = run_cli(repo, "update", "T1", "--landed", sha, agent="a1")
+    assert code == 0, out + err
+    cfg = Config.load(repo)
+    it = _state(repo).items["T1"]
+    for branch in ("", W.default_branch(repo)):
+        it.branch = branch
+        assert diff_is_docs_only(it, cfg, ["docs/a.md"], repo)

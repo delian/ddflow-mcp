@@ -187,7 +187,8 @@ def _landed_kind(item: Item, cfg: Config, repo, paths: list[str], st: CS.Setting
     kinds = [_span_kind(cfg, repo, span, st) for span in landed_spans(item, repo, paths)]
     if not kinds or not all(kinds):
         return ""
-    return "docstring" if "docstring" in kinds else kinds[0]
+    # the strongest of them: one span may hold documents only
+    return next(k for k in ("docstring", "comment", "python", "docs") if k in kinds)
 
 
 def _span_kind(cfg: Config, tree, span: tuple[str, str, list[str]], st: CS.Settings) -> str:
@@ -198,8 +199,10 @@ def _span_kind(cfg: Config, tree, span: tuple[str, str, list[str]], st: CS.Setti
     inert = _inert_paths(cfg, paths, st)
     code = [p for p in paths if p not in inert]
     kinds = [_path_kind(tree, (old, new), p, st) for p in code]
-    if not code or not all(kinds):
+    if not all(kinds):
         return ""
+    if not kinds:
+        return "docs"
     return "docstring" if "docstring" in kinds else "comment"
 
 
