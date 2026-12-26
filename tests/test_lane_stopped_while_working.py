@@ -97,6 +97,7 @@ def test_a_gate_that_finishes_after_the_session_ended_is_no_resume(kind):
         ("item.paused", "lane"),
         ("controller.heartbeat", "lane"),
         ("task.updated", "lane"),
+        ("ask.answered", "lane"),  # recorded under its name, but a person's or a rule's act
         ("gate.passed", "another"),
     ],
 )

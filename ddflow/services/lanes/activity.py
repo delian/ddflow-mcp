@@ -47,9 +47,10 @@ _BOOKKEEPING = (
     "item.paused",
     "controller.",
     "task.updated",  # stamps and settled fields
-    "ask.answered",  # the person's or the policy's act
     "cadence.",
 )
+#: Of the `ask.` events only these are the lane's own: an answer is a person's or a rule's act.
+_ASKS = ("ask.requested", "ask.advised", "ask.consumed", "ask.withdrawn")
 
 
 @dataclass
@@ -75,7 +76,7 @@ def touch(work: Work, e: Event) -> None:
 
 def note(work: Work, e: Event, outcomes: tuple[str, ...]) -> None:
     """Count ``e``, written by the lane itself. ``outcomes``: the kinds that end a gate's run."""
-    if e.kind.startswith(_BOOKKEEPING):
+    if e.kind.startswith(_BOOKKEEPING) or (e.kind.startswith("ask.") and e.kind not in _ASKS):
         return
     touch(work, e)
     work.any_ts = max(work.any_ts, e.ts)
