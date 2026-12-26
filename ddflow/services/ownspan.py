@@ -59,13 +59,23 @@ def own_fork(item: Item, tree: Path, base: str) -> str:
     return _fork(tree, item.base_sha, base, "HEAD")
 
 
+def _left_base(repo: Path, base: str, head: str) -> str:
+    """Where a branch with no recorded start left ``base``, or "": the commit they share, when it is
+    one of the base's own line. A shared commit that a merge brought in is the branch's work, landed
+    before; one that was fast-forwarded cannot be told from the base's own."""
+    shared = W.git(repo, "merge-base", base, head)
+    if not (shared.ok and shared.out):
+        return ""
+    line = W.git(repo, "rev-list", "--first-parent", base)
+    return shared.out if line.ok and shared.out in line.out.split() else ""
+
+
 def branch_paths(item: Item, repo: Path) -> list[str] | None:
     """Every path the landed item's own commits changed, also those the base held already, which the
     landed range cannot show: the branch `ddflow merge` recorded, or for a landing recorded by hand
     the item's branch. [] when the item never had one of its own, or is done (it was judged then);
     None when the branch is gone, holds work of a side branch, or git cannot answer. An adopted tree
-    has no start on record: its branch is read from where it left the base, which misses only what
-    a plain merge had put there before."""
+    has no start on record: its branch is read from where it left the base (`_left_base`)."""
     if not item.landed_before or item.state == "done":
         return []
     branch = item.branch if item.branch != (item.base or W.default_branch(repo)) else ""
@@ -74,7 +84,7 @@ def branch_paths(item: Item, repo: Path) -> list[str] | None:
     head = item.merged_head or W.rev(repo, branch)
     if not head:
         return None
-    start = item.base_sha or W.git(repo, "merge-base", item.landed_before, head).out.strip()
+    start = item.base_sha or _left_base(repo, item.landed_before, head)
     if not start:
         return None
     if _merged_side_work(repo, start, item.landed_before, head):

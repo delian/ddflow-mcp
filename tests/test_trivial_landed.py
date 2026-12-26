@@ -481,3 +481,34 @@ def test_an_item_whose_start_is_not_on_record_shows_its_branch_from_the_base(rep
     if by_hand:
         it.merged_head = ""
     assert diff_is_docs_only(it, Config.load(repo), ["docs/a.md"], repo) is not logic
+
+
+def test_an_adopted_branch_that_a_plain_merge_landed_before_keeps_its_review(repo):
+    """Its logic is on the base under a merge commit; the start of the work is not on record."""
+    it = _claimed(repo)
+    tree = W.load_path(repo, it.worktree)
+    _commit(tree, PATH, "x = 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", it.branch)
+    _commit(tree, "docs/a.md", "words\n")
+    it = _merge(repo, "--keep")
+    it.base_sha = ""
+    assert CO.changed_paths(repo, it) == ["docs/a.md"]
+    assert not diff_is_docs_only(it, Config.load(repo), ["docs/a.md"], repo)
+
+
+def test_tests_edited_in_the_checkout_cannot_say_what_reads_a_landed_change(repo):
+    _commit(repo, "tests/mod.test.js", "fs.readFileSync('src/mod.py')\n")
+    it = _claimed(repo)
+    _commit(W.load_path(repo, it.worktree), PATH, "x = 1  # one\n")
+    cfg = Config.load(repo)
+    cfg.gates.inert_change_tier = "on"
+    it = _merge(repo)
+    (repo / "tests" / "mod.test.js").unlink()
+    assert not diff_is_trivial(it, cfg, repo, [PATH])
+    _git(repo, "rm", "-q", "tests/mod.test.js")
+    _git(repo, "commit", "-qm", "no reader")
+    (repo / "src" / "other.py").write_text("somebody else's work\n")
+    _git(repo, "add", "src/other.py")
+    assert diff_is_trivial(it, cfg, repo, [PATH]), "an edit that is no test says nothing"

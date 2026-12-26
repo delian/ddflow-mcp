@@ -82,12 +82,19 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     if item.landed_after and repo is not None:
         # the tests that read it are the repository's now, and the range leaves out what the base had
         own = branch_paths(item, repo)
-        if own is None:
+        if own is None or _tests_edited(cfg, repo):
             return ""
         tree, asked = repo, sorted({*paths, *own})
     if tree is not None and _foreign_reader(cfg, tree, asked):
         return ""
     return kind
+
+
+def _tests_edited(cfg: Config, repo) -> bool:
+    """Whether a tracked test in this checkout differs from its commit: what the tests read cannot be
+    told from its files then. True when git cannot answer."""
+    edited = GIT.paths(repo, "diff", "--name-only", "--no-renames", "HEAD")
+    return edited is None or any(_is_test_source(p, CS.settings(cfg)) for p in edited)
 
 
 def _foreign_reader(cfg: Config, tree: Path, paths: list[str]) -> bool:
