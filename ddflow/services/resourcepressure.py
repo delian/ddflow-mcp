@@ -11,14 +11,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..config_sections.resources import ResourcesConfig
 from ..config_sections.schedule import SHIPPED_MARKS
 from ..core.resources import Marks
 
 
-def _ordered(busy: float, over: float, higher_worse: bool) -> tuple[float, float]:
-    """The pair with busy no later than overloaded. In an inverted pair the stricter mark counts, so
-    busy moves: an overloaded mark somebody set is never put off by a busy default (B2e1c21be43)."""
-    return (min(busy, over), over) if higher_worse else (max(busy, over), over)
+def _ordered(
+    busy: float, over: float, higher_worse: bool, *, over_set: bool
+) -> tuple[float, float]:
+    """The pair with busy no later than overloaded. In an inverted pair the mark somebody set stays and
+    the default moves to it (B2e1c21be43: a set overloaded mark was put off by a busy default); with
+    both set, the stricter one, overloaded, stays."""
+    if (busy > over) if higher_worse else (busy < over):
+        return (over, over) if over_set else (busy, busy)
+    return busy, over
 
 
 def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Marks:
@@ -30,14 +36,15 @@ def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Mark
     high = float(gov.get("high", SHIPPED_MARKS["load_per_core"]["high"]))
     cpu_busy = float(section["cpu_busy_pct"]) or low * 100.0
     cpu_over = float(section["cpu_overloaded_pct"]) or high * 100.0
+    shipped = _values(ResourcesConfig())
 
     def pair(stem: str, higher: bool) -> tuple[float, float]:
-        return _ordered(
-            float(section[f"{stem}_busy_pct"]), float(section[f"{stem}_overloaded_pct"]), higher
-        )
+        name = f"{stem}_overloaded_pct"
+        busy, over = float(section[f"{stem}_busy_pct"]), float(section[name])
+        return _ordered(busy, over, higher, over_set=over != shipped[name])
 
     return Marks(
-        cpu=_ordered(cpu_busy, cpu_over, True),
+        cpu=_ordered(cpu_busy, cpu_over, True, over_set=bool(section["cpu_overloaded_pct"])),
         psi=pair("psi", True),
         mem_available=pair("mem_available", False),
         disk=pair("disk", True),
@@ -49,7 +56,10 @@ def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Mark
 
 def section_of(cfg: Any) -> dict[str, float]:
     """The `[resources]` values of a loaded `Config` (each knob read by its own name)."""
-    r = cfg.resources
+    return _values(cfg.resources)
+
+
+def _values(r: Any) -> dict[str, float]:
     return {
         "cpu_busy_pct": r.cpu_busy_pct,
         "cpu_overloaded_pct": r.cpu_overloaded_pct,

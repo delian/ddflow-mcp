@@ -113,6 +113,19 @@ def test_a_cpu_overloaded_mark_stricter_than_the_governors_busy_mark_counts():
     assert pressure(Resources(cpu_pct=55.0), marks).level == "overloaded"
 
 
+def test_a_busy_mark_set_later_than_the_overloaded_default_is_kept():
+    """The other way round: somebody raised busy only. The default gives way there too."""
+    marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 95.0, "mem_available_busy_pct": 5.0})
+    assert marks.disk == (95.0, 95.0) and marks.mem_available == (5.0, 5.0)
+    gov = {"load_per_core": {"low": 0.6, "high": 0.8}}
+    assert RP.marks_from(gov, {**DEFAULTS, "cpu_busy_pct": 90.0}).cpu == (90.0, 90.0)
+
+
+def test_with_both_marks_set_and_inverted_the_stricter_one_counts():
+    marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 90.0, "disk_overloaded_pct": 80.0})
+    assert marks.disk == (80.0, 80.0)
+
+
 def test_marks_in_their_order_are_left_as_they_are():
     marks = RP.marks_from({}, {**DEFAULTS, "disk_busy_pct": 70.0, "disk_overloaded_pct": 80.0})
     assert marks.disk == (70.0, 80.0) and marks.mem_available == (25.0, 10.0)

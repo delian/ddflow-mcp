@@ -1,2 +1,2 @@
-bytes = 113
-reason = "the comment says why the busy mark moves and not the overloaded one"
+bytes = 512
+reason = "the mark somebody set must be told from the default, so the default gives way"
