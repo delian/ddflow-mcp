@@ -191,7 +191,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=ae778a6c5752 -->
+<!-- ddflow:begin README/knobs sha=7595384144fc -->
 <details><summary>All 1274 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
@@ -827,7 +827,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.shim_retiring_max` | `3` |  |
 | `mcp.shim_retire_max_s` | `21600.0` |  |
 | `mcp.shim_stale_check_every_s` | `2.0` |  |
-| `mcp.shim_hard_restart` | `"off"` | `off` \| `auto` |
+| `mcp.shim_hard_restart` | `"off"` | `off` \| `on_upgrade` \| `auto` |
 | `mcp.shim_max_line_bytes` | `16777216` |  |
 | `mcp.announce_list_changed` | `true` |  |
 | `mcp.tools_list_ttl_ms` | `30000` |  |
