@@ -385,6 +385,15 @@ def test_configure_defaults_with_set_is_refused_not_dropped(tmp_path):
     assert "defaults" in r["content"][0]["text"] and "set" in r["content"][0]["text"]
 
 
+@pytest.mark.parametrize("given", [{"filter": "lease"}, {"local": True}])
+def test_mcp_defaults_refuses_what_it_would_drop(tmp_path, given):
+    """Bug B0bb4616857: `filter` and `local` were dropped without a word; the CLI refuses both."""
+    r = _mcp_configure(_project(tmp_path), defaults=True, **given)
+    text = r["content"][0]["text"]
+    assert r["_meta"]["exit"] == 3, text[:200]
+    assert f"`{next(iter(given))}`" in text and "without" in text, text[:300]
+
+
 def test_write_is_refused_outside_the_tree_the_code_came_from(tmp_path):
     """Run from a worktree the `ddflow` on PATH is the primary's code: a write there would
     land in another agent's tree."""
