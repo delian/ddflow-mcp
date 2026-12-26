@@ -24,6 +24,7 @@ from ddflow.api.review.gate import _begin_run, _terminated_gate
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import gates as GD
+from ddflow.services.gates.running import RunTerminated
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 
@@ -74,7 +75,7 @@ def test_a_terminated_review_with_nothing_reviewed_marks_its_signal(repo, tmp_pa
     _setup(repo, tmp_path)
     log, cfg, st = api._load(repo, "")
     gates = GD.load_gates(repo, cfg)
-    _terminated_gate(repo, log, cfg, st, ITEM, "critic", "SIGTERM", None, gates)
+    _terminated_gate(repo, log, cfg, st, ITEM, "critic", RunTerminated("SIGTERM"), None, gates)
     last = _last_run(repo, "critic")
     assert last.outcome == "unavailable"
     assert last.evidence.get("terminated_by") == "SIGTERM", last.evidence
@@ -87,7 +88,7 @@ def test_a_forced_rereview_after_a_terminated_one_names_the_repeat(repo, tmp_pat
     _setup(repo, tmp_path)
     log, cfg, st = api._load(repo, "")
     gates = GD.load_gates(repo, cfg)
-    _terminated_gate(repo, log, cfg, st, ITEM, "critic", "SIGTERM", None, gates)
+    _terminated_gate(repo, log, cfg, st, ITEM, "critic", RunTerminated("SIGTERM"), None, gates)
 
     out = api.review(repo, gate="critic", item=ITEM, force=True, reason="finish the review")
 
