@@ -667,3 +667,12 @@ def effective_grace_s(job: Schedule) -> int:
     if job.grace_s:
         return job.grace_s
     return ONE_SHOT_GRACE_S if _is_one_shot(job) else DEFAULT_GRACE_S
+
+
+def starts_clock(before: Schedule | None, after: Schedule) -> bool:
+    """Whether writing ``after`` over ``before`` starts the job's clock, the instant `in` and an
+    unanchored `every` count from: it is new, it is enabled, or its triggers change (operator,
+    Q6e327cf321). Any other edit leaves the clock running."""
+    if before is None or before.removed:
+        return True
+    return (after.enabled and not before.enabled) or before.triggers != after.triggers

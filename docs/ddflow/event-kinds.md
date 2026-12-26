@@ -61,6 +61,11 @@ and `owner` (SJ-fields; [schedule-fields.md](schedule-fields.md)). `layer`, `loc
 of a scheduled job: claimed BEFORE it runs, finished with an outcome. See
 [schedule-tick.md](schedule-tick.md).
 
+`schedule.seen` (same owner, fold and writer) says when a tick first saw a job that a file in
+`.ddflow/schedules` defines, or that file with other triggers: `now`, the due instant of each `in`
+trigger (`due`), and, as the event's agent, whose tick it was. Such a job has no other creation time.
+`schedule.defined` and `schedule.updated` carry `due` as well when they start a job's clock.
+
 ## Lane run records
 
 `ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer

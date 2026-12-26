@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/mcpshim/restart.py:MAX_STATE_BYTES" = 'a bound set by the kernel (one environment string is at most 128 KiB on Linux), not a workload setting'
+"ddflow/mcpshim/restart.py:TICK_S" = 'how often a wanted restart looks whether the shim is idle; one look is a few stats, and only while a restart waits'
