@@ -56,9 +56,11 @@ def limits(server: Any) -> dict[str, Any]:
         return {}  # an unreadable config: the shim falls back to its defaults
 
 
-def build(server: Any, *, instructions: str) -> dict[str, Any]:
+def build(server: Any, *, instructions: str, interface: str = "") -> dict[str, Any]:
     """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
-    it was written for (the tier follows the client) and the shim's limits."""
+    it was written for (the tier follows the client) and the shim's limits. `interface`: the
+    digest of all tiers that a worker names in its hello, for the shim to compare (`digest` is of
+    this tier alone); left out when the writer is no worker."""
     info = getattr(server, "client_info", None)
     name = info.get("name", "") if isinstance(info, dict) else ""
     return {
@@ -75,6 +77,7 @@ def build(server: Any, *, instructions: str) -> dict[str, Any]:
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
         "prompts": server._m_prompts_list({"id": 0}, False)["result"]["prompts"],
+        **({"interface": interface} if interface else {}),
     }
 
 
@@ -107,10 +110,10 @@ def drift(server: Any, data: dict[str, Any]) -> list[str]:
     return found
 
 
-def write(server: Any, *, instructions: str) -> bool:
+def write(server: Any, *, instructions: str, interface: str = "") -> bool:
     """Write the snapshot unconditionally; True. Refuses (ValueError) a snapshot whose replies
     would not match the live server's: a shim must never serve what the worker would not."""
-    data = build(server, instructions=instructions)
+    data = build(server, instructions=instructions, interface=interface)
     if wrong := S.problems(data) or drift(server, data):
         raise ValueError(f"the interface snapshot would not reproduce: {', '.join(wrong)}")
     data["written_at"] = round(time.time(), 3)

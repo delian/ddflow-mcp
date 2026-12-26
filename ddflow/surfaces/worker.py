@@ -117,7 +117,7 @@ def server_handler(repo: Path) -> Handler:
         if srv.snapshot_due is not None:  # a live handshake: cache it for the shim
             due, srv.snapshot_due = srv.snapshot_due, None
             with contextlib.suppress(OSError, ValueError):  # a cache never costs the answer
-                _snapfast.write_after(srv, due)
+                _snapfast.write_after(srv, due, digest_for)
         return reply
 
     return handle

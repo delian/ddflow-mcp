@@ -9,6 +9,7 @@ STABLE instruction text only: the volatile upgrade notice is said on the first t
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...config import Config
@@ -49,13 +50,14 @@ def served(server: Any) -> dict[str, Any] | None:
         return None
 
 
-def write_after(server: Any, instructions: str) -> bool:
+def write_after(server: Any, instructions: str, interface: Callable[[], str] = str) -> bool:
     """Write the snapshot for `server`'s tier with `instructions`; False when it could not, or
+    `interface` (a worker's digest of all tiers) could not be computed, or
     when the project is not adopted: a handshake is a read and must leave nothing behind in a
     repository ddflow was only connected to."""
     try:
         if not (server.repo / ".ddflow" / "config.toml").is_file():
             return False
-        return ifacesnap.write(server, instructions=instructions)
+        return ifacesnap.write(server, instructions=instructions, interface=interface())
     except Exception:
         return False

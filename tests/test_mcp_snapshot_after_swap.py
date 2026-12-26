@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import threading
 
 import pytest
 
 from ddflow.mcpshim import announce as AN
 from ddflow.mcpshim import shim as SH
+from ddflow.mcpshim import snapshot as S
 from ddflow.mcpshim import swap as SW
+from ddflow.surfaces import worker as W
 
 OLD = {"tools": [{"name": "old"}], "prompts": [{"name": "old"}]}
 
@@ -121,3 +124,76 @@ def test_a_snapshot_that_goes_while_it_is_read_is_no_error(shim):
     del shim.__dict__["snapshot"]
     shim.__class__ = Going
     assert _asks(shim, "tools/list") == "snapshot"
+
+
+def _initialized(tmp_path, monkeypatch, **more):
+    """A shim that answered `initialize` from a snapshot; no worker was started."""
+    shim = SH.Shim(tmp_path, ["none"], src_root=tmp_path, limits={"stale_swap": 0})
+    shim.out, told = io.StringIO(), []
+    data = {**OLD, "protocols": ["2025-11-25"], "capabilities": {}, "instructions": ""}
+    data |= {"server_info": {"name": "d"}, "digest": "of one tier", **more}
+    monkeypatch.setattr(shim, "servable", lambda _want: data)
+    monkeypatch.setattr(SW.ST, "record_worker", lambda *_a: None)
+    monkeypatch.setattr(SW.ST, "note_own", lambda *_a: False)
+    monkeypatch.setattr(AN.Announcer, "capability", lambda _self: "honours")
+    monkeypatch.setattr(AN.Announcer, "request", lambda _self: told.append(1))
+    shim.initialize({"id": 1}, {"protocolVersion": "2025-11-25"})
+    return shim, told
+
+
+@pytest.mark.parametrize(
+    ("digest", "who", "count"), [("now", "worker", 1), ("then", "snapshot", 0)]
+)
+def test_the_first_worker_is_compared_with_the_snapshot(tmp_path, monkeypatch, digest, who, count):
+    """ddflow may have changed since the snapshot was written, before any worker was needed."""
+    shim, told = _initialized(tmp_path, monkeypatch, interface="then")
+    _starts(shim, monkeypatch, digest)
+    assert _asks(shim, "tools/list") == who and len(told) == count
+
+
+def test_a_snapshot_of_an_older_ddflow_names_no_interface_and_nobody_is_told(tmp_path, monkeypatch):
+    """Nothing can be compared: a notice at every first call of a session would be a guess."""
+    shim, told = _initialized(tmp_path, monkeypatch)
+    _starts(shim, monkeypatch, "now")
+    assert _asks(shim, "tools/list") == "snapshot" and told == []
+    assert shim.restart.state()["digest"] == "", "after a restart it is told once"
+
+
+def test_a_restart_hands_on_which_interface_the_snapshot_was_of(tmp_path, monkeypatch):
+    shim, _told = _initialized(tmp_path, monkeypatch, interface="then")
+    assert shim.restart.state()["digest"] == "then"
+
+
+def test_the_snapshot_a_worker_writes_names_the_interface_its_hello_names(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("")
+    params = {"protocolVersion": "2025-11-25", "clientInfo": {"name": "scripted"}}
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
+    W.server_handler(tmp_path)({}, msg, lambda _note: None)
+    data = S.read(tmp_path)
+    assert data is not None and data["interface"] == W.live_digest(tmp_path) != data["digest"]
+
+
+@pytest.mark.parametrize("value", [1, None, ["x"]])
+def test_an_interface_that_is_no_text_is_no_snapshot(tmp_path, value):
+    data = {"form": S.FORM, "version": "1", "digest": "d", "tier": "all", "instructions": ""}
+    data |= {"protocols": ["1"], "modern_protocols": [], "capabilities": {}, **OLD}
+    data |= {"server_info": {"name": "d"}}
+    assert S.problems({**data, "interface": "x"}) == []
+    assert S.problems({**data, "interface": value})
+
+
+def test_a_digest_that_cannot_be_computed_never_costs_the_answer(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("")
+
+    def broken(_repo):
+        raise RuntimeError("no such surface")
+
+    monkeypatch.setattr(W, "live_digest", broken)
+    params = {"protocolVersion": "2025-11-25", "clientInfo": {"name": "scripted"}}
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}
+    assert W.server_handler(tmp_path)({}, msg, lambda _note: None)["result"]["instructions"]
+    assert S.read(tmp_path) is None

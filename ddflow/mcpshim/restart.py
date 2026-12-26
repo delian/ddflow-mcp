@@ -94,7 +94,7 @@ class Restart:
         self.refused = ""
         self.trial = False
         #: The digest of the interface the client was last told of; None: it had no worker yet;
-        #: "": its lists came from a snapshot, whose digest cannot be compared with a worker's.
+        #: "": its lists came from a snapshot that does not name its interface (`served`).
         self.told: str | None = None
 
     # -- asking -------------------------------------------------------------------------------
@@ -296,7 +296,7 @@ class Restart:
                 "protocol": s.protocol,
                 "client_info": dict(s.client_info),
                 "connection": s.connection,
-                "digest": "" if s.snapshot else self.told,
+                "digest": "" if s.snapshot and "interface" not in s.snapshot else self.told,
                 "done": list(self.done),
                 "announce": {
                     "modern": a.modern,
@@ -401,6 +401,13 @@ def _arm(shim: Shim, stdin: Any) -> Any:
         r.refused = "the client's stream is not a descriptor"
         return stdin
     return r.input
+
+
+def served(shim: Shim, snap: dict[str, Any]) -> None:
+    """The connection is answered from `snap`: the client knows the interface that one is of. A
+    snapshot of an older ddflow names none; then the first worker cannot be compared."""
+    shim.snapshot = snap
+    shim.restart.told = snap.get("interface", shim.restart.told)
 
 
 def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:

@@ -225,7 +225,7 @@ class Shim:
         data = self.servable(want)
         if data is None:
             return self.forward(msg, msg["id"], True, "initialize")
-        self.snapshot = data
+        RS.served(self, data)
         reply = S.initialize_result(data, want)
         self.protocol = reply["protocolVersion"]
         self.write({"jsonrpc": "2.0", "id": msg["id"], "result": reply})
