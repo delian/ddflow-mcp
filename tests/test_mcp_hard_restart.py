@@ -270,7 +270,7 @@ def test_files_written_during_the_replacement_are_waited_for(client, tmp_path):
 
 
 def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
-    c, go = draining(client, tmp_path)
+    c, go = draining(client, tmp_path, RS.AUTO)
     c.new_code("import json\n", "import json\n)\n")  # broken, after the check passed
     go.write_text("")
     c.said("the old shim keeps serving")

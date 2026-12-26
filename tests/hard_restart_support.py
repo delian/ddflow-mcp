@@ -185,10 +185,10 @@ LONG_ENOUGH = ST.SETTLE_NS / 1e9 + 1.5
 KEPT = "restart your agent"
 
 
-def draining(client, tmp_path):
+def draining(client, tmp_path, mode=RS.ON_UPGRADE):
     """A client whose shim is in the middle of its replacement: its worker drains until let go."""
     go = tmp_path / "drained"
-    c = client(RS.ON_UPGRADE, {"DRAIN_HOLD": str(go)}, stale_swap=0)
+    c = client(mode, {"DRAIN_HOLD": str(go)}, stale_swap=0)
     c.call()
     c.new_code()
     c.asks()

@@ -76,6 +76,36 @@ def test_code_that_came_after_the_command_is_not_covered_by_it(client):
     _calls_until(c, {"other": True})
 
 
+def test_code_that_comes_while_the_asked_restart_waits_is_not_started(client, tmp_path):
+    """The command was about the code of its moment; a running call held the restart back."""
+    c, go = client(RS.ON_UPGRADE, stale_swap=0), tmp_path / "go"
+    c.call()
+    c.new_code()
+    _upgrade(c)
+    held = c.send("tools/call", hold=str(go))  # it finds the request, and holds the restart
+    time.sleep(LONG_ENOUGH)
+    c.new_code(NEW_PING, OLD_PING.replace("{}}", '{"other": True}}'))
+    go.write_text("")
+    assert c.recv()["id"] == held
+    for _ in range(3):
+        c.call()
+        time.sleep(LONG_ENOUGH / 2)
+    assert c.call("ping") == {} and DONE not in c.err.read_text()
+    _upgrade(c)
+    _calls_until(c, {"other": True})
+
+
+@pytest.mark.parametrize("mode", [RS.ON_UPGRADE, RS.AUTO])
+def test_a_server_that_may_not_try_even_once_is_hard_and_says_why(client, mode):
+    c = client(mode, restart_max=0)
+    c.call()
+    c.new_code()
+    row = _upgrade(c)
+    assert row["class"] == UL.HARD and "shim_restart_max" in row["why"]
+    c.call()
+    assert c.call("ping") == {}
+
+
 def test_off_ignores_the_command(client):
     c = client(RS.OFF)
     c.call()

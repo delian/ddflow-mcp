@@ -151,6 +151,9 @@ class Restart:
         if now == ST.stamp(self.shim.own):
             self.wanted = False  # the code on disk is the code that runs
             return None
+        if self.waits() and not self.willing(now):
+            self.wanted = False  # other code than `ddflow upgrade` asked for came meanwhile
+            return None
         if not ST.own_settled(self.shim.src_root):
             return TICK_S  # somebody is writing it
         if self.trying is not None:
@@ -407,6 +410,9 @@ def _arm(shim: Shim, stdin: Any) -> Any:
         return stdin
     if not (sys.executable and len(r.launch) > 1):
         r.refused = "the shim does not know its own launch command"
+        return stdin
+    if shim.lim["restart_max"] < 1:
+        r.refused = "no restart is allowed ([mcp].shim_restart_max = 0)"
         return stdin
     try:
         r.input = LineInput(stdin.fileno(), r.idle)
