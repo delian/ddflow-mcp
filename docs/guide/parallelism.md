@@ -450,6 +450,10 @@ not the outcome of a gate left running), or a process recorded for its item that
 run end that its supervisor recorded, only what started later counts. The detail then names the
 command that renews the lease. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
 
+In the `--json` and MCP form of these views a waiting lane carries the blocked items as `stalls`,
+at most `[output].max_rows` rows over all lanes (one of every blocking lane first); `stalls_total`
+is the full count, and `ddflow lanes --all` lifts the cap.
+
 `ddflow lanes fleet` is the durable registry: every agent the log has seen, past the lane
 window, with role, harness, model, items, lease and last stop reason, classed `failed`,
 `stalled`, `working`, `idle` or `done` in that order. `[lanes] fleet_max_rows` cuts the listing
