@@ -33,6 +33,7 @@ from ...services import flakes as FK
 from ...services import flowstate as FL
 from ...services import gateenv as GENV
 from ...services import harness_suspend as HSUS
+from ...services import hook_matcher as HM
 from ...services import hostline as HL
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
@@ -538,6 +539,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes += CH.hook_drift_lines(
         repo, set(AD.adopted_agents(repo))
     )  # stale or missing harness hooks
+    notes += [f"hooks: {line}" for h in CH.HOOKS if (line := HM.lag(repo, h))]
     notes += AD.adopt_notes(repo, cfg)
     notes += HSUS.doctor_notes(repo, cfg)  # a config an earlier adopt wrote for a suspended agent
     notes += _unknown_author_notes(repo, log, repair_ctx)

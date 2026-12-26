@@ -238,6 +238,7 @@ def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_
     assert "[ci].guard_budget_s = 500" in next(iter(texts))
 
 
+@pytest.mark.reads_shared_timings
 def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     """Fails when the DECLARED tier outgrows `[ci].guard_budget_s` on this machine's measured
     durations, and names the modules to move to the slow tier. Skipped where nothing was measured
