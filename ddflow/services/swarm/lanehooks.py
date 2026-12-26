@@ -52,6 +52,8 @@ from .lanehooks_check import REFUSE as CK_REFUSE
 DIR_NAME = "ddflow-lane-hooks"
 MANIFEST = "manifest.json"
 PREVENT, DETECT = "prevent", "detect"
+#: What `spawn status` says of a lane's guard (`lanehooks_guard`), offered here beside what writes it.
+guard_lines, guard_flag = GD.lines, GD.flag
 #: Where each harness reads a hook from the LANE home: (door, how well that is known).
 #: claude: `claude --settings <file>` (documented in `claude --help`); kilo: its global config dir
 #: ``<home>/.config/kilo/plugin`` was read with `kilo debug config` on a scratch HOME

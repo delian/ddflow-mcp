@@ -39,7 +39,6 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
-from ..services.swarm import lanehooks_guard as GD
 from . import spawn_look as SL
 from . import spawn_settle as SET
 from ._base import _load
@@ -544,7 +543,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
             r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
     lines = [
-        f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']}){GD.flag(r['guard'])}"
+        f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']}){LH.guard_flag(r['guard'])}"
         for r in rows
     ]
     lines += [
@@ -584,7 +583,7 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
         f"agent pid {e.lane_pid or 'not started'}",
         f"  worktree {e.worktree}\n  log {e.log}",
     ]
-    lines += GD.lines(e.guard)
+    lines += LH.guard_lines(e.guard)
     if e.detail:
         lines.append(f"  {e.detail}")
     if state == "gone":
