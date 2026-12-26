@@ -225,10 +225,9 @@ def _query_ids(con, prefix, kind, state, limit) -> list[str]:
 
 
 def _known(con) -> bool:
-    """Whether the index is of a schema in `SCHEMAS`. One without a `meta` table says nothing of
-    itself; `Store` never writes such a one."""
+    """Whether the index says that it is of a schema in `SCHEMAS`: one that says nothing is not."""
     if not con.execute("select 1 from sqlite_master where name = 'meta'").fetchone():
-        return True
+        return False
     row = con.execute("select v from meta where k = 'schema'").fetchone()
     return row is not None and str(row[0]) in SCHEMAS
 

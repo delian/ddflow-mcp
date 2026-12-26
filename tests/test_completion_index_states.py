@@ -43,6 +43,13 @@ def test_an_index_of_an_unknown_schema_offers_nothing(index):
     assert CI.kinds(index=index) == [] and CI.states(index=index) == []
 
 
+@pytest.mark.parametrize("gone", ["drop table meta", "delete from meta where k = 'schema'"])
+def test_an_index_that_does_not_say_its_schema_offers_nothing(index, gone):
+    with closing(sqlite3.connect(index)) as con, con:
+        con.execute(gone)
+    assert CI.complete_ids("B-", index=index) == []
+
+
 def test_the_schema_this_version_writes_is_a_known_one():
     assert str(S.SCHEMA) in CI.SCHEMAS, (
         "see what the new schema changed in the state columns, then add it to completion_ids.SCHEMAS"

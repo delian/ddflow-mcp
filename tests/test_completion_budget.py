@@ -36,7 +36,9 @@ def _index(d: Path) -> Path:
     (d / ".ddflow").mkdir(parents=True, exist_ok=True)
     p = d / ".ddflow" / "index.db-aaaaaaaa"
     con = sqlite3.connect(p)
-    con.executescript("create table items(id text, kind text, title text, state text);")
+    con.executescript(
+        "create table meta(k text, v text); insert into meta values('schema', '12'); create table items(id text, kind text, title text, state text);"
+    )
     con.executemany(
         "insert into items values(?,?,?,?)",
         [("COMP-a", "task", "t", "open"), ("COMP-b", "task", "t", "done")],

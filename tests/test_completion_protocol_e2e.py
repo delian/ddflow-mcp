@@ -90,7 +90,9 @@ def project(tmp_path):
     d = tmp_path / "proj"
     (d / ".ddflow").mkdir(parents=True)
     con = sqlite3.connect(d / ".ddflow" / "index.db-aaaaaaaa")
-    con.executescript("create table items(id text, kind text, title text, state text);")
+    con.executescript(
+        "create table meta(k text, v text); insert into meta values('schema', '12'); create table items(id text, kind text, title text, state text);"
+    )
     con.executemany(
         "insert into items values(?,?,?,?)",
         [
