@@ -368,7 +368,8 @@ def _recurring(
         *(_answered(run) or 0.0 for run in f.runs.get(job.id, ())),
     )
     newest = SS.prev_at_or_before(spec, f.now, **kw)
-    if newest is not None and newest > lower:
+    # compared as its run key would name it, rounded to the microsecond
+    if newest is not None and clock.epoch(clock.iso_at(newest)) > lower:
         return Reading(due=True, scheduled=newest, ordinal=1, unit="instant")
     return Reading(due=False, next_at=SS.next_after(spec, max(f.now, lower), **kw), unit="instant")
 

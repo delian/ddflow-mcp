@@ -476,3 +476,19 @@ def test_a_run_of_an_older_occurrence_recorded_last_does_not_open_a_newer_one():
     """Two clones merged: the record of the older occurrence came later."""
     today, yesterday = JD.Run(_NINE + 30, _key(_NINE)), JD.Run(_NINE + 90, _key(_NINE - DAY))
     assert not _daily(_NINE + 300, today, yesterday).due
+
+
+@pytest.mark.parametrize("fraction", [0.0000004, 0.1234567, 0.9999996])
+def test_an_instant_finer_than_its_key_is_answered_by_it(fraction):
+    """The key holds the instant rounded to the microsecond."""
+    start = T0 + fraction
+    job1 = tjob("t", ("every", "1h"), missed="once")
+    due = JD.evaluate(job1, tfacts(start + 3700, created=start))
+    assert due.due
+    again = JD.evaluate(
+        job1, tfacts(start + 3800, {"t": [ran(start + 3700, key=due.run_key)]}, created=start)
+    )
+    assert not again.due, again
+    assert JD.evaluate(
+        job1, tfacts(start + 7300, {"t": [ran(start + 3700, key=due.run_key)]}, created=start)
+    ).due
