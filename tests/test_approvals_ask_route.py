@@ -129,7 +129,7 @@ def test_the_opencode_delta_promises_no_chat_answer():
 
 
 def test_a_question_has_its_own_typed_line():
-    """`answer`, never `approve`: the two are read by different rules (`_typed`, `scan_typed`)."""
+    """`answer`, never `approve`: each settles its own kind of request (`_typed`)."""
     asking = _asking("claude-code")
     assert "`answer ID DIGEST CHOICE`" in asking and "no typed form" not in asking
     relay = " ".join((DOCS / "question-relay.md").read_text().split())

@@ -6,10 +6,21 @@ answers questions only, and only the question whose digest the person typed."""
 from __future__ import annotations
 
 import json
+import time
+from pathlib import Path
 
 import pytest
+from conftest import run_cli
 
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as AP
 from ddflow.services.approvals import _typed as T
+from ddflow.services.approvals import consume  # noqa: F401 -- harness cannot be imported first
+from ddflow.services.approvals import harness as H
+from ddflow.services.approvals import question as Q
+from ddflow.services.ask import engine as E
 
 QID, DIGEST = "Qe3eb76edfd", "0123456789abcdef"
 AT = "2026-12-26T10:00:00Z"
@@ -42,7 +53,7 @@ def _free() -> dict:
 
 
 def _got(line, ask=None) -> list[str]:
-    return [h.answer for h in T.answers([line], "s.jsonl", ask or _ask(), 8)]
+    return [h.answer for h in T.answers(T.read([line]), "s.jsonl", ask or _ask(), 8)]
 
 
 @pytest.mark.parametrize(
@@ -67,6 +78,7 @@ def test_a_free_question_takes_the_whole_text_as_typed():
     [
         {"origin": None},  # how `claude -p PROMPT` is written (probed 2026-12-25)
         {"origin": {"kind": "coordinator"}},
+        {"origin": {"kind": "coordinator"}, "for": "human"},  # the word elsewhere in the row
         {"origin": {"kind": "task-notification"}},
         {"type": "assistant"},
         {"toolUseResult": {"answers": {}}},
@@ -78,7 +90,7 @@ def test_a_free_question_takes_the_whole_text_as_typed():
         {"isMeta": True},
         {"isSidechain": True},
     ],
-    ids=lambda o: next(iter(o)) + ":" + str(next(iter(o.values())))[:24],
+    ids=lambda o: ",".join(o) + ":" + str(next(iter(o.values())))[:24],
 )
 def test_only_a_line_the_harness_marked_as_a_persons_counts(over):
     assert _got(_row(f"answer {QID} 01234567 red", **over)) == []
@@ -114,15 +126,148 @@ def test_it_never_answers_an_approval():
 def test_a_choice_that_was_not_offered_answers_nothing_and_is_named():
     line = _row(f"answer {QID} 01234567 green")
     assert _got(line) == []
-    assert T.not_offered([line], _ask(), 8) == "green"
-    assert T.not_offered([_row(f"answer {QID} 01234567 red")], _ask(), 8) == ""
+    assert T.not_offered(T.read([line]), _ask(), 8) == "green"
+    assert T.not_offered(T.read([_row(f"answer {QID} 01234567 red")]), _ask(), 8) == ""
 
 
 def test_the_proof_is_the_persons_own_row():
-    (hit,) = T.answers([_row(f"answer {QID} 01234567 red")], "s.jsonl", _ask(), 8)
+    (hit,) = T.answers(T.read([_row(f"answer {QID} 01234567 red")]), "s.jsonl", _ask(), 8)
     assert (hit.tool_use_id, hit.at, hit.file) == ("typed:u1", AT, "s.jsonl")
 
 
 def test_a_damaged_line_is_passed_over():
     good = _row(f"answer {QID} 01234567 red")
-    assert [h.answer for h in T.answers(["{", "[]", "7", good], "s", _ask(), 8)] == ["red"]
+    assert [
+        h.answer for h in T.answers(T.read(["{", "[]", "7", '"human"', good]), "s", _ask(), 8)
+    ] == ["red"]
+
+
+# -- through `approvals attest`: the transcript is read, the answer recorded, the record re-proven
+
+
+@pytest.fixture
+def log(repo, monkeypatch, tmp_path):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(H, "KILO_DB", tmp_path / "no-kilo.db")
+    return EventLog(repo, "bot")
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    c = Config()
+    c.approvals.transcript_dirs = [str(tmp_path / "projects")]
+    return c
+
+
+def _now(log, qid) -> dict:
+    return E.get(fold(log.read_all(), strict=False), qid)
+
+
+def _filed(log, cfg, text="Which colour?", options=("red", "Dark blue")) -> dict:
+    """A question filed the way an agent files one."""
+    return _now(log, Q.file(log, cfg, agent="bot", text=text, options=options, now=time.time()).id)
+
+
+def _say(cfg, *lines, name="s") -> Path:
+    path = Path(cfg.approvals.transcript_dirs[0]) / "slug" / f"{name}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _typed(row, choice, digest="") -> str:
+    return _row(f"answer {row['id']} {digest or row['digest'][:8]} {choice}")
+
+
+@pytest.mark.parametrize(
+    ("options", "said", "field", "want"),
+    [
+        (("red", "Dark blue"), "dark blue", "outcome", "Dark blue"),
+        ((), "port 80", "answer", "port 80"),
+    ],
+)
+def test_the_typed_line_answers_the_question(log, cfg, options, said, field, want):
+    q = _filed(log, cfg, options=options)
+    _say(cfg, _typed(q, said))
+    ok, message = H.attest(log, cfg, q["id"])
+    assert ok, message
+    got = _now(log, q["id"])
+    assert (got[field], got["proof"], got["via"]) == (want, "typed:u1", "harness")
+    assert E.verified_level(got, cfg) == H.LEVEL
+
+
+def test_the_record_holds_only_while_the_person_s_line_says_so(log, cfg):
+    q = _filed(log, cfg)
+    _say(cfg, _typed(q, "red"))
+    assert H.attest(log, cfg, q["id"])[0]
+    got = _now(log, q["id"])
+    assert H.verify(got, cfg)
+    assert not H.verify({**got, "outcome": "Dark blue"}, cfg)
+    _say(cfg, _typed(q, "Dark blue"))
+    assert not H.verify(got, cfg)
+    _say(cfg, "{}")
+    assert not H.verify(got, cfg)
+
+
+def test_a_reworded_question_is_not_answered_by_the_old_line(log, cfg):
+    old = _filed(log, cfg, text="Paint it?", options=("yes", "no"))
+    new = _filed(log, cfg, text="Burn it?", options=("yes", "no"))
+    assert old["digest"] != new["digest"]
+    _say(cfg, _typed(old, "yes"), _typed(new, "yes", digest=old["digest"][:8]))
+    ok, message = H.attest(log, cfg, new["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert _now(log, new["id"])["state"] == E.PENDING
+
+
+def test_an_expired_question_stays_unanswered(log, cfg):
+    q = _filed(log, cfg)
+    _say(cfg, _typed(q, "red"))
+    late = H.clock.epoch(q["expires_at"], default=0.0) + 1
+    ok, message = H.attest(log, cfg, q["id"], now=late)
+    assert not ok and "expired" in message
+    assert not _now(log, q["id"])["outcome"]
+
+
+def test_the_first_recorded_answer_stands(log, cfg):
+    q = _filed(log, cfg)
+    _say(cfg, _typed(q, "red"))
+    assert H.attest(log, cfg, q["id"])[0]
+    _say(cfg, _typed(q, "red"), _typed(q, "Dark blue"))
+    assert not H.attest(log, cfg, q["id"])[0]
+    assert _now(log, q["id"])["outcome"] == "red"
+
+
+def test_approve_and_deny_answer_no_question(log, cfg):
+    """`Approve Q…` would otherwise be recorded as the text of a free question."""
+    q = _filed(log, cfg, options=())
+    for word in ("approve", "deny"):
+        _say(cfg, _row(f"{word} {q['id']} {q['digest'][:8]}"))
+        assert not H.attest(log, cfg, q["id"])[0]
+
+
+def test_the_person_is_told_that_the_choice_was_not_offered(log, cfg):
+    q = _filed(log, cfg)
+    _say(cfg, _typed(q, "green"))
+    ok, message = H.attest(log, cfg, q["id"])
+    assert not ok and message.startswith(H.WAITING)
+    assert "'green'" in message and "red" in message and "Dark blue" in message
+
+
+def test_the_line_that_ask_prints_is_the_line_that_answers(repo, tmp_path, log):
+    """`ask` prints it, the person types it as printed, `attest` reads it."""
+    run_cli(repo, "init")
+    projects = tmp_path / "projects"
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(conf.read_text() + f"\n[approvals]\ntranscript_dirs = ['{projects}']\n")
+    here = Config()
+    here.approvals.transcript_dirs = [str(projects)]
+    q = _filed(log, here)
+    code, out, err = run_cli(repo, "approvals", "ask", q["id"], agent="bot")
+    assert code == 0, err
+    printed = f"answer {q['id']} {q['digest'][:8]} "
+    assert printed in out
+    _say(here, _row(printed + "red"))
+    code, out, err = run_cli(repo, "approvals", "attest", q["id"], agent="bot")
+    assert code == 0, (out, err)
+    assert _now(log, q["id"])["outcome"] == "red"

@@ -47,15 +47,17 @@ files it, and `ddflow wait --approval ID` returns the answer. See [question-rela
 message with its id, digest, expiry and what waits for it, repeats it at the end of its turn while it
 is open, and takes other work while it waits in the background; it opens a question dialog only when nothing
 else is left to do. A subagent hands its request to its parent. How you answer in the chat depends
-on what ddflow can read there: in Claude Code you type `approve ID DIGEST` or `deny ID DIGEST`, the
-line the message ends with; in Kilo and Codex you answer in the question tool; from opencode and
-every other harness no chat answer is read, so you run `ddflow approvals approve ID --digest DIGEST` in your own terminal.
-A tier-3 act cannot be approved this way: you run the refused act yourself there
-(`ddflow approvals show ID` names it). After a chat answer
-the agent runs `ddflow approvals attest ID`, which records it. The typed line is for approvals only:
-a question that is not an approval has no typed form and is answered in the question tool or with
-`ddflow approvals answer ID --text ...`. The wording is the `approvals` prompt: `ddflow prompts show
-approvals` prints it, and a `[prompts]` override replaces it as long as it keeps the route.
+on what ddflow can read there: in Claude Code you type the line the message ends with, `approve ID DIGEST`
+or `deny ID DIGEST` (for a question that is not an approval, `answer ID DIGEST CHOICE`); in Kilo and Codex
+you answer in the question tool; from opencode and every other harness no chat answer is read, so you run
+`ddflow approvals approve ID --digest DIGEST` in your own terminal. A tier-3 act cannot be approved this
+way: you run the refused act yourself there (`ddflow approvals show ID` names it). After a chat answer the
+agent runs `ddflow approvals attest ID`, which records it. `answer` never decides an approval, and `approve`
+or `deny` never answers a question. CHOICE is one of the options, or your own words when there are none; a
+choice that is not offered answers nothing, and `attest` says so. A question can also be answered in the
+question tool or with `ddflow approvals answer ID --text ...`. The wording is the `approvals` prompt:
+`ddflow prompts show approvals` prints it, and a `[prompts]` override replaces it as long as it keeps the
+route.
 
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
