@@ -102,20 +102,26 @@ def _loaded(name: str) -> bool:
     return got.stdout.strip() in ("active", "deactivating")
 
 
-def _nested(tmp_path, seconds: float) -> str:
+def _nested(tmp_path, seconds: float, before: str = "") -> str:
     """A command that starts a job without a scope, which ends by itself after ``seconds``."""
     inner = f"sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
     code = (
-        "from pathlib import Path; from ddflow.services import jobs as J; "
+        f"from pathlib import Path; from ddflow.services import jobs as J; {before}"
         f"J.launch({inner!r}, Path({str(tmp_path)!r}), Path({str(tmp_path / 'inner.log')!r}))"
     )
     return f"PYTHONPATH={shlex.quote(CODE)} {shlex.join([sys.executable, '-P', '-c', code])}"
 
 
 @real
-@pytest.mark.parametrize("park", [True, False])
-def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(tmp_path, park):
-    name, _log = _scope_job(tmp_path, _nested(tmp_path, 3), park)
+@pytest.mark.parametrize("park,setsid", [(True, True), (False, True), (True, False)])
+def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(
+    tmp_path, monkeypatch, park, setsid
+):
+    """Also where the launcher has no `setsid` and uses `nohup`: no session of its own then."""
+    if not setsid:
+        monkeypatch.setattr(J, "_LAUNCH", J._LAUNCH.replace("command -v setsid", "false"))
+    launcher = "" if setsid else "J._LAUNCH = J._LAUNCH.replace('command -v setsid', 'false'); "
+    name, _log = _scope_job(tmp_path, _nested(tmp_path, 3, launcher), park)
     assert _loaded(name), "the scope holds the nested job"
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) is not None, scaled(30))
     assert J.logged_exit(str(tmp_path / "inner.log")) == 0

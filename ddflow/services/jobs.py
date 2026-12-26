@@ -65,8 +65,8 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A nested job without a scope of
-#: its own (its wrapper: a session leader whose script writes the exit line) or a tmux server, which
-#: carries lanes. Whatever else is left in it is what the stop is for. Builtins and one grep: it runs
+#: its own (its wrapper's script writes the exit line and, unlike this one's and its forks, does not
+#: name this scope) or a tmux server, which carries lanes. Whatever else is left in it is what the stop is for. Builtins and one grep: it runs
 #: in the scope it looks at. Where the cgroup cannot be read the answer is no, as before.
 _HELD = f"""held() {{
   cg=; while IFS=: read -r _ _ c; do cg=$c; done < /proc/self/cgroup
@@ -75,9 +75,7 @@ _HELD = f"""held() {{
     [ "$p" = "$$" ] && continue
     n=; read -r n < "/proc/$p/comm" || continue
     [ "$n" = "tmux: server" ] && return 0
-    s=; read -r s < "/proc/$p/stat" || continue
-    set -- ${{s##*) }}
-    [ "$4" = "$p" ] && grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && return 0
+    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && ! grep -qsF "$1" "/proc/$p/cmdline" && return 0
   done < "/sys/fs/cgroup$cg/cgroup.procs"
   return 1
 }}
