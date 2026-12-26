@@ -544,8 +544,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
             r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
     lines = [
-        f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})"
-        + ("  NOT GUARDED" if r["guard"] == GD.NOT_LOADED else "")
+        f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']}){GD.flag(r['guard'])}"
         for r in rows
     ]
     lines += [
@@ -585,8 +584,7 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
         f"agent pid {e.lane_pid or 'not started'}",
         f"  worktree {e.worktree}\n  log {e.log}",
     ]
-    if e.guard:
-        lines.append(f"  guard {e.guard}" + (f": {GD.WHY}" if e.guard == GD.NOT_LOADED else ""))
+    lines += GD.lines(e.guard)
     if e.detail:
         lines.append(f"  {e.detail}")
     if state == "gone":

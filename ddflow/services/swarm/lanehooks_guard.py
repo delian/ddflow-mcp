@@ -41,6 +41,16 @@ def leave_mark(mark: Path) -> str:
     return f"exec({code!r}); "
 
 
+def lines(guard: str) -> list[str]:
+    """What `spawn status LANE` says of a lane's ``guard``: nothing while it is not known."""
+    return [f"  guard {guard}" + (f": {WHY}" if guard == NOT_LOADED else "")] if guard else []
+
+
+def flag(guard: str) -> str:
+    """The end of the lane's row in the list."""
+    return "  NOT GUARDED" if guard == NOT_LOADED else ""
+
+
 @dataclass
 class Watch:
     """One run's question: was the guard asked? ``matcher`` is the hook's own tool matcher ("" = it is
