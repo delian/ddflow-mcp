@@ -7,8 +7,10 @@ import statistics
 import threading
 import time
 
+from _cli_helpers import person_sets
 from conftest import run_cli
 
+from ddflow.adapters import toml as TOML
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
 from ddflow.services.enforce import hooksnap as H
@@ -167,14 +169,14 @@ def test_concurrent_processes_all_land(repo):
     assert snap.generation >= len(names)  # every claim advanced the counter
 
 
-def test_a_missed_event_is_rebuilt_not_refreshed(repo, monkeypatch):
+def test_a_missed_event_is_rebuilt_not_refreshed(repo):
     _claimed(repo)
     run_cli(repo, "task", "add", "T2", "--title", "t", "--globs", "b.py")
     run_cli(repo, "task", "add", "T3", "--title", "t", "--globs", "c.py")
     # T2's claim runs in a process that never registered the hook: the snapshot misses it.
-    monkeypatch.setenv("DDFLOW_LOCKS_SNAPSHOT", "0")
+    undo = person_sets(repo, "locks", "snapshot = false")
     assert run_cli(repo, "claim", "T2", agent="other")[0] == 0
-    monkeypatch.delenv("DDFLOW_LOCKS_SNAPSHOT")
+    undo()
     assert "T2" not in H.read(repo).leases
     assert run_cli(repo, "claim", "T3", agent="third")[0] == 0
     assert {"T1", "T2", "T3"} <= set(H.read(repo).leases)
@@ -303,3 +305,17 @@ def test_a_shard_that_moved_past_the_event_forces_a_rebuild(tmp_path):
     # a shard that cannot be statted: the position is unknown, never "unchanged"
     shard.unlink()
     assert not S._continues(*args, ("a.jsonl", 0, 100), 1000.0, ["s"])
+
+
+def test_a_persons_setting_merges_into_the_local_file_and_is_undone(tmp_path):
+    """The tests' helper for guarded settings: one table per section, the file put back."""
+    local = tmp_path / ".ddflow" / "local" / "config.toml"
+    local.parent.mkdir(parents=True)
+    local.write_text("[loops]\nwait_alarm_s = 30\n")
+    undo = person_sets(tmp_path, "loops", "wait_cycle = false")
+    assert TOML.DEFAULT.loads(local.read_text())["loops"] == {
+        "wait_alarm_s": 30,
+        "wait_cycle": False,
+    }
+    undo()
+    assert local.read_text() == "[loops]\nwait_alarm_s = 30\n"
