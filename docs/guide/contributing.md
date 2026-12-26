@@ -726,6 +726,31 @@ Nothing in the check names a gate: one you add with `[gate.<id>]` is resolved fr
 own `command` or `reviewer`, the reviewers and the companions that list it, like a
 shipped one.
 
+## Unreviewed code and the real project
+
+A lane works on ddflow in a git worktree of this repository, and every worktree finds the
+project's one `.ddflow`. So a branch's code, before anybody has reviewed it, could write to the
+real project. It may read it, and write nothing: ddflow refuses, from the moment it is imported
+from a linked worktree.
+
+What such code may write: its own worktree, its lane's folder below `.ddflow/local/tmp`, and
+temporary git worktrees inside that folder (`git worktree add --detach`). `ci` of a lane needs no
+more. The lane is the one that holds the worktree's lease. This is fixed in the code: no setting
+and no environment variable widens it or turns it off.
+
+- **A read works**, `brief` and `recall` included. The search index of such code lies in its own
+  worktree, so the first search there takes longer.
+- **A write ends with exit code 3** and names the same command for the installed ddflow. Use that:
+  the `ddflow` on `PATH` is the installed one, `<worktree>/.ddflow/local/bin/ddflow` and
+  `uv run ddflow` in a worktree are the branch's.
+- **There is no exception yet.** The operator allows one for a single command, asked for and
+  recorded (Q30940d07f6). Until that is built (`B273-one-write-exception`) every write is refused,
+  which is stricter than the answer.
+- **A test uses a project of its own.** One that opens the real project's data fails.
+
+It guards against accidents, not intent. It does not see what a program other than git does that
+the code starts, nor code in C, and a branch made before this check has it only after a sync.
+
 ## Testing
 
 ```sh

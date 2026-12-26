@@ -58,7 +58,9 @@ def limits(server: Any) -> dict[str, Any]:
 
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
     """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
-    it was written for (the tier follows the client) and the shim's limits."""
+    it was written for (the tier follows the client) and the shim's limits. `digest` is of this
+    tier; `interface` is of all, as in a worker's hello, for the shim to compare: of a server of
+    its own, because taking it switches the tier and `server` may be answering a request."""
     info = getattr(server, "client_info", None)
     name = info.get("name", "") if isinstance(info, dict) else ""
     return {
@@ -75,6 +77,7 @@ def build(server: Any, *, instructions: str) -> dict[str, Any]:
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
         "prompts": server._m_prompts_list({"id": 0}, False)["result"]["prompts"],
+        "interface": D.surfaces_digest(type(server)(server.repo)),
     }
 
 

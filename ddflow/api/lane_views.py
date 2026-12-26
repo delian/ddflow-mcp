@@ -15,6 +15,7 @@ from types import MappingProxyType
 from ..adapters import proc as PROC
 from ..adapters import procscan as PS
 from ..core import outcome as O
+from ..core.clock import epoch
 from ..infra import worktree as W
 from ..services import approval as AP
 from ..services import coordinator_view as CV
@@ -31,6 +32,7 @@ from ..services.lanes import external as EXT
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes import registry as LREG
+from ..services.lanes import roster as RO
 from ..services.lanes.redraw import watch as _watch
 from ..services.swarm import lanehooks as LH
 from ..services.swarm import projectplugin as PP
@@ -99,8 +101,7 @@ def _lead_text(ledger, roster, st, at: float, agent: str, max_asks: int, repo: P
 def _lead_outcome(
     ledger, roster, st, at: float, agent: str, cfg, repo: Path, data: dict
 ) -> O.Outcome:
-    """`view=lead`: the summary text, exit 2 with no lanes, else ok."""
-    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    """`view=lead`: the summary text (the lanes are in ``data``), exit 2 with no lanes, else ok."""
     data.update(roster.counts())
     data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
     if not roster.shown:
@@ -291,6 +292,16 @@ def _plugin_consent(
     )
 
 
+def lane_rows(ledger, cfg, at: float, show_all: bool = False) -> list[dict]:
+    """The lanes as an answer holds them. Every waiting lane waits on the same blocked items, so
+    their rows are `[output].max_rows` in all (at least one each); `stalls_total` is the count,
+    and ``show_all`` lifts the cap as it does for the lanes themselves."""
+    waiting = sum(1 for ln in ledger if ln.stalls)
+    cap, _locked = RO.row_cap(cfg, show_all)
+    most = max(1, cap // waiting) if cap and waiting else 0
+    return [ln.as_dict(at, most) for ln in ledger]
+
+
 def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view: str) -> O.Outcome:
     """`view=coordinator` (the full screen) or `view=lease` (its holders table alone)."""
     suites, queued = SL.running(cfg, now=at)
@@ -357,8 +368,14 @@ def external_rows(repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAU
 
 
 def _live_run(repo: Path):
-    """The liveness probe of the no-claim view: a live pid in the live-run registry."""
-    return lambda item: bool(item) and bool(running.live_runs(repo, item))
+    """The liveness probe of the lanes: since when the newest live pid that the live-run registry
+    has for an item runs (0: none; one with an unreadable start runs since for ever)."""
+
+    def since(item: str) -> float:
+        runs = running.live_runs(repo, item) if item else []
+        return max((epoch(m.at, default=1.0) for m in runs), default=0.0)
+
+    return since
 
 
 def _ended(data: dict, events, cfg) -> O.Outcome:
@@ -468,7 +485,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     data: dict = {
         "view": view,
         "now": at,
-        "lanes": [ln.as_dict(at) for ln in ledger],
+        "lanes": lane_rows(ledger, cfg, at, show_all),
         "external": [],
         "external_note": "",
         "gone": 0,
@@ -514,11 +531,10 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return _brief(data, ledger, lane, (events, st, cfg, at, offer), Path(repo))
     if view == "advise":
         return _advise(data, ledger, limit, (log, st, cfg, events, at))
-    if view == "lead":
-        roster = LN.select_roster(ledger, cfg, show_all=show_all)
-        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     roster = LN.select_roster(ledger, cfg, show_all=show_all)
-    data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
+    data["lanes"] = lane_rows(roster.shown, cfg, at, show_all)
+    if view == "lead":
+        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
     data["text"] += HL.text_suffix(Path(repo), cfg)

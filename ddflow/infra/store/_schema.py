@@ -10,6 +10,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from ...adapters.unreviewed import own_home
 from ...config import Config
 from ...core import textsim
 from ..log import EventLog
@@ -64,7 +65,8 @@ class _SchemaMixin:
         pkg = sys.modules[__package__]
         # One index per code fingerprint: `index.db-<fingerprint>` (covered by the
         # `index.db-*` line every adopted project's `.ddflow/.gitignore` already has).
-        self.path = self.root / ".ddflow" / f"index.db-{pkg.code_fingerprint()}"
+        # Unreviewed code keeps its index in its own worktree: it writes nothing in the project's.
+        self.path = own_home(self.root) / ".ddflow" / f"index.db-{pkg.code_fingerprint()}"
         self.fts = pkg._has_fts5() and self.cfg.lessons.search_backend == "fts5"
         #: The trigram index beside each FTS5 table; without it the same ranking is
         #: computed in Python (`rank.substring_bm25`), over the same candidates.
