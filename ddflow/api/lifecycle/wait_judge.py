@@ -366,5 +366,5 @@ def _judge_any(
         **out,
         "status": "blocked",
         "why": f"nothing is ready ({p.summary()}); waiting on {_named(blocking, others, ending)}",
-        "waiting_on": blocking,
+        "waiting_on": list(dict.fromkeys(blocking + ending)),
     }

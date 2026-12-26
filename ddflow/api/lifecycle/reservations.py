@@ -33,7 +33,10 @@ STILL_RUNS = "a gate or review of it still runs"
 
 def with_running(repo: Path, st, cfg, now: float | None):
     """``st`` with the lapsed lease of every item whose gate or review still runs taken as live:
-    its holder waits for that run. So its slot and files are in use and it is not interrupted."""
+    its holder waits for that run. So its slot and files are in use and it is not interrupted.
+
+    Known limit, tracked as B4d639b880d: an item RELEASED while its run goes on has no lease to
+    keep. `_reservation_hold` withholds the item itself, but its slot counts as free."""
     now = time.time() if now is None else now
     runs = running.running_since(repo)
     grace = cfg.lease.grace_s

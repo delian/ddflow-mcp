@@ -90,9 +90,10 @@ def _offers(repo) -> list[str]:
     return [str(r) for r in rows if "X" in (r.get("item"),) or r.get("lane") == "holder"]
 
 
-def _waits(repo, agent: str = "boss") -> str:
+def _waits(repo, agent: str = "boss", on: tuple = ()) -> str:
     wait = importlib.import_module("ddflow.api.lifecycle.wait").wait
     got = wait(repo, agent=agent, timeout_s=0).data
+    assert got["waiting_on"] == list(on), "a caller reads it, not the sentence"
     return "ready" if got["ready"] else "blocked" if got["waitable"] else "hopeless"
 
 
@@ -136,7 +137,7 @@ def test_waiting_for_anything_waits_for_a_run_that_will_end(repo):
     run_cli(repo, "task", "add", "X", "--title", "t", "--globs", "f.py")
     marker = running.mark_started(repo, "X", "ci")
     try:
-        assert _waits(repo) == "blocked"
+        assert _waits(repo, on=("X",)) == "blocked"
         assert run_cli(repo, "claim", "X", "--no-worktree", agent="boss")[0] == 0, "by name it may"
         run_cli(repo, "release", "X", agent="boss")
     finally:
@@ -152,7 +153,7 @@ def test_a_lapsed_holder_whose_gate_runs_keeps_its_slot(lapsed):
     assert _next(lapsed) == ["Y"], "the holder is gone: its slot is free"
     marker = running.mark_started(lapsed, "X", "ci")
     try:
-        assert _next(lapsed) == [] and _waits(lapsed) == "blocked"
+        assert _next(lapsed) == [] and _waits(lapsed, on=("X",)) == "blocked"
     finally:
         running.clear_started(marker)
     assert _next(lapsed) == ["Y"]
@@ -199,10 +200,11 @@ def test_the_pull_and_the_launch_tick_count_the_slot_too(one_slot, monkeypatch):
 
     marker = running.mark_started(one_slot, "X", "ci")
     try:
-        assert _waits(one_slot, "holder") == "blocked", "its own run keeps the slot, and ends"
+        own = _waits(one_slot, "holder", on=("X",))
+        assert own == "blocked", "its own run keeps the slot, and ends"
         run_cli(one_slot, "task", "add", "Z", "--title", "needs a person", "--globs", "z.py")
         assert run_cli(one_slot, "block", "Z", "--reason", "a decision")[0] == 0
-        assert _waits(one_slot, "holder") == "blocked", "whatever else is stuck"
+        assert _waits(one_slot, "holder", on=("X",)) == "blocked", "whatever else is stuck"
         assert pull.next_lane(one_slot, lane="ds").data["item"] == ""
         assert tick() == []
     finally:
