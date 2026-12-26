@@ -19,6 +19,7 @@ from ...core.model import ABANDONED, State
 from .. import logblobs as LB
 from ..review_retriage import settled_by_retriage
 from .defs import DEFAULT_GATES, GateDef, pipeline_for
+from .reviewers import is_review
 from .rounds import rounds_used
 from .unanswered import settled_over_failure, why_unanswered
 
@@ -210,6 +211,13 @@ def unresolved_review_failure(
     return _failure_and_counts(it, gate, confirmed_only=confirmed_only, known=known)[0]
 
 
+def standing_failure(it, gate: str) -> str:
+    """Why a failed review of ``gate`` still stands, or "": `unresolved_review_failure`, and a verdict
+    recorded by hand that a later outage or partial result replaced as the gate's record without
+    answering it (`why_unanswered`). What a skip sets aside, and what holds merge and complete."""
+    return unresolved_review_failure(it, gate) or why_unanswered(it, gate)
+
+
 def _failure_and_counts(
     it,
     gate: str,
@@ -297,7 +305,7 @@ def failed_review_blockers(
     item_id: str,
     defs: Mapping[str, GateDef] | None,
 ) -> list[str]:
-    """One blocker for the review gates (any gate with a `reviewer`) of ``item_id``'s
+    """One blocker for the review gates (`is_review`: any gate with a `reviewer`, and `standards`) of ``item_id``'s
     pipeline that are FAILED and unanswered (`unresolved_review_failure`); with none failed, the
     blocker for a gate in any other outcome that still holds a confirmed finding nobody fixed,
     filed or waived (`_confirmed_blockers`). The operator's way past is `gate skip --reason`."""
@@ -306,19 +314,32 @@ def failed_review_blockers(
         return []
     rows: list[str] = []
     notes: list[str] = []
+    by_hand: list[str] = []  # what answers it is in the row: no `ddflow review` round to triage
     for g in pipeline_for(it, cfg):
         gd = (defs or {}).get(g) or DEFAULT_GATES.get(g)
-        if gd is None or not gd.reviewer:
+        if not is_review(g, gd):
+            continue
+        if gd is not None and not gd.reviewer and (hand := why_unanswered(it, g)):
+            by_hand.append(f"{g} ({hand})")
             continue
         why, counts = _failure_and_counts(it, g, known=_filing_ids(state))
-        if why := why or settled_over_failure(it, g):
+        if why := why or why_unanswered(it, g):
             rows.append(f"{g} ({why})")
             used, cap = rounds_used(it, g), cfg.review.max_rounds
             settles = None if why_unanswered(it, g) else counts
             if hint := settled_by_retriage(it.id, g, it.gate_outcome(g), settles, used, cap):
                 notes.append(hint)
     if not rows:
-        return _confirmed_blockers(state, cfg, it, defs)
+        held = [FAILED_REVIEW_BLOCKER + "; ".join(by_hand)] if by_hand else []
+        return held or _confirmed_blockers(state, cfg, it, defs)
+    return [_reviews_to_answer(cfg, item_id, rows, by_hand, notes)]
+
+
+def _reviews_to_answer(
+    cfg: Config, item_id: str, rows: list[str], by_hand: list[str], notes: list[str]
+) -> str:
+    """The blocker for ``rows``, reviews `ddflow review` runs, with what answers them, and beside them
+    the ones recorded by hand, each of which says that itself."""
     # The re-run a refusal names must be one that actually works (B-merge-refusal-says-delta-
     # is-free-of-max-rounds): `review triage` is always allowed, a true fix round is free of
     # max_rounds only when [review].fix_round_free allows it AND it addresses every finding,
@@ -329,16 +350,17 @@ def failed_review_blockers(
         if cfg.review.fix_round_free
         else ""
     )
-    return [
+    return (
         FAILED_REVIEW_BLOCKER
-        + "; ".join(rows)
+        + "; ".join([*by_hand, *rows])
         + ("".join(f". Note: {n}" for n in notes) if notes else "")
-        + f". Fix, then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
+        + (f". For {', '.join(r.split(' (')[0] for r in rows)}: fix" if by_hand else ". Fix")
+        + f", then settle each finding with `ddflow review triage {item_id} --gate <gate>` "
         f"(always allowed) and, if the code changed, re-review with `ddflow review {item_id} "
         f'--gate <gate> --force --reason "..."`{fix_hint}, or the OPERATOR records the reason '
         f"with `ddflow gate skip {item_id} <gate> --reason ...` (a merge/complete `--force` "
         "does not lift it)."
-    ]
+    )
 
 
 def _confirmed_blockers(
