@@ -411,3 +411,50 @@ def test_the_event_commit_before_a_merge_that_fails_is_not_titled_as_the_merge(r
     titles = run(repo, "log", "--format=%s", "main").splitlines()
     assert "events: before merging T1" in titles
     assert not [t for t in titles if t.startswith("events: merge T1")], titles
+
+
+def test_a_lane_that_lands_right_after_another_is_no_part_of_its_landing(repo):
+    """B9c438f9e6d, 2026-11-27 15:18: between lane 1's `git merge` and the read of the commit it
+    made, lane 2 landed. Lane 1's item recorded lane 2's commit as its own, so completion judged
+    a documents item by the other item's test file.
+
+    Lane 1's post-merge hook holds it at that point until lane 2 landed or waits its turn."""
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    _by(repo, "lane-0", "init")
+    run(repo, "add", ".ddflow")
+    run(repo, "commit", "-qm", "chore: adopt")
+    for name, agent in (("T1", "lane-1"), ("T2", "lane-2")):
+        _by(repo, agent, "task", "add", name, "--title", f"{name} fixture")
+        _by(repo, agent, "claim", name)
+        tree = repo / ".ddflow" / "worktrees" / name
+        (tree / f"{name}.py").write_text(f"{name}\n")
+        run(tree, "add", f"{name}.py")
+        run(tree, "commit", "-qm", f"feat: {name}")
+    merged, go = repo / ".git" / "step-merged", repo / ".git" / "step-go"
+    hook(
+        repo,
+        "post-merge",
+        f'[ "$DDFLOW_AGENT" = lane-1 ] || exit 0\n[ -f "{merged}" ] && exit 0\ntouch "{merged}"\n'
+        f'n=0\nwhile [ ! -f "{go}" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n',
+    )
+    first, said_1 = _cli(repo, "lane-1", "merge", "T1")
+    until(merged.exists)
+    second, said_2 = _cli(repo, "lane-2", "merge", "T2")
+    until(
+        lambda: (
+            "waiting for another merge" in said_2.read_text()
+            or G.run(repo, "cat-file", "-e", "main:T2.py").ok
+        )
+    )
+    go.touch()
+    codes = [first.wait(2 * WAIT), second.wait(2 * WAIT)]
+    assert codes == [0, 0], said_1.read_text() + said_2.read_text()
+    items = fold(EventLog(repo).read_all(), strict=False).items
+    for name in ("T1", "T2"):
+        it = items[name]
+        changed = run(repo, "diff", "--name-only", it.landed_before, it.landed_after).split()
+        own = [f for f in changed if not f.startswith(".ddflow/")]
+        assert own == [f"{name}.py"], (name, changed)
+        assert it.merged_sha == it.landed_after
