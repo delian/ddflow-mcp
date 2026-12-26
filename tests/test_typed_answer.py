@@ -254,6 +254,23 @@ def test_the_person_is_told_that_the_choice_was_not_offered(log, cfg):
     assert "'green'" in message and "red" in message and "Dark blue" in message
 
 
+def test_the_line_sent_back_as_it_was_printed_answers_nothing(log, cfg):
+    """CHOICE stands for the answer. Recorded as one it could never be replaced by the real one."""
+    q = _filed(log, cfg, options=())
+    _say(cfg, _typed(q, "CHOICE"))
+    ok, message = H.attest(log, cfg, q["id"])
+    assert not ok and message.startswith(H.WAITING) and "stands for" in message
+    _say(cfg, _typed(q, "CHOICE"), _typed(q, "choice of port 80"))
+    assert H.attest(log, cfg, q["id"])[0]
+    assert _now(log, q["id"])["answer"] == "choice of port 80"
+
+
+def test_an_option_that_is_called_choice_can_be_picked(log, cfg):
+    q = _filed(log, cfg, options=("CHOICE", "chance"))
+    _say(cfg, _typed(q, "CHOICE"))
+    assert H.attest(log, cfg, q["id"])[0]
+
+
 def test_the_line_that_ask_prints_is_the_line_that_answers(repo, tmp_path, log):
     """`ask` prints it, the person types it as printed, `attest` reads it."""
     run_cli(repo, "init")

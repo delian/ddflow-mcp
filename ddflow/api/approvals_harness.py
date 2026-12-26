@@ -13,6 +13,7 @@ from ..services.approvals import advice as AD
 from ..services.approvals import harness as H
 from ..services.approvals import hints as HI
 from ..services.approvals import question as Q
+from ..services.approvals._typed import PLACEHOLDER
 from ..services.logview import log_view, view_state
 from . import approvals_question as AQ
 from . import controllers as CA
@@ -117,10 +118,10 @@ def _question_text(row, body, cfg) -> str:
     """How a control session of any harness puts an agent's question to its operator."""
     ask_id = row["id"]
     choice = "one of the options" if row["options"] else "their answer in their own words"
-    line = f"answer {ask_id} {row['digest'][: cfg.approvals.min_digest_chars]} CHOICE"
+    line = f"answer {ask_id} {row['digest'][: cfg.approvals.min_digest_chars]} {PLACEHOLDER}"
     typed = (
         " Where your driver delta says ddflow reads typed answers, end the message with the line "
-        f"they type, `{line}` (CHOICE is {choice})."
+        f"they type, `{line}` ({PLACEHOLDER} is {choice})."
     )
     if not row["options"]:
         typed += (

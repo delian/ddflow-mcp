@@ -562,11 +562,14 @@ def _transcripts(cfg: Config, row: dict[str, Any]) -> Transcripts:
 
 
 def _not_offered(cfg: Config, row: dict[str, Any]) -> str:
-    """What to tell a person who typed a choice this question does not offer, or ""."""
+    """What to tell a person whose typed choice answers nothing, or ""."""
     for path in reversed(_files(cfg, clock.epoch(row["requested_at"], default=0.0))):
         if said := TY.not_offered(_typed_of(str(path)), row, cfg.approvals.min_digest_chars):
-            return f"the person typed {said!r}, but {row['id']} offers only: " + ", ".join(
-                repr(str(o)) for o in row["options"]
+            offers = ", ".join(repr(str(o)) for o in row["options"])
+            return f"the person typed {said!r}, but " + (
+                f"{row['id']} offers only: {offers}"
+                if offers
+                else "that stands for their own words"
             )
     return ""
 

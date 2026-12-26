@@ -18,6 +18,8 @@ from typing import Any, NamedTuple
 from ._harness_scan import Attested
 
 PROOF = "typed:"
+#: What stands for the answer in the line as it is shown; sent back unchanged it answers nothing.
+PLACEHOLDER = "CHOICE"
 DECISION = re.compile(r"\s*(approve|deny)\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s*", re.IGNORECASE)
 LINE = re.compile(r"\s*answer\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s+(\S.*?)\s*", re.IGNORECASE | re.DOTALL)
 
@@ -88,7 +90,7 @@ def _choice(ask: dict[str, Any], said: str) -> str:
     """``said`` as the answer: the option it names, as offered, or the text of a free question."""
     options = [str(o) for o in ask.get("options") or ()]
     if not options:
-        return said
+        return "" if said == PLACEHOLDER else said
     if said in options:
         return said
     same = [o for o in options if o.casefold() == said.casefold()]
@@ -107,7 +109,7 @@ def answers(
 
 
 def not_offered(typed: Iterable[Typed], ask: dict[str, Any], min_chars: int) -> str:
-    """The newest typed choice that is none of the question's options, or "" (to tell the person)."""
+    """The newest typed choice that answers nothing, or "" (to tell the person)."""
     wrong = ""
     for t in _about(typed, ask, min_chars):
         wrong = "" if t.word or _choice(ask, t.said) else t.said
