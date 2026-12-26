@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -144,8 +144,17 @@ def _patterns(cfg: Config) -> list[re.Pattern[str]]:
     return out
 
 
-def ledger(events: Sequence[Event], st: State, cfg: Config, now: float, plan: Any) -> list[LN.Lane]:
-    """The lane ledger over ``[lanes] fleet_window_s`` (0: all history) instead of window_s."""
+def ledger(
+    events: Sequence[Event],
+    st: State,
+    cfg: Config,
+    now: float,
+    plan: Any,
+    *,
+    probe: Callable[[str], float] | None = None,
+) -> list[LN.Lane]:
+    """The lane ledger over ``[lanes] fleet_window_s`` (0: all history) instead of window_s.
+    ``probe``: as `lanes.ledger.build` takes it."""
     wide = copy.copy(cfg)
     wide.lanes = copy.copy(cfg.lanes)
     win = cfg.lanes.fleet_window_s
@@ -154,7 +163,7 @@ def ledger(events: Sequence[Event], st: State, cfg: Config, now: float, plan: An
     # The registry shows no waits, and over all history they cost agents x waits x leases.
     quiet = copy.copy(st)
     quiet.waiting = {}
-    return LN.build(events, quiet, wide, now, plan)
+    return LN.build(events, quiet, wide, now, plan, probe=probe)
 
 
 def registry(
