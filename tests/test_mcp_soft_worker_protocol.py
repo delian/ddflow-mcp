@@ -661,7 +661,7 @@ def test_a_snapshot_that_cannot_be_written_never_costs_the_workers_answer(tmp_pa
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
 
-    def boom(srv, text):
+    def boom(*_a):
         raise OSError("read-only")
 
     monkeypatch.setattr(_snapfast, "write_after", boom)

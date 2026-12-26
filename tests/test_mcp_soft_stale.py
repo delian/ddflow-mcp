@@ -314,6 +314,15 @@ def _shim_code(c, text):
     (own / "shim.py").write_text(text)
 
 
+def _soon(look, want):
+    """What `look` says once it is `want`, or at last: the shim writes its record just after the
+    new worker became current, so an answer of that worker may be a moment ahead of it."""
+    end = time.monotonic() + 10
+    while (got := look()) != want and time.monotonic() < end:
+        time.sleep(0.02)
+    return got
+
+
 def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapped(
     conn, tmp_path, capfd
 ):
@@ -327,7 +336,7 @@ def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapp
     _shim_code(c, "S = 22\n")
     second = c.pid(2)
     assert second != first, "the worker is swapped as for any change"
-    assert MF._stale_servers(c.shim.repo) == [], "the worker is current"
+    assert _soon(lambda: MF._stale_servers(c.shim.repo), []) == [], "the worker is current"
     assert [r["pid"] for r in MF._stale_shims(c.shim.repo)] == [os.getpid()]
     c.edit()
     c.pid(3)
@@ -335,7 +344,7 @@ def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapp
     assert capfd.readouterr().err.count("the shim's own code changed") == 1, "said once"
     _shim_code(c, "S = 1\n")  # reverted: the running shim is the code on disk again
     c.pid(4)
-    assert MF._stale_shims(c.shim.repo) == []
+    assert _soon(lambda: MF._stale_shims(c.shim.repo), []) == []
 
 
 def test_a_change_outside_the_shim_does_not_flag_the_shim(conn):
