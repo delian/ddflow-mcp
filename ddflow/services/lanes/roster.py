@@ -46,7 +46,7 @@ class Roster:
         return {"gone": self.gone, "more": self.more}
 
 
-def _row_cap(cfg: Config, show_all: bool) -> tuple[int, bool]:
+def row_cap(cfg: Config, show_all: bool) -> tuple[int, bool]:
     """(rows, locked): the row cap in force, and whether no call may lift it (`allow_full`
     false: then `--all` lists the ghosts too but the cap stays)."""
     out = cfg.output
@@ -59,7 +59,7 @@ def select_roster(lanes: Sequence[Lane], cfg: Config, *, show_all: bool = False)
     """The lanes of ``lanes`` the default table lists, with the counts and footer of the rest."""
     pool = list(lanes) if show_all else [ln for ln in lanes if ln.state != S.GONE]
     gone = len(lanes) - len(pool)
-    cap, locked = _row_cap(cfg, show_all)
+    cap, locked = row_cap(cfg, show_all)
     if cap > 0 and len(pool) > cap:
         kept = sorted(pool, key=lambda ln: (_rank(ln), ln.name))[:cap]
         more = len(pool) - cap

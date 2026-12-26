@@ -268,7 +268,7 @@ def needs_independent_reviewer(
         cfg.agent.reviewer_family_must_differ
         and it.kind == "task"
         and not it.promote_to
-        and not diff_is_docs_only(it, cfg, paths)
+        and not diff_is_docs_only(it, cfg, paths, repo)
         and not diff_is_trivial(it, cfg, repo, paths)
         and not (
             not reviewed

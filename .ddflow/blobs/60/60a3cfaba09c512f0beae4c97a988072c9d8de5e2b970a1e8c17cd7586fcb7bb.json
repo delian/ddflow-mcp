@@ -1,0 +1,1 @@
+{"ids":["tests/test_mcp_soft_swap.py::test_a_call_in_flight_finishes_on_the_old_worker_and_the_next_goes_to_the_new","tests/test_lane_resume_on_answer.py::test_a_full_inbox_still_gets_the_ended_lane_resumed","tests/test_cloud_account_uuid_ratchet.py::test_no_new_tracked_file_holds_a_cloud_account_or_org_uuid"],"sha":"b69e82c605940a0f7542271f170e694c25b3be7b"}

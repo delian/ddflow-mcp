@@ -600,3 +600,21 @@ def test_the_cut_reports_what_it_really_hid():
     from ddflow.services.spawn import render as R
 
     assert R._cut("a  b", 2) == "a ... [3 more]"
+
+
+@pytest.mark.parametrize("worktree", ["adopt", "none"])
+def test_a_native_call_is_not_offered_for_a_worktree_it_cannot_honour(worktree):
+    """Bd3ae24c529: a native claude call always starts its worker in a new isolated tree; the plan
+    was ready with it for `adopt` and `none` and said nothing."""
+    item = P.ItemInfo("X1", "/work/wt/X1") if worktree == "adopt" else None
+    inp = _inputs("claude", master="claude", item=item)
+    plan = P.plan(_spec("claude", worktree=worktree), inp)
+    native = next(c for c in plan.considered if c["route"] == "native")
+    assert native["usable"] is False and "worktree" in native["why"]
+    assert plan.route == "process"
+    where = "/work/wt/X1" if worktree == "adopt" else "/work/proj"
+    assert plan.to_dict()["agent_action"]["cwd"] == where
+    assert P.plan(_spec("claude"), _inputs("claude", master="claude")).route == "native"
+    free = replace(inp.facts.native, arguments={"run_in_background": True})
+    free = replace(inp, facts=replace(inp.facts, native=free))
+    assert P.plan(_spec("claude", worktree=worktree), free).route == "native", "nothing forced"
