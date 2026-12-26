@@ -198,3 +198,17 @@ def test_a_refused_shards_evidence_blob_stays_off_the_branch_too(
     ).stdout
     assert sha and "clean.jsonl" in held and "leaky.jsonl" not in held
     assert digest not in held and value not in note
+
+
+@pytest.mark.parametrize(
+    "value", ["a\\b", "k\nz", "p'q\"r"], ids=["backslash", "newline", "quotes"]
+)
+def test_the_escaped_spelling_of_a_value_is_not_stored_either(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A traceback prints `repr(env)`, and a command's JSON output escapes it again."""
+    monkeypatch.setenv("E_TOKEN", value)
+    spellings = [value, repr(value)[1:-1], repr({"E_TOKEN": value}), json.dumps(value)[1:-1]]
+    stored = json.loads(_stored(repo, "\n".join(spellings)))["evidence"]["tail"]
+    for spelled in (value, repr(value)[1:-1], json.dumps(value)[1:-1]):
+        assert spelled not in stored

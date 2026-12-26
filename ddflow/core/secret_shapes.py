@@ -162,7 +162,8 @@ def env_values(environ: Mapping[str, str], secret_names: Iterable[str]) -> list[
             continue
         elif _IDENTITY_WORDS & set(upper.split("_")) or re.fullmatch("(?i)" + _UUID, value):
             values.add(value)
-    return sorted(values)
+    # as output can spell them: `repr(env)` in a traceback, a JSON document
+    return sorted({s for v in values for s in (v, repr(v)[1:-1], json.dumps(v)[1:-1])})
 
 
 def session_secret_patterns(session: object, builtin: bool = True) -> list[str]:
