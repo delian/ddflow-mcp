@@ -85,13 +85,15 @@ real = pytest.mark.skipif(not systemd_available(), reason="no systemd user manag
 
 
 def _scope_job(tmp_path, command: str, park: bool) -> tuple[str, Path]:
-    """Run ``command`` as a job in a scope of its own; the unit and the log, once it has ended."""
+    """Run ``command`` as a job in a scope of its own; the unit and the log, once its wrapper is gone,
+    so after the stop was asked, or was not."""
     name = U.unit_name("test", "teardown")
     argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={name}", "--"]
     log = tmp_path / "outer.log"
-    J.launch(command, tmp_path, log, UnitPlan("auto", unit=name, argv=argv, park=park))
+    pid = J.launch(command, tmp_path, log, UnitPlan("auto", unit=name, argv=argv, park=park))
     wait_until(lambda: J.logged_exit(str(log)) is not None, scaled(30))
     assert J.logged_exit(str(log)) == 0, log.read_text()
+    wait_until(lambda: not J.alive(pid), scaled(30))
     return name, log
 
 
@@ -99,7 +101,7 @@ def _loaded(name: str) -> bool:
     got = subprocess.run(
         ["systemctl", "--user", "is-active", f"{name}.scope"], capture_output=True, text=True
     )
-    return got.stdout.strip() in ("active", "deactivating")
+    return got.stdout.strip() == "active"
 
 
 def _nested(tmp_path, seconds: float, before: str = "") -> str:
