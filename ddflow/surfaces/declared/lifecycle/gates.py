@@ -16,6 +16,9 @@ from ._shared import (
     argparse,
 )
 
+#: The help names `approvals approve ID --digest DIGEST`: the operator's own command.
+_ANOTHERS_FLAG = "not a flag of this command: its help names the operator's `approvals approve`"
+
 _GATE_RUN_EPILOG = (
     "The ci gate takes the tests a change reaches; this command has no per-run flag for the\n"
     "whole suite. `ddflow ci run --ref <id> --full` runs it and records the same gate: see\n"
@@ -205,7 +208,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("gate", "record"),
         tool="ddflow_gate_record",
-        flag_exempt={"--force": _OVERRIDE},
+        flag_exempt={"--force": _OVERRIDE, "--digest": _ANOTHERS_FLAG},
         description="Record the outcome of a gate you performed (research, a review, a bug hunt). "
         "If a reviewer or tool could not run, record 'unavailable' with a reason, "
         "never 'passed'.",
@@ -323,6 +326,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("gate", "skip"),
         tool="ddflow_gate_skip",
         flag_exempt={
+            "--digest": _ANOTHERS_FLAG,
             "--force": _OVERRIDE,
             "--outcome": "a skip IS the outcome",
             "--evidence": "a skipped gate produced none; that is what skipped means",
