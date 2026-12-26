@@ -17,6 +17,7 @@ from pathlib import Path
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..infra import proc as P
+from ..services import forbidden_runners as FR
 from ..services.perf import env as E
 from ..services.perf import remote as R
 from ..services.perf import store
@@ -46,9 +47,11 @@ def run_perf_run(repo: Path, *, cmd: str = "", agent: str = "") -> O.Outcome:
     the process-global ``RUSAGE_CHILDREN`` aggregate); duration is a monotonic clock on this
     host; ``source`` is the ladder rung the numbers came from. The env key is the receiver's
     own machine class."""
-    _, _cfg, _st = _load(repo, agent)
+    log, cfg, _st = _load(repo, agent)
     if not cmd.strip():
         return O.refused("perf_run", "a command to measure")
+    if why := FR.refused(cmd, cfg, agent=agent, cwd=Path.cwd(), log=log, runs_suites=True):
+        return O.refused("perf_run", why)
     try:
         argv = shlex.split(cmd)
     except ValueError:
