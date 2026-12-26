@@ -163,10 +163,11 @@ class Restart:
             self.refuse(self.refused or "the new shim failed its check")
             return None
         self.tries[now] = self.tries.get(now, 0) + 1  # before it runs: however it ends, it counts
-        self.trying = threading.Thread(
+        trying = threading.Thread(
             target=self.try_new, args=(now,), name="ddflow-shim-try", daemon=True
         )
-        self.trying.start()
+        trying.start()  # may fail: `close` can only wait for one that started
+        self.trying = trying
         return TICK_S
 
     def busy(self) -> str:

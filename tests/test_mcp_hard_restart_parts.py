@@ -450,6 +450,30 @@ def test_an_error_in_the_restart_never_ends_the_connection(tmp_path, pipe, monke
     assert not r.wanted and "RuntimeError" in r.refused
 
 
+@pytest.mark.usefixtures("quiet_files")
+def test_a_check_that_got_no_thread_does_not_spoil_the_end(tmp_path, monkeypatch):
+    """A thread that never started cannot be waited for: the end stopped there, and the workers
+    were left behind."""
+    shim, reaped = new_shim(tmp_path), []
+    monkeypatch.setattr(ST, "own_scan", lambda _root: {"new": (1, 1)})
+
+    class NoThread(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    shim.restart.wanted = True
+    with monkeypatch.context() as m:
+        m.setattr(RS.threading, "Thread", NoThread)
+        assert shim.restart.idle() is None
+    assert "RuntimeError" in shim.restart.refused
+    worker = a_worker("d")
+    worker.dead, worker.send = True, lambda _frame: False
+    worker.kill = worker.reap = lambda *_a, **_k: reaped.append(1)
+    shim.worker = worker
+    shim.shutdown()
+    assert reaped, "the worker is collected"
+
+
 def test_a_reason_is_gone_once_a_try_succeeds(tmp_path, monkeypatch):
     shim = new_shim(tmp_path)
     r = shim.restart
