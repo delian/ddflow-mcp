@@ -245,7 +245,7 @@ def _tail(c: P.Captured) -> str:
     return text[-1500:] if c.error is None else f"{c.error}"
 
 
-def regenerate(
+def regenerate(  # noqa: PLR0913 -- one keyword for each way of running it
     repo: Path,
     cfg: Config,
     *,
@@ -257,6 +257,7 @@ def regenerate(
     after_merge: bool = False,
     bounded: bool = False,
     spend: Callable[[], str] | None = None,
+    alone: bool = False,
 ) -> Report:
     """Check every pin (or `only`), and unless `check`, re-record the stale ones.
 
@@ -274,7 +275,9 @@ def regenerate(
     ``spend`` (a callback returning "" once it has spent the caller's single-use approval, else
     the refusal) runs INSIDE the lock, after a stale recipe was found and before any recipe
     re-records: the use is spent only once the caller may re-record, and a run refused at the
-    lock never reaches it (B91ec37faa1)."""
+    lock never reaches it (B91ec37faa1).
+
+    ``alone``: nobody else knows this tree (the throwaway one of a ci run), so no lock is taken."""
     rep = Report()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         rep.problem = (
@@ -307,7 +310,7 @@ def regenerate(
     soft = after_merge or bounded
     held = contextlib.ExitStack()
     try:
-        held.enter_context(_exclusive(repo, write=not check))
+        held.enter_context(_exclusive(repo, write=not check and not alone))
     except LockTimeout:
         why = "another pins regeneration is running in this tree; nothing was run"
         rep.pins.extend(PinState(r.name, r.files, unavailable=why) for r in chosen)

@@ -19,6 +19,8 @@ from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import durations as DU
+from .. import durations_handoff as HO
 from .. import hostline as HL
 from .. import inflight as INF
 from .. import logblobs as LB
@@ -409,6 +411,7 @@ def _run_command_gate_uncached(
             "DDFLOW_RUNNING_GATE": gdef.id,  # a nested `ddflow ci run` leaves recording to us
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
+            HO.ENV_VAR: str(no_cache / HO.ENV_VAR),  # where a branch's ci run leaves its times
         }
         full_env |= {**gdef.env, **(env or {})}
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
@@ -438,6 +441,10 @@ def _run_command_gate_uncached(
                 "command": gdef.command,
                 "waited_s": round(busy.waited_s, 6),
             }
+        times = HO.collect(
+            no_cache / HO.ENV_VAR, cwd, conf, elapsed_s=p.elapsed_s, record=DU.record_cases
+        )
+        warmed |= {"durations": times} if times else {}
     if not p.ran:
         ev = {**_unavailable_evidence(gdef, p, conf), **warmed}
         if p.kind == cmdrunner.TIMEOUT:
