@@ -452,7 +452,7 @@ command that renews the lease. `--watch` redraws when the log changes or every `
 
 In the `--json` and MCP form of these views a waiting lane carries the blocked items as `stalls`,
 at most `[output].max_rows` rows over all lanes (one of every blocking lane first); `stalls_total`
-is the full count, and `ddflow lanes --all` lifts the cap.
+is the full count, and `ddflow lanes --all` lifts the cap unless `[output].allow_full` is false.
 
 `ddflow lanes fleet` is the durable registry: every agent the log has seen, past the lane
 window, with role, harness, model, items, lease and last stop reason, classed `failed`,
