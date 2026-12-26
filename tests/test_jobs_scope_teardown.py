@@ -9,12 +9,19 @@ here for real, with a stub `systemctl` first on PATH: no real unit is ever stopp
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 import stat
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+from _wait import scaled, wait_until
 
 from ddflow.services import jobs as J
+from ddflow.services.ci.suite_scope import systemd_available
+from ddflow.services.lanes import unit as U
 from ddflow.services.lanes.unit import UnitPlan
 
 UNIT = "ddflow-job-lane-1-abc123"
@@ -69,3 +76,71 @@ def test_a_unit_name_that_is_not_a_ddflow_job_scope_is_never_stopped(tmp_path, b
 def test_a_command_that_fails_still_stops_the_scope(tmp_path):
     done, log = _run(tmp_path, UnitPlan("auto", unit=UNIT, park=True), "exit 3")
     assert done.returncode == 3 and log.exists()
+
+
+# --- a real scope: what is still alive in it when its job ends (B6825373161) ---
+
+CODE = str(Path(__file__).resolve().parents[1])
+real = pytest.mark.skipif(not systemd_available(), reason="no systemd user manager here")
+
+
+def _scope_job(tmp_path, command: str, park: bool) -> tuple[str, Path]:
+    """Run ``command`` as a job in a scope of its own; the unit and the log, once it has ended."""
+    name = U.unit_name("test", "teardown")
+    argv = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={name}", "--"]
+    log = tmp_path / "outer.log"
+    J.launch(command, tmp_path, log, UnitPlan("auto", unit=name, argv=argv, park=park))
+    wait_until(lambda: J.logged_exit(str(log)) is not None, scaled(30))
+    assert J.logged_exit(str(log)) == 0, log.read_text()
+    return name, log
+
+
+def _loaded(name: str) -> bool:
+    got = subprocess.run(
+        ["systemctl", "--user", "is-active", f"{name}.scope"], capture_output=True, text=True
+    )
+    return got.stdout.strip() in ("active", "deactivating")
+
+
+def _nested(tmp_path, seconds: float) -> str:
+    """A command that starts a job without a scope, which ends by itself after ``seconds``."""
+    inner = f"sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
+    code = (
+        "from pathlib import Path; from ddflow.services import jobs as J; "
+        f"J.launch({inner!r}, Path({str(tmp_path)!r}), Path({str(tmp_path / 'inner.log')!r}))"
+    )
+    return f"PYTHONPATH={shlex.quote(CODE)} {shlex.join([sys.executable, '-P', '-c', code])}"
+
+
+@real
+@pytest.mark.parametrize("park", [True, False])
+def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(tmp_path, park):
+    name, _log = _scope_job(tmp_path, _nested(tmp_path, 3), park)
+    assert _loaded(name), "the scope holds the nested job"
+    wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) is not None, scaled(30))
+    assert J.logged_exit(str(tmp_path / "inner.log")) == 0
+    assert (tmp_path / "inner.done").exists()
+    wait_until(lambda: not _loaded(name), scaled(30))  # it goes with the last process in it
+
+
+@real
+@pytest.mark.skipif(not shutil.which("tmux"), reason="no tmux here")
+def test_a_tmux_server_started_in_the_scope_keeps_it(tmp_path):
+    sock = f"ddflow-test-{os.getpid()}"
+    name, _log = _scope_job(tmp_path, f"tmux -L {sock} new-session -d -s lane 'sleep 60'", True)
+    try:
+        assert _loaded(name)
+        alive = subprocess.run(["tmux", "-L", sock, "has-session", "-t", "lane"], check=False)
+        assert alive.returncode == 0
+    finally:
+        subprocess.run(["tmux", "-L", sock, "kill-server"], check=False)
+    wait_until(lambda: not _loaded(name), scaled(30))
+
+
+@real
+@pytest.mark.parametrize(
+    "left", ["setsid sleep 300 &", "(while :; do sleep 1; done) &", "setsid sh -c 'sleep 300; :' &"]
+)
+def test_what_a_command_leaves_behind_still_goes_with_its_scope(tmp_path, left):
+    name, _log = _scope_job(tmp_path, f"{left}\ntrue", True)
+    wait_until(lambda: not _loaded(name), scaled(30))

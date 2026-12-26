@@ -64,18 +64,41 @@ _PARK_WINDOW = 32768
 _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
+#: Does the scope still hold live work ddflow started (B6825373161)? A nested job without a scope of
+#: its own (its wrapper: a session leader whose script writes the exit line) or a tmux server, which
+#: carries lanes. Whatever else is left in it is what the stop is for. Builtins and one grep: it runs
+#: in the scope it looks at. Where the cgroup cannot be read the answer is no, as before.
+_HELD = f"""held() {{
+  cg=; while IFS=: read -r _ _ c; do cg=$c; done < /proc/self/cgroup
+  [ "${{cg##*/}}" = "$1" ] || return 1
+  while read -r p; do
+    [ "$p" = "$$" ] && continue
+    n=; read -r n < "/proc/$p/comm" || continue
+    [ "$n" = "tmux: server" ] && return 0
+    s=; read -r s < "/proc/$p/stat" || continue
+    set -- ${{s##*) }}
+    [ "$4" = "$p" ] && grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && return 0
+  done < "/sys/fs/cgroup$cg/cgroup.procs"
+  return 1
+}}
+"""
+
+
 def _teardown(plan: UnitPlan) -> str:
     """The last lines of a planned launch's script: end the job's OWN scope (PC-shared-daemon-unit).
     The exit line is already written, so what stops with the cgroup (a companion daemon the command
     started, a `setsid` helper) cannot cost the record: the LOG's exit line is the job's exit
     status, not the wrapper's own (the stop is queued without blocking, and the wrapper may be
     ended by it before its own `exit`). Nothing for the plain launch, and nothing
-    for a name that is not a ddflow job scope: the name is the plan's, never a pattern."""
+    for a name that is not a ddflow job scope: the name is the plan's, never a pattern. A scope that
+    still holds a nested job or a lane's tmux server is left alone (`_HELD`): it goes when they do."""
     if not plan.unit or not _OWN_UNIT.fullmatch(plan.unit) or ".." in plan.unit:
         return ""
+    scope = shlex.quote(plan.unit + ".scope")
     return (
-        "trap - TERM HUP\n"
-        f"systemctl --user stop --no-block {shlex.quote(plan.unit + '.scope')} >/dev/null 2>&1\n"
+        f"trap - TERM HUP\n{_HELD}"
+        f"held {scope} 2>/dev/null || "
+        f"systemctl --user stop --no-block {scope} >/dev/null 2>&1\n"
     )
 
 
