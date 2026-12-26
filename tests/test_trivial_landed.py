@@ -386,6 +386,7 @@ def test_a_landing_recorded_by_hand_asks_the_branch_that_is_still_there(repo, lo
         _commit(repo, PATH, "x = 2\n")
     _commit(tree, "docs/a.md", "words\n")
     _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "records", "--allow-empty")
     _commit(repo, "docs/a.md", "words\n")
     sha = W.rev(repo, "HEAD")
     code, out, err = run_cli(repo, "update", "T1", "--landed", sha, agent="a1")
