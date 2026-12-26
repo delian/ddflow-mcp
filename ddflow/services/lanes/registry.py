@@ -74,6 +74,7 @@ class Entry:
     task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
     harness: str = ""  #: the harness the lane started on (a resume must stay on it)
     resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
+    guard: str = ""  #: did the client run ddflow's guard: loaded | not loaded, "" = not known yet
     events_offset: int = 0  #: bytes of the events file earlier runs wrote (this run follows them)
 
     def to_dict(self) -> dict[str, Any]:
