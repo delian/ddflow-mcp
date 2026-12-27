@@ -37,9 +37,41 @@ def _text(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
+#: The words in a helper's name that say it runs the CLI (`run_cli`, `_ddflow`, `_cli_ok`).
+_RUNNERS = frozenset({"run", "cli", "ddflow"})
+#: ddflow's global options that take a value, which therefore is not the verb.
+_VALUED = frozenset({"--repo", "--agent"})
+
+
+def _word(node: ast.AST) -> str | None:
+    """A command line's word as the source gives it: `str(bin / "ddflow")` is "ddflow"."""
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "str" and node.args:
+        inner = node.args[0]
+        if isinstance(inner, ast.BinOp) and _text(inner.right) == "ddflow":
+            return "ddflow"
+    return _text(node)
+
+
 def _runs_ddflow(name: str) -> bool:
-    """Is this the name of a helper that runs the CLI (`run_cli`, `_ddflow`, `_ok`)?"""
-    return "git" not in name and (any(p in name for p in ("run", "cli", "ddflow")) or name == "_ok")
+    words = set(name.split("_"))
+    return "git" not in words and (bool(words & _RUNNERS) or name == "_ok")
+
+
+def _verb(words: list[str | None]) -> str | None:
+    """The command word of a ddflow command line, or of `main`'s argv (`--repo X ...`); None
+    for any other list. A word not known from the source is None."""
+    starts = (
+        i for i, w in enumerate(words) if w == "--repo" or (w or "").rsplit("/", 1)[-1] == "ddflow"
+    )
+    if (at := next(starts, None)) is None:
+        return None
+    rest = iter(words[at if words[at] == "--repo" else at + 1 :])
+    for word in rest:
+        if word in _VALUED:
+            next(rest, None)
+        elif word is None or not word.startswith("-"):
+            return word
+    return None
 
 
 def _call_installs(call: ast.Call) -> bool:
@@ -51,6 +83,13 @@ def _call_installs(call: ast.Call) -> bool:
             for arg in call.args
             for n in ast.walk(arg)
         )
+    # A whole command line as one string: a shell command, or one that is split.
+    line = _text(f.value) if name == "split" and isinstance(f, ast.Attribute) else None
+    if name in ("run", "Popen", "check_call", "check_output", "system") and call.args:
+        line = _text(call.args[0])
+    words = (line or "").split()
+    if words[:1] == ["ddflow"] and _verb(words) in _VERBS:
+        return True
     # The verb follows the repository: `run_cli(repo, "init")`.
     return _runs_ddflow(name) and len(call.args) > 1 and _text(call.args[1]) in _VERBS
 
@@ -59,12 +98,14 @@ def installs(source: str) -> bool:
     """Does this source install a ddflow project itself?"""
     if not any(verb in source for verb in _VERBS):
         return False  # most files: not worth parsing
+    compared: set[ast.AST] = set()  # data a test compares, not a command it runs
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and _call_installs(node):
+        if isinstance(node, ast.Compare):
+            compared.update((node.left, *node.comparators))
+        elif isinstance(node, ast.Call) and _call_installs(node):
             return True
-        if isinstance(node, ast.List | ast.Tuple):
-            words = {_text(e) for e in node.elts}
-            if words & {"ddflow", "--repo"} and words & _VERBS:
+        elif isinstance(node, ast.List | ast.Tuple) and node not in compared:
+            if _verb([_word(e) for e in node.elts]) in _VERBS:
                 return True
     return False
 
@@ -82,6 +123,11 @@ def installs(source: str) -> bool:
         'subprocess.run([sys.executable, "-m", "ddflow", "init"], cwd=repo)',
         'main(["--repo", str(repo), "init"])',
         "def proj(repo):\n    run_cli(repo, 'init')\n    return repo",
+        'subprocess.run("ddflow init", shell=True, cwd=repo)',
+        'subprocess.run("ddflow init".split(), cwd=repo)',
+        'subprocess.run([str(bin / "ddflow"), "--agent", "a", "adopt"])',
+        'argv = ["ddflow", "init"]',
+        '_cli_ok(repo, "init")',
     ],
 )
 def test_installing_is_counted(source):
@@ -98,6 +144,12 @@ def test_installing_is_counted(source):
         'run_cli(repo, "task", "add", "T1", "--title", "init")',
         'VERBS = ("init", "adopt", "setup")',
         'gate(repo, "setup")',
+        'client(repo, "setup")',
+        'subprocess.run(["ddflow", "task", "add", "T1", "--title", "init"], cwd=repo)',
+        'main(["--repo", str(r), "bug", "found", "--summary", "setup"])',
+        'assert ("ddflow", "init") in COMMANDS',
+        'run_cli(repo, "task", "add", "T1", "--title", "ddflow init")',
+        'expect("run ddflow init first")',
         "\"run_cli(repo, 'init')\"",
     ],
 )
