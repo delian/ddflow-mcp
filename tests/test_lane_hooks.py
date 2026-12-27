@@ -399,3 +399,70 @@ def test_with_nothing_forbidden_a_restart_is_not_refused(tmp_path, monkeypatch, 
     (tmp_path / ".ddflow" / "config.toml").write_text("[hooks]\nforbidden_commands = []\n")
     args = {"action": "restart", "id": "p1"}
     assert _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)[0] == 0
+
+
+# --- fix-B-opencode-patch-tool-unjudged: every patch the clients apply is lease-checked -------
+
+
+def _patch(header, begin="*** Begin Patch"):
+    return f"{begin}\n{header}\n+x\n*** End Patch"
+
+
+#: Headers opencode 2.4.1 `patch` or Kilo 7.8.40 `apply_patch` were seen to write a file for.
+ACCEPTED = {
+    "plain": _patch("*** Add File: v.txt"),
+    "no_space": _patch("*** Add File:v.txt"),
+    "tab": _patch("*** Add File:\tv.txt"),
+    "indented": _patch("  *** Add File: v.txt"),
+    "bom": _patch("\ufeff*** Add File: v.txt"),
+    "nbsp_path": _patch("*** Add File:\xa0v.txt\u3000"),
+    "line_separator": _patch("\u2028*** Add File: v.txt"),
+    "crlf": _patch("*** Add File: v.txt").replace("\n", "\r\n"),
+    "heredoc": "cat <<'EOF'\n" + _patch("*** Add File: v.txt") + "\nEOF",
+}
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+@pytest.mark.parametrize("text", ACCEPTED.values(), ids=ACCEPTED)
+def test_every_patch_header_a_client_accepts_names_its_file(tool, text):
+    payload = {"tool_name": tool, "tool_input": {"patchText": text}}
+    assert CK.paths_of(payload) == ["v.txt"]
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+def test_a_patch_outside_the_lease_is_refused(tmp_path, monkeypatch, capsys, tool):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/**"], []))
+    args = {"patchText": _patch("*** Add File: ../outside.txt")}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "outside.txt" in err
+    inside = {"patchText": _patch("*** Add File: src/a.txt")}
+    assert _lane_check(tmp_path, monkeypatch, capsys, tool, inside)[0] == 0
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+@pytest.mark.parametrize(
+    "args",
+    [{}, {"patchText": "nonsense"}, {"patchText": ["*** Add File: v.txt"]}, {"patchText": ""}],
+    ids=["no_args", "no_header", "not_a_string", "empty"],
+)
+def test_a_patch_that_names_no_file_is_refused_at_both_doors(
+    tmp_path, monkeypatch, capsys, tool, args
+):
+    # even a lease over everything cannot allow what was not read
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "cannot" in err
+    assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_file_named_like_the_unreadable_marker_is_judged_as_a_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
+    name = str(CK.UNREADABLE_PATCH)
+    for tool, args in (
+        ("write", {"file_path": name}),
+        ("patch", {"patchText": _patch(f"*** Add File: {name}")}),
+    ):
+        assert _lane_check(tmp_path, monkeypatch, capsys, tool, args)[0] == 0

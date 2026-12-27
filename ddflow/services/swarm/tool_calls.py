@@ -49,10 +49,23 @@ def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
     )
 
 
-#: The lines of an ``apply_patch`` patch text that name a file it writes.
-PATCH_HEADER = re.compile(
-    r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
+#: The tools whose arguments are a patch: Codex, Kilo, Copilot ``apply_patch``; opencode ``patch``.
+PATCH_TOOLS = ("apply_patch", "patch")
+#: A patch line naming a file it writes, once trimmed. The clients accept more than the grammar
+#: says: indented headers (opencode 2.4.1), no space after the colon (Kilo 7.8.40).
+PATCH_HEADER = re.compile(r"\*\*\* (?:Add File|Update File|Delete File|Move to):(.*)")
+#: What those JavaScript clients trim (`String.trim`), from a header line and from its path.
+JS_SPACE = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(
+    map(chr, range(0x2000, 0x200B))
 )
+
+
+class Unreadable(str):
+    """In place of the paths of a patch call that names none: refused, never "writes nothing".
+    Told apart by its type, so no file name a call carries can be taken for it."""
+
+
+UNREADABLE_PATCH = Unreadable("<unreadable patch>")
 
 
 def tool_args(payload: Any) -> dict[str, Any]:
@@ -70,8 +83,10 @@ def tool_args(payload: Any) -> dict[str, Any]:
 
 
 def _patch_files(texts: Collection[Any]) -> list[str]:
-    """The files the ``apply_patch`` patch texts among ``texts`` write."""
-    return [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
+    """The files the patch texts among ``texts`` write."""
+    lines = (line for t in texts if isinstance(t, str) for line in t.split("\n"))
+    headers = (PATCH_HEADER.match(line.strip(JS_SPACE)) for line in lines)
+    return [name for m in headers if m and (name := m[1].strip(JS_SPACE))]
 
 
 def _copilot_paths(
@@ -97,8 +112,9 @@ def paths_of(
     write_paths: Mapping[str, Collection[str]] | None = None,
     read_tools: Collection[str] = (),
 ) -> list[str]:
-    """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
-    ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
+    """File paths a tool call may write, read from its arguments (`tool_args`) and, for a patch
+    tool, from the patch's headers (Copilot's may be a bare text). A patch call that names no
+    file is ``[UNREADABLE_PATCH]``."""
     inp = tool_args(payload) if args is None else args
     tool_name = (
         str(payload.get("tool_name") or payload.get("toolName") or "")
@@ -111,11 +127,13 @@ def paths_of(
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
             return named
-    if tool_name == "apply_patch" and (named := _patch_files(inp.values())):
-        return named  # codex: the patch text is in `command`, and names its files in headers
+    patch = tool_name.lower() in PATCH_TOOLS or "patchText" in inp
+    # codex puts the patch text in `command`, opencode and Kilo in `patchText`
+    named = _patch_files(inp.values()) if patch else []
     by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
     keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
-    return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
+    named += [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
+    return named or ([UNREADABLE_PATCH] if patch else [])
 
 
 def unjudged_shell_call(tool: str, args: Mapping[str, Any], cfg: Config) -> str:
