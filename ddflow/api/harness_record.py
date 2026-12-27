@@ -74,7 +74,7 @@ def _prepare(repo: Path, h: HR.Harness, target: str, agent: str) -> O.Outcome:
         return O.refused(KIND, f"cannot make {root}: {exc.strerror or exc}")
     if not G.init_repo(root):
         return O.failed(KIND, f"git init failed in {root}")
-    adopted = setup(root, Adoption(agents=h.id, scratch=True), agent=agent)
+    adopted = setup(root, Adoption(agents=h.id), agent=agent)
     if adopted.exit != O.OK:
         return O.failed(KIND, f"adopt failed in the scratch project: {adopted.reason}")
     capture = root / HRec.CAPTURE_DIR

@@ -107,9 +107,10 @@ as data in `.ddflow/pins.toml` (`[pins].recipes_file`), one `[[pin]]` per kind w
 
 `--install` (also run by `ddflow adopt` when the recipes file exists) writes
 `<file> merge=pinsregen` to `.gitattributes`, sets `merge.pinsregen.driver` and installs a
-`post-merge` hook: on a conflict in a pin file the driver keeps our side, the hook then
+`post-merge` hook: a pin file's generated tables are merged row by row, the hook then
 regenerates the stale pins and folds them into the merge commit (`[pins].after_merge` =
-`amend`, `leave` or `off`). List the pin files in `[lease].shared_globs` so a lease on them is
+`amend`, `leave` or `off`). Generated text that both sides reworded is left a conflict: settle any
+other conflict in the file, then `ddflow pins regenerate` writes it. The merge queue does that itself. List the pin files in `[lease].shared_globs` so a lease on them is
 not exclusive. A recipe never runs under xdist.
 
 The hook never makes a merge wait for a test suite. It runs only the recipes that allow it
