@@ -67,6 +67,7 @@ class _Run:
     seen: set = field(default_factory=set)
     session: str = ""
     skipped: int = 0
+    unread: int = 0  #: stdout lines no stream rule read since the newest event, in stream order
     dropped: int = 0
     reader_done: bool = False
     iolog: IO.IoLog | None = field(default=None, repr=False)
@@ -104,12 +105,15 @@ def _read_stdout(run: _Run) -> None:
                 mapper.lost()
                 with run.cond:
                     run.skipped += 1
+                    run.unread += 1
                 continue
             evs = mapper.line(line)
             with run.cond:
                 if not evs:
                     run.skipped += 1
+                    run.unread += 1
                     continue
+                run.unread = 0
                 for ev in evs:  # a rule may emit several events from one line
                     fields = {k: run.redact(v) for k, v in ev.fields.items()}
                     run.seq += 1

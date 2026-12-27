@@ -18,7 +18,8 @@ The capability is learned by `Observations` (D-soft-upgrade-capability): unknown
 ONE `tools/list` re-fetch within `observe_timeout_s` of the notification; unknown -> ignores only
 after `silent_sessions` silent notifications in DIFFERENT sessions; a later re-fetch overrides. A
 handshake probe is never a gate: its result is stored only as `probe-silent`, which counts for
-nothing. A verified or source table row is never overwritten by silence.
+nothing. A verified or source table row that applies to the client's version is never overwritten
+by silence; the silent sessions are kept, and `ddflow doctor` tells of them (`mcpshim.observe`).
 
 Stdlib only, no clock: every wait is a `threading.Timer`. The shim reaches this module through
 `of(shim)` and `Announcer.intercept` (one call per client message); `swap` calls `on_swap`.
@@ -51,7 +52,6 @@ META_INFO = "io.modelcontextprotocol/clientInfo"
 PROBE_SILENT = "probe-silent"
 MAX_SUBSCRIPTIONS = 8
 DEFAULT_DEBOUNCE = (0.1, 1.0)
-_TRUSTED = ("verified", "source")
 
 
 def debounce_for(info: Any) -> tuple[float, float]:
@@ -93,15 +93,18 @@ class Observations:
         elif (new := change(dict(self.store.get(key) or {}))) is not None:
             self.store[key] = new
 
-    def refetched(self, info: Any, basis: str = "observed") -> None:
+    def refetched(self, info: Any) -> None:
         """A `tools/list` followed the notification: honours, overriding silence."""
         with self.lock:
             self._update(
-                info, lambda cur: {**cur, "state": C.HONOURS, "basis": basis, "sessions": []}
+                info, lambda cur: {**cur, "state": C.HONOURS, "basis": "observed", "sessions": []}
             )
 
     def listen(self, info: Any) -> None:
-        self.refetched(info, "listen")
+        """The client subscribed: honours. Every session of it does, so this never clears the
+        sessions in which it was told and stayed silent; only listing again does."""
+        with self.lock:
+            self._update(info, lambda cur: {**cur, "state": C.HONOURS, "basis": "listen"})
 
     def probe_silent(self, info: Any) -> None:
         """A handshake probe got nothing back: stored, but it never becomes a verdict."""
@@ -116,24 +119,25 @@ class Observations:
             )
 
     def silent(self, info: Any, session: str) -> None:
-        """A notification got no re-fetch. Ignores needs `need` distinct sessions."""
-        entry = C.lookup(info)
-        if entry and entry.list_changed == C.HONOURS and entry.source in _TRUSTED:
+        """A notification got no re-fetch. Ignores needs `need` distinct sessions. A client its
+        table row vouches for never gets there: its silent sessions are kept, for doctor to tell."""
+        vouched = C.vouched(info)
+        if vouched:
             log("observation contradicts a verified table row; the row stands")
-            return
 
         def change(cur: dict[str, Any]) -> dict[str, Any] | None:
-            if cur.get("state") == C.HONOURS:
+            honours = cur.get("state") == C.HONOURS
+            if honours and not vouched:
                 return None
             sessions = list(cur.get("sessions") or [])
             if session not in sessions:
                 sessions.append(session)
-            ign = len(sessions) >= self.need
+            ign = len(sessions) >= self.need and not vouched
             return {
                 **cur,
                 "sessions": sessions,
                 "state": C.IGNORES if ign else cur.get("state"),
-                "basis": "observed",
+                "basis": cur.get("basis") if honours else "observed",
             }
 
         with self.lock:
@@ -297,8 +301,7 @@ class Announcer:
             if self.quiet is None and self.cap is None:
                 return  # the other timer already flushed this burst
             self.quiet = self.cap = None
-            sent = self.send()
-            if sent and not self.modern:
+            if self.send():
                 if self.wait is not None:
                     self.wait.cancel()  # a window left by the previous notification
                 self.watching, self.unacknowledged = True, False
@@ -307,15 +310,14 @@ class Announcer:
                 self.wait.start()
 
     def send(self) -> bool:
+        """Tell the client; whether it was told of the tools, so that it is expected to list them."""
         w = self.shim.write
         if self.modern:
-            sent = False
             for cid, s in list(self.subs.items()):
                 for method, on in ((TOOLS, s["tools"]), (PROMPTS, s["prompts"])):
                     if on:
                         w({"jsonrpc": "2.0", "method": method, "params": {"_meta": {SUB_ID: cid}}})
-                        sent = True
-            return sent
+            return self.listening_tools()
         w({"jsonrpc": "2.0", "method": TOOLS})
         w({"jsonrpc": "2.0", "method": PROMPTS})
         return True
@@ -325,6 +327,9 @@ class Announcer:
             if not self.watching:
                 return
             self.wait = None
+            if self.modern and not self.listening_tools():
+                self.watching = False
+                return  # it ended its subscription: it need not list again
             self.unacknowledged = True  # `watching` stays: a later re-fetch still overrides
         self.observations.silent(self.client_info(), self.session)
 

@@ -3,6 +3,8 @@
 An agent's own stream cannot be trusted to end: Hermes retries a rate limit inside itself, ten minutes a
 time, and prints nothing meanwhile. The supervisor therefore stops a lane that has been silent for
 ``[lanes].run_idle_s`` seconds or has run for ``[lanes].run_wall_s``, and records class ``idle_timeout``.
+The end record also keeps what was pending then (``pending``), so a hung model request can be told from a
+long foreground command.
 
 The verdict is a pure function of three numbers (the start, the last event, now); ``run`` is the one
 small loop that asks it on a timer and calls the stop it is given. Nothing here signals a process."""
@@ -13,8 +15,13 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from ...adapters import proc as P
 from ..gates import running
+
+#: Bounds of the evidence sentence, so an end record stays one line.
+_NAME_CHARS, _PROCESSES = 80, 8
 
 
 @dataclass
@@ -25,14 +32,19 @@ class Watchdog:
     wall_s: float
     start: float
     last: float = field(default=-1.0)
+    heard: str = ""  #: the newest stream event (`label`), "" before the first
+    heard_at: float = 0.0
 
     def __post_init__(self) -> None:
         if self.last < 0:
             self.last = self.start
 
-    def touch(self, now: float) -> None:
-        """An event arrived at ``now``: the lane is not silent."""
+    def touch(self, now: float, what: str = "") -> None:
+        """An event arrived at ``now``: the lane is not silent. ``what`` names a stream event; a
+        touch without one (a busy probe) is not remembered as the last thing heard."""
         self.last = now
+        if what:
+            self.heard, self.heard_at = what, now
 
     def verdict(self, now: float) -> str:
         """ "" while the lane is inside its bounds, ``wall`` past the total time (events do not help),
@@ -49,6 +61,40 @@ def detail(kind: str, bound_s: float) -> str:
     if kind == "wall":
         return f"the lane ran past its wall bound of {bound_s:g} s (lanes.run_wall_s)"
     return f"the lane was silent for more than {bound_s:g} s (lanes.run_idle_s)"
+
+
+def _short(value: Any) -> str:
+    return " ".join(str(value).split())[:_NAME_CHARS]
+
+
+def label(ev: Any) -> str:
+    """One stream event as evidence: its kind, and for a tool its name and status. Never the tool's
+    input, output or the model's words."""
+    fields = ev.fields or {}
+    if ev.event != "tool" or not fields.get("name"):
+        return str(ev.event)
+    status = fields.get("status")
+    return f"tool {_short(fields['name'])}" + (f" ({_short(status)})" if status else "")
+
+
+def pending(wd: Watchdog, now: float, unread: int, processes: list[str] | None) -> str:
+    """What the lane was doing when it was stopped, as far as ddflow can see it: its last stream
+    event, the lines printed since that no rule read, and the processes under it. A lane whose last
+    event is a finished tool call and that runs no command of its own was waiting on its client."""
+    if wd.heard:
+        said = f"last stream event: {wd.heard}, {now - wd.heard_at:.0f} s before the stop"
+    else:
+        said = "no stream event since the start"
+    if unread:
+        said += f"; {unread} stdout line(s) since that no stream rule read"
+    names = "not readable here" if processes is None else ", ".join(processes) or "none"
+    return f"; {said}; processes under the lane: {names}"
+
+
+def evidence(wd: Watchdog, clock: Callable[[], float], handle: Any, pid: int) -> str:
+    """``pending`` for a running lane: read BEFORE the stop, which ends its processes."""
+    names = P.descendant_names(pid, limit=_PROCESSES) if pid > 0 else None
+    return pending(wd, clock(), getattr(handle, "unread", 0), names)
 
 
 def item_busy(repo: Path, item: str, wall: Callable[[], float]) -> Callable[[], bool]:
