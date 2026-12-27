@@ -225,7 +225,7 @@ def test_starts_from_threads():
 
 def test_another_executable_is_not_a_start_and_threads_lose_none(tmp_path):
     (tmp_path / "test_odd.py").write_text(ODD)
-    done, data = _session(tmp_path, "-k", "under_that_name or from_threads")
+    _, data = _session(tmp_path, "-k", "under_that_name or from_threads")
     by_id = {t["id"].rsplit("::", 1)[1]: t["ddflow_starts"] for t in data["tests"]}
     assert by_id == {"test_another_program_under_that_name": 0, "test_starts_from_threads": 18}, (
         by_id
