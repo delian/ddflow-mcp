@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 from functools import cache
 from pathlib import Path
@@ -33,6 +32,7 @@ from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from ..logview import view_state
+from . import _typed as TY
 from . import advice as AD
 from . import policy as PO
 from . import question as Q
@@ -53,6 +53,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     scan_kilo,
 )
 from .window_choice import ENABLED, WINDOW_CHOICE_HOURS, WINDOW_CHOICE_POLICY, WINDOW_SEP
+from .window_choice import description as window_description
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -65,7 +66,7 @@ VIA = "harness"
 LEVEL = 2
 
 
-TYPED_PROOF = "typed:"
+TYPED_PROOF = TY.PROOF
 #: The grade a tier-3 act approved by a typed chat answer carries in the audit trail.
 GRADE_T3_CHAT = "L2-typed"
 KNOB_T3 = "approvals.accept_chat_for_t3"
@@ -192,11 +193,7 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
         options.append(
             {
                 "label": window_label(row["id"]),
-                "description": (
-                    f"approve this command AND pre-authorise the generic T2 class for "
-                    f"{WINDOW_CHOICE_HOURS}h: sets approvals.standing_window_s and switches on "
-                    f"the generic approvals.policy rules"
-                ),
+                "description": window_description(cfg),
             }
         )
     return {
@@ -454,62 +451,21 @@ def scan(path: Path, question: str, marker: str) -> list[Attested]:
     ]
 
 
-#: What the person types in their own chat: `approve|deny <request id> <first characters of the digest>`
-TYPED = re.compile(r"^\s*(approve|deny)\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s*$", re.IGNORECASE)
-
-
-def _human_text(row: dict[str, Any]) -> str:
-    content = (row.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return " ".join(
-            str(b.get("text", ""))
-            for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
-        )
-    return ""
-
-
-def _typed_of(path: str) -> tuple[tuple[str, str, str, str, str], ...]:
-    """Every answer the person TYPED in their own chat -- ``(ask id, Approve|Deny, prefix,
-    at, uuid)`` -- extracted, cached by the file's stat (bug Bdb4ef97bd5). A user row the
-    harness marked ``origin.kind == human`` whose whole text is `approve|deny <request id>
-    <digest prefix>`; an agent's text, a tool result, a notification and a quotation in a
-    longer message are not such rows."""
+def _typed_of(path: str) -> tuple[TY.Typed, ...]:
+    """The lines a person TYPED to settle a request, extracted once per state of the file (bug
+    Bdb4ef97bd5: not re-walked per ask)."""
     return _typed_cached(path, *_stat_key(path))
 
 
 @cache
-def _typed_cached(
-    path: str, mtime_ns: int, size: int
-) -> tuple[tuple[str, str, str, str, str], ...]:
-    out: list[tuple[str, str, str, str, str]] = []
-    for line in _lines_cached(path, mtime_ns, size):
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if row.get("type") != "user" or (row.get("origin") or {}).get("kind") != "human":
-            continue
-        m = TYPED.match(_human_text(row))
-        if not m or row.get("toolUseResult"):
-            continue
-        word = "Approve" if m.group(1).lower() == "approve" else "Deny"
-        out.append((m.group(2), word, m.group(3).lower(), str(row.get("timestamp", "")),
-                   str(row.get("uuid", ""))))  # fmt: skip
-    return tuple(out)
+def _typed_cached(path: str, mtime_ns: int, size: int) -> tuple[TY.Typed, ...]:
+    return TY.read(_lines_cached(path, mtime_ns, size))
 
 
 def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested]:
-    """Answers the person TYPED in their chat for exactly this ask (bug Bdb4ef97bd5: extracted
-    once per process, then filtered, instead of re-walking the file per ask)."""
-    found: list[Attested] = []
-    for ask_id, word, prefix, at, uuid in _typed_of(str(path)):
-        if ask_id != ask["id"] or len(prefix) < min_chars or not ask["digest"].startswith(prefix):
-            continue
-        found.append(Attested(f"typed:{uuid}", f"{word} {ask_id}", at, str(path)))
-    return found
+    """What the person TYPED in their chat for exactly this ask: `approve|deny ID DIGEST` for an
+    approval, `answer ID DIGEST CHOICE` for a question."""
+    return TY.answers(_typed_of(str(path)), str(path), ask, min_chars)
 
 
 def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
@@ -563,6 +519,8 @@ def verify(row: dict[str, Any], cfg: Config) -> bool:
     deny, a question's chosen option, or a question's free text). A later duplicate answer to
     the same question does not undo it."""
     if row.get("type") == E.QUESTION:
+        if row.get("opened_window"):  # a question offers no window
+            return False
         if row.get("options"):
             # a multiple-choice question records the selected option as the outcome
             return any(
@@ -603,6 +561,19 @@ def _transcripts(cfg: Config, row: dict[str, Any]) -> Transcripts:
     )
 
 
+def _not_offered(cfg: Config, row: dict[str, Any]) -> str:
+    """What to tell a person whose typed choice answers nothing, or ""."""
+    for path in reversed(_files(cfg, clock.epoch(row["requested_at"], default=0.0))):
+        if said := TY.not_offered(_typed_of(str(path)), row, cfg.approvals.min_digest_chars):
+            offers = ", ".join(repr(str(o)) for o in row["options"])
+            return f"the person typed {said!r}, but " + (
+                f"{row['id']} offers only: {offers}"
+                if offers
+                else "that stands for their own words"
+            )
+    return ""
+
+
 def attest(
     log, cfg: Config, ask_id: str, *, repo: Path | None = None, now: float | None = None
 ) -> tuple[bool, str]:
@@ -622,6 +593,8 @@ def attest(
         return False, f"{ask_id} is {E.status(row, now)}"
     hit = find(cfg, row, typed_only=t3)
     if hit is None:
+        if said := _not_offered(cfg, row):
+            return False, WAITING + said
         return False, WAITING + unmatched(cfg, row, _transcripts(cfg, row), LEVEL)
     if Q.not_an_answer(row, hit.answer):
         return False, WAITING + (
@@ -649,16 +622,16 @@ def attest(
     # The standing-window choice re-opens the window (B6e5e17ccda): its answer anchors
     # `policy.window_start`, so the operator re-arming a lapsed window re-opens it. When no
     # repo names where to write the config the window is not enabled, so it must not anchor.
-    opened_window = hit.answer == window_label(ask_id) and repo is not None
+    chose_window = row["type"] != E.QUESTION and hit.answer == window_label(ask_id)
     try:
         E.answer(
             log, cfg, ask_id, outcome, actor=actor, digest=row["digest"], text=text,
-            via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now, window=opened_window,
+            via=VIA, level=LEVEL, proof=hit.tool_use_id, now=now, window=chose_window and repo is not None,
         )  # fmt: skip
     except E.AskRefused as exc:
         return False, str(exc)
     tail = ""
-    if hit.answer == window_label(ask_id):
+    if chose_window:
         if repo is None:
             tail = "the standing window was not written: no repository path"
         else:

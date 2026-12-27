@@ -1,0 +1,2 @@
+bytes = 1337
+reason = "patch headers are read the way the clients read them and an unreadable patch is refused"

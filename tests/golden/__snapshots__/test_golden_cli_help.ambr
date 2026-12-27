@@ -4274,6 +4274,26 @@
   
   '''
 # ---
+# name: test_help[ddflow session redact]
+  '''
+  usage: ddflow session redact [-h] [--field FIELD] [--reason REASON] [--approval APPROVAL] id
+  
+  positional arguments:
+    id                   the event's id
+  
+  options:
+    -h, --help           show this help message and exit
+    --field FIELD        the field to blank (default: text)
+    --reason REASON      why, for the note in the log; never the text
+    --approval APPROVAL  an agent: 'request' files an operator approval; their approval id applies
+                         it
+  
+  The event's id: `ddflow --json history --kind session.prompt` (or another kind) lists
+  the newest first. Once the event is committed only a rewrite of git history removes
+  it: rotate the secret. An agent needs the operator's approval (`--approval request`).
+  
+  '''
+# ---
 # name: test_help[ddflow session show]
   '''
   usage: ddflow session show [-h] id
@@ -4300,10 +4320,10 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,redact,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,decline,redact,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
@@ -4312,6 +4332,7 @@
       assign              record the lane's ordered item chain
       decline             decline to continue, with a reason: the Stop hook stops offering new work
                           until the operator speaks or you claim an item
+      redact              blank a leaked text in a recorded event that is not committed yet
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -5593,6 +5614,7 @@
     'ddflow session note',
     'ddflow session prompt',
     'ddflow session receipt',
+    'ddflow session redact',
     'ddflow session show',
     'ddflow session start',
     'ddflow show',

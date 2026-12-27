@@ -15,6 +15,22 @@ from ._docs import declare, int_at_least, knob
 #: reviewer-independence rule (B-lockfile-only-item-cannot-complete).
 GENERATED_EXCLUDE_DEFAULTS = ["tests/golden/**", "*transcript*.json", "uv.lock", "*.ambr"]
 
+#: The shipped high-risk files (the `[review].risk_globs` default), by the operator's four words of
+#: Q168f14431a: guards (what enforces, approves and gates belongs to them), hooks, leases, merge.
+RISK_DEFAULTS = [
+    "*guard*",
+    "*enforce*",
+    "*approv*",
+    "**/enforce/**",
+    "**/approvals/**",
+    "**/gates/**",
+    "*hook*",
+    "**/hooks/**",
+    "lease*",
+    "*_lease*",
+    "*merge*",
+]
+
 
 @declare("review")
 @dataclass
@@ -72,7 +88,11 @@ class ReviewConfig:
     )
     combined_under_lines: int = knob(
         150,
-        doc="`ddflow review <id> --gate rubber_duck,critic` on a change with fewer changed lines than this (default 150; 0 = never) sends ONE review request whose prompt carries both gates' lenses and records its outcome for each gate, with a shared `review_id` in their evidence (decision D-gate-economy 2: a small fix spent 2.9 rounds of each gate, most failing on findings later refuted). A larger change keeps one review per gate, one after the other. Not for --chunk, --delta, --commit or --base, nor when either gate is out of rounds, the two are served by different reviewers, or a gate is not rubber_duck or critic; the combined review is a full round of each gate. Change it for the project (`ddflow config review.combined_under_lines 100`), for this machine (add --local), per run (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with `ddflow_configure`.",
+        doc="`ddflow review <id> --gate rubber_duck,critic` on a change with fewer changed lines than this (default 150; 0 = never) sends ONE review request whose prompt carries both gates' lenses and records its outcome for each gate, with a shared `review_id` in their evidence (decision D-gate-economy 2: a small fix spent 2.9 rounds of each gate, most failing on findings later refuted). A larger change keeps one review per gate, one after the other. Not for --chunk, --delta, --commit or --base, nor when either gate is out of rounds, the two are served by different reviewers, a gate is not rubber_duck or critic, or the change touches a high-risk file ([review].risk_globs); the combined review is a full round of each gate. Change it for the project (`ddflow config review.combined_under_lines 100`), for this machine (add --local), per run (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with `ddflow_configure`.",
+    )
+    risk_globs: list[str] = knob(
+        factory=lambda: list(RISK_DEFAULTS),
+        doc="Globs of high-risk files: a change that touches one always gets a review of its own for each gate, however small it is, never one combined review for rubber_duck and critic (see [review].combined_under_lines). A bare pattern matches at any depth; the old and the new name of a renamed file both count, and so does a deleted file. Default: files that guard, enforce or approve, hooks, leases, merges and gates, by name. An empty list makes no file high-risk. It decides how a gate is judged, so an agent's change of it needs a person's approval. Change it for the project (`ddflow config review.risk_globs ...`), for this machine (add --local), per run (DDFLOW_REVIEW_RISK_GLOBS), or over MCP with `ddflow_configure`.",
     )
     triage_ignore_globs: list[str] = knob(
         factory=lambda: ["tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"],

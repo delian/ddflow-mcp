@@ -443,6 +443,7 @@ def flow_sample(ctx: TickCtx) -> str | None:
     imported here, by name, so registering this tick costs no import on a command that
     never samples."""
     signals = importlib.import_module("ddflow.infra.signals")
+    hostprobe = importlib.import_module("ddflow.infra.hostprobe")
     flowstate = importlib.import_module("ddflow.services.flowstate")
     fctx = flowstate.FlowCtx(
         repo=Path(ctx.repo),
@@ -451,7 +452,8 @@ def flow_sample(ctx: TickCtx) -> str | None:
         events=ctx.events,
         out_of_time=ctx.expired,
     )
-    result = flowstate.sample_if_due(fctx, signals.HostSignals(ctx.repo))
+    source = signals.HostSignals(ctx.repo, cores=hostprobe.usable_cores)
+    result = flowstate.sample_if_due(fctx, source)
     if result.unavailable:
         raise TickUnavailable(result.reason)
     return None if result.written else (result.reason or None)

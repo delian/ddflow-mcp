@@ -23,6 +23,7 @@ shim module than `wire`, `mcpshim/__init__.py`); a scan never raises: what it ca
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -32,6 +33,9 @@ from pathlib import Path
 
 from .wire import log
 
+#: The kept tool list of a shim's client: `<pid>.tools` beside its record, and the most it may hold.
+HELD = ".tools"
+MAX_HELD_BYTES = 2_000_000
 #: At most this many python files are looked at (the package has ~1.9k): a bound, never a quota.
 MAX_FILES = 5000
 #: Changed files named in a message; the rest is a count.
@@ -178,16 +182,20 @@ def describe(files: list[str]) -> str:
 
 #: Where each running shim says what source its worker started on (git-ignored, derived).
 REGISTRY = Path(".ddflow") / "local" / "mcp-servers"
+#: In the same directory: which shim code `ddflow upgrade` asked the running shims to restart on,
+#: one stamp per line. A stamp and no pid: a shim compares it with what is on disk, so code that
+#: came after the command is not covered, and asking twice is asking once.
+ASKED = "restart-asked"
 #: Most sibling records a write looks at (dead ones are dropped): a bound, never a quota.
 MAX_RECORDS = 64
 
 
-def _pid_of(name: str) -> int:
+def _pid_of(name: str, kind: str = ".json") -> int:
     """The process a record file is named after, 0 when it is named after none. Only the name
     `record` gives it counts, so a process has one file."""
-    stem = name.removesuffix(".json")
+    stem = name.removesuffix(kind)
     pid = int(stem) if stem.isascii() and stem.isdecimal() else 0
-    return pid if name == f"{pid}.json" else 0
+    return pid if name == f"{pid}{kind}" else 0
 
 
 def _alive(pid: int) -> bool:
@@ -200,8 +208,23 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _put(where: Path, name: str, text: str) -> None:
+    """Write a file of the registry whole or not at all: others read it at any moment."""
+    tmp = where / f".{name}.{os.getpid()}.tmp"
+    with tmp.open("w", encoding="utf-8") as out:
+        out.write(text)
+    tmp.replace(where / name)
+
+
 def record(
-    repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan, refused: str = ""
+    repo: Path | str,
+    src_root: Path | str,
+    files: Scan,
+    swap: bool,
+    own: Scan,
+    refused: str = "",
+    restart: int = 0,
+    connection: str = "",
 ) -> None:
     """Say, for `ddflow doctor`, which source this shim's current worker started on and which
     code the shim itself (`own`) runs. Never raises (a courtesy), writes atomically, and drops
@@ -209,9 +232,10 @@ def record(
     where = Path(repo) / REGISTRY
     try:
         where.mkdir(parents=True, exist_ok=True)
-        for old in sorted(where.glob("*.json"))[:MAX_RECORDS]:
-            if (pid := _pid_of(old.name)) and not _alive(pid):
-                old.unlink(missing_ok=True)
+        for kind in (".json", HELD):
+            for old in sorted(where.glob(f"*{kind}"))[:MAX_RECORDS]:
+                if (pid := _pid_of(old.name, kind)) and not _alive(pid):
+                    old.unlink(missing_ok=True)
         data = {
             "pid": os.getpid(),
             "src_root": str(src_root),
@@ -219,20 +243,95 @@ def record(
             "swap": swap,
             "shim": stamp(own),
             "refused": refused,  # why the shim could not restart itself ("": it did not try)
+            "connection": connection,  # the client's: `held` finds the list it was given by it
+            "restart": restart,  # whether it may: `limits.RESTART_*` (0: off)
         }
-        tmp = where / f".{os.getpid()}.tmp"
-        with tmp.open("w", encoding="utf-8") as out:
-            out.write(json.dumps(data))
-        tmp.replace(where / f"{os.getpid()}.json")
+        _put(where, f"{os.getpid()}.json", json.dumps(data))
     except OSError:
         pass
 
 
-def forget(repo: Path | str) -> None:
+def ask(repo: Path | str, stamps: set[str]) -> None:
+    """Ask every shim that was told to wait for it ([mcp].shim_hard_restart = on_upgrade) to
+    restart on the code with one of these `stamps`. Replaces what was asked before. OSError when
+    it cannot be written."""
+    where = Path(repo) / REGISTRY
+    where.mkdir(parents=True, exist_ok=True)
+    _put(where, ASKED, "\n".join(sorted(stamps)[:MAX_RECORDS]))
+
+
+def asked(repo: Path | str, own: str) -> bool:
+    """Whether `ddflow upgrade` asked for a restart on the shim code with the stamp `own`."""
+    try:
+        with (Path(repo) / REGISTRY / ASKED).open("rb") as f:
+            return own.encode() in f.read(MAX_RECORDS * 16).splitlines()
+    except OSError:
+        return False
+
+
+def forget(repo: Path | str, *, tools: bool = True) -> None:
+    """Drop this process's record, and the tool list of its client unless `tools` is false (the
+    shim restarted in place: the client still holds that list)."""
     try:
         (Path(repo) / REGISTRY / f"{os.getpid()}.json").unlink(missing_ok=True)
     except OSError:
         pass
+    if tools:
+        hold(repo, None)
+
+
+def hold(repo: Path | str, data: dict | None) -> None:
+    """Keep the tool list this shim's client was given (`mcpshim.held`); None: it has none. Never
+    raises. What cannot be kept, or is too big, leaves no older list behind."""
+    where = Path(repo) / REGISTRY
+    name = f"{os.getpid()}{HELD}"
+    try:
+        text = json.dumps(data, separators=(",", ":")) if data is not None else ""
+        if text and len(text) <= MAX_HELD_BYTES:
+            where.mkdir(parents=True, exist_ok=True)
+            _put(where, name, text)
+        else:
+            (where / name).unlink(missing_ok=True)
+    except (OSError, ValueError, TypeError, RecursionError):
+        with contextlib.suppress(OSError):
+            (where / name).unlink(missing_ok=True)
+
+
+def held(repo: Path | str, rec: dict) -> dict | None:
+    """The tool list the client of the server with the record `rec` was last given; None when it
+    is not known: none was kept, it cannot be read, or it is another connection's."""
+    try:
+        path = Path(repo) / REGISTRY / f"{rec['pid']}{HELD}"
+        if path.stat().st_size > MAX_HELD_BYTES * 4:  # (characters, as `hold` counts, to bytes)
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    ok = (
+        isinstance(data, dict)
+        and bool(rec.get("connection"))
+        and data.get("connection") == rec["connection"]
+        and all(isinstance(data.get(k), bool) for k in ("modern", "announce", "listening"))
+        and isinstance(data.get("protocol"), str)
+        and all(_texts(data.get(k)) for k in ("client", "env"))
+        and isinstance(data.get("tools"), list)
+        and all(
+            isinstance(t, dict)
+            and isinstance(t.get("name"), str)
+            and isinstance(t.get("inputSchema"), dict)
+            for t in data["tools"]
+        )
+    )
+    return data if ok else None
+
+
+def own_held(repo: Path | str, connection: str) -> dict | None:
+    """`held` of this process, which serves `connection`."""
+    return held(repo, {"pid": os.getpid(), "connection": connection})
+
+
+def _texts(value: object) -> bool:
+    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
 
 
 def _read(path: Path, pid: int) -> dict | None:
@@ -246,9 +345,10 @@ def _read(path: Path, pid: int) -> dict | None:
     if not isinstance(data, dict) or type(data.get("pid")) is not int or data["pid"] != pid:
         return None
     # `shim` and `refused` came later: a record without them is an older shim's, not a damaged one
-    late = all(isinstance(data.get(k, ""), str) for k in ("shim", "refused"))
+    late = all(isinstance(data.get(k, ""), str) for k in ("shim", "refused", "connection"))
     texts = all(isinstance(data.get(k), str) for k in ("stamp", "src_root"))
-    return data if late and texts and isinstance(data.get("swap"), bool) else None
+    kinds = isinstance(data.get("swap"), bool) and type(data.get("restart", 0)) is int
+    return data if late and texts and kinds else None
 
 
 def survey(repo: Path | str) -> tuple[list[dict], list[int], int]:
@@ -294,7 +394,10 @@ def record_worker(shim, worker) -> None:
         files = vars(shim).get("served_src")
         if files is not None:
             swap = bool(shim.lim["stale_swap"])
-            record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
+            r = shim.restart
+            may = shim.lim["hard_restart"]
+            conn = shim.connection
+            record(shim.repo, shim.src_root, files, swap, shim.own, r.refused, may, conn)
 
 
 def note_own(shim) -> bool:
@@ -302,11 +405,15 @@ def note_own(shim) -> bool:
     bring that in, so the client must start a new shim."""
     now = stamp(own_scan(shim.src_root))
     old = now != stamp(shim.own)
-    auto = shim.restart.auto()
+    willing = shim.restart.willing(now)
     if old and not shim.own_said:
-        todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
+        todo = "restart your agent to run the new shim"
+        if willing:
+            todo = "it restarts itself once idle"
+        elif shim.restart.waits():
+            todo = "it restarts itself after `ddflow upgrade --apply`"
         log(f"the shim's own code changed: {todo}")
     shim.own_said = shim.own_said or old
-    if old and auto:
+    if old and willing:
         shim.restart.noticed(now)
     return old

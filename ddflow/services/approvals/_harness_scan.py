@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -72,7 +75,43 @@ class Attested:
     file: str
 
 
+@dataclass
+class _Read:
+    """What one command has already learned of the stores."""
+
+    stats: dict[str, tuple[int, int]] = field(default_factory=dict)
+    unreadable: set[str] = field(default_factory=set)
+
+
+_READ: ContextVar[_Read | None] = ContextVar("ddflow_transcripts_read", default=None)
+
+
+@contextmanager
+def one_read() -> Iterator[None]:
+    """For a command that re-checks many recorded answers (bug B64e4ac13f4): inside it each
+    transcript is read as it was when first looked at, and a store that could not be read is
+    not asked again, so its deadline is paid once and not once per answer. Nested use joins the
+    outer one. Never around a wait for a new answer: that must see the file change."""
+    if _READ.get() is not None:
+        yield
+        return
+    token = _READ.set(_Read())
+    try:
+        yield
+    finally:
+        _READ.reset(token)
+
+
 def _stat_key(path: str) -> tuple[int, int]:
+    read = _READ.get()
+    if read is None:
+        return _stat_now(path)
+    if path not in read.stats:
+        read.stats[path] = _stat_now(path)
+    return read.stats[path]
+
+
+def _stat_now(path: str) -> tuple[int, int]:
     try:
         st = Path(path).stat()
     except OSError:
@@ -105,10 +144,21 @@ def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
     re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
     `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
     (wrong schema, locked, missing)."""
+    return _kilo_read(path) or ()
+
+
+def _kilo_read(path: str) -> tuple[tuple[Any, ...], ...] | None:
+    """The store's question parts, or None when it could not be read. A failure is not cached:
+    it is tried again at the next call, or the next command inside `one_read`."""
+    read = _READ.get()
+    if read is not None and path in read.unreadable:
+        return None
     try:
         return _kilo_question_parts_cached(path, *_stat_key(path))
     except ReadOnlyError:
-        return ()  # locked or another schema: tried again at the next call
+        if read is not None:
+            read.unreadable.add(path)
+        return None
 
 
 @cache
@@ -125,13 +175,8 @@ def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tu
 
 
 def kilo_readable(path: Path) -> bool:
-    """Did the scan read this store? A success is the cached one (no second query); a failure
-    was not cached, so it is tried again."""
-    try:
-        _kilo_question_parts_cached(str(path), *_stat_key(str(path)))
-    except ReadOnlyError:
-        return False
-    return True
+    """Did the scan read this store? A success is the cached one (no second query)."""
+    return _kilo_read(str(path)) is not None
 
 
 def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:

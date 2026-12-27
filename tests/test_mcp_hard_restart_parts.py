@@ -101,6 +101,15 @@ def test_idle_is_not_called_in_the_middle_of_a_line_that_was_cut(pipe):
     assert lines.readline(100) == "next\n" and seen == [1, 1]
 
 
+def test_off_reads_the_client_as_before(tmp_path, pipe):
+    """The one way in for an input of the shim's own is a setting that is on."""
+    for mode, own in ((RS.OFF, False), (RS.ON_UPGRADE, True), (RS.AUTO, True)):
+        shim = new_shim(tmp_path, hard_restart=mode)
+        with os.fdopen(os.dup(pipe[0])) as stdin:
+            got = RS.start(shim, None, stdin, io.StringIO())
+            assert (got is not stdin) == own and (shim.restart.input is got) == own
+
+
 def test_a_system_without_exec_in_place_refuses_and_reads_as_before(tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(RS, "in_place", lambda: False)
     shim = new_shim(tmp_path)
@@ -592,7 +601,7 @@ def test_the_record_is_written_by_one_thread_at_a_time(tmp_path, monkeypatch):
     worker = type("W", (), {"src": ST.Source(tmp_path)})()
     inside, most, last = [], [], []
 
-    def record(_repo, _root, _files, _swap, _own, refused):
+    def record(_repo, _root, _files, _swap, _own, refused, _may, _connection):
         inside.append(1)
         most.append(len(inside))
         time.sleep(0.05)

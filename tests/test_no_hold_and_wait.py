@@ -19,6 +19,7 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import waiting as WG
+from ddflow.surfaces import cli
 
 A, B = "agent-a", "agent-b"
 
@@ -40,15 +41,14 @@ def _cfg(repo):
 
 
 def _cross_widen(repo):
-    t = time.monotonic()
     ra = run_cli(repo, "update", "T1", "--globs", "src/a.py,src/b.py", agent=A)
     rb = run_cli(repo, "update", "T2", "--globs", "src/b.py,src/a.py", agent=B)
-    return ra, rb, time.monotonic() - t
+    return ra, rb
 
 
 def test_two_crossed_widenings_register_two_waits_and_the_graph_shows_the_cycle(repo):
     _two_holders(repo)
-    (ca, *_), (cb, *_), _ = _cross_widen(repo)
+    (ca, *_), (cb, *_) = _cross_widen(repo)
     assert ca == 3 and cb == 3  # refused, exit 3
     st = _state(repo)
     assert set(st.waiting) == {"T1", "T2"}
@@ -57,11 +57,15 @@ def test_two_crossed_widenings_register_two_waits_and_the_graph_shows_the_cycle(
     assert graph == {"T1": ["T2"], "T2": ["T1"]}  # the cycle, as data
 
 
-def test_a_refusal_returns_at_once_and_keeps_the_old_globs(repo):
+def test_a_refusal_returns_at_once_and_keeps_the_old_globs(repo, monkeypatch, capsys):
     _two_holders(repo)
-    (code, _out, err), _rb, took = _cross_widen(repo)
-    assert code == 3 and "waiting" in err
-    assert took < 20  # no private polling
+    naps: list[float] = []  # what it slept, not how long it took: a busy host took 43 s for this
+    monkeypatch.setattr(time, "sleep", naps.append)
+    code = cli.main(
+        ["--repo", str(repo), "--agent", A, "update", "T1", "--globs", "src/a.py,src/b.py"]
+    )
+    assert code == 3 and "waiting" in capsys.readouterr().err
+    assert naps == [], "no private polling"
     assert _state(repo).items["T1"].lease.globs == ["src/a.py"]  # nothing taken, nothing lost
 
 

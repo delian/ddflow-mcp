@@ -36,13 +36,19 @@ def test_show_prints_the_list_changed_row_of_an_agent_with_one(repo):
 
 
 def test_show_says_ignores_for_an_agent_known_to_ignore_it(repo):
-    assert "ignores" in line(repo, "qwen")
+    assert "ignores" in line(repo, "codex")
 
 
 def test_show_says_unknown_for_an_agent_with_an_unknown_row(repo):
     got = line(repo, "antigravity")
     assert "list_changed  unknown (reported, antigravity; by name)" in got
     assert "no client row" not in got
+
+
+def test_show_says_unknown_for_qwen_whose_answer_depends_on_its_version(repo):
+    """v0.31.0 and later honour the notice; "ignores" is true of the old client name only."""
+    assert "list_changed  unknown (source, qwen-code; by name)" in line(repo, "qwen")
+    assert C.lookup({"name": "qwen-code-mcp-client"}).list_changed == "ignores"
 
 
 def test_show_says_no_client_row_for_an_agent_without_one(repo):
@@ -52,7 +58,7 @@ def test_show_says_no_client_row_for_an_agent_without_one(repo):
 def test_show_says_when_a_row_is_trusted(repo):
     assert "trusted from 2.1.296" in line(repo, "claude")
     assert "expires unless verified" in line(repo, "opencode")
-    assert "by name" in line(repo, "qwen")
+    assert "by name" in line(repo, "codex")
 
 
 def test_by_harness_returns_the_main_row_of_an_agent():

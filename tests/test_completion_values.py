@@ -13,6 +13,7 @@ def _index(d: Path) -> str:
     p = d / ".ddflow" / "index.db-aaaaaaaa"
     con = sqlite3.connect(p)
     con.executescript("""
+    create table meta(k text, v text); insert into meta values('schema', '12');
     create table items(id text, kind text, title text, state text);
     create table bugs(id text, fixed_at text, invalid_at text);
     """)

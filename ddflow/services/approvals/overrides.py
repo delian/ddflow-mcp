@@ -11,6 +11,7 @@ from ...core.handlers.asks import asks_of
 from .. import ledger as LG
 from ..ask import engine as E
 from . import harness as H
+from ._harness_scan import one_read
 
 FORCED = "forced completion"
 SKIP = "gate skip"
@@ -63,9 +64,12 @@ def _of_event(ev) -> dict[str, Any] | None:
 def _of_asks(state, cfg) -> list[dict[str, Any]]:
     out = []
     for ask in asks_of(state).values():
+        if not ask["consumed"]:
+            continue
+        level = E.verified_level(ask, cfg)  # once per ask: it searches the transcripts
         for c in ask["consumed"]:
             stamp = {"approved_by": ask["answered_by"], "via": ask["via"], "ask": ask["id"],
-                     "level": E.verified_level(ask, cfg), "grade": c["grade"]}  # fmt: skip
+                     "level": level, "grade": c["grade"]}  # fmt: skip
             kinds = [CLAIM_FORCE] * (c["verb"] == "claim.force")
             kinds += [TYPED] * (c["grade"] == H.GRADE_T3_CHAT)
             out += [_row(k, ask["subject"], "", c["by"], c["at"], stamp, c["verb"]) for k in kinds]
@@ -75,7 +79,8 @@ def _of_asks(state, cfg) -> list[dict[str, Any]]:
 def rows(events, state, cfg) -> list[dict[str, Any]]:
     """Every override, oldest first."""
     out = [r for r in map(_of_event, events) if r]
-    return sorted(out + _of_asks(state, cfg), key=lambda r: r["at"])
+    with one_read():
+        return sorted(out + _of_asks(state, cfg), key=lambda r: r["at"])
 
 
 def line(r: dict[str, Any]) -> str:

@@ -120,11 +120,33 @@ why = "Each product's own project plugin directory (Kilo: plugin, opencode: plug
 family = "opencode-process"
 kind = "descriptor"
 field = "hooks.lane_denied_tools"
-verdict = "unverified"
-values = { kilo = "[\"schedule_wakeup\", \"question\"]", opencode = "[\"question\"]" }
-why = "Kilo has a schedule_wakeup tool that a lane must not use; whether opencode 2.4.1 offers one under any name was not read. The question tool is denied for both."
-owner = "OC-supervised-trials"
-probe = "list the tools the first supervised opencode lane is offered (its run stream), and deny what waits or schedules"
+verdict = "intended"
+values = { kilo = "[\"schedule_wakeup\", \"cron_create\", \"question\"]", opencode = "[\"question\", \"automation_create\", \"automation_resume\"]" }
+why = "Each product's own tools that wait or schedule: Kilo's schedule_wakeup and cron_create, opencode 2.4.1's tools.automation (create, resume). The question tool is denied for both."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.schedule_tools"
+verdict = "intended"
+values = { kilo = "", opencode = "[\"automation_create\"]" }
+why = "opencode 2.4.1 schedules shell, prompt or code through tools.automation.create; Kilo's cron tools take only a prompt and are lane-denied."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.shell_tools"
+verdict = "intended"
+values = { kilo = "[\"background_process\"]", opencode = "" }
+why = "Kilo 7.8.40 runs a shell line through background_process too; opencode 2.4.1 runs background commands through `shell` (background=true), which is a built-in shell tool name."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.unseen_tools"
+verdict = "intended"
+values = { kilo = "", opencode = "[\"automation_resume\"]" }
+why = "opencode 2.4.1 can resume a stored automation, whose action the call does not carry."
 
 [[difference]]
 family = "opencode-process"

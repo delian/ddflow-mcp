@@ -162,6 +162,11 @@ class LanesConfig:
         10,
         doc="Seconds a lane driver waits after SIGTERM to a lane's process group before SIGKILL (`Lane.stop`, process-headless). 0 kills at once.",
     )
+    guard_grace_s: int = knob(
+        60,
+        doc="Seconds after the first tool call that a spawned lane's guard (its blocking hook) must be asked about, within which the guard has to have run. After that the lane counts as not guarded: one with full access is stopped (class `unguarded`), any other goes on and `ddflow spawn status` says so. Raise it on a host where starting a process takes longer than this; it cannot be 0.",
+        check=_positive,
+    )
     event_buffer: int = knob(
         1000,
         doc="How many canonical events a lane driver keeps unread per lane; when a reader falls behind, the oldest are dropped and counted in the lane status (`dropped`), never silently.",
