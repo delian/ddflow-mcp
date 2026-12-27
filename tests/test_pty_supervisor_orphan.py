@@ -61,7 +61,8 @@ def test_a_work_directory_made_again_shares_nothing_with_the_old_one(repo, tmp_p
 def test_a_work_directory_has_one_supervisor_also_after_its_folder_was_deleted(repo, tmp_path):
     """Two would write one io log. The next start says why it is refused, and works when the first
     one has ended."""
-    cfg = configured(repo, "stop_grace_s = 8\nstart_timeout_s = 4\n")
+    # refused after half of start_timeout_s (20), well before the first lane ends
+    cfg = configured(repo, "stop_grace_s = 20\n")
     work = started(repo, cfg, tmp_path, ECHO)
     old = SP.read_state(work)
     first = [int(old["supervisor_pid"]), int(old["child_pid"])]
@@ -86,7 +87,7 @@ def test_a_work_directory_has_one_supervisor_also_after_its_folder_was_deleted(r
 def test_a_second_start_leaves_a_live_lane_whose_state_is_gone(repo, tmp_path):
     """With no state the launcher cannot see that it runs. It must not take its socket away: a
     supervisor that nobody can reach ends its lane."""
-    cfg = configured(repo, "stop_grace_s = 0.5\nstart_timeout_s = 2\n")
+    cfg = configured(repo, "stop_grace_s = 0.5\n")
     work = started(repo, cfg, tmp_path, ECHO)
     st = SP.read_state(work)
     pids = [int(st["supervisor_pid"]), int(st["child_pid"])]

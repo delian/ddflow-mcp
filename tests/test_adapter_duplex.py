@@ -128,17 +128,19 @@ def test_a_path_longer_than_a_socket_address_still_binds(tmp_path):
     listener.close()
 
 
-def test_a_path_of_every_length_around_the_limit_binds(sock_dir):
+def test_a_path_of_every_length_around_the_limit_binds():
     """Also where the path fits a socket address and the longer private name beside it does not."""
     ep = UnixEndpoint()
-    base = len(str(sock_dir)) + len("//s")
-    for length in range(85, 125):
-        folder = sock_dir / ("d" * (length - base))
-        folder.mkdir()
-        listener = ep.listen(str(folder / "s"))
-        ep.connect(str(folder / "s"), 2.0).close()
-        assert listener.reachable() is True, length
-        listener.close()
+    with tempfile.TemporaryDirectory(dir="/tmp") as top:  # the lengths need a short start
+        for length in range(85, 125):
+            folder = Path(top) / ("d" * (length - len(top) - len("//s")))
+            folder.mkdir()
+            address = str(folder / "s")
+            assert len(address) == length
+            listener = ep.listen(address)
+            ep.connect(address, 2.0).close()
+            assert listener.reachable() is True, length
+            listener.close()
 
 
 def test_a_broken_stream_raises_stream_error_and_would_block_answers_zero(sock_dir):
