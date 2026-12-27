@@ -12,6 +12,8 @@ from ddflow.config import Config
 from ddflow.services import lane_driver as ld
 from ddflow.services import lane_headless as lh
 from ddflow.services.engines import stream_map
+from ddflow.services.engines.safety import EngineError, Limits
+from ddflow.services.lanes import opencode as OC
 from ddflow.services.swarm import conformance as cf
 from ddflow.services.swarm import conformance_io as cio
 
@@ -334,3 +336,67 @@ def test_shipped_conformance_timeout_defaults_outlast_a_real_lane():
     c = Config().swarm
     assert c.conformance_idle_s >= 60.0  # > kilo's ~20s first line, with margin
     assert c.conformance_lease_wait_s >= 30.0  # > 14.1s revocation-to-exit, with margin
+
+
+# --- opencode 2.x Code Mode: ddflow calls inside `execute` (B-opencode-execute-hides-mcp-calls) ---
+
+
+def _execute_line(nested, output):
+    calls = [{"tool": f"ddflow.ddflow_{n}", "status": "completed", "input": i} for n, i in nested]
+    state = {
+        "status": "completed",
+        "input": {"code": "..."},
+        "output": output,
+        "metadata": {"metadata": {"toolCalls": calls}},
+    }
+    return json.dumps({"type": "tool_use", "part": {"tool": "execute", "state": state}})
+
+
+def _opencode_grade(*lines):
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    calls = [dict(e.fields) for e in stream_map.map_stream(lines, rules) if e.event == "tool"]
+    return grade_calls(*calls)
+
+
+LEASE = [("claim", {}), ("heartbeat", {}), ("gate", {"action": "record"})]
+
+
+def _results(**over):
+    got = {"claim": {}, "heartbeat": {"renewed": True}, "gate_record": {}}
+    return json.dumps(
+        {k: json.dumps({"schema": f"{k}@1", **v, **over.get(k, {})}) for k, v in got.items()}
+    )
+
+
+def test_lease_calls_inside_execute_climb_the_ladder():
+    r = _opencode_grade(_execute_line(LEASE, _results()))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.PASSED] * 3
+
+
+def test_a_refused_claim_inside_execute_is_not_a_claim():
+    out = _results(claim={"refusal": {"reason": "held", "exit": 3}})
+    r = _opencode_grade(_execute_line(LEASE, out))
+    assert statuses(r)["claim"] == cf.FAILED
+    assert statuses(r)["heartbeat"] == cf.PASSED
+
+
+def test_a_result_the_code_dropped_is_unavailable_not_passed():
+    r = _opencode_grade(_execute_line(LEASE, "done"))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.UNAVAILABLE] * 3
+
+
+def test_expanded_calls_are_bounded():
+    many = [("show", {})] * 500
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([_execute_line(many, "x")], rules))
+    assert 1 < len(events) <= 1 + Limits().max_expand
+
+
+@pytest.mark.parametrize(
+    "expand",
+    [{"path": "a"}, {"fields": {"name": "t"}}, {"path": "a", "fields": {"name": "t"}, "x": 1}],
+)
+def test_a_malformed_expand_rule_is_refused(expand):
+    rule = {"when": {"path": "type", "equals": "t"}, "emit": "tool", "expand": expand}
+    with pytest.raises(EngineError):
+        stream_map.parse_rules([rule])

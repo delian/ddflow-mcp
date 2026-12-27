@@ -115,7 +115,10 @@ STREAM_RULES = (
     {"when": {"path": "type", "equals": "tool_use"}, "emit": "tool",
      "fields": {"name": "part.tool", "action": "part.state.input.action",
                 "error": "part.state.error", "output": "part.state.output",
-                "status": "part.state.status"}},
+                "status": "part.state.status"},
+     # 2.x Code Mode: the tools its `execute` ran (ddflow's among them) are only listed here
+     "expand": {"path": cf.NESTED_CALLS,
+                "fields": {"name": "tool", "action": "input.action", "status": "status"}}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
     # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
