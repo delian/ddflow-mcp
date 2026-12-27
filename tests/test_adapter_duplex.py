@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -234,7 +235,7 @@ def test_a_listener_whose_folder_is_gone_or_hidden(tmp_path, monkeypatch):
     home.mkdir()
     _path, listener = _listening(home)
     monkeypatch.setattr(D, "_file_at", _denied)
-    assert listener.reachable(), "what cannot be looked at is not gone"
+    assert listener.reachable() is None, "it cannot be told"
     monkeypatch.undo()
     shutil.rmtree(home)
     assert not listener.reachable()
@@ -247,6 +248,7 @@ def test_a_place_taken_while_a_socket_is_made_stays_the_others(tmp_path, monkeyp
     path = tmp_path / "home" / "s"
     path.parent.mkdir()
     real, others = D.os.link, []
+    monkeypatch.setattr(D.fcntl, "flock", lambda *_a: None)  # another program, without the lock
 
     def taken(*args, **kw):
         monkeypatch.setattr(D.os, "link", real)
@@ -298,6 +300,7 @@ def test_a_touched_socket_is_the_same_socket(tmp_path):
 def test_nobody_can_take_the_place_of_a_listener_that_closes(tmp_path, monkeypatch):
     path, listener = _listening(tmp_path)
     real, tried = D.os.unlink, []
+    monkeypatch.setattr(D.fcntl, "flock", lambda *_a: None)  # another program, without the lock
 
     def meanwhile(name, *a, **k):
         if name == path.name and not tried:
@@ -309,3 +312,30 @@ def test_nobody_can_take_the_place_of_a_listener_that_closes(tmp_path, monkeypat
     monkeypatch.setattr(D.os, "unlink", meanwhile)
     listener.close()
     assert tried and not path.exists()
+
+
+def test_two_that_find_the_same_stale_socket_come_one_after_the_other(tmp_path, monkeypatch):
+    """The second must not remove what the first has put there since it looked."""
+    path = tmp_path / "s"
+    D.listen_unix(path).close()  # a dead server's file
+    answers, got, second = D._answers, [], []
+
+    def try_too():
+        try:
+            got.append(D.UnixEndpoint().listen(str(path)))
+        except StreamError as exc:
+            got.append(exc)
+
+    def slow(p):
+        said = answers(p)
+        if not second:
+            second.append(threading.Thread(target=try_too))
+            second[0].start()
+            second[0].join(0.5)  # it waits, or it would be done by now
+        return said
+
+    monkeypatch.setattr(D, "_answers", slow)
+    first = D.UnixEndpoint().listen(str(path))
+    second[0].join(10)
+    assert first.reachable() and isinstance(got[0], StreamError), got
+    first.close()

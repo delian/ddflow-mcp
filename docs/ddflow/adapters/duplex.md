@@ -6,7 +6,8 @@ keyed by `name` in `ENDPOINTS` (`ddflow/adapters/registry.py`).
 A private, ordered, duplex byte stream between two local processes: `listen(address)` makes a
 `Listener` whose `accept()` returns `Stream`s (None when nobody waits, never a wait), and
 `connect(address, timeout)` makes one. A `Listener` says whether its address still leads to it
-(`reachable()`: not when its socket file was deleted or is another listener's), and closing it removes
+(`reachable()`: not when its socket file was deleted or is another listener's, None when that cannot be
+told), and closing it removes
 only its own file. A `Stream` has `recv(size, timeout)` (None = nothing in time,
 b"" = the peer closed), `send(data)` (the bytes taken now, 0 = it would block), `send_all(data, timeout)`,
 `peer_is_me()` (False when the peer cannot be identified: refused, never trusted), `fileno()` and `close()`.

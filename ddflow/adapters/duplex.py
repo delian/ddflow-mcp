@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import os
 import secrets
 import socket
@@ -87,9 +88,9 @@ class Listener(Protocol):
     def fileno(self) -> int:
         """The descriptor a `Poller` waits on."""
 
-    def reachable(self) -> bool:
+    def reachable(self) -> bool | None:
         """Whether its address still leads here: False when the socket file is gone or is another
-        listener's. True when that cannot be told."""
+        listener's, None when that cannot be told."""
 
     def close(self) -> None:
         """Stop listening and remove what was made to listen (a socket file, when it is still this
@@ -155,29 +156,31 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
     """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under), its
     file, and the open folder it is in. A stale socket file of a dead server at the same path is replaced; a
     live one, or one that comes meanwhile, is not (OSError). It is bound under a name of its own and linked to
-    its place, which replaces nothing; all of it in ONE folder, whatever is at that path by then."""
+    its place, which replaces nothing; all of it in ONE folder, whatever is at that path by then, and one
+    listener at a time (`_alone`)."""
     folder = open_folder(path.parent)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     own = path.with_name(f".{secrets.token_hex(4)}")
     try:
-        _make_room(path, folder)
-        old = os.umask(0o177)
-        try:
-            with _address(own) as addr:
-                sock.bind(addr)
-        finally:
-            os.umask(old)
-        sock.listen(backlog)
-        sock.setblocking(False)
-        made = _file_at(own.name, folder)
-        if made is None:
-            raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
-        try:
-            os.link(
-                own.name, path.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False
-            )
-        except FileExistsError as exc:
-            raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
+        with _alone(folder):
+            _make_room(path, folder)
+            old = os.umask(0o177)
+            try:
+                with _address(own) as addr:
+                    sock.bind(addr)
+            finally:
+                os.umask(old)
+            sock.listen(backlog)
+            sock.setblocking(False)
+            made = _file_at(own.name, folder)
+            if made is None:
+                raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
+            try:
+                os.link(
+                    own.name, path.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False
+                )
+            except FileExistsError as exc:
+                raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
     except OSError:
         sock.close()
         os.close(folder)
@@ -186,6 +189,17 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
         with contextlib.suppress(OSError):
             own.unlink()
     return sock, made, folder
+
+
+@contextlib.contextmanager
+def _alone(folder: int) -> Iterator[None]:
+    """No other listener is made or closed in the open ``folder`` meanwhile: each looks at a name and
+    then removes it."""
+    fcntl.flock(folder, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(folder, fcntl.LOCK_UN)
 
 
 def _make_room(path: Path, folder: int) -> None:
@@ -285,11 +299,11 @@ class UnixListener:
     def __init__(self, sock: socket.socket, path: Path, made: FileId, folder: int) -> None:
         self._sock, self._path, self._made, self._folder = sock, path, made, folder
 
-    def reachable(self) -> bool:
+    def reachable(self) -> bool | None:
         try:
             return _file_at(self._path) == self._made
         except OSError:
-            return True
+            return None
 
     def accept(self) -> Stream | None:
         try:
@@ -307,7 +321,7 @@ class UnixListener:
         if self._folder < 0:
             return
         # In its own folder, and before the socket: nobody takes the place of one that answers.
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError), _alone(self._folder):
             if _file_at(self._path.name, self._folder) == self._made:
                 os.unlink(self._path.name, dir_fd=self._folder)
         os.close(self._folder)

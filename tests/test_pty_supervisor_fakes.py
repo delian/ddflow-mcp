@@ -12,6 +12,8 @@ import signal
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from ddflow.adapters import fsio_beneath as FB
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
@@ -372,7 +374,7 @@ def test_a_lane_nobody_can_reach_is_stopped_after_the_grace(tmp_path):
     log = FakeLog()
     rig = Rig(tmp_path, log=log, exit_linger_s=0.0, stop_grace_s=10.0)
     rig.step()
-    rig.listener.lost = True
+    rig.listener.leads_here = False
     rig.clock.advance(1.5)  # it looks once in a tenth of the grace
     rig.step()
     rig.clock.advance(9)
@@ -387,7 +389,7 @@ def test_a_lane_nobody_can_reach_is_stopped_after_the_grace(tmp_path):
 
 def test_a_socket_lost_before_the_first_look_is_missed_too(tmp_path):
     rig = Rig(tmp_path, stop_grace_s=10.0)
-    rig.listener.lost = True
+    rig.listener.leads_here = False
     rig.step()
     rig.clock.advance(11)
     rig.step()
@@ -396,17 +398,29 @@ def test_a_socket_lost_before_the_first_look_is_missed_too(tmp_path):
 
 def test_a_socket_that_can_be_reached_again_in_time_stops_nothing(tmp_path):
     rig = Rig(tmp_path, stop_grace_s=10.0)
-    for lost, seconds in ((True, 0), (False, 9), (True, 9), (True, 9)):
-        rig.listener.lost = lost
+    for here, seconds in ((False, 0), (True, 9), (False, 9), (False, 9)):
+        rig.listener.leads_here = here
         rig.clock.advance(seconds)
         rig.step()
     assert rig.session.signals == []
 
 
+@pytest.mark.parametrize(("before", "stopped"), [(False, True), (True, False)])
+def test_what_cannot_be_told_is_as_it_was(tmp_path, before, stopped):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    rig.listener.leads_here = before
+    rig.step()
+    rig.listener.leads_here = None
+    for _ in range(3):
+        rig.clock.advance(6)
+        rig.step()
+    assert bool(rig.session.signals) is stopped
+
+
 def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_socket(tmp_path):
     rig = Rig(tmp_path, stop_grace_s=10.0)
     client = rig.connect(mode="ro")
-    rig.listener.lost = True
+    rig.listener.leads_here = False
     for _ in range(3):
         rig.clock.advance(20)
         rig.step()
@@ -444,7 +458,7 @@ def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
     SP.folder(tmp_path).mkdir()
     rig = Rig(tmp_path)
     rig.step()
-    rig.listener.lost = True  # no look since
+    rig.listener.leads_here = False  # no look since
     folder = FB.open_folder(SP.folder(tmp_path))
     assert _write(rig, tmp_path, folder) is None
     FB.close_fd(folder)

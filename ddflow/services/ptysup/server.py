@@ -194,9 +194,10 @@ class Supervisor:
 
     def lost(self) -> bool:
         """Whether its socket was deleted or replaced: the folder is not this supervisor's any more.
-        Looked at each time, and as it was at the end once the listener is closed."""
-        if not self._closed:
-            self._lost = not self.listener.reachable()
+        Looked at each time; what cannot be told is as it was, and so is a closed listener."""
+        here = None if self._closed else self.listener.reachable()
+        if here is not None:
+            self._lost = not here
         return self._lost
 
     def _look_at_door(self, now: float) -> None:

@@ -4,7 +4,8 @@ Reads the spec, opens the lane's io log (`services/lane_iolog`: redacted, bounde
 forks the lane's command on a fresh pty, binds the private socket, writes ``state.json`` and serves
 until the lane ends. With ``--daemonize`` the process forks first and the parent returns at once,
 so a launcher that does not wait for it leaves no zombie behind. A supervisor that cannot start
-writes ``state.json`` with status ``failed`` and the reason (the launcher reads it) and exits 1.
+writes ``state.json`` with status ``failed`` and the reason (the launcher reads it) and exits 1;
+when a live supervisor serves the lane already, that one's state is left alone.
 """
 
 from __future__ import annotations
