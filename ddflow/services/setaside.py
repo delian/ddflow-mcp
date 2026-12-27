@@ -56,6 +56,8 @@ class File:
     head: Blob | None
     staged: Blob | None
     here: Blob | None
+    #: only announced (`git add -N`): git knows the path, nothing of it is staged
+    announced: bool = False
 
     def row(self) -> dict:
         return {"path": self.path, "head": self.head, "staged": self.staged, "tree": self.here}
@@ -124,6 +126,13 @@ def _on_disk(at: Path, tree: Path, path: str) -> Blob | None:
     return Blob(mode, _git(tree, "hash-object", "-w", how, "--stdin", input=data).out)
 
 
+def _flagged(tree: Path) -> set[str]:
+    """The tracked files git was told not to look at: a lower-case tag, or `S`."""
+    raw = _git(tree, "ls-files", "-v", z=True).out_bytes or b""
+    tagged = [_name(x) for x in raw.split(b"\0") if x]
+    return {x[2:] for x in tagged if x[0].islower() or x[0] == "S"}
+
+
 def _in_the_way(path: str, wanted: set[str]) -> bool:
     """Whether a file at ``path`` stands where one of ``wanted`` goes: at it, above it or below it."""
     return (
@@ -136,14 +145,29 @@ def _in_the_way(path: str, wanted: set[str]) -> bool:
 def _found(tree: Path, base: str) -> list[File]:
     """The files to set aside before ``base`` is merged in."""
     head, staged = _commit(tree, "HEAD"), _index(tree)
+    seen = _diff(tree, "--cached", "--ita-invisible-in-index", "HEAD")
+    announced = _diff(tree, "--cached", "--ita-visible-in-index", "HEAD") - seen
     changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
     wanted = changed & set(head) | _diff(tree, "HEAD", base)
     loose = _names(tree, "ls-files", "--others", "--exclude-standard")
     changed |= {p for p in loose if _in_the_way(p, wanted)}
     if nested := sorted(p for p in changed if p.endswith("/")):
         raise SetAsideError(f"a repository of its own is in the way of the merge: {nested[0]}")
+    if flagged := sorted(changed & _flagged(tree)):
+        raise SetAsideError(
+            f"{flagged[0]} is marked assume-unchanged or skip-worktree, which would be lost: "
+            "commit it or take the mark away (`git update-index --no-assume-unchanged "
+            "--no-skip-worktree PATH`)"
+        )
     return [
-        File(p, head.get(p), staged.get(p), _on_disk(tree / p, tree, p)) for p in sorted(changed)
+        File(
+            p,
+            head.get(p),
+            None if p in announced else staged.get(p),
+            _on_disk(tree / p, tree, p),
+            p in announced,
+        )
+        for p in sorted(changed)
     ]
 
 
@@ -198,7 +222,7 @@ def away(tree: Path, base: str, home: Path) -> Aside | None:
                 _drop_empty((tree / f.path).parent, tree)
         for f in files:
             _clear(tree / f.path)
-        _checkout(tree, [f for f in files if f.head or f.staged])
+        _checkout(tree, [f for f in files if f.head or f.staged or f.announced])
     except (G.GitError, OSError) as exc:
         left = _undo(aside, tree) if aside.folder.name else []
         where = (
@@ -211,16 +235,19 @@ def away(tree: Path, base: str, home: Path) -> Aside | None:
 def _undo(aside: Aside, tree: Path) -> list[str]:
     """Take back an `away` that failed on its way: the files that could not be, which stay."""
     for f in aside.files:
-        at, saved = tree / f.path, aside.folder / "files" / f.path
+        saved = aside.folder / "files" / f.path
         try:
             if _is_there(saved):
-                _move(saved, at)
-            elif f.here is None and not at.is_dir():
-                fsio.unlink(at, missing_ok=True)
-        except OSError:
+                _put(
+                    aside.folder, tree, f.path, saved, f.head if _is_there(tree / f.path) else None
+                )
+            elif f.here is None and _is_there(tree / f.path):
+                _put(aside.folder, tree, f.path, None, f.head)
+        except (_Conflict, G.GitError, OSError):
             aside.kept.append(f.path)
     try:
         _stage(tree, {f.path: f.staged for f in aside.files})
+        _announce(tree, aside.files)
     except (G.GitError, OSError):
         aside.kept = [f.path for f in aside.files if f.staged != f.head or f.path in aside.kept]
     return _close(aside, tree)
@@ -278,6 +305,12 @@ def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
         _git(tree, "update-index", "-z", "--index-info", input=b"".join(lines))
 
 
+def _announce(tree: Path, files: list[File]) -> None:
+    for f in files:
+        if f.announced and _is_there(tree / f.path):
+            _git(tree, "--literal-pathspecs", "add", "--intent-to-add", "--", f.path)
+
+
 def _checkout(tree: Path, files: list[File]) -> None:
     """Index and tree as the commit has these ``files``, which are gone from the tree."""
     _stage(tree, {f.path: f.head for f in files})
@@ -313,7 +346,6 @@ def back(aside: Aside, tree: Path) -> list[str]:
     which stay in the folder; without any, the folder and its ref are gone."""
     try:
         now = _commit(tree, "HEAD")
-        touched = _diff(tree, "HEAD")
     except (G.GitError, OSError):
         aside.kept = [f.path for f in aside.files]
         return aside.kept
@@ -321,7 +353,7 @@ def back(aside: Aside, tree: Path) -> list[str]:
     # a folder can stand where a file was: what goes away first makes room for what comes
     for f in sorted(aside.files, key=lambda f: f.here is not None):
         try:
-            staged = _back_one(aside.folder, tree, f, now.get(f.path), f.path in touched)
+            staged = _back_one(aside.folder, tree, f, now.get(f.path))
         except (_Conflict, G.GitError, OSError):
             aside.kept.append(f.path)
             continue
@@ -330,6 +362,7 @@ def back(aside: Aside, tree: Path) -> list[str]:
     aside.kept.sort()
     try:
         _stage(tree, stage)
+        _announce(tree, [f for f in aside.files if f.path not in aside.kept])
     except (
         G.GitError,
         OSError,
@@ -337,28 +370,68 @@ def back(aside: Aside, tree: Path) -> list[str]:
         aside.kept = sorted({*aside.kept, *stage})
     for f in aside.files:
         if f.path not in aside.kept:  # what is left in the folder is what did not go back
-            for at in (aside.folder / "files" / f.path, aside.folder / "staged" / f.path):
-                if at.is_symlink() or at.is_file():  # a folder there holds another file's copy
-                    fsio.unlink(at)
+            for part in ("files", "staged"):
+                _discard(aside.folder / part / f.path)
     return _close(aside, tree)
 
 
-def _back_one(folder: Path, tree: Path, f: File, new: Blob | None, touched: bool) -> Blob | None:
-    """Put one file back; what is to be staged of it. Raises before it changes a file."""
-    at, saved = tree / f.path, folder / "files" / f.path
-    here = _merged(tree, f.path, f.head, f.here, new)
+def _back_one(folder: Path, tree: Path, f: File, new: Blob | None) -> Blob | None:
+    """Put one file back; what is to be staged of it. A `_Conflict` leaves the tree's file alone."""
+    saved = folder / "files" / f.path
+    mine = _on_disk(saved, tree, f.path)  # not the listing's: it may have been written to since
+    if f.here is not None and mine is None:
+        raise _Conflict
+    here = _merged(tree, f.path, f.head, mine, new)
     staged = _merged(tree, f.path, f.head, f.staged, new)
     if here == new:
         return staged
-    _clear(at)
-    if touched or (new is None and _is_there(at)):
-        raise _Conflict  # written since the merge put it there
-    if here is None:
-        fsio.unlink(at)
-        _drop_empty(at.parent, tree)
-    elif here == f.here:
-        _move(saved, at)
-    else:
+    if here is not None and here != mine:
         text = _git(tree, "cat-file", "--filters", f"--path={f.path}", here.sha, binary=True)
-        _write(at, text.out_bytes or b"", here.mode)
+        saved = folder / "merged" / f.path
+        _write(saved, text.out_bytes or b"", here.mode)
+    _put(folder, tree, f.path, saved if here else None, new)
     return staged
+
+
+def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blob | None) -> None:
+    """Put ``source`` (None: nothing) in the place of the ``expected`` version of ``path``. Any
+    other version there, whenever it was written, stays there and raises `_Conflict`: what is
+    replaced is taken out of the tree and looked at first, and nothing is placed over a file."""
+    at, met = tree / path, folder / "met" / path
+    _clear(at)
+    if (at.is_dir() and not at.is_symlink()) or _is_there(at) is not (expected is not None):
+        raise _Conflict
+    try:
+        if expected is not None:
+            _move(at, met)
+            if _on_disk(met, tree, path) != expected:
+                _place(met, at)
+                raise _Conflict
+        if source is not None:
+            _place(source, at)
+    except FileExistsError:
+        raise _Conflict from None
+    _discard(met)
+    _drop_empty(at.parent, tree)
+
+
+def _place(source: Path, at: Path) -> None:
+    """Move ``source`` to ``at``; FileExistsError when anything is there by then."""
+    at.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_symlink():
+        at.symlink_to(source.readlink())
+    else:
+        try:
+            at.hardlink_to(source)
+        except FileExistsError:
+            raise
+        except OSError:  # another filesystem, or one without hard links
+            with at.open("xb") as fh:
+                fh.write(source.read_bytes())
+            at.chmod(source.stat().st_mode)
+    fsio.unlink(source)
+
+
+def _discard(at: Path) -> None:
+    if at.is_symlink() or at.is_file():  # a folder there holds another file's copy
+        fsio.unlink(at)

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -215,6 +216,89 @@ def test_a_file_written_while_the_merge_ran_is_not_overwritten(repo, monkeypatch
     assert out.data["kept_files"] == ["README.md"]
     assert (wt / "README.md").read_text() == "written meanwhile\n"
     assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+def test_a_file_written_right_before_ours_goes_back_is_not_overwritten(repo, monkeypatch):
+    """After every check that is made once: at the moment our file is about to take its place."""
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real, armed = SA._place, [1]
+
+    def place(src, dst):
+        if armed and dst == wt / "README.md" and "files" in src.parts:
+            armed.clear()
+            dst.write_text("written meanwhile\n")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_place", place)
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == "written meanwhile\n"
+    assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+def test_an_edit_made_while_the_file_was_being_set_aside_is_merged_not_lost(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/long.txt", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "src/long.txt", "".join(["main's\n", *LINES[1:]]))
+    (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine\n"]))
+    real = SA._describe
+
+    def describe(aside, tree):  # the files are listed and hashed, not yet moved
+        real(aside, tree)
+        (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine, later\n"]))
+
+    monkeypatch.setattr(SA, "_describe", describe)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert (wt / "src/long.txt").read_text() == "".join(["main's\n", *LINES[1:-1], "mine, later\n"])
+
+
+def test_a_file_only_announced_to_git_is_so_afterwards(repo):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "new.txt").write_text("not staged yet\n")
+    _git(wt, "add", "-N", "new.txt")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == before and _git(wt, "diff", "--cached", "--name-only") == ""
+    assert (wt / "new.txt").read_text() == "not staged yet\n"
+
+
+def _conflicted_index(wt) -> str:  # as a failed `git apply --3way` leaves it: no merge runs
+    lines = []
+    for stage, text in enumerate(("old", "ours", "theirs"), start=1):
+        (wt / "x").write_text(text)
+        lines.append(f"100644 {_git(wt, 'hash-object', '-w', 'x')} {stage}\tREADME.md")
+    (wt / "x").unlink()
+    subprocess.run(
+        ["git", "-C", str(wt), "update-index", "--index-info"],
+        input="0 " + "0" * 40 + "\tREADME.md\n" + "\n".join(lines) + "\n",
+        text=True,
+        check=True,
+    )
+    return "a merge is already in progress"
+
+
+def _flagged(wt) -> str:
+    (wt / "README.md").write_text("staged\n")
+    _git(wt, "add", "README.md")
+    _git(wt, "update-index", "--assume-unchanged", "README.md")
+    return "README.md"
+
+
+@pytest.mark.parametrize("state", [_conflicted_index, _flagged])
+def test_an_index_that_could_not_be_put_back_as_it_is_refuses(repo, state):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    says = state(wt)
+    before = _git(wt, "ls-files", "--stage", "-v", "README.md")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and says in out.reason
+    assert _git(wt, "ls-files", "--stage", "-v", "README.md") == before and _folders(repo) == []
 
 
 def test_an_event_log_both_sides_appended_to_keeps_every_line(repo):
