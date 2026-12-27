@@ -173,7 +173,9 @@ def _gate_problem(prev: str, text: str) -> str:
     return (KeyRefused if any(isinstance(m, KeyRefused) for m in said) else str)("; ".join(said))
 
 
-def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> str:
+def _workflow_refusal(
+    repo: Path, before: set[str], text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for problems an edit INTRODUCES into the workflow (`workflow.check`), or "".
 
     `workflow.check` is the MEANING; `Config.check` the SCHEMA. Without it
@@ -181,7 +183,7 @@ def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> st
     requirement `ddflow workflow` then reports as a problem. Only NEW problems are
     refused, so a config already broken can still be repaired by the tool that reports it."""
 
-    introduced = sorted(_workflow_problems(repo, text, local=layer == "local") - before)
+    introduced = sorted(_workflow_problems(repo, text, local=local, tree=tree) - before)
     if not introduced:
         return ""
     return (
@@ -220,7 +222,8 @@ def _result_problem(
             return str(exc)
         return ""
     local = layer == "local"
-    before = _workflow_problems(repo, prev, local=local) if guards.workflow else set()
+    tree = None if local else path.parent.parent
+    before = _workflow_problems(repo, prev, local=local, tree=tree) if guards.workflow else set()
     if problem := _schema_problem(edit, text, path, layer=layer):
         return problem
     if new_range := _new_range_problems(repo, prev, text, local):
@@ -236,7 +239,9 @@ def _result_problem(
                 operator=operator,
             )
         )
-        or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
+        or (
+            _workflow_refusal(repo, before, text, local=local, tree=tree) if guards.workflow else ""
+        )
     )
 
 
@@ -291,8 +296,8 @@ def apply_edit(
     file reaches the project through the caller's branch, so writing the primary's copy from
     a worktree dirtied the primary and left that branch with nothing (B542ea15064). The
     machine-local layer is one per machine and is always ``repo``'s. Every judgement is the
-    one a write in the primary gets: the result is judged from its text, against ``repo``'s
-    gate table and local layer, and reviewer trust reads the tree being written.
+    one a write in the primary gets: the result is judged from its text, against the gates of
+    the tree being written and ``repo``'s local layer; reviewer trust reads that tree too.
 
     ``layer`` is `"file"` (the committed `.ddflow/config.toml`, which every clone gets) or
     `"local"` (the git-ignored `.ddflow/local/config.toml`: this machine's endpoints, hosts

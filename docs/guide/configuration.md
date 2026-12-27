@@ -44,9 +44,10 @@ A test asserts every knob carries documentation, so the reference cannot rot.
 **Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
 through a branch, so `ddflow config --set`, `--append-toml`, `ddflow_configure`,
 `workflow pipeline|gate|drop` and `reviewers add|detect --shared` write it in
-the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
-answer names the file written, and a write in a worktree says that it takes effect when that
-branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+the checkout the command runs in: the primary, or the linked worktree of a claimed item, whose
+own gates a pipeline is then judged by. The answer of a `config` write names the file, and in a
+worktree it says that the write takes effect when that branch lands; a `workflow` write names a
+worktree's file in its text answer. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
 refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an

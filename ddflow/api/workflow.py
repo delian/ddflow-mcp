@@ -108,11 +108,10 @@ def _place(repo: Path, where: Path | None) -> _Place:
     first. The machine-local layer and its gates are the primary's in every worktree."""
     _log, cfg, _st = _load(repo)
     tree = W.files_tree(repo, where)
-    known = load_gates(repo, cfg)
     if tree.resolve() == Path(repo).resolve():
-        return _Place(Path(repo), Path(repo), cfg, known)
+        return _Place(Path(repo), Path(repo), cfg, load_gates(repo, cfg))
     cfg = Config.load(repo, committed=tree)
-    return _Place(Path(repo), tree, cfg, {**known, **load_gates(tree, cfg)})
+    return _Place(Path(repo), tree, cfg, load_gates(repo, cfg, committed=tree))
 
 
 def _not_written(kind: str, err: str, **data: Any) -> O.Outcome:

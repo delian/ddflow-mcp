@@ -102,6 +102,25 @@ def test_a_gate_only_that_checkout_defines_may_enter_its_pipeline(proj, tree):
     assert _pipeline(tree) == ["implement", "smoke", "merge"]
 
 
+@pytest.mark.parametrize("how", ["workflow", "config"])
+def test_a_gate_that_checkout_does_not_have_enters_no_pipeline_of_it(proj, tree, how):
+    """The primary still defines it; the branch, once it lands, does not."""
+    gates = proj / ".ddflow" / "gates.toml"
+    gates.write_text('[gate.old_check]\ntitle = "Old"\ncommand = "true"\n', "utf-8")
+    new = {
+        "workflow": ["workflow", "pipeline", "task", "implement,old_check,merge"],
+        "config": ["config", "--set", "gates.task_pipeline", "implement,old_check,merge"],
+    }[how]
+    code, out, err = run_cli(tree, *new)
+    assert code != OK and "old_check" in out + err, out + err
+    assert _file(tree).read_text("utf-8") == SEED
+    # its own gates.toml counts, as the primary's does there
+    (tree / ".ddflow" / "gates.toml").write_bytes(gates.read_bytes())
+    code, out, err = run_cli(tree, *new)
+    assert code == OK, out + err
+    assert "old_check" in _pipeline(tree)
+
+
 def test_a_dry_run_writes_neither(proj, tree):
     for verb in ("pipeline", "gate", "drop"):
         assert run_cli(tree, *WRITES[verb], "--dry-run")[0] == OK

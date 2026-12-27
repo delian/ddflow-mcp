@@ -141,8 +141,11 @@ def _range_refusal(problems: set[tuple[str, str]]) -> str:
     )
 
 
-def _workflow_problems(repo: Path, text: str, *, local: bool = False) -> set[str]:
-    """The workflow problems a given config TEXT would have. Never raises.
+def _workflow_problems(
+    repo: Path, text: str, *, local: bool = False, tree: Path | None = None
+) -> set[str]:
+    """The workflow problems a given config TEXT would have. Never raises. ``tree``: the checkout
+    it is the committed config of, when that is a worktree of ``repo``.
 
     Loaded from the text rather than from disk, so the result can be judged before it
     becomes the state. A text that will not even load has no workflow problems to
@@ -152,7 +155,7 @@ def _workflow_problems(repo: Path, text: str, *, local: bool = False) -> set[str
 
     try:
         data, cfg = _effective(repo, text, local)
-        gates = load_gates(repo, cfg)
+        gates = load_gates(repo, cfg, committed=tree)
         # `load_gates` overlays `[gate.*]` from the FILE, and this text is not on disk
         # yet -- so a gate being defined in the very same call was invisible, and
         # defining `lint` and piping it in one command refused itself for naming an
