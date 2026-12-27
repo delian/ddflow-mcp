@@ -48,6 +48,7 @@ from ..lane_driver import (
 from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
+from . import ended as EN
 from . import endpoint as E
 from . import isolation as ISO
 from . import mcp_timeout
@@ -120,7 +121,7 @@ STREAM_RULES = (
      "expand": {"path": cf.NESTED_CALLS, "whole": ["output"],
                 "fields": {"name": "tool", "action": "input.action", "status": "status"}}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
-     "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
+     "fields": {**EN.STEP_TOKEN_PATHS, "cost": "part.cost"}},
     # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
     # the final message `spawn status --result` returns (AA-ext-final-text); a reader of a lane that
     # is still running gets its latest prose, with the result's `over` false until the lane ends
