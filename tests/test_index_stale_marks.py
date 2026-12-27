@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import time
 from contextlib import closing
 
 import pytest
@@ -57,41 +56,53 @@ def test_one_shard_loses_the_bytes_another_gains(log, repo, cfg):
 @pytest.fixture
 def looked_into(monkeypatch):
     """The shards whose content was read to answer `stale`."""
-    names, real = [], M.digest_of
-    monkeypatch.setattr(M, "digest_of", lambda p: names.append(p.name) or real(p))
+    names, real = [], M.read_marked
+    monkeypatch.setattr(M, "read_marked", lambda p: names.append(p.name) or real(p))
     return names
 
 
-def _age(log, seconds=60):
-    """As if the shards had been written a while ago."""
-    for p in log.shards():
-        os.utime(p, (time.time() - seconds,) * 2)
-    time.sleep(M._SETTLED_NS * 1.5 / 1e9)  # `utime` itself moves the third time, ctime
+@pytest.fixture
+def later(monkeypatch):
+    """Move the clock on, as if the files had been left alone meanwhile."""
+    ahead = [0]
+    real = M.CLOCK
+
+    class Clock:
+        def wall_ns(self):
+            return real.wall_ns() + ahead[0] * 1_000_000_000
+
+    monkeypatch.setattr(M, "CLOCK", Clock())
+    return lambda seconds: ahead.__setitem__(0, ahead[0] + seconds)
 
 
 def _two(log, repo):
     log.append("task.added", "T1", {"title": "alpha"})
     EventLog(repo, "agent-other").append("task.added", "T2", {"title": "later"})
-    _age(log)
 
 
-def test_an_unchanged_log_is_not_read(log, repo, cfg, looked_into):
+def test_an_unchanged_log_is_not_read(log, repo, cfg, looked_into, later):
     _two(log, repo)
+    later(60)
     store = _built(log, repo, cfg)
+    looked_into.clear()
     assert not store.stale(log) and looked_into == []
 
 
-def test_only_a_shard_that_was_written_to_is_looked_into(log, repo, cfg, looked_into):
+def test_only_a_shard_that_was_written_to_is_looked_into(log, repo, cfg, looked_into, later):
     _two(log, repo)
+    later(60)
     store = _built(log, repo, cfg)
+    looked_into.clear()
     os.utime(log.shard)  # a checkout or a copy that put the same bytes back
     assert not store.stale(log), "the same content is the same log"
     assert looked_into == [log.shard.name]
 
 
-def test_another_size_needs_no_look_inside(log, repo, cfg, looked_into):
+def test_another_size_needs_no_look_inside(log, repo, cfg, looked_into, later):
     _two(log, repo)
+    later(60)
     store = _built(log, repo, cfg)
+    looked_into.clear()
     log.append("task.added", "T3", {"title": "more"})
     assert store.stale(log) and looked_into == []
 
@@ -103,8 +114,9 @@ def test_a_shard_that_came_or_went_is_seen(log, repo, cfg):
     assert store.stale(log), "as many shards and bytes as before"
 
 
-def test_a_rewrite_that_puts_every_time_back_but_ctime_is_seen(log, repo, cfg):
+def test_a_rewrite_that_puts_every_time_back_but_ctime_is_seen(log, repo, cfg, later):
     _two(log, repo)
+    later(60)
     store = _built(log, repo, cfg)
     st = log.shard.stat()
     log.shard.write_bytes(log.shard.read_bytes().replace(b'"alpha"', b'"omega"'))
@@ -112,20 +124,57 @@ def test_a_rewrite_that_puts_every_time_back_but_ctime_is_seen(log, repo, cfg):
     assert store.stale(log)
 
 
-def test_a_file_written_just_now_is_not_trusted_by_its_times(tmp_path):
-    """A second write in the same tick of the clock would leave them as they are."""
-    p = tmp_path / "s.jsonl"
-    p.write_bytes(b"one\n")
-    assert M.read_marked(p) == (b"one\n", "")
-    mark = M.ShardMark(4, M.digest_of(p), "")
-    p.write_bytes(b"two\n")
-    assert M.moved({p.name: mark}, [p])
-    time.sleep(M._SETTLED_NS * 1.5 / 1e9)
-    assert M.read_marked(p)[1] == M.signature(p.stat())
-
-
-def test_a_shard_written_while_it_is_read_has_no_signature(log, repo, monkeypatch):
+def test_a_rewrite_in_the_same_tick_of_coarse_file_times_is_seen(
+    log, repo, cfg, later, monkeypatch
+):
+    """Two seconds, as on FAT: built 1.5 s after a write, rewritten 0.4 s later, and every time
+    and the inode stay as they were."""
     _two(log, repo)
+    frozen = {p.name: M.signature(p.stat()) for p in log.shards()}
+    monkeypatch.setattr(M, "signature", lambda _st: frozen[log.shard.name])
+    later(1.5)
+    store = _built(log, repo, cfg)
+    log.shard.write_bytes(log.shard.read_bytes().replace(b'"alpha"', b'"omega"'))
+    assert store.stale(log)
+
+
+def test_an_index_built_right_after_an_append_looks_inside_once(log, repo, cfg, looked_into, later):
+    """The usual order: a command appends, and the search after it builds the index."""
+    _two(log, repo)
+    store = _built(log, repo, cfg)
+    later(60)
+    looked_into.clear()
+    assert not store.stale(log) and sorted(looked_into) == sorted(p.name for p in log.shards())
+    looked_into.clear()
+    assert not store.stale(log) and looked_into == [], "what was confirmed is remembered"
+    log.shard.write_bytes(log.shard.read_bytes().replace(b'"alpha"', b'"omega"'))
+    assert store.stale(log), "and a rewrite is still seen"
+
+
+@pytest.mark.parametrize("junk", ["", "[]", "{", '{"agent-test.jsonl": ["wrong", "0/0/0"]}'])
+def test_what_was_remembered_is_only_a_hint(log, repo, cfg, later, junk):
+    _two(log, repo)
+    store = _built(log, repo, cfg)
+    later(60)
+    M.Confirmed(store.path).path.write_text(junk)
+    assert not store.stale(log)
+    log.shard.write_bytes(log.shard.read_bytes().replace(b'"alpha"', b'"omega"'))
+    M.Confirmed(store.path).path.write_text(junk)
+    assert store.stale(log)
+
+
+def test_an_index_that_is_removed_takes_its_companions_along(tmp_path, monkeypatch):
+    monkeypatch.setenv("DDFLOW_INDEX_MAX_FILES", "1")
+    keep, old = (tmp_path / f"index.db-{c * 16}" for c in "ab")
+    for f in (keep, old, M.Confirmed(old).path):
+        f.write_bytes(b"x")
+    S.collect_over_cap(tmp_path, keep.name)
+    assert [p.name for p in tmp_path.iterdir()] == [keep.name]
+
+
+def test_a_shard_written_while_it_is_read_has_no_signature(log, repo, monkeypatch, later):
+    _two(log, repo)
+    later(60)
     real = type(log.shard).read_bytes
 
     def written_meanwhile(path):
@@ -155,7 +204,7 @@ def test_a_shard_that_cannot_be_read_is_not_current(log, repo, cfg, monkeypatch)
     def no(_path):
         raise PermissionError
 
-    monkeypatch.setattr(M, "digest_of", no)
+    monkeypatch.setattr(M, "read_marked", no)
     assert store.stale(log)
 
 

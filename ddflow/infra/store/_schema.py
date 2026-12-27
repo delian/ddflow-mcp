@@ -19,7 +19,7 @@ from ._fingerprint import (
     SCHEMA,
     _capability_tables,
 )
-from ._shardmarks import META_SIGNATURES, from_meta, moved
+from ._shardmarks import META_SIGNATURES, Confirmed, from_meta, moved
 
 #: SQLite VM steps between two checks of a `read_only_rows` time budget.
 PROGRESS_STEPS = 1000
@@ -203,7 +203,11 @@ class _SchemaMixin:
         ):
             return True
         marks = from_meta(row)
-        behind = marks is None or META_SIGNATURES not in row or moved(marks, log.shards())
+        behind = (
+            marks is None
+            or META_SIGNATURES not in row
+            or moved(marks, log.shards(), Confirmed(self.path))
+        )
         if not behind:
             self._touch_if_old()
         return behind

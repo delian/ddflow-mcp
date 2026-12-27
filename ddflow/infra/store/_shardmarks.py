@@ -8,18 +8,23 @@ of the file, and only where that changed its content.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.fsio import atomic_write
 from ...core import digest as D
 from ._fingerprint import META_MARK, META_SHARD_DIGESTS
 
 META_SIGNATURES = "shard_signatures"
-#: File times advance in ticks of a few milliseconds. A file written this shortly before it was
-#: looked at can be written again without any of them changing, so its look says nothing.
-_SETTLED_NS = 50_000_000
+#: Beside the index: signatures that were confirmed after it was built (`Confirmed`).
+CONFIRMED_SUFFIX = "-signatures"
+#: A file written this shortly before it was looked at can be written again without any of its
+#: times changing, so that look says nothing. Longer than the coarsest tick of file times in use
+#: (two seconds, on FAT); not a setting, because a shorter one would be wrong somewhere.
+_SETTLED_NS = 3_000_000_000
 
 
 class ShardMark(NamedTuple):
@@ -42,10 +47,6 @@ def read_marked(path: Path) -> tuple[bytes, str]:
     settled = now - max(before.st_mtime_ns, before.st_ctime_ns) > _SETTLED_NS
     held = settled and signature(path.stat()) == signature(before)
     return data, signature(before) if held else ""
-
-
-def digest_of(path: Path) -> str:
-    return D.hasher(path.read_bytes()).hexdigest()
 
 
 def as_meta(marks: dict[str, ShardMark]) -> dict[str, str]:
@@ -75,20 +76,54 @@ def from_meta(rows: dict[str, str]) -> dict[str, ShardMark] | None:
     return out if out.keys() == sizes.keys() else None
 
 
-def moved(marks: dict[str, ShardMark], shards: list[Path]) -> bool:
+class Confirmed:
+    """Signatures learnt since the index was built: name -> [digest, signature], in a file beside
+    it, because a published index is never written to. An active shard was mostly written just
+    before the build, when its times said nothing; without this it would be read on every look. A
+    hint only: an entry counts for its digest alone, and a lost or broken file costs one look."""
+
+    def __init__(self, index: Path) -> None:
+        self.path = index.with_name(index.name + CONFIRMED_SUFFIX)
+
+    def load(self) -> dict[str, list[str]]:
+        try:
+            found = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def add(self, learnt: dict[str, list[str]]) -> None:
+        with contextlib.suppress(OSError):  # a folder that cannot be written: looked at again
+            atomic_write(self.path, json.dumps(self.load() | learnt))
+
+
+def moved(marks: dict[str, ShardMark], shards: list[Path], confirmed: Confirmed) -> bool:
     """Whether any shard is not what ``marks`` say, or one came or went. One `stat` per shard, and
-    the content only of those of the same size whose signature changed or is not known. A shard
-    that cannot be read counts as moved."""
+    the content only of those of the same size whose signature changed or is not known; what that
+    confirms is remembered. A shard that cannot be read counts as moved."""
     if {p.name for p in shards} != marks.keys():
         return True
     try:
-        doubtful = []
+        doubtful, known = [], None
         for p in shards:  # every size first: it costs nothing and settles most
             st, mark = p.stat(), marks[p.name]
             if st.st_size != mark.size:
                 return True
-            if signature(st) != mark.signature:
+            if (now := signature(st)) == mark.signature:
+                continue
+            known = confirmed.load() if known is None else known
+            if known.get(p.name) != [mark.digest, now]:
                 doubtful.append(p)
-        return any(digest_of(p) != marks[p.name].digest for p in doubtful)
+        learnt = {}
+        for p in doubtful:
+            data, held = read_marked(p)
+            digest = D.hasher(data).hexdigest()
+            if digest != marks[p.name].digest:
+                return True
+            if held:
+                learnt[p.name] = [digest, held]
     except OSError:
         return True
+    if learnt:
+        confirmed.add(learnt)
+    return False

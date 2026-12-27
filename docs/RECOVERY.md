@@ -191,7 +191,8 @@ source-hash key. Code whose fold is not the one `FOLD_REV` was declared for (an 
 the index others use. Record the edit with `scripts/ci/fold-rev accept` when an index would hold
 the same, or `scripts/ci/fold-rev new` when it would not.
 Rollback: delete `.ddflow/index.db*`. Reading never writes to an index, needs no write access to
-its folder and leaves no `-wal` or `-shm` file; one that lies there belongs to an older ddflow.
+its folder and leaves no `-wal` or `-shm` file; one that lies there belongs to an older ddflow. The small
+`index.db-<key>-signatures` beside it only saves reading event files again; it may be deleted.
 
 **After the upgrade that brought index schema 13**, restart long-running sessions (MCP servers,
 lanes). An older ddflow still running keeps an index of its own and the old 1024 MB cap, so on a
