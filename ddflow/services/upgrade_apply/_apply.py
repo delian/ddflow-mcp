@@ -23,6 +23,7 @@ from ...core.digest import of_obj
 from ...core.events import UNSTAMPED, UPGRADE_APPLIED_KIND, stamp_text
 from ...core.model import State
 from .. import adopt as AD
+from .. import file_consent as FC
 from .. import migrations as MG
 from .. import repairs as RP
 from .. import upgrade_plan as UP
@@ -456,6 +457,16 @@ def _select(
     return results, todo
 
 
+def _consent(repo: Path, cfg: Config, item: dict[str, Any], agent: str) -> FC.Consent:
+    """The consent for the shared files this item would write for the first time."""
+    if item["category"] not in ("hooks", "mcp", "instructions"):
+        return FC.Consent(repo, repo)
+    # by the project's own name for the file: a settings file may be a link to somewhere else
+    paths = [p for p in touched(repo, cfg, item) if p.is_relative_to(repo)]
+    rels = [p.relative_to(repo).as_posix() for p in paths]
+    return FC.begin(repo, repo, rels, agent, cfg)
+
+
 def _execute(
     repo: Path,
     log: Any,
@@ -472,7 +483,10 @@ def _execute(
     # ones before it settled, and a resume does not repeat them.
     for item in _in_order(todo):
         cat = item["category"]
-        if cat == "repairs":
+        consent = _consent(repo, cfg, item, agent)
+        if consent.why:
+            records = [_rec(item, REFUSED, consent.why)]
+        elif cat == "repairs":
             _do_repairs = sys.modules[__package__]._run_repairs  # late-bound: honours monkeypatch
 
             records = _do_repairs(repo, log, cfg, [item])
@@ -484,6 +498,8 @@ def _execute(
             _do_run = sys.modules[__package__]._run
 
             records = [_rec(item, *_do_run(repo, cfg, item, agent))]
+        for r, line in zip(records, consent.record(), strict=False):
+            r["detail"] += f"; {line}"
         out.extend(records)
         for r in records:
             if on_step:
