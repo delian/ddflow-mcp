@@ -438,6 +438,16 @@ def _write(rig, tmp_path, folder: int) -> dict | None:
     return SP.read_state(tmp_path)
 
 
+def test_the_last_state_is_written_before_the_socket_is_closed(tmp_path):
+    """While it answers, no replacement can have the folder's state file."""
+    rig = Rig(tmp_path, exit_linger_s=0.0)
+    seen = []
+    rig.sup.on_state = lambda _s: seen.append(rig.listener.closed)
+    rig.session.finish(0)
+    rig.sup.run()
+    assert rig.listener.closed and seen and not any(seen)
+
+
 def test_a_state_goes_into_the_folder_it_started_with_or_nowhere(tmp_path):
     home = SP.folder(tmp_path)
     home.mkdir()

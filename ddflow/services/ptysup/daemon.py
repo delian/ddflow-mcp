@@ -229,7 +229,6 @@ def _serve(spec: SP.Spec, work: Path, folder: int, ports: Ports) -> int:
                 if seq:
                     note_head(seq, h)
             io.close()
-    _state(sup, spec, work, folder, io_note=note)
     return code
 
 

@@ -313,7 +313,7 @@ class Supervisor:
             self.poller.unregister(self.listener)
         except KeyError:
             pass
-        self.lost()
+        self.on_state(self)  # the last one, while the socket still keeps a replacement out
         self._closed = True
         self.listener.close()
         self.poller.close()
