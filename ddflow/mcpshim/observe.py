@@ -50,12 +50,13 @@ def read(repo: Path | str, *, max_rows: int, max_age_days: int) -> list[Seen]:
     out = []
     for key, row in CS.FileStore(CS.path(repo), max_age_days=max_age_days).load().items():
         try:
-            name, version = json.loads(key)
+            who = json.loads(key)
             date.fromordinal(row["day"])
         except (ValueError, TypeError, OverflowError, RecursionError):
             continue  # not a key or a day that the shim writes
-        if not (isinstance(name, str) and isinstance(version, str)):
+        if not (isinstance(who, list) and [type(w) for w in who] == [str, str]):
             continue
+        name, version = who
         if row["state"] in (C.HONOURS, C.IGNORES) or row["sessions"]:
             silent = len(row["sessions"])
             out.append(Seen(name, version, row["state"], row["basis"], row["day"], silent))

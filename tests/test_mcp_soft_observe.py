@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import json
 
 import pytest
 
@@ -78,6 +79,17 @@ def test_a_damaged_store_is_no_observation(repo):
     CS.path(repo).write_text(
         '{"form": 1, "rows": {"not json": {"state": "honours", "day": 9999999}}}'
     )
+    assert shown(repo, "claude") == "" and notes(repo) == []
+
+
+@pytest.mark.parametrize(
+    "key", [{"claude-code": 0, "2.1.400": 0}, "ab", ["claude-code"], ["claude-code", 7], 5, None]
+)
+def test_a_key_the_shim_never_writes_is_left_out(repo, key):
+    row = {"state": None, "basis": "observed", "sessions": ["s1", "s2"], "day": TODAY}
+    CS.path(repo).parent.mkdir(parents=True)
+    CS.path(repo).write_text(json.dumps({"form": 1, "rows": {json.dumps(key): row}}))
+    assert OB.read(repo, max_rows=64, max_age_days=90) == []
     assert shown(repo, "claude") == "" and notes(repo) == []
 
 
