@@ -268,8 +268,8 @@ def ensure_driver(repo: Path, cfg: Config) -> list[str]:
     `info/attributes`, also shared and read before the tracked file: a merge reads the tree's
     attributes, not the incoming ones, so the first merge of main would otherwise conflict.
     A file a person gave another merge driver, and a driver command a person set, are left
-    alone (`driver_gaps` says so). The post-merge hook is also ensured here: keeping our side
-    is only safe while the hook re-records the other side's pins (B38ceb8819e). The actions."""
+    alone (`driver_gaps` says so). The post-merge hook is also ensured here: a merge
+    of generated text is only safe while the hook re-records it (B38ceb8819e). The actions."""
     files = _wanted(repo, cfg)
     if not files:
         return []
@@ -369,8 +369,8 @@ def install(repo: Path, cfg: Config, *, line=None) -> list[str]:
     """Write the merge driver for the recipes' files, and the post-merge hook; the actions."""
     line = line or command_line
     files = pin_files(repo, cfg)
-    # Keeping our side is only safe while the post-merge hook re-records the other side's
-    # pins: with after_merge off nothing would, so nothing is installed.
+    # A merge of generated text is only safe while the post-merge hook re-records it: with
+    # after_merge off nothing would, so nothing is installed.
     if not files or cfg.pins.after_merge == "off":
         return []
     actions = sync_attributes(repo, cfg)

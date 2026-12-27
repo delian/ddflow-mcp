@@ -8,6 +8,8 @@ import re
 import pytest
 from test_pins_merge_keeps_both_sides import BASE, HEAD, WIDE, _crlf, _page, _text
 
+from ddflow.api.mergequeue_run import _merge_pin_text
+from ddflow.infra import git as G
 from ddflow.services import pins_conflict as CF
 from ddflow.services import pins_merge as PM
 from ddflow.services import pins_text as T
@@ -282,3 +284,26 @@ def test_a_reworded_total_that_is_still_right_is_no_conflict():
     out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
     want = _text("There are 2 knobs", *HEAD, "| `a` | 2 |", "| `m` | 2 |")
     assert (out.decode(), conflicted) == (want, False)
+
+
+@pytest.mark.parametrize("prose_too", [False, True], ids=["generated text", "and prose"])
+def test_the_merge_queue_settles_what_its_pin_step_writes_next_and_nothing_else(prose_too, repo):
+    """The queue re-records the pins right after it merged: text both sides reworded in a block is
+    no reason to park an item there. Prose is."""
+    say = "Top {}.\n" if prose_too else "Top.\n"
+    page = {x: say.format(x) + _text(f"{x} words.", *HEAD, "| `a` | 1 |") for x in ("Our", "Their")}
+
+    def put(text: str, branch: str) -> None:
+        G.run(repo, "checkout", "-q", "-B", branch, *(["start"] if branch != "start" else []))
+        (repo / "PAGE.md").write_text(text)
+        G.run(repo, "add", "PAGE.md")
+        assert G.run(repo, "commit", "-qm", branch).ok
+
+    put(say.format("The") + _text("The words.", *HEAD, "| `a` | 1 |"), "start")
+    put(page["Their"], "theirs")
+    put(page["Our"], "ours")
+    assert not G.run(repo, "merge", "theirs").ok
+    assert _merge_pin_text(repo, "PAGE.md") is not prose_too
+    assert bool(G.unmerged(repo)) is prose_too
+    if not prose_too:
+        assert (repo / "PAGE.md").read_text() == page["Our"]
