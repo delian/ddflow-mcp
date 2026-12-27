@@ -21,6 +21,7 @@ from ...services import upgrade_plan as UP
 from ...services import upgrade_status as UST
 from .._base import _load
 from .session import _START_REPORTS
+from .upgrade_live import ClientView
 from .upgrade_live import ask as ask_servers
 from .upgrade_live import render as render_servers
 from .upgrade_live import servers as running_servers
@@ -81,6 +82,7 @@ def upgrade(  # noqa: PLR0913 -- one keyword per `ddflow upgrade` mode; the CLI 
     resume: bool = False,
     on_progress: Callable[[str], None] | None = None,
     agent: str = "",
+    client_view: ClientView | None = None,
 ) -> O.Outcome:
     """What upgrading this project to the running ddflow would change (the plan, written
     nowhere), or -- with ``apply`` -- doing it (`services.upgrade_apply`).
@@ -110,6 +112,8 @@ def upgrade(  # noqa: PLR0913 -- one keyword per `ddflow upgrade` mode; the CLI 
     the upgrades the log records. ``resume`` finishes an interrupted apply as ``apply`` does
     (``confirm``, ``reason`` and ``backup`` go with it), without repeating the steps it
     settled: exit 2 when no run was interrupted. ``on_progress`` hears each step as it ends.
+    ``client_view`` is the surface's comparison of tool lists, for the running MCP servers that
+    ``apply`` and ``status`` name (`upgrade_live.servers`); without it they are judged by code alone.
     """
     others = _other_modes(apply, plan, confirm, reason, backup, snapshot, selfup)
     alone = (check, bool(restore), selfup is not None, status, history)
@@ -118,9 +122,11 @@ def upgrade(  # noqa: PLR0913 -- one keyword per `ddflow upgrade` mode; the CLI 
             return O.refused(
                 "upgrade", "--resume continues an interrupted apply: nothing else beside it"
             )
-        return _upgrade_resume(repo, confirm, reason, backup, on_progress, agent)
+        return _upgrade_resume(repo, confirm, reason, backup, on_progress, agent, client_view)
     if any(alone):
-        return _upgrade_alone(repo, check, restore, selfup, others, agent, status, history)
+        return _upgrade_alone(
+            repo, check, restore, selfup, others, agent, status, history, client_view
+        )
     if snapshot:
         # `snapshot` is `backup="snapshot"` for one run; naming another mode too is a contradiction.
         if why := _snapshot_conflict(backup, bool(apply or plan is False)):
@@ -130,7 +136,14 @@ def upgrade(  # noqa: PLR0913 -- one keyword per `ddflow upgrade` mode; the CLI 
         return O.refused("upgrade", "choose the plan or --apply, not both")
     if apply or plan is False:
         return _upgrade_apply(
-            repo, apply or "all", confirm, reason, backup, agent, on_progress=on_progress
+            repo,
+            apply or "all",
+            confirm,
+            reason,
+            backup,
+            agent,
+            on_progress=on_progress,
+            client_view=client_view,
         )
     return _upgrade_plan(repo, agent)
 
@@ -177,6 +190,7 @@ def _upgrade_alone(
     agent: str,
     status: bool = False,
     history: bool = False,
+    client_view: ClientView | None = None,
 ) -> O.Outcome:
     """``--check``, ``--restore``, ``--self``, ``--status`` and ``--history`` stand alone:
     refuse them beside anything else."""
@@ -196,17 +210,19 @@ def _upgrade_alone(
     if selfup is not None:
         return _upgrade_self(repo, selfup, agent)
     if status:
-        return _upgrade_status(repo, agent)
+        return _upgrade_status(repo, agent, client_view)
     if history:
         return _upgrade_history(repo, agent)
     return _upgrade_check(repo, agent) if check else _upgrade_restore(repo, restore, agent)
 
 
-def _upgrade_status(repo: Path, agent: str) -> O.Outcome:
+def _upgrade_status(repo: Path, agent: str, client_view: ClientView | None = None) -> O.Outcome:
     """`ddflow upgrade --status`: where the upgrade stands (`upgrade_status.status`)."""
     log, cfg, st = _load(repo, agent)
     data = UST.status(repo, cfg, st, log=log)
-    data["servers"] = running_servers(repo)  # after an upgrade: which of them need a restart
+    data["servers"] = running_servers(
+        repo, client_view
+    )  # after an upgrade: which of them need a restart
     data["text"] = "\n".join([data["text"], *render_servers(data["servers"])])
     pending = not data["up_to_date"] or bool(data["run"])  # an open run is never a finished one
     return O.Outcome(
@@ -237,6 +253,7 @@ def _upgrade_resume(
     backup: str,
     on_progress: Callable[[str], None] | None,
     agent: str,
+    client_view: ClientView | None = None,
 ) -> O.Outcome:
     """`ddflow upgrade --resume`: finish the run that was interrupted, step by step."""
     _log, _cfg, st = _load(repo, agent)
@@ -255,7 +272,15 @@ def _upgrade_resume(
             "applying. Wait for it, or resume once it has been quiet that long",
         )
     return _upgrade_apply(
-        repo, ",".join(run["categories"]) or "all", confirm, reason, backup, agent, rid, on_progress
+        repo,
+        ",".join(run["categories"]) or "all",
+        confirm,
+        reason,
+        backup,
+        agent,
+        rid,
+        on_progress,
+        client_view,
     )
 
 
@@ -335,6 +360,7 @@ def _upgrade_apply(
     agent: str,
     resume: str = "",
     on_progress: Callable[[str], None] | None = None,
+    client_view: ClientView | None = None,
 ) -> O.Outcome:
     keys = [c.strip() for c in confirm if c and c.strip()]
     if keys and not reason.strip():
@@ -363,7 +389,7 @@ def _upgrade_apply(
     left = "Up to date." if data["up_to_date"] else f"{data['total']} item(s) remain in the plan."
     if not (done["failed"] or done["refused"]):  # else it is not the upgrade that was wanted
         ask_servers(repo)
-    data["servers"] = running_servers(repo)
+    data["servers"] = running_servers(repo, client_view)
     data["text"] = "\n".join([f"{done['text']}\n{left}".strip(), *render_servers(data["servers"])])
     return O.Outcome(kind="upgrade", data=data, exit=done["exit"], reason=_apply_reason(done))
 
