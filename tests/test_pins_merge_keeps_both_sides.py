@@ -11,6 +11,7 @@ import pytest
 
 from ddflow.core.digest import content_digest
 from ddflow.infra.fsio import Managed
+from ddflow.services import pins_conflict as CF
 from ddflow.services import pins_text as T
 
 BASE = {"a.one": "1", "b.two": "2", "c.three": "3"}
@@ -366,12 +367,12 @@ def test_the_same_line_twice_is_two_lines():
 
 
 def test_a_total_is_one_that_every_side_states():
-    """Three copies on our side are not one on each."""
+    """Three copies on our side are not one on each: no proof, and with 4 rows no clean merge."""
     rows = [f"| `{x}` | 1 |" for x in "abc"]
     ours = _text(*["3 knobs"] * 3, *HEAD, *rows[:2], "| `x` | 1 |")
     base, theirs = _text(*HEAD, *rows), _text(*HEAD, *rows[:2], "| `y` | 1 |")
     out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
-    assert out.decode().count("3 knobs") == 3 and not conflicted
+    assert conflicted and CF.settle("README.md", out.decode()).text == ours
 
 
 WIDE = ["", "| Knob | N | Set |", "|---|---|---|"]
@@ -390,13 +391,12 @@ def test_the_head_both_changed_alike_stays_above_the_rows():
 
 
 def test_two_totals_of_one_form_do_not_take_each_others_numbers():
-    """Which of the two a line is cannot be told by its form, so both stay as they were."""
+    """Which of the two a line is cannot be told by its form, and their 3 is no longer right."""
     said = ["3 knobs (see 1)", "3 knobs (see 2)"]
     rows = [f"| `{x}` | 1 |" for x in "ab"]
-    three = (_text(*said, *HEAD, *rows, f"| `{x}` | 1 |") for x in "xmy")
+    three = [_text(*said, *HEAD, *rows, f"| `{x}` | 1 |") for x in "xmy"]
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
-    want = _text(*said, *HEAD, *rows, "| `x` | 1 |", "| `y` | 1 |")
-    assert (out.decode(), conflicted) == (want, False)
+    assert conflicted and CF.settle("README.md", out.decode()).text == three[0]
 
 
 @pytest.mark.parametrize("gone", ["ours", "theirs", "both"])

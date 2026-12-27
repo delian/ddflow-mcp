@@ -242,3 +242,43 @@ def test_two_new_rows_that_only_a_number_makes_one_are_a_conflict():
     three = (_text(*base, *more) for more in (ours, [], theirs))
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     assert conflicted and all(x in out.decode() for x in ours + theirs)
+
+
+def test_a_total_in_a_block_left_in_part_a_conflict_is_that_of_the_rows_settling_leaves():
+    ours = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `x` | 1 |", "Our note.")
+    base = _text("All 1 knobs", *HEAD, "| `a` | 1 |", "A note.")
+    theirs = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `y` | 1 |", "A note.")
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    assert conflicted
+    assert CF.settle("README.md", out.decode()).text == ours
+
+
+def test_the_merge_says_how_to_settle_a_file_with_windows_line_ends_too(tmp_path, capsys):
+    files = []
+    for name, words in (("ours", "Our"), ("base", "The"), ("theirs", "Their")):
+        (tmp_path / name).write_bytes(_crlf(_text(f"{words} words.")))
+        files.append(str(tmp_path / name))
+    assert PM.merge_driver(files) == 1
+    assert b"\r\n>>>>>>> theirs" in (tmp_path / "ours").read_bytes()
+    assert "`ddflow pins regenerate`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["we reworded", "they reworded"])
+def test_a_total_one_side_reworded_over_rows_both_changed_is_a_conflict(swap):
+    """Each side swapped the row `m` for its own: all say 2, and there are 3. Only one side has the
+    new words, so nothing proves that their number counts the rows."""
+    base = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `m` | 1 |")
+    worded = _text("There are 2 knobs", *HEAD, "| `a` | 1 |", "| `x` | 1 |")
+    other = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `y` | 1 |")
+    ours, theirs = (other, worded) if swap else (worded, other)
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    assert conflicted and CF.settle("README.md", out.decode()).text == ours
+
+
+def test_a_reworded_total_that_is_still_right_is_no_conflict():
+    base = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `m` | 1 |")
+    ours = _text("There are 2 knobs", *HEAD, "| `a` | 2 |", "| `m` | 1 |")
+    theirs = _text("All 2 knobs", *HEAD, "| `a` | 1 |", "| `m` | 2 |")
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    want = _text("There are 2 knobs", *HEAD, "| `a` | 2 |", "| `m` | 2 |")
+    assert (out.decode(), conflicted) == (want, False)

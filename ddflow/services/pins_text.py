@@ -92,7 +92,7 @@ def _rows(block: str) -> list[list[str]]:
 
 
 def _tallies(before: str, about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
-    """What a number between the words ``before`` and ``about`` counts, as its count in each of ``tables``:
+    """What a number between the words ``before`` and ``about`` counts, by each of ``tables``:
     the sections (`a` of `a.one`) or the rows with a value the words name ("2 in the `core` tier"),
     or, when they name what ddflow counts, the rows: "Mode 2" beside two rows is no total."""
     if re.match(r"\W*sections?\b", about):
@@ -137,6 +137,21 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
         return _NUMBER.sub(lambda _: str(next(new)), line)
 
     return "\n".join(map(corrected, text.split("\n")))
+
+
+def _outdated(merged: str, sides: tuple[str, str]) -> bool:
+    """Whether a line taken from one of the ``sides`` into the ``merged`` block still states the
+    tally of that side's table, which is no longer the tally: `_recounted` found no proof of it."""
+    rows, lines = _rows(merged), set(merged.split("\n"))
+    for side in sides:
+        tables = [_rows(side), rows]
+        for line in lines.intersection(side.split("\n")):
+            if line.startswith("|"):
+                continue
+            stated = zip(pairwise(_NUMBER.split(line)), _NUMBER.findall(line), strict=True)
+            if any(was == int(n) != now for a, n in stated for was, now in _tallies(*a, tables)):
+                return True
+    return False
 
 
 def _keyed(lines: list[str], name: Name) -> dict[tuple[str, int], str]:
@@ -228,33 +243,38 @@ class _Unmergeable(Exception):
     """A generated block with no place for the marks of a conflict."""
 
 
+def _merged_body(o: str, b: str, t: str, heads: set[str]) -> str:
+    """The bodies of a block merged row by row, "" when that cannot be done."""
+    flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
+    code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
+    if code < 0:
+        return ""
+    name = _identity((o, b, t))
+    rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
+    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=heads)
+    rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
+    rest = _recounted(rest, [(x, x) for x in (o, b, t)], take_side(rest, "ours"))
+    return "" if _outdated(take_side(rest, "ours"), (o, t)) else rest
+
+
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says.
     A conflict as a whole: one both sides added, each its own (no base tells what a total was), one
-    whose table has another head on each side (the rows of one do not fit the other), and one that
-    git could not merge."""
+    whose table has another head on each side (the rows of one do not fit the other), one with a
+    total that may be out of date, and one that git could not merge."""
     if not (_OWN_LINES.fullmatch(ours) and _OWN_LINES.fullmatch(theirs)):
         raise _Unmergeable  # content beside a marker, as no recipe writes it
-    if not _OWN_LINES.fullmatch(base):
-        base = ""
     (head, o), (_, t) = (x.split("\n", 1) for x in (ours, theirs))
-    tops = [[x[n] for n in sorted(_heads(x))] for x in (o.split("\n"), t.split("\n"))]
-    b = base.partition("\n")[2]
-    code, out = -1, b""
-    if base and tops[0] == tops[1]:
-        flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
-        code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
-    if code < 0 and o == t:
+    if o == t:
         return ours
-    if code < 0:
+    tops = [[x[n] for n in sorted(_heads(x))] for x in (o.split("\n"), t.split("\n"))]
+    rest = ""
+    if _OWN_LINES.fullmatch(base) and tops[0] == tops[1]:
+        rest = _merged_body(o, base.split("\n", 1)[1], t, set(tops[0]))
+    if not rest:
         end = o.rsplit("\n", 1)[-1]
         mine, their = (x[: x.rfind("\n") + 1] for x in (o, t))  # "" of an empty block
         return f"{head}\n<<<<<<< ours\n{mine}=======\n{their}{_LAST}{end}"
-    name = _identity((o, b, t))
-    rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
-    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=set(tops[0]))
-    rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
-    rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
     # stamped as what `pins regenerate` starts from: our side of a conflict left in it
     return _stamped(head, take_side(rest, "ours"), [ours, theirs]) + "\n" + rest
 
