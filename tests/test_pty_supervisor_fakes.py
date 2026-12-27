@@ -7,6 +7,7 @@ and a real socket."""
 
 from __future__ import annotations
 
+import shutil
 import signal
 from dataclasses import replace
 from pathlib import Path
@@ -51,7 +52,9 @@ class FakeLog:
 class Rig:
     """A supervisor on fakes, and clients that speak its protocol."""
 
-    def __init__(self, tmp: Path, *, owner: str = "", epoch: int = 0, log=None, **knobs) -> None:
+    def __init__(
+        self, tmp: Path, *, owner: str = "", epoch: int = 0, log=None, door=None, **knobs
+    ) -> None:
         cfg = Config()
         cfg = replace(cfg, pty_sup=replace(cfg.pty_sup, **knobs))
         self.clock = FakeClock()
@@ -71,6 +74,7 @@ class Rig:
             listener=self.listener,
             poller=self.poller,
             clock=self.clock,
+            door=door,
             io=log,
             on_state=lambda s: setattr(self, "states", self.states + 1),
         )
@@ -362,20 +366,22 @@ def test_a_backend_is_swapped_by_passing_ports_not_by_editing_the_supervisor(tmp
     assert ("handle_stop",) in detach.calls  # the stop handlers went through the port
 
 
-# -- its folder is gone: nobody can reach the lane any more (Bpty-supervisor-orphan) --------------
+# -- its socket is gone: nobody can reach the lane any more (Bpty-supervisor-orphan) --------------
 
 
-def _homed(tmp_path, **knobs):
-    home = SP.folder(tmp_path)
-    home.mkdir()
-    return home, Rig(tmp_path, stop_grace_s=10.0, **knobs)
+def _door(tmp_path, **knobs):
+    """(the socket's stand-in, a rig that watches it)"""
+    door = SP.socket_path(tmp_path)
+    door.parent.mkdir()
+    door.touch()
+    return door, Rig(tmp_path, door=door, stop_grace_s=10.0, **knobs)
 
 
 def test_a_lane_whose_folder_is_gone_is_stopped_after_the_grace(tmp_path):
     log = FakeLog()
-    home, rig = _homed(tmp_path, log=log, exit_linger_s=0.0)
+    door, rig = _door(tmp_path, log=log, exit_linger_s=0.0)
     rig.step()
-    home.rmdir()
+    shutil.rmtree(door.parent)
     rig.clock.advance(1.5)  # it looks once in a tenth of the grace
     rig.step()
     rig.clock.advance(9)
@@ -385,26 +391,45 @@ def test_a_lane_whose_folder_is_gone_is_stopped_after_the_grace(tmp_path):
     rig.step()
     assert rig.session.signals == [signal.SIGTERM]
     assert rig.step(2) is True
-    assert any("folder" in e[-1] for e in log.events if e[0] == "finish"), log.events
+    assert any("socket" in e[-1] for e in log.events if e[0] == "finish"), log.events
 
 
-def test_a_folder_that_comes_back_in_time_stops_nothing(tmp_path):
-    home, rig = _homed(tmp_path)
-    home.rmdir()
+def test_a_folder_made_again_without_the_socket_does_not_save_the_lane(tmp_path):
+    door, rig = _door(tmp_path)
+    shutil.rmtree(door.parent)
+    rig.step()
+    door.parent.mkdir()
+    rig.clock.advance(11)
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM]
+
+
+def test_a_socket_deleted_before_the_supervisor_first_looked_is_missed_too(tmp_path):
+    door = SP.socket_path(tmp_path)
+    rig = Rig(tmp_path, door=door, stop_grace_s=10.0)
+    rig.step()
+    rig.clock.advance(11)
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM]
+
+
+def test_a_socket_that_is_back_in_time_stops_nothing(tmp_path):
+    door, rig = _door(tmp_path)
+    door.unlink()
     rig.step()
     rig.clock.advance(9)
-    home.mkdir()
+    door.touch()
     rig.step()
-    home.rmdir()
+    door.unlink()
     rig.clock.advance(9)
     rig.step()
     assert rig.session.signals == []
 
 
-def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_folder(tmp_path):
-    home, rig = _homed(tmp_path)
+def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_socket(tmp_path):
+    door, rig = _door(tmp_path)
     client = rig.connect(mode="ro")
-    home.rmdir()
+    door.unlink()
     for _ in range(3):
         rig.clock.advance(20)
         rig.step()
@@ -417,24 +442,16 @@ def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_folder(tmp_path
     assert rig.session.signals == [signal.SIGTERM], "the last one left"
 
 
-def test_a_folder_that_cannot_be_looked_at_is_not_gone(tmp_path, monkeypatch):
-    _home, rig = _homed(tmp_path)
+def test_a_socket_that_cannot_be_looked_at_is_not_gone(tmp_path, monkeypatch):
+    door, rig = _door(tmp_path)
     real = Path.stat
 
     def denied(self, *a, **k):
-        if self == SP.folder(tmp_path):
+        if self == door:
             raise PermissionError(13, "denied")
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "stat", denied)
-    for _ in range(3):
-        rig.clock.advance(20)
-        rig.step()
-    assert rig.session.signals == []
-
-
-def test_a_supervisor_that_never_had_a_folder_does_not_miss_one(tmp_path):
-    rig = Rig(tmp_path, stop_grace_s=10.0)
     for _ in range(3):
         rig.clock.advance(20)
         rig.step()

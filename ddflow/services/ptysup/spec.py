@@ -52,10 +52,10 @@ def folder(work_dir: Path) -> Path:
     return work_dir / DIR
 
 
-def folder_gone(work_dir: Path) -> bool:
-    """Whether the ``pty`` folder is not there. One that cannot be looked at is not gone."""
+def gone(path: Path) -> bool:
+    """Whether there is nothing at ``path``. What cannot be looked at is not gone."""
     try:
-        folder(work_dir).stat()
+        path.stat()
     except (FileNotFoundError, NotADirectoryError):
         return True
     except OSError:
