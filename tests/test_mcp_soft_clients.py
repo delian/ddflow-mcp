@@ -306,3 +306,15 @@ def test_no_committed_merge_conflict_markers_in_this_file():
         assert not line.lstrip().startswith(markers), (
             f"merge-conflict marker at tests/test_mcp_soft_clients.py:{lineno}: {line!r}"
         )
+
+
+@pytest.mark.parametrize("version", ["0.0.1", "", "0.32.0"])
+def test_qwens_session_client_is_unknown_because_its_name_proves_nothing(version):
+    """`qwen-cli-mcp-client-<server>` was sent by v0.30.0, which ignored the notice, and is sent by
+    v0.31.0 and later, which honour it, always with version 0.0.1. A row either way would be wrong
+    for one of them. Unknown is announced to and observed, and what was seen then counts."""
+    name = "qwen-cli-mcp-client-ddflow"
+    assert C.lookup({"name": name}) is None
+    assert cap(name, version) == "unknown"
+    assert cap(name, version, observed="honours") == "honours"
+    assert cap(name, version, observed="ignores") == "ignores"
