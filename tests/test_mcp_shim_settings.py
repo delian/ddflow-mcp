@@ -258,7 +258,12 @@ def test_a_restart_turned_off_at_the_last_moment_is_not_done(tmp_path, monkeypat
     shim = a_shim(tmp_path, hard_restart=L.RESTART_AUTO)
     shim.out = io.StringIO()
     done = []
-    shim.restart.host = shim.restart.host._replace(replace=lambda *a: done.append(a))
+
+    def replace(*args):
+        done.append(args)
+        raise OSError("a real one does not come back")
+
+    shim.restart.host = shim.restart.host._replace(replace=replace)
     monkeypatch.setattr(ST, "own_settled", lambda _root: True)
     now = ST.stamp(ST.own_scan(shim.src_root))
 
