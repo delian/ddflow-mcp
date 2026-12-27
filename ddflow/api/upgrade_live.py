@@ -36,8 +36,8 @@ from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
-from ...mcpshim import stale as ST
-from ...mcpshim.limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
+from ..mcpshim import stale as ST
+from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
 
 CURRENT, SOFT, HARD, UNKNOWN = "current", "soft", "hard", "unknown"
 #: Pids named per line, and lines of reasons; the rest is a count.
@@ -50,12 +50,15 @@ CLIENT_CHARS = 60
 #: What a kept tool list means to its client now: -> {kind, rung, why} (`surfaces.ifacelive.view`).
 ClientView = Callable[[dict[str, Any]], dict[str, Any]]
 
+#: The rung on which a client gets new tools only after a restart (`ifacedigest.classify`).
+PENDING = 3
+
 _FIRST = (UNKNOWN, HARD, SOFT, CURRENT)
-_TODO = {
+TODO = {
     CURRENT: "nothing to do",
     SOFT: "no restart needed",
     HARD: "restart the agent, or reconnect its MCP server",
-    UNKNOWN: "`ddflow doctor` may say more",
+    UNKNOWN: "restart the agent to be sure",
 }
 
 
@@ -94,10 +97,10 @@ def _for_client(
 ) -> dict[str, Any]:
     """The judgement with what the code on disk means to the server's client. Only the list the
     client holds can make a server that takes the code by itself a hard one."""
-    if view is None or kind not in (CURRENT, SOFT):
+    if kind not in (CURRENT, SOFT):
         return {"class": kind, "why": why}
     not_known = {"class": kind, "why": f"{why}; the tools its client holds were not compared"}
-    if Path(rec["src_root"]) != Path(ST.package_root()):
+    if view is None or Path(rec["src_root"]) != Path(ST.package_root()):
         return not_known  # it runs another copy of ddflow: this one's tools say nothing of it
     if (held := ST.held(repo, rec)) is None:
         return not_known
@@ -119,31 +122,61 @@ def _client(info: dict[str, str]) -> str:
     return "".join(c for c in said if c.isprintable())[:CLIENT_CHARS]
 
 
-def servers(repo: Path, view: ClientView | None = None) -> list[dict[str, Any]]:
-    """`{pid, class, why}` of each running shim of the project, with `client` and `rung` where the
-    tools its client holds could be compared (`view`: `surfaces.ifacelive`). Never raises."""
+#: What the surfaces registered (`provide_client_view`): how to compare tool lists for a project.
+_FACTORY: list[Callable[[Path], ClientView]] = []
 
-    @cache  # many servers run from one source: it is read once
+
+def provide_client_view(factory: Callable[[Path], ClientView]) -> None:
+    """Hand in the comparison of tool lists, which only the surfaces can make. The command line and
+    the MCP tools do so where they load the api; without it servers are judged by their code alone."""
+    _FACTORY[:] = [factory]
+
+
+def _look(repo: Path) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """record -> its row, for one look at the servers of ``repo``: the source each runs from and the
+    comparison are read once, however many there are."""
+    view = None
+    with suppress(OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
+        view = _FACTORY[0](repo) if _FACTORY else None  # without it: judged by their code alone
+
+    @cache
     def stamps(root: str) -> tuple[str, str]:
         return ST.stamp(ST.scan(root)), ST.stamp(ST.own_scan(root))
 
+    def row(rec: dict[str, Any]) -> dict[str, Any]:
+        try:
+            kind, why = _judge(rec, stamps, partial(ST.asked, repo))
+        except (OSError, ValueError) as exc:  # this one's source; the others are still judged
+            kind, why = UNKNOWN, f"its source could not be read ({type(exc).__name__})"
+        return {"pid": rec["pid"], **_for_client(repo, rec, kind, why, view)}
+
+    return row
+
+
+def servers(repo: Path) -> list[dict[str, Any]]:
+    """`{pid, class, why}` of each running shim of the project, with `client` and `rung` where the
+    tools its client holds could be compared. Never raises. The ONE judgement: `ddflow upgrade`,
+    `ddflow doctor`, the session start and the tool results all word its rows."""
     try:
         found, unread, cut = ST.survey(repo)
     except OSError as exc:
         why = f"the records of the running MCP servers could not be read ({type(exc).__name__})"
         return [{"pid": 0, "class": UNKNOWN, "why": why}]
-    out = []
-    for rec in found:
-        try:
-            kind, why = _judge(rec, stamps, partial(ST.asked, repo))
-        except (OSError, ValueError) as exc:  # this one's source; the others are still judged
-            kind, why = UNKNOWN, f"its source could not be read ({type(exc).__name__})"
-        out.append({"pid": rec["pid"], **_for_client(repo, rec, kind, why, view)})
+    row = _look(repo)
+    out = [row(rec) for rec in found]
     out += [{"pid": p, "class": UNKNOWN, "why": "its record could not be read"} for p in unread]
     if cut:
         why = f"{cut} more running server(s) were not looked at (at most {ST.MAX_RECORDS} are)"
         out.append({"pid": 0, "class": UNKNOWN, "why": why})
     return out
+
+
+def server_of(repo: Path, connection: str) -> dict[str, Any] | None:
+    """The row of the server that serves ``connection``; None when there is no record of it."""
+    if not connection:
+        return None
+    mine = [rec for rec in ST.records(repo) if rec.get("connection") == connection]
+    return _look(repo)(mine[0]) if mine else None
 
 
 def ask(repo: Path) -> None:
@@ -166,7 +199,7 @@ def _headline(rows: list[dict[str, Any]]) -> str:
     known = [r for r in rows if r["pid"]]
     if not known:
         return "running MCP servers of this project: how many is unknown"
-    count = {k: sum(r["class"] == k for r in known) for k in _TODO}
+    count = {k: sum(r["class"] == k for r in known) for k in TODO}
     total = ", ".join(f"{n} {k}" for k, n in count.items() if n)
     least = "at least " if len(known) < len(rows) else ""
     return f"running MCP servers of this project: {least}{len(known)} ({total})"
@@ -175,13 +208,36 @@ def _headline(rows: list[dict[str, Any]]) -> str:
 def _line(kind: str, why: str, pids: list[int]) -> str:
     named = ", ".join(str(p) for p in pids[:SHOWN] if p)
     more = f", +{len(pids) - SHOWN} more" if len(pids) > SHOWN else ""
-    return f"  [{kind}] {why}: {_TODO[kind]}" + (f" (pid {named}{more})" if named else "")
+    return f"  [{kind}] {why}: {TODO[kind]}" + (f" (pid {named}{more})" if named else "")
 
 
-def render(rows: list[dict[str, Any]]) -> list[str]:
+def start_line(rows: list[dict[str, Any]]) -> str:
+    """One line for a session's start, "" when no agent has to be restarted and every server was
+    judged. A row without a pid stands for servers that nobody looked at."""
+    known = [r for r in rows if r["pid"]]
+    said = [f"{r['why']}: {TODO[UNKNOWN]}" for r in rows if not r["pid"]][:1]
+    if bad := sum(r["class"] in (HARD, UNKNOWN) for r in known):
+        said.insert(
+            0,
+            f"{bad} of {len(known)} running MCP server(s) of this project need their agent "
+            "restarted, or could not be judged: `ddflow upgrade --status` says which and why",
+        )
+    return "; ".join(said)
+
+
+def own_line(row: dict[str, Any]) -> str:
+    """For the client of the server ``row`` is of: what is asked of it, "" when nothing is."""
+    if row["class"] == HARD:
+        return f"this connection's ddflow MCP server is out of date: {row['why']}: {TODO[HARD]}"
+    if row.get("rung") == PENDING:
+        return f"this connection's ddflow MCP server was upgraded: {row['why']}"
+    return ""
+
+
+def render(rows: list[dict[str, Any]], *, quiet: bool = False) -> list[str]:
     """The servers as text lines, one per class and reason, what needs a person first; none when
-    there is no server."""
-    if not rows:
+    there is no server. ``quiet``: none either when all are current, and no line for those."""
+    if not rows or (quiet and all(r["class"] == CURRENT for r in rows)):
         return []
     groups: dict[tuple[str, str], list[int]] = {}
     rows = [{**r, "why": f"{r['client']}: {r['why']}"} if r.get("client") else r for r in rows]
@@ -189,6 +245,8 @@ def render(rows: list[dict[str, Any]]) -> list[str]:
         groups.setdefault((r["class"], r["why"]), []).append(r["pid"])
     lines = [_headline(rows)]
     lines += [_line(kind, why, pids) for (kind, why), pids in list(groups.items())[:SHOWN]]
+    if quiet:
+        lines = [ln for ln in lines if not ln.startswith(f"  [{CURRENT}]")]
     if len(groups) > SHOWN:
         lines.append(f"  +{len(groups) - SHOWN} more reason(s): `ddflow --json upgrade --status`")
     return lines
