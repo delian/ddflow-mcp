@@ -15,7 +15,6 @@ from typing import Any
 from ...config import csv_list
 from ...core import outcome as O
 from ...services import companions as CO
-from ...services import file_consent as FC
 from ...services import harnessreg as HR
 from ...services.configwrite import bare_id_problem
 from .._base import _load
@@ -274,15 +273,12 @@ def companions_add(repo: Path, reg: Registration | None = None, *, agent: str = 
         return stopped
     by_id = {st.companion.id: st for st in statuses}
     agents = csv_list(reg.agents) or [HR.default_id()]
-    consent = FC.begin(repo, repo, [] if reg.dry_run else FC.mcp_files(agents), agent)
-    if consent.why:
-        return _add_stopped(O.refused, consent.why)
     results = [
         CO.register(repo, by_id[w].companion, ag, dry_run=reg.dry_run)
         for w in wanted
         for ag in agents
     ]
-    actions = [msg for _st, msg in results] + consent.record()
+    actions = [msg for _st, msg in results]
     # A REFUSAL is not a success. `register` used to return only the message, so an
     # unparseable `.mcp.json` printed "SKIPPED ... not valid JSON", reported
     # `applied: true` and exited 0 -- nothing written, surface saying otherwise.
