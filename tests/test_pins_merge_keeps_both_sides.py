@@ -393,24 +393,52 @@ def test_a_setting_that_happens_to_follow_the_row_count_is_no_total():
     assert (out.decode(), conflicted) == (_text("Mode 3 is enabled", *HEAD, *rows, *added), False)
 
 
+SEE = ["See 1 too", "See 2 too", "See 3 too"]
+
+
 @pytest.mark.parametrize(
-    ("ours", "base", "theirs", "want"),
+    ("ours", "theirs"),
     [
-        (
-            ["See 1 too", "New.", "See 2 too"],
-            ["See 1 too", "See 2 too"],
-            ["End."],
-            ["New.", "End."],
-        ),
-        (["See 1 too", "See 5 too"], ["See 1 too", "See 2 too"], ["See 2 too"], ["See 5 too"]),
-        (["Same.", "New.", "Same."], ["Same.", "Same."], ["End."], ["New.", "End."]),
+        ([SEE[0], "New.", SEE[1], SEE[2]], ["End."]),  # they dropped them all
+        ([SEE[0], "See 5 too", SEE[2]], SEE[1:]),  # they dropped the first, we changed the next
+        (["See 7 too", SEE[1], "See 8 too"], [SEE[0], "See 9 too", SEE[2]]),
     ],
-    ids=["they dropped both", "they dropped one, we changed the other", "twice the same"],
 )
-def test_lines_that_differ_only_in_a_number_are_not_one_line(ours, base, theirs, want):
-    three = (_text(*x) for x in (ours, base, theirs))
+def test_which_of_several_numbered_lines_was_changed_is_not_guessed(ours, theirs):
+    three = (_text(*x) for x in (ours, SEE, theirs))
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
-    assert (out.decode(), conflicted) == (_text(*want), False)
+    text = out.decode()
+    assert conflicted and "`ddflow pins regenerate`" in text
+    assert CF.settle("README.md", text).text == _text(*ours)
+
+
+def test_the_same_line_twice_is_two_lines():
+    ours, base, theirs = ["Same.", "New.", "Same."], ["Same.", "Same."], ["End."]
+    out, conflicted = T.merge_pin_text(*(_text(*x).encode() for x in (ours, base, theirs)))
+    assert (out.decode(), conflicted) == (_text("New.", "End."), False)
+
+
+def test_a_total_is_one_that_every_side_states():
+    """Three copies on our side are not one on each."""
+    rows = [f"| `{x}` | 1 |" for x in "abc"]
+    ours = _text(*["3 knobs"] * 3, *HEAD, *rows[:2], "| `x` | 1 |")
+    base, theirs = _text(*HEAD, *rows), _text(*HEAD, *rows[:2], "| `y` | 1 |")
+    out, conflicted = T.merge_pin_text(ours.encode(), base.encode(), theirs.encode())
+    assert out.decode().count("3 knobs") == 3 and not conflicted
+
+
+@pytest.mark.parametrize("theirs", ["| `y` | 1 |", "| `x` | 1 |"], ids=["other", "same"])
+def test_a_block_both_sides_added_is_a_conflict_unless_it_is_the_same(theirs):
+    """With no common base there is no telling what a total was, so nothing is guessed."""
+    a, b = (_text("All 1 knobs", *HEAD, row) for row in ("| `x` | 1 |", theirs))
+    out, conflicted = T.merge_pin_text(f"Top.\n{a}".encode(), b"Top.\n", f"Top.\n{b}".encode())
+    if a == b:
+        assert (out.decode(), conflicted) == (f"Top.\n{a}", False)
+        return
+    text = out.decode()
+    assert conflicted and "| `x` | 1 |" in text and "| `y` | 1 |" in text
+    settled = CF.settle("README.md", text)
+    assert settled.refused == [] and settled.text == f"Top.\n{a}"
 
 
 @pytest.mark.parametrize("gone", ["ours", "theirs", "both"])

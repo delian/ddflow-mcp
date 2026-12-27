@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import pairwise
 from pathlib import Path
@@ -56,23 +56,20 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
 
 
-def _identity(blocks: Sequence[str]) -> Name:
+def _identity(blocks: Iterable[str]) -> Name:
     """What names a line of these blocks. Of a table row, the first column whose cells tell the
     rows of each block apart, one of `marked` names before any other: the tool in README/tools,
     where the group is first and can change. With no such column, the whole row; of any other
-    line, the line less its numbers when that tells them apart too, else the whole line."""
+    line, the line less its numbers."""
     tables = [_rows(b) for b in blocks]
     least = min((len(r) for t in tables for r in t), default=0)
     apart = [n for n in range(least) if all(len({r[n] for r in t}) == len(t) for t in tables)]
     marked = [n for n in apart if all(r[n].startswith("`") for t in tables for r in t)]
     key = next(iter(marked + apart), None)
 
-    text = [Counter(_NUMBER.sub("#", x) for x in b.split("\n") if x[:1] != "|") for b in blocks]
-
     def name(line: str) -> str:
         if not line.startswith("|"):
-            plain = _NUMBER.sub("#", line)
-            return line if any(t[plain.rstrip("\n")] > 1 for t in text) else plain
+            return _NUMBER.sub("#", line)
         return line if key is None else f"| {_cells(line)[key]}"
 
     return name
@@ -112,15 +109,16 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
     Each of its numbers is made the tally that it was on all three sides; one that no tally of
     the table explains stays ours."""
     tables = [_rows(b) for b in (*(b for _, b in sides), merged)]
-    stated: dict[str, list[list[int]]] = {}
-    for (side, _), rows in zip(sides, tables, strict=False):
+    stated: list[dict[str, list[int]]] = [{} for _ in sides]
+    for (side, _), rows, here in zip(sides, tables, stated, strict=False):
         for line in side.split("\n"):
             numbers = [int(x) for x in _NUMBER.findall(line)]
             if len(rows) in numbers and not line.startswith("|"):
-                stated.setdefault(_NUMBER.sub("#", line), []).append(numbers)
+                here[_NUMBER.sub("#", line)] = numbers
 
     def corrected(line: str) -> str:
-        said = stated.get(_NUMBER.sub("#", line), [])
+        plain = _NUMBER.sub("#", line)
+        said = [here[plain] for here in stated if plain in here]
         if line.startswith("|") or len(said) != len(sides):
             return line
         words = pairwise(_NUMBER.split(line))
@@ -160,7 +158,8 @@ def _merged_rows(ours: list[str], base: list[str], theirs: list[str], name: Name
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
     """A hunk both sides wrote in a generated block, merged by `_merged_rows`. Text both reworded is
     left a conflict: which of their lines replaced ours cannot be told. So is a line one side
-    reworded and the other gave a new count: the new words were written of the old one."""
+    reworded and the other gave a new count (the new words were written of the old one), and so are
+    several lines that differ only in a number: which of them was changed cannot be told either."""
     sides = [x.splitlines(keepends=True) for x in m.groups()]
     names = [{name(x) for x in side} for side in sides]
 
@@ -168,9 +167,15 @@ def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
         """One side left it alone, or both still have it, perhaps with another count."""
         return line in sides[0] or line in sides[2] or name(line) in names[0] & names[2]
 
+    def repeated(side: list[str]) -> bool:
+        """Whether lines of it differ only in a number, so that none can be told by its name."""
+        numbered = [y for x in side if x[:1] != "|" and (y := _NUMBER.sub("#", x)) != x]
+        return len(set(numbered)) < len(numbered)
+
     lost = ""
-    mine, _, their = ("".join(x for x in side if not x.startswith("|")) for side in sides)
-    if mine != their and not all(x.startswith("|") or settled(x) for x in sides[1]):
+    mine, old, their = ("".join(x for x in side if not x.startswith("|")) for side in sides)
+    clear = all(x.startswith("|") or settled(x) for x in sides[1])
+    if old != mine != their != old and (not clear or any(map(repeated, sides))):
         lost = f"<<<<<<< ours\n{mine}=======\n{their}{_LAST}"
         sides = [[x for x in side if x.startswith("|")] for side in sides]
     out = _merged_rows(*sides, name)
@@ -197,10 +202,15 @@ def _stamped(head: str, rest: str, sides: list[str]) -> str:
 
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
-    """A generated block both sides changed, merged row by row under a stamp of what it now says."""
-    if not all(_OWN_LINES.fullmatch(x) for x in (ours, base, theirs)):
+    """A generated block both sides changed, merged row by row under a stamp of what it now says.
+    One both sides added, each its own, has no base that tells what a total was: a conflict."""
+    if not all(_OWN_LINES.fullmatch(x) for x in (ours, base or ours, theirs)):
         return ours  # content beside a marker, as no recipe writes it: kept whole, no conflict
-    (head, o), (_, b), (_, t) = (x.split("\n", 1) for x in (ours, base, theirs))
+    (head, o), (_, t) = (x.split("\n", 1) for x in (ours, theirs))
+    if not base:
+        (mine, end), their = o.rsplit("\n", 1), t.rsplit("\n", 1)[0]
+        return f"{head}\n<<<<<<< ours\n{mine}\n=======\n{their}\n{_LAST}{end}"
+    b = base.split("\n", 1)[1]
     flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
     code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
     if code < 0:
@@ -218,11 +228,10 @@ def _block_of(ours: str, base: str, theirs: str) -> str:
     """The generated block to keep, "" standing for a side that has none; asked only for a block
     that is still in the merged text, so for none that a side removed. One only the incoming side
     changed is taken from it: `git merge main` in a linked worktree must not drop main's
-    regenerated region (B8bb24fad16). One both sides changed is merged (B-pinsregen-premerge-code);
-    one with no common base keeps our side."""
+    regenerated region (B8bb24fad16). One both sides changed is merged (B-pinsregen-premerge-code)."""
     if theirs and ours == base:
         return theirs
-    if ours and base and theirs and base != theirs != ours:
+    if ours and theirs and base != theirs != ours:
         return _merge_block(ours, base, theirs)
     return ours or theirs
 
