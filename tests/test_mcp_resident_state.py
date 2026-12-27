@@ -116,6 +116,33 @@ def test_an_edit_of_a_last_line_that_had_no_newline_yet_is_seen(server, project)
     assert _title(server, "T9") == "hidden"
 
 
+def test_an_edit_of_a_line_that_came_while_the_log_was_first_read_is_seen(project, monkeypatch):
+    """It is in the State, but came after the ends of the shards were noted. A call that looks
+    once does not take it in a second time, which would put it under the hash."""
+    log, real, resident = EventLog(project, "w1"), logview.capture, logview.Resident()
+    late: list[int] = []
+
+    def title():
+        with resident.scope():
+            return logview.view_state(log).items["T9"].title
+
+    def then_appended(directory):
+        cursor = real(directory)
+        if not late:
+            log.append("task.added", "T9", {"title": "secret"})
+        late.append(1)
+        return cursor
+
+    monkeypatch.setattr(logview, "capture", then_appended)
+    assert title() == "secret"
+    assert resident._views, "it was read once more, and is kept"
+    raw = log.shard.read_bytes()
+    with log.shard.open("r+b") as f:
+        f.write(raw.replace(b'"secret"', b'"hidden"'))
+    log.append("task.added", "T10", {"title": "after"})
+    assert title() == "hidden"
+
+
 def test_a_file_rewritten_between_two_looks_at_it_is_not_taken_for_what_was_read(
     project, monkeypatch
 ):
@@ -232,3 +259,17 @@ def test_the_hash_of_a_shard_is_taken_in_blocks(tmp_path, monkeypatch):
     monkeypatch.setattr(_catchup, "hasher", Spy)
     assert _catchup._prefix(tmp_path / "a.jsonl", 95) == hasher(text[:95]).hexdigest()
     assert max(asked) == 7 and sum(asked) == 95
+
+
+def test_a_log_that_is_written_to_at_every_read_is_not_kept(project, monkeypatch):
+    log, real, resident = EventLog(project, "w1"), logview.capture, logview.Resident()
+
+    def then_appended(directory):
+        cursor = real(directory)
+        log.append("task.updated", "T1", {"title": "secret"})
+        return cursor
+
+    monkeypatch.setattr(logview, "capture", then_appended)
+    with resident.scope():
+        assert logview.view_state(log).items["T1"].title == "secret"
+    assert not resident._views

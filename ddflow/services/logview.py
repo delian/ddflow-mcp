@@ -42,10 +42,9 @@ class _View:
     """One read of a log, the State folded from it, and where each shard ended."""
 
     def __init__(self, log: EventLog, *, kept: bool = False) -> None:
-        self.cursor: Cursor = capture(log.dir)
-        #: of a view kept between commands: what it consumed of each shard, to be found unchanged
-        self.digests = prefix_digests(log.dir, self.cursor) if kept else None
-        self.events = log.read_all()
+        self._read(log, kept)
+        if kept and self.digests is None:  # written to meanwhile: again, now that the parse is warm
+            self._read(log, kept)
         #: lines that read could not parse; `catch_up` refuses any later one
         self.skipped = log.skipped_lines
         self.seen = {e.id for e in self.events}
@@ -53,6 +52,15 @@ class _View:
         self.state: State | None = None
         #: (lease, its fields as folded) of the State handed out last
         self.as_folded: list[tuple[Any, dict[str, Any]]] = []
+
+    def _read(self, log: EventLog, kept: bool) -> None:
+        self.cursor: Cursor = capture(log.dir)
+        #: of a view kept between commands: what it consumed of each shard, to be found unchanged;
+        #: None when it is not to be kept
+        self.digests = prefix_digests(log.dir, self.cursor) if kept else None
+        self.events = log.read_all()
+        if kept and not self._read_what_was_hashed(log):
+            self.digests = None  # good for this command only
 
     def catch_up(self, log: EventLog) -> bool:
         """Take in what was appended since; False when this view cannot (rebuild it)."""
@@ -74,14 +82,19 @@ class _View:
         self.seen.update(e.id for e in tail)
         return True
 
+    def _read_what_was_hashed(self, log: EventLog) -> bool:
+        """Whether the whole read held no line but those the digests cover: nothing was written
+        since the ends were noted, and no shard ends in a line without its newline."""
+        return capture(log.dir) == self.cursor and all(
+            seen.end == seen.sig[0] for seen in self.cursor.values()
+        )
+
     def _prefixes_hold(self, log: EventLog, now: Cursor) -> bool:
         """Whether each shard that grew still begins with what a kept view consumed of it."""
         if self.digests is None:
             return True
         grew = {n: seen for n, seen in now.items() if self.cursor.get(n) != seen}
         old = {n: self.cursor[n] for n in grew if n in self.cursor}
-        if any(seen.end < seen.sig[0] for seen in old.values()):
-            return False  # it ended without a newline: that last line was shown, but not hashed
         try:
             if any(self.digests[n] != d for n, d in prefix_digests(log.dir, old).items()):
                 return False
@@ -162,7 +175,7 @@ class Resident:
             raise
         finally:
             _VIEWS.reset(token)
-            self._views = dict(views)
+            self._views = {root: v for root, v in views.items() if v.digests is not None}
             self._lock.release()
 
 
