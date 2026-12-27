@@ -40,7 +40,6 @@ with `--agent <bare id>` (`as_agent` over MCP), the workaround B205 was filed wi
 from __future__ import annotations
 
 import os
-import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -356,10 +355,8 @@ def _named_marker(requested_agent: str) -> str:
 
 
 @lru_cache(maxsize=8)  # a parent's start environment never changes
-def _marked_above(me: int, parent: int, top: int) -> str:
-    if me == top:
-        return ""
-    found = PROC.marked_ancestor(parent, ("DDFLOW_AGENT", *HARNESS_MARKERS), top=top)
+def _marked_above(parent: int) -> str:
+    found = PROC.marked_ancestor(parent, ("DDFLOW_AGENT", *HARNESS_MARKERS))
     if not found:
         return ""
     return (
@@ -370,10 +367,9 @@ def _marked_above(me: int, parent: int, top: int) -> str:
 
 def _ancestor_marker() -> str:
     """Why a marker-free process is still an agent's: a process above it carries a marker, which
-    ``env -i`` or ``unset`` cannot take away (operator, Qd56fd8b120). The attribute of ``sys`` that
-    bounds the walk is set by the test suite's code alone; no environment or file moves it."""
-    top = getattr(sys, "_ddflow_ancestry_top", 0)
-    return _marked_above(PROC.current_pid(), PROC.parent_pid(), top)
+    ``env -i`` or ``unset`` cannot take away (operator, Qd56fd8b120). The walk has no bound a
+    caller could set: no environment variable, file or interpreter attribute."""
+    return _marked_above(PROC.parent_pid())
 
 
 def _marker(requested_agent: str) -> str:

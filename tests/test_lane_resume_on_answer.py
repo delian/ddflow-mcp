@@ -177,7 +177,8 @@ filed = R.file(EventLog({repo!r}, me), Config(), st,
 os.environ.pop("DDFLOW_AGENT")
 for m in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
     os.environ.pop(m, None)
-sys._ddflow_ancestry_top = os.getpid()  # this script plays the operator, inside a lane
+import ddflow.adapters.proc as AP  # this script plays the operator, inside a lane
+AP.marked_ancestor = lambda *a, **k: None
 E.answer(EventLog({repo!r}, "boss"), Config(), filed.id, "approved",
     actor=resolve_actor(Config(), "operator"), digest=filed.digest)
 """

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
@@ -16,6 +17,8 @@ from _wait import scaled
 
 from ddflow.adapters import proc as AP
 from ddflow.services import identity as ID
+
+_TREE = Path(__file__).resolve().parents[1]
 
 
 def _events(repo, kind):
@@ -177,3 +180,15 @@ def test_the_walk_over_a_procfs(tmp_path):
     proc(2000, 2001)
     proc(2001, 2000)  # a loop in a broken procfs still ends
     assert AP.marked_ancestor(2000, names, procfs=tmp_path) is None
+
+
+@needs_procfs
+def test_ddflow_has_no_bound_an_injected_attribute_could_set(repo, tmp_path):
+    """grok, critic round 5: a ``sitecustomize`` on ``PYTHONPATH`` setting the attribute the walk
+    once stopped at made a marked parent invisible. ddflow reads no such attribute."""
+    (tmp_path / "sitecustomize.py").write_text(
+        "import os, sys\n\nsys._ddflow_ancestry_top = os.getpid()\n"
+    )
+    got = _below(repo, CLAUDECODE="1", PYTHONPATH=str(tmp_path) + os.pathsep + str(_TREE))
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert _events(repo, "approval.granted") == []
