@@ -15,7 +15,8 @@ def _is_hook(typed: list[str]) -> bool:
     for word in words:
         if not word.startswith("-"):
             return word == "hooks"
-        if any(name.startswith(word) for name in WITH_VALUE):  # argparse takes a prefix too
+        # argparse takes a prefix too; `--` alone ends the options
+        if word != "--" and any(name.startswith(word) for name in WITH_VALUE):
             next(words, "")
     return False
 

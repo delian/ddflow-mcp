@@ -145,6 +145,8 @@ def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
         ("--repo hooks status", False),
         ("--json --agent hooks status", False),
         ("--repo=x status hooks", False),
+        ("-- hooks prompt", True),
+        ("--json -- status hooks", False),
         ("recall hooks", False),
         ("--repo", False),
         ("", False),
