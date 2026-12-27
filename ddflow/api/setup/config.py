@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree
+from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree, repairing
 from ...core import outcome as O
 from ...core.handlers.asks import asks_of
 from ...infra import tomlcfg as TC
@@ -425,6 +425,7 @@ def _unwritable(repo: Path, edit: ConfigEdit, target: _Target, agent: str) -> O.
     return _write_refused(res.error, edit) if res.error else None
 
 
+@repairing()
 def configure(
     repo: Path,
     edit: ConfigEdit | None = None,
