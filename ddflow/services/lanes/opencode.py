@@ -115,7 +115,10 @@ STREAM_RULES = (
     {"when": {"path": "type", "equals": "tool_use"}, "emit": "tool",
      "fields": {"name": "part.tool", "action": "part.state.input.action",
                 "error": "part.state.error", "output": "part.state.output",
-                "status": "part.state.status"}},
+                "status": "part.state.status"},
+     # 2.x Code Mode: the tools its `execute` ran (ddflow's among them) are only listed here
+     "expand": {"path": cf.NESTED_CALLS, "whole": ["output"],
+                "fields": {"name": "tool", "action": "input.action", "status": "status"}}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},
     # the model's prose (SW-live-smoke: `text` carries it). Every prose line settles: the newest is
@@ -123,8 +126,12 @@ STREAM_RULES = (
     # is still running gets its latest prose, with the result's `over` false until the lane ends
     {"when": {"path": "type", "equals": "text"}, "emit": "settled",
      "fields": {"text": "part.text"}},
-    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+    # Kilo (and 1.x) nest the message under `data`; opencode 2.x has it on `error` itself. A rule
+    # tests one path, so these come after every other type: stray error data reclassifies none
+    {"when": {"path": "error.data.message", "exists": True}, "emit": "error",
      "fields": {"message": "error.data.message"}},
+    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+     "fields": {"message": "error.message"}},
 )  # fmt: skip
 
 
