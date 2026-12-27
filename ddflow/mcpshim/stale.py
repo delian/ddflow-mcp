@@ -325,6 +325,11 @@ def held(repo: Path | str, rec: dict) -> dict | None:
     return data if ok else None
 
 
+def own_held(repo: Path | str, connection: str) -> dict | None:
+    """`held` of this process, which serves `connection`."""
+    return held(repo, {"pid": os.getpid(), "connection": connection})
+
+
 def _texts(value: object) -> bool:
     return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
 

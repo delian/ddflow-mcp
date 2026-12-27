@@ -15,7 +15,6 @@ client's problem: that server's tools are then said to be not compared.
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from . import clients as C
@@ -45,7 +44,11 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
         return ST.hold(shim.repo, None)
     info = {k: str(a.client_info().get(k, ""))[:80] for k in ("name", "version")}
     row, tools = C.lookup(info), result["tools"]
-    if row is not None and not row.adopts_schema and (before := _own(shim)):
+    if (
+        row is not None
+        and not row.adopts_schema
+        and (before := ST.own_held(shim.repo, shim.connection))
+    ):
         knew = {t["name"]: t for t in before["tools"]}
         tools = [knew.get(t.get("name"), t) for t in tools]
     ST.hold(
@@ -63,11 +66,7 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
     )
 
 
-def _own(shim: Any) -> dict[str, Any] | None:
-    return ST.held(shim.repo, {"pid": os.getpid(), "connection": shim.connection})
-
-
 def listening(shim: Any, on: bool) -> None:
     """The client subscribed to changes of the tools, or ended that."""
-    if (data := _own(shim)) and data["listening"] != on:
+    if (data := ST.own_held(shim.repo, shim.connection)) and data["listening"] != on:
         ST.hold(shim.repo, {**data, "listening": on})
