@@ -198,8 +198,9 @@ class Client:
 
     def workers(self) -> list[int]:
         """The shim's processes: read until two looks agree, as threads end while they are read."""
-        now = self._children()
+        now, end = self._children(), time.monotonic() + 20
         while (again := self._children()) != now:
+            assert time.monotonic() < end, f"its processes never settle: {self.err.read_text()}"
             now = again
         return now
 
@@ -372,30 +373,42 @@ def test_the_agent_reads_it_in_a_tool_result(install):
     assert len(said) == 1 and "restart the agent" in said[0], said
 
 
-#: What a client that worked across the upgrade leaves in `Install.helped`.
-ACROSS = ["old", "new"]
+def across(calls: list[str]) -> bool:
+    """Did a client work on both sides of the upgrade (`Install.helped`)? How often is its own."""
+    return {"old", "new"} == set(calls) and calls == sorted(calls, reverse=True)
 
 
 def test_the_call_log_tells_who_worked_across_the_upgrade(install):
-    """What `test_a_real_agent_client` relies on: one call, or two on one side, is not enough."""
+    """What `test_a_real_agent_client` relies on: calls on one side only are not enough."""
     c = install.connect(LISTS_AGAIN)
     c.call()
-    assert install.helped() != ACROSS, "one call"
+    c.call()
+    assert not across(install.helped()), "two calls, both before"
     tool_added(install.pkg)
     c.call()
-    assert install.helped() == ACROSS
+    assert install.helped() == ["old", "old", "new"] and across(install.helped())
     c.call()
-    assert install.helped() != ACROSS, "a call too many is not what was asked for either"
+    assert across(install.helped()), "one more is no fault"
     install.log.unlink()
+    assert not across(install.helped()), "none at all"
     c.call()
     c.call()
-    assert install.helped() != ACROSS, "both on the new code"
+    assert not across(install.helped()), "both on the new code"
+
+
+def test_processes_that_never_settle_end_the_wait(install, monkeypatch):
+    c, clock = install.connect(NEVER_LISTS), iter(range(0, 10_000, 5))
+    looks = iter(range(10_000))
+    monkeypatch.setattr(c, "_children", lambda: [next(looks)])
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    with pytest.raises(AssertionError, match="never settle"):
+        c.workers()
 
 
 @pytest.mark.skipif(not REAL, reason="off: MCP_E2E_REAL_CLIENT names no client (see above)")
 def test_a_real_agent_client(install, tmp_path):
-    """One short run of an installed agent CLI: it must call a tool of this copy, twice, with an
-    upgrade between the calls. Its prompt is fixed and names nothing of any project."""
+    """One short run of an installed agent CLI: it must call a tool of this copy before
+    and after an upgrade. Its prompt is fixed and names nothing of any project."""
     if REAL != "claude":
         pytest.skip(f"no recipe for {REAL!r}")
     if not (cli := shutil.which(REAL)):
@@ -428,5 +441,5 @@ def test_a_real_agent_client(install, tmp_path):
     finally:
         done.set()
     assert out.returncode == 0, out.stderr[-800:]
-    assert install.helped() == ACROSS, "one call before the upgrade and one after"
+    assert across(install.helped()), f"calls before the upgrade and after it: {install.helped()}"
     assert "ddflow_release" in out.stdout, "it saw the tool that came with the upgrade"
