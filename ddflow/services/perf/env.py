@@ -82,19 +82,32 @@ def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMIT
     """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits."""
     seen: list[bool] = []
     # The root and every ancestor of this process: a systemd slice carries the quota there.
-    own = (read("/proc/self/cgroup") or "").partition("0::")[2].partition("\n")[0]
-    parts = [p for p in own.split("/") if p]
-    for level in ("/".join(["/sys/fs/cgroup", *parts[:i]]) for i in range(len(parts) + 1)):
+    # A cgroup line is "id:controllers:/path"; v2 has no controllers and one tree.
+    records = (read("/proc/self/cgroup") or "").splitlines()
+    own = {
+        ctrls: path
+        for ctrls, sep, path in (r.partition(":")[2].partition(":") for r in records)
+        if sep
+    }
+    v1 = {c: path for key, path in own.items() for c in key.split(",") if c}
+
+    def levels(base: str, path: str) -> list[str]:
+        parts = [p for p in path.split("/") if p]
+        return ["/".join([base, *parts[:i]]) for i in range(len(parts) + 1)]
+
+    for level in levels("/sys/fs/cgroup", own.get("", "")):
         for name in ("cpu.max", "memory.max"):
             text = read(f"{level}/{name}")
             if text is not None and text.split():
                 seen.append(text.split()[0] != "max")
-    v1mem = read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-    if v1mem is not None and v1mem.strip().isdigit():
-        seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
-    quota = read("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
-    if quota is not None and quota.strip():
-        seen.append(quota.strip() != "-1")
+    for level in levels("/sys/fs/cgroup/memory", v1.get("memory", "")):
+        v1mem = read(f"{level}/memory.limit_in_bytes")
+        if v1mem is not None and v1mem.strip().isdigit():
+            seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
+    for level in levels("/sys/fs/cgroup/cpu", v1.get("cpu", "")):
+        quota = read(f"{level}/cpu.cfs_quota_us")
+        if quota is not None and quota.strip():
+            seen.append(quota.strip() != "-1")
     if not seen:
         return UNAVAILABLE
     return "limited" if any(seen) else "unlimited"

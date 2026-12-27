@@ -107,3 +107,21 @@ def test_the_quota_caps_the_fallback_when_the_load_cannot_be_read(quota, want):
     got = _n(None, quota)
     assert got.n == want, got.inputs
     assert got.inputs["quota_cores"] == quota
+
+
+@pytest.mark.parametrize(
+    "line,path,value",
+    [
+        ("2:memory:/user.slice/job", "memory/user.slice/job/memory.limit_in_bytes", "1073741824"),
+        ("2:memory:/user.slice/job", "memory/user.slice/memory.limit_in_bytes", "1073741824"),
+        ("4:cpu,cpuacct:/user.slice/job", "cpu/user.slice/cpu.cfs_quota_us", "200000"),
+    ],
+)
+def test_a_cgroup_v1_limit_below_the_root_is_a_limit(line, path, value):
+    files = {
+        "/proc/self/cgroup": line + "\n",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes": str(E.V1_UNLIMITED_BYTES),
+        "/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "-1",
+    }
+    assert E.cgroup_state(_reader(files)) == "unlimited"
+    assert E.cgroup_state(_reader({**files, f"/sys/fs/cgroup/{path}": value})) == "limited"
