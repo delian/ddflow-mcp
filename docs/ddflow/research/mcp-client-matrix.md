@@ -60,7 +60,8 @@ tabnine, replit, cody. Amp, Droid and Grok Build are in the agent-compat tiers
 ### What the matrix says
 
 1. Honour tools/list_changed today (tools only): Claude Code 2.1.296 and Kilo 7.8.12 (VERIFIED);
-   opencode, Gemini CLI, Copilot in VS Code, Cline, Goose, OpenHands, Zed (SOURCE).
+   opencode, Gemini CLI, Copilot in VS Code, Cline, Goose, OpenHands, Zed (SOURCE); Qwen Code from
+   v0.31.0 (SOURCE), which its handshake does not tell from older versions.
 2. Ignore it: Qwen Code up to v0.30.0, Kimi CLI, Roo, Continue, superagent grok-cli (SOURCE, negative), Cursor CLI and
    probably Cursor IDE (REPORTED), Codex (flag off by default, SOURCE). No MCP at all: Aider.
 3. Nobody honours prompts/list_changed reliably: only opencode, Gemini CLI, Cline, VS Code are read to

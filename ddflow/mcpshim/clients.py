@@ -187,7 +187,7 @@ ENTRIES: tuple[Entry, ...] = (
         "source",
         "",
         None,
-        "2026-10-21",
+        "2026-12-27",
         f"{_M}: QwenLM/qwen-code v0.30.0: no handler under this name; newer ones send another: unknown",
         names=("qwen-code-mcp-client",),
         reconnect="respawn+relist",
