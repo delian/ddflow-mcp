@@ -136,9 +136,9 @@ def _server_note(srv, fallback_every_s: float) -> str:
     `[mcp].stale_check_every_s`, never with `on_upgrade` off."""
     if not srv.connection or srv.controller_client:
         return ""  # no shim; or a call in a process of its own, which cannot know what was said
-    now = time.monotonic()
     mode, every = settings(srv.repo, fallback_every_s)
     with _SAYING:  # requests run in threads: one of them takes the look that is due
+        now = time.monotonic()  # in here: an earlier reading may lie before the other's look
         at, said = _SAID.get(srv.connection, (None, ""))
         if mode == "off" or (at is not None and now - at < every):
             return ""
