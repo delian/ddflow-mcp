@@ -182,6 +182,16 @@ ENTRIES: tuple[Entry, ...] = (
         harness="codex",
     ),
     _e(
+        "qwen-code",  # the agent as a whole: its versions differ and its handshake hides which
+        UNKNOWN,
+        "source",
+        "",
+        None,
+        "2026-12-27",
+        f"{_M}: QwenLM/qwen-code: v0.31.0 and later honour it, older ones do not",
+        harness="qwen",
+    ),
+    _e(
         "qwen-code-mcp-client",
         IGNORES,
         "source",
@@ -192,7 +202,6 @@ ENTRIES: tuple[Entry, ...] = (
         names=("qwen-code-mcp-client",),
         reconnect="respawn+relist",
         http_404="reinit+retry",
-        harness="qwen",
     ),
     _e(
         "kimi",
