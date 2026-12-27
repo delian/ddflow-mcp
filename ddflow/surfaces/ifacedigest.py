@@ -40,7 +40,7 @@ does).
 
 Accepted limits: an unreadable instructions template is reported as a changed one (the
 digest still diverges, so no verdict is wrong); schema compatibility is the conservative subset check of `ifaceschema` (see
-its limits); `classify_surfaces` has no caller until SU-upgrade-integration; the facade tools do not exist yet (MTD-search-call).
+its limits); `classify` is called by `ifacelive`, `classify_surfaces` by nothing; the facade tools do not exist yet (MTD-search-call).
 
 Pure functions over plain data; only `live_snapshot` touches a running `Server`.
 """
@@ -275,9 +275,11 @@ def classify(
     *,
     facade: bool = False,
     schema_grace: bool = False,
+    adopts_schema: bool = True,
 ) -> Verdict:
     """Soft or hard, by the five rungs, for a client that `honours`, `ignores` or is of
-    `unknown` capability (treated as ignoring: the safe reading)."""
+    `unknown` capability (treated as ignoring: the safe reading). One that honours but keeps the
+    old schema of a tool it already has (``adopts_schema`` false) is hard for a changed one."""
     eo, en = _exposed(old, facade), _exposed(new, facade)
     d = _diff(eo, en)
     note: list[str] = []
@@ -289,6 +291,10 @@ def classify(
         return Verdict("soft", 1, ("interface digest unchanged", *note))
     changes = [*d["incompatible"], *d["schema"], *d["additive"]]
     pending = tuple(sorted(c for c in d["additive"] if not c.startswith("protocol")))
+    if client == HONOURS and not adopts_schema and not schema_grace:
+        form = [*(c for c in d["incompatible"] if ": output " in c), *d["schema"]]
+        if form:
+            return Verdict("hard", 5, ("the client keeps the old schema", *form))
     if client == HONOURS:
         return Verdict("soft", 2, ("client honours list_changed", *changes), True)
     if not d["incompatible"] and not d["schema"]:

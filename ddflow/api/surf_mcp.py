@@ -62,18 +62,21 @@ from .lifecycle import plan_for
 TemplateError = P.TemplateError
 
 
-def profile_inputs(repo: Path, client_info: dict[str, Any]) -> tuple[int, tuple[int, int]]:
+def profile_inputs(
+    repo: Path, client_info: dict[str, Any], env: dict[str, str] | None = None
+) -> tuple[int, tuple[int, int]]:
     """``(the effective start budget, the profile limits)`` an `auto` connection narrows its profile by
     (LS-profile-select): the budget of the client's agent type (told from `clientInfo`, then the
     environment) under `[session.context_budget]`, and `[mcp].profile_*_budget_tokens`. (0, defaults) when
-    the config cannot be read: a handshake must not fail on it."""
+    the config cannot be read: a handshake must not fail on it. ``env``: the environment of the
+    server that is asked about, when it is not this process."""
 
     try:
-        cfg = Config.load(repo)
+        cfg = Config.load(repo, env=env)
     except Exception:
         d = Config().mcp
         return 0, (d.profile_lean_budget_tokens, d.profile_mid_budget_tokens)
-    target = FC.harness_of(client_info or {})
+    target = FC.harness_of(client_info or {}, env)
     return SC.effective_budget(cfg.session, target), (
         cfg.mcp.profile_lean_budget_tokens,
         cfg.mcp.profile_mid_budget_tokens,
