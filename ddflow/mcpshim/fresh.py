@@ -60,6 +60,7 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
     shim.src_checked, shim.stale_refusal = now, None
     old = shim.worker
     if old is None or old.dead or not (files := old.src.changed()):
+        shim.restart.look()
         return None
     ST.note_own(shim)
     log(f"the worker's source changed ({len(files)} file(s)): swapping")
