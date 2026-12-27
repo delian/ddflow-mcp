@@ -51,6 +51,7 @@ from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 from . import write_place as WP
 from .tool_calls import (
+    SHELL_TOOLS,  # noqa: F401 -- re-exported too
     known_read_tools,  # noqa: F401 -- re-exported for the callers of this module
     paths_of,
     shell_tools,

@@ -1,2 +1,2 @@
-bytes = 1557
+bytes = 1607
 reason = "a shell tool call the guard cannot read is refused, and call parsing moved to its own module"
