@@ -93,15 +93,23 @@ class Observations:
         elif (new := change(dict(self.store.get(key) or {}))) is not None:
             self.store[key] = new
 
-    def refetched(self, info: Any, basis: str = "observed") -> None:
+    def refetched(self, info: Any) -> None:
         """A `tools/list` followed the notification: honours, overriding silence."""
         with self.lock:
             self._update(
-                info, lambda cur: {**cur, "state": C.HONOURS, "basis": basis, "sessions": []}
+                info, lambda cur: {**cur, "state": C.HONOURS, "basis": "observed", "sessions": []}
             )
 
     def listen(self, info: Any) -> None:
-        self.refetched(info, "listen")
+        """The client subscribed: honours. Every session of it does, so this does not clear the
+        sessions in which it was told and stayed silent; only listing again does."""
+
+        def change(cur: dict[str, Any]) -> dict[str, Any]:
+            silent = cur.get("sessions") if cur.get("state") == C.HONOURS else []
+            return {**cur, "state": C.HONOURS, "basis": "listen", "sessions": silent or []}
+
+        with self.lock:
+            self._update(info, change)
 
     def probe_silent(self, info: Any) -> None:
         """A handshake probe got nothing back: stored, but it never becomes a verdict."""
@@ -298,8 +306,7 @@ class Announcer:
             if self.quiet is None and self.cap is None:
                 return  # the other timer already flushed this burst
             self.quiet = self.cap = None
-            sent = self.send()
-            if sent and not self.modern:
+            if self.send():
                 if self.wait is not None:
                     self.wait.cancel()  # a window left by the previous notification
                 self.watching, self.unacknowledged = True, False
@@ -308,15 +315,14 @@ class Announcer:
                 self.wait.start()
 
     def send(self) -> bool:
+        """Tell the client; whether it was told of the tools, so that it is expected to list them."""
         w = self.shim.write
         if self.modern:
-            sent = False
             for cid, s in list(self.subs.items()):
                 for method, on in ((TOOLS, s["tools"]), (PROMPTS, s["prompts"])):
                     if on:
                         w({"jsonrpc": "2.0", "method": method, "params": {"_meta": {SUB_ID: cid}}})
-                        sent = True
-            return sent
+            return self.listening_tools()
         w({"jsonrpc": "2.0", "method": TOOLS})
         w({"jsonrpc": "2.0", "method": PROMPTS})
         return True
@@ -326,6 +332,9 @@ class Announcer:
             if not self.watching:
                 return
             self.wait = None
+            if self.modern and not self.listening_tools():
+                self.watching = False
+                return  # it ended its subscription: it need not list again
             self.unacknowledged = True  # `watching` stays: a later re-fetch still overrides
         self.observations.silent(self.client_info(), self.session)
 
