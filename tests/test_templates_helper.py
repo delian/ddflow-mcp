@@ -184,3 +184,15 @@ def test_a_link_loop_is_left_as_it_is_and_a_relative_destination_works(tmp_path,
     finally:
         (template / "loop").unlink()
         (template / "link").unlink()
+
+
+def test_a_loop_that_names_the_template_fails_the_copy(tmp_path):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    (template / "loop").symlink_to(template / "loop")
+    try:
+        with pytest.raises(AssertionError, match="loop"):
+            T.installed_project(tmp_path / "b", *STEPS)
+    finally:
+        (template / "loop").unlink()

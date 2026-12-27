@@ -113,6 +113,7 @@ def _repoint(link: Path, dest: Path, template: Path) -> None:
             return
         original = (template / link.relative_to(dest)).resolve()
     except (OSError, RuntimeError):
+        assert str(template) not in os.readlink(link), f"{link.name}: a link into the template"
         return
     if original.is_relative_to(template.resolve()):
         link.unlink()
