@@ -295,3 +295,49 @@ def test_a_heartbeat_before_stop_does_not_unstop_a_lane(log, cfg, repo):
     _release(log, "Mine")
     run_cli(repo, "stop", agent=log.agent_id)
     assert _lanes(log, cfg)[log.agent_id].state == S.STOPPED_DONE
+
+
+def test_a_renewal_stamped_after_the_stop_does_not_unstop_a_free_lane(log, cfg, repo):
+    _task(log, "Mine")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Mine")
+    log.append("item.completed", "Mine", {})
+    _release(log, "Mine")
+    run_cli(repo, "stop", agent=log.agent_id)
+    events = log.read_all()
+    events.append(_shifted(_renewal(log, "Mine"), 30))  # a trailing beat of the released lease
+    st = fold(events, strict=False)
+    st.items["Mine"].lease = None
+    now = time.time() + 60
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert lane.state == S.STOPPED_DONE, lane
+
+
+def test_a_paused_item_that_still_has_a_lease_is_shown_waiting(log, cfg, repo):
+    _task(log, "A")
+    _claim(log, "A")
+    _ask(log, "Q1", "A")
+    log.append("item.paused", "A", {"note": "waiting", "by": log.agent_id})
+    cfg.schedule.blocked_after_s = 0
+    st = fold(log.read_all())
+    assert st.items["A"].lease is not None and st.items["A"].paused
+    assert LBL.shown(repo, st, cfg, time.time() + 1)["A"].on == ("Q1",)
+
+
+def test_heartbeats_are_said_of_a_lane_that_wrote_no_work_at_all(log, cfg):
+    _task(log, "A")
+    later = 2 * cfg.lanes.idle_s
+    # the claim was written by another process for the lane: nothing is the lane's own work
+    log.append(
+        "lease.acquired",
+        "A",
+        {"holder": "quiet-lane", "at": time.time(), "ttl_s": 100_000, "globs": ["A.py"]},
+    )
+    events = log.read_all()
+    st = fold(events)
+    now = time.time() + later
+    st.items["A"].lease.renewed_at = now - 1
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == "quiet-lane")
+    assert lane.last_work == 0.0 and lane.quiet.startswith("heartbeats only for 1h"), lane

@@ -118,11 +118,10 @@ def blocked(repo: Path, state, cfg, now: float) -> dict[str, Blocked]:
 def paused_waits(state, cfg, now: float) -> dict[str, Blocked]:
     """Item id -> the ask a PAUSED lane waits on. It holds no lease, so it is not `blocked`
     (it takes no slot), but it waits, and a view that left it out would call it idle."""
-    live = state.active_leases(now, cfg.lease.grace_s)
     out: dict[str, Blocked] = {}
     for item, it in state.items.items():
         who = str(it.paused.get("by") or "") if it.paused else ""
-        if not who or it.removed or it.terminal or item in live:
+        if not who or it.removed or it.terminal:
             continue
         old = sorted(
             a for a in _asked(state, item, who, now) if now - a[0] >= cfg.schedule.blocked_after_s

@@ -646,12 +646,11 @@ def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
 
 def _ended_by_report(f: _Facts, report: tuple[str, dict[str, Any]] | None) -> bool:
     """Whether the lane said it stopped (`ddflow stop`, not an automatic one) and has started
-    nothing since: a prompt, a gate, a claim or a renewal is another run."""
+    nothing since: a prompt, a gate or a claim is another run. A renewal is not: a lane that
+    holds nothing has no lease to renew, and one that claims again writes the claim."""
     if report is None or report[1].get("auto"):
         return False
-    since = max(
-        (ts for ts in (f.item_ts, f.beat_ts, f.work.begun_ts, f.session_ts) if ts), default=""
-    )
+    since = max((ts for ts in (f.item_ts, f.work.begun_ts, f.session_ts) if ts), default="")
     return report[0] >= since
 
 
@@ -689,8 +688,9 @@ def _with_activity(
         return replace(lane, run_s=max(0, int(now - since)))
     lane = replace(lane, run_lost=probe is not None and bool(lane.mid_gate))
     limit = cfg.lanes.idle_s
-    silent = now - lane.last_work
-    if limit and lane.last_work and silent >= limit and now - lane.heartbeat < limit:
+    since = lane.last_work or epoch(f.item_ts)  # no work of its own: since it took the item
+    silent = now - since
+    if limit and since and silent >= limit and now - lane.heartbeat < limit:
         said = fmt_age(silent, "h")
         return replace(
             lane,
