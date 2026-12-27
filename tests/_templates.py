@@ -94,8 +94,8 @@ def installed_project(dest: Path, *steps: list[str]) -> Path:
     shutil.copytree(template, dest, symlinks=True)
     for stale in (dest / ".ddflow").glob("index.db*"):
         stale.unlink()  # an index is derived: the copy makes its own
-    if (dest / ".git" / "worktrees").is_dir():
-        subprocess.run(["git", "-C", str(dest), "worktree", "repair"], check=True)
+    # Linked worktrees name each other by path, so this is all they need; `git worktree repair`
+    # here would follow the template's paths and rewrite the template's own files.
     _point_at(dest, template)
     return dest
 

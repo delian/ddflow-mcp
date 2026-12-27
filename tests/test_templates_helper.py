@@ -123,3 +123,25 @@ def test_a_forgotten_build_is_never_built_over(tmp_path):
     T.forget()
     T.installed_project(tmp_path / "b", *STEPS)
     assert T.built(*STEPS) != first and not (tmp_path / "b" / "left-over").exists()
+
+
+def test_a_recipe_with_a_worktree_leaves_the_template_alone(tmp_path):
+    """A claimed item has a linked worktree, whose two git files name each other by path."""
+    T.forget()
+    steps = (["task", "add", "T1", "--title", "one", "--globs", "a.txt"], ["claim", "T1"])
+    T.installed_project(tmp_path / "a", *steps)
+    template = T.built(*steps)
+    link = Path(".ddflow") / "worktrees" / "T1" / ".git"
+    for name in ("a", "b"):
+        if name == "b":
+            T.installed_project(tmp_path / "b", *steps)
+        copy = tmp_path / name
+        assert (template / link).read_text().count(f"{template}/.git/") == 1
+        assert f"{copy}/.git/" in (copy / link).read_text()
+        common = subprocess.run(
+            ["git", "-C", str(copy / link.parent), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert Path(common) == copy / ".git"
