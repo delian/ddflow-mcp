@@ -111,7 +111,8 @@ def test_a_person_keeps_force_and_an_approval_is_an_agents_route(proj):
     code, _o, err = run_cli(
         proj, "complete", "T1", "--model", "claude-opus-4", "--approval", "request"
     )
-    assert code == 3 and "agent's route" in err
+    assert code == 3 and "approvals ask" in err  # filed for the person, nothing done
+    assert _state(proj).items["T1"].state != "done"
     code, out, err = run_cli(proj, "complete", "T1", "--model", "claude-opus-4", "--force")
     assert code == 0, (out, err)
 

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run_human(repo: Path, *argv: str) -> tuple[int, str, str]:
     """The CLI as a PERSON at their own terminal: no agent identity, no harness marker."""
     env = {k: v for k, v in os.environ.items() if k not in ("DDFLOW_AGENT", "CLAUDECODE")}
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = seam.pythonpath(str(ROOT))
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), *argv],
         capture_output=True,
@@ -222,7 +223,7 @@ def test_a_lock_survives_a_plain_disable(proj):
 
 
 def test_the_harness_marker_alone_is_an_agent(proj):
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "CLAUDECODE": "1"}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(str(ROOT)), "CLAUDECODE": "1"}
     env.pop("DDFLOW_AGENT", None)
     p = subprocess.run(
         [
@@ -477,7 +478,7 @@ def _on_a_terminal(repo: Path, *argv: str) -> int:
     import pty
 
     env = {k: v for k, v in os.environ.items() if k not in ("DDFLOW_AGENT", "CLAUDECODE")}
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = seam.pythonpath(str(ROOT))
     master, slave = pty.openpty()
     try:
         p = subprocess.run(

@@ -14,8 +14,8 @@ import re
 from pathlib import Path
 
 import pytest
+from _cli_helpers import count_starts, run_cli_each, run_setup
 
-from tests.conftest import run_cli
 from tests.pin_norm import stable
 
 TABLE = Path(__file__).parent / "data" / "uc_surf_knowledge_pin.json"
@@ -156,9 +156,7 @@ SCENARIOS = [
 
 
 def _seeded(repo: Path) -> None:
-    for argv in SEED:
-        code, out, err = run_cli(repo, *argv, agent="pin")
-        assert code == 0, (argv, out, err)
+    run_setup(repo, *(["--agent", "pin", *argv] for argv in SEED))
 
 
 def _norm(text: str, repo: Path) -> str:
@@ -168,22 +166,26 @@ def _norm(text: str, repo: Path) -> str:
 
 def _table(repo: Path) -> dict[str, list]:
     _seeded(repo)
+    calls = [
+        [*json_flag, *argv]
+        for argv, modes in SCENARIOS
+        for mode, json_flag in (("h", ()), ("j", ("--json",)))
+        if mode in modes
+    ]
+    answers = run_cli_each(repo, [["--agent", "pin", *call] for call in calls])
     rows: dict[str, list] = {}
-    for argv, modes in SCENARIOS:
-        for json_mode in (False, True):
-            if ("j" if json_mode else "h") not in modes:
-                continue
-            full = (("--json",) if json_mode else ()) + argv
-            code, out, err = run_cli(repo, *full, agent="pin")
-            key = " ".join(full)
-            while key in rows:  # a scenario repeated after a state change is a second row
-                key += " (again)"
-            rows[key] = [code, _norm(out, repo), _norm(err, repo)]
+    for call, (code, out, err) in zip(calls, answers, strict=True):
+        key = " ".join(call)
+        while key in rows:  # a scenario repeated after a state change is a second row
+            key += " (again)"
+        rows[key] = [code, _norm(out, repo), _norm(err, repo)]
     return rows
 
 
-def test_the_executor_commands_print_what_the_handwritten_ones_did(repo: Path) -> None:
+def test_the_executor_commands_print_what_the_handwritten_ones_did(repo: Path, monkeypatch) -> None:
+    starts = count_starts(monkeypatch)
     got = _table(repo)
+    assert len(starts) == 2, "one process a command passed the 420 s of a test on a busy host"
     if os.environ.get("U1_PIN_RECORD"):
         TABLE.parent.mkdir(exist_ok=True)
         TABLE.write_text(json.dumps(got, indent=1, sort_keys=True) + "\n")

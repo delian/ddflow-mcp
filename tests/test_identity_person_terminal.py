@@ -21,6 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 from conftest import run_cli
 
@@ -45,7 +46,7 @@ def person_env() -> dict[str, str]:
     no declared identity and no token."""
     drop = {"DDFLOW_AGENT", "DDFLOW_TOKEN", *ID.HARNESS_MARKERS, *HR.session_env_vars()}
     env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith("DDFLOW_")}
-    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONPATH"] = seam.pythonpath(str(ROOT))
     assert HR.session_fingerprint(env) == ""
     return env
 
