@@ -388,7 +388,7 @@ def start(shim: Shim, handed: dict[str, Any] | None, stdin: Any, stdout: Any) ->
         except (ValueError, KeyError, TypeError):
             log("hard restart: the connection's state could not be taken over: restart your agent")
         else:
-            ST.forget(shim.repo)  # the record names the code of the process before
+            ST.forget(shim.repo, tools=False)  # the record names the code of the process before
             early = not r.trial and r.told is not None  # the client knows an interface
     shim.out = stdout
     lines = _arm(shim, stdin)
