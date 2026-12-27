@@ -168,6 +168,30 @@ def test_calls_at_the_same_moment_say_it_once(proj, monkeypatch, every, looks): 
     assert sum(bool(t) for t in said) == 1 and len(seen) == looks
 
 
+def test_a_call_that_waited_for_its_turn_still_looks(proj, monkeypatch):  # noqa: F811
+    """B73de495eef: the turn is timed when it is taken. A call that read the clock and was then
+    overtaken had a time before the other's look, which is less than 0 s ago: it did not look."""
+    run_cli(proj, "config", "mcp.stale_check_every_s", "0", "--local")
+    seen, turn = [], threading.Lock()
+    monkeypatch.setattr(MU, "_server_row", seen.append)
+    MU._SAID.clear()
+    first, other = Server(proj), Server(proj)
+    first.connection = other.connection = "c-1"
+
+    class Overtaken:
+        def __enter__(self):
+            monkeypatch.setattr(MU, "_SAYING", turn)
+            MU.footer(other, 0)
+            turn.acquire()
+
+        def __exit__(self, *_exc):
+            turn.release()
+
+    monkeypatch.setattr(MU, "_SAYING", Overtaken())
+    MU.footer(first, 0)
+    assert seen == [other, first]
+
+
 def test_a_call_run_in_a_process_of_its_own_leaves_the_footer_to_the_next_one(proj):  # noqa: F811
     """A long tool runs in a new process, which cannot know what this connection was told."""
     broken_list(proj)

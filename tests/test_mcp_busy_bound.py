@@ -541,7 +541,7 @@ srv = Server(repo, agent=name)
 srv._first_call_done = True
 busy = worst = 0
 for i in range(n):
-    give_up = time.monotonic() + 90
+    give_up = time.monotonic() + 240  # the lock is held until the last lane has met it
     while True:
         t0 = time.monotonic()
         out = srv.handle({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
@@ -551,6 +551,8 @@ for i in range(n):
         if not out.get("_meta", {}).get("busy"):
             break
         busy += 1
+        if busy == 1:
+            print("met the lock", flush=True)
         assert out["_meta"]["retry_in_s"] >= 1 and out["content"][0]["text"].startswith("busy: ")
         if time.monotonic() > give_up:
             sys.exit("starved")
@@ -565,24 +567,31 @@ def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
     """Four lane processes write while a fifth holds the lock for longer than the bound: calls
     are refused as busy, retried, and every record lands once, none twice, none lost."""
     lanes, each = 4, 3
-    with _held(project, for_s=12):  # long enough for every lane's interpreter to start under it
-        procs = [
-            subprocess.Popen(
-                [sys.executable, "-c", _LANE, str(project), f"lane{k}", str(each)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                cwd=Path(__file__).resolve().parents[1],
-            )
-            for k in range(lanes)
-        ]
-        try:
-            outs = [p.communicate(timeout=240) for p in procs]
-        finally:  # a hung lane must not outlive the test and hold the lock for the next one
-            for p in procs:
-                if p.poll() is None:
-                    p.kill()
-                    p.communicate()
+    procs: list[subprocess.Popen] = []
+    hung = threading.Timer(240, lambda: [p.kill() for p in procs])  # ends the reads below as well
+    hung.start()
+    try:
+        with _held(project):  # until every lane has met it: a fixed time ended before they started
+            for k in range(lanes):
+                procs.append(
+                    subprocess.Popen(
+                        [sys.executable, "-c", _LANE, str(project), f"lane{k}", str(each)],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        cwd=Path(__file__).resolve().parents[1],
+                    )
+                )
+            met = [p.stdout.readline().strip() for p in procs]
+        hung.cancel()
+        outs = [p.communicate(timeout=240) for p in procs]
+    finally:  # a hung lane must not outlive the test and hold the lock for the next one
+        hung.cancel()
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+    assert met == ["met the lock"] * lanes, outs
     assert all(p.returncode == 0 for p in procs), outs
     stats = [json.loads(out.splitlines()[-1]) for out, _ in outs]
     assert all(s["busy"] for s in stats), stats  # every lane met the held lock
