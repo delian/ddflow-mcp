@@ -512,3 +512,13 @@ def test_who_does_not_get_the_lanes_lock_writes_no_state(tmp_path, capsys):
         assert daemon.serve(path, ports=SimpleNamespace()) == 1
     assert SP.read_state(tmp_path) is None
     assert "still running" in capsys.readouterr().err
+
+
+def test_a_lock_that_cannot_be_opened_is_said_at_once(tmp_path):
+    """The launcher would wait its whole time for a state that nobody writes."""
+    SP.ensure_folder(tmp_path)
+    path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
+    (tmp_path / SP.ALIVE).mkdir()
+    assert daemon.serve(path, ports=SimpleNamespace()) == 1
+    state = SP.read_state(tmp_path)
+    assert state["status"] == "failed" and "IsADirectoryError" in state["reason"]

@@ -344,3 +344,21 @@ def test_two_that_find_the_same_stale_socket_come_one_after_the_other(tmp_path, 
     second[0].join(10)
     assert first.reachable() and isinstance(got[0], StreamError), got
     first.close()
+
+
+@pytest.mark.parametrize("broken", ["socket", "folder", "bind"])
+def test_a_socket_that_cannot_be_made_leaves_nothing_open(tmp_path, monkeypatch, broken):
+    def fails(*_a, **_k):
+        raise OSError(24, "too many open files")
+
+    before = sorted(Path("/proc/self/fd").iterdir())
+    with monkeypatch.context() as m:
+        if broken == "socket":
+            m.setattr(D.socket, "socket", fails)
+        elif broken == "folder":
+            m.setattr(D, "open_folder", fails)
+        else:
+            m.setattr(D, "_address", fails)
+        with pytest.raises(StreamError):
+            D.UnixEndpoint().listen(str(tmp_path / "s"))
+    assert sorted(Path("/proc/self/fd").iterdir()) == before and not list(tmp_path.iterdir())

@@ -172,7 +172,9 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
             "folder was deleted, it ends once nobody has been attached to it for "
             "[pty_sup].stop_grace_s\n"
         )
-        return 1
+    except _START_FAILURES as exc:  # the lock cannot be had by anybody
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
+    return 1
 
 
 def _serve_or_say(spec: SP.Spec, work: Path, ports: Ports) -> int:
