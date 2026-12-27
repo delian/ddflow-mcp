@@ -112,15 +112,17 @@ def test_an_older_function_that_lacks_a_new_argument_is_two_versions_too(package
     assert "surface_contests()" in got.stderr
 
 
-@pytest.mark.parametrize("words", [["status"], ["hooks", "prompt"]])
+@pytest.mark.parametrize("words", [["status", "--json"], ["--repo", ".", "hooks", "prompt"]])
 @pytest.mark.parametrize("part", ["surfaces/being_updated.py", "mcpshim/stale.py"])
 def test_the_answer_itself_may_be_torn(package, torn, repo, part, words):
     torn(*AT_START)
-    torn(part, "def answer" if "being" in part else "def written_since")
+    torn(part, "def reason" if "being" in part else "def written_since")
     got = _run(package, repo, *words)
     assert "Traceback" not in got.stderr, got.stderr
-    assert got.returncode == (1 if words[0] == "hooks" else 2)
+    assert got.returncode == (1 if "hooks" in words else 2)
     assert "being updated" in got.stderr and "refusal_body" in got.stderr
+    if "--json" in words:
+        assert "being updated" in json.loads(got.stdout)["refusal"]["reason"]
 
 
 def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
@@ -145,9 +147,10 @@ def test_the_same_error_in_code_nobody_is_writing_is_a_fault_as_before(package, 
     assert got.returncode == 1 and "Traceback" in got.stderr
 
 
-def test_a_hook_keeps_its_exit_code(package, torn, repo):
+@pytest.mark.parametrize("before", [[], ["--json"], ["--repo", "."]])
+def test_a_hook_keeps_its_exit_code(package, torn, repo, before):
     """Exit 2 of a hook means "block" to a harness: that is not this message's to decide."""
     torn(*AT_START)
-    got = _run(package, repo, "hooks", "prompt")
+    got = _run(package, repo, *before, "hooks", "prompt")
     assert got.returncode == 1 and "Traceback" not in got.stderr
     assert "being updated" in got.stderr

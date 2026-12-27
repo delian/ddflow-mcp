@@ -6,17 +6,32 @@ import importlib
 import sys
 
 
+def _is_hook(typed: list[str]) -> bool:
+    """Is the command `hooks`, behind global options and their values? Nothing can parse it now."""
+    before = typed[: typed.index("hooks")] if "hooks" in typed else ["other"]
+    return all(w[:1] == "-" or p[:1] == "-" for p, w in zip(["", *before], before, strict=False))
+
+
 def _two_versions(exc: BaseException, typed: list[str], started: int, begun: bool) -> int | None:
-    """What `being_updated.answer` says; when that cannot be loaded either, the code is torn."""
+    """Say that this command met two versions of ddflow's code; its exit code, None when it did not.
+    Here and not in `being_updated`, which may be torn too: then that is the answer."""
     try:
         torn = importlib.import_module("ddflow.surfaces.being_updated")
-        return torn.answer(exc, typed, started, begun)
+        why = torn.reason(exc, started, begun)
     except (ImportError, SyntaxError, AttributeError, TypeError) as also:
-        sys.stderr.write(
-            f"ddflow: its own code does not load, as while it is being updated ({exc}; {also}). "
-            "Run it again in a few seconds; part of its work may be done.\n"
+        why = (
+            f"ddflow's own code does not load, as while it is being updated ({exc}; {also}). Run it "
+            "again in a few seconds; part of its work may be done, so look first."
         )
-        return 1 if typed[:1] == ["hooks"] else 2  # 2 would tell a harness to block
+    if not why:
+        return None
+    sys.stderr.write(f"ddflow: {why}\n")
+    # `core.outcome` NOTHING, "could not run"; a hook keeps FAIL, since 2 tells a harness to block.
+    code, outcome = (1, "failed") if _is_hook(typed) else (2, "nothing")
+    if "--json" in typed:
+        body = {"refusal": {"reason": why, "outcome": outcome, "exit": code}}
+        sys.stdout.write(importlib.import_module("json").dumps(body) + "\n")
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
