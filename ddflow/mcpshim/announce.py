@@ -18,7 +18,8 @@ The capability is learned by `Observations` (D-soft-upgrade-capability): unknown
 ONE `tools/list` re-fetch within `observe_timeout_s` of the notification; unknown -> ignores only
 after `silent_sessions` silent notifications in DIFFERENT sessions; a later re-fetch overrides. A
 handshake probe is never a gate: its result is stored only as `probe-silent`, which counts for
-nothing. A verified or source table row is never overwritten by silence.
+nothing. A verified or source table row that applies to the client's version is never overwritten
+by silence; the silent sessions are kept, and `ddflow doctor` tells of them (`mcpshim.observe`).
 
 Stdlib only, no clock: every wait is a `threading.Timer`. The shim reaches this module through
 `of(shim)` and `Announcer.intercept` (one call per client message); `swap` calls `on_swap`.
@@ -51,7 +52,6 @@ META_INFO = "io.modelcontextprotocol/clientInfo"
 PROBE_SILENT = "probe-silent"
 MAX_SUBSCRIPTIONS = 8
 DEFAULT_DEBOUNCE = (0.1, 1.0)
-_TRUSTED = ("verified", "source")
 
 
 def debounce_for(info: Any) -> tuple[float, float]:
@@ -116,11 +116,11 @@ class Observations:
             )
 
     def silent(self, info: Any, session: str) -> None:
-        """A notification got no re-fetch. Ignores needs `need` distinct sessions."""
-        entry = C.lookup(info)
-        if entry and entry.list_changed == C.HONOURS and entry.source in _TRUSTED:
+        """A notification got no re-fetch. Ignores needs `need` distinct sessions. A client its
+        table row vouches for never gets there: its silent sessions are kept, for doctor to tell."""
+        vouched = C.vouched(info)
+        if vouched:
             log("observation contradicts a verified table row; the row stands")
-            return
 
         def change(cur: dict[str, Any]) -> dict[str, Any] | None:
             if cur.get("state") == C.HONOURS:
@@ -128,7 +128,7 @@ class Observations:
             sessions = list(cur.get("sessions") or [])
             if session not in sessions:
                 sessions.append(session)
-            ign = len(sessions) >= self.need
+            ign = len(sessions) >= self.need and not vouched
             return {
                 **cur,
                 "sessions": sessions,

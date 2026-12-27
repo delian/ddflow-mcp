@@ -19,8 +19,8 @@ follows:
   (`MAX_AGE_DAYS` after `checked`) to unknown, because a client can drop support; an `ignores`
   row does not (the safe reading outlives the evidence).
 
-Consumers: `ddflow harness show` (api/harness.py) today; the shim (SU-shim) and the announcement
-(SU-announce) next.
+Consumers: `ddflow harness show` (api/harness.py), the announcement (`mcpshim.announce`) and the
+report of what was observed (`mcpshim.observe`).
 Prompts' `list_changed` is never relied on. The harness link (`harness`) names the descriptor in
 `ddflow/harnesses/` of the same agent, so the two can be joined without a second copy of the data.
 """
@@ -343,6 +343,10 @@ ENTRIES: tuple[Entry, ...] = (
     ),
 )
 
+#: The client of a Qwen Code session: its name ends with the server's, so no row can hold it.
+QWEN_SESSION = "qwen-cli-mcp-client-"
+#: A row that is not its agent's own, as the agent's other versions behave differently.
+_SAME_AGENT = {"qwen-code-mcp-client": "qwen"}
 _BY_NAME = {n: e for e in ENTRIES for n in (e.key, *e.names)}
 
 
@@ -350,6 +354,14 @@ def by_harness(harness_id: str) -> Entry | None:
     """The main row of the agent whose descriptor is `ddflow/harnesses/<id>.toml`: the first row
     that names it (Cursor has an IDE row and a CLI row)."""
     return next((e for e in ENTRIES if e.harness == harness_id), None)
+
+
+def harness_of(name: str) -> str:
+    """The descriptor id of the agent a client of this name belongs to, "" when none is known."""
+    if _name({"name": name}).startswith(QWEN_SESSION):
+        return "qwen"
+    entry = lookup({"name": name})
+    return entry.harness or _SAME_AGENT.get(entry.key, "") if entry else ""
 
 
 def version_tuple(text: object) -> tuple[int, ...] | None:
@@ -403,6 +415,16 @@ def effective(entry: Entry, version: object, today: date) -> str:
             return UNKNOWN
         return entry.list_changed if age <= MAX_AGE_DAYS else UNKNOWN
     return entry.list_changed
+
+
+def vouched(client_info: object, today: date | None = None) -> bool:
+    """Whether evidence of the code (probed, or read in the source) says that this version of the
+    client honours the notice. Silence alone does not overrule that."""
+    entry = lookup(client_info)
+    if entry is None or entry.source not in ("verified", "source"):
+        return False
+    version = client_info.get("version") if isinstance(client_info, dict) else None
+    return effective(entry, version, today or date.today()) == HONOURS
 
 
 def capability(
