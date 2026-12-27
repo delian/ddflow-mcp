@@ -178,6 +178,10 @@ def describe(files: list[str]) -> str:
 
 #: Where each running shim says what source its worker started on (git-ignored, derived).
 REGISTRY = Path(".ddflow") / "local" / "mcp-servers"
+#: In the same directory: which shim code `ddflow upgrade` asked the running shims to restart on,
+#: one stamp per line. A stamp and no pid: a shim compares it with what is on disk, so code that
+#: came after the command is not covered, and asking twice is asking once.
+ASKED = "restart-asked"
 #: Most sibling records a write looks at (dead ones are dropped): a bound, never a quota.
 MAX_RECORDS = 64
 
@@ -200,8 +204,22 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _put(where: Path, name: str, text: str) -> None:
+    """Write a file of the registry whole or not at all: others read it at any moment."""
+    tmp = where / f".{name}.{os.getpid()}.tmp"
+    with tmp.open("w", encoding="utf-8") as out:
+        out.write(text)
+    tmp.replace(where / name)
+
+
 def record(
-    repo: Path | str, src_root: Path | str, files: Scan, swap: bool, own: Scan, refused: str = ""
+    repo: Path | str,
+    src_root: Path | str,
+    files: Scan,
+    swap: bool,
+    own: Scan,
+    refused: str = "",
+    restart: int = 0,
 ) -> None:
     """Say, for `ddflow doctor`, which source this shim's current worker started on and which
     code the shim itself (`own`) runs. Never raises (a courtesy), writes atomically, and drops
@@ -219,13 +237,29 @@ def record(
             "swap": swap,
             "shim": stamp(own),
             "refused": refused,  # why the shim could not restart itself ("": it did not try)
+            "restart": restart,  # whether it may: `limits.RESTART_*` (0: off)
         }
-        tmp = where / f".{os.getpid()}.tmp"
-        with tmp.open("w", encoding="utf-8") as out:
-            out.write(json.dumps(data))
-        tmp.replace(where / f"{os.getpid()}.json")
+        _put(where, f"{os.getpid()}.json", json.dumps(data))
     except OSError:
         pass
+
+
+def ask(repo: Path | str, stamps: set[str]) -> None:
+    """Ask every shim that was told to wait for it ([mcp].shim_hard_restart = on_upgrade) to
+    restart on the code with one of these `stamps`. Replaces what was asked before. OSError when
+    it cannot be written."""
+    where = Path(repo) / REGISTRY
+    where.mkdir(parents=True, exist_ok=True)
+    _put(where, ASKED, "\n".join(sorted(stamps)[:MAX_RECORDS]))
+
+
+def asked(repo: Path | str, own: str) -> bool:
+    """Whether `ddflow upgrade` asked for a restart on the shim code with the stamp `own`."""
+    try:
+        with (Path(repo) / REGISTRY / ASKED).open("rb") as f:
+            return own.encode() in f.read(MAX_RECORDS * 16).splitlines()
+    except OSError:
+        return False
 
 
 def forget(repo: Path | str) -> None:
@@ -248,7 +282,8 @@ def _read(path: Path, pid: int) -> dict | None:
     # `shim` and `refused` came later: a record without them is an older shim's, not a damaged one
     late = all(isinstance(data.get(k, ""), str) for k in ("shim", "refused"))
     texts = all(isinstance(data.get(k), str) for k in ("stamp", "src_root"))
-    return data if late and texts and isinstance(data.get("swap"), bool) else None
+    kinds = isinstance(data.get("swap"), bool) and type(data.get("restart", 0)) is int
+    return data if late and texts and kinds else None
 
 
 def survey(repo: Path | str) -> tuple[list[dict], list[int], int]:
@@ -294,7 +329,9 @@ def record_worker(shim, worker) -> None:
         files = vars(shim).get("served_src")
         if files is not None:
             swap = bool(shim.lim["stale_swap"])
-            record(shim.repo, shim.src_root, files, swap, shim.own, shim.restart.refused)
+            r = shim.restart
+            may = shim.lim["hard_restart"]
+            record(shim.repo, shim.src_root, files, swap, shim.own, r.refused, may)
 
 
 def note_own(shim) -> bool:
@@ -302,11 +339,15 @@ def note_own(shim) -> bool:
     bring that in, so the client must start a new shim."""
     now = stamp(own_scan(shim.src_root))
     old = now != stamp(shim.own)
-    auto = shim.restart.auto()
+    willing = shim.restart.willing(now)
     if old and not shim.own_said:
-        todo = "it restarts itself once idle" if auto else "restart your agent to run the new shim"
+        todo = "restart your agent to run the new shim"
+        if willing:
+            todo = "it restarts itself once idle"
+        elif shim.restart.waits():
+            todo = "it restarts itself after `ddflow upgrade --apply`"
         log(f"the shim's own code changed: {todo}")
     shim.own_said = shim.own_said or old
-    if old and auto:
+    if old and willing:
         shim.restart.noticed(now)
     return old
