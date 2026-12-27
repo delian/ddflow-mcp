@@ -164,7 +164,7 @@ class Announcer:
             store, silent_sessions=int(lim.get("observe_silent_sessions", 2))
         )
         self.session = secrets.token_hex(8)
-        #: `capabilities.tools.listChanged` of the `initialize` answer; None: it did not say.
+        #: `capabilities.tools.listChanged` of the `initialize` or `server/discover` answer; None: not said.
         self.offered: bool | None = None
         self.lock = threading.RLock()
         self.modern = False

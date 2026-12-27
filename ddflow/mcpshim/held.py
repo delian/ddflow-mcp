@@ -46,6 +46,10 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
         if (a := vars(shim).get("announcer")) is not None:
             a.offered = _offered(result)
         return ST.hold(shim.repo, None)  # a client that starts anew holds no list
+    if "supportedVersions" in result:  # `server/discover`, the same for the 2026-07-28 protocol
+        if (a := vars(shim).get("announcer")) is not None:
+            a.offered = _offered(result)
+        return
     if not isinstance(result.get("tools"), list):
         return
     if "nextCursor" in result:
@@ -78,7 +82,7 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
 
 
 def _offered(result: dict[str, Any]) -> bool | None:
-    """Whether this `initialize` answer says that changes of the tools are announced."""
+    """Whether this `initialize` or `server/discover` answer says that changes of the tools are announced."""
     caps = result.get("capabilities")
     tools = caps.get("tools") if isinstance(caps, dict) else None
     said = tools.get("listChanged") if isinstance(tools, dict) else None

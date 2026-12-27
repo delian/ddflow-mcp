@@ -288,6 +288,8 @@ class Restart:
             with AN.of(s).lock, s.out_lock, s.lock:  # nobody is writing, nobody will
                 if s.gone or self.busy():
                     return  # (a late notification opened one: look again later)
+                if s.lim["hard_restart"] == OFF:
+                    return  # turned off since it was decided: `_advance` says so
                 if ST.stamp(ST.own_scan(s.src_root)) != now:
                     return  # changed again since the try: try that
                 if not ST.own_settled(s.src_root):
@@ -440,7 +442,8 @@ def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:
     (B491003f1d3)."""
     w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
     if known := clamp(frame.get("limits")):  # the settings of now; ours may be from an old snapshot
-        shim.lim = {**DEFAULTS, **known}
+        with shim.lock:  # `replace` looks at it last of all, under this lock
+            shim.lim = {**DEFAULTS, **known}
     if shim.restart.told not in (None, w.digest):
         shim.snapshot = None
     w.ready.set()

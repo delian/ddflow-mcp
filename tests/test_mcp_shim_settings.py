@@ -237,6 +237,35 @@ def test_a_connection_is_not_told_of_what_it_was_not_offered(tmp_path):
     assert a.enabled, "a server that does not say: the setting decides"
 
 
+def test_a_modern_client_is_offered_it_by_discover(tmp_path):
+    """The 2026-07-28 protocol has no `initialize`: `server/discover` says what is offered."""
+    from ddflow.mcpshim import announce as A
+
+    shim = a_shim(tmp_path, announce=0)
+    shim.out = io.StringIO()
+    a = A.of(shim)
+    ST.hold(tmp_path, {"kept": True})
+    caps = {"tools": {"listChanged": False}}
+    shim.write({"id": 1, "result": {"supportedVersions": ["2026-07-28"], "capabilities": caps}})
+    greet(shim, {"announce": 1})
+    assert a.offered is False and not a.enabled
+    assert list((tmp_path / ST.REGISTRY).glob("*.tools")), "asking again keeps the tools it has"
+
+
+def test_a_restart_turned_off_at_the_last_moment_is_not_done(tmp_path, monkeypatch):
+    """The setting arrives after the shim decided, while the old worker is drained."""
+    shim = a_shim(tmp_path, hard_restart=L.RESTART_AUTO)
+    shim.out = io.StringIO()
+    done = []
+    shim.restart.host = shim.restart.host._replace(replace=lambda *a: done.append(a))
+    monkeypatch.setattr(ST, "own_settled", lambda _root: True)
+    now = ST.stamp(ST.own_scan(shim.src_root))
+    monkeypatch.setattr(RS.RT, "retire", lambda *_a: greet(shim, {"hard_restart": 0}))
+    shim.worker = type("W", (), {"dead": True})()
+    shim.restart.replace(now)
+    assert done == [], "it was turned off meanwhile"
+
+
 @pytest.mark.parametrize("why", ["setting", "initialize"])
 def test_a_notice_that_waits_is_dropped_when_announcing_ends(tmp_path, why):
     """A notice is held a moment, to send one for a burst. What changed by then counts."""
