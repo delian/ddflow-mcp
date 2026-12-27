@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.api import upgrade_live
 from ddflow.mcpshim import shim as SH
+from ddflow.mcpshim import stale as ST
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = str(ROOT / "tests" / "fixtures" / "mcp_shim" / "fake_worker.py")
@@ -323,38 +325,41 @@ def _soon(look, want):
     return got
 
 
+def _classes(c):
+    rows = upgrade_live.servers(c.shim.repo)
+    assert [r["pid"] for r in rows] == [os.getpid()]
+    return [r["class"] for r in rows]
+
+
 def test_a_change_to_the_shims_own_code_stays_flagged_after_the_worker_was_swapped(
     conn, tmp_path, capfd
 ):
-    from ddflow.api.reporting import mcpfresh as MF
-
     (tmp_path / "pkg" / "mcpshim").mkdir(parents=True)
     (tmp_path / "pkg" / "mcpshim" / "shim.py").write_text("S = 1\n")
     c = conn()
     first = c.pid(1)
-    assert MF._stale_shims(c.shim.repo) == []
+    assert _classes(c) == ["current"]
     _shim_code(c, "S = 22\n")
     second = c.pid(2)
     assert second != first, "the worker is swapped as for any change"
-    assert _soon(lambda: MF._stale_servers(c.shim.repo), []) == [], "the worker is current"
-    assert [r["pid"] for r in MF._stale_shims(c.shim.repo)] == [os.getpid()]
+    [rec] = ST.records(c.shim.repo)
+    assert _soon(lambda: ST.records(c.shim.repo)[0]["stamp"], ST.stamp(ST.scan(rec["src_root"])))
+    assert _classes(c) == ["hard"], "the worker is current, the shim is not"
     c.edit()
     c.pid(3)
-    assert len(MF._stale_shims(c.shim.repo)) == 1, "still true after another swap"
+    assert _classes(c) == ["hard"], "still true after another swap"
     assert capfd.readouterr().err.count("the shim's own code changed") == 1, "said once"
     _shim_code(c, "S = 1\n")  # reverted: the running shim is the code on disk again
     c.pid(4)
-    assert _soon(lambda: MF._stale_shims(c.shim.repo), []) == []
+    assert _soon(lambda: _classes(c), ["current"]) == ["current"]
 
 
 def test_a_change_outside_the_shim_does_not_flag_the_shim(conn):
-    from ddflow.api.reporting import mcpfresh as MF
-
     c = conn()
     c.pid(1)
     c.edit()
     c.pid(2)
-    assert MF._stale_shims(c.shim.repo) == []
+    assert _soon(lambda: _classes(c), ["current"]) == ["current"]
 
 
 def test_the_real_shim_watches_the_files_it_runs():

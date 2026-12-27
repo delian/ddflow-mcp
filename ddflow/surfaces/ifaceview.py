@@ -1,5 +1,6 @@
-"""`ifacelive.view` for the two doors of `ddflow upgrade`, loaded at its first use (SU-upgrade-class):
-it brings the MCP server, which the command line and the declarations may not import at their start."""
+"""`ifacelive.view`, loaded at its first use: it brings the MCP server, which the command line and the
+declarations may not import at their start. The command line (`commands.setup`) and the MCP tools
+(`tools._common`) register it with `api.upgrade_live` (SU-upgrade-class, SU-upgrade-say)."""
 
 from __future__ import annotations
 
