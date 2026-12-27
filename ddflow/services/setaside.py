@@ -99,9 +99,14 @@ def _is_folder(at: Path) -> bool:
     return at.is_dir() and not at.is_symlink()
 
 
+def _link_above(top: Path, path: str) -> str:
+    """The link among the folders between ``top`` and ``path``, or "": what is below is not in ``top``."""
+    above = [str(p) for p in Path(path).parents if p != Path()]
+    return next((p for p in reversed(above) if (top / p).is_symlink()), "")
+
+
 def _behind_link(top: Path, path: str) -> bool:
-    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
-    return any((top / p).is_symlink() for p in Path(path).parents if p != Path())
+    return bool(_link_above(top, path))
 
 
 def _holds(top: Path, path: str) -> bool:
@@ -178,6 +183,13 @@ def _found(tree: Path, base: str) -> list[File]:
     changed |= {p for p in loose if _in_the_way(p, wanted)}
     if nested := sorted(p for p in changed if p.endswith("/")):
         raise SetAsideError(f"a repository of its own is in the way of the merge: {nested[0]}")
+    # one that git lists is moved away before anything is put below its name
+    links = {_link_above(tree, p) for p in changed} - {"", *changed}
+    if links:
+        raise SetAsideError(
+            f"{min(links)} is a link that git ignores, in the place of a tracked folder: remove the "
+            "link or bring the folder back first"
+        )
     if flagged := sorted(changed & _flagged(tree)):
         raise SetAsideError(
             f"{flagged[0]} is marked assume-unchanged or skip-worktree, which would be lost: "
@@ -221,11 +233,12 @@ def _drop_empty(folder: Path, top: Path) -> None:
         folder = folder.parent
 
 
-def _clear(at: Path) -> None:
-    """Remove ``at`` when it is a folder that holds no file, only folders like it."""
-    if _is_folder(at):
+def _clear(tree: Path, path: str) -> None:
+    """Remove ``path`` of ``tree`` when it is a folder that holds no file, only folders like it."""
+    at = tree / path
+    if _is_folder(at) and not _behind_link(tree, path):
         for inner in list(at.iterdir()):
-            _clear(inner)
+            _clear(tree, f"{path}/{inner.name}")
         _drop_empty(at, at.parent)
 
 
@@ -247,7 +260,7 @@ def away(tree: Path, base: str, home: Path) -> Aside | None:
                 _move(tree / f.path, aside.folder / "files" / f.path)
                 _drop_empty((tree / f.path).parent, tree)
         for f in files:
-            _clear(tree / f.path)
+            _clear(tree, f.path)
         _checkout(tree, [f for f in files if f.head or f.staged or f.announced])
     except (G.GitError, OSError) as exc:
         left = _undo(aside, tree) if aside.folder.name else []
@@ -447,7 +460,7 @@ def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blo
     at, met = tree / path, folder / "met" / path
     if _behind_link(tree, path):
         raise _Conflict
-    _clear(at)
+    _clear(tree, path)
     if _is_folder(at) or _is_folder(met) or _is_there(at) is not (expected is not None):
         raise _Conflict
     try:

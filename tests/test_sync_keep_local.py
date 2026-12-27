@@ -210,6 +210,23 @@ def test_files_behind_a_link_out_of_the_tree_are_never_touched(repo, tmp_path):
     assert (outside / "x.txt").read_text() == "not ours\n" and (outside / "empty").is_dir()
 
 
+def test_an_ignored_link_in_a_tracked_folders_place_refuses(repo, tmp_path):
+    """Git does not list it, so it would not be moved away, and all below it is outside."""
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    _committed(wt, "lib/x.txt", "tracked\n")
+    _committed(wt, ".gitignore", "/lib\n")
+    _land(repo, "src/a.py")
+    (outside / "x.txt").mkdir(parents=True)  # an empty folder in the place of the tracked file
+    (wt / "lib/x.txt").unlink()
+    (wt / "lib").rmdir()
+    (wt / "lib").symlink_to(outside)
+    (wt / "README.md").write_text("mine\n")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "lib is a link" in out.reason, out.reason
+    assert (outside / "x.txt").is_dir() and (wt / "lib").readlink() == outside
+    assert (wt / "README.md").read_text() == "mine\n" and _folders(repo) == []
+
+
 def test_work_is_not_put_behind_a_link_main_made(repo, tmp_path):
     wt, outside = _claimed(repo), tmp_path / "outside"
     outside.mkdir()
