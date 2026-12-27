@@ -12,6 +12,7 @@ from conftest import run_cli
 from ddflow import api
 from ddflow.config import Config, InvalidValue, repairing
 from ddflow.config import _core as CORE
+from ddflow.config._repair import leave_out
 from ddflow.services import approval as AP
 from ddflow.surfaces import mcp
 
@@ -75,8 +76,11 @@ def test_a_table_of_the_export_settings_is_repaired_too(repo, broken, monkeypatc
     assert 'mode = "whole"' in path.read_text("utf-8")
 
 
-def test_a_setting_the_committed_file_may_not_hold_is_refused_as_before(repo, broken):
-    broken('[agent]\ncapability_verbs = { all = ["*"] }\n')
+@pytest.mark.parametrize("verbs", ['{ all = ["*"] }', "7", '"no table"'])
+def test_a_setting_the_committed_file_may_not_hold_is_refused_as_before(repo, broken, verbs):
+    """Whatever its value: also one of the wrong type."""
+    text = f"[agent]\ncapability_verbs = {verbs}\n"
+    broken(text)
     for words in (["status"], ["config", "lease.ttl_s", "600"]):
         code, _out, err = run_cli(repo, *words)
         assert code == FAILED and "operator-only" in err and "Repair it" not in err, err
@@ -130,3 +134,11 @@ def test_a_bad_environment_value_is_refused_and_names_its_variable(repo, on):
     env = {"DDFLOW_REVIEW_MAX_ROUNDS": "-5"}
     with repairing(on), pytest.raises(InvalidValue, match="correct DDFLOW_REVIEW_MAX_ROUNDS"):
         Config.load(repo, env=env)
+
+
+def test_only_what_a_judged_text_keeps_is_left_out_beside_a_files_values():
+    with repairing():
+        leave_out(InvalidValue("bad"), "a.b", "check", True)
+        for source, kept in (("env", True), ("env", False), ("check", False)):
+            with pytest.raises(InvalidValue):
+                leave_out(InvalidValue("bad"), "a.b", source, kept)

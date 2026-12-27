@@ -35,7 +35,7 @@ def leave_out(exc: InvalidValue, key: str, source: str, kept: bool) -> None:
     ``kept``: it is content that the text being judged only keeps, not what is written."""
     if isinstance(exc, Misplaced):  # no value repairs it, and its refusal says where it belongs
         raise exc
-    if _repairing.get() and (source in _FILES or kept):
+    if _repairing.get() and (source in _FILES or (kept and source == "check")):
         warn_not_in_effect(str(exc))
         return
     if source in _FILES:

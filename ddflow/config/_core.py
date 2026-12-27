@@ -404,10 +404,10 @@ class Config(_SectionFields):
         target = getattr(self, sec)
         key = f"{sec}.{knob}"
         typ = next(f.type for f in fields(target) if f.name == knob)
-        value = _coerce_layer_knob(sec, knob, raw, typ, lenient, source)
         if key in _OPERATOR_ONLY and (source == "file" or layer == "file"):
             if why := _operator_only_refusal(sec, knob, key):
                 raise Misplaced(why)
+        value = _coerce_layer_knob(sec, knob, raw, typ, lenient, source)
         written = value  # what THIS layer says, before any merge: what a note names
         value = _merge_layer(key, getattr(target, knob), value)
         ignored: list[str] = []
