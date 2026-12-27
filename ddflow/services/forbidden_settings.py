@@ -12,6 +12,7 @@ What it cannot read is said in `forbidden_writes`. Ports and adapters: a service
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from fnmatch import fnmatchcase
 from itertools import islice
@@ -42,7 +43,17 @@ def _path(target: str, place: str) -> Path:
     for spelt in _HOMES:
         if target.startswith(spelt):
             return HOST.home_dir() / target[len(spelt) :]
+    for spelt in _HOMES:  # `cd ~/x` before: the place is kept as it was spelt
+        if (at := f"{place}/".rfind(f"/{spelt}")) >= 0:
+            return HOST.home_dir() / f"{place}/"[at + 1 + len(spelt) :] / target
     return Path(place) / target
+
+
+def _is_there(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # it lies where this user may not look, so its content cannot be copied either
+        return False
 
 
 def _is_pattern(path: Path) -> bool:
@@ -58,7 +69,7 @@ def _named(path: Path, those: Iterable[Path]) -> bool:
     return any(
         len(at.parts) == len(spelt) and all(map(_takes, spelt, at.parts))
         for at in those
-        if at.exists()
+        if _is_there(at)
     )
 
 
@@ -72,14 +83,16 @@ def _holds(path: Path, known: AS.Guarded) -> bool:
     spelt, every = AS.absolute(path), (*known.files, *known.dirs)
     if _named(path, [q for at in every for q in (at, *at.parents)]):
         return True
-    there = [at for at in every if at.exists()]
+    there = [at for at in every if _is_there(at)]
     return any(spelt in at.parents or path.resolve() in at.resolve().parents for at in there)
 
 
 def _followed(pattern: Path) -> Iterator[Path]:
     """The files a shell pattern stands for."""
-    every = Path(pattern.anchor).glob(str(pattern.relative_to(pattern.anchor)))
-    return (p for p in every if all(map(_takes, pattern.parts, p.parts)))
+    # `**` is `*` to a shell unless it was told otherwise; a walk of the disk is not for a hook
+    parts = [re.sub(r"\*+", "*", part) for part in pattern.parts]
+    every = Path(parts[0]).glob("/".join(parts[1:]))
+    return (p for p in every if all(map(_takes, parts, p.parts)))
 
 
 def _sources(words: list[str], place: str) -> list[list[Path]]:
@@ -88,7 +101,7 @@ def _sources(words: list[str], place: str) -> list[list[Path]]:
     for word in (w for w in _head(words)[1:] if not w.startswith("-")):
         path = _path(word, place)
         found = islice(_followed(AS.absolute(path)), SEEN) if _is_pattern(path) else [path]
-        out.append([p for p in found if p.exists()])
+        out.append([p for p in found if _is_there(p)])
     return out
 
 
@@ -98,7 +111,7 @@ def _brings(path: Path, sources: list[list[Path]], known: AS.Guarded) -> bool:
     spelt = AS.absolute(path)
     below = [at.relative_to(spelt) for at in (*known.files, *known.dirs) if spelt in at.parents]
     every = [src for found in sources for src in found if AS.absolute(src) != spelt]
-    return any((src / rel).exists() for src in every for rel in below)
+    return any(_is_there(src / rel) for src in every for rel in below)
 
 
 def refusal(

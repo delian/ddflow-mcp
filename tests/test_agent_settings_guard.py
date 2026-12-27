@@ -85,6 +85,9 @@ def test_an_edit_of_one_line_is_refused_too(proj):
         "cd .claude && cp /tmp/x settings.json",
         "echo '{}' > ~/.claude/settings.json",
         "cp /tmp/x $HOME/.claude/settings.json",
+        "cd ~/.claude && echo x > settings.json",
+        "cd $HOME/.claude; rm settings.json",
+        "cd ~ && cd .claude && rm settings.json",
         "cp /tmp/x ${HOME}/.claude.json",
         "cp /tmp/x .kilo/plugin/other.js",
         "rm -rf .kilo/plugin",
@@ -128,6 +131,22 @@ def test_a_pattern_among_the_sources_is_followed(proj, tmp_path):
     (payload / "config.toml").write_text("x = 1")
     for to in (".codex", ".", str(proj)):
         assert _settings_refusal(_call(proj, "Bash", command=command.format(to=to))), to
+
+
+def test_a_source_that_may_not_be_read_is_no_crash(proj, monkeypatch):
+    def denied(self, **_kw):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "exists", denied)
+    words = ["cp", "-r", "/shut/x", "notes"]
+    assert not forbidden_settings.refusal(words, proj, (str(proj),), set())
+
+
+def test_a_double_star_is_one_star_as_in_the_shell(proj, monkeypatch):
+    walked = []
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: walked.append(pattern) or iter(()))
+    forbidden_settings.refusal(["cp", "-r", "/usr/**/x", "y"], proj, (str(proj),), set())
+    assert walked and not [w for w in walked if "**" in w]
 
 
 def test_a_source_that_cannot_be_seen_is_taken_to_bring_them(proj):
