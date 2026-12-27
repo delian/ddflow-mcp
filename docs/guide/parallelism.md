@@ -430,8 +430,9 @@ blocked. `lanes` shows such a lane as `waiting` with the reason under the table,
 and `brief` list them under "Blocked lanes". A lane that paused on such an ask
 holds no slot, but is shown waiting too.
 
-What a `lanes` row says is that lane's own. A free lane waits only for what it asked for or for
-its own item, never for the queue's other blocked items. A lane that ran `ddflow stop` is shown
+What a `lanes` row says is that lane's own. A free lane that has held an item waits only for
+what it asked for or for that item, never for the queue's other blocked items; a lane that never
+held one is looking for work, and is shown waiting on what blocks the queue. A lane that ran `ddflow stop` is shown
 stopped until it starts something again. Harness and model are those of the session writing
 now, and a free lane drops an item or heartbeat older than `[lanes].window_s`. STEP is the gate
 of the item the row shows, with how long its live process has run, or `no live run`; WORK is the

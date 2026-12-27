@@ -197,9 +197,8 @@ def test_the_step_is_of_the_item_the_row_shows(log, cfg):
     log.append("gate.started", "B", {"gate": "ci"})
     _claim(log, "A")
     lane = _lanes(log, cfg)[log.agent_id]
-    assert lane.item in {"A", "B"}
-    if lane.item == "A":
-        assert lane.mid_gate == "" and lane.step != "ci"
+    assert lane.item == "A", lane  # the freshest claim is the row's item
+    assert lane.mid_gate == "" and lane.step != "ci", lane
 
 
 def test_a_run_with_no_live_process_says_so(log, cfg, repo):
@@ -243,3 +242,22 @@ def test_lanes_says_what_it_cannot_see(log, repo):
     assert "harness permission prompt" in out and "stuck or busy" in out
     code, out, _ = run_cli(repo, "lanes", "--json")
     assert "permission prompt" in json.loads(out)["not_visible"]
+
+
+def test_the_lead_view_says_what_it_cannot_see_too(log, repo):
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    code, out, err = run_cli(repo, "lanes", "lead", "--json")
+    assert code == 0, err
+    body = json.loads(out)
+    assert "permission prompt" in body["not_visible"] and "permission prompt" in body["text"]
+
+
+def test_a_repeated_request_of_one_ask_is_named_once(log, cfg, repo):
+    _task(log, "A")
+    _claim(log, "A")
+    _ask(log, "Q1", "A")
+    _ask(log, "Q1", "A")
+    log.append("item.paused", "A", {"note": "waiting", "by": log.agent_id})
+    _release(log, "A")
+    cfg.schedule.blocked_after_s = 0
+    assert LBL.shown(repo, fold(log.read_all()), cfg, time.time() + 1)["A"].on == ("Q1",)
