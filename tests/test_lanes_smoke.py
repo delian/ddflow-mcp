@@ -11,6 +11,7 @@ import json
 from ddflow.core.events import Event
 from ddflow.services.engines import stream_map
 from ddflow.services.engines.safety import Limits
+from ddflow.services.lanes import ended as EN
 from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import smoke as S
 from ddflow.services.swarm import lanehooks_check as CK
@@ -453,3 +454,31 @@ def test_a_bare_nested_heartbeat_is_not_ddflows_heartbeat():
         {"tool": "heartbeat", "status": "completed", "input": {}}
     ]
     assert S._heartbeat(S.read_stream([json.dumps(line)]).calls).status == S.FAILED
+
+
+# --- opencode 2.x counts tokens in parts, with no total (B-opencode-stream-no-token-total) ---
+
+PARTS = {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 7, "write": 3}}
+
+
+def _finish(tokens):
+    return json.dumps({"type": "step_finish", "part": {"reason": "stop", "tokens": tokens}})
+
+
+def test_token_parts_are_summed_for_the_smoke_reader_and_the_lane_record():
+    lines = [_finish(PARTS), _finish(PARTS)]
+    assert S.read_stream(lines).tokens == 270
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    assert EN.usage_of(stream_map.map_stream(lines, rules)).tokens == {"total": 270}
+
+
+def test_a_total_is_taken_as_it_is_and_its_parts_are_not_added_again():
+    line = _finish({**PARTS, "total": 135})
+    assert S.read_stream([line]).tokens == 135
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    assert EN.usage_of(stream_map.map_stream([line], rules)).tokens == {"total": 135}
+
+
+def test_no_token_count_is_unavailable_never_zero():
+    assert S.read_stream([_finish({})]).tokens is None
+    assert S.read_stream([]).tokens is None

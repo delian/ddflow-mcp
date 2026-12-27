@@ -206,10 +206,20 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
 #: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
 #: the model processed is all four (the packaged claude rules name the cache ones cache_read and
 #: cache_write).
-TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+#: opencode 2.x adds ``reasoning_tokens``, which is not part of its ``output``.
+TOKEN_PARTS = ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read", "cache_write")
+#: Where a ``step_finish`` line of the opencode family keeps them (Kilo and 1.x also a total).
+STEP_TOKEN_PATHS = {
+    "tokens": "part.tokens.total",
+    "input_tokens": "part.tokens.input",
+    "output_tokens": "part.tokens.output",
+    "reasoning_tokens": "part.tokens.reasoning",
+    "cache_read": "part.tokens.cache.read",
+    "cache_write": "part.tokens.cache.write",
+}
 
 
-def _tokens(fields: Mapping[str, Any]) -> float | None:
+def token_count(fields: Mapping[str, Any]) -> float | None:
     """A usage event's token count: its ``tokens`` total, else the sum of its readable
     ``TOKEN_PARTS`` (AA-lane-ended-token-parts), else None (unavailable, never 0)."""
     total = _num(fields.get("tokens"))
@@ -231,7 +241,7 @@ def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage
         fields = getattr(ev, "fields", None)
         fields = fields if isinstance(fields, Mapping) else {}
         if name == "usage":
-            c, t = _num(fields.get("cost")), _tokens(fields)
+            c, t = _num(fields.get("cost")), token_count(fields)
             if c is not None:
                 cost = (cost or 0.0) + c
             if t is not None:
