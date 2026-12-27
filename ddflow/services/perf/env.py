@@ -13,6 +13,9 @@ section that feeds them lands with the perf config task.
 
 Next call: the stamp is read back with ``ddflow perf env`` / MCP ``ddflow_perf action=env``
 once the perf CLI task registers it.
+
+Ports and adapters: every probe reads through an injected `Reader` (the default reads the file
+system), so the cgroup walk is tested without a host.
 """
 
 from __future__ import annotations
@@ -75,21 +78,41 @@ def in_container(exists: Callable[[str], bool] | None = None) -> bool:
     return ex("/.dockerenv") or ex("/run/.containerenv")
 
 
+def _at_ancestors(read: Reader, base: str, path: str, name: str) -> list[str]:
+    """What `name` says at `base` and at every level of `path` below it, where it says anything."""
+    parts = [p for p in path.split("/") if p]
+    levels = ("/".join([base, *parts[:i]]) for i in range(len(parts) + 1))
+    return [t.strip() for level in levels if (t := read(f"{level}/{name}")) and t.strip()]
+
+
 def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMITED_BYTES) -> str:
-    """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits."""
-    seen: list[bool] = []
-    cpu = read("/sys/fs/cgroup/cpu.max")
-    if cpu is not None and cpu.split():
-        seen.append(cpu.split()[0] != "max")
-    mem = read("/sys/fs/cgroup/memory.max")
-    if mem is not None and mem.strip():
-        seen.append(mem.strip() != "max")
-    v1mem = read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-    if v1mem is not None and v1mem.strip().isdigit():
-        seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
-    quota = read("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
-    if quota is not None and quota.strip():
-        seen.append(quota.strip() != "-1")
+    """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits, at the
+    root and every ancestor of this process (a systemd slice carries the quota there)."""
+    # A cgroup line is "id:controllers:/path"; v2 has no controllers and one tree.
+    records = (read("/proc/self/cgroup") or "").splitlines()
+    own = {
+        ctrls: path
+        for ctrls, sep, path in (r.partition(":")[2].partition(":") for r in records)
+        if sep
+    }
+    v1 = {c: path for key, path in own.items() for c in key.split(",") if c}
+    seen = [
+        text.split()[0] != "max"
+        for name in ("cpu.max", "memory.max")
+        for text in _at_ancestors(read, "/sys/fs/cgroup", own.get("", ""), name)
+    ]
+    memory = "/sys/fs/cgroup/memory"
+    seen += [
+        int(text) < v1_unlimited_bytes
+        for text in _at_ancestors(read, memory, v1.get("memory", ""), "memory.limit_in_bytes")
+        if text.isdigit()
+    ]
+    # Co-mounted controllers have their own folder name; `cpu` is usually only an alias to it.
+    seen += [
+        text != "-1"
+        for mount in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct")
+        for text in _at_ancestors(read, mount, v1.get("cpu", ""), "cpu.cfs_quota_us")
+    ]
     if not seen:
         return UNAVAILABLE
     return "limited" if any(seen) else "unlimited"

@@ -340,17 +340,19 @@ ddflow/infra/log/_tier.py
 ddflow/infra/store/__init__.py
   fb736db61680ff7f
 ddflow/infra/store/_fingerprint.py
-  80c0dc15c5d48603
+  30f72591b82f6178
 ddflow/infra/store/_fold_sources.py
   2172919ae27920e6
 ddflow/infra/store/_foldseed.py
   c3bd9fddf88dbfb8
 ddflow/infra/store/_projection.py
-  65f3a49621f156f8
+  ee514ab5a5ab604b
 ddflow/infra/store/_schema.py
-  294c44dc95777de4
+  84e9e59afc7ce41b
 ddflow/infra/store/_search.py
-  0d4d49213fa34892
+  c7f656cb39344869
+ddflow/infra/store/_shardmarks.py
+  cc87deab4cc72677
 ddflow/infra/store/_store.py
   f6379887ffc9c46e
 ddflow/infra/store/_tables.py

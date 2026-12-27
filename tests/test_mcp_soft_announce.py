@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 from _wait import wait_until
 
+from ddflow.api.reporting.mcpfresh import _doctor_notes
 from ddflow.mcpshim import announce as A
 from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import swap as SW
@@ -419,6 +420,60 @@ def test_a_window_that_opens_late_is_still_recorded_as_silence(conn, monkeypatch
     not assume it is there after a fixed drain."""
     monkeypatch.setattr(A, "DEFAULT_DEBOUNCE", (1.2, 2.0))
     test_silence_in_the_window_is_recorded_and_a_late_refetch_overrides(conn)
+
+
+CC = {"name": "claude-code", "version": "2.1.400"}
+
+
+def subscribed(conn, window, **types):
+    """A 2026-07-28 connection of a client its table row vouches for, with a listen stream."""
+    c = conn(limits={"observe_timeout_s": window})
+    rid = c.send(
+        "subscriptions/listen",
+        {
+            "_meta": {**META, "io.modelcontextprotocol/clientInfo": CC},
+            "notifications": types or {"toolsListChanged": True},
+        },
+    )
+    c.recv()
+    c.send("x/y", {"_meta": META})
+    c.reply(c.n)
+    return c, A.of(c.shim), rid
+
+
+def doctor(c):
+    return [n for n in _doctor_notes(c.shim.repo) if "did not list it again" in n]
+
+
+def test_a_subscriber_that_does_not_list_again_is_silent_and_doctor_says_so(conn):
+    for i in range(2):
+        c, ann, _ = subscribed(conn, 0.3)
+        assert doctor(c) == []
+        c.swap()
+        wait_until(lambda ann=ann, n=i + 1: len(ann.observations.raw(CC)["sessions"]) == n)
+        assert ann.unacknowledged is True and ann.capability() == "honours"
+    assert "2.1.400" in doctor(c)[0]
+    c.send("tools/list", {"_meta": META})
+    c.reply(c.n)
+    assert doctor(c) == [] and ann.unacknowledged is False
+
+
+def test_a_subscriber_told_of_prompts_only_is_not_expected_to_list_its_tools(conn):
+    c, ann, _ = subscribed(conn, 0.1, promptsListChanged=True)
+    c.swap()
+    assert methods(c.notes(1.2)) == [PROMPTS]
+    assert ann.watching is False and ann.observations.raw(CC) == {}
+
+
+def test_a_subscriber_that_left_within_the_window_was_not_silent(conn):
+    c, ann, rid = subscribed(conn, 30.0)
+    c.swap()
+    wait_until(lambda: ann.watching)
+    c.send("notifications/cancelled", {"requestId": rid}, notify=True)
+    wait_until(lambda: not ann.subs)
+    ann.wait.cancel()
+    ann.silent()  # the window ends
+    assert ann.observations.raw(CC)["sessions"] == [] and ann.unacknowledged is False
 
 
 def test_no_handshake_probe_exists_in_the_shim_path(conn):

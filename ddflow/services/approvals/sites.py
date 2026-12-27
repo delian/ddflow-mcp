@@ -91,6 +91,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/services/cleanup/force.py:authorise": 1,
     "ddflow/services/phase_complete.py:complete_phase": 1,
     "ddflow/api/record_correct.py:_permission": 1,
+    "ddflow/api/knowledge/event_redact.py:redact_recorded": 1,
     "ddflow/services/gate_accept.py:approve": 1,
     "ddflow/services/approval.py:grant": 1,  # approve.partial and chore.approve share it
     "ddflow/services/reviewer_trust.py:approve": 1,
@@ -471,6 +472,15 @@ SITES: tuple[Site, ...] = (
         "the record, the fields replaced, the reason and the new text (for --secret only its length and the choice, so the ask never carries a digest of a possible secret)",
         ("ddflow/api/record_correct.py:_permission",),
         "ddflow correct <id> --field NAME --text TEXT --reason WHY --approval request|ID",
+    ),
+    Site(
+        "session.redact",
+        "C",
+        T2,
+        L1,
+        "the event and the field to blank (the ask names the event's kind, never the text)",
+        ("ddflow/api/knowledge/event_redact.py:redact_recorded",),
+        "ddflow session redact <event-id> --reason WHY --approval request|ID",
     ),
     Site(
         "review.force",

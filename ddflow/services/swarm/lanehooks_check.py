@@ -52,6 +52,8 @@ from ...services.leases.model import LeaseError
 from . import write_place as WP
 from .tool_calls import (
     SHELL_TOOLS,  # noqa: F401 -- re-exported too
+    UNREADABLE_PATCH,  # noqa: F401 -- re-exported too
+    Unreadable,
     known_read_tools,  # noqa: F401 -- re-exported for the callers of this module
     paths_of,
     shell_tools,
@@ -341,6 +343,8 @@ def verdict(
     ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
+    if unread := next((p for p in paths if isinstance(p, Unreadable)), None):
+        return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)

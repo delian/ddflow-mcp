@@ -22,6 +22,7 @@ from ...api import setup as A
 from ...api import surf_setup as SS
 from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
+from ..ifaceview import client_view
 from ..render import emit_json
 from .hook_run import reply
 
@@ -263,6 +264,7 @@ def cmd_upgrade(a, c: Ctx) -> int:
         resume=bool(getattr(a, "resume", False)),
         on_progress=lambda line: print(line, file=sys.stderr, flush=True),
         agent=c.requested_agent,
+        client_view=client_view(c.repo),
     )
     if c.json:
         payload = _upgrade_payload(a, out, selfup is not None)
@@ -613,9 +615,9 @@ def cmd_adopt(a, c: Ctx) -> int:
         agent=c.requested_agent,
         called_from=c.called_from,
     )
-    if out.exit == FAIL and not out.data.get("actions"):
+    if out.exit != OK and not out.data.get("actions"):  # nothing was written
         print(out.reason, file=sys.stderr)
-        return FAIL
+        return out.exit
     # A REFUSAL with actions is a partial adoption: everything else WAS written, so init
     # and the report still happen -- and then the exit code says it is not done.
     # `setup` already wrote the init files -- the same call `ddflow_setup` makes -- so

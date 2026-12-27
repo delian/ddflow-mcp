@@ -40,6 +40,11 @@ class Settled:
     stray: bool = False  # the refusal is markers that do not pair up, not a prose conflict
 
 
+def as_written(path: Path) -> str:
+    """The text of a file with its own line ends, so that writing it back changes none of them."""
+    return path.read_bytes().decode("utf-8")
+
+
 def _parse(lines: list[str], i: int) -> tuple[int, Hunk] | None:
     """The conflict whose `<<<<<<<` line is ``i``: (index of its `>>>>>>>` line, hunk), or None
     when it is not closed (a new one opens first, or no `=======` and `>>>>>>>` follow)."""
@@ -47,7 +52,7 @@ def _parse(lines: list[str], i: int) -> tuple[int, Hunk] | None:
     theirs: list[str] = []
     side, sep = ours, False
     for j in range(i + 1, len(lines)):
-        ln = lines[j].rstrip("\n")
+        ln = lines[j].rstrip("\r\n")
         if ln.startswith("<<<<<<< "):
             return None
         if ln.startswith("||||||| ") and not sep:
@@ -149,7 +154,7 @@ def settle_files(repo: Path, files: list[str]) -> list[Settled]:
         paths = sorted(p for p in base.rglob("*") if p.is_file()) if base.is_dir() else [base]
         for p in paths:
             try:
-                text = p.read_text("utf-8")
+                text = as_written(p)
             except (OSError, UnicodeDecodeError):
                 continue
             if "<<<<<<< " not in text and ">>>>>>> " not in text:

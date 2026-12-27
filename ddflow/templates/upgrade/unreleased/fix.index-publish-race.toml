@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "index-schema-13-restart-sessions"
+why = "Every search wrote to the search index it read. One that was still running when a new index was swapped in left the new file damaged for every reader: database disk image is malformed (bug B-IDX-publish-race)."
+effect = "Reading never writes to the index, and a finished index is one file. The index has a new key, so each clone rebuilds it once, on the next command that needs it. Two indexes may lie side by side for a while: the default cap DDFLOW_INDEX_MAX_MB is 2048 MB instead of 1024. RESTART long-running sessions (MCP servers, lanes) after the upgrade: an older ddflow still running keeps the old cap, and on a large project deletes the new index whenever it updates its own. Nothing to migrate; deleting .ddflow/index.db* is always safe."
+impact = "additive"

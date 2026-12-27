@@ -1,3 +1,4 @@
 [exempt]
 "ddflow/mcpshim/stale.py:MAX_FILES" = 'a structural bound on the python files one source scan looks at (r-bounded-everything), far above the package size; not a workload setting'
 "ddflow/mcpshim/stale.py:MAX_RECORDS" = 'a structural bound on the shim records one registry write or read looks at (r-bounded-everything), not a workload setting'
+"ddflow/mcpshim/stale.py:MAX_HELD_BYTES" = 'a structural bound on the tool list the shim keeps for one client (r-bounded-everything), several times the size of the longest list ddflow can give'
