@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "lane-brief-names-silence-bound"
+why = "A headless lane ran a long ci in the foreground and was stopped for silence, three times (bug B88c7829b39)."
+effect = "The kilo and opencode lane instructions now say that a silent lane is stopped after [lanes].run_idle_s seconds and that a long run goes through `ddflow job run` with short waits."
+impact = "additive"

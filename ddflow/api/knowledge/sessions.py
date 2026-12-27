@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -421,8 +422,11 @@ def session_redact(
     field: str = "text",
     reason: str = "",
     agent: str = "",
+    spend: Callable[[Any], O.Outcome | None] | None = None,
 ) -> O.Outcome:
-    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+    """Redact one free-text field of an uncommitted event in place, keeping log validity.
+    ``spend`` is asked under the log's lock when nothing else stands in the way of the rewrite:
+    its refusal is the answer, and an approval is spent only on a rewrite that follows."""
 
     log, _cfg, _st = _load(repo, agent)
     # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
@@ -459,6 +463,8 @@ def session_redact(
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
             return refusal
+        if spend is not None and (refused := spend(log)) is not None:
+            return refused
         redacted = None
         for _ in range(len(shards)):
             if log._find_event(event_id) is None:

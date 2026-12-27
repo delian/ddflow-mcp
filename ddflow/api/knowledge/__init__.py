@@ -47,6 +47,7 @@ from .bugs import (  # noqa: F401
     upstream_offer,
 )
 from .dup_closure import bug_duplicate, open_duplicates  # noqa: F401
+from .event_redact import redact_recorded  # noqa: F401
 from .lessons import (  # noqa: F401
     LessonDraft,
     lesson_add,

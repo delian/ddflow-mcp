@@ -94,7 +94,9 @@ ends, by any path (it passed, failed, timed out or raised), ddflow stops THAT st
 (`ScopePlan.release`, through the `ScopeControl` port: [adapter page](../ddflow/adapters/scopecontrol.md)),
 so a child that left the process group (`setsid`) does not live on to the wall-clock cap. The
 owner watcher does the same when the suite's group is gone or the owning process died, which no
-in-process code can do after its own death.
+in-process code can do after its own death. A run started inside a scope ddflow made (a detached job,
+a lane) binds its suite scope to that one (`BindsTo=`): when that scope is stopped or ends, the
+watcher ends with it, and systemd stops the suite scope.
 
 What it will never stop: a unit name the plan did not hand to a stage, and any name that does not
 start with `ddflow-ci-` or `ddflow-job-` (the port refuses it, and so does the watcher script).
