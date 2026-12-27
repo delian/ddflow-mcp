@@ -4,6 +4,7 @@ worktree shares and which the project forbids agents (B-sync-keep-local-uses-git
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -210,8 +211,8 @@ def test_files_behind_a_link_out_of_the_tree_are_never_touched(repo, tmp_path):
     assert (outside / "x.txt").read_text() == "not ours\n" and (outside / "empty").is_dir()
 
 
-def test_an_ignored_link_in_a_tracked_folders_place_refuses(repo, tmp_path):
-    """Git does not list it, so it would not be moved away, and all below it is outside."""
+def test_an_ignored_link_in_a_tracked_folders_place_is_moved_away_and_back(repo, tmp_path):
+    """Git does not list it, and all below it is outside."""
     wt, outside = _claimed(repo), tmp_path / "outside"
     _committed(wt, "lib/x.txt", "tracked\n")
     _committed(wt, ".gitignore", "/lib\n")
@@ -221,10 +222,70 @@ def test_an_ignored_link_in_a_tracked_folders_place_refuses(repo, tmp_path):
     (wt / "lib").rmdir()
     (wt / "lib").symlink_to(outside)
     (wt / "README.md").write_text("mine\n")
+    before = _status(wt)
     out = _keep(repo)
-    assert out.data["status"] == "refused" and "lib is a link" in out.reason, out.reason
+    assert out.ok and not out.data["kept_copy"] and _status(wt) == before, out.reason
     assert (outside / "x.txt").is_dir() and (wt / "lib").readlink() == outside
-    assert (wt / "README.md").read_text() == "mine\n" and _folders(repo) == []
+
+
+@pytest.mark.parametrize("name", ["secret.env", "secret.env/inner"], ids=["at it", "below it"])
+def test_an_ignored_file_in_the_place_of_one_main_adds_is_not_overwritten(repo, name):
+    """Git merges over ignored files without a word."""
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "secret.env\n")
+    (wt / "secret.env").write_text("the only copy\n")
+    (repo / name).parent.mkdir(exist_ok=True)
+    (repo / name).write_text("main's\n")
+    _git(repo, "add", "-f", name)
+    _git(repo, "commit", "-qm", "main adds it")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["secret.env"], out.reason
+    assert (wt / name).read_text() == "main's\n"
+    assert (_folders(repo)[0] / "files/secret.env").read_text() == "the only copy\n"
+
+
+def test_ignored_files_in_a_folder_main_puts_a_file_in_the_place_of_are_kept(repo):
+    """Git removes the folder and them, without a word."""
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "*.log\n")
+    _land(repo, "build", "a file\n")
+    (wt / "build/deep").mkdir(parents=True)
+    (wt / "build/deep/x.log").write_text("the only copy\n")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["build/deep/x.log"], out.reason
+    assert (wt / "build").read_text() == "a file\n"
+    assert (_folders(repo)[0] / "files/build/deep/x.log").read_text() == "the only copy\n"
+
+
+def test_a_repository_of_its_own_in_the_way_refuses(repo):
+    wt = _claimed(repo)
+    _land(repo, "vendor", "a file\n")
+    (wt / "vendor/lib").mkdir(parents=True)
+    _git(wt / "vendor/lib", "init", "-q")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "vendor/lib" in out.reason
+    assert (wt / "vendor/lib/.git").is_dir() and _folders(repo) == []
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_an_edit_git_was_told_not_to_see_is_never_overwritten(repo, flag):
+    wt = _claimed(repo)
+    _land(repo, "README.md", "main's\n")
+    _git(wt, "update-index", flag, "README.md")
+    (wt / "README.md").write_text("mine, unseen\n")
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "README.md" in out.reason
+    assert "is marked" in out.reason  # not git's own words, which do not say why
+    assert (wt / "README.md").read_text() == "mine, unseen\n"
+
+
+def test_a_marked_file_without_an_edit_is_no_obstacle(repo):
+    """As every file outside a sparse checkout is marked."""
+    wt = _claimed(repo)
+    _land(repo, "README.md", "main's\n")
+    _git(wt, "update-index", "--skip-worktree", "README.md")
+    (wt / "other.txt").write_text("mine\n")
+    assert _keep(repo).ok
 
 
 def test_work_is_not_put_behind_a_link_main_made(repo, tmp_path):
@@ -258,14 +319,14 @@ def test_an_undo_with_a_folder_still_in_a_files_place_puts_everything_back(repo,
     (wt / "thing").unlink()
     (wt / "thing").mkdir()
     (wt / "thing/inside.txt").write_text("mine\n")
-    before, real = _status(wt), SA.fsio.move
+    before, real = _status(wt), SA._move
 
     def move(src, dst):
         if Path(src).name == "inside.txt":
             raise OSError("disk full")
         return real(src, dst)
 
-    monkeypatch.setattr(SA.fsio, "move", move)
+    monkeypatch.setattr(SA, "_move", move)
     out = _keep(repo)
     assert out.data["status"] == "refused" and "could not be put back" not in out.reason
     assert _status(wt) == before and _folders(repo) == []
@@ -407,14 +468,14 @@ def test_a_file_that_cannot_be_moved_refuses_and_puts_the_others_back(repo, monk
     _committed(wt, "z.txt", "z\n")
     (wt / "README.md").write_text("mine\n")
     (wt / "z.txt").write_text("mine too\n")
-    head, real = _git(wt, "rev-parse", "HEAD"), SA.fsio.move
+    head, real = _git(wt, "rev-parse", "HEAD"), SA._move
 
     def move(src, dst):
         if Path(src) == wt / "z.txt":
             raise OSError("disk full")
         return real(src, dst)
 
-    monkeypatch.setattr(SA.fsio, "move", move)
+    monkeypatch.setattr(SA, "_move", move)
     out = _keep(repo)
     assert out.data["status"] == "refused" and "disk full" in out.reason
     assert _git(wt, "rev-parse", "HEAD") == head
@@ -462,13 +523,60 @@ def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo,
 
     monkeypatch.setattr(Path, "hardlink_to", no_link)
     monkeypatch.setattr(Path, "chmod", chmod)
-    monkeypatch.setattr(SA.fsio, "move", os.replace)
+
+    def replace(src, dst):
+        raise OSError(errno.EXDEV, "another filesystem")
+
+    monkeypatch.setattr(SA.fsio, "replace_path", replace)
     out = _keep(repo)
     assert out.data["kept_files"] == (["README.md"] if full else [])
     assert target.read_text() == (was if full else "mine\n")
     assert os.access(target, os.X_OK) is not full
     if full:
         assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("staged_only", [False, True], ids=["edited", "staged only"])
+def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
+    repo, monkeypatch, staged_only
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was = (wt / "README.md").read_text()
+    (wt / "README.md").write_text("mine, and long\n")
+    if staged_only:
+        _git(wt, "add", "README.md")
+        (wt / "README.md").write_text(was)
+    here, real = (wt / "README.md").read_text(), Path.open
+
+    def replace(src, dst):
+        raise OSError(errno.EXDEV, "another filesystem")
+
+    class Full:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fh.close()
+
+        def write(self, data):
+            self.fh.write(data[:2])
+            self.fh.flush()
+            raise OSError(errno.ENOSPC, "disk full")
+
+    def half(self, mode="r", *a, **kw):
+        fh = real(self, mode, *a, **kw)
+        return Full(fh) if mode == "xb" and "files" in self.parts else fh
+
+    monkeypatch.setattr(SA.fsio, "replace_path", replace)
+    monkeypatch.setattr(Path, "open", half)
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and _status(wt) == before
+    assert (wt / "README.md").read_text() == here and _folders(repo) == []
 
 
 def test_a_name_for_the_folder_is_not_looked_for_without_end(repo, monkeypatch):

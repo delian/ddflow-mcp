@@ -10,8 +10,8 @@ so each is in one place at any moment, after it wrote the manifest that says wha
 * ``MANIFEST.json`` and ``refs/ddflow/salvage/<folder>``: as `cleanup.salvage` writes them, so
   after a crash `ddflow cleanup` lists the folder with its age.
 
-An untracked file stays where it is unless the base, or a file put back in its place, needs the
-path. `back` returns each file: moved back where the base left it alone, merged where it did not; the
+An untracked file, ignored or not, stays where it is unless the base, or a file put back in its
+place, needs the path. `back` returns each file: moved back where the base left it alone, merged where it did not; the
 folder keeps the one it was merged from. One that does not merge stays there, and the base's version
 in the tree: nothing is overwritten.
 
@@ -20,6 +20,7 @@ Ports and adapters: git and the filesystem through their adapters; no process, n
 
 from __future__ import annotations
 
+import errno
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -99,14 +100,14 @@ def _is_folder(at: Path) -> bool:
     return at.is_dir() and not at.is_symlink()
 
 
-def _link_above(top: Path, path: str) -> str:
-    """The link among the folders between ``top`` and ``path``, or "": what is below is not in ``top``."""
-    above = [str(p) for p in Path(path).parents if p != Path()]
-    return next((p for p in reversed(above) if (top / p).is_symlink()), "")
+def _above(path: str) -> list[str]:
+    """The folders ``path`` is in, below the top."""
+    return [str(p) for p in Path(path).parents if p != Path()]
 
 
 def _behind_link(top: Path, path: str) -> bool:
-    return bool(_link_above(top, path))
+    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
+    return any((top / p).is_symlink() for p in _above(path))
 
 
 def _holds(top: Path, path: str) -> bool:
@@ -163,13 +164,24 @@ def _flagged(tree: Path) -> set[str]:
     return {x[2:] for x in tagged if x[0].islower() or x[0] == "S"}
 
 
-def _in_the_way(path: str, wanted: set[str]) -> bool:
-    """Whether a file at ``path`` stands where one of ``wanted`` goes: at it, above it or below it."""
-    return (
-        path in wanted
-        or any(str(p) in wanted for p in Path(path).parents)
-        or any(w.startswith(f"{path}/") for w in wanted)
-    )
+def _below(tree: Path, path: str) -> set[str]:
+    """Every file and link under the folder ``path`` of ``tree``; none when it is no folder."""
+    if not _is_folder(tree / path) or _behind_link(tree, path):
+        return set()
+    if _is_there(tree / path / ".git"):
+        raise SetAsideError(f"a repository of its own is in the way of the merge: {path}")
+    found: set[str] = set()
+    for at in (tree / path).iterdir():
+        name = f"{path}/{at.name}"
+        found |= _below(tree, name) if _is_folder(at) else {name}
+    return found
+
+
+def _in_the_way(tree: Path, wanted: set[str]) -> set[str]:
+    """The files that stand where one of ``wanted`` goes: at it, above it or below it. Looked for
+    in the tree and not in git's listing, which leaves out the ignored ones that it merges over."""
+    places = {q for p in wanted for q in (p, *_above(p))}
+    return {p for p in places if _holds(tree, p)}.union(*(_below(tree, p) for p in wanted))
 
 
 def _found(tree: Path, base: str) -> list[File]:
@@ -178,23 +190,16 @@ def _found(tree: Path, base: str) -> list[File]:
     seen = _diff(tree, "--cached", "--ita-invisible-in-index", "HEAD")
     announced = _diff(tree, "--cached", "--ita-visible-in-index", "HEAD") - seen
     changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
-    wanted = changed & set(head) | _diff(tree, "HEAD", base)
-    loose = _names(tree, "ls-files", "--others", "--exclude-standard")
-    changed |= {p for p in loose if _in_the_way(p, wanted)}
-    if nested := sorted(p for p in changed if p.endswith("/")):
-        raise SetAsideError(f"a repository of its own is in the way of the merge: {nested[0]}")
-    # one that git lists is moved away before anything is put below its name
-    links = {_link_above(tree, p) for p in changed} - {"", *changed}
-    if links:
+    coming = _diff(tree, "HEAD", base)
+    changed |= _in_the_way(tree, changed & set(head) | coming) - set(staged)
+    flagged = _flagged(tree)
+    unseen = {p for p in coming & flagged if _holds(tree, p)}
+    unseen = {p for p in unseen if _on_disk(tree / p, tree, p) != head.get(p)}
+    if marked := sorted(changed & flagged | unseen):
         raise SetAsideError(
-            f"{min(links)} is a link that git ignores, in the place of a tracked folder: remove the "
-            "link or bring the folder back first"
-        )
-    if flagged := sorted(changed & _flagged(tree)):
-        raise SetAsideError(
-            f"{flagged[0]} is marked assume-unchanged or skip-worktree, which would be lost: "
-            "commit it or take the mark away (`git update-index --no-assume-unchanged "
-            "--no-skip-worktree PATH`)"
+            f"{marked[0]} is marked assume-unchanged or skip-worktree, so git does not see what "
+            "changed in it: take the mark away (`git update-index --no-assume-unchanged "
+            "--no-skip-worktree PATH`) and run this again"
         )
     return [
         File(
@@ -222,8 +227,15 @@ def _new_folder(home: Path, tree: Path) -> Path:
 
 
 def _move(src: Path, dst: Path) -> None:
+    """Move ``src`` to ``dst``, where nothing is; whole, or not at all."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    fsio.move(src, dst)
+    try:
+        fsio.replace_path(src, dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy(src, dst)
+        fsio.unlink(src)
 
 
 def _drop_empty(folder: Path, top: Path) -> None:
@@ -483,23 +495,31 @@ def _place(source: Path, at: Path) -> None:
     """Move ``source`` to ``at``; FileExistsError when anything is there by then."""
     at.parent.mkdir(parents=True, exist_ok=True)
     if source.is_symlink():
-        at.symlink_to(source.readlink())
+        _copy(source, at)
     else:
         try:
             at.hardlink_to(source)
         except FileExistsError:
             raise
         except OSError:  # another filesystem, or one without hard links
-            data = source.read_bytes()
-            with at.open("xb") as fh:  # from here on the file at `at` is this one
-                try:
-                    fh.write(data)
-                    fh.flush()
-                    at.chmod(source.stat().st_mode)
-                except OSError:
-                    fsio.unlink(at)
-                    raise
+            _copy(source, at)
     fsio.unlink(source)
+
+
+def _copy(source: Path, at: Path) -> None:
+    """Copy a file or a link to ``at``, over nothing; what fails on the way leaves nothing there."""
+    if source.is_symlink():
+        at.symlink_to(source.readlink())
+        return
+    data = source.read_bytes()
+    with at.open("xb") as fh:  # from here on the file at `at` is this one
+        try:
+            fh.write(data)
+            fh.flush()
+            at.chmod(source.stat().st_mode)
+        except OSError:
+            fsio.unlink(at)
+            raise
 
 
 def _discard(top: Path, path: str) -> None:
