@@ -21,6 +21,23 @@ def _is_hook(typed: list[str]) -> bool:
     return False
 
 
+#: What the answer below is made of, beside the modules whose error it explains.
+ANSWER = ("surfaces/startup.py", "surfaces/being_updated.py", "mcpshim/stale.py", "mcpshim/wire.py")
+
+
+def _answer_written_since(started: int) -> bool:
+    """Was a file of the answer itself written since 10 s before ``started`` (ns; 0: not known)?
+    `mcpshim.stale` looks at the whole package, but it is one of them."""
+    top = __file__.removesuffix(ANSWER[0])
+    for name in ANSWER if started else ():
+        try:
+            if __loader__.path_stats(top + name)["mtime"] * 1e9 >= started - 10e9:
+                return True
+        except OSError:  # not written yet
+            continue
+    return False
+
+
 def _two_versions(exc: BaseException, typed: list[str], started: int, begun: bool) -> int | None:
     """Say that this command met two versions of ddflow's code; its exit code, None when it did not.
     Here and not in `being_updated`, which may be torn too: then that is the answer."""
@@ -28,6 +45,8 @@ def _two_versions(exc: BaseException, typed: list[str], started: int, begun: boo
         torn = importlib.import_module("ddflow.surfaces.being_updated")
         why = torn.reason(exc, started, begun)
     except (ImportError, SyntaxError, AttributeError, TypeError) as also:
+        if not _answer_written_since(started):
+            return None
         why = (
             f"ddflow's own code does not load, as while it is being updated ({exc}; {also}). Run it "
             "again in a few seconds; part of its work may be done, so look first."

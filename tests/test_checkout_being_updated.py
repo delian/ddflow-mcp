@@ -126,6 +126,16 @@ def test_the_answer_itself_may_be_torn(package, torn, repo, part, words):
         assert "being updated" in json.loads(got.stdout)["refusal"]["reason"]
 
 
+@pytest.mark.parametrize("part", ["surfaces/being_updated.py", "mcpshim/stale.py"])
+def test_a_lasting_fault_in_the_answer_hides_no_error(package, torn, repo, part):
+    torn(*AT_START, now=False)
+    torn(part, "def reason" if "being" in part else "def written_since", now=False)
+    got = _run(package, repo, "status")
+    assert got.returncode == 1 and "being updated" not in got.stderr
+    last = got.stderr.strip().splitlines()[-1]
+    assert last.startswith("ImportError") and "refusal_body" in last, "the command's own error"
+
+
 def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
     root = being_updated.stale.package_root()
     broken = SyntaxError("invalid syntax", (f"{root}-plugins/broken.py", 1, 1, "x x"))
