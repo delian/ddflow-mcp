@@ -427,6 +427,16 @@ def test_a_total_is_one_that_every_side_states():
     assert out.decode().count("3 knobs") == 3 and not conflicted
 
 
+def test_two_totals_of_one_form_do_not_take_each_others_numbers():
+    """Which of the two a line is cannot be told by its form, so both stay as they were."""
+    said = ["3 knobs (see 1)", "3 knobs (see 2)"]
+    rows = [f"| `{x}` | 1 |" for x in "ab"]
+    three = (_text(*said, *HEAD, *rows, f"| `{x}` | 1 |") for x in "xmy")
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    want = _text(*said, *HEAD, *rows, "| `x` | 1 |", "| `y` | 1 |")
+    assert (out.decode(), conflicted) == (want, False)
+
+
 @pytest.mark.parametrize("theirs", ["| `y` | 1 |", "| `x` | 1 |"], ids=["other", "same"])
 def test_a_block_both_sides_added_is_a_conflict_unless_it_is_the_same(theirs):
     """With no common base there is no telling what a total was, so nothing is guessed."""

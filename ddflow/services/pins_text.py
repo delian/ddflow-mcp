@@ -107,18 +107,18 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
     ``sides`` being (its text, its block) for ours, the base and theirs. A line is one of those
     when each side has it with its own count, so a number that only happens to be the same stays.
     Each of its numbers is made the tally that it was on all three sides; one that no tally of
-    the table explains stays ours."""
+    the table explains stays ours, and so do two lines that differ only in their numbers."""
     tables = [_rows(b) for b in (*(b for _, b in sides), merged)]
-    stated: list[dict[str, list[int]]] = [{} for _ in sides]
+    stated: list[dict[str, set[tuple[int, ...]]]] = [{} for _ in sides]
     for (side, _), rows, here in zip(sides, tables, stated, strict=False):
         for line in side.split("\n"):
-            numbers = [int(x) for x in _NUMBER.findall(line)]
+            numbers = tuple(int(x) for x in _NUMBER.findall(line))
             if len(rows) in numbers and not line.startswith("|"):
-                here[_NUMBER.sub("#", line)] = numbers
+                here.setdefault(_NUMBER.sub("#", line), set()).add(numbers)
 
     def corrected(line: str) -> str:
         plain = _NUMBER.sub("#", line)
-        said = [here[plain] for here in stated if plain in here]
+        said = [one for here in stated if len(nums := here.get(plain, ())) == 1 for one in nums]
         if line.startswith("|") or len(said) != len(sides):
             return line
         words = pairwise(_NUMBER.split(line))
