@@ -150,6 +150,18 @@ def test_an_agents_drop_is_judged_on_the_pipeline_of_its_own_checkout(proj, tree
     assert _file(proj).read_text("utf-8") == SEED and _file(tree).read_text("utf-8") == before
 
 
+def test_another_agent_on_the_same_connection_is_not_in_its_worktree(proj, tree):
+    """Where the connection stands says nothing about a subagent that shares it (B11e4c5a185)."""
+    got = _call(
+        proj,
+        tree,
+        "ddflow_workflow_pipeline",
+        {"which": "task", "gates": ",".join(SAME_GATES), "as_agent": "helper"},
+    )
+    assert not got.get("isError") and "refusal" not in str(got), got
+    assert _file(tree).read_text("utf-8") == SEED and _file(proj).read_text("utf-8") != SEED
+
+
 def test_a_reviewer_of_this_machine_stays_with_the_primary(proj, tree):
     code, out, err = run_cli(tree, "reviewers", "add", "--preset", "ollama", "--model", "m")
     assert code == OK, out + err
