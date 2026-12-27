@@ -142,6 +142,23 @@ def test_a_file_that_grows_after_it_was_judged_is_not_read_whole(project, tmp_pa
     assert "larger" in said and asked == [int(0.0005 * 1024 * 1024) + 1]
 
 
+def test_a_file_that_cannot_be_looked_at_is_not_nothing(project, tmp_path):
+    """The command may have closed its own folder; the gate goes on and says so."""
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "left.json").write_text(json.dumps(GOOD))
+    shut.chmod(0)
+    try:
+        if os.access(shut, os.X_OK):
+            pytest.skip("this user may look into any folder")
+        said = DH.collect(
+            shut / "left.json", project, Config(), elapsed_s=60.0, record=D.record_cases
+        )
+    finally:
+        shut.chmod(0o700)
+    assert said.startswith("not recorded")
+
+
 def test_only_a_plain_file_is_read(project, tmp_path):
     real, link, pipe = tmp_path / "real.json", tmp_path / "link.json", tmp_path / "pipe.json"
     real.write_text(json.dumps(GOOD))

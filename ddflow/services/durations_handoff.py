@@ -106,8 +106,14 @@ def collect(
     within ``elapsed_s`` seconds, for the project of the worktree ``cwd``: what was recorded, or why
     nothing was; "" when it left nothing or `[suites].record_durations` is off. Files the project
     does not have (a branch's new tests) are left out: their times come once they landed."""
-    if not cfg.suites.record_durations or not (left.exists() or left.is_symlink()):
+    if not cfg.suites.record_durations:
         return ""
+    try:
+        left.lstat()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:  # there, or not to be told: never "nothing left"
+        return f"not recorded: {exc}"[:200]
     try:
         doc = _read(left, int(float(cfg.suites.durations_max_mb) * _MB))
         # All tests together take no longer than all processors together had.
