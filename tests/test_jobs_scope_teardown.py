@@ -133,6 +133,35 @@ def test_so_does_one_started_where_there_is_no_setsid(tmp_path, outer_too):
     _outlives(tmp_path, *_scope_job(tmp_path, nested, True, env_path=path if outer_too else ""))
 
 
+@real
+def test_a_nested_job_that_is_only_being_launched_is_live_work_too(tmp_path):
+    """Forked by the launcher, not exec'd yet (roborev 8391): held there by a log nobody reads."""
+    log = tmp_path / "inner.log"
+    os.mkfifo(log)
+    argv = ["/bin/sh", "-c", J._LAUNCH, "echo ran", str(log)]
+    name, _log = _scope_job(tmp_path, f"{shlex.join(argv)}\nsleep 1", True)
+    held = _loaded(name)
+    fd = os.open(log, os.O_RDONLY | os.O_NONBLOCK)  # lets the launch go on, if it is still there
+    try:
+        assert held
+        wait_until(lambda: not _loaded(name), scaled(30))
+        assert os.read(fd, 100) == b"ran\n"
+    finally:
+        os.close(fd)
+
+
+@real
+def test_so_is_one_whose_prefix_has_not_reached_it_yet(tmp_path):
+    """`systemd-run` in front of a nested job, before it has made that job's own scope."""
+    slow = ["sh", "-c", 'sleep 3; exec "$@"', "slow"]
+    done = tmp_path / "inner.done"
+    argv = ["/bin/sh", "-c", J._LAUNCH, f"echo done > {done}", str(tmp_path / "inner.log"), *slow]
+    name, _log = _scope_job(tmp_path, f"{shlex.join(argv)}\nsleep 1", True)
+    assert _loaded(name)
+    wait_until(lambda: not _loaded(name), scaled(30))
+    assert done.exists()
+
+
 def _outlives(tmp_path, name: str, _log: Path) -> None:
     assert _loaded(name), "the scope holds the nested job"
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) is not None, scaled(30))

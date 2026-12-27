@@ -67,14 +67,15 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
-#: lanes, or a nested job without a scope of its own: a process with the arguments `_LAUNCH` gives
-#: every job (`/bin/sh -c <script> WRAPPER`, or `setsid`/`nohup` about to become that), and that was
-#: exec'd so (the kernel's "forked, never exec'd" flag, 0x40, is not set: a loop some wrapper left
-#: behind shares its arguments, but has the flag). Whatever else is in the scope is what the stop is
+#: lanes, or a nested job without a scope of its own, by the arguments a process has. They end as
+#: `_LAUNCH` starts every job, `/bin/sh -c <script> WRAPPER` (in front may stand what is about to
+#: become that: `setsid`, `systemd-run`), and it was exec'd so: the kernel's "forked, never exec'd"
+#: flag, 0x40, is not set (a loop some wrapper left behind shares its arguments, but has the flag).
+#: Or they are the launcher's own: a job forked and not exec'd yet. Whatever else is in the scope is what the stop is
 #: for. A scope that this process is not in is stopped as before; one where the list, or a process
 #: still there, cannot be read stays: nobody looked.
 _HELD = f"""held() {{
-  in=
+  in=; L={shlex.quote(_LAUNCH)}
   while IFS=: read -r _ _ g; do [ "${{g##*/}}" = "$1" ] && in=$g; done < /proc/self/cgroup
   [ -n "$in" ] || return 1
   [ "$(printf 'a\\0b\\0' | grep -nzxF -e a -e b)" = 1:a2:b ] || return 0
@@ -85,11 +86,13 @@ _HELD = f"""held() {{
       n=; read -r n < "/proc/$p/comm" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
       [ "$n" = "tmux: server" ] && return 0
       s=; read -r s < "/proc/$p/stat" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      a=$(LC_ALL=C grep -nzxF -e /bin/sh -e -c -e {WRAPPER} -e "$L" "/proc/$p/cmdline")
+      [ $? -le 1 ] || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      case $a in "1:/bin/sh2:-c3:$L"*) return 0 ;; esac
       set -- ${{s##*) }}
       [ $(($7 & 64)) = 0 ] || continue
-      a=$(LC_ALL=C grep -nzxF -e /bin/sh -e -c -e {WRAPPER} "/proc/$p/cmdline")
-      [ $? -le 1 ] || {{ [ -d "/proc/$p" ] && return 0; continue; }}
-      case $a in 1:/bin/sh2:-c4:{WRAPPER} | 2:/bin/sh3:-c5:{WRAPPER}) return 0 ;; esac
+      n=${{a##*-c}}; n=${{n%%:*}}
+      case $a in *"$((n - 3)):/bin/sh$((n - 2)):-c$n:{WRAPPER}") return 0 ;; esac
     done < "/sys/fs/cgroup$at$in/cgroup.procs"
     return 1
   done
