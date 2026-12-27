@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from _cli_helpers import run_setup
@@ -48,7 +49,12 @@ def commit_all(path: Path, message: str) -> None:
 
 def _key(steps: tuple[list[str], ...]) -> str:
     """The recipe and every environment setting that could change what it builds."""
-    env = sorted((k, v) for k, v in os.environ.items() if k == "PATH" or k.startswith("DDFLOW_"))
+    # ddflow's settings, and whatever git reads: its variables and where its config lives.
+    env = sorted(
+        (k, v)
+        for k, v in os.environ.items()
+        if k in ("PATH", "HOME", "XDG_CONFIG_HOME") or k.startswith(("DDFLOW_", "GIT_"))
+    )
     return repr((steps, POLICY, env))
 
 
@@ -74,8 +80,9 @@ def installed_project(dest: Path, *steps: list[str]) -> Path:
     key = _key(steps)
     template = _BUILT.get(key)
     if template is None or not template.is_dir():
-        # Beside the test folders, so pytest removes it with its base temp directory.
-        template = dest.parent.parent / f"template-{os.getpid()}-{len(_BUILT)}-{id(steps):x}"
+        # Beside the test folders, so pytest removes it with its base temp directory; a new
+        # name every time, so a forgotten build is never built over.
+        template = Path(tempfile.mkdtemp(prefix="template-", dir=dest.parent.parent))
         try:
             _build(template, steps)
         except BaseException:
@@ -103,7 +110,13 @@ def _point_at(dest: Path, template: Path) -> None:
     old, new = str(template).encode(), str(dest).encode()
     for path in dest.rglob("*"):
         inside = path.relative_to(dest).parts[:2]
-        if path.is_symlink() or not path.is_file() or inside in _HISTORY:
+        if path.is_symlink():  # `copytree` keeps the target: repoint one into the template
+            target = os.readlink(path)
+            if target.startswith(str(template)):
+                path.unlink()
+                path.symlink_to(str(dest) + target[len(str(template)) :])
+            continue
+        if not path.is_file() or inside in _HISTORY:
             continue
         data = path.read_bytes()
         if old not in data:

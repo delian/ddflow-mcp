@@ -87,3 +87,36 @@ def test_a_failing_step_is_a_failing_build(tmp_path):
     with pytest.raises(AssertionError, match="no-such-verb"):
         T.installed_project(tmp_path / "a", ["no-such-verb"])
     assert not (tmp_path / "a").exists()
+
+
+@pytest.mark.parametrize("name", ["GIT_AUTHOR_NAME", "GIT_TEMPLATE_DIR", "HOME"])
+def test_a_setting_git_reads_gets_its_own_build(tmp_path, monkeypatch, name):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    said = count_starts(monkeypatch)
+    (tmp_path / "other").mkdir()
+    monkeypatch.setenv(name, str(tmp_path / "other"))
+    T.installed_project(tmp_path / "b", *STEPS)
+    assert len(said) == 1, f"{name} was served another environment's build: {said}"
+
+
+def test_a_link_into_the_template_points_into_the_copy(tmp_path):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    (template / "link").symlink_to(template / "README.md")
+    try:
+        T.installed_project(tmp_path / "b", *STEPS)
+        assert (tmp_path / "b" / "link").resolve() == (tmp_path / "b" / "README.md").resolve()
+    finally:
+        (template / "link").unlink()
+
+
+def test_a_forgotten_build_is_never_built_over(tmp_path):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    first = T.built(*STEPS)
+    (first / "left-over").write_text("x")
+    T.forget()
+    T.installed_project(tmp_path / "b", *STEPS)
+    assert T.built(*STEPS) != first and not (tmp_path / "b" / "left-over").exists()
