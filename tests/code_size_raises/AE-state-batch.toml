@@ -1,2 +1,2 @@
-bytes = 1917
+bytes = 2018
 reason = "show --compact says what a check asked twenty commands for: title, unmet needs, blocker and landing commit."

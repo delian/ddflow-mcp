@@ -181,6 +181,28 @@ def test_eight_ids_give_eight_rows_with_what_is_really_unmet(repo):
     assert rows["O1"]["title"] == "open one" and rows["B1"]["title"] == "a bug"
 
 
+@pytest.mark.parametrize(("ignored", "unmet"), [("true", []), ("false", ["O1"])])
+def test_what_is_unmet_follows_the_projects_own_settings(repo, ignored, unmet):
+    """As the blocker does: a document may be exempt from its phase's needs, or not."""
+    run_cli(repo, "init")
+    assert run_cli(repo, "config", "--set", "schedule.docs_ignore_phase_needs", ignored)[0] == 0
+    log = EventLog(repo, "agent-test")
+    log.append("task.added", "O1", {"title": "open one"})
+    log.append("phase.added", "P1", {"title": "One", "needs": ["O1"], "needs_apply": "tasks"})
+    log.append("task.added", "D1", {"title": "a page", "kind": "doc", "parent": "P1", "globs": ["docs/a.md"]})  # fmt: skip
+    row = _row(repo, "D1")["D1"]
+    assert row["unmet"] == unmet and bool(row["blocker"]) == bool(unmet)
+
+
+def test_a_corrected_landing_commit_is_the_one_shown(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "agent-test")
+    log.append("task.added", "D1", {"title": "done one"})
+    log.append("worktree.merged", "D1", {"sha": "a" * 40, "landed_before": "b" * 40, "landed_after": "a" * 40})  # fmt: skip
+    log.append("item.completed", "D1", {"sha": "c" * 40})
+    assert _row(repo, "D1")["D1"]["landed"] == "c" * 40
+
+
 def test_the_line_says_it_too_and_stays_one_line(repo):
     run_cli(repo, "init")
     log = EventLog(repo, "agent-test")

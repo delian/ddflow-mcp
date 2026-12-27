@@ -14,7 +14,7 @@ from ...core.complexity import configured_model, estimate
 from ...core.plain import plain
 from ...core.record_summary import addenda, record_summary
 from ...core.records import contested_summary, record_pools
-from ...core.schedule import dep_status, plan_blocker
+from ...core.schedule import dep_status, inherited_deps, plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
@@ -164,7 +164,7 @@ def _item_row(repo: Path, loaded, it, defs) -> dict:
     now = CLOCK.wall()
     live = st.active_leases(now, cfg.lease.grace_s)
     blocker = None if it.terminal else plan_blocker(st, cfg, it, now=now, live=live)
-    needs = inherited_need_ids(st, it)
+    needs = list(dict.fromkeys(dep for _owner, dep in inherited_deps(st, it, cfg)))
     unmet = [n for n in needs if not dep_status(st, n, cfg, now=now, live=live)[0]]
     status = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it), repo=repo)
     return {
@@ -179,7 +179,7 @@ def _item_row(repo: Path, loaded, it, defs) -> dict:
         "title": it.title,
         "unmet": [] if it.terminal else unmet,
         "blocker": blocker.detail if blocker else "",
-        "landed": it.landed_after or it.merged_sha,
+        "landed": it.merged_sha or it.landed_after,  # `correct --field sha` sets the first
     }
 
 
