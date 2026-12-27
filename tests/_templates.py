@@ -8,6 +8,9 @@ copied afterwards; the commands a test is ABOUT still run as processes of their 
 A setting a current operator decision needs for installing belongs in `POLICY`, so no test
 about something else has to know it. (None does today: agent settings need no consent,
 D76f85e03b4.) A test about a policy sets or removes it itself.
+
+Ports and adapters: none. This is test tooling, not a part of ddflow: it drives the real CLI
+(`_cli_helpers`) and git, as the tests it serves do.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from itertools import pairwise
 from pathlib import Path
 
 from _cli_helpers import run_setup
@@ -83,21 +87,34 @@ def installed_project(dest: Path, *steps: list[str]) -> Path:
     if template is None or not template.is_dir():
         # Beside the test folders, so pytest removes it with its base temp directory; a new
         # name every time, so a forgotten build is never built over.
-        template = Path(tempfile.mkdtemp(prefix="template-", dir=dest.parent.parent))
+        beside = dest.parent.parent
+        beside.mkdir(parents=True, exist_ok=True)
+        template = Path(tempfile.mkdtemp(prefix="template-", dir=beside))
         try:
             _build(template, steps)
         except BaseException:
             shutil.rmtree(template, ignore_errors=True)
             raise
         _BUILT[key] = template
+    _refuse_uncopyable(template)
     shutil.rmtree(dest, ignore_errors=True)
-    shutil.copytree(template, dest, symlinks=True)
+    shutil.copytree(template, dest)
     for stale in (dest / ".ddflow").glob("index.db*"):
         stale.unlink()  # an index is derived: the copy makes its own
     # Linked worktrees name each other by path, so this is all they need; `git worktree repair`
     # here would follow the template's paths and rewrite the template's own files.
     _point_at(dest, template)
     return dest
+
+
+def _refuse_uncopyable(template: Path) -> None:
+    """Fail on what a copy of the folder cannot make its own, before anything is copied."""
+    for path in template.rglob("*"):
+        name = path.relative_to(template).as_posix()
+        assert not path.is_symlink(), f"{name}: a link in a template is not supported"
+    for gitdir in template.glob(".git/worktrees/*/gitdir"):
+        worktree = Path(os.path.normpath(gitdir.parent / gitdir.read_text().strip()))
+        assert worktree.is_relative_to(template), f"{worktree}: a worktree outside the template"
 
 
 #: History addressed by its content (blobs) or chained by hashes (event shards): a path inside
@@ -110,9 +127,9 @@ def _point_at(dest: Path, template: Path) -> None:
     and fail on any left: a copy that reaches back into the template is not the test's own."""
     old, new = str(template).encode(), str(dest).encode()
     for path in dest.rglob("*"):
-        inside = path.relative_to(dest).parts[:2]
-        assert not path.is_symlink(), f"{path.name}: a link in a template is not supported"
-        if not path.is_file() or inside in _HISTORY:
+        parts = path.relative_to(dest).parts
+        # At any depth: a worktree inside the project carries history of its own.
+        if not path.is_file() or any(pair in _HISTORY for pair in pairwise(parts)):
             continue
         data = path.read_bytes()
         if old not in data:

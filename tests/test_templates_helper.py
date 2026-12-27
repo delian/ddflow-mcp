@@ -31,9 +31,13 @@ def _facts(repo: Path) -> dict:
     for shard in sorted((repo / ".ddflow" / "events").glob("*.jsonl")):
         events += [json.loads(line)["kind"] for line in shard.read_text().splitlines()]
     status = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
-    dirty = sorted(line.split()[-1] for line in status.splitlines() if "events" not in line)
+    paths = (line[3:] for line in status.splitlines())
+    dirty = sorted(p for p in paths if not p.startswith(".ddflow/events/"))
     return {"tasks": tasks, "doctor": code, "events": sorted(events), "dirty": dirty}
 
 
@@ -100,19 +104,65 @@ def test_a_setting_git_reads_gets_its_own_build(tmp_path, monkeypatch, name):
     assert len(said) == 1, f"{name} was served another environment's build: {said}"
 
 
-@pytest.mark.parametrize("target", ["README.md", "loop", "/etc/hostname"])
-def test_a_link_in_a_template_is_refused(tmp_path, target):
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("loop", "README.md"),
+        ("loop", "loop"),
+        ("loop", "/etc/hostname"),
+        # A name the copy deletes as derived: it is still a link in the template.
+        (".ddflow/index.db-link", "/etc/hostname"),
+    ],
+)
+def test_a_link_in_a_template_is_refused(tmp_path, name, target):
     """A copy keeps a link's target, which may reach back into the template; `init` and CLI
     steps make none, so none is followed or rewritten."""
     T.forget()
     T.installed_project(tmp_path / "a", *STEPS)
     template = T.built(*STEPS)
-    (template / "loop").symlink_to(target if target != "README.md" else template / target)
+    (template / name).symlink_to(template / target if target == "README.md" else target)
     try:
-        with pytest.raises(AssertionError, match="loop: a link"):
+        with pytest.raises(AssertionError, match="a link in a template"):
+            T.installed_project(tmp_path / "b", *STEPS)
+        assert not (tmp_path / "b").exists()
+    finally:
+        (template / name).unlink()
+
+
+def test_a_worktree_outside_the_template_is_refused(tmp_path):
+    """Only the template's folder is copied: a worktree beside it would stay shared."""
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    outside = tmp_path / "outside"
+    git = ["git", "-C", str(template), "worktree"]
+    subprocess.run([*git, "add", "-q", "-b", "side", str(outside)], check=True)
+    try:
+        with pytest.raises(AssertionError, match="outside the template"):
             T.installed_project(tmp_path / "b", *STEPS)
     finally:
-        (template / "loop").unlink()
+        subprocess.run([*git, "remove", "--force", str(outside)], check=True)
+
+
+def test_history_inside_a_worktree_is_not_rewritten_either(tmp_path):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    shard = Path(".ddflow") / "worktrees" / "x" / ".ddflow" / "events" / "planted.jsonl"
+    template = T.built(*STEPS)
+    (template / shard).parent.mkdir(parents=True)
+    (template / shard).write_text(f"{template}\n")
+    try:
+        T.installed_project(tmp_path / "b", *STEPS)
+        assert (tmp_path / "b" / shard).read_text() == f"{template}\n"
+    finally:
+        shutil.rmtree(template / ".ddflow" / "worktrees" / "x")
+
+
+def test_a_first_build_needs_no_existing_grandparent(tmp_path):
+    T.forget()
+    dest = tmp_path / "missing" / "nested" / "repo"
+    T.installed_project(dest, *STEPS)
+    assert (dest / ".ddflow").is_dir()
 
 
 def test_a_forgotten_build_is_never_built_over(tmp_path):
