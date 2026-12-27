@@ -125,10 +125,12 @@ def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(tmp_path,
 
 
 @real
-def test_so_does_one_started_where_there_is_no_setsid(tmp_path):
+@pytest.mark.parametrize("outer_too", [True, False])
+def test_so_does_one_started_where_there_is_no_setsid(tmp_path, outer_too):
     """The launcher uses `nohup` there, so the nested job leads no session."""
-    path = _path_with(tmp_path, "sleep", "systemctl", "sh", "nohup", "grep", "cmp")
-    _outlives(tmp_path, *_scope_job(tmp_path, _nested(tmp_path, 3), True, env_path=path))
+    path = _path_with(tmp_path, "sleep", "systemctl", "sh", "nohup", "grep")
+    nested = f"PATH={path} {_nested(tmp_path, 3)}"
+    _outlives(tmp_path, *_scope_job(tmp_path, nested, True, env_path=path if outer_too else ""))
 
 
 def _outlives(tmp_path, name: str, _log: Path) -> None:
@@ -175,7 +177,7 @@ def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(
 
 @real
 def test_a_scope_nobody_could_look_into_is_left_alone(tmp_path):
-    """No grep and no cmp on PATH: whether a nested job is there is unknown, so nothing is stopped."""
+    """No grep on PATH: whether a nested job is there is unknown, so nothing is stopped."""
     path = _path_with(tmp_path, "sleep", "systemctl", "setsid", "sh")
     name, _log = _scope_job(tmp_path, "setsid sleep 4 &", True, env_path=path)
     assert _loaded(name)

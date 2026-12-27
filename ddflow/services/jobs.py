@@ -65,28 +65,29 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
-#: lanes, or a nested job without a scope of its own: a process whose command line writes the exit
-#: line and is not, byte for byte, this wrapper's own (its forks share that), and which leads its
-#: session, as `_LAUNCH` starts every job where `setsid` exists: a loop that a finished nested job
-#: left behind shares its command line, not that. Without `setsid` every match counts. Whatever else
-#: is in the scope is what the stop is for. Where the cgroup cannot be read the answer is no, as
-#: before; without grep or cmp it is yes, for then nobody looked.
+#: lanes, or a nested job without a scope of its own: a process that was started as a job's wrapper
+#: (its command line writes the exit line, and the kernel's "forked, never exec'd" flag, 0x40, is not
+#: set: a loop some wrapper left behind shares its command line, but has the flag). Whatever else is
+#: in the scope is what the stop is for. A scope that this process is not in is stopped as before;
+#: one whose processes cannot be listed, or searched without grep, stays: nobody looked.
 _HELD = f"""held() {{
-  cg=; while IFS=: read -r _ _ c; do cg=$c; done < /proc/self/cgroup
-  [ "${{cg##*/}}" = "$1" ] || return 1
-  command -v grep >/dev/null && command -v cmp >/dev/null || return 0
-  any=1; command -v setsid >/dev/null && any=0
-  while read -r p; do
-    [ "$p" = "$$" ] && continue
-    n=; read -r n < "/proc/$p/comm" || continue
-    [ "$n" = "tmux: server" ] && return 0
-    s=; read -r s < "/proc/$p/stat" || continue
-    set -- ${{s##*) }}
-    [ "$any" = 1 ] || [ "$4" = "$p" ] || continue
-    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" || continue
-    cmp -s "/proc/$p/cmdline" "/proc/$$/cmdline" || return 0
-  done < "/sys/fs/cgroup$cg/cgroup.procs"
-  return 1
+  in=
+  while IFS=: read -r _ _ g; do [ "${{g##*/}}" = "$1" ] && in=$g; done < /proc/self/cgroup
+  [ -n "$in" ] || return 1
+  command -v grep >/dev/null || return 0
+  for at in "" /systemd /unified; do
+    [ -r "/sys/fs/cgroup$at$in/cgroup.procs" ] || continue
+    while read -r p; do
+      [ "$p" = "$$" ] && continue
+      n=; read -r n < "/proc/$p/comm" || continue
+      [ "$n" = "tmux: server" ] && return 0
+      s=; read -r s < "/proc/$p/stat" || continue
+      set -- ${{s##*) }}
+      [ $(($7 & 64)) = 0 ] && grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && return 0
+    done < "/sys/fs/cgroup$at$in/cgroup.procs"
+    return 1
+  done
+  return 0
 }}
 """
 
