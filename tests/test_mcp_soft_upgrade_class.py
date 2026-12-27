@@ -27,6 +27,7 @@ from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import stale as ST
 from ddflow.surfaces import ifacedigest as D
 from ddflow.surfaces import ifacelive as IL
+from ddflow.surfaces.tools import profiles as P
 
 GOVERNS = ("ddflow/surfaces/ifacelive.py", "ddflow/mcpshim/held.py")
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,6 +137,46 @@ def test_the_list_is_judged_in_the_revision_the_client_speaks(proj, client, prot
         got = IL.view(proj)(kept)
         assert got["rung"] == 1, got
         c.close()
+
+
+def names(repo, info, **env):
+    held = {"client": info, "env": env, "modern": False, "protocol": ""}
+    return [t["name"] for t in IL.tools(repo, held)]
+
+
+def test_the_profile_is_chosen_by_the_servers_settings_not_by_mine(proj, monkeypatch):
+    """`auto` narrows the list by a start budget. Whoever runs `ddflow upgrade` has an environment
+    of its own: neither its limits nor the agent it is say anything of the server's client."""
+    monkeypatch.setattr(P, "DEFAULT_PROFILE", "hot+families")  # something that can be narrowed
+    wide, lean = names(proj, HONOURS), names(proj, HONOURS, DDFLOW_MCP_TOOLS="lean")
+    assert len(wide) > len(lean)
+    budget = {"DDFLOW_SESSION_CONTEXT_BUDGET_TOKENS": "5"}
+    off = {
+        "DDFLOW_MCP_PROFILE_LEAN_BUDGET_TOKENS": "0",
+        "DDFLOW_MCP_PROFILE_MID_BUDGET_TOKENS": "0",
+    }
+    assert names(proj, HONOURS, **budget) == lean, "the server's own budget"
+    assert names(proj, HONOURS, **budget, **off) == wide, "the server's own limits"
+    for k, v in budget.items():
+        monkeypatch.setenv(k, v)
+    assert names(proj, HONOURS) == wide, "my budget is not the server's"
+    monkeypatch.delenv("DDFLOW_SESSION_CONTEXT_BUDGET_TOKENS")
+    run_cli(proj, "config", "session.context_budget", '{"claude": 5}', "--local")
+    monkeypatch.setenv("CLAUDECODE", "1")  # I am a Claude Code session, its client is not
+    assert names(proj, HONOURS) == wide
+    assert names(proj, KEEPS_SCHEMA) == lean
+
+
+def test_the_shim_keeps_the_settings_the_list_depends_on_and_no_others(proj):
+    shim = fake_shim(proj, NOBODY)
+    shim.env = {
+        "DDFLOW_MCP_TOOLS": "lean",
+        "DDFLOW_SESSION_CONTEXT_BUDGET_TOKENS": "5",
+        "DDFLOW_REVIEW_API_KEY": "secret",
+        "HOME": "/x",
+    }
+    shim.write({"id": 1, "result": {"tools": []}})
+    assert sorted(own(shim)["env"]) == ["DDFLOW_MCP_TOOLS", "DDFLOW_SESSION_CONTEXT_BUDGET_TOKENS"]
 
 
 def test_a_new_initialize_forgets_the_list_and_the_end_removes_it(proj, client):

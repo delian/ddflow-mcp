@@ -3,7 +3,7 @@
 `ddflow upgrade` says what a changed tool list means to the client of each running server. For that
 it needs the list the client has, and after an upgrade the code that gave it is gone from disk. So
 the shim keeps every full `tools/list` answer beside its record (`stale.hold`), with the client's
-name and version, the `[mcp]` settings its environment gives it, and whether the client is told of
+name and version, the settings its environment gives it, and whether the client is told of
 a change. The connection's id says whose it is.
 
 It is the list the client USES, not the last one sent: a client that keeps the old schema of a tool
@@ -22,7 +22,8 @@ from . import clients as C
 from . import stale as ST
 from .writing import write_json
 
-ENV = "DDFLOW_MCP_"
+#: The settings of the environment that the tool list depends on; no other is written down.
+ENV = ("DDFLOW_MCP_", "DDFLOW_SESSION_CONTEXT_BUDGET")
 
 
 def send(shim: Any, msg: dict[str, Any]) -> None:

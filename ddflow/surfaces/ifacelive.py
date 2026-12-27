@@ -9,7 +9,8 @@ The capability is judged now, not when the list was kept: a runtime observation 
 client table (`clients.capability`). A client of the 2026-07-28 protocol is told exactly while it is
 subscribed, so there the subscription decides alone. A client that ddflow does not tell of changes
 ([mcp].announce_list_changed off) lists nothing again, whatever it could do.
-Prompts are not compared.
+Prompts are not compared. The agent type, for a budget per type, is told by the client's name alone:
+the environment that may tell a server more is not kept.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ SHOWN = 3
 def tools(repo: Path, held: dict[str, Any]) -> list[dict[str, Any]]:
     """The tool list this code gives the client that got `held`."""
     cfg, client = Config.load(repo, env=held["env"]), held["client"]
-    budget, limits = surf_mcp.profile_inputs(repo, client)
+    budget, limits = surf_mcp.profile_inputs(repo, client, held["env"])
     server = Server(repo)
     server.tier = P.settle(T.tier_of(cfg), client.get("name", ""), budget=budget, limits=limits)
     server.protocol = held["protocol"] or server.protocol
