@@ -64,6 +64,14 @@ def _runs_ddflow(name: str) -> bool:
     return "git" not in words and (bool(words & _RUNNERS) or name == "_ok")
 
 
+def _is_mock_call(call: ast.Call) -> bool:
+    """`mock.call(...)` records an expected call; only `subprocess.call` runs one."""
+    f = call.func
+    return (
+        isinstance(f, ast.Attribute) and f.attr == "call" and getattr(f.value, "id", "") == "mock"
+    )
+
+
 def _verb(words: list[str | None]) -> str | None:
     """The command word of a ddflow command line (`ddflow` first or after `-m`), or of
     `main`'s argv (`--repo X ...`); None for any other list. A word not known from the
@@ -117,10 +125,13 @@ def installs(source: str) -> bool:
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
             asserting = name.startswith("assert")
             split_as_data = data and name == "split"
-            if not (asserting or split_as_data) and _call_installs(node, name):
+            if not (asserting or split_as_data or _is_mock_call(node)) and _call_installs(
+                node, name
+            ):
                 return True
-            # A call inside compared data (`sorted`) leaves it data; a runner's words run.
-            data = asserting or (data and not _runs_ddflow(name))
+            # A call inside compared data (`sorted`) leaves it data; a command's words run.
+            runs = _runs_ddflow(name) or (name in _COMMANDS and not _is_mock_call(node))
+            data = asserting or (data and not runs)
         elif isinstance(node, ast.List | ast.Tuple) and not data:
             if _verb([_word(e) for e in node.elts]) in _VERBS:
                 return True
@@ -155,6 +166,7 @@ def installs(source: str) -> bool:
         'assert run_cli(repo, "init")[0] == 0',
         'assert subprocess.run(["ddflow", "init"]).returncode == 0',
         'self.assertEqual(run_cli(repo, "adopt")[0], 0)',
+        'self.assertEqual(subprocess.call(["ddflow", "init"]), 0)',
     ],
 )
 def test_installing_is_counted(source):
@@ -178,6 +190,7 @@ def test_installing_is_counted(source):
         'run_cli(repo, "task", "add", "T1", "--title", "ddflow init")',
         'say(repo, "ddflow init")',
         're.compile("ddflow init")',
+        'runner.assert_has_calls([mock.call("ddflow init")])',
         'path.write_text("ddflow init")',
         'self.assertEqual("ddflow init", output)',
         'self.assertEqual(sorted(SEEN), sorted([("ddflow", "init")]))',
