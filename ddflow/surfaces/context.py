@@ -26,7 +26,7 @@ from ..api import identity as ID
 from ..api import surf_context as surf
 from ..api._base import first_load, folded, forget_first_load, missing_item_hint
 from ..api.harness import HR
-from ..config import Config, csv_list
+from ..config import Config, csv_list, repairing
 from ..core.ids import auto_id
 from ..core.outcome import (  # noqa: F401  (the commands import these from here)
     FAIL,
@@ -99,7 +99,8 @@ class Ctx:
         #: The identity whose working tree the caller stands in, when it is not the
         #: caller's own -- see `called_from`. Known once `called_from` has been read.
         self.tree_owner = ""
-        self.cfg = Config.load(self.repo)
+        with repairing(parsed_path(args)[:1] == ("config",)):  # the way out of a bad file
+            self.cfg = Config.load(self.repo)
         if why := PK.declare(self.repo):
             print(f"ddflow: {why}", file=sys.stderr)
         # `DDFLOW_AGENT` is the short alias documented in server.json and used by MCP
