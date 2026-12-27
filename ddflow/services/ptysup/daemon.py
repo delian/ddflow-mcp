@@ -21,7 +21,7 @@ from typing import Any
 from ...adapters import fsio
 from ...adapters import fsio_beneath as FB
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.duplex import Listener
+from ...adapters.duplex import NOBODY, Listener
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
 from ...config import Config
@@ -202,11 +202,11 @@ def _failed(spec: SP.Spec, work: Path, ports: Ports, why: str) -> None:
 
 
 def _served(work: Path, ports: Ports) -> bool:
-    """Whether somebody answers on the lane's socket."""
+    """Whether somebody may be at the lane's socket: False only when it is known that nobody is."""
     try:
         ports.endpoint.connect(str(SP.socket_path(work)), 0.5).close()
-    except OSError:
-        return False
+    except OSError as exc:
+        return exc.errno not in NOBODY
     return True
 
 

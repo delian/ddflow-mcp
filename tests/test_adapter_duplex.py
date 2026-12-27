@@ -281,6 +281,29 @@ def test_a_place_taken_while_a_socket_is_made_stays_the_others(tmp_path, monkeyp
     others[0].close()
 
 
+def test_a_live_listener_too_busy_to_answer_keeps_its_place(tmp_path):
+    """Its queue is full, or its process is stopped: that is no proof that it is dead."""
+    ep, address = UnixEndpoint(), str(tmp_path / "s")
+    busy = ep.listen(address, backlog=0)
+    waiting = ep.connect(address, 0.2)
+    with pytest.raises(StreamError):
+        ep.connect(address, 0.2)
+    with pytest.raises(StreamError, match="live"):
+        ep.listen(address)
+    assert busy.reachable() is True
+    waiting.close()
+    busy.close()
+
+
+def test_a_file_that_has_the_private_name_already_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(D.secrets, "token_hex", lambda n: "taken")
+    other = tmp_path / ".taken"
+    other.write_text("someone's")
+    with pytest.raises(StreamError):
+        UnixEndpoint().listen(str(tmp_path / "s"))
+    assert other.read_text() == "someone's" and not (tmp_path / "s").exists()
+
+
 def test_a_file_that_comes_into_the_place_meanwhile_is_kept(tmp_path, monkeypatch):
     path, real = tmp_path / "s", D.os.link
 

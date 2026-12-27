@@ -165,7 +165,7 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
     except OSError:
         sock.close()
         raise
-    own, done = path.with_name(f".{secrets.token_hex(4)}"), False
+    own, bound, done = path.with_name(f".{secrets.token_hex(4)}"), False, False
     try:
         with _alone(path.parent):
             _make_room(path, folder)
@@ -173,6 +173,7 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
             try:
                 with _address(own) as addr:
                     sock.bind(addr)
+                bound = True
             finally:
                 os.umask(old)
             sock.listen(backlog)
@@ -189,8 +190,9 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
                 raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
             done = True
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(own.name, dir_fd=folder)
+        if bound:  # else a file of that name is not this one's
+            with contextlib.suppress(OSError):
+                os.unlink(own.name, dir_fd=folder)
         if not done:
             sock.close()
             os.close(folder)
@@ -217,11 +219,17 @@ def _make_room(path: Path, folder: int) -> None:
     os.unlink(path.name, dir_fd=folder)
 
 
+#: What a connection to a place nobody listens at ends with. Any other error is not known to be that: a
+#: live listener whose queue is full answers EAGAIN.
+NOBODY = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTDIR)
+
+
 def _answers(path: Path) -> bool:
+    """Whether a listener may be there: False only when it is known that there is none."""
     try:
         probe = connect_unix(path, 0.5)
-    except OSError:
-        return False
+    except OSError as exc:
+        return exc.errno not in NOBODY
     probe.close()
     return True
 
