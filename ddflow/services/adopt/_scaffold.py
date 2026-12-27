@@ -5,42 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ...adapters.toml import DEFAULT as TOML
-from ...infra import tomlcfg as TC
 from ...infra.fsio import Managed, NewerContent, RegionError, replace_text
 from .. import shared_files as SF
-
-#: Where the consent to write shared files is recorded (`services.file_consent`).
-CONSENT_KEY = "adapters.managed_files_consent"
-
-
-def consents_in(path: Path) -> dict[str, bool]:
-    """The consents the config file at ``path`` records itself; none when it cannot be read."""
-    try:
-        have = TOML.read(path)["adapters"]["managed_files_consent"]
-        return {str(k): v is True for k, v in have.items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-
-
-def consents_literal(consents: dict[str, bool]) -> str:
-    """The TOML value that records these consents."""
-    pairs = (f"{TC.value(k)} = {TC.value(v)}" for k, v in sorted(consents.items()))
-    return "{ " + ", ".join(pairs) + " }"
-
-
-def _starter_needed(path: Path) -> str:
-    """The starter config to write at ``path``, "" when the project has a config of its own. A
-    file that holds nothing but the consent an agent had to ask for BEFORE it could adopt is not
-    one yet: the starter takes that answer in."""
-    if not path.exists():
-        return starter_config()
-    have = consents_in(path)
-    try:
-        only = have and TOML.read(path) == {"adapters": {"managed_files_consent": have}}
-    except (OSError, ValueError):
-        return ""
-    return TC.upsert(starter_config(), CONSENT_KEY, consents_literal(have)) if only else ""
 
 
 def starter_config() -> str:
@@ -232,8 +198,8 @@ def init_files(repo: Path) -> list[str]:
     if write_ddflow_gitignore(gi):
         actions.append("wrote .ddflow/.gitignore")
     cfgp = d / "config.toml"
-    if starter := _starter_needed(cfgp):
-        replace_text(cfgp, starter)
+    if not cfgp.exists():
+        replace_text(cfgp, starter_config())
         actions.append("wrote .ddflow/config.toml (starter)")
     # An in-repo worktree root (the default inside a container, where a sibling path
     # would land on the ephemeral layer) must be ignored, or every worktree shows up as

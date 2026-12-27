@@ -16,7 +16,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from _consent import grant
 from helpers import git_raw as _git
 
 from tests.conftest import run_cli
@@ -44,7 +43,6 @@ def clones(tmp_path: Path) -> tuple[Path, Path]:
     a = _clone(remote, tmp_path / "a")
     (a / "README.md").write_text("x\n")
     _commit(a, "init")
-    grant(a)
     assert run_cli(a, "adopt", "--agents", "claude", "--launch", "python", agent="seed")[0] == 0
     assert run_cli(a, "render", agent="seed")[0] == 0
     _commit(a, "adopt")

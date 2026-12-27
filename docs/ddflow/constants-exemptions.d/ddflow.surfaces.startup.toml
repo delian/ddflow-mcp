@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/surfaces/startup.py:BEFORE_S" = "how long before a command a file of ddflow may have been written to count as the update it met: read when a module of ddflow did not load, so the configuration may not load either"
