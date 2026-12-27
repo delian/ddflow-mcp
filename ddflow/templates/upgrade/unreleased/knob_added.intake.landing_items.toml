@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.landing_items"
+new = "200"
+why = "The most finished tasks whose recorded commit the feature section looks up in git, in one batch."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

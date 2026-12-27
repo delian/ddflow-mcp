@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import marked_ancestors_seam as seam
 from conftest import run_cli
 from helpers import git as _git
 from whole_suite_asked import whole_suite_asked  # noqa: F401 -- autouse, by import
@@ -53,7 +54,7 @@ def _setup(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _start(repo: Path, began: Path) -> subprocess.Popen:
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1]))}
     p = subprocess.Popen(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), "gate", "run", "T1", "unit_tests"],
         stdout=subprocess.PIPE,
@@ -159,7 +160,7 @@ def test_interrupting_a_queued_ci_reports_the_correct_exit(
         "DDFLOW_CI_COMMAND": CI.DEFAULT_COMMAND,
         "DDFLOW_RUNNING_GATE": in_gate,
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1])),
     }
 
     with (
@@ -203,7 +204,7 @@ def test_a_configured_ci_command_exiting_130_stays_a_failure(repo, tmp_path, mon
         **os.environ,
         "DDFLOW_CI_COMMAND": f"sh -c 'touch {marker}; exit 130'",
         "DDFLOW_RUNNING_GATE": "ci",
-        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1])),
     }
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), "ci", "run", "--full"],

@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 from _wait import slow_factor
 
 #: The quiet-machine ceiling of one CLI call; `run_cli` multiplies it by `_wait.slow_factor()`.
@@ -37,12 +38,14 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
 
 
 #: Runs each argv of the JSON list on stdin through the CLI's own `main`, and writes the list of
-#: [exit code, stdout, stderr].
+#: [exit code, stdout, stderr]. Its own stderr names each one first, so that a command which
+#: blocks or ends the process is the last one named in what `_python` or `run_cli_each` raises.
 _EACH = """
 import contextlib, io, json, sys
 from ddflow.surfaces.startup import main
 got = []
 for argv in json.load(sys.stdin):
+    print('started:', *argv, file=sys.stderr, flush=True)
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
@@ -89,7 +92,7 @@ def count_starts(monkeypatch) -> list[str]:
 
 def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     """One Python child standing in ``root`` with the tree under test on its path."""
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1]))}
     more = {} if stdin is None else {"input": stdin}
     # The ceiling for a hang, not a measurement: a CLI start under the load of many agents'
     # ci runs takes minutes (Bfaef48ced6), so it grows with the load (tests/_wait.py).

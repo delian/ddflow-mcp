@@ -56,6 +56,7 @@ class Entry:
     http_404: str = "unknown"
     harness: str = ""  # the ddflow/harnesses/<id>.toml of the same agent
     prefix: str = ""  # how a name that ends with the server's begins: whose it is, not what it does
+    adopts_schema: bool = True  # False: it lists again but keeps a known tool's old schema
     of: str = ""  # the key of its agent's main row, when it is not that one
     debounce: tuple[float, float] | None = None  # (quiet s, longest hold s) for list_changed
 
@@ -76,6 +77,7 @@ ENTRIES: tuple[Entry, ...] = (
         "2026-10-21",
         f"{_M}: R-soft-claude-listchanged; additions and removals, not a changed schema",
         names=("claude-code",),
+        adopts_schema=False,
         reconnect="respawn",
         http_404="reinit+retry",
         harness="claude",

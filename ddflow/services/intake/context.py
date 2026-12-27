@@ -7,6 +7,7 @@ it never loads, folds or tokenises the corpus itself.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -42,6 +43,10 @@ class Section:
     note: str = ""
     #: Lines that are not rows (a placement proposal); cut whole, last, by the budget.
     tail: list[str] = field(default_factory=list)
+    #: How many lines it keeps for one of another section's when the text is over its budget.
+    share: int = 1
+    #: The setting that caps its rows, when that is not `--rows`.
+    knob: str = ""
     #: Section-specific fields of the JSON form.
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -77,6 +82,8 @@ class Ctx:
     #: Narrow the overlap to items under this phase / carrying this tag ("" = no filter).
     phase: str = ""
     tag: str = ""
+    #: Finished items -> what the repository says of their commits; None: git is not asked.
+    landing: Callable[[list[Item]], dict[str, Any]] | None = None
 
     @cached_property
     def _records(self) -> tuple[list[dict], list[dict]]:

@@ -525,7 +525,9 @@ A fix task claimed **after** its fix reached the base through some other commit 
 branch and no landing of its own: close its bug with `bug fixed <bug> --regression-test
 <node id> --landed <sha>` (MCP `landed`). The test must FAIL on the commit's first parent
 and PASS on the commit (`regression_verified = verified`), the commit must be on the base,
-and the fix task is ended naming it (a task somebody else holds stays).
+and the fix task is ended naming it (a task somebody else holds stays). An item that needs the fix
+task needs the item whose merge landed the fix from then on; the task stays when no item landed it,
+or when that item itself waits for the one that needs the task.
 The test itself may have landed later than the fix: ddflow then takes its file, and the test
 helpers and `conftest.py` files it needs, from the base's head, checks that it passes there,
 and puts the same files on the commit and on its parent. The record names that head
