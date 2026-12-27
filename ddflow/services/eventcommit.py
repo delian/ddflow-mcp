@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import shlex
 from pathlib import Path
 
@@ -25,10 +24,7 @@ from ..adapters import git as G
 from ..adapters.clock import DEFAULT as CLOCK
 from ..infra import worktree as W
 from ..infra.fsio import LockTimeout, file_lock
-
-EVENTS = ".ddflow/events"
-#: Out-of-line gate evidence (B-gap-log-scale): committed with the shards that name it.
-BLOBS = ".ddflow/blobs"
+from .eventcommit_scan import BLOBS, EVENTS, NAMED, names, refused
 
 
 def uncommitted_shards(repo: Path) -> list[str] | None:
@@ -147,10 +143,6 @@ def uncommitted_blobs(repo: Path) -> list[str]:
     return (split_loose_blobs(repo) or ([], []))[0]
 
 
-#: How a shard line names a blob: the stub's (and the repro link's) `sha256:<hex>`.
-_NAMED = re.compile(rb"sha256:([0-9a-f]{64})")
-
-
 #: How many orphan blobs a commit note names before it says "...".
 _NAMED_ORPHANS = 3
 
@@ -161,7 +153,7 @@ def named_blobs(repo: Path) -> set[str] | None:
     found: set[str] = set()
     for shard in sorted((Path(repo) / EVENTS).glob("*.jsonl")):
         try:
-            found.update(m.decode() for m in _NAMED.findall(shard.read_bytes()))
+            found.update(m.decode() for m in NAMED.findall(shard.read_bytes()))
         except OSError:
             return None
     return found
@@ -316,7 +308,10 @@ def _commit_shards(
             taken, why = _commit_scoped_blobs(repo, taken, only, private, message, read_at)
             if why:
                 return "", why
-            made, why = _commit_on_head(repo, taken, private, message, read_at)
+            # every shard refused and the blobs landed on their own: no empty commit
+            made, why = (
+                _commit_on_head(repo, taken, private, message, read_at) if taken else ("", "")
+            )
             if why:
                 # evidence that landed on its own still needs the index brought up to it
                 landed = {p: d for p, d in everything.items() if p not in taken}
@@ -518,8 +513,11 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
+    refused_note = refused(repo, taken, _NAMED_ORPHANS)  # no hooks run: its own door
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    orphan_note = _uncommitted_blob_note(orphans, "no event names")
+    orphan_note = "; ".join(
+        filter(None, [refused_note, _uncommitted_blob_note(orphans, "no event names")])
+    )
     if not taken:
         # Only orphans left: the log itself is committed, so it is not "not committed".
         if skipped:
@@ -558,10 +556,7 @@ def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
     """The loose blobs a TAKEN shard names: scoped evidence stays with this door, but lands in
     the neutral commit rather than becoming part of the lane's independently revertable shard."""
-    theirs: set[str] = set()
-    for rel, data in taken.items():
-        if rel.endswith(".jsonl"):
-            theirs.update(m.decode() for m in _NAMED.findall(data))
+    theirs = names(taken)
     return [rel for rel in loose if Path(rel).stem in theirs]
 
 
