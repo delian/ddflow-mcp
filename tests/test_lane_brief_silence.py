@@ -13,10 +13,12 @@ def test_a_lane_is_told_the_silence_bound_and_the_job_route():
     text = OC.instructions("lane-1", "T1", Path("/w"))
     said = next(p for p in text.split("\n") if "[lanes].run_idle_s" in p)
     assert "is stopped" in said and "foreground" in said
-    assert "ddflow wait" in said
+    assert "ddflow wait --job" in said
 
 
 def test_the_lane_instructions_give_the_job_route_under_the_lanes_identity():
     text = OC.instructions("lane-1", "T1", Path("/w"))
     assert "ddflow job run <item> '<command>' --agent lane-1" in text
     assert "do not end your turn while it runs" in text
+    # a bare `ddflow wait` waits on the queue, not on the job
+    assert "ddflow wait --job <job id> --timeout 90 --agent lane-1" in text
