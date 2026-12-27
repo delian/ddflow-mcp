@@ -49,7 +49,7 @@ def _commit_all(repo: Path, msg: str, *paths: str):
 def merging(repo, monkeypatch):
     """`feat` holds a lease on `own.py` only; `base` is committed on main."""
     monkeypatch.setenv("DDFLOW_AGENT", AGENT)
-    run_cli(repo, "adopt", "--agents", "claude")
+    assert run_cli(repo, "adopt", "--agents", "claude")[0] == 0
     _config(repo)
     (repo / "own.py").write_text("x = 1\n")
     (repo / "shared.txt").write_text("base\n")

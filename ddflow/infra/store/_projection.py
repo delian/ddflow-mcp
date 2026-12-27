@@ -216,7 +216,7 @@ class _ProjectionMixin:
         try:
             return self._build_into(tmp, state, events, fingerprint, marks)
         finally:
-            for suf in ("", "-wal", "-shm"):
+            for suf in ("", "-journal"):
                 tmp.with_name(tmp.name + suf).unlink(missing_ok=True)
 
     def _build_into(
@@ -225,7 +225,7 @@ class _ProjectionMixin:
         """Write the projection into `tmp` and publish it over the index."""
         con = sqlite3.connect(tmp, isolation_level=None)
         con.row_factory = sqlite3.Row
-        con.execute("pragma journal_mode=WAL")
+        con.execute("pragma journal_mode=DELETE")  # one file, once closed (`_publish`)
         try:
             self.init(con)
             con.execute("BEGIN IMMEDIATE")
@@ -242,13 +242,10 @@ class _ProjectionMixin:
 
     def _publish(self, tmp: Path) -> None:
         """Publish `tmp` over the index atomically: readers see either the old index or
-        the new one, never a half-built one. WAL sidecars are removed first so the
-        replaced file is self-contained. The one swap both writers (`_build_into` and
-        `_reconcile`) end with, each into a fresh file, never the live one -- the
-        snapshot contract ``StoreIndex``'s read-only connection depends on."""
-        for suf in ("-wal", "-shm"):
-            tmp.with_name(tmp.name + suf).unlink(missing_ok=True)
-            self.path.with_name(self.path.name + suf).unlink(missing_ok=True)
+        the new one, never a half-built one. One rename, because `tmp` is the whole index: it
+        is not in WAL mode, so nothing of it is in another file. The one swap both writers
+        (`_build_into` and `_reconcile`) end with, each into a fresh file, never the live
+        one -- what `connect` and ``StoreIndex``'s read-only connection depend on."""
         replace_path(tmp, self.path)
         self._collect_stale_indexes()
 
@@ -405,7 +402,7 @@ class _ProjectionMixin:
                 dst.close()
             self._publish(tmp)
         finally:
-            for suf in ("", "-wal", "-shm"):
+            for suf in ("", "-journal"):
                 tmp.with_name(tmp.name + suf).unlink(missing_ok=True)
         return state
 

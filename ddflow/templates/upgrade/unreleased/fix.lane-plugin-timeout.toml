@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "lane-hook-plugin-timeout"
+why = "The kilo/opencode lane guard plugin ran the lease check with no time limit, so a check that hung froze the client's tool call for good (bug B3bfba9f60b)."
+effect = "A lane's guard plugin (template version 3) waits [hooks].plugin_timeout_s for one check, then allows the call unchecked and says so on the lane's stderr. The template changed, so its digest changed: a person approves it again (`ddflow lanes approve lane-plugin:<harness>` at the digest a refused launch prints) before the next kilo or opencode lane is launched with a guard."
+impact = "additive"
