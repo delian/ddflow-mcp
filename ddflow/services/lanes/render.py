@@ -80,6 +80,13 @@ def _foreign_line(ln: Lane) -> list[str]:
     return [f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"]
 
 
+def _waiting_notes(lanes: Sequence[Lane]) -> list[str]:
+    """Under the table: why a lane waits, and which only heartbeats."""
+    return [f"  {safe(ln.name)}: {safe(ln.blocked)}" for ln in lanes if ln.blocked] + [
+        f"  {safe(ln.name)}: {safe(ln.quiet)}" for ln in lanes if ln.quiet
+    ]
+
+
 def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
     """One line per lane: name, harness, model, item, step, last heartbeat, state, how long.
 
@@ -89,8 +96,7 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
     rows = [head, *(_row(ln, now) for ln in lanes)]
     widths = [max(len(r[i]) for r in rows) for i in range(len(head))]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows]
-    lines += [f"  {safe(ln.name)}: {safe(ln.blocked)}" for ln in lanes if ln.blocked]
-    lines += [f"  {safe(ln.name)}: {safe(ln.quiet)}" for ln in lanes if ln.quiet]
+    lines += _waiting_notes(lanes)
     for ln in lanes:
         if ln.state in S.STOPPED:
             if ln.remedy:
