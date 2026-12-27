@@ -37,7 +37,7 @@ def _run(tmp_path, plan: UnitPlan, command: str):
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     with out.open("w") as sink:
         done = subprocess.run(
-            ["/bin/sh", "-c", J._wrapped_planned(command, plan)],
+            ["/bin/sh", "-c", J._wrapped_planned(command, plan), J.WRAPPER],
             stdout=sink,
             stderr=subprocess.STDOUT,
             text=True,
@@ -200,7 +200,14 @@ def test_a_tmux_server_started_in_the_scope_keeps_it(tmp_path):
 
 @real
 @pytest.mark.parametrize(
-    "left", ["setsid sleep 300 &", "(while :; do sleep 1; done) &", "setsid sh -c 'sleep 300; :' &"]
+    "left",
+    [
+        f"sh -c 'echo {J.EXIT_MARK}; sleep 300; :' &",
+        f"setsid sh -c ': {J.WRAPPER} x; sleep 300; :' &",
+        "setsid sleep 300 &",
+        "(while :; do sleep 1; done) &",
+        "setsid sh -c 'sleep 300; :' &",
+    ],
 )
 def test_what_a_command_leaves_behind_still_goes_with_its_scope(tmp_path, left):
     name, _log = _scope_job(tmp_path, f"{left}\ntrue", True)

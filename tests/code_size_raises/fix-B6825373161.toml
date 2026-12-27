@@ -1,2 +1,2 @@
-bytes = 1531
+bytes = 1600
 reason = "a job must look for live nested work before it stops its scope"

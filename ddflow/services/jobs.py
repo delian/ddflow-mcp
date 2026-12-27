@@ -46,9 +46,11 @@ _EXIT_RE = re.compile(rf"^{re.escape(EXIT_MARK)}\s*(-?\d+)\s*$", re.M)
 #: job in a scope of its own (`systemd-run --user --scope ...`, empty for the plain launch).
 #: `setsid` where it exists (a new session: no terminal hang-up and no process-group kill reaches
 #: it), `nohup` where not. Neither leaves the CGROUP: only the prefix does (see the module docs).
+#: The wrapper carries `WRAPPER` as an argument of its own (its `$0`), so that `_HELD` can tell it.
+WRAPPER = "ddflow-job-wrapper"
 _LAUNCH = (
     "if command -v setsid >/dev/null 2>&1; then S=setsid; else S=nohup; fi; "
-    'log=$1; shift; $S "$@" /bin/sh -c "$0" > "$log" 2>&1 < /dev/null & echo $!'
+    f'log=$1; shift; $S "$@" /bin/sh -c "$0" {WRAPPER} > "$log" 2>&1 < /dev/null & echo $!'
 )
 
 #: The first line a planned launch writes: the unit that holds the job, or `none` and why.
@@ -65,16 +67,16 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
-#: lanes, or a nested job without a scope of its own: a process that was started as a job's wrapper
-#: (its command line writes the exit line, and the kernel's "forked, never exec'd" flag, 0x40, is not
-#: set: a loop some wrapper left behind shares its command line, but has the flag). Whatever else is
-#: in the scope is what the stop is for. A scope that this process is not in is stopped as before;
-#: one whose processes cannot be listed, or searched without grep, stays: nobody looked.
+#: lanes, or a nested job without a scope of its own: a process one of whose arguments is exactly
+#: `WRAPPER`, as `_LAUNCH` starts every job, and that was exec'd so (the kernel's "forked, never
+#: exec'd" flag, 0x40, is not set: a loop some wrapper left behind shares its arguments, but has the
+#: flag). Whatever else is in the scope is what the stop is for. A scope that this process is not in
+#: is stopped as before; one whose processes cannot be listed, or searched, stays: nobody looked.
 _HELD = f"""held() {{
   in=
   while IFS=: read -r _ _ g; do [ "${{g##*/}}" = "$1" ] && in=$g; done < /proc/self/cgroup
   [ -n "$in" ] || return 1
-  command -v grep >/dev/null || return 0
+  printf 'a\\0b\\0' | grep -qzxF b || return 0
   for at in "" /systemd /unified; do
     [ -r "/sys/fs/cgroup$at$in/cgroup.procs" ] || continue
     while read -r p; do
@@ -83,7 +85,7 @@ _HELD = f"""held() {{
       [ "$n" = "tmux: server" ] && return 0
       s=; read -r s < "/proc/$p/stat" || continue
       set -- ${{s##*) }}
-      [ $(($7 & 64)) = 0 ] && grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && return 0
+      [ $(($7 & 64)) = 0 ] && grep -qszxF {WRAPPER} "/proc/$p/cmdline" && return 0
     done < "/sys/fs/cgroup$at$in/cgroup.procs"
     return 1
   done
