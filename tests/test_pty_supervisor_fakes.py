@@ -7,12 +7,12 @@ and a real socket."""
 
 from __future__ import annotations
 
+import shutil
 import signal
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
+from ddflow.adapters import fsio_beneath as FB
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
 from ddflow.adapters.fakes.poller import FakePoller
@@ -419,16 +419,24 @@ def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_socket(tmp_path
     assert rig.session.signals == [signal.SIGTERM], "the last one left"
 
 
-@pytest.mark.parametrize("lost", [False, True])
-def test_the_last_state_is_left_out_when_the_folder_is_not_its_own_any_more(tmp_path, lost):
-    """A replacement may have it by now; a deleted one must stay deleted."""
-    rig = Rig(tmp_path, exit_linger_s=0.0)
-    SP.folder(tmp_path).mkdir()
-    rig.listener.lost = lost
-    rig.session.finish(0)
-    rig.step(2)
-    daemon._state(rig.sup, rig.sup.spec, tmp_path)
-    assert (SP.folder(tmp_path) / SP.STATE).exists() is not lost
+def _write(rig, tmp_path, folder: int) -> dict | None:
+    daemon._state(rig.sup, rig.sup.spec, tmp_path, folder)
+    return SP.read_state(tmp_path)
+
+
+def test_a_state_goes_into_the_folder_it_started_with_or_nowhere(tmp_path):
+    home = SP.folder(tmp_path)
+    home.mkdir()
+    rig = Rig(tmp_path)
+    folder = FB.open_folder(home)
+    try:
+        assert _write(rig, tmp_path, folder)
+        shutil.rmtree(home)
+        assert _write(rig, tmp_path, folder) is None and not home.exists()
+        home.mkdir()  # a replacement's
+        assert _write(rig, tmp_path, folder) is None
+    finally:
+        FB.close_fd(folder)
 
 
 def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
@@ -437,11 +445,6 @@ def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
     rig = Rig(tmp_path)
     rig.step()
     rig.listener.lost = True  # no look since
-    daemon._state(rig.sup, rig.sup.spec, tmp_path)
-    assert not (SP.folder(tmp_path) / SP.STATE).exists()
-
-
-def test_a_state_makes_no_folder(tmp_path):
-    rig = Rig(tmp_path)
-    daemon._state(rig.sup, rig.sup.spec, tmp_path)
-    assert not SP.folder(tmp_path).exists()
+    folder = FB.open_folder(SP.folder(tmp_path))
+    assert _write(rig, tmp_path, folder) is None
+    FB.close_fd(folder)

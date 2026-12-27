@@ -59,8 +59,13 @@ _EXEC_DIR_FLAGS = (
 _SYNC_DIR_FLAGS = _DIR_FLAGS
 
 
+def open_folder(path: Path | str) -> int:
+    """A descriptor that stays with this very folder: `write_beneath` takes it as its root."""
+    return os.open(path, _DIR_FLAGS)
+
+
 def _walk_beneath(
-    root: Path | str,
+    root: Path | str | int,
     parts: tuple[str, ...],
     *,
     make: bool,
@@ -71,7 +76,7 @@ def _walk_beneath(
     O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
     creates missing components with the caller's mode through umask (private default 0700).
     The caller closes the returned fd."""
-    fd = os.open(str(root), flags)
+    fd = os.dup(root) if isinstance(root, int) else os.open(str(root), flags)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
@@ -89,7 +94,12 @@ def _walk_beneath(
 
 
 def write_beneath(
-    root: Path | str, rel: Path | str, data: bytes, *, mode: int = 0o600, refuse_same: Any = None
+    root: Path | str | int,
+    rel: Path | str,
+    data: bytes,
+    *,
+    mode: int = 0o600,
+    refuse_same: Any = None,
 ) -> None:
     """Write ``data`` as ``root``/``rel`` without following any symlink below ``root``: every
     directory is opened relative to its parent's fd (O_NOFOLLOW), the file is created beside its

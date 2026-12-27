@@ -36,6 +36,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .fsio_beneath import open_folder
 from .ports import port
 from .registry import Registry
 
@@ -130,54 +131,72 @@ def _address(path: Path) -> Iterator[str]:
         os.close(dirfd)
 
 
-#: Which file one is: device, inode and modification time (a freed inode number is used again).
-FileId = tuple[int, int, int]
+#: Which file one is. The inode of a bound socket is not used again while the socket is open.
+FileId = tuple[int, int]
 
 
-def _file_at(path: Path) -> FileId | None:
-    """The file at ``path``, None for none. `OSError` when it cannot be looked at."""
+def _file_at(name: Path | str, folder: int | None = None) -> FileId | None:
+    """The file ``name`` (in the open ``folder``), None for none. `OSError` when it cannot be looked at."""
     try:
-        st = os.lstat(path)
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False)
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return st.st_dev, st.st_ino, st.st_mtime_ns
+    return st.st_dev, st.st_ino
 
 
 def listen_unix(path: Path, backlog: int = BACKLOG) -> socket.socket:
-    """`_listen` without the file."""
-    return _listen(path, backlog)[0]
+    """The socket of `_listen` alone."""
+    sock, _made, folder = _listen(path, backlog)
+    os.close(folder)
+    return sock
 
 
-def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId]:
-    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under), and
-    its file. A stale socket file of a dead server at the same path is replaced; a live one is not (OSError).
-    It is bound under a name of its own and moved to ``path``, so the file is known to be this socket's."""
-    if path.is_symlink():
-        raise OSError(errno.ELOOP, f"{path} is a symlink")
-    if path.exists():
-        if _answers(path):
-            raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
-        path.unlink()
+def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
+    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under), its
+    file, and the open folder it is in. A stale socket file of a dead server at the same path is replaced; a
+    live one, or one that comes meanwhile, is not (OSError). It is bound under a name of its own and linked to
+    its place, which replaces nothing; all of it in ONE folder, whatever is at that path by then."""
+    folder = open_folder(path.parent)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     own = path.with_name(f".{secrets.token_hex(4)}")
-    old = os.umask(0o177)
     try:
-        with _address(own) as addr:
-            sock.bind(addr)
+        _make_room(path, folder)
+        old = os.umask(0o177)
+        try:
+            with _address(own) as addr:
+                sock.bind(addr)
+        finally:
+            os.umask(old)
         sock.listen(backlog)
         sock.setblocking(False)
-        made = _file_at(own)
+        made = _file_at(own.name, folder)
         if made is None:
-            raise OSError(errno.ENOENT, f"{own} was deleted while it was made")
-        own.rename(path)
+            raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
+        try:
+            os.link(
+                own.name, path.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False
+            )
+        except FileExistsError as exc:
+            raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
     except OSError:
         sock.close()
-        with contextlib.suppress(OSError):
-            own.unlink()
+        os.close(folder)
         raise
     finally:
-        os.umask(old)
-    return sock, made
+        with contextlib.suppress(OSError):
+            own.unlink()
+    return sock, made, folder
+
+
+def _make_room(path: Path, folder: int) -> None:
+    """Remove a dead server's socket file from the open ``folder``; a live one's is refused."""
+    if path.is_symlink():
+        raise OSError(errno.ELOOP, f"{path} is a symlink")
+    if _file_at(path.name, folder) is None:
+        return
+    if _answers(path):
+        raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
+    os.unlink(path.name, dir_fd=folder)
 
 
 def _answers(path: Path) -> bool:
@@ -263,8 +282,8 @@ class UnixStream:
 class UnixListener:
     """A `Listener` on a Unix-domain socket; closing it removes the socket file."""
 
-    def __init__(self, sock: socket.socket, path: Path, made: FileId) -> None:
-        self._sock, self._path, self._made = sock, path, made
+    def __init__(self, sock: socket.socket, path: Path, made: FileId, folder: int) -> None:
+        self._sock, self._path, self._made, self._folder = sock, path, made, folder
 
     def reachable(self) -> bool:
         try:
@@ -285,11 +304,14 @@ class UnixListener:
         return self._sock.fileno()
 
     def close(self) -> None:
-        with contextlib.suppress(
-            OSError
-        ):  # before the socket: nobody takes the place of a live one
-            if _file_at(self._path) == self._made:
-                self._path.unlink()
+        if self._folder < 0:
+            return
+        # In its own folder, and before the socket: nobody takes the place of one that answers.
+        with contextlib.suppress(OSError):
+            if _file_at(self._path.name, self._folder) == self._made:
+                os.unlink(self._path.name, dir_fd=self._folder)
+        os.close(self._folder)
+        self._folder = -1
         self._sock.close()
 
 
@@ -306,8 +328,8 @@ class UnixEndpoint:
     def listen(self, address: str, backlog: int = BACKLOG) -> Listener:
         path = Path(address)
         try:
-            sock, made = _listen(path, backlog)
-            return UnixListener(sock, path, made)
+            sock, made, folder = _listen(path, backlog)
+            return UnixListener(sock, path, made, folder)
         except OSError as exc:
             raise StreamError(exc.errno, exc.strerror or str(exc)) from exc
 

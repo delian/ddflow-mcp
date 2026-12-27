@@ -1,2 +1,2 @@
-bytes = 3565
+bytes = 5184
 reason = "a supervisor must notice that its folder was deleted and stop its lane"

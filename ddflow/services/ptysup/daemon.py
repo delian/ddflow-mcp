@@ -10,6 +10,7 @@ writes ``state.json`` with status ``failed`` and the reason (the launcher reads 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import signal
 import sys
@@ -65,9 +66,10 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
-    """Write ``state.json``: what a reader needs when the supervisor is not answering. A folder that
-    was deleted is not made again, and one that another supervisor has now is left to it."""
+def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, folder: int, **extra: Any) -> None:
+    """Write ``state.json``: what a reader needs when the supervisor is not answering. ``folder`` is
+    the ``pty`` folder as it was opened at the start: one that was deleted is not made again, and one
+    that is at its path since is another supervisor's."""
     if sup is not None and sup.lost():
         return
     pid = current_pid()
@@ -95,7 +97,7 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
     data.update(extra)
     with contextlib.suppress(OSError):
         raw = json.dumps(data, indent=1, sort_keys=True) + "\n"
-        FB.write_beneath(SP.folder(work), SP.STATE, raw.encode())
+        FB.write_beneath(folder, SP.STATE, raw.encode())
 
 
 def _redirect(work: Path, ports: Ports) -> None:
@@ -159,17 +161,21 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
         return 0
     if daemonize:
         _redirect(work, ports)
+    folder = FB.open_folder(SP.folder(work))
     try:
-        return _serve(spec, work, ports)
-    except (
-        _START_FAILURES
-    ) as exc:  # a start that fails says why in the state file the launcher reads
-        _state(None, spec, work, status="failed", reason=f"{type(exc).__name__}: {exc}"[:500])
-        sys.stderr.write(f"ddflow pty supervisor: {type(exc).__name__}: {exc}\n")
+        return _serve(spec, work, folder, ports)
+    except _START_FAILURES as exc:
+        why = f"{type(exc).__name__}: {exc}"
+        # The launcher reads why in the state file, unless that is a live supervisor's.
+        if getattr(exc, "errno", 0) != errno.EADDRINUSE:
+            _state(None, spec, work, folder, status="failed", reason=why[:500])
+        sys.stderr.write(f"ddflow pty supervisor: {why}\n")
         return 1
+    finally:
+        FB.close_fd(folder)
 
 
-def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
+def _serve(spec: SP.Spec, work: Path, folder: int, ports: Ports) -> int:
     loaded = Config.load(Path(spec.repo))
     cfg = replace(loaded, pty_sup=settings_of(loaded, spec))
     env = ENV.snapshot()
@@ -206,12 +212,12 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
         poller=ports.poller,
         clock=ports.clock,
         io=io,
-        on_state=lambda s: _state(s, spec, work, io_note=note),
+        on_state=lambda s: _state(s, spec, work, folder, io_note=note),
     )
     holder.append(sup)
     if asked:
         sup.note_stop(asked[0])
-    _state(sup, spec, work, io_note=note)
+    _state(sup, spec, work, folder, io_note=note)
     try:
         code = sup.run()
     finally:
@@ -222,7 +228,7 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
                 if seq:
                     note_head(seq, h)
             io.close()
-    _state(sup, spec, work, io_note=note)
+    _state(sup, spec, work, folder, io_note=note)
     return code
 
 
