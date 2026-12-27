@@ -1,0 +1,2 @@
+bytes = 599
+reason = "Count opencode 2.x token parts when its step line has no total"

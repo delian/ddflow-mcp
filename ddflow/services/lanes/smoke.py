@@ -20,17 +20,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core.model import GATE_OUTCOMES
+from ..engines.safety import DEFAULT as SAFE
+from ..hookio import _dig
 from ..swarm import conformance as cf
+from . import ended as EN
 
 PASSED, FAILED, UNAVAILABLE = cf.PASSED, cf.FAILED, cf.UNAVAILABLE
 #: What became of one tool call.
 OK, REFUSED, GUARDED, BAD = "ok", "refused", "guarded", "bad"
+UNSEEN = "unseen"  #: ran inside `execute`, but its result was not returned
 STEPS = ("claim", "edit", "commit", "heartbeat", "gate_record", "stop")
 #: The sentences of `lanehooks_check.verdict`, the first one meaning the lease has ended.
 LEASE_GONE = "holds no live lease"
 GUARD_MARKS = (LEASE_GONE, "outside the item's lease globs", "ddflow lane hook")
 #: What `_refusal` says of a heartbeat answering ``renewed: false``.
-NOT_RENEWED = "the heartbeat renewed nothing"
+NOT_RENEWED = cf.NOT_RENEWED
 #: Harness tools that change a file through a path the lease hook can judge.
 WRITE_TOOLS = frozenset({"write", "edit", "multiedit", "patch"})
 #: Events that mean a lane went past its brief: finishing the item is not a lane's to do here.
@@ -42,7 +46,7 @@ _GATE_KINDS = frozenset(f"gate.{o}" for o in GATE_OUTCOMES)
 class Call:
     name: str  #: the tool, ddflow prefixes removed (`conformance.norm_tool`)
     action: str
-    status: str  #: ok | refused | guarded | bad
+    status: str  #: ok | refused | guarded | bad | unseen
     detail: str = ""
     step: int = 0  #: the model turn it came in; calls of one turn were sent together
 
@@ -50,7 +54,7 @@ class Call:
 @dataclass(frozen=True)
 class Stream:
     calls: tuple[Call, ...]
-    tokens: int  #: summed `step_finish` totals
+    tokens: int | None  #: summed over `step_finish` lines; None when none gave a count
     unreadable: int  #: lines that were not a JSON object
 
 
@@ -128,6 +132,37 @@ def _call(part: dict[str, Any], step: int) -> Call:
     return Call(name, action, OK, "", step)
 
 
+def _calls(part: dict[str, Any], step: int) -> list[Call]:
+    """The calls of one ``tool_use`` line: those an ``execute`` made from code, by their real
+    names, in place of the ``execute`` that completed; else the line's own tool."""
+    nested = _dig({"part": part}, cf.NESTED_CALLS)
+    nested = [n for n in nested if isinstance(n, dict)] if isinstance(nested, list) else []
+    nested = nested[: SAFE.max_expand]  # as the stream rule: what is not a call costs none
+    if not nested:
+        return [_call(part, step)]
+    state = part["state"]
+    output = state.get("output")
+    keys = []
+    for n in nested:
+        args = n.get("input") if isinstance(n.get("input"), dict) else {}
+        action = str(args.get("action") or "")
+        keys.append((str(n.get("tool", "")), action, str(n.get("status") or "")))
+    out = [] if state.get("status") == "completed" else [_call(part, step)]
+    #: one output for all of them: it says whose guard refusal it is only when one call errored
+    alone = sum(status != "completed" for _, _, status in keys) == 1
+    for (tool, action, _), (verdict, why) in zip(keys, cf.settle(keys, output), strict=True):
+        name = cf.nested_name(tool)
+        if verdict == "error":
+            text = str(output or why)
+            out.append(
+                Call(name, action, GUARDED if alone and is_guard_refusal(text) else BAD, text, step)
+            )
+        else:
+            status = {"ok": OK, "refused": REFUSED, "unseen": UNSEEN}[verdict]
+            out.append(Call(name, action, status, why, step))
+    return out
+
+
 def _row(line: str) -> dict[str, Any] | None:
     try:
         row = json.loads(line)
@@ -138,7 +173,8 @@ def _row(line: str) -> dict[str, Any] | None:
 
 def read_stream(lines: Iterable[str]) -> Stream:
     calls: list[Call] = []
-    tokens = unreadable = step = 0
+    tokens: int | None = None
+    unreadable = step = 0
     for line in lines:
         if not line.strip():
             continue
@@ -150,11 +186,12 @@ def read_stream(lines: Iterable[str]) -> Stream:
         if row.get("type") == "step_start":
             step += 1
         elif row.get("type") == "tool_use":
-            calls.append(_call(part, step))
+            calls.extend(_calls(part, step))
         elif row.get("type") == "step_finish":
-            spent = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
-            total = spent.get("total")
-            tokens += total if isinstance(total, int) and not isinstance(total, bool) else 0
+            paths = EN.STEP_TOKEN_PATHS.items()
+            count = EN.token_count({name: _dig({"part": part}, path) for name, path in paths})
+            if count is not None:
+                tokens = (tokens or 0) + int(count)
     return Stream(tuple(calls), tokens, unreadable)
 
 
@@ -182,6 +219,9 @@ def _heartbeat(calls: Sequence[Call]) -> Check:
     done = [c for c in calls if c.name == "heartbeat"]
     if any(c.status == OK for c in done):
         return Check("heartbeat", PASSED, f"{len(done)} heartbeat call(s), the lease renewed")
+    if any(c.status == UNSEEN for c in done):
+        why = f"{len(done)} heartbeat call(s), no answer of one was returned from execute"
+        return Check("heartbeat", UNAVAILABLE, why)
     return Check("heartbeat", FAILED, f"{len(done)} heartbeat call(s), none renewed the lease")
 
 

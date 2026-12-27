@@ -7,6 +7,7 @@ Live: a shim of the test's own (a copy of the package in a temp directory) and t
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import time
 
@@ -14,7 +15,7 @@ import pytest
 from hard_restart_support import DONE, LONG_ENOUGH, NEW_PING, OLD_PING
 
 from ddflow import api
-from ddflow.api.setup import upgrade_live as UL
+from ddflow.api import upgrade_live as UL
 from ddflow.mcpshim import restart as RS
 from ddflow.mcpshim import stale as ST
 
@@ -60,6 +61,27 @@ def test_on_upgrade_restarts_after_the_command_and_not_before(client, swap):
     time.sleep(LONG_ENOUGH)
     c.call()
     assert c.err.read_text().count(DONE) == 1, "asking again with nothing new changes nothing"
+
+
+def test_a_restart_in_place_keeps_what_the_client_holds(client):
+    """The client does not list its tools again: what it was given before still stands."""
+    c = client(RS.AUTO)
+    c.call()
+    kept = {"connection": c.record()["connection"], "client": {}, "env": {}, "tools": []}
+    kept |= {
+        "modern": False,
+        "announce": True,
+        "protocol": "",
+        "listening": False,
+    }  # (the fixture's worker lists no tools)
+    (c.repo / ST.REGISTRY / f"{c.proc.pid}.tools").write_text(json.dumps(kept))
+    before = ST.held(c.repo, c.record())
+    assert before == kept
+    c.new_code()
+    _calls_until(c, {"new": True})
+    c.said(DONE)
+    c.call()
+    assert ST.held(c.repo, c.record()) == before
 
 
 def test_code_that_came_after_the_command_is_not_covered_by_it(client):

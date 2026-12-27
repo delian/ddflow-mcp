@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.risk_globs"
+new = '["*guard*", "*enforce*", "*approv*", "**/enforce/**", "**/approvals/**", "**/gates/**", "*hook*", "**/hooks/**", "lease*", "*_lease*", "*merge*"]'
+why = "A change that touches a high-risk file gets a review of its own for rubber_duck and for critic; it used to get one combined review when it was small."
+impact = "additive"

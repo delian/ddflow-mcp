@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from conftest import run_cli
+from _cli_helpers import count_starts, run_cli_each
 
 from tests.pin_norm import stable
 
@@ -120,15 +120,17 @@ def normalise(text: str, repo: Path) -> str:
 
 
 def transcript(repo: Path) -> list[tuple[tuple[str, ...], int, str, str]]:
-    out = []
-    for argv in SCRIPT:
-        code, so, se = run_cli(repo, *argv)
-        out.append((argv, code, normalise(so, repo), normalise(se, repo)))
-    return out
+    answers = run_cli_each(repo, [list(argv) for argv in SCRIPT])
+    return [
+        (argv, code, normalise(so, repo), normalise(se, repo))
+        for argv, (code, so, se) in zip(SCRIPT, answers, strict=True)
+    ]
 
 
-def test_the_rule_cli_transcript_is_unchanged(repo):
+def test_the_rule_cli_transcript_is_unchanged(repo, monkeypatch):
+    starts = count_starts(monkeypatch)
     got = transcript(repo)
+    assert len(starts) == 1, "one process a command passed the 420 s of a test on a busy host"
     assert len(got) == len(EXPECTED)
     for g, e in zip(got, EXPECTED, strict=True):
         assert stable(g) == stable(e), f"{g[0]}:\n got {g[1:]}\nwant {e[1:]}"

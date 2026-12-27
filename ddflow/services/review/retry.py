@@ -94,6 +94,7 @@ def fold(first: ReviewResult, second: ReviewResult) -> None:
             "first_try": [{"chunk": u["chunk"], "reason": u["reason"]} for u in original],
         }
     )
+    first.origin.setdefault("retries", []).append({"reviewer": second.reviewer, **second.origin})
     _stamp_chunks(original, second)
     first.findings.extend(second.findings)
     first.unreviewed = kept
