@@ -1,7 +1,7 @@
 """`ddflow doctor` on the MCP server: is it running code that is older than the code on disk?
 
 A stdio server imports ddflow once, so after a checkout change it can serve old code
-(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Five
+(B183a60f80a: `ddflow_claim` failed with a changed `Lease` for every lane for a week). Six
 findings, all notes (the shim swaps its own worker, so none is a corrupt project):
 
 * a running `ddflow-mcp` shim whose worker started on source that has since changed (the
@@ -13,7 +13,9 @@ findings, all notes (the shim swaps its own worker, so none is a corrupt project
 * an agent config whose entry somebody wrote with `-m` or `-c` and no `-P` (`launchers.runs_cwd_code`; the
   line `adopt` wrote is `launchers.check_mcp`'s finding, which `ddflow upgrade` can repair);
 * the `ddflow-mcp` script missing from this Python environment (an install older than the
-  entry point: `uv sync` or a reinstall adds it).
+  entry point: `uv sync` or a reinstall adds it);
+* a client that was told in several sessions that the tools changed and never listed them again,
+  although the client table says that it does (`mcpshim.observe`).
 
 Reads only. Never raises: a courtesy.
 """
@@ -25,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fs as _fs
+from ...config import Config
+from ...mcpshim import observe as OB
 from ...mcpshim import stale as ST
 from ...services import launchers as LA
 
@@ -68,6 +72,23 @@ def _stale_shims(repo: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _silent_clients(repo: Path) -> list[str]:
+    """A line per client that goes against the table row that vouches for it."""
+    mcp = Config.load(repo).mcp
+    rows = OB.read(repo, max_rows=mcp.observe_cache_rows, max_age_days=mcp.observe_cache_days)
+    found = OB.contradictions(rows, max(1, mcp.observe_silent_sessions))
+    out = [
+        f"MCP client {s.name} {s.version} was told in {s.silent} sessions that the tool list "
+        "changed and did not list it again, though ddflow's client table says that it does: "
+        "after an upgrade its tools may be old until the agent is restarted, and the table row "
+        "may be out of date (report it as a ddflow defect)"
+        for s in found[: OB.SHOWN]
+    ]
+    if len(found) > OB.SHOWN:
+        out.append(f"+{len(found) - OB.SHOWN} more MCP client(s) did not list their tools again")
+    return out
+
+
 def _doctor_notes(repo: Path) -> list[str]:
     notes: list[str] = []
     try:
@@ -105,6 +126,7 @@ def _doctor_notes(repo: Path) -> list[str]:
                 f"`{SCRIPT}` is not installed in this Python environment: "
                 "`uv sync` (or reinstall ddflow) adds the entry point from pyproject"
             )
+        notes += _silent_clients(repo)
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return notes
