@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
+from _templates import installed_project
 from hard_restart_support import NEW_PING, OLD_PING
 
 GOVERNS = ("ddflow/mcpshim/**", "ddflow/api/upgrade_live.py", "ddflow/surfaces/ifacelive.py")
@@ -97,8 +98,7 @@ class Install:
         self.clients: list[Client] = []
 
     def connect(self, info) -> Client:
-        self.clients.append(Client(self, info))
-        return self.clients[-1]
+        return Client(self, info)
 
     def helped(self) -> list[str]:
         """Which code served each call of ddflow_help, in order: "old" or "new"."""
@@ -134,6 +134,7 @@ class Client:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
                 env=install.env, cwd=install.repo,
             )  # fmt: skip
+        install.clients.append(self)  # before anything can fail: `Install.close` ends it
         threading.Thread(target=self._read, daemon=True).start()
         self.ask("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo=info)
         self.send("notifications/initialized", notify=True)
@@ -232,15 +233,31 @@ class Client:
 
 @pytest.fixture
 def install(repo, tmp_path):
-    run_cli(repo, "init")
+    installed_project(repo)
     run_cli(repo, "config", "mcp.shim_stale_check_every_s", "0", "--local")
     made = Install(tmp_path, repo)
-    first = made.connect(NEVER_LISTS)  # its worker writes the settings the next shims read
-    first.call()
-    first.close()
-    made.log.unlink()
-    yield made
-    made.close()
+    try:
+        first = made.connect(NEVER_LISTS)  # its worker writes the settings the next shims read
+        first.call()
+        first.close()
+        made.log.unlink()
+        yield made
+    finally:
+        made.close()
+
+
+def test_a_client_whose_handshake_fails_leaves_no_process(install, monkeypatch):
+    def fails(self, *_args, **_kw):
+        raise AssertionError("no answer")
+
+    with monkeypatch.context() as m:
+        m.setattr(Client, "ask", fails)
+        with pytest.raises(AssertionError, match="no answer"):
+            install.connect(LISTS_AGAIN)
+    left = install.clients[-1].proc
+    assert left.poll() is None, "its shim runs"
+    install.close()
+    assert left.poll() is not None
 
 
 def forms(tools: dict) -> dict:
