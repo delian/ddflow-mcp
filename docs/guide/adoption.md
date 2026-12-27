@@ -30,12 +30,10 @@ Then, from the agent, with no shell at all:
 | `ddflow_phase_add`, `ddflow_task_add` | fill the queue |
 | `ddflow_brief` | start every session here |
 
-**ddflow keeps your agents' settings right by itself.** `ddflow adopt` and `ddflow upgrade` write
-`AGENTS.md`, `.mcp.json`, `.claude/settings.json` and the other agents' own files without asking,
-whether you or an agent runs them, and leave everything in them that is not ddflow's alone.
-`ddflow hooks install`, `ddflow onboard harness` and `ddflow companions add` ask before
-their first entry in such a file, once per kind of file: running one yourself is the consent,
-recorded in `[adapters].managed_files_consent`; an agent is told how to ask you.
+**ddflow keeps your agents' settings right by itself.** `ddflow adopt`, `ddflow upgrade`,
+`ddflow hooks install`, `ddflow onboard harness` and `ddflow companions add` write `AGENTS.md`,
+`.mcp.json`, `.claude/settings.json` and the other agents' own files without asking, whether you or
+an agent runs them, and leave everything in them that is not ddflow's alone.
 
 That is the whole adoption. **The per-project instruction text is 232 words** — a
 managed block in `AGENTS.md`, because the MCP tool descriptions already carry the

@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _consent import grant
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import Server
@@ -182,7 +181,6 @@ def test_a_worktree_behind_its_base_is_told_so_and_which_rules_changed(repo):
 
 def test_the_mcp_tool_installs_it_too(repo):
     run_cli(repo, "init")
-    grant(repo, "settings.json")  # an agent installs hooks with the operator's consent
     srv = Server(repo)
     reply = srv.handle(
         {

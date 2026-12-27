@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _consent import grant
 from conftest import run_cli
 from helpers import git_proc as _git
 
@@ -50,7 +49,6 @@ def _commit_all(repo: Path, msg: str, *paths: str):
 def merging(repo, monkeypatch):
     """`feat` holds a lease on `own.py` only; `base` is committed on main."""
     monkeypatch.setenv("DDFLOW_AGENT", AGENT)
-    grant(repo)
     assert run_cli(repo, "adopt", "--agents", "claude")[0] == 0
     _config(repo)
     (repo / "own.py").write_text("x = 1\n")
