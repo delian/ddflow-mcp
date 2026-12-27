@@ -48,18 +48,18 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    `ddflow doctor` warns while it is still 5m.
 4. **Asking the operator.** Never stop the loop at a question; ddflow reads typed answers here.
    Post the request at once in a plain message that ends with the line the operator types
-   (`approve ID DIGEST`, or `deny ID DIGEST`). Say when it expires and what waits for it, and
-   keep working. Wait in the background with `ddflow wait --approval ID`; with no background
-   jobs, look at `ddflow approvals show ID` between steps, and wait in the foreground only when
-   nothing else is left to do. While it is open, repeat it at the end of your turn. A turn that
-   ends with it open leaves the way to resume: `ddflow pause ITEM --note 'waits for the
-   operator' --next 'ddflow wait --approval ID'` (ITEM is the task that waits).
-   (`run_in_background: true` is Bash's background job.) When they have typed it, run
-   `ddflow approvals attest ID`: that records the answer and ends the wait. `AskUserQuestion`
-   blocks the whole turn and every other lane's events with it, so open it only when nothing
-   else is left to do. It is also how a question is answered: a question that is not an approval
-   has no typed form. Attest its answer the same way. A subagent has no question tool: it hands
-   the request to its parent, which does all this.
+   (`approve ID DIGEST` or `deny ID DIGEST`; for a question that is not an approval
+   `answer ID DIGEST CHOICE`). Say when it expires and what waits for it, and keep working. Wait
+   in the background with `ddflow wait --approval ID`; with no background jobs, look at
+   `ddflow approvals show ID` between steps, and wait in the foreground only when nothing else
+   is left to do. While it is open, repeat it at the end of your turn. A turn that ends with it
+   open leaves the way to resume: `ddflow pause ITEM --note 'waits for the operator' --next
+   'ddflow wait --approval ID'` (ITEM is the task that waits). (`run_in_background: true` is
+   Bash's background job.) When they have typed it, run `ddflow approvals attest ID`: that
+   records the answer and ends the wait. `AskUserQuestion` blocks the whole turn and every other
+   lane's events with it, so open it only when nothing else is left to do. Attest an answer
+   given in it the same way. A subagent has no question tool: it hands the request to its
+   parent, which does all this.
 5. **File references.** `@path`.
 6. **Rules files.** Keep `CLAUDE.md` pointing at the canonical driver rather than
    restating it. `ddflow brief` supplies the per-task lesson retrieval that
