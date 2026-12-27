@@ -466,3 +466,55 @@ def test_a_file_named_like_the_unreadable_marker_is_judged_as_a_file(tmp_path, m
         ("patch", {"patchText": _patch(f"*** Add File: {name}")}),
     ):
         assert _lane_check(tmp_path, monkeypatch, capsys, tool, args)[0] == 0
+
+
+# --- fix-B-opencode-automation-tool-unjudged: opencode schedules work that runs unseen --------
+
+
+def _automation(kind, **action):
+    return {
+        "name": "a",
+        "trigger": {"type": "at", "at": "in 10 minutes"},
+        "action": {"type": kind, **action},
+    }
+
+
+def test_a_scheduled_shell_command_is_judged_at_both_doors(tmp_path, monkeypatch, capsys):
+    args = _automation("shell", command=PUSH)
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "automation_create", args)
+    assert code == CK.REFUSE and "git push" in err
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "denied"
+    top = {**args, "command": "ls"}  # a second `command` must not hide the one that runs
+    assert _project_hook(tmp_path, "automation_create", top, "opencode") == "denied"
+    ok = _automation("shell", command="ls")
+    assert _project_hook(tmp_path, "automation_create", ok, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("automation_create", _automation("code", code="await tools.shell({command: 'x'})")),
+        ("automation_create", _automation("later-kind")),
+        ("automation_create", {}),
+        ("automation_resume", {"id": "aut_1"}),
+    ],
+    ids=["code", "unknown_type", "no_action", "resume"],
+)
+def test_a_schedule_that_cannot_be_judged_is_refused_at_both_doors(
+    tmp_path, monkeypatch, capsys, tool, args
+):
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "cannot" in err
+    assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_scheduled_prompt_is_left_to_the_guard_of_its_own_calls(tmp_path):
+    args = _automation("prompt", prompt="look again")
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize("tool", ["automation_create", "automation_resume"])
+def test_an_opencode_lane_may_not_schedule(tmp_path, monkeypatch, capsys, tool):
+    args = _automation("prompt", prompt="look again")
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=opencode")
+    assert code == CK.REFUSE and "not available to a lane" in err

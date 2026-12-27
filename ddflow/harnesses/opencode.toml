@@ -29,7 +29,9 @@ deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
-lane_denied_tools = ["question"]
+# `execute` offers tools.automation: `create` with a shell action runs its `action.command` later
+shell_tools = ["automation_create"]
+lane_denied_tools = ["question", "automation_create", "automation_resume"]
 question_tools = ["question"]
 
 [hooks.events]
@@ -327,6 +329,13 @@ src = "https://opencode.ai/docs/plugins/ (plugin client SDK) and the spawn facts
 d = "2026-12-05"
 by = "lane-opencode-plugin"
 note = "the project plugin (ddflow hooks install --harness opencode) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live opencode session"
+
+[facts."hooks.shell_tools"]
+s = "documented"
+src = "opencode 2.4.1 Code Mode catalog, as sent to a stand-in model on localhost (opencode run, private HOME)"
+d = "2026-12-27"
+ver = "2.4.1"
+note = "automation_create takes action prompt|code|shell; a shell action's command is judged, a code action and automation_resume are refused because what they run cannot be read"
 
 [facts."hooks.lane_denied_tools"]
 s = "unverified"
