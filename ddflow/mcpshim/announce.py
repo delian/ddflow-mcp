@@ -101,15 +101,10 @@ class Observations:
             )
 
     def listen(self, info: Any) -> None:
-        """The client subscribed: honours. Every session of it does, so this does not clear the
+        """The client subscribed: honours. Every session of it does, so this never clears the
         sessions in which it was told and stayed silent; only listing again does."""
-
-        def change(cur: dict[str, Any]) -> dict[str, Any]:
-            silent = cur.get("sessions") if cur.get("state") == C.HONOURS else []
-            return {**cur, "state": C.HONOURS, "basis": "listen", "sessions": silent or []}
-
         with self.lock:
-            self._update(info, change)
+            self._update(info, lambda cur: {**cur, "state": C.HONOURS, "basis": "listen"})
 
     def probe_silent(self, info: Any) -> None:
         """A handshake probe got nothing back: stored, but it never becomes a verdict."""

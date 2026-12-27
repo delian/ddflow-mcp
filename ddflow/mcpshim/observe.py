@@ -37,8 +37,8 @@ class Seen:
         when = date.fromordinal(self.day).isoformat()
         what = f"{self.version or 'no version'}, {when}"
         if self.state == C.HONOURS:
-            since = f", since then silent in {self.silent} session(s)" if self.silent else ""
-            return f"honours ({what}: {_HOW.get(self.basis or '', 'observed')}{since})"
+            but = f", but silent in {self.silent} session(s)" if self.silent else ""
+            return f"honours ({what}: {_HOW.get(self.basis or '', 'observed')}{but})"
         silence = f"{what}: silent in {self.silent} session(s)"
         return f"{self.state if self.state == C.IGNORES else 'undecided'} ({silence})"
 

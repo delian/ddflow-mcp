@@ -108,7 +108,15 @@ def test_doctor_names_a_client_that_stopped_listing_again(repo):
     assert seen(repo).state(CC) == "honours", "the row and what was seen stand"
     assert "2.1.400" in notes(repo)[0]
     got = shown(repo, "claude")
-    assert "it subscribed to the change" in got and "since then silent in 2 session(s)" in got
+    assert "it subscribed to the change" in got and "silent in 2 session(s)" in got
+
+
+def test_a_silence_from_before_the_client_subscribed_counts_too(repo):
+    seen(repo).silent(CC, "s1")  # told without a subscription
+    seen(repo).listen(CC)
+    assert notes(repo) == []
+    seen(repo).silent(CC, "s2")
+    assert "2 sessions" in notes(repo)[0] and seen(repo).state(CC) == "honours"
 
 
 def test_silence_after_a_refetch_says_nothing_of_a_client_nobody_vouched_for(repo):
