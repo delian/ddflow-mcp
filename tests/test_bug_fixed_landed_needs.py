@@ -17,6 +17,7 @@ from test_bug_fixed_landed import _item, _landed_elsewhere
 from test_bug_regression_verified import FAILS_FIRST, _commit
 
 from ddflow import api
+from ddflow.api.knowledge import bug_close as BC
 from ddflow.infra.log import EventLog
 
 TEST = "tests/test_f.py::test_f"
@@ -35,10 +36,11 @@ def _task(repo, tid: str, *needs: str, parent: str = "") -> None:
     )
 
 
-def _landed_by(repo: Path, item: str, sha: str) -> None:
-    """The log says that ``item`` landed as ``sha`` and is done."""
+def _landed_by(repo: Path, item: str, sha: str, *, before: str = "") -> None:
+    """The log says that ``item`` landed as ``sha`` on a base that was at ``before``, and is done."""
     log = EventLog(repo, "lander")
-    log.append("worktree.merged", item, {"sha": sha, "head": sha, "target": "main"})
+    before = before or _git(repo, "rev-parse", f"{sha}^1")
+    log.append("worktree.merged", item, {"sha": sha, "landed_before": before, "landed_after": sha})
     log.append("item.completed", item, {"sha": sha})
 
 
@@ -116,6 +118,34 @@ def test_a_commit_inside_the_items_merge_names_the_item(repo):
     assert _item(repo, "WAITER").needs == ["LANDER"]
 
 
+def test_a_commit_of_a_fast_forwarded_branch_names_the_item(repo):
+    """[merge] ff-only: the branch's commits are the base's own, and the last one is the landing."""
+    sha = _landed_elsewhere(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    _task(repo, "LANDER")
+    _landed_by(repo, "LANDER", head, before=_git(repo, "rev-parse", f"{sha}^1"))
+    _task(repo, "WAITER", "fix-B1")
+    _close(repo, sha)
+    assert _item(repo, "WAITER").needs == ["LANDER"]
+
+
+def test_a_landing_that_is_recorded_while_the_bug_closes_is_seen(repo, monkeypatch):
+    """The item is looked up in the log as it is under the lock, not as it was at the start."""
+    sha = _landed_elsewhere(repo)
+    _task(repo, "LANDER")
+    _task(repo, "WAITER", "fix-B1")
+    real = BC._after
+
+    def meanwhile(*args):
+        got = real(*args)
+        _landed_by(repo, "LANDER", sha)
+        return got
+
+    monkeypatch.setattr(BC, "_after", meanwhile)
+    _close(repo, sha)
+    assert _item(repo, "WAITER").needs == ["LANDER"]
+
+
 def test_a_later_commit_on_the_base_is_not_the_next_items(repo):
     """What was committed straight on the base came with no merge, though one follows."""
     sha = _landed_elsewhere(repo)
@@ -147,7 +177,7 @@ def test_a_need_that_would_close_a_circle_is_not_made(repo):
     _task(repo, "WAITER", "fix-B1")
     _task(repo, "LANDER", "WAITER")
     EventLog(repo, "lander").append(
-        "worktree.merged", "LANDER", {"sha": sha, "head": sha, "target": "main"}
+        "worktree.merged", "LANDER", {"sha": sha, "landed_before": "x", "landed_after": sha}
     )
     res = _close(repo, sha)
     assert res.data["fix_task_kept"] == "needed"

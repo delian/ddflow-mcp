@@ -264,16 +264,25 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     return (sha, parent), ""
 
 
-def _landing_item(repo: Path, cfg, st, sha: str) -> str:
-    """The item whose merge brought ``sha`` to the base: the merge itself, or a commit of the branch it
-    merged. "" for a commit made on the base, or merged by no item the log knows."""
-    merged = {it.merged_sha: it.id for it in st.live_items() if it.merged_sha}
-    if sha in merged:
-        return merged[sha]
+def _after(repo: Path, cfg, sha: str) -> list[str]:
+    """The base's own commits (first parents) that came after ``sha``, the oldest first: the one that
+    brought it leads, when it is not one of them itself."""
     base = cfg.worktree.base_ref or W.default_branch(repo)
-    path = W.git(repo, "rev-list", "--first-parent", "--ancestry-path", f"{sha}..{base}")
-    merge = path.out.split()[-1] if path.ok and path.out.split() else ""
-    # On the base before that commit already: it is the next one there, not what brought it.
-    if not merge or W.git(repo, "merge-base", "--is-ancestor", sha, f"{merge}^1").ok:
+    got = W.git(
+        repo, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{sha}..{base}"
+    )
+    return got.out.split() if got.ok else []
+
+
+def _landing_item(st, sha: str, after: list[str]) -> str:
+    """The item whose landing brought ``sha`` to the base, by the log: it landed as ``sha``, or as the
+    first landing after it, when the base it landed on did not have ``sha`` yet (a merge, or a branch
+    of several commits that was fast-forwarded). "" for a commit made on the base, or landed by no
+    item the log knows. ``after`` is `_after`, so that git is asked before the events lock."""
+    landed = {it.merged_sha: it for it in st.live_items() if it.merged_sha}
+    if sha in landed:
+        return landed[sha].id
+    first = next((landed[c] for c in after if c in landed), None)
+    if first is None or not first.landed_before or first.landed_before in (sha, *after):
         return ""
-    return merged.get(merge, "")
+    return first.id
