@@ -7,6 +7,7 @@ GOVERNS: tests/_templates.py
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -120,3 +121,22 @@ def test_a_forgotten_build_is_never_built_over(tmp_path):
     T.forget()
     T.installed_project(tmp_path / "b", *STEPS)
     assert T.built(*STEPS) != first and not (tmp_path / "b" / "left-over").exists()
+
+
+def test_a_link_is_judged_as_a_path_not_as_text(tmp_path):
+    """A sibling that merely starts with the template's name is left alone; a `./` spelling of a
+    path inside it is repointed."""
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    sibling = template.parent / f"{template.name}-backup"
+    sibling.mkdir()
+    (template / "outside").symlink_to(sibling / "f")
+    (template / "spelled").symlink_to(f"{template.parent}/./{template.name}/README.md")
+    try:
+        T.installed_project(tmp_path / "b", *STEPS)
+        assert os.readlink(tmp_path / "b" / "outside") == str(sibling / "f")
+        assert os.readlink(tmp_path / "b" / "spelled") == str(tmp_path / "b" / "README.md")
+    finally:
+        (template / "outside").unlink()
+        (template / "spelled").unlink()
