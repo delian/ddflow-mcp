@@ -232,9 +232,12 @@ def test_the_lanes_run_leaves_its_times_and_writes_nothing_in_the_project(lane):
     ]
 
 
-def test_outside_a_gate_the_lanes_run_says_that_nothing_was_recorded(lane):  # noqa: F811
-    primary = lane[0]
+def test_outside_a_gate_the_lanes_run_says_that_nothing_was_recorded(lane, monkeypatch):  # noqa: F811
+    primary, _tree, mine = lane
+    # This suite runs in a gate itself, whose file must not get this run's times (B6b7b0d8050).
+    gates_own = mine / "the-gates-own.json"
+    monkeypatch.setenv(DH.ENV_VAR, str(gates_own))
     before = _files(primary)
     code = RECORD.replace("['status']", "['reason']")
-    assert "a gate records them" in _run(lane, code)
-    assert _files(primary) == before
+    assert "a gate records them" in _run(lane, code, **{DH.ENV_VAR: ""})
+    assert _files(primary) == before and not gates_own.exists()

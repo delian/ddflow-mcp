@@ -183,14 +183,19 @@ would change and `ddflow upgrade --apply` does it after a backup (undo: `ddflow 
 
 **Upgrade note (index files).** The index file name (`index.db-<key>`) is keyed on
 `SCHEMA`/`FOLD_REV`, not on a hash of the ddflow source, so an edit or a patch upgrade does not
-rebuild it. At most `DDFLOW_INDEX_MAX_FILES` (3) files and `DDFLOW_INDEX_MAX_MB` (1024) MB are
+rebuild it. At most `DDFLOW_INDEX_MAX_FILES` (3) files and `DDFLOW_INDEX_MAX_MB` (2048) MB are
 kept, oldest first; older ones from earlier releases are deleted on the next rebuild, never
 trusted. `DDFLOW_INDEX_GC=0` turns the cap off; `DDFLOW_INDEX_KEY=source` restores the
 source-hash key. Code whose fold is not the one `FOLD_REV` was declared for (an edit under
 `ddflow/core/` that is not recorded yet) uses that key by itself: it neither reads nor publishes
 the index others use. Record the edit with `scripts/ci/fold-rev accept` when an index would hold
 the same, or `scripts/ci/fold-rev new` when it would not.
-Rollback: delete `.ddflow/index.db*`.
+Rollback: delete `.ddflow/index.db*`. Reading never writes to an index, needs no write access to
+its folder and leaves no `-wal` or `-shm` file; one that lies there belongs to an older ddflow.
+
+**After the upgrade that brought index schema 13**, restart long-running sessions (MCP servers,
+lanes). An older ddflow still running keeps an index of its own and the old 1024 MB cap, so on a
+large project it deletes the new index whenever it updates its own, and the next search rebuilds it.
 
 **Leftover temporary files.** A write that was killed half-way leaves a file such as
 `.ddflow/local/.read-snapshot-<key>.bin.<12 hex digits>.tmp`. ddflow deletes such a file by itself

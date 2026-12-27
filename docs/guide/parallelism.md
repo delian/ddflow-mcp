@@ -361,6 +361,13 @@ never left mid-merge (`doctor` flags one that was left, with the `git merge --ab
 clears it). A branch with nothing ahead of its target is refused — it would record the item
 merged with nothing landed — unless `--allow-empty`.
 
+Where the installed ddflow runs from that checkout, a command that starts while a merge writes it can
+load modules of two versions. It then says that ddflow's own code is being updated and exits 2 ("could
+not run"): run it again a few seconds later. The same error with no file of ddflow written in the last
+seconds is a fault in the code and shows its traceback; a hook keeps its exit code 1. Two versions that
+happen to fit together are not noticed, nor is an error in the few modules loaded before the command
+itself starts.
+
 A second agent is refused, and told what to take instead:
 
 ```console
