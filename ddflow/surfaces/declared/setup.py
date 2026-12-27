@@ -11,6 +11,7 @@ declared here.
 from __future__ import annotations
 
 from ...views.output_caps import from_args as _cap
+from ..ifaceview import client_view
 from ..registry import Command, Param, by_tool
 from ..startcost_texts import start_texts
 from ..tools._common import _AGENT_LIST, _api, _configure_reported
@@ -268,6 +269,7 @@ COMMANDS: tuple[Command, ...] = (
             resume=bool(a.get("resume")),
             on_progress=on_progress,
             agent=agent,
+            client_view=client_view(repo),
         ),
         # The plan's fields; an apply also carries what it did (`applied`) and a restore what
         # it put back (`restored`), so the body is the same parsed value as the CLI's `--json`.
