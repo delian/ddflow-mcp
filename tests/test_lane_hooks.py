@@ -531,3 +531,10 @@ def test_the_scheduling_tools_are_descriptor_data():
     hooks = HR.get("opencode").hooks
     assert hooks.schedule_tools == ("automation_create",)
     assert hooks.unseen_tools == ("automation_resume",)
+
+
+@pytest.mark.parametrize("tool", ["cron_create", "schedule_wakeup"])
+def test_a_kilo_lane_may_not_schedule_a_later_prompt(tmp_path, monkeypatch, capsys, tool):
+    args = {"prompt": "carry on", "delay": "5m"}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=kilo")
+    assert code == CK.REFUSE and "not available to a lane" in err
