@@ -477,19 +477,23 @@ def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
 
 
 class _Swapping(FakeEndpoint):
-    """The folder is replaced right after the socket was made in it."""
+    """The folder is replaced, or hidden, right after the socket was made in it."""
+
+    here: bool | None = False
 
     def listen(self, address, backlog=16):
         got = super().listen(address, backlog)
-        got.leads_here = False
+        got.leads_here = self.here
         return got
 
 
-def test_a_start_whose_folder_is_replaced_under_it_fails(tmp_path):
+@pytest.mark.parametrize(("here", "why"), [(False, "replaced"), (None, "could not be looked at")])
+def test_a_start_whose_folder_is_replaced_under_it_fails(tmp_path, here, why):
     """Its state would go where no one looks for it, and a next start would remove a live socket."""
     SP.folder(tmp_path).mkdir()
     endpoint = _Swapping()
-    with pytest.raises(FileNotFoundError, match="replaced"):
+    endpoint.here = here
+    with pytest.raises(FileNotFoundError, match=why):
         daemon._place(SimpleNamespace(endpoint=endpoint), tmp_path)
     assert all(x.closed for x in endpoint.listeners.values())
 

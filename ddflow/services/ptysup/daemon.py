@@ -282,9 +282,10 @@ def _place(ports: Ports, work: Path) -> tuple[Listener, int]:
     listener = ports.endpoint.listen(str(SP.socket_path(work)))
     try:
         folder = FB.open_folder(SP.folder(work))
-        if listener.reachable() is False:
+        if (here := listener.reachable()) is not True:
             FB.close_fd(folder)
-            raise FileNotFoundError(f"{SP.folder(work)} was replaced while the lane started")
+            why = "was replaced" if here is False else "could not be looked at"
+            raise FileNotFoundError(f"{SP.folder(work)} {why} while the lane started")
     except OSError:
         listener.close()
         raise
