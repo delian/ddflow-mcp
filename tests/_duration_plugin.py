@@ -35,30 +35,22 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--duration-enforce", action="store_true", help="fail on a budget over")
 
 
-#: Python options after which no module of the command line runs.
-_RUNS_SOMETHING_ELSE = ("-c", "-V", "-VV", "--version", "-h", "-?", "--help")
+#: Interpreter switches that take no value and leave `-m` to run its module.
+_SWITCHES = frozenset(("-B", "-E", "-I", "-O", "-OO", "-P", "-S", "-s", "-u", "-q"))
 
 
 def _starts_ddflow(args: object) -> bool:
-    """Whether this argument vector runs ddflow: its own program, or a python's `-m ddflow`
-    (an `-m` after `-c` or a script belongs to that program, not to python)."""
+    """Whether this argument vector is a launch the suite makes: the `ddflow` program, or a
+    python given only `_SWITCHES` and then `-m ddflow`. Python's command line is not parsed: a
+    launch written any other way is not counted, and nothing that is no launch is."""
     if not isinstance(args, (list, tuple)) or not args:
         return False
     words = [str(a) for a in args]
     program = Path(words[0]).name
     if program == "ddflow":
         return True
-    if not program.startswith("python"):
-        return False
-    rest = iter(words[1:])
-    for word in rest:
-        if word == "-m":
-            return next(rest, "") == "ddflow"
-        if word in ("-W", "-X", "--check-hash-based-pycs"):
-            next(rest, "")  # the option's value
-        elif not word.startswith("-") or word in _RUNS_SOMETHING_ELSE:
-            return False
-    return False
+    at = next((i for i, w in enumerate(words[1:], 1) if w not in _SWITCHES), len(words))
+    return program.startswith("python") and words[at : at + 2] == ["-m", "ddflow"]
 
 
 class Profile:
