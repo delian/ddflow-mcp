@@ -262,3 +262,18 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     if not parent:
         return None, f"{sha[:12]} has no parent, so there is no source from before the fix"
     return (sha, parent), ""
+
+
+def _landing_item(repo: Path, cfg, st, sha: str) -> str:
+    """The item whose merge brought ``sha`` to the base: the merge itself, or a commit of the branch it
+    merged. "" for a commit made on the base, or merged by no item the log knows."""
+    merged = {it.merged_sha: it.id for it in st.items.values() if it.merged_sha and not it.removed}
+    if sha in merged:
+        return merged[sha]
+    base = cfg.worktree.base_ref or W.default_branch(repo)
+    path = W.git(repo, "rev-list", "--first-parent", "--ancestry-path", f"{sha}..{base}")
+    merge = path.out.split()[-1] if path.ok and path.out.split() else ""
+    # On the base before that commit already: it is the next one there, not what brought it.
+    if not merge or W.git(repo, "merge-base", "--is-ancestor", sha, f"{merge}^1").ok:
+        return ""
+    return merged.get(merge, "")

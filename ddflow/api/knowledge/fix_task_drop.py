@@ -38,24 +38,48 @@ NOTHING_TO_REMOVE: dict[str, str] = {
 
 
 def _drop_fix_task(
-    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid", moves: Any = None
 ) -> tuple[str, str]:
     removed, why = _drop_fix_task_unchecked(
-        log, st, rec, ledger=ledger, reason=reason, closed=closed
+        log, st, rec, ledger=ledger, reason=reason, closed=closed, moves=moves
     )
     assert not why or why in STILL_QUEUED or why in NOTHING_TO_REMOVE, why
     return removed, why
 
 
-def _end_fix_task_landed(log, fresh, bug: str, sha: str, *, ledger) -> dict[str, Any]:
-    """End the bug's fix task using the snapshot checked under the append lock."""
+def _needs_moved(st, task: str, lander: str) -> dict[str, list[str]]:
+    """The needs of every live item that needs ``task``, with ``lander`` in its place (operator,
+    Q23aee86904); {} when that cannot be said for all of them: no such item, or one of them is what
+    the lander itself waits for."""
+    to = st.items.get(lander) if lander else None
+    if to is None or to.removed or to.state == ABANDONED or to.id == task:
+        return {}
+    ahead, seen = [to.id], {to.id}
+    while ahead:
+        for n in st.items[ahead.pop()].needs:
+            if n in st.items and n not in seen:
+                seen.add(n)
+                ahead.append(n)
+    waiting = [o for o in st.items.values() if not o.removed and not o.terminal and task in o.needs]
+    if any(o.id in seen for o in waiting):
+        return {}
+    return {o.id: list(dict.fromkeys(lander if n == task else n for n in o.needs)) for o in waiting}
+
+
+def _end_fix_task_landed(
+    log, fresh, bug: str, sha: str, *, ledger, lander: str = ""
+) -> dict[str, Any]:
+    """End the bug's fix task using the snapshot checked under the append lock. An item that needs the
+    task needs ``lander`` from then on, the item that landed the fix (B0f1501fd09)."""
     rec = fresh.bugs.get(bug)
     if rec is None:
         return {}
+    moves = _needs_moved(fresh, rec.fix_task, lander)
     removed, kept = _drop_fix_task(
         log,
         fresh,
         rec,
+        moves=moves,
         ledger=ledger,
         reason=f"the fix already landed in {sha[:12]}",
         closed="as fixed",
@@ -69,6 +93,7 @@ def _end_fix_task_landed(log, fresh, bug: str, sha: str, *, ledger) -> dict[str,
         "fix_task_abandoned": abandoned,
         "fix_task_kept": kept,
         "fix_task_holder": holder,
+        "needs_moved": {"to": lander, "of": sorted(moves)} if moves and removed else {},
     }
 
 
@@ -85,15 +110,27 @@ def _finished(t, mine: bool) -> bool:
     return t.terminal or (t.state != OPEN and not mine) or bool(t.merged_sha)
 
 
+def _still_needed(st, task: str, moves: dict[str, list[str]]) -> bool:
+    """Whether something would be stranded without ``task``: open work filed under it, or an item that
+    needs it and is not in ``moves``. With ``moves`` every live one is, and an ended one waits for
+    nothing."""
+    return bool(st.open_descendants(task)) or any(
+        task in o.needs and not o.removed and o.id not in moves and not (moves and o.terminal)
+        for o in st.items.values()
+    )
+
+
 def _drop_fix_task_unchecked(
-    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid", moves: Any = None
 ) -> tuple[str, str]:
     """Take a false finding's fix task out of the queue, when nothing else wants it: it is
     still OPEN -- or, under the CALLER's own lease, in any non-terminal state (RUNNING,
     BLOCKED), when it is abandoned and released rather than removed (B8f9668d27d); a task
     held by anyone else stays. No other open bug may name it, nothing is filed under it and
     nothing `needs` it -- the guards `api.remove` applies, so a removal here strands no
-    one. Returns ``(removed id, "")`` or ``("", why kept)``, the reason a key of
+    one. ``moves`` (item -> its new needs, `_needs_moved`) is the way out of the last guard: those
+    needs are recorded together with the task's end, or not at all.
+    Returns ``(removed id, "")`` or ``("", why kept)``, the reason a key of
     `STILL_QUEUED` or `NOTHING_TO_REMOVE` (asserted, so a new reason cannot reach the
     surfaces without its sentence),
     so the reply can say what is true: a task somebody has claimed, or that fixes a real
@@ -113,11 +150,12 @@ def _drop_fix_task_unchecked(
         return "", "finished"
     if any(b.open and b.id != rec.id and b.fix_task == t.id for b in st.bugs.values()):
         return "", "shared"
-    if st.open_descendants(t.id) or any(
-        not o.removed and t.id in o.needs for o in st.items.values()
-    ):
+    if _still_needed(st, t.id, moves or {}):
         return "", "needed"
     why = f"bug {rec.id} closed {closed}" + (f": {reason}" if reason else "")
+    for iid, needs in (moves or {}).items():
+        told = {"needs": needs, "reason": f"{t.id} ends: {why}"}
+        log.append(f"{st.items[iid].family}.updated", iid, told)
     if mine:  # the caller's own lease: end the task and release it, as `abandon` does
         append_prepared_terminals(
             log, [("item.abandoned", t.id, {"reason": why, "kind": t.kind})], ledger

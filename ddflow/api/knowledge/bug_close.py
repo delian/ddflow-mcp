@@ -16,7 +16,7 @@ from ...services import gates as G
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
-from .bug_landed import _landing, _landing_for, _verify_on_landing
+from .bug_landed import _landing, _landing_for, _landing_item, _verify_on_landing
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -184,7 +184,10 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         **({"regression_verify": verify_ev} if verify_ev else {}),
         **({"changelog": entry} if entry else {}),
     }
-    dropped = _record_fixed(log, item, payload, landing, chain_ledger=cfg.lanes.chain_ledger)
+    lander = _landing_item(repo, cfg, st, landing[0]) if landing else ""  # git: before the lock
+    dropped = _record_fixed(
+        log, item, payload, landing, chain_ledger=cfg.lanes.chain_ledger, lander=lander
+    )
     capture: dict[str, Any] = {}
     if cfg.lessons.auto_capture_on_bug and lesson_title:
         capture = _capture_lesson(repo, log, cfg, st, item, lesson_title, lesson_rule)
@@ -355,15 +358,17 @@ def _record_fixed(
     landing: tuple[str, str] | None,
     *,
     chain_ledger: bool,
+    lander: str = "",
 ) -> dict[str, Any]:
-    """Append ``bug.fixed`` and, for a landed fix, end its fix task in the same transaction."""
+    """Append ``bug.fixed`` and, for a landed fix, end its fix task in the same transaction.
+    ``lander`` is the item that landed it: what the items that need the task need then."""
     if landing is None:
         log.append("bug.fixed", item, payload)
         return {}
     decide = partial(_fix_task_snapshot, log, chain_ledger=chain_ledger)
     with log_view(), log.decide_then_append(decide) as (fresh, ledger):
         log.append("bug.fixed", item, {**payload, "landed": landing[0]})
-        return _end_fix_task_landed(log, fresh, item, landing[0], ledger=ledger)
+        return _end_fix_task_landed(log, fresh, item, landing[0], ledger=ledger, lander=lander)
 
 
 def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
