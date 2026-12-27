@@ -75,8 +75,9 @@ class Install:
 
     def __init__(self, tmp: Path, repo: Path):
         self.repo, self.pkg = repo, tmp / "site" / "ddflow"
+        self.log = tmp / "calls.txt"  # each tool call, and whether `tool_added` was in by then
         shutil.copytree(ROOT / "ddflow", self.pkg)
-        # a call that lasts until a file is there, for the calls in flight
+        # a call that lasts until a file is there, for the calls in flight, and the log
         edit(
             self.pkg,
             "surfaces/worker.py",
@@ -84,6 +85,11 @@ class Install:
             "        while (hold := (msg.get('params') or {}).get('hold')) and not Path(hold).exists():\n"
             "            Path(hold + '.held').touch()\n"
             "            __import__('time').sleep(0.02)\n"
+            "        if msg.get('method') == 'tools/call':\n"
+            "            from .tools.profiles import direct_tools\n"
+            "            new = 'ddflow_release' in direct_tools('lean')\n"
+            f"            with open({str(self.log)!r}, 'a') as log:\n"
+            "                print(msg['params'].get('name'), 'new' if new else 'old', file=log)\n"
             "        reply = long_runs.call",
         )
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("DDFLOW_")}
@@ -93,6 +99,11 @@ class Install:
     def connect(self, info) -> Client:
         self.clients.append(Client(self, info))
         return self.clients[-1]
+
+    def helped(self) -> list[str]:
+        """Which code served each call of ddflow_help, in order: "old" or "new"."""
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        return [ln.split()[1] for ln in lines if ln.startswith("ddflow_help ")]
 
     def judgement(self, client) -> dict:
         out = subprocess.run(
@@ -206,6 +217,7 @@ def install(repo, tmp_path):
     first = made.connect(NEVER_LISTS)  # its worker writes the settings the next shims read
     first.call()
     first.close()
+    made.log.unlink()
     yield made
     made.close()
 
@@ -317,6 +329,26 @@ def test_the_agent_reads_it_in_a_tool_result(install):
     assert len(texts) == 1 and "restart the agent" in texts[0], texts
 
 
+#: What a client that worked across the upgrade leaves in `Install.helped`.
+ACROSS = ["old", "new"]
+
+
+def test_the_call_log_tells_who_worked_across_the_upgrade(install):
+    """What `test_a_real_agent_client` relies on: one call, or two on one side, is not enough."""
+    c = install.connect(LISTS_AGAIN)
+    c.call()
+    assert install.helped() != ACROSS, "one call"
+    tool_added(install.pkg)
+    c.call()
+    assert install.helped() == ACROSS
+    c.call()
+    assert install.helped() != ACROSS, "a call too many is not what was asked for either"
+    install.log.unlink()
+    c.call()
+    c.call()
+    assert install.helped() != ACROSS, "both on the new code"
+
+
 @pytest.mark.skipif(not REAL, reason="off: MCP_E2E_REAL_CLIENT names no client (see above)")
 def test_a_real_agent_client(install, tmp_path):
     """One short run of an installed agent CLI: it must call a tool of this copy, twice, with an
@@ -333,9 +365,9 @@ def test_a_real_agent_client(install, tmp_path):
     done = threading.Event()
 
     def upgrade():
-        records = install.repo / ".ddflow" / "local" / "mcp-servers"
-        while not done.is_set() and not list(records.glob("*.json")):
-            time.sleep(0.1)
+        while not install.helped():
+            if done.wait(0.05):
+                return  # the client ended without a call
         tool_added(install.pkg)
 
     threading.Thread(target=upgrade, daemon=True).start()
@@ -353,4 +385,5 @@ def test_a_real_agent_client(install, tmp_path):
     finally:
         done.set()
     assert out.returncode == 0, out.stderr[-800:]
+    assert install.helped() == ACROSS, "one call before the upgrade and one after"
     assert "ddflow_release" in out.stdout, "it saw the tool that came with the upgrade"
