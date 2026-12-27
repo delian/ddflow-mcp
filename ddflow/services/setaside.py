@@ -34,6 +34,9 @@ from .pins_text import _merge_file, merge_pin_text
 
 #: How many names are tried for the folder of one second.
 _NAMES = 100
+#: What the `merge` attribute may say of a file that is merged here; git merges any other one with a
+#: driver of its own, or not at all.
+_TEXT = ("unspecified", "set", "text", "union", "pinsregen")
 LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
 
 
@@ -334,9 +337,11 @@ def _merged(tree: Path, path: str, base: Blob | None, mine: Blob | None, new: Bl
         return mine
     if not (base and mine and new) or {base.mode, mine.mode, new.mode} - {PLAIN, EXECUTABLE}:
         raise _Conflict
+    driver = _git(tree, "check-attr", "merge", "--", path).out.rsplit(": ", 1)[-1]
+    if driver not in _TEXT:
+        raise _Conflict
     blobs = G.read_blobs(tree, sorted({base.sha, mine.sha, new.sha}))
     three = (blobs[mine.sha], blobs[base.sha], blobs[new.sha])
-    driver = _git(tree, "check-attr", "merge", "--", path).out.rsplit(": ", 1)[-1]
     if driver == "pinsregen":
         data, conflicted = merge_pin_text(*three)
     else:
@@ -363,6 +368,7 @@ def back(aside: Aside, tree: Path) -> list[str]:
             staged = _back_one(aside, tree, f, now.get(f.path))
         except (_Conflict, G.GitError, OSError):
             aside.kept.append(f.path)
+            aside.merged = [p for p in aside.merged if p != f.path]
             continue
         if staged != now.get(f.path):
             stage[f.path] = staged
@@ -374,7 +380,8 @@ def back(aside: Aside, tree: Path) -> list[str]:
         G.GitError,
         OSError,
     ):  # every file is back, but not what was staged: say so by keeping it
-        aside.kept = sorted({*aside.kept, *stage})
+        announced = [f.path for f in aside.files if f.announced]
+        aside.kept = sorted({*aside.kept, *stage, *announced})
     for f in aside.files:
         if f.path not in {*aside.kept, *aside.merged}:  # what is left is what is not in the tree
             for part in ("files", "staged"):
@@ -391,16 +398,16 @@ def _back_one(aside: Aside, tree: Path, f: File, new: Blob | None) -> Blob | Non
         raise _Conflict
     here = _merged(tree, f.path, f.head, mine, new)
     staged = _merged(tree, f.path, f.head, f.staged, new)
+    merged = here not in (mine, new)
+    if merged or staged not in (f.staged, new):
+        aside.merged.append(f.path)
     if here == new:
         return staged
-    merged = here is not None and here != mine
     if merged and here:
         text = _git(tree, "cat-file", "--filters", f"--path={f.path}", here.sha, binary=True)
         saved = folder / "merged" / f.path
         _write(saved, text.out_bytes or b"", here.mode)
     _put(folder, tree, f.path, saved if here else None, new)
-    if merged:
-        aside.merged.append(f.path)
     return staged
 
 

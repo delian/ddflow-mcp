@@ -413,6 +413,58 @@ def test_a_name_for_the_folder_is_not_looked_for_without_end(repo, monkeypatch):
     assert (wt / "README.md").read_text() == "mine\n"
 
 
+@pytest.mark.parametrize("how", ["update-index", "add"], ids=["staged", "announced"])
+def test_a_staging_that_fails_is_told_and_its_copy_stays(repo, monkeypatch, how):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "new.txt").write_text("mine\n")
+    _git(wt, "add", *(["-N"] if how == "add" else []), "new.txt")
+    real, back, armed = SA.G.run, SA.back, []
+
+    def run(tree, *a, **kw):
+        if armed and how in a:
+            raise SA.G.GitError("index.lock exists")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(SA.G, "run", run)
+    monkeypatch.setattr(SA, "back", lambda *a: armed.append(1) or back(*a))
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["new.txt"] and "staged" in out.data["text"]
+    assert (wt / "new.txt").read_text() == "mine\n"
+    if how != "add":
+        assert (_folders(repo)[0] / "staged/new.txt").read_text() == "mine\n"
+
+
+def test_staged_work_that_was_merged_is_named_and_kept_too(repo):
+    """The file itself is as the commit had it: only what was staged differs, and is merged."""
+    wt = _claimed(repo)
+    _land(repo, "src/long.txt", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    _land(repo, "src/long.txt", "".join(["main's\n", *LINES[1:]]))
+    mine = "".join([*LINES[:-1], "mine\n"])
+    (wt / "src/long.txt").write_text(mine)
+    _git(wt, "add", "src/long.txt")
+    (wt / "src/long.txt").write_text("".join(LINES))
+    out = _keep(repo)
+    assert out.data["merged_files"] == ["src/long.txt"] and "staged/" in out.data["text"]
+    assert (_folders(repo)[0] / "staged/src/long.txt").read_text() == mine
+    assert _git(wt, "show", ":src/long.txt").splitlines()[::8] == ["main's", "mine"]
+
+
+@pytest.mark.parametrize("attribute", ["-merge", "binary", "merge=their-own-driver"])
+def test_a_file_git_may_not_merge_as_text_is_not(repo, attribute):
+    wt = _claimed(repo)
+    (repo / ".gitattributes").write_text(f"*.lock {attribute}\n")
+    _git(repo, "add", ".gitattributes")
+    _land(repo, "x.lock", "".join(LINES))
+    assert sync(repo, item="T1", agent=ME).ok
+    theirs = "".join(["main's\n", *LINES[1:]])
+    _land(repo, "x.lock", theirs)
+    (wt / "x.lock").write_text("".join([*LINES[:-1], "mine\n"]))
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["x.lock"] and (wt / "x.lock").read_text() == theirs
+
+
 def test_a_crash_after_the_work_was_set_aside_leaves_it_whole_and_listed(repo, monkeypatch):
     from ddflow.services import branchsync as BS
 

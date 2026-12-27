@@ -160,8 +160,9 @@ def _kept(r: BS.SyncResult, days: int) -> str:
     text = ""
     if r.kept_files:
         text += (
-            "\nNOT PUT BACK: your uncommitted work on these files, which changed here meanwhile or "
-            f"do not merge. The tree has the other version:{_named(r.kept_files)}\nTake over from "
+            "\nNOT PUT BACK: your uncommitted work on these files, which changed here meanwhile, do "
+            "not merge, or could not be staged again. The tree has the other version, or yours "
+            f"without what was staged:{_named(r.kept_files)}\nTake over from "
             f"{r.kept_copy} what is still needed: `files/` as it was in the tree, `staged/` what "
             "was staged; one that is in neither you had deleted."
         )
@@ -169,7 +170,7 @@ def _kept(r: BS.SyncResult, days: int) -> str:
         text += (
             f"\nYour uncommitted work on these files was merged with `{r.base}`'s change without a "
             f"conflict, so check them:{_named(r.merged_files)}\nAs they were: "
-            f"{r.kept_copy}/files/."
+            f"{r.kept_copy}/files/, and what was staged of them in staged/."
         )
     rule = f"; `ddflow cleanup --apply` does it after {days} days" if days else ""
     return f"{text}\nRemove that folder when you need it no more{rule}."
