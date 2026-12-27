@@ -377,8 +377,8 @@ def test_a_lane_with_another_item_it_can_work_on_is_not_waiting(log, cfg, repo):
     # it still works (on B), and the wait on A is said all the same
     assert got.blocked.startswith("A: waiting on approval Q1") and got.also_working
     text = LN.render_ledger([got], now)
-    assert "A: waiting on approval Q1" in text
-    assert " working " in text.splitlines()[1]
+    assert "A: waiting on approval Q1" in text and "it also holds B" in text
+    assert " partly waiting " in text.splitlines()[1]  # neither all working nor all waiting
 
 
 def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
@@ -394,4 +394,4 @@ def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
     # no beat for longer than idle_s: not "heartbeats only", and the last beat's age is said
-    assert lane.quiet.startswith("no event or live gate run for 3h, last heartbeat 1h ago"), lane
+    assert lane.quiet.startswith("no work or live gate run for 3h, last heartbeat 1h ago"), lane

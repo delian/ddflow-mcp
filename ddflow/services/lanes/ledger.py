@@ -108,7 +108,7 @@ class Lane:
     assignment: Assignment | None = None
     #: "waiting on ...": why ddflow's records show this lane blocked (`lane_blocked`), else "".
     blocked: str = ""
-    #: It also holds an item nothing blocks: the wait is said, the state is not "waiting".
+    #: It also holds an item nothing blocks: it is shown "partly waiting".
     also_working: bool = False
     #: Epoch seconds of its newest work (lease renewals are not work; 0: none recorded).
     last_work: float = 0.0
@@ -686,7 +686,7 @@ def _quiet(silent: float, beat_age: float, limit: int) -> str:
         said = f"heartbeats only for {fmt_age(silent, 'h')}"
     else:
         said = (
-            f"no event or live gate run for {fmt_age(silent, 'h')}, "
+            f"no work or live gate run for {fmt_age(silent, 'h')}, "
             f"last heartbeat {fmt_age(beat_age, 'h')} ago"
         )
     return f"{said}; stuck or busy cannot be told"

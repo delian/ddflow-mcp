@@ -143,14 +143,18 @@ def mark(
     lanes: Sequence[Lane], found: dict[str, Blocked], now: float, live: Mapping[str, Lease]
 ) -> list[Lane]:
     """The ledger with the waiting lanes saying so; every other lane is the same object. A lane
-    that holds (``live``) another item nothing blocks keeps its state, and says the wait."""
-    busy = {lease.holder for item, lease in live.items() if item not in found}
+    that holds (``live``) another item nothing blocks holds it too: it is partly waiting."""
+    busy: dict[str, list[str]] = {}
+    for item, lease in sorted(live.items()):
+        if item not in found:
+            busy.setdefault(lease.holder, []).append(item)
     by_holder = {b.holder: b for b in sorted(found.values(), key=lambda b: -b.since)}
     out = []
     for ln in lanes:
         got = _marked(ln, found.get(ln.item), by_holder.get(ln.name), now)
         if got is not ln and ln.name in busy:
-            got = replace(ln, blocked=f"{got.item}: {got.blocked}", also_working=True)
+            said = f"{got.item}: {got.blocked}; it also holds {', '.join(busy[ln.name])}"
+            got = replace(ln, blocked=said, also_working=True)
         out.append(got)
     return out
 
