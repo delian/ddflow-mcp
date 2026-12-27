@@ -207,10 +207,13 @@ def _make_room(path: Path, folder: int) -> None:
     """Remove a dead server's socket file from the open ``folder``; a live one's is refused."""
     if path.is_symlink():
         raise OSError(errno.ELOOP, f"{path} is a symlink")
-    if _file_at(path.name, folder) is None:
+    there = _file_at(path.name, folder)
+    if there is None:
         return
     if _answers(path):
         raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
+    if _file_at(path) != there:  # so another folder's was asked, and nothing is known of this one
+        raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
     os.unlink(path.name, dir_fd=folder)
 
 

@@ -362,3 +362,22 @@ def test_a_socket_that_cannot_be_made_leaves_nothing_open(tmp_path, monkeypatch,
         with pytest.raises(StreamError):
             D.UnixEndpoint().listen(str(tmp_path / "s"))
     assert sorted(Path("/proc/self/fd").iterdir()) == before and not list(tmp_path.iterdir())
+
+
+def test_a_live_socket_in_a_folder_that_is_renamed_meanwhile_is_kept(tmp_path, monkeypatch):
+    home, moved = tmp_path / "home", tmp_path / "moved"
+    home.mkdir()
+    live = D.UnixEndpoint().listen(str(home / "s"))
+    real = D._make_room
+
+    def renamed(path, folder):
+        home.rename(moved)
+        home.mkdir()
+        real(path, folder)
+
+    monkeypatch.setattr(D, "_make_room", renamed)
+    with pytest.raises(StreamError):
+        D.UnixEndpoint().listen(str(home / "s"))
+    assert (moved / "s").exists() and not list(home.iterdir())
+    D.UnixEndpoint().connect(str(moved / "s"), 1).close()
+    live.close()
