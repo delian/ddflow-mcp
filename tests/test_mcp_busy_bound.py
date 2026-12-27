@@ -568,6 +568,8 @@ def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
     are refused as busy, retried, and every record lands once, none twice, none lost."""
     lanes, each = 4, 3
     procs: list[subprocess.Popen] = []
+    hung = threading.Timer(240, lambda: [p.kill() for p in procs])  # ends the reads below as well
+    hung.start()
     try:
         with _held(project):  # until every lane has met it: a fixed time ended before they started
             for k in range(lanes):
@@ -581,8 +583,10 @@ def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
                     )
                 )
             met = [p.stdout.readline().strip() for p in procs]
+        hung.cancel()
         outs = [p.communicate(timeout=240) for p in procs]
     finally:  # a hung lane must not outlive the test and hold the lock for the next one
+        hung.cancel()
         for p in procs:
             if p.poll() is None:
                 p.kill()
