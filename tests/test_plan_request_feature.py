@@ -265,6 +265,15 @@ def test_a_landing_of_several_commits_is_judged_whole(feature):
     assert _row(_feature(feature)[0], "SU-a")["label"] == REVERTED
 
 
+def test_a_corrected_commit_is_the_one_that_is_judged(feature):
+    """`correct --field sha` leaves the landed range as it was."""
+    _landed_as_three(feature)
+    right = _commit(feature, "src/right.py")
+    EventLog(feature, "agent-test").append("item.completed", "SU-a", {"sha": right})
+    row = _row(_feature(feature)[0], "SU-a")
+    assert (row["label"], row["commit"], row["files"]) == (FOUND, right, ["src/right.py"])
+
+
 def test_a_range_that_does_not_lead_to_its_start_is_not_checked(feature):
     _landed_as_three(feature)
     EventLog(feature, "agent-test").append("worktree.merged", "SU-a", {

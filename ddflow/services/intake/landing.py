@@ -40,7 +40,8 @@ class Landing:
 
 
 def commit_of(it: Item) -> str:
-    return it.landed_after or it.merged_sha
+    """The commit recorded for the item: `ddflow correct ID --field sha` changes the first."""
+    return it.merged_sha or it.landed_after
 
 
 class _Base:
@@ -67,7 +68,9 @@ class _Base:
         several = [
             (it, sha)
             for it, sha in pairs
-            if it.landed_before and sha not in self.missing
+            if it.landed_before
+            and sha == it.landed_after  # else the range is another commit's
+            and sha not in self.missing
             and it.landed_before not in (sha, *self.known[sha].parents)
         ]  # fmt: skip
         up = GL.first_parents(repo, name) if several else None
