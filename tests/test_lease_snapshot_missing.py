@@ -98,14 +98,18 @@ def test_a_busy_log_lock_refuses_and_says_to_try_again(repo, monkeypatch):
     code, why = _write(repo, "a.txt")
     assert code == CK.REFUSE and "try the call again" in why and "in time" in why, why
 
-    # a write outside the project is not judged, lock or no lock
+
+def test_an_outside_only_write_builds_nothing(repo, monkeypatch):
+    """It is not judged, so nothing waits for the lock or folds the log for it. The calls are
+    recorded: an exception raised in their place would be swallowed by the fail-open paths."""
+    built = []
+    monkeypatch.setattr(CK, "build_if_missing", lambda root: built.append(root) or "")
+    _drop_snapshot(repo)
     outside = str(repo.parent / "elsewhere.txt")
-
-    def never(self):
-        raise AssertionError("an outside-only write must not build anything")
-
-    monkeypatch.setattr(EventLog, "transaction", never)
     assert CK.verdict(repo, "bot", [outside], repo, root=repo, project_only=True)[0] == 0
+    assert built == []
+    CK.verdict(repo, "bot", [outside, "a.txt"], repo, root=repo, project_only=True)
+    assert built == [repo]  # one path inside is enough
 
 
 def test_a_store_that_times_out_refuses_too_and_says_to_try_again(repo, monkeypatch):
