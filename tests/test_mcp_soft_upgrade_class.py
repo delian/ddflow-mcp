@@ -13,6 +13,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -313,6 +315,31 @@ def test_the_subscription_of_now_is_kept_not_the_one_of_the_list(proj):
     assert own(shim)["listening"] and own(shim)["tools"] == [tool("a")]
     a.intercept({"method": "notifications/cancelled", "params": {"requestId": 2}})
     assert not own(shim)["listening"]
+
+
+def test_a_list_given_while_the_client_subscribes_is_not_lost(proj, monkeypatch):
+    """Two threads: one notes the subscription in the kept list, one gives the client a new list."""
+    shim = fake_shim(proj, NOBODY)
+    a = A.of(shim)
+    a.modern = True
+    shim.write({"id": 1, "result": {"tools": [tool("old")]}})
+    a.subs[2] = {"tools": True, "prompts": False}
+    real, reading = ST.own_held, threading.Event()
+
+    def slow(*args):
+        got = real(*args)
+        reading.set()
+        time.sleep(0.3)  # long enough for the other thread, were it let in
+        return got
+
+    monkeypatch.setattr(ST, "own_held", slow)
+    noting = threading.Thread(target=H.listening, args=(shim,))
+    noting.start()
+    assert reading.wait(10)
+    shim.write({"id": 3, "result": {"tools": [tool("new")]}})
+    noting.join(10)
+    kept = real(shim.repo, shim.connection)
+    assert kept["tools"] == [tool("new")] and kept["listening"]
 
 
 def test_the_two_wrong_answers(proj):

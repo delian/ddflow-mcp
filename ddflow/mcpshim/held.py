@@ -26,10 +26,13 @@ ENV = ("DDFLOW_MCP_", "DDFLOW_SESSION_CONTEXT_BUDGET")
 
 
 def send(shim: Any, msg: dict[str, Any]) -> None:
-    """Write `msg` to the client, then note what it means to the list the client holds."""
-    write_json(shim, msg)
-    if isinstance(result := msg.get("result"), dict):
-        _told(shim, result)
+    """Write `msg` to the client, then note what it means to the list the client holds: in one step
+    under the output lock, so lists are kept in the order they were given. (Nothing here takes the
+    announcer's lock, which others take first.)"""
+    with shim.out_lock:
+        write_json(shim, msg)
+        if isinstance(result := msg.get("result"), dict):
+            _told(shim, result)
 
 
 def _told(shim: Any, result: dict[str, Any]) -> None:
@@ -66,7 +69,9 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
     )
 
 
-def listening(shim: Any, on: bool) -> None:
-    """The client subscribed to changes of the tools, or ended that."""
-    if (data := ST.own_held(shim.repo, shim.connection)) and data["listening"] != on:
-        ST.hold(shim.repo, {**data, "listening": on})
+def listening(shim: Any) -> None:
+    """The client subscribed to changes of the tools, or ended that: note which."""
+    with shim.out_lock:  # a list given meanwhile is not to be lost
+        on = vars(shim)["announcer"].listening_tools()
+        if (data := ST.own_held(shim.repo, shim.connection)) and data["listening"] != on:
+            ST.hold(shim.repo, {**data, "listening": on})
