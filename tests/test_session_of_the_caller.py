@@ -15,6 +15,7 @@ from ddflow.services import agentdetect
 from ddflow.services import compaction as CP
 from ddflow.services import forbidden as FB
 from ddflow.services import sessions as S
+from ddflow.services.lanes import launch as LN
 from ddflow.services.sessions import _record as SR
 
 #: the module; the package exports a function by that name
@@ -224,6 +225,33 @@ def test_the_note_after_a_turn_names_the_harness_of_the_conversation_it_opens(
     assert _started(lane, "h-turned")[-1]["harness"] == "claude"
     _under(monkeypatch, KILO_UNDER_CLAUDE)
     assert S.resolve(lane) == (LANE, "latest")
+
+
+def _launched(lane, harness: str) -> str:
+    """The session the launcher writes for a lane it starts, the latest of the lane."""
+    request = SimpleNamespace(log=lane, agent="lane-tick", cfg=SR._cfg_of(lane), worktree=lane.root)
+    template = SimpleNamespace(harness=harness, family="any", model="m")
+    LN._write_author(request, template, SimpleNamespace(endpoint=None, model=""))
+    return S.open_sessions(lane.read_all(), "lane-tick")[0]
+
+
+@pytest.mark.parametrize("harness", ["kilo", "claude"])
+def test_the_session_a_launcher_wrote_for_a_lane_is_not_the_coordinators(
+    lane, repo, monkeypatch, harness
+):
+    """Not even when both run in one harness: the coordinator names its own conversation."""
+    launched = _launched(lane, harness)
+    assert _started(lane, launched)[-1]["harness"] == harness
+    _says(monkeypatch, "coord-1")
+    out = session_prompt(repo, "", "ship it", agent="lane-tick")
+    assert out.data["session"] == COORD
+
+
+def test_the_lane_itself_still_uses_the_session_its_launcher_wrote(lane, monkeypatch):
+    launched = _launched(lane, "kilo")
+    _says(monkeypatch, "coord-1")
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (launched, "latest")
 
 
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):

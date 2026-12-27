@@ -18,6 +18,8 @@ from .. import harnessreg as HR
 
 #: What the id of a harness's own conversation starts with (`harness_session_id`).
 _HARNESS = "h-"
+#: The tool of the session a launcher writes for a lane before the lane's harness runs.
+LAUNCHER = "launcher"
 
 
 def harness_session_id(raw: str) -> str:
@@ -105,6 +107,9 @@ def of_the_caller(
     if found := next((i for i in _ids(HR.session_env_vars(), environ) if i in live), ""):
         return found, "harness", True
     own = _ids(_variables(here), environ) if here is not None else []
+    if own:  # a caller that names its conversation is not to be found in what a launcher wrote
+        launched = {e.subject for e in events if e.data.get("tool") == LAUNCHER}
+        live = [s for s in live if s not in launched]
     if own and (not live or live[0].startswith(_HARNESS)):
         return own[0], "harness", False
     return (live[0], "latest", True) if live else ("", "", False)
