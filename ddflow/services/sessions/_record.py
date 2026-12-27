@@ -236,7 +236,8 @@ def resolve(
     literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
     if literal and literal in live:
         return literal, "harness"
-    sid, how, is_open = of_the_caller(_cfg_of(log), events, live, os.environ)
+    environ = os.environ
+    sid, how, is_open = of_the_caller(_cfg_of(log), events, live, environ)
     if sid:
         if opens and not is_open:
             _open(log, events, sid, model=model, tool=tool)
@@ -247,7 +248,7 @@ def resolve(
         sid,
         {
             **start_data(_cfg_of(log), model=model),
-            "tool": tool or HR.detect(os.environ),
+            "tool": tool or HR.detect(environ),
             "implicit": True,
         },
     )
