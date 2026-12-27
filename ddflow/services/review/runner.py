@@ -408,6 +408,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         # absorption speak chunk numbers.
         res.waves = _waves(rev, len(users))
         _race_ = sys.modules[__package__]._race
+        res.origin = {"questions": [], "replies": []}  # filled by each race, the retries' too
 
         first = _race_(
             rev,
@@ -419,6 +420,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             tick_s=tick_s,
             tree=tree,
             secret_patterns=secret_patterns,
+            origin=res.origin,
         )
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
@@ -442,6 +444,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 rounds=split_rounds,
                 partial=partial,
                 secret_patterns=secret_patterns,
+                origin=res.origin,
             )
             _say_retried(first, results, wanted, _keep, progress)
 

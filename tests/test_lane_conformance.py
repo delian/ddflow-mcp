@@ -12,6 +12,8 @@ from ddflow.config import Config
 from ddflow.services import lane_driver as ld
 from ddflow.services import lane_headless as lh
 from ddflow.services.engines import stream_map
+from ddflow.services.engines.safety import EngineError, Limits
+from ddflow.services.lanes import opencode as OC
 from ddflow.services.swarm import conformance as cf
 from ddflow.services.swarm import conformance_io as cio
 
@@ -334,3 +336,184 @@ def test_shipped_conformance_timeout_defaults_outlast_a_real_lane():
     c = Config().swarm
     assert c.conformance_idle_s >= 60.0  # > kilo's ~20s first line, with margin
     assert c.conformance_lease_wait_s >= 30.0  # > 14.1s revocation-to-exit, with margin
+
+
+# --- opencode 2.x Code Mode: ddflow calls inside `execute` (B-opencode-execute-hides-mcp-calls) ---
+
+
+def _execute_line(nested, output):
+    calls = [{"tool": f"ddflow.ddflow_{n}", "status": "completed", "input": i} for n, i in nested]
+    state = {
+        "status": "completed",
+        "input": {"code": "..."},
+        "output": output,
+        "metadata": {"metadata": {"toolCalls": calls}},
+    }
+    return json.dumps({"type": "tool_use", "part": {"tool": "execute", "state": state}})
+
+
+def _opencode_grade(*lines):
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    calls = [dict(e.fields) for e in stream_map.map_stream(lines, rules) if e.event == "tool"]
+    return grade_calls(*calls)
+
+
+LEASE = [("claim", {}), ("heartbeat", {}), ("gate", {"action": "record"})]
+
+
+def _results(**over):
+    got = {"claim": {}, "heartbeat": {"renewed": True}, "gate_record": {}}
+    return json.dumps(
+        {k: json.dumps({"schema": f"{k}@1", **v, **over.get(k, {})}) for k, v in got.items()}
+    )
+
+
+def test_lease_calls_inside_execute_climb_the_ladder():
+    r = _opencode_grade(_execute_line(LEASE, _results()))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.PASSED] * 3
+
+
+def test_a_refused_claim_inside_execute_is_not_a_claim():
+    out = _results(claim={"refusal": {"reason": "held", "exit": 3}})
+    r = _opencode_grade(_execute_line(LEASE, out))
+    assert statuses(r)["claim"] == cf.FAILED
+    assert statuses(r)["heartbeat"] == cf.PASSED
+
+
+def test_a_result_the_code_dropped_is_unavailable_not_passed():
+    r = _opencode_grade(_execute_line(LEASE, "done"))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.UNAVAILABLE] * 3
+
+
+def test_expanded_calls_are_bounded():
+    many = [("show", {})] * 500
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([_execute_line(many, "x")], rules))
+    assert 1 < len(events) <= 1 + Limits().max_expand
+
+
+@pytest.mark.parametrize(
+    "expand",
+    [{"path": "a"}, {"fields": {"name": "t"}}, {"path": "a", "fields": {"name": "t"}, "x": 1}],
+)
+def test_a_malformed_expand_rule_is_refused(expand):
+    rule = {"when": {"path": "type", "equals": "t"}, "emit": "tool", "expand": expand}
+    with pytest.raises(EngineError):
+        stream_map.parse_rules([rule])
+
+
+def test_an_actionless_gate_with_no_result_is_unavailable():
+    r = _opencode_grade(_execute_line([("gate", {})], "done"))
+    assert statuses(r)["gate_record"] == cf.UNAVAILABLE
+
+
+def test_refusals_the_code_dropped_do_not_count_as_accurate_calls():
+    calls = [*LEASE, ("show", {}), ("show", {})]
+    r = _opencode_grade(_execute_line(calls, _results()))
+    assert statuses(r)["tool_accuracy"] == cf.UNAVAILABLE
+
+
+def test_the_standalone_gate_record_tool_is_a_gate_record():
+    out = json.dumps({"schema": "gate_record@1"})
+    r = _opencode_grade(_execute_line([("gate_record", {})], out))
+    assert statuses(r)["gate_record"] == cf.PASSED
+
+
+def test_collection_does_not_stop_on_the_execute_wrapper():
+    calls = [*LEASE, ("show", {}), ("show", {})]
+    out = json.dumps(
+        [json.loads(v) for v in json.loads(_results()).values()] + [{"schema": "show@1"}] * 2
+    )
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([_execute_line(calls, out)], rules))
+    seen = cf.Observed(started=True, tool_events=True)
+    for ev in events[:-1]:  # the wrapper and all but the last nested call: five raw calls
+        seen.calls.append(dict(ev.fields))
+    assert not cf._shown(seen, P)
+    seen.calls.append(dict(events[-1].fields))
+    assert cf._shown(seen, P)
+
+
+def test_a_result_past_the_scalar_cap_is_still_read():
+    out = json.dumps([{"schema": "show@1", "body": "x" * 20000}, {"schema": "claim@1"}])
+    r = _opencode_grade(_execute_line([("show", {}), ("claim", {})], out))
+    assert statuses(r)["claim"] == cf.PASSED
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        {"schema": "claim@1", "refusal": {"reason": "held"}},  # not a text: nothing is read
+        '{"schema":"show@1","data":{"schema":"claim@1","refusal":{"reason":"quoted"}}}',
+    ],
+)
+def test_a_claim_with_no_result_of_its_own_is_unseen(output):
+    ((verdict, _),) = cf.settle([("ddflow.ddflow_claim", "", "completed")], output)
+    assert verdict == "unseen"
+
+
+def test_a_refusal_of_an_ungraded_call_changes_no_count():
+    out = '{"schema":"release@1","refusal":{"reason":"busy"}} {"schema":"show@1"}'
+    for order in (("show", "release"), ("release", "show")):
+        calls = [(f"ddflow.ddflow_{n}", "", "completed") for n in order]
+        assert sorted(v for v, _ in cf.settle(calls, out)) == ["ok", "refused"]
+
+
+def test_one_refused_and_one_unreturned_heartbeat_is_unavailable():
+    got = cf.Observed(started=True, tool_events=True)
+    got.calls = [
+        {"name": "ddflow_heartbeat", "output": '{"renewed":false}'},
+        {"name": "execute", "output": "x"},
+        {"name": "ddflow.ddflow_heartbeat", "nested": True, "status": "completed"},
+    ]
+    assert cf._called(got, "heartbeat", "heartbeat").status == cf.UNAVAILABLE
+
+
+def _verdicts(tools, output):
+    return [
+        v for v, _ in cf.settle([(f"ddflow.ddflow_{t}", "", "completed") for t in tools], output)
+    ]
+
+
+def test_a_returned_result_settles_the_call_of_its_own_tool():
+    assert _verdicts(["show", "release"], '{"schema":"release@1"}') == ["unseen", "ok"]
+    assert _verdicts(["show", "bug"], '{"schema":"bug_search@1"}') == ["unseen", "ok"]
+
+
+def test_a_result_that_names_no_tool_settles_nobody_while_it_is_ambiguous():
+    assert _verdicts(["show", "memory"], '{"schema":"recall@1"}') == ["unseen", "unseen"]
+    assert _verdicts(["memory"], '{"schema":"recall@1"}') == ["unseen"]
+    foreign = '{"schema":"foo"} {"schema":"bar"}'
+    assert _verdicts(["show", "release"], foreign) == ["unseen", "unseen"]
+
+
+def test_expand_whole_must_name_a_declared_field():
+    rule = {
+        "when": {"path": "type", "equals": "t"},
+        "emit": "tool",
+        "fields": {"output": "o"},
+        "expand": {"path": "a", "fields": {"name": "t"}, "whole": ["outptu"]},
+    }
+    with pytest.raises(EngineError, match="outptu"):
+        stream_map.parse_rules([rule])
+
+
+def test_a_surplus_result_of_one_tool_settles_no_other_call():
+    twice = '{"schema":"show@1"} {"schema":"show@1"}'
+    assert _verdicts(["show", "memory"], twice) == ["ok", "unseen"]
+    again = '{"schema":"show@1"} {"schema":"show@1","refusal":{"reason":"no"}}'
+    assert _verdicts(["show", "memory"], again) == ["ok", "unseen"]
+    beat = '{"schema":"heartbeat@1","renewed":true} {"schema":"heartbeat@1","renewed":true}'
+    assert _verdicts(["heartbeat", "memory"], beat) == ["ok", "unseen"]
+
+
+def _bare_line(*names):
+    nested = [{"tool": n, "status": "completed", "input": {}} for n in names]
+    state = {"status": "completed", "output": "x", "metadata": {"metadata": {"toolCalls": nested}}}
+    return json.dumps({"type": "tool_use", "part": {"tool": "execute", "state": state}})
+
+
+def test_a_nested_tool_without_the_ddflow_prefix_is_never_ddflows():
+    r = _opencode_grade(_bare_line("claim", "heartbeat", "gate_record", "show", "brief"))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.FAILED] * 3
+    assert statuses(r)["tool_accuracy"] == cf.UNAVAILABLE

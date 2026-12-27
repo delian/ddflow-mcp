@@ -20,8 +20,10 @@ from typing import Any
 
 from ...api import setup as A
 from ...api import surf_setup as SS
+from ...api.upgrade_live import provide_client_view
 from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
+from ..ifaceview import client_view
 from ..render import emit_json
 from .hook_run import reply
 
@@ -234,6 +236,9 @@ def _upgrade_payload(a, out, selfup: bool) -> tuple[str, ...]:
     if "applied" in out.data or getattr(a, "resume", False):
         return A.UPGRADE_APPLY_PAYLOAD
     return A.UPGRADE_PAYLOAD
+
+
+provide_client_view(client_view)  # `upgrade`, `doctor` and the session start judge by it
 
 
 def cmd_upgrade(a, c: Ctx) -> int:

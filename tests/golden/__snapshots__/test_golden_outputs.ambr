@@ -935,17 +935,19 @@
           the code are one commit.
       baseline.max_behind = 150   [default]
           How many commits behind a gated sha a recorded baseline may be and still
-          answer for it (B2520186988). A gate whose sha has no record reads the NEWEST
-          complete record of an ANCESTOR of that sha at most this many commits back
-          and compares failing tests by name: a test red there and red now is
-          baseline-red, a test red now and not red there is new and still fails; the
-          gate evidence names the sha the record came from and how far behind it was.
-          A record of a commit that is not an ancestor is never read. The same number
-          caps a measurement: a sha more than this many commits behind its branch's
-          tip is not measured (it is obsolete before it would finish). 0 reads exact-
-          sha records only and measures every sha. Change it for the project (`ddflow
-          config baseline.max_behind 0`), for this machine (add --local), per run
-          (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
+          stand in for its own (B2520186988). A gate whose sha has no record looks for
+          the NEWEST complete record of an ANCESTOR of that sha at most this many
+          commits back. With one, no whole-suite measurement is started and the
+          failing tests run once more on the sha itself: a test red there too is
+          baseline-red, one that passes there is new and still fails, whatever the
+          older record says; the gate evidence names the sha the record came from and
+          how far behind it was. A record of a commit that is not an ancestor is never
+          read. The same number caps a measurement: a sha more than this many commits
+          behind its branch's tip is not measured (it is obsolete before it would
+          finish). 0 reads exact-sha records only and measures every sha. Change it
+          for the project (`ddflow config baseline.max_behind 0`), for this machine
+          (add --local), per run (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with
+          `ddflow_configure`.
       baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
           Literal patterns from the start of a failure headline, such as '{count}
           offenders' or '{count} of {total} failed'. The recognized {count} may stay
@@ -3557,9 +3559,9 @@
           strictest (the smallest pack); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      intake.sections = ['done', 'open', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
+      intake.sections = ['done', 'open', 'feature', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
           The sections `plan request` returns, in its own fixed order: done, open,
-          guidance, direction, bugs, code, gaps, placement, milestone, ids,
+          feature, guidance, direction, bugs, code, gaps, placement, milestone, ids,
           agent_part. A project drops the ones it has no use for; `--section` narrows
           one call.
       intake.max_chars = 6000   [default]
@@ -3570,6 +3572,16 @@
       intake.section_rows = 5   [default]
           The most rows one section of the pack shows; the rest are counted in its
           `left out` line. `--rows` sets it for one call.
+      intake.feature_rows = 60   [default]
+          The most tasks of the matched phase the pack's feature section lists; the
+          rest are counted in its `left out` line. Tasks that are left come first.
+      intake.feature_share = 8   [default]
+          How many lines the feature section keeps for one of another section's when
+          the pack is over its budget: it is the one that says what is left. 1 treats
+          it like the others.
+      intake.landing_items = 200   [default]
+          The most finished tasks whose recorded commit the feature section looks up
+          in git, in one batch; the rest read 'not checked' and say why.
       intake.line_chars = 72   [default]
           The most characters of a record's title a pack row quotes; `ddflow show
           <id>` has the whole record.
@@ -6595,11 +6607,23 @@
           2: a small fix spent 2.9 rounds of each gate, most failing on findings later
           refuted). A larger change keeps one review per gate, one after the other.
           Not for --chunk, --delta, --commit or --base, nor when either gate is out of
-          rounds, the two are served by different reviewers, or a gate is not
-          rubber_duck or critic; the combined review is a full round of each gate.
-          Change it for the project (`ddflow config review.combined_under_lines 100`),
-          for this machine (add --local), per run
-          (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with `ddflow_configure`.
+          rounds, the two are served by different reviewers, a gate is not rubber_duck
+          or critic, or the change touches a high-risk file ([review].risk_globs); the
+          combined review is a full round of each gate. Change it for the project
+          (`ddflow config review.combined_under_lines 100`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with
+          `ddflow_configure`.
+      review.risk_globs = ['*guard*', '*enforce*', '*approv*', '**/enforce/**', '**/approvals/**', '**/gates/**', '*hook*', '**/hooks/**', 'lease*', '*_lease*', '*merge*']   [default]
+          Globs of high-risk files: a change that touches one always gets a review of
+          its own for each gate, however small it is, never one combined review for
+          rubber_duck and critic (see [review].combined_under_lines). A bare pattern
+          matches at any depth; the old and the new name of a renamed file both count,
+          and so does a deleted file. Default: files that guard, enforce or approve,
+          hooks, leases, merges and gates, by name. An empty list makes no file high-
+          risk. It decides how a gate is judged, so an agent's change of it needs a
+          person's approval. Change it for the project (`ddflow config
+          review.risk_globs ...`), for this machine (add --local), per run
+          (DDFLOW_REVIEW_RISK_GLOBS), or over MCP with `ddflow_configure`.
       review.triage_ignore_globs = ['tests/**', '**/test_*.py', '**/*_test.py', '**/conftest.py']   [default]
           Globs of files whose change after a review round does not void a triage pass
           (bugs B-review-pass-on-refutation-invalidated-by-test-only-commit,

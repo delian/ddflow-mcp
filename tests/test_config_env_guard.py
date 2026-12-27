@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 from _cli_helpers import run_cli
 
@@ -33,7 +34,7 @@ def _person(monkeypatch):
 
 
 def _run(repo, *argv, stdin="", **env):
-    full = {**os.environ, "PYTHONPATH": str(ROOT), **env}
+    full = {**os.environ, "PYTHONPATH": seam.pythonpath(str(ROOT)), **env}
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), *argv],
         capture_output=True, text=True, cwd=repo, env=full, input=stdin, timeout=300,

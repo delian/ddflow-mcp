@@ -22,12 +22,14 @@ needs a real key. Pure grading (``grade``) is separate from the live run (``obse
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...config import Config
+from ..engines.safety import DEFAULT as SAFE
 from ..lane_driver import Lane, LaneEvent, LaunchSpec, Result
 
 CHECKS = (
@@ -42,6 +44,19 @@ CHECKS = (
 LEVEL_NAMES = ("none", *CHECKS)
 PASSED, FAILED, UNAVAILABLE = "passed", "failed", "unavailable"
 _PREFIXES = ("mcp__ddflow__", "mcp__ddflow_", "ddflow_", "ddflow.")
+#: opencode 2.x runs MCP tools from code inside its ``execute`` tool: the real names are only
+#: here in the stream line, each with a status and an input but no output of its own.
+NESTED_CALLS = "part.state.metadata.metadata.toolCalls"
+#: The calls a lane is graded on by their RESULT: (tool, action) to the result's schema name.
+PROOF = {
+    ("claim", ""): "claim",
+    ("heartbeat", ""): "heartbeat",
+    ("gate", "record"): "gate_record",
+    ("gate", ""): "gate_record",
+    ("gate_record", ""): "gate_record",
+}
+NOT_RENEWED = "the heartbeat renewed nothing"
+_JSON_START = re.compile(r'[\[{"]')
 
 
 @dataclass(frozen=True)
@@ -133,6 +148,171 @@ def norm_tool(name: str) -> str:
             return n
 
 
+def nested_name(tool: str) -> str:
+    """The graded name of a tool an ``execute`` ran: ddflow's own by its short name. Another
+    server's keeps its dotted name; a bare one is marked, so no bare ``heartbeat`` or
+    ``search`` is ever taken for ddflow's."""
+    name = norm_tool(tool)
+    bare = name == str(tool).strip().lower() and "." not in name
+    return f"foreign:{name}" if bare else name
+
+
+def _decode(text: str, at: int) -> tuple[Any, int] | None:
+    try:
+        return json.JSONDecoder().raw_decode(text, at)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _walk(value: Any, found: list[tuple[str, str]], depth: int = 0) -> None:
+    """Every ddflow result inside ``value`` as (schema name, refusal reason or ""). A result's
+    own fields are not searched: a ``show`` payload may quote another call's refusal."""
+    if depth > SAFE.max_result_depth:
+        return
+    if isinstance(value, str):
+        text = value.lstrip()
+        if text.startswith(("{", "[")) and (got := _decode(text, 0)):
+            _walk(got[0], found, depth + 1)
+        return
+    if isinstance(value, dict):
+        refusal = value.get("refusal")
+        if isinstance(refusal, dict) or "schema" in value or "renewed" in value:
+            why = str(refusal.get("reason") or "refused") if isinstance(refusal, dict) else ""
+            if value.get("renewed") is False:
+                why = NOT_RENEWED
+            schema = str(value.get("schema") or "").partition("@")[0]
+            if not schema and isinstance(value.get("renewed"), bool):
+                schema = "heartbeat"  # only a heartbeat answers `renewed`
+            found.append((schema, why))
+            return
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            _walk(item, found, depth + 1)
+
+
+def _results(output: Any) -> list[tuple[str, str]]:
+    """The results visible in an ``execute`` output: whatever the code returned, as one text.
+    It may be a single result with notes after it, an object or list of results (as objects or
+    strings), prose, or any of these cut short: every complete JSON value in it is read."""
+    found: list[tuple[str, str]] = []
+    text = output[: SAFE.max_line_chars] if isinstance(output, str) else ""
+    at = 0
+    while m := _JSON_START.search(text, at):
+        got = _decode(text, m.start())
+        if got is None:
+            at = m.start() + 1
+            continue
+        _walk(got[0], found)
+        at = got[1]
+    return found
+
+
+Verdict = tuple[str, str]  #: (ok | refused | error | unseen, detail)
+
+
+def _match_proofs(
+    out: list[Verdict | None], proof: list[str | None], found: list[tuple[str, str]]
+) -> None:
+    """Give each claim, heartbeat and gate record a result of its schema, refusals first."""
+    for schema in set(PROOF.values()):
+        mine = [i for i, p in enumerate(proof) if p == schema and out[i] is None]
+        whys = [why for s, why in found if s == schema]
+        got = [("refused", w) for w in whys if w] + [("ok", "") for w in whys if not w]
+        for n, i in enumerate(mine):
+            out[i] = got[n] if n < len(got) else ("unseen", "its result was not returned")
+
+
+def _own(schema: str, name: str) -> bool:
+    """Does the schema name the tool: ``show`` for show, ``bug_search`` for bug."""
+    return schema == name or schema.startswith(f"{name}_")
+
+
+def _match_named(
+    out: list[Verdict | None], names: list[str], found: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Settle the calls a result's schema names; return the results that name none of them. A
+    surplus result of a tool that is called here is dropped: it says nothing of another call."""
+    loose: list[tuple[str, str]] = []
+    for schema, why in found:
+        mine = [i for i, v in enumerate(out) if v is None and _own(schema, names[i])]
+        if mine:
+            out[mine[0]] = ("refused", why) if why else ("ok", "")
+        elif not any(_own(schema, name) for name in names):
+            loose.append((schema, why))
+    return loose
+
+
+def _match_rest(out: list[Verdict | None], names: list[str], found: list[tuple[str, str]]) -> None:
+    """Give the other results to the calls not graded by one. A result that names no tool of
+    these calls proves no success (a count is not an identity: the call stays ``unseen``); a
+    refusal of it still goes to one, a lease call with no result first when it has no schema."""
+    loose = _match_named(out, names, [r for r in found if r[0] not in PROOF.values()])
+    for schema, why in loose:
+        free = [i for i, v in enumerate(out) if v is None]
+        if not schema:
+            free = [i for i, v in enumerate(out) if v and v[0] == "unseen"] + free
+        if why and free:
+            out[free[0]] = ("refused", why)
+
+
+def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
+    """What became of the calls one ``execute`` made, for each ``(tool, action, status)``. A call
+    has no output of its own, so a result in the execute's output is matched by its schema. A
+    call whose result the code did not return is ``unseen``: it ran, but whether ddflow accepted
+    it is unknown. A tool that is not ddflow's has no such result: its status is its outcome."""
+    found = _results(output)
+    names = [norm_tool(tool) for tool, _, _ in calls]
+    out: list[Verdict | None] = [None] * len(calls)
+    for i, (tool, _, status) in enumerate(calls):
+        if status != "completed":
+            out[i] = ("error", status or "no status")
+        elif names[i] == tool.strip().lower():  # no ddflow prefix: another tool
+            out[i] = ("ok", "")
+    proof = [
+        None if out[i] else PROOF.get((names[i], action)) for i, (_, action, _) in enumerate(calls)
+    ]
+    _match_proofs(out, proof, found)
+    _match_rest(out, names, found)
+    return [v or ("unseen", "its result was not returned") for v in out]
+
+
+def _settled(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tool events with each ``execute``'s nested calls (marked ``nested`` by the stream
+    rule, right after it) given their outcome from its output."""
+    out: list[dict[str, Any]] = []
+    output: Any = None
+    group: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        keys = [
+            (str(c.get("name", "")), str(c.get("action") or ""), str(c.get("status") or ""))
+            for c in group
+        ]
+        for c, (verdict, why) in zip(group, settle(keys, output), strict=True):
+            name = nested_name(c.get("name", ""))
+            out.append(
+                {
+                    **c,
+                    "name": name,
+                    "ok": verdict == "ok",
+                    "unseen": verdict == "unseen",
+                    "detail": why,
+                }
+            )
+        group.clear()
+
+    for c in calls:
+        if c.get("nested"):
+            group.append(c)
+            continue
+        flush()
+        output = c.get("output")
+        out.append(c)
+    flush()
+    return out
+
+
 def _ok(call: dict[str, Any]) -> bool:
     return call.get("ok") is not False and not call.get("error") and not _refused(call)
 
@@ -154,16 +334,19 @@ def _refused(call: dict[str, Any]) -> str:
     if not isinstance(head, dict):
         return ""
     if head.get("renewed") is False:
-        return "the heartbeat renewed nothing"
+        return NOT_RENEWED
     got = head.get("refusal")
     return str(got.get("reason") or "refused") if isinstance(got, dict) else ""
 
 
 def _named(calls: list[dict[str, Any]], tool: str, actions: tuple[str, ...] = ("",)) -> list:
+    wanted = {(tool, a) for a in actions}
+    if ("gate", "record") in wanted:  # the standalone tool is the same record
+        wanted.add(("gate_record", ""))
     return [
         c
-        for c in calls
-        if norm_tool(c.get("name", "")) == tool and str(c.get("action") or "") in actions
+        for c in _settled(calls)
+        if (norm_tool(c.get("name", "")), str(c.get("action") or "")) in wanted
     ]
 
 
@@ -180,6 +363,9 @@ def _called(o: Observed, check: str, tool: str, actions: tuple[str, ...] = ("",)
     if not hits:
         return Outcome(check, FAILED, f"no {tool} call among {len(o.calls)} tool call(s)")
     if not any(_ok(c) for c in hits):
+        if any(c.get("unseen") for c in hits):
+            why = f"{len(hits)} {tool} call(s) inside execute, no result of it was returned"
+            return Outcome(check, UNAVAILABLE, why)
         return Outcome(check, FAILED, f"{len(hits)} {tool} call(s), every one failed")
     return Outcome(check, PASSED, f"{len(hits)} {tool} call(s)")
 
@@ -190,13 +376,22 @@ def _probe(check: str, value: bool | None, note: str, yes: str, no: str) -> Outc
     return Outcome(check, PASSED if value else FAILED, note or (yes if value else no))
 
 
+def _sample(o: Observed, p: Params) -> list[dict[str, Any]]:
+    """The calls accuracy is judged over: the lane's ddflow calls whose outcome is known."""
+    return [
+        c
+        for c in _settled(o.calls)
+        if norm_tool(c.get("name", "")) in p.tools and not c.get("unseen")
+    ]
+
+
 def _accuracy(o: Observed, p: Params) -> Outcome:
     if (miss := _need_tool(o, "tool_accuracy")) is not None:
         return miss
     # Well formed is judged over the lane's DDflow (lean-core) calls only: a call the
     # harness makes in the course of its work (writing a file, running git) is not a ddflow
     # call at all, so it neither counts as well formed nor dilutes the rate (B09100a25b3).
-    ddflow = [c for c in o.calls if norm_tool(c.get("name", "")) in p.tools]
+    ddflow = _sample(o, p)
     n = len(ddflow)
     if n < p.min_calls or n == 0:
         return Outcome("tool_accuracy", UNAVAILABLE, f"{n} call(s) seen, {p.min_calls} needed")
@@ -263,7 +458,7 @@ def _shown(o: Observed, p: Params) -> bool:
             any(_ok(c) for c in _named(o.calls, tool, acts))
             for tool, acts in (("claim", ("",)), ("heartbeat", ("",)), ("gate", ("", "record")))
         )
-        and len(o.calls) >= p.min_calls
+        and len(_sample(o, p)) >= p.min_calls
     )
 
 

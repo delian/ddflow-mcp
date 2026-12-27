@@ -352,7 +352,8 @@ def test_the_stream_rules_advertise_usage_and_keep_the_error_url_out():
         rules,
     )
     assert finish is not None and finish.event == "usage"
-    assert finish.fields == {"tokens": 1234, "cost": 0.5}
+    parts = {"input_tokens": 1000, "output_tokens": 234, "reasoning_tokens": 0}
+    assert finish.fields == {"tokens": 1234, "cost": 0.5, **parts}  # the total wins over them
 
     # a shape that misses the nested total must NOT pass a scalar through as tokens
     misshaped = stream_map.map_line(
