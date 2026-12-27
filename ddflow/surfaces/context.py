@@ -99,8 +99,6 @@ class Ctx:
         #: The identity whose working tree the caller stands in, when it is not the
         #: caller's own -- see `called_from`. Known once `called_from` has been read.
         self.tree_owner = ""
-        # before the config: who is calling decides which environment values stand
-        ID.note_approval_route(getattr(args, "approval", "") or "")
         self.cfg = Config.load(self.repo)
         if why := PK.declare(self.repo):
             print(f"ddflow: {why}", file=sys.stderr)

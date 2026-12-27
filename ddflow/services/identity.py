@@ -390,17 +390,17 @@ def _marker(requested_agent: str) -> str:
     return "the MCP surface" if _MCP_CALL.get() else ""
 
 
-#: The `--approval` value this CLI invocation was given, "" for none (`note_approval_route`).
-_APPROVAL_ROUTE: ContextVar[str] = ContextVar("ddflow_approval_route", default="")
+#: Whether this CLI invocation gave `--approval`, with any value (`note_approval_route`).
+_APPROVAL_ROUTE: ContextVar[bool] = ContextVar("ddflow_approval_route", default=False)
 
 
-def note_approval_route(value: str) -> None:
-    """The CLI context says whether this invocation gave ``--approval``. That is an agent's route
+def note_approval_route(given: bool) -> None:
+    """The CLI says whether this invocation gave ``--approval``. That is an agent's route
     (ask a person, or spend their answer), never a person's own act: a call that gives it is judged
     as an agent's, so ``--approval request`` only ever files a request. Without this a process with
     no marker (``env -i``) was taken for a person, the flag was dropped and the act was GRANTED
     (B-approve-request-grants-without-marker)."""
-    _APPROVAL_ROUTE.set(value)
+    _APPROVAL_ROUTE.set(given)
 
 
 def _route_marker() -> str:
@@ -408,10 +408,10 @@ def _route_marker() -> str:
 
 
 def agent_marker(requested_agent: str = "") -> str:
-    """Why this invocation is not the operator's, or ``""`` when nothing says so. Giving
-    ``--approval`` outweighs all below (`note_approval_route`).
+    """Why this invocation is not the operator's, or ``""`` when nothing says so. In order: a given
+    ``--approval`` (`note_approval_route`), then a token, then the markers.
 
-    A verified token decides first, whatever else is set: its role is the operator's or it is
+    A verified token decides next, whatever else is set: its role is the operator's or it is
     not. Without one: an explicit `--agent`, `DDFLOW_AGENT`, or a harness's own marker. A person
     at their own terminal sets none of them; a shell that unsets all three is still an agent's
     when a parent process carries a marker (`_ancestor_marker`). What is left (a process detached

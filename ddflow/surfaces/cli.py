@@ -226,10 +226,15 @@ def main(argv: list[str] | None = None) -> int:
     """Run the CLI. A reader that stops reading (`ddflow list task | head -1`) is normal
     shell use: it ends quietly with `PIPE_CLOSED`, not with a traceback (B9834dabc40)."""
     cap_blas_threads()
+    # read off the command line, before any config is loaded: an EMPTY value or a shortened
+    # spelling (`--appro=`) is the flag all the same
+    typed = sys.argv[1:] if argv is None else argv
+    words = (word.split("=", 1)[0] for word in typed)
+    note_approval_route(any(len(w) > len("--a") and "--approval".startswith(w) for w in words))
     try:
         return run_quietly(_main, argv)
     finally:
-        note_approval_route("")  # `--approval` marks its own command only
+        note_approval_route(False)  # `--approval` marks its own command only
 
 
 def _guard_foreign_launch() -> int:

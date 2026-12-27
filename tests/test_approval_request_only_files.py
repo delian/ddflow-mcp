@@ -52,6 +52,14 @@ def test_a_request_from_a_marker_free_process_files_and_grants_nothing(repo, nam
     assert len(_events(repo, "ask.requested")) == 1
 
 
+@pytest.mark.parametrize("flag", [["--approval", ""], ["--approval="], ["--appro", ""]])
+def test_an_empty_or_shortened_flag_is_still_the_agents_route(repo, flag):
+    """``--approval "$UNSET"`` must not grant."""
+    code, out, err = run_cli(repo, "lanes", "approve", "plugin:kilo", *flag)
+    assert code != 0, out + err
+    assert _events(repo, "approval.granted") == []
+
+
 def test_an_approval_id_nobody_answered_grants_nothing_either(repo):
     run_cli(repo, "lanes", "approve", "plugin:kilo", "--approval", "request")
     [asked] = _events(repo, "ask.requested")
@@ -69,13 +77,13 @@ def test_a_person_who_gives_no_approval_flag_still_approves(repo):
 
 
 def test_the_flag_marks_the_call_even_under_an_operator_token():
-    ID.note_approval_route("request")
+    ID.note_approval_route(True)
     try:
         assert "--approval" in ID.agent_marker()
         with ID.with_credential(ID.Credential("op", "operator", "0" * 12, True)):
             assert "--approval" in ID.agent_marker()
     finally:
-        ID.note_approval_route("")
+        ID.note_approval_route(False)
     assert ID.agent_marker() == ""
 
 
@@ -161,3 +169,11 @@ def test_the_walk_over_a_procfs(tmp_path):
     assert AP.marked_ancestor(40, names, procfs=tmp_path) == (1, "CLAUDECODE")
     assert AP.marked_ancestor(1, names, procfs=tmp_path) == (1, "CLAUDECODE")
     assert AP.marked_ancestor(40, names, top=1, procfs=tmp_path) is None
+    # however deep: a walk that gave up would answer "a person"
+    proc(1000, 10)
+    for pid in range(1001, 1100):
+        proc(pid, pid - 1)
+    assert AP.marked_ancestor(1099, names, procfs=tmp_path) == (10, "CLAUDECODE")
+    proc(2000, 2001)
+    proc(2001, 2000)  # a loop in a broken procfs still ends
+    assert AP.marked_ancestor(2000, names, procfs=tmp_path) is None
