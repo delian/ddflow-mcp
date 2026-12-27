@@ -15,7 +15,6 @@ from types import MappingProxyType
 from ..adapters import proc as PROC
 from ..adapters import procscan as PS
 from ..core import outcome as O
-from ..core.clock import epoch
 from ..infra import worktree as W
 from ..services import approval as AP
 from ..services import coordinator_view as CV
@@ -367,17 +366,6 @@ def external_rows(repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAU
     return EXT.attach_items(rows, leases)
 
 
-def _live_run(repo: Path):
-    """The liveness probe of the lanes: since when the newest live pid that the live-run registry
-    has for an item runs (0: none; one with an unreadable start runs since for ever)."""
-
-    def since(item: str) -> float:
-        runs = running.live_runs(repo, item) if item else []
-        return max((epoch(m.at, default=1.0) for m in runs), default=0.0)
-
-    return since
-
-
 def _ended(data: dict, events, cfg) -> O.Outcome:
     """``view=ended``: the ``lane.ended`` records, newest first."""
     data["ended"] = EN.rows(events, int(cfg.lanes.fleet_max_rows))
@@ -406,7 +394,9 @@ def _brief(data: dict, ledger, lane: str, ctx, repo: Path) -> O.Outcome:
     events, st, cfg, at, offer = ctx
     found = LN.find(ledger, lane) if lane else None
     if found is None and lane:  # `lanes resume` offers this for an agent past the window
-        found = LN.find(FR.ledger(events, st, cfg, at, offer), lane)
+        found = LN.find(
+            FR.ledger(events, st, cfg, at, offer, probe=running.running_since(repo)), lane
+        )
     if found is None:
         names = ", ".join(LN.safe(ln.name) for ln in ledger) or "none active"
         return O.failed(
@@ -479,7 +469,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     events = log.read_all()
     limit = limit_now(Path(repo), log, cfg, st)
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
-    ledger = LN.build(events, st, cfg, at, offer, probe=_live_run(Path(repo)))
+    ledger = LN.build(events, st, cfg, at, offer, probe=running.running_since(Path(repo)))
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
     data: dict = {
@@ -523,7 +513,15 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return resume_plan(Path(repo), data, log, cfg, st, offer)
     if view in ("fleet", "resume"):
         return fleet_view(
-            data, view=view, lane=lane, events=events, st=st, cfg=cfg, now=at, plan=offer
+            data,
+            view=view,
+            lane=lane,
+            events=events,
+            st=st,
+            cfg=cfg,
+            now=at,
+            plan=offer,
+            probe=running.running_since(Path(repo)),
         )
     if view == "ended":
         return _ended(data, events, cfg)

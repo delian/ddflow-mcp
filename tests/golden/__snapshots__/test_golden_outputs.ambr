@@ -477,12 +477,13 @@
           never granted (r-consent-outward); an org bundle layer can pre-approve or
           forbid a kind and lock it.
       adapters.managed_files_consent = {}   [default]
-          Consent for the `ManagedFile` adapter to merge one shared file kind
-          (`settings.json`, `.mcp.json`, `opencode.json`, `hooks.toml`, the
-          AGENTS.md/README regions), once per kind (D-adapters-answers-2): a table
-          `[adapters.managed_files]`-style map keyed by file kind whose true value
-          records consent. A kind with no recorded consent is refused, never silently
-          written.
+          Consent to write a file ddflow shares with other tools, once per kind of
+          file (D-adapters-answers-2): a map from the file's name (`settings.json`,
+          `.mcp.json`, `opencode.json`, `AGENTS.md`) to true. It is asked for at the
+          first write: a person who runs `adopt` or `hooks install` has consented and
+          is recorded here, an agent is refused until the operator approves this
+          setting, and a file that already holds ddflow's entries is accepted. False
+          refuses the first write to everybody.
       adapters.managed_files_backup = True   [default]
           Whether the `ManagedFile` adapter writes a one-time `.ddflow-bak` beside a
           shared file before its first write (D-adapters-answers-2). True by default;
@@ -791,8 +792,12 @@
       approvals.standing_window_s = 3600   [default]
           How long, in seconds, the STANDING AUTO-APPROVE WINDOW stays open (default
           3600, one hour; capped at 86400, 24 hours -- a value above it is refused).
-          The operator pre-authorises the generic T2 class for this bounded time so
-          overnight pile-ups proceed unattended: every standing rule
+          Only the operator opens it, by the choice `Approve <id> + standing window`
+          in a chat answer (`ddflow approvals attest` or `settle`), and it ends this
+          long after that choice: an automatic approval neither opens nor extends it,
+          so until you open it every standing rule is silent, the one that is on by
+          default included. The operator pre-authorises the generic T2 class for this
+          bounded time so overnight pile-ups proceed unattended: every standing rule
           (`skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
           `accept_baseline_red`, `complete_unavailable`, `claim_unavailable`) auto-
           approves only while the window is outstanding, and the instant it lapses
@@ -808,11 +813,11 @@
           `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all
           fire only while the window is outstanding, so auto-approval of the whole
           class stops the instant it lapses. `pins.regenerate` is also accepted here,
-          off by default: it scopes the standing rule `pins_regenerate` (it has a
-          standing window of its own: its uses never open or extend the window of the
-          generic rules). A site without a standing rule has none, so listing one of
-          its verbs here does nothing. An agent's edit of this knob is a `config.set`,
-          which needs a person's approval.
+          off by default: it scopes the standing rule `pins_regenerate` (inside the
+          same window, which your choice on a generic request opens). A site without a
+          standing rule has none, so listing one of its verbs here does nothing. An
+          agent's edit of this knob is a `config.set`, which needs a person's
+          approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
@@ -2789,6 +2794,20 @@
           `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling
           agent. Empty by default. `[ci].keep_env` does the same for the CI command
           alone.
+      gates.pycache_warm = ['pytest']   [default]
+          Modules a command gate that names its interpreter
+          (`gate.<id>.pycache_python`) precompiles into its private bytecode cache
+          before the command, with hash-checked pycs, so that each Python process the
+          command starts does not compile them again. A module of the tree is never
+          imported: its whole package is compiled, together with what those sources
+          import from outside the tree. Installed modules are imported once to learn
+          what they load, so their top-level code runs before the command. Name your
+          project's main packages and the test runner here. A command that mentions
+          `check-hash-based-pycs` is left cold. Recorded in the gate evidence
+          (`pycache_warm`); never changes the outcome. Empty turns it off.
+      gates.pycache_warm_timeout_s = 180   [default]
+          The longest the precompiling of `[gates].pycache_warm` may take, in seconds,
+          before it is cut and the command runs as without it. 0 turns it off.
       gates.scrub_secret_names = 'warn'   [default]
           What a gate command and the CI command do about secret-shaped variables in
           the caller's environment (names matching `[gates].secret_name_patterns`:
@@ -3776,6 +3795,12 @@
       lanes.stop_grace_s = 10   [default]
           Seconds a lane driver waits after SIGTERM to a lane's process group before
           SIGKILL (`Lane.stop`, process-headless). 0 kills at once.
+      lanes.guard_grace_s = 60   [default]
+          Seconds after the first tool call that a spawned lane's guard (its blocking
+          hook) must be asked about, within which the guard has to have run. After
+          that the lane counts as not guarded: one with full access is stopped (class
+          `unguarded`), any other goes on and `ddflow spawn status` says so. Raise it
+          on a host where starting a process takes longer than this; it cannot be 0.
       lanes.event_buffer = 1000   [default]
           How many canonical events a lane driver keeps unread per lane; when a reader
           falls behind, the oldest are dropped and counted in the lane status
@@ -4907,19 +4932,22 @@
       mcp.shim_hard_restart = 'off'   [default]
           Whether the shim may replace ITSELF when its own code changed on disk (a
           worker swap never does that). `off` (default): it never does; the shim log
-          and `ddflow doctor` say to restart the agent. `auto`: whenever its code
-          changed. The process and the client's connection stay, with the negotiated
-          protocol, the client, the declared agent and the listen streams; the next
-          call is slower by one worker start. It waits until no call runs, first tries
-          the new shim in a separate process, and on any doubt keeps the old one
-          serving and says why. Tries are bounded by `shim_restart_max` per
-          `shim_restart_window_s`. Not possible on Windows, which cannot replace a
-          process in place. Read by the shim from the interface snapshot, once per
-          connection. An unrecognised value in a config file is warned about, reported
-          by `doctor` and falls back to 'off', the strictest (the process is never
-          replaced; the agent is told to restart); `config --set`, `ddflow_configure`
-          and the environment refuse it, and so does loading ddflow's own source tree,
-          where the file and the code are one commit.
+          and `ddflow doctor` say to restart the agent. `on_upgrade`: once `ddflow
+          upgrade --apply` ran after the change, at one of the coming calls of the
+          agent; code that came later waits for the next `ddflow upgrade --apply`.
+          `auto`: whenever its code changed. The process and the client's connection
+          stay, with the negotiated protocol, the client, the declared agent and the
+          listen streams; the next call is slower by one worker start. It waits until
+          no call runs, first tries the new shim in a separate process, and on any
+          doubt keeps the old one serving and says why. Tries are bounded by
+          `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows,
+          which cannot replace a process in place. Read by the shim from the interface
+          snapshot, once per connection. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (the process is never replaced; the agent is told to restart); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole

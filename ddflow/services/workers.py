@@ -3,7 +3,11 @@
 ``workers = clamp(floor(cores * load_high - loadavg), [ci].min_workers, [ci].max_workers)``,
 cut when memory is short and never above the number of test files; ``[ci].workers = N``
 fixes it. The inputs come from ``infra/signals`` and are returned with the answer so the
-gate evidence can show how it was reached. A command spells the count ``{workers}``."""
+gate evidence can show how it was reached. A command spells the count ``{workers}``.
+
+Ports and adapters: the sizing rule is this service. The CPU quota comes through the
+``HostResources`` port (adapter ``infra.hostprobe.HostProbe``, fake ``FakeHostResources``), load
+and free memory from ``infra.signals``."""
 
 from __future__ import annotations
 
@@ -14,7 +18,9 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..adapters.host_resources import HostResources
 from ..infra import signals as S
+from ..infra.hostprobe import HostProbe
 
 PLACEHOLDER = "{workers}"
 #: `shlex.join` quotes the braces, so a joined command carries the quoted form.
@@ -56,10 +62,12 @@ def _under_memory_pressure(
 
 
 def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None = None,
-            cores: int | None = None, holding_suite: bool = False) -> Workers:  # fmt: skip
+            cores: int | None = None, holding_suite: bool = False,
+            host: HostResources | None = None) -> Workers:  # fmt: skip
     """The worker count for ``files`` test files on this host, now, with its inputs.
     ``holding_suite``: the run holds the host-wide full-suite lock, so load never cuts it
-    below ``[ci].suite_min_workers`` -- every other suite queues for as long as it runs."""
+    below ``[ci].suite_min_workers`` -- every other suite queues for as long as it runs.
+    ``host``: where the CPU quota is read (default: this host)."""
     ci = cfg.ci
     lo, hi = max(1, int(ci.min_workers)), max(1, int(ci.max_workers))
     hi = max(lo, hi)
@@ -72,18 +80,23 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
             n = min(n, files)
         return Workers(max(1, n), {**inputs, "rule": "fixed by [ci].workers"})
     cores = cores or os.cpu_count() or 1
+    quota = (host or HostProbe()).read().cpu_cores  # tightest cpu.max, else the affinity
     values = (source or S.HostSignals()).sample()
     load, free = values.get("load"), values.get("memory_free_frac")
     high = _mark(cfg, "load_per_core", "high", 0.75) or 0.75
     inputs.update(cores=cores, load_high=high, load_per_core=load, memory_free_frac=free)
     if load is None:
-        n = max(lo, min(hi, UNKNOWN_LOAD_WORKERS))
+        n = max(lo, min(hi, UNKNOWN_LOAD_WORKERS, math.floor(quota or hi)))
+        inputs["quota_cores"] = quota
         inputs["rule"] = f"load unavailable: at most {UNKNOWN_LOAD_WORKERS}"
     else:
         loadavg = load * cores
         inputs["loadavg"] = round(loadavg, 2)
-        n = max(held, min(hi, math.floor(cores * high - loadavg)))
-        inputs["rule"] = "floor(cores * load_high - loadavg), clamped"
+        # The quota caps what may be busy; the load stays the host's raw load, over all cores.
+        budget = cores * high if quota is None else min(cores * high, quota)
+        n = max(held, min(hi, math.floor(budget - loadavg)))
+        inputs["rule"] = "floor(min(cores * load_high, quota) - loadavg), clamped"
+        inputs["quota_cores"] = quota
         if held > lo:
             inputs["suite_floor"] = held
     n = _under_memory_pressure(cfg, n, lo, held, free, inputs)

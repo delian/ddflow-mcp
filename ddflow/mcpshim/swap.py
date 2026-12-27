@@ -50,13 +50,10 @@ def _pid(w: Worker | None) -> int | None:
 
 
 def asked(shim: Shim, w: Worker, msg: dict[str, Any]) -> bool:
-    """Whether a worker's note asks the shim for a swap or a hard restart (then it is under way)."""
-    if "id" in msg or msg.get("method") not in (METHOD, RS.METHOD):
+    """Whether a worker's note asks the shim for a swap (then it is under way)."""
+    if "id" in msg or msg.get("method") != METHOD:
         return False
-    if msg["method"] == METHOD:
-        start(shim, w)
-    else:
-        shim.restart.request()
+    start(shim, w)
     return True
 
 

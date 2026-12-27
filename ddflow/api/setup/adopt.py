@@ -97,6 +97,33 @@ def _refresh(tree: Path, plan: Adoption, off: list[str]) -> list[str]:
     return actions + HS.notes(sorted(set(off) & set(adopted_agents(tree, docs_dir=plan.docs))))
 
 
+def _refresh_outcome(tree: Path, plan: Adoption, off: list[str]) -> O.Outcome:
+    """`setup` with `refresh_docs`: the documents."""
+    # Documents only: no init files, hooks, MCP launches or command files, and no
+    # companion scan. Into the caller's tree like every committed file.
+    try:
+        actions = _refresh(tree, plan, off)
+    except ValueError as exc:
+        return O.failed("setup", str(exc), actions=[], agents=[], text="")
+
+    data = {
+        "actions": actions,
+        "agents": adopted_agents(tree, docs_dir=plan.docs),
+        "tree": str(tree),
+        "refresh_docs": True,
+        "companions_ready": [],
+        "companions_absent": [],
+        "text": "",
+    }
+    refused = [a for a in actions if isinstance(a, Refused)]
+    # A file a NEWER ddflow wrote is refused (exit 3, "upgrade ddflow to >= X"); the
+    # rest was still refreshed, so the actions are reported in full.
+    out = O.refused("setup", "; ".join(refused), **data) if refused else O.ok("setup", **data)
+
+    out.data["text"] = _human.render(out)
+    return out
+
+
 def _nothing_to_adopt(tree: Path, paused: list[str]) -> O.Outcome:
     """Only suspended agents were named: there is nothing to adopt, so nothing is written."""
     data = {
@@ -147,29 +174,7 @@ def setup(
     agents, off, paused = _suspension(cfg, asked)
     tree = files_tree(repo, called_from)
     if plan.refresh_docs:
-        # Documents only: no init files, hooks, MCP launches or command files, and no
-        # companion scan. Into the caller's tree like every committed file.
-        try:
-            actions = _refresh(tree, plan, off)
-        except ValueError as exc:
-            return O.failed("setup", str(exc), actions=[], agents=[], text="")
-
-        data = {
-            "actions": actions,
-            "agents": adopted_agents(tree, docs_dir=plan.docs),
-            "tree": str(tree),
-            "refresh_docs": True,
-            "companions_ready": [],
-            "companions_absent": [],
-            "text": "",
-        }
-        refused = [a for a in actions if isinstance(a, Refused)]
-        # A file a NEWER ddflow wrote is refused (exit 3, "upgrade ddflow to >= X"); the
-        # rest was still refreshed, so the actions are reported in full.
-        out = O.refused("setup", "; ".join(refused), **data) if refused else O.ok("setup", **data)
-
-        out.data["text"] = _human.render(out)
-        return out
+        return _refresh_outcome(tree, plan, off)
     if asked and not agents:
         return _nothing_to_adopt(tree, paused)
     try:

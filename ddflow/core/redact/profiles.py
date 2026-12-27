@@ -69,6 +69,7 @@ class Redactor:
         hostname: str | None = None,
         home: str | None = None,
         repo_root: str | None = None,
+        values: Iterable[str] = (),
     ) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown redaction profile {profile!r}; one of {', '.join(PROFILES)}")
@@ -76,6 +77,7 @@ class Redactor:
         self.profile = base
         self.secret_patterns = list(secret_patterns)
         self.names = list(names)
+        self.values = list(values)
         self.hostname = base.hostname if hostname is None else hostname
         self.home = base.home if home is None else home
         self.repo_root = base.repo_root if repo_root is None else repo_root
@@ -92,6 +94,7 @@ class Redactor:
             secret_style=self.profile.secrets,
             home_style=self.home_style,
             keep_email=keep_email,
+            values=self.values,
         )
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approvals_policy_support import _a_person_fixture  # noqa: F401
+from approvals_policy_support import _a_person_fixture, open_window  # noqa: F401
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -84,6 +84,7 @@ def _triage(log, f, verdict, probe="tests/test_x.py::test_x shows it"):
 def _proj_fixture(repo):
     assert run_cli(repo, "init")[0] == 0
     assert run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")[0] == 0
+    open_window(repo)
     return repo
 
 

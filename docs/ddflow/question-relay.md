@@ -61,12 +61,14 @@ A live user-run session's own asks are not reported or relayed here: its user an
   watch began are history and never wake it (B22ab9de6d8). Run it again with the `--token` it printed.
   `--asks all` covers every agent. There is no daemon. The next ddflow hook still carries the notice
   as before, for a session that is not watching.
-- **Put it to the operator:** `ddflow approvals ask ID` prints the question. Post it unaltered in a
-  plain message, keep working, and wait in the background with `ddflow wait --approval ID`. Open the
-  harness's own question tool with it only when nothing else is left to do. After an answer in the
-  chat run `ddflow approvals attest ID`. The answer is read from the
-  transcript the harness wrote, never from the control session's word. Transcripts of Claude Code,
-  Kilo and Codex are read. Any other harness shows the operator the command below.
+- **Put it to the operator:** `ddflow approvals ask ID` prints the question. Post it unaltered in
+  a plain message, which in Claude Code ends with the line the operator types,
+  `answer ID DIGEST CHOICE` (an option as it is offered, or the answer in their own words), keep
+  working, and wait in the background with `ddflow wait --approval ID`. Open the harness's own
+  question tool with it only when nothing else is left to do. After an answer in the chat run
+  `ddflow approvals attest ID`. The answer is read from the transcript the harness wrote, never
+  from the control session's word. Transcripts of Claude Code, Kilo and Codex are read. Any other
+  harness shows the operator the command below.
 - A question tool needs at least two options, so a free-text question carries two stand-ins. Picking
   one answers nothing; the operator types the answer instead. A transcript does not tell a picked
   option from typed text, so an answer that is exactly a stand-in's label is read as the stand-in:

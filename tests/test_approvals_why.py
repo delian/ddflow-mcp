@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -89,22 +90,33 @@ def test_an_operator_answer_carries_its_attest_proof(log):
 
 def test_an_old_window_approval_is_not_reported_under_a_later_window(log):
     cfg = Config()
+    open_window(log.root)
     first = _policy(log, cfg, "complete_unavailable", _canon(item="T1"))
     later = _policy(log, cfg, "complete_unavailable", _canon(item="T9"))
     st = _state(log)
     rows = asks_of(st)
-    at = clock.epoch(rows[first]["answered_at"], default=0.0)
+    opened = next(r for r in rows.values() if r["opened_window"])
+    at = clock.epoch(opened["answered_at"], default=0.0)
     w_s = cfg.approvals.standing_window_s
-    rows[later]["answered_at"] = clock.iso_at(at + w_s / 2)  # a re-anchoring fire, inside
     w = W.explain(st, cfg, first)
-    assert w["anomaly"] == ""
-    assert w["evidence"]["window_start"] == W._iso(at)  # its own window, not the live one
-    assert w["rule"] == "complete_unavailable"
+    assert w["anomaly"] == "" and w["rule"] == "complete_unavailable"
+    assert w["evidence"]["window_start"] == W._iso(at)
     assert w["evidence"]["window_expires"] == W._iso(at + w_s)
+    rows[later]["answered_at"] = clock.iso_at(at + w_s / 2)  # inside; the use moves no window
     assert W.explain(st, cfg, later)["evidence"]["window_start"] == W._iso(at)
-    rows[later]["answered_at"] = clock.iso_at(at + 10 * w_s)  # outside any window that was open
+    rows[later]["answered_at"] = clock.iso_at(at + w_s)  # the first instant outside
     assert W.explain(st, cfg, later)["anomaly"]
-    assert W.explain(st, cfg, first)["anomaly"] == ""
+    # the operator opens it again: each approval keeps the window it was given in
+    again = {**opened, "id": "Qagain", "answered_at": clock.iso_at(at + w_s)}
+    rows["Qagain"] = again
+    assert W.explain(st, cfg, later)["anomaly"] == ""
+    assert W.explain(st, cfg, first)["evidence"]["window_start"] == W._iso(at)
+
+
+def test_an_automatic_approval_outside_any_opened_window_is_an_anomaly(log):
+    w = _why(log, Config(), _policy(log, Config(), "complete_unavailable"))
+    assert "operator opened" in w["anomaly"]
+    assert w["evidence"]["window_start"] == w["evidence"]["window_expires"] == ""
 
 
 def test_the_retry_rule_is_its_own_class_and_never_a_window(log):
@@ -224,6 +236,7 @@ def test_the_why_command(repo):
     log = EventLog(repo, "bot")
     cfg = Config()
     filed = _file(log, cfg)
+    open_window(repo)
     ask = _policy(log, cfg, "complete_unavailable", _canon(item="T2"))
     code, out, err = run_cli(repo, "--json", "approvals", "why", ask)
     assert code == 0, err

@@ -1,0 +1,2 @@
+bytes = 555
+reason = "A finished index is one file that readers never write to; most of the growth is why that must hold."
