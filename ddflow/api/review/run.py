@@ -17,6 +17,7 @@ from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.review import lens as LENS
 from ...services.review import retry as RT
 from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
 from .._base import _load
@@ -449,6 +450,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     intent = intent or _item_intent(it)
     if not intent:
         return _intent_missing(item, gate, how)
+    intent = LENS.asked(intent, gate, gates.get(gate), extra_evidence)
 
     revs, prior, only = _announce_rerun(rerun, revs, item, gate, say)
     delta_kept = _delta_kept(it, gate, kind)
@@ -485,7 +487,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         sent = RT.files_diff(diff, files) if files else diff
         keep = _keep_for(keeps, files, repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(sent)} chars from {how}")
-        return _run_in_review_tree(
+        got = _run_in_review_tree(
             r,
             tree,
             taken,
@@ -511,6 +513,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 retry_min_answered=cfg.review.retry_min_answered,
             ),
         )
+        return LENS.own_answer(got, it, gate, say)
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
 

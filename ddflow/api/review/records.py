@@ -14,6 +14,7 @@ from ...services import reviewer_trust as RT
 from ...services.gates import measured as GR
 from ...services.gates.failed_review import _cleared_after_delta
 from ...services.gates.review_author import _author_identity
+from ...services.review import lens as LENS
 from ..gates import item_tree
 
 PROGRESS_EVERY_S = 60
@@ -531,8 +532,10 @@ def _gate_outcome(  # noqa: PLR0913 -- the identifying pass + results + item + c
 def _panel_evidence(results, root) -> dict[str, Any]:
     """What a review record carries about its whole panel (`_record_review` writes it): the
     distinct families (`reviewer_families`, the older form readers still accept) and each
-    member with its entry digest (`reviewer_panel`, B28cca10042)."""
+    member with its entry digest (`reviewer_panel`, B28cca10042), and what each was asked and
+    answered (`review_sources`, Bf9a9fe4848)."""
     return {
         "reviewer_families": _reviewer_families_of(results),
         "reviewer_panel": _reviewer_panel_of(results, lambda name: RT.digest_of(root, name)),
+        "review_sources": LENS.sources([r for r in results or [] if r.status in _HEARD]),
     }
