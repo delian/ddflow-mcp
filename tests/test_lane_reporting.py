@@ -373,7 +373,12 @@ def test_a_lane_with_another_item_it_can_work_on_is_not_waiting(log, cfg, repo):
     found = LBL.shown(repo, st, cfg, now)
     assert list(found) == ["A"]
     lane = LN.Lane(name=log.agent_id, item="A", state=S.WORKING)
-    assert LBL.mark([lane], found, now, st.active_leases(now, cfg.lease.grace_s)) == [lane]
+    (got,) = LBL.mark([lane], found, now, st.active_leases(now, cfg.lease.grace_s))
+    # it still works (on B), and the wait on A is said all the same
+    assert got.blocked.startswith("A: waiting on approval Q1") and got.also_working
+    text = LN.render_ledger([got], now)
+    assert "A: waiting on approval Q1" in text
+    assert " working " in text.splitlines()[1]
 
 
 def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
@@ -388,4 +393,5 @@ def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
     st.items["A"].lease.ttl_s = 100_000
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
-    assert lane.quiet.startswith("heartbeats only for 3h"), lane
+    # no beat for longer than idle_s: not "heartbeats only", and the last beat's age is said
+    assert lane.quiet.startswith("no event or live gate run for 3h, last heartbeat 1h ago"), lane

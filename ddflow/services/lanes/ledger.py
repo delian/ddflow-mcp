@@ -108,6 +108,8 @@ class Lane:
     assignment: Assignment | None = None
     #: "waiting on ...": why ddflow's records show this lane blocked (`lane_blocked`), else "".
     blocked: str = ""
+    #: It also holds an item nothing blocks: the wait is said, the state is not "waiting".
+    also_working: bool = False
     #: Epoch seconds of its newest work (lease renewals are not work; 0: none recorded).
     last_work: float = 0.0
     #: Seconds the live process of its item has run (0: none, or not asked).
@@ -123,8 +125,10 @@ class Lane:
         """``stalls_max``: at most so many stalls (0: all); ``stalls_total`` counts them all."""
         d = asdict(self)
         d.pop("assignment")
-        if not self.blocked:  # only a blocked lane carries the key
+        if not self.blocked:  # only a blocked lane carries the keys
             d.pop("blocked")
+        if not self.also_working:
+            d.pop("also_working")
         d["foreign_ids"] = [f.display() for f in self.foreign_ids]
         if self.assignment is not None:
             d.update(self.assignment.display())
@@ -676,6 +680,18 @@ def _current(lane: Lane, f: _Facts, cfg: Config, now: float) -> Lane:
     return lane
 
 
+def _quiet(silent: float, beat_age: float, limit: int) -> str:
+    """What a lane that only renews, or renewed, its lease is said to be doing."""
+    if beat_age < limit:
+        said = f"heartbeats only for {fmt_age(silent, 'h')}"
+    else:
+        said = (
+            f"no event or live gate run for {fmt_age(silent, 'h')}, "
+            f"last heartbeat {fmt_age(beat_age, 'h')} ago"
+        )
+    return f"{said}; stuck or busy cannot be told"
+
+
 def _with_activity(
     lane: Lane, f: _Facts, cfg: Config, now: float, probe: Callable[[str], float] | None
 ) -> Lane:
@@ -691,11 +707,7 @@ def _with_activity(
     since = lane.last_work or epoch(f.item_ts)  # no work of its own: since it took the item
     silent = now - since
     if limit and since and silent >= limit and lane.heartbeat > since:
-        said = fmt_age(silent, "h")
-        return replace(
-            lane,
-            quiet=f"heartbeats only for {said}; stuck or busy cannot be told",
-        )
+        return replace(lane, quiet=_quiet(silent, now - lane.heartbeat, limit))
     return lane
 
 

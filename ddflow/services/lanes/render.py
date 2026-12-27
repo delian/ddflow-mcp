@@ -26,7 +26,7 @@ def _span(seconds: float) -> str:
 def _state(ln: Lane) -> str:
     """The state; a stopped lane whose run left a `lane.ended` record names its class, not
     "reason unknown"."""
-    if ln.blocked:
+    if ln.blocked and not ln.also_working:
         # a stopped lane keeps saying it stopped (it needs a resume), and that it waits
         if ln.state in (*S.ACTIVE, *S.FREE):
             return "waiting"
@@ -83,7 +83,7 @@ def _foreign_line(ln: Lane) -> list[str]:
 def _waiting_notes(lanes: Sequence[Lane]) -> list[str]:
     """Under the table: why a lane waits, and which only heartbeats."""
     return [f"  {safe(ln.name)}: {safe(ln.blocked)}" for ln in lanes if ln.blocked] + [
-        f"  {safe(ln.name)}: {safe(ln.quiet)}" for ln in lanes if ln.quiet
+        f"  {safe(ln.name)}: {ln.quiet}" for ln in lanes if ln.quiet
     ]
 
 
