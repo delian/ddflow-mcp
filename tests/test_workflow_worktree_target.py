@@ -12,6 +12,7 @@ from _templates import installed_project
 from conftest import run_cli
 from helpers import git_quiet
 
+from ddflow import api
 from ddflow.config import Config
 from ddflow.services import approval as AP
 from ddflow.services import review as RV
@@ -217,6 +218,16 @@ def test_another_agent_on_the_same_connection_is_not_in_its_worktree(proj, tree)
     )
     assert not got.get("isError") and "refusal" not in str(got), got
     assert _file(tree).read_text("utf-8") == SEED and _pipeline(proj) == SAME_GATES
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_family_shown_is_the_one_of_the_checkout_written(proj, tree, monkeypatch, shared):
+    monkeypatch.setattr(RV, "detect", lambda *a, **k: [("http://127.0.0.1:1/v1", "x", ["house-1"])])
+    for root, family in ((proj, "ours"), (tree, "theirs")):
+        _file(root).write_text(f'{SEED}[agent.families]\nhouse = "{family}"\n', "utf-8")
+    got = api.reviewers_detect(proj, write=True, shared=shared, where=tree)
+    assert got.exit == OK, got.reason
+    assert [r["family"] for r in got.data["found"]] == ["theirs" if shared else "ours"]
 
 
 def test_a_reviewer_of_this_machine_stays_with_the_primary(proj, tree):

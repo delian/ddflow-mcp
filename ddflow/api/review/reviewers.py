@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ...config import family_for
+from ...config import Config, family_for
 from ...core import clock
 from ...core import outcome as O
 from ...core.digest import content_digest
@@ -174,6 +174,9 @@ def reviewers_detect(
             "Checked: " + ", ".join(u for u, _ in RV.WELL_KNOWN_ENDPOINTS)
         )
         return O.nothing("reviewers.detect", none, found=[], blocks="", written="", text=none)
+    tree = W.files_tree(repo, where) if write and shared else Path(repo)
+    if tree.resolve() != Path(repo).resolve():  # the family as the file written will say it
+        cfg = Config.load(repo, committed=tree)
     rows, blocks = [], []
     for url, label, models in found:
         for m in models:
@@ -204,7 +207,7 @@ def reviewers_detect(
             Block("".join(blocks), own="reviewers.toml"),
             layer="file" if shared else "local",
             agent=agent,
-            tree=W.files_tree(repo, where),
+            tree=tree,
         )
         if res.error:
             done = O.refused if isinstance(res.error, (KeyRefused, ReviewerRefusal)) else O.failed
