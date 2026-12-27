@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shutil
 import stat
 import tempfile
 import time
@@ -203,3 +204,34 @@ def test_the_fake_endpoint_refuses_what_a_real_one_would():
     with pytest.raises(StreamError):
         ep.listen("a")
     assert len(ep.clients) == 0
+
+
+def _listening(tmp_path):
+    path = tmp_path / "s"
+    return path, D.UnixEndpoint().listen(str(path))
+
+
+def test_a_listener_knows_when_its_address_leads_elsewhere(tmp_path):
+    path, first = _listening(tmp_path)
+    assert first.reachable()
+    path.unlink()
+    assert not first.reachable()
+    second = D.UnixEndpoint().listen(str(path))
+    assert second.reachable() and not first.reachable()
+    first.close()
+    assert path.exists() and second.reachable(), "it removes only its own file"
+    second.close()
+    assert not path.exists()
+    second.close()
+
+
+def test_a_listener_whose_folder_is_gone_or_hidden(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    _path, listener = _listening(home)
+    monkeypatch.setattr(D.os, "lstat", lambda _p: (_ for _ in ()).throw(PermissionError(13, "no")))
+    assert listener.reachable(), "what cannot be looked at is not gone"
+    monkeypatch.undo()
+    shutil.rmtree(home)
+    assert not listener.reachable()
+    listener.close()

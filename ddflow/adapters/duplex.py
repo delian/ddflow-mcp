@@ -85,8 +85,13 @@ class Listener(Protocol):
     def fileno(self) -> int:
         """The descriptor a `Poller` waits on."""
 
+    def reachable(self) -> bool:
+        """Whether its address still leads here: False when the socket file is gone or is another
+        listener's. True when that cannot be told."""
+
     def close(self) -> None:
-        """Stop listening and remove what was made to listen (a socket file); harmless twice."""
+        """Stop listening and remove what was made to listen (a socket file, when it is still this
+        listener's); harmless twice."""
 
 
 @port
@@ -233,6 +238,22 @@ class UnixListener:
 
     def __init__(self, sock: socket.socket, path: Path) -> None:
         self._sock, self._path = sock, path
+        self._made = self._file()
+
+    def _file(self) -> tuple[int, ...] | None:
+        """Which file is at the path now, None for none. `OSError` when it cannot be looked at."""
+        try:
+            st = os.lstat(self._path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return st.st_dev, st.st_ino, st.st_mtime_ns  # a freed inode number is used again
+
+    def reachable(self) -> bool:
+        try:
+            now = self._file()
+        except OSError:
+            return True
+        return now is not None and now == self._made
 
     def accept(self) -> Stream | None:
         try:
@@ -249,7 +270,8 @@ class UnixListener:
     def close(self) -> None:
         self._sock.close()
         with contextlib.suppress(OSError):
-            self._path.unlink()
+            if self._file() == self._made:
+                self._path.unlink(missing_ok=True)
 
 
 class UnixEndpoint:

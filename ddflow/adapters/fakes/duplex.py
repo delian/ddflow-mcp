@@ -110,6 +110,10 @@ class FakeListener(Listener):
         self.address = address
         self.pending: deque[FakeStream] = deque()
         self.closed = False
+        self.lost = False  #: a test sets it: the address does not lead here any more
+
+    def reachable(self) -> bool:
+        return not self.lost
 
     def accept(self) -> Stream | None:
         return self.pending.popleft() if self.pending else None

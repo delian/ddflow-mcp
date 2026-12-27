@@ -10,6 +10,7 @@ writes ``state.json`` with status ``failed`` and the reason (the launcher reads 
 from __future__ import annotations
 
 import contextlib
+import json
 import signal
 import sys
 from dataclasses import fields, replace
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
+from ...adapters import fsio_beneath as FB
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
@@ -64,9 +66,9 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
 
 
 def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
-    """Write ``state.json``: what a reader needs when the supervisor is not answering. Not into a
-    folder that was deleted: the write would bring it back."""
-    if SP.gone(SP.folder(work)):
+    """Write ``state.json``: what a reader needs when the supervisor is not answering. A folder that
+    was deleted is not made again, and one that another supervisor has now is left to it."""
+    if sup is not None and sup.unreachable:
         return
     pid = current_pid()
     data: dict[str, Any] = {
@@ -92,7 +94,8 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
         )
     data.update(extra)
     with contextlib.suppress(OSError):
-        SP.write_json(SP.folder(work) / SP.STATE, data)
+        raw = json.dumps(data, indent=1, sort_keys=True) + "\n"
+        FB.write_beneath(SP.folder(work), SP.STATE, raw.encode())
 
 
 def _redirect(work: Path, ports: Ports) -> None:
@@ -202,7 +205,6 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
         listener=listener,
         poller=ports.poller,
         clock=ports.clock,
-        door=SP.socket_path(work),
         io=io,
         on_state=lambda s: _state(s, spec, work, io_note=note),
     )

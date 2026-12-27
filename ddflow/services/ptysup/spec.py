@@ -52,17 +52,6 @@ def folder(work_dir: Path) -> Path:
     return work_dir / DIR
 
 
-def gone(path: Path) -> bool:
-    """Whether there is nothing at ``path``. What cannot be looked at is not gone."""
-    try:
-        path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        pass
-    return False
-
-
 def socket_path(work_dir: Path) -> Path:
     return folder(work_dir) / SOCKET
 
