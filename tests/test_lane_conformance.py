@@ -438,3 +438,32 @@ def test_a_result_past_the_scalar_cap_is_still_read():
     out = json.dumps([{"schema": "show@1", "body": "x" * 20000}, {"schema": "claim@1"}])
     r = _opencode_grade(_execute_line([("show", {}), ("claim", {})], out))
     assert statuses(r)["claim"] == cf.PASSED
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        {"schema": "claim@1", "refusal": {"reason": "held"}},  # not a text: nothing is read
+        '{"schema":"show@1","data":{"schema":"claim@1","refusal":{"reason":"quoted"}}}',
+    ],
+)
+def test_a_claim_with_no_result_of_its_own_is_unseen(output):
+    ((verdict, _),) = cf.settle([("ddflow.ddflow_claim", "", "completed")], output)
+    assert verdict == "unseen"
+
+
+def test_a_refusal_of_an_ungraded_call_changes_no_count():
+    out = '{"schema":"release@1","refusal":{"reason":"busy"}} {"schema":"show@1"}'
+    for order in (("show", "release"), ("release", "show")):
+        calls = [(f"ddflow.ddflow_{n}", "", "completed") for n in order]
+        assert sorted(v for v, _ in cf.settle(calls, out)) == ["ok", "refused"]
+
+
+def test_one_refused_and_one_unreturned_heartbeat_is_unavailable():
+    got = cf.Observed(started=True, tool_events=True)
+    got.calls = [
+        {"name": "ddflow_heartbeat", "output": '{"renewed":false}'},
+        {"name": "execute", "output": "x"},
+        {"name": "ddflow.ddflow_heartbeat", "nested": True, "status": "completed"},
+    ]
+    assert cf._called(got, "heartbeat", "heartbeat").status == cf.UNAVAILABLE

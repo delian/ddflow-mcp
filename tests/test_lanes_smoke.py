@@ -437,3 +437,11 @@ def test_entries_that_are_not_calls_do_not_use_up_the_nested_cap():
     rules = stream_map.parse_rules(list(OC.STREAM_RULES))
     events = list(stream_map.map_stream([json.dumps(line)], rules))
     assert [e.fields["name"] for e in events] == ["execute", "ddflow.ddflow_claim"]
+
+
+def test_a_refused_heartbeat_beside_an_unreturned_one_is_unknown_not_failed():
+    calls = [
+        S.Call("heartbeat", "", S.REFUSED, S.NOT_RENEWED),
+        S.Call("heartbeat", "", S.UNSEEN),
+    ]
+    assert S._heartbeat(calls).status == S.UNAVAILABLE
