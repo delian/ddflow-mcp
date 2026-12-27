@@ -108,31 +108,55 @@ def _loaded(name: str) -> bool:
     return state == "active"
 
 
-def _nested(tmp_path, seconds: float, before: str = "", first: str = ":") -> str:
+def _nested(tmp_path, seconds: float, first: str = "true;") -> str:
     """A command that starts a job without a scope, which ends by itself after ``seconds``."""
-    inner = f"{first}; sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
+    inner = f"{first} sleep {seconds}; echo done > {shlex.quote(str(tmp_path / 'inner.done'))}"
     code = (
-        f"from pathlib import Path; from ddflow.services import jobs as J; {before}"
+        f"from pathlib import Path; from ddflow.services import jobs as J; "
         f"J.launch({inner!r}, Path({str(tmp_path)!r}), Path({str(tmp_path / 'inner.log')!r}))"
     )
     return f"PYTHONPATH={shlex.quote(CODE)} {shlex.join([sys.executable, '-P', '-c', code])}"
 
 
 @real
-@pytest.mark.parametrize("park,setsid", [(True, True), (False, True), (True, False)])
-def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(
-    tmp_path, monkeypatch, park, setsid
-):
-    """Also where the launcher has no `setsid` and uses `nohup`: no session of its own then."""
-    if not setsid:
-        monkeypatch.setattr(J, "_LAUNCH", J._LAUNCH.replace("command -v setsid", "false"))
-    launcher = "" if setsid else "J._LAUNCH = J._LAUNCH.replace('command -v setsid', 'false'); "
-    name, _log = _scope_job(tmp_path, _nested(tmp_path, 3, launcher), park)
+@pytest.mark.parametrize("park", [True, False])
+def test_a_nested_job_without_a_scope_outlives_the_job_that_started_it(tmp_path, park):
+    _outlives(tmp_path, *_scope_job(tmp_path, _nested(tmp_path, 3), park))
+
+
+@real
+def test_so_does_one_started_where_there_is_no_setsid(tmp_path):
+    """The launcher uses `nohup` there, so the nested job leads no session."""
+    path = _path_with(tmp_path, "sleep", "systemctl", "sh", "nohup", "grep", "cmp")
+    _outlives(tmp_path, *_scope_job(tmp_path, _nested(tmp_path, 3), True, env_path=path))
+
+
+def _outlives(tmp_path, name: str, _log: Path) -> None:
     assert _loaded(name), "the scope holds the nested job"
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) is not None, scaled(30))
     assert J.logged_exit(str(tmp_path / "inner.log")) == 0
     assert (tmp_path / "inner.done").exists()
     wait_until(lambda: not _loaded(name), scaled(30))  # it goes with the last process in it
+
+
+def _path_with(tmp_path, *tools: str) -> str:
+    """A PATH that holds ``tools`` and nothing else."""
+    held = tmp_path / "bin"
+    held.mkdir()
+    for tool in tools:
+        (held / tool).symlink_to(shutil.which(tool))
+    return str(held)
+
+
+@real
+def test_what_a_finished_nested_job_left_behind_does_not_hold_the_scope(tmp_path):
+    """Its loop is a fork of the nested wrapper and has that one's command line."""
+    loop = _nested(tmp_path, 0, first="(while :; do sleep 1; done) &")
+    done = shlex.quote(str(tmp_path / "inner.done"))
+    name, _log = _scope_job(
+        tmp_path, f"{loop}\nwhile [ ! -e {done} ]; do sleep 0.2; done; sleep 1", True
+    )
+    wait_until(lambda: not _loaded(name), scaled(30))
 
 
 @real
@@ -144,7 +168,7 @@ def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(
     name = U.unit_name("test", "teardown")
     monkeypatch.setattr(U, "unit_name", lambda *_a: name)
     look = f"echo {shlex.quote(quotes.format(name))}"
-    assert _scope_job(tmp_path, _nested(tmp_path, 3, first=look), True)[0] == name
+    assert _scope_job(tmp_path, _nested(tmp_path, 3, first=f"{look};"), True)[0] == name
     assert _loaded(name)
     wait_until(lambda: J.logged_exit(str(tmp_path / "inner.log")) == 0, scaled(30))
 
@@ -152,11 +176,8 @@ def test_a_nested_job_that_names_the_outer_scope_is_still_a_nested_job(
 @real
 def test_a_scope_nobody_could_look_into_is_left_alone(tmp_path):
     """No grep and no cmp on PATH: whether a nested job is there is unknown, so nothing is stopped."""
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    for tool in ("sleep", "systemctl", "setsid", "sh"):
-        (tools / tool).symlink_to(shutil.which(tool))
-    name, _log = _scope_job(tmp_path, "setsid sleep 4 &", True, env_path=str(tools))
+    path = _path_with(tmp_path, "sleep", "systemctl", "setsid", "sh")
+    name, _log = _scope_job(tmp_path, "setsid sleep 4 &", True, env_path=path)
     assert _loaded(name)
     wait_until(lambda: not _loaded(name), scaled(30))
 

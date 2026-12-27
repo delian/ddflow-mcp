@@ -64,20 +64,27 @@ _PARK_WINDOW = 32768
 _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
-#: Does the scope still hold live work ddflow started (B6825373161)? A nested job without a scope of
-#: its own (its wrapper's script writes the exit line, and its command line is not this wrapper's own,
-#: which this one's forks share) or a tmux server, which carries lanes. Whatever else is left in it is what the stop is for. Builtins and `grep` and `cmp`: it runs
-#: in the scope it looks at. Where the cgroup cannot be read the answer is no, as before; without the two it
-#: is yes, for then nobody looked.
+#: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
+#: lanes, or a nested job without a scope of its own: a process whose command line writes the exit
+#: line and is not, byte for byte, this wrapper's own (its forks share that), and which leads its
+#: session, as `_LAUNCH` starts every job where `setsid` exists: a loop that a finished nested job
+#: left behind shares its command line, not that. Without `setsid` every match counts. Whatever else
+#: is in the scope is what the stop is for. Where the cgroup cannot be read the answer is no, as
+#: before; without grep or cmp it is yes, for then nobody looked.
 _HELD = f"""held() {{
   cg=; while IFS=: read -r _ _ c; do cg=$c; done < /proc/self/cgroup
   [ "${{cg##*/}}" = "$1" ] || return 1
   command -v grep >/dev/null && command -v cmp >/dev/null || return 0
+  any=1; command -v setsid >/dev/null && any=0
   while read -r p; do
     [ "$p" = "$$" ] && continue
     n=; read -r n < "/proc/$p/comm" || continue
     [ "$n" = "tmux: server" ] && return 0
-    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" && ! cmp -s "/proc/$p/cmdline" "/proc/$$/cmdline" && return 0
+    s=; read -r s < "/proc/$p/stat" || continue
+    set -- ${{s##*) }}
+    [ "$any" = 1 ] || [ "$4" = "$p" ] || continue
+    grep -qsF '{EXIT_MARK}' "/proc/$p/cmdline" || continue
+    cmp -s "/proc/$p/cmdline" "/proc/$$/cmdline" || return 0
   done < "/sys/fs/cgroup$cg/cgroup.procs"
   return 1
 }}
