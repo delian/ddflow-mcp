@@ -1,2 +1,2 @@
-bytes = 5007
+bytes = 5465
 reason = "a prompt is recorded in the conversation of the caller, not of the lane whose worktree it stands in"

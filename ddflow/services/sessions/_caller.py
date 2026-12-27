@@ -88,7 +88,8 @@ def _can_be_of(
     def fits(sid: str) -> bool:
         return sid in mine or (sid not in foreign and said[sid] in origins)
 
-    return [s for s in live if not s.startswith(_HARNESS) or fits(s)]
+    # a session the agent started itself is out only when its start names another harness
+    return [s for s in live if (fits(s) if s.startswith(_HARNESS) else said[s] in ("", here.id))]
 
 
 def of_the_caller(

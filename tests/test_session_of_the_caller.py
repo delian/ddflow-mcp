@@ -9,6 +9,7 @@ import pytest
 from ddflow.api.knowledge.sessions import session_prompt
 from ddflow.infra.log import EventLog
 from ddflow.services import agentdetect
+from ddflow.services import compaction as CP
 from ddflow.services import sessions as S
 from ddflow.services.sessions import _record as SR
 
@@ -169,6 +170,35 @@ def test_words_already_captured_do_not_reopen_the_conversation(lane, repo, monke
     session_prompt(repo, "", "and test it", agent="lane-tick")
     assert not SR._is_ended(lane.read_all(), COORD)
     assert _started(lane, COORD)[-1]["resumed"] and _started(lane, COORD)[-1]["tool"] == "claude"
+
+
+def test_a_session_the_lane_started_itself_is_not_the_callers_either(lane, repo, monkeypatch):
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    mine = S.start(lane, SR._cfg_of(lane))
+    assert _started(lane, mine)[-1]["harness"] == "kilo"
+    _under(monkeypatch, CLAUDE)
+    _says(monkeypatch, "coord-1")
+    out = session_prompt(repo, "", "ship it", agent="lane-tick")
+    assert out.data["session"] == COORD
+
+
+def test_a_lane_with_an_inherited_variable_keeps_to_the_one_session_it_got(lane, monkeypatch):
+    """That variable makes the tool of its implicit session read `claude`: not a reason to take
+    the session for somebody else's, and a new one for every write."""
+    lane.append("session.ended", LANE, {})
+    _says(monkeypatch, "coord-1")
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    sid, how = S.resolve(lane)
+    assert how == "implicit"
+    assert S.resolve(lane) == S.resolve(lane) == (sid, "latest")
+
+
+def test_a_compaction_note_names_the_harness_of_the_conversation_it_opens(lane, monkeypatch):
+    cfg = SR._cfg_of(lane)
+    assert CP.record(lane, cfg, {"session_id": "compacted"}, ["T1"]) == "recorded"
+    assert _started(lane, "h-compacted")[-1]["harness"] == "claude"
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
 
 
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):

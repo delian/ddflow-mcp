@@ -66,6 +66,14 @@ def _cwd() -> str:
         return ""
 
 
+def start_data(cfg: Config, *, model: str = "", tool: str = "") -> dict:
+    """What every session start records: the harness is the one this process runs in, by which a
+    write without an id is told from another conversation's (`_caller`); "" when none is known."""
+    here = harness_here(cfg)
+    ident = here.id if here is not None else ""
+    return {"model": model, "tool": tool or ident, "cwd": _cwd(), "harness": ident}
+
+
 def start(
     log: EventLog,
     cfg: Config,
@@ -76,7 +84,7 @@ def start(
     mailbox: dict | None = None,
 ) -> str:
     sid = session_id or new_session_id(cfg, log.read_all())
-    data = {"model": model, "tool": agent_tool, "cwd": _cwd()}
+    data = {**start_data(cfg, model=model), "tool": agent_tool}
     if mailbox:
         data["mailbox"] = mailbox
     log.append("session.started", sid, data)
@@ -203,9 +211,7 @@ def open_sessions(events: list, agent: str) -> list[str]:
 
 def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> None:
     """Start session ``sid`` unless it is open; an ended one is resumed."""
-    here = harness_here(_cfg_of(log))
-    ident = here.id if here is not None else ""
-    data = {"model": model, "tool": tool or ident, "cwd": _cwd(), "harness": ident}
+    data = start_data(_cfg_of(log), model=model, tool=tool)
     if not is_started(events, sid):
         log.append("session.started", sid, data)
     elif _is_ended(events, sid):
@@ -240,9 +246,8 @@ def resolve(
         "session.started",
         sid,
         {
-            "model": model,
+            **start_data(_cfg_of(log), model=model),
             "tool": tool or HR.detect(os.environ),
-            "cwd": _cwd(),
             "implicit": True,
         },
     )
