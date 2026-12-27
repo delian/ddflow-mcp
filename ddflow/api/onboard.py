@@ -15,6 +15,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core import outcome as O
 from ..services import adopt as AD
+from ..services import file_consent as FC
 from ..services import harness as HS
 from ..services import harness_suspend as HSU
 from ..services import harnessreg as HR
@@ -227,7 +228,9 @@ def _without_suspended(repo: Path, named: list[str]) -> tuple[list[str], list[st
     return [w for w in named if w not in off], HSU.notes([w for w in named if w in off])
 
 
-def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O.Outcome:
+def harness(
+    repo: Path, *, apply: bool = False, accept: Sequence[str] = (), agent: str = ""
+) -> O.Outcome:
     """Onboard the named agents (default: every one this project was adopted for): report
     whether the server is registered (``ddflow adopt`` registers it), approve it where the
     agent needs that, install hooks at the best ladder level the agent supports, and say
@@ -244,6 +247,10 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
         return O.ok("onboard.harness", harnesses=[], text="\n".join(paused))
     if not want:
         return O.nothing("onboard.harness", "no agent adopted here: name one with --accept <id>")
+    files = FC.hook_files(want) + FC.approval_files(want) if apply else []
+    consent = FC.begin(repo, repo, files, agent)
+    if consent.why:
+        return O.refused("onboard.harness", consent.why, harnesses=[], text=consent.why)
     rows, lines = [], []
     for w in want:
         h = HR.get(w)
@@ -252,7 +259,7 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
         rows.append({"id": w, "level": level, "steps": steps})
         lines.append(f"{w}: best level {level}")
         lines += [f"  {s['step']:<8} {s['status']:<8} {s['detail']}" for s in steps]
-    data = {"harnesses": rows, "text": "\n".join([*lines, *paused])}
+    data = {"harnesses": rows, "text": "\n".join([*lines, *paused, *consent.record()])}
     open_ = [s for r in rows for s in r["steps"] if s["status"] in ("todo", "refused", "unknown")]
     if apply and open_:
         return O.failed("onboard.harness", f"{len(open_)} step(s) not done", **data)
@@ -312,7 +319,7 @@ def onboard(
     if stage == "verify":
         return verify(repo)
     if stage == "harness":
-        return harness(repo, apply=apply, accept=accept)
+        return harness(repo, apply=apply, accept=accept, agent=agent)
     return O.refused(
         "onboard",
         f"unknown stage {stage!r}; one of: {', '.join(STAGES)}",

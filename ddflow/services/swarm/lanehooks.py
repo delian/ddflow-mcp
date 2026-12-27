@@ -302,7 +302,8 @@ def _plan(
         hk = harnessreg.get(s.harness).hooks  # type: ignore[union-attr]
         sub = Path(hk.file).name or "plugin"
         target = home / ".config" / s.harness / sub / PL.FILE_NAME
-        return _Plan({target: PL.render(argv, agent)}, (), argv)
+        wait = Config.load(repo).hooks.plugin_timeout_s
+        return _Plan({target: PL.render(argv, agent, wait)}, (), argv)
     own = harnessreg.get(s.harness).mcp if s.door == "agent-home" else None  # type: ignore[union-attr]
     where = (
         (agent_home or home, own.lane_hook_file)
