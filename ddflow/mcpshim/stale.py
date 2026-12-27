@@ -144,6 +144,13 @@ def scan(root: Path | str, limit: int = MAX_FILES) -> Scan:
     return Source(root, limit).files
 
 
+def written_since(root: Path | str, since_ns: int) -> list[str]:
+    """The python files under `root` whose content was written at `since_ns` or later, sorted."""
+    sigs = ((path, _seen(path)) for path in Path(root).rglob("*.py"))
+    late = (path for path, sig in sigs if sig is not None and sig[0] >= since_ns)
+    return sorted(path.relative_to(root).as_posix() for path in late)
+
+
 def own_scan(root: Path | str) -> Scan:
     """What the shim's own code under the package `root` holds now. A worker swap does not
     replace it: the shim process keeps what it imported."""

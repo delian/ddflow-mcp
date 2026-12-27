@@ -12,11 +12,20 @@ def main(argv: list[str] | None = None) -> int:
         version = importlib.import_module("ddflow").__version__
         sys.stdout.write(f"ddflow {version}\n")
         return 0
-    cli = importlib.import_module("ddflow.surfaces.cli")
     if argv is not None:  # a caller inside a longer process
-        return cli.main(typed)
-    oneshot = importlib.import_module("ddflow.surfaces.oneshot")
-    oneshot.own_process()
-    code = cli.main(typed)
+        return importlib.import_module("ddflow.surfaces.cli").main(typed)
+    started = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall_ns()
+    begun = False
+    try:
+        cli = importlib.import_module("ddflow.surfaces.cli")
+        oneshot = importlib.import_module("ddflow.surfaces.oneshot")
+        oneshot.own_process()
+        begun = True
+        code = cli.main(typed)
+    except (ImportError, SyntaxError, AttributeError) as exc:
+        torn = importlib.import_module("ddflow.surfaces.being_updated")
+        if (code := torn.answer(exc, typed, started, begun)) is None:
+            raise
+        return code
     oneshot.leave(code)  # returns when the interpreter is to shut down as usual
     return code
