@@ -11,7 +11,6 @@ when a live supervisor serves the lane already, that one's state is left alone.
 from __future__ import annotations
 
 import contextlib
-import errno
 import json
 import signal
 import sys
@@ -22,6 +21,7 @@ from typing import Any
 from ...adapters import fsio
 from ...adapters import fsio_beneath as FB
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.duplex import Listener
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
 from ...config import Config
@@ -69,7 +69,7 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
 
 def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, folder: int, **extra: Any) -> None:
     """Write ``state.json``: what a reader needs when the supervisor is not answering. ``folder`` is
-    the ``pty`` folder as it was opened at the start: one that was deleted is not made again, and one
+    the ``pty`` folder that its socket was put in (`_place`): one that was deleted is not made again, and one
     that is at its path since is another supervisor's."""
     if sup is not None and sup.lost():
         return
@@ -162,31 +162,36 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
         return 0
     if daemonize:
         _redirect(work, ports)
-    folder = FB.open_folder(SP.folder(work))
     try:
         # One that is just ending is waited for, within the time the launcher waits for this start.
         with fsio.file_lock(work / SP.ALIVE, float(spec.settings.get("start_timeout_s", 2)) / 2):
-            return _serve(spec, work, folder, ports)
+            return _serve(spec, work, ports)
     except fsio.LockTimeout:
         why = (
             f"another supervisor of lane {spec.lane} is still running. When its folder was deleted, it "
             "ends once nobody has been attached to it for [pty_sup].stop_grace_s"
         )
-        _state(None, spec, work, folder, status="failed", reason=why)
-        sys.stderr.write(f"ddflow pty supervisor: {why}\n")
-        return 1
     except _START_FAILURES as exc:
         why = f"{type(exc).__name__}: {exc}"
-        # The launcher reads why in the state file, unless that is a live supervisor's.
-        if getattr(exc, "errno", 0) != errno.EADDRINUSE:
+    _failed(spec, work, why)
+    return 1
+
+
+def _failed(spec: SP.Spec, work: Path, why: str) -> None:
+    """Say why the start failed: on stderr, and in the state file, which the launcher reads, unless
+    that is a live supervisor's."""
+    sys.stderr.write(f"ddflow pty supervisor: {why}\n")
+    if SP.supervisor_alive(SP.read_state(work)):
+        return
+    with contextlib.suppress(OSError):
+        folder = FB.open_folder(SP.folder(work))
+        try:
             _state(None, spec, work, folder, status="failed", reason=why[:500])
-        sys.stderr.write(f"ddflow pty supervisor: {why}\n")
-        return 1
-    finally:
-        FB.close_fd(folder)
+        finally:
+            FB.close_fd(folder)
 
 
-def _serve(spec: SP.Spec, work: Path, folder: int, ports: Ports) -> int:
+def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
     loaded = Config.load(Path(spec.repo))
     cfg = replace(loaded, pty_sup=settings_of(loaded, spec))
     env = ENV.snapshot()
@@ -208,7 +213,7 @@ def _serve(spec: SP.Spec, work: Path, folder: int, ports: Ports) -> int:
         cols=int(cfg.pty_sup.cols),
     )
     try:
-        listener = ports.endpoint.listen(str(SP.socket_path(work)))
+        listener, folder = _place(ports, work)
     except OSError:
         _abandon(
             session, float(cfg.pty_sup.stop_grace_s)
@@ -239,7 +244,23 @@ def _serve(spec: SP.Spec, work: Path, folder: int, ports: Ports) -> int:
                 if seq:
                     note_head(seq, h)
             io.close()
+        FB.close_fd(folder)
     return code
+
+
+def _place(ports: Ports, work: Path) -> tuple[Listener, int]:
+    """The listener on the lane's socket and the open folder it is in, where the state goes: opened
+    after it and seen to hold it, so they are the same one whatever was deleted meanwhile."""
+    listener = ports.endpoint.listen(str(SP.socket_path(work)))
+    try:
+        folder = FB.open_folder(SP.folder(work))
+        if listener.reachable() is False:
+            FB.close_fd(folder)
+            raise FileNotFoundError(f"{SP.folder(work)} was replaced while the lane started")
+    except OSError:
+        listener.close()
+        raise
+    return listener, folder
 
 
 def _abandon(session: Any, wait_s: float) -> None:

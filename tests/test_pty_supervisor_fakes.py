@@ -11,6 +11,7 @@ import shutil
 import signal
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -472,3 +473,30 @@ def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
     folder = FB.open_folder(SP.folder(tmp_path))
     assert _write(rig, tmp_path, folder) is None
     FB.close_fd(folder)
+
+
+class _Swapping(FakeEndpoint):
+    """The folder is replaced right after the socket was made in it."""
+
+    def listen(self, address, backlog=16):
+        got = super().listen(address, backlog)
+        got.leads_here = False
+        return got
+
+
+def test_a_start_whose_folder_is_replaced_under_it_fails(tmp_path):
+    """Its state would go where no one looks for it, and a next start would remove a live socket."""
+    SP.folder(tmp_path).mkdir()
+    endpoint = _Swapping()
+    with pytest.raises(FileNotFoundError, match="replaced"):
+        daemon._place(SimpleNamespace(endpoint=endpoint), tmp_path)
+    assert all(x.closed for x in endpoint.listeners.values())
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_refused_start_leaves_a_live_supervisors_state(tmp_path, monkeypatch, live):
+    SP.folder(tmp_path).mkdir()
+    SP.write_json(SP.folder(tmp_path) / SP.STATE, {"status": "running", "supervisor_pid": 1})
+    monkeypatch.setattr(SP, "supervisor_alive", lambda st: live and bool(st))
+    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, "taken")
+    assert SP.read_state(tmp_path)["status"] == ("running" if live else "failed")
