@@ -39,6 +39,7 @@ def tools(repo: Path, held: dict[str, Any]) -> list[dict[str, Any]]:
     budget, limits = surf_mcp.profile_inputs(repo, client)
     server = Server(repo)
     server.tier = P.settle(T.tier_of(cfg), client.get("name", ""), budget=budget, limits=limits)
+    server.protocol = held["protocol"] or server.protocol
     server.rare = T.rare_of(cfg)
     server.output_schemas = cfg.mcp.output_schemas == "on"
     return server._m_tools_list({"id": 0}, held["modern"])["result"]["tools"]
@@ -82,7 +83,7 @@ def view(repo: Path) -> Callable[[dict[str, Any]], dict[str, Any]]:
     made: dict[str, list[dict[str, Any]]] = {}
 
     def now(held: dict[str, Any]) -> list[dict[str, Any]]:
-        key = repr((held["client"], sorted(held["env"].items()), held["modern"]))
+        key = repr((held["client"], sorted(held["env"].items()), held["modern"], held["protocol"]))
         if key not in made:  # many servers have the same client and settings
             made[key] = tools(repo, held)
         return made[key]

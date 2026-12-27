@@ -42,6 +42,7 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
             "client": {k: str(info.get(k, ""))[:80] for k in ("name", "version")},
             "env": {k: v for k, v in (shim.env or {}).items() if k.startswith(ENV)},
             "modern": a.modern,
+            "protocol": shim.protocol,  # what it negotiated: older ones get another list
             "announce": a.enabled,
             "tools": result["tools"],
         },

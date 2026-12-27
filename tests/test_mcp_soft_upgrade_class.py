@@ -21,6 +21,8 @@ from ddflow import api
 from ddflow.api.setup import upgrade_live as UL
 from ddflow.mcpshim import announce as A
 from ddflow.mcpshim import clientstore as CS
+from ddflow.mcpshim import held as H
+from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import stale as ST
 from ddflow.surfaces import ifacedigest as D
 from ddflow.surfaces import ifacelive as IL
@@ -106,14 +108,33 @@ def test_a_server_of_the_same_code_is_never_called_changed(proj, client, tier):
     assert "not compared" not in row["why"]
 
 
-def test_a_modern_client_without_initialize_is_known_too(proj, client):
-    c = client()
+@pytest.mark.parametrize("output", ["off", "on"])
+def test_a_modern_client_without_initialize_is_known_too(proj, client, output):
+    """With output schemas on, its list has another form than an older client's."""
+    c = client(DDFLOW_MCP_OUTPUT_SCHEMAS=output)
     given = c.ask("tools/list", {"_meta": MODERN})["tools"]
     c.ask("tools/call", {"name": "ddflow_help", "arguments": {}, "_meta": MODERN})
     [rec] = ST.survey(proj)[0]
     kept = ST.held(proj, rec)
     assert kept["tools"] == given and kept["client"]["name"] == "claude-code"
     assert IL.view(proj)(kept)["rung"] == 1
+
+
+@pytest.mark.parametrize("protocol", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+def test_the_list_is_judged_in_the_revision_the_client_speaks(proj, client, protocol):
+    """Older revisions have no output schemas, and their clients are not sent any."""
+    run_cli(proj, "config", "mcp.output_schemas", "on", "--local")
+    for _ in range(2):  # the second connection may be answered from the snapshot
+        c = client()
+        c.ask("initialize", {"protocolVersion": protocol, "clientInfo": IGNORES})
+        given = c.ask("tools/list")["tools"]
+        c.ask("tools/call", {"name": "ddflow_help", "arguments": {}})
+        [rec] = ST.survey(proj)[0]
+        kept = ST.held(proj, rec)
+        assert kept["tools"] == given
+        got = IL.view(proj)(kept)
+        assert got["rung"] == 1, got
+        c.close()
 
 
 def test_a_new_initialize_forgets_the_list_and_the_end_removes_it(proj, client):
@@ -138,9 +159,11 @@ def test_a_new_initialize_forgets_the_list_and_the_end_removes_it(proj, client):
 
 def kept(repo, info, change=lambda tools: tools):
     """What a server of an older ddflow would have kept: this code's list, changed back."""
-    tools = copy.deepcopy(IL.tools(repo, {"client": info, "env": {}, "modern": False}))
+    tools = copy.deepcopy(
+        IL.tools(repo, {"client": info, "env": {}, "modern": False, "protocol": ""})
+    )
     return {
-        "client": info, "env": {}, "modern": False, "announce": True, "tools": change(tools) or tools
+        "client": info, "env": {}, "modern": False, "protocol": "", "announce": True, "tools": change(tools) or tools
     }  # fmt: skip
 
 
@@ -280,6 +303,15 @@ def test_a_list_too_big_to_keep_is_not_kept(proj, monkeypatch):
     monkeypatch.setattr(ST, "MAX_HELD_BYTES", 50)
     running(proj, kept(proj, IGNORES))
     assert ST.held(proj, ST.survey(proj)[0][0]) is None
+    assert not list((proj / ST.REGISTRY).glob("*.tools"))
+
+
+def test_a_part_of_a_list_is_not_taken_for_the_list(proj):
+    shim = SH.Shim(proj, ["-"], env={})
+    H._told(shim, {"tools": []})
+    assert list((proj / ST.REGISTRY).glob("*.tools"))
+    H._told(shim, {"tools": [], "nextCursor": "2"})
+    assert not list((proj / ST.REGISTRY).glob("*.tools"))
 
 
 def test_the_records_of_dead_servers_go_with_their_lists(proj):
@@ -310,3 +342,16 @@ def test_classify_says_hard_for_a_changed_schema_the_client_would_keep():
     assert D.classify(old, new, D.HONOURS).kind == "soft"
     got = D.classify(old, new, D.HONOURS, adopts_schema=False)
     assert (got.kind, got.rung) == ("hard", 5)
+
+
+def test_a_changed_output_form_counts_like_a_changed_schema():
+    def snap(required):
+        out = {"type": "object", "properties": {"a": {"type": "string"}}, "required": required}
+        return D.snapshot(
+            tools=[{"name": "t", "inputSchema": {"type": "object"}, "outputSchema": out}]
+        )
+
+    old, new = snap(["a"]), snap([])
+    assert D.classify(old, new, D.HONOURS).kind == "soft"
+    got = D.classify(old, new, D.HONOURS, adopts_schema=False)
+    assert got.kind == "hard" and "output" in got.reasons[1]

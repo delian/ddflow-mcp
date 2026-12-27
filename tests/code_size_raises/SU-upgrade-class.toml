@@ -1,2 +1,2 @@
-bytes = 13325
+bytes = 13478
 reason = "ddflow upgrade compares the tools each running client holds with the code on disk, so it can say who must restart and why"
