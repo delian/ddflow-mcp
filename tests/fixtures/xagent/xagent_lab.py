@@ -116,6 +116,7 @@ class Delegation:
     stopped_by: str = ""  #: cost | wall | cancel | "" (it ended by itself)
     stop_elapsed: float = 0.0  #: seconds from the stop request to the lane not running
     escalated: bool = False  #: the interrupt was not honoured and a stop was needed
+    stop_steps: tuple[str, ...] = ()  #: how it was stopped, in order: interrupt, stop, ended
     cap_verdict: str = ""  #: budgetstop's outcome: stopped | under_budget | cap_unenforced
     usage: dict[str, Any] = field(default_factory=dict)
     handback: str = ""
@@ -176,6 +177,15 @@ class _Tee:
         self._d, self.seen = driver, deque(maxlen=max(1, keep))  # as bounded as the driver's buffer
         self.lost = 0  #: events evicted from ``seen``: counted, so an audit is never called whole
         self.capabilities = driver.capabilities
+        self.steps: list[str] = []  #: what was sent to the lane to end it, in order
+
+    def interrupt(self, h: Any) -> Any:
+        self.steps.append("interrupt")
+        return self._d.interrupt(h)
+
+    def stop(self, h: Any, grace_s: float | None = None) -> Any:
+        self.steps.append("stop")
+        return self._d.stop(h, grace_s)
 
     def events(self, h: Any, idle_s: float | None = None) -> Any:
         for ev in self._d.events(h, idle_s):
@@ -267,15 +277,16 @@ def derive_status(fam: Family, d: Delegation, state: str) -> tuple[str, str]:
     return "merged-ready", ""
 
 
-def _settle(driver: Any, h: Any, grace_s: float, since: float) -> tuple[float, bool]:
-    """Wait for the lane to leave ``running`` up to ``grace_s``; then stop it. (elapsed, escalated)."""
+def _settle(driver: _Tee, h: Any, grace_s: float, since: float) -> tuple[float, bool]:
+    """Wait for the lane to leave ``running`` up to ``grace_s``; then stop it. (elapsed, escalated).
+    Its last step is ``ended`` only if the lane had ended when that stop came back."""
     while driver.status(h).state == "running" and time.monotonic() - since < grace_s:
         time.sleep(0.02)
     escalated = driver.status(h).state == "running"
     if escalated:
         driver.stop(h, grace_s=0.3)
-    while driver.status(h).state == "running" and time.monotonic() - since < grace_s + 5:
-        time.sleep(0.02)
+    if driver.status(h).state != "running":
+        driver.steps.append("ended")
     return time.monotonic() - since, escalated
 
 
@@ -320,12 +331,13 @@ def run_pair(
         if scenario in ("cancel", "cancel_stubborn"):
             next(iter(tee.events(h, idle_s=5)), None)  # the control saw the worker start
             d.stopped_by, since = "cancel", time.monotonic()
-            driver.interrupt(h)
-            d.stop_elapsed, d.escalated = _settle(driver, h, grace_s, since)
+            tee.interrupt(h)
+            d.stop_elapsed, d.escalated = _settle(tee, h, grace_s, since)
             list(tee.events(h, idle_s=0.3))
         else:
             _bounded(tee, driver, h, plan, d, verdict, records, wall_s, grace_s, cap_usd)
         st = driver.status(h)
+        d.stop_steps = tuple(tee.steps)
     finally:
         driver.stop(h)
     d.events, d.skipped, d.dropped = list(tee.seen), st.skipped, st.dropped + tee.lost
@@ -399,21 +411,21 @@ def _bounded(tee, driver, h, plan, d, verdict, records, wall_s, grace_s, cap_usd
     t.join(max(0.05, end - time.monotonic()))
     if t.is_alive():  # still running at the wall cap: the control stops it
         d.stopped_by, since = "wall", time.monotonic()
-        driver.interrupt(h)
-        d.stop_elapsed, d.escalated = _settle(driver, h, grace_s, since)
+        tee.interrupt(h)
+        d.stop_elapsed, d.escalated = _settle(tee, h, grace_s, since)
         t.join(grace_s + 5)
     elif verdict and verdict[0].outcome == budgetstop.STOPPED:
         d.stopped_by = "cost"
         since = next(ts for k, ts in records if k == budgetstop.RECORD_STOPPED)
-        d.stop_elapsed, d.escalated = _settle(driver, h, grace_s, since)
+        d.stop_elapsed, d.escalated = _settle(tee, h, grace_s, since)
     while driver.status(h).state == "running" and time.monotonic() < end:
         for _ in tee.events(h, idle_s=0.05):  # the enforcer left early: keep reading, but a
             if time.monotonic() >= end:  # firehose must not hold the wall cap off
                 break
     if driver.status(h).state == "running":
         d.stopped_by, since = "wall", time.monotonic()
-        driver.interrupt(h)
-        d.stop_elapsed, d.escalated = _settle(driver, h, grace_s, since)
+        tee.interrupt(h)
+        d.stop_elapsed, d.escalated = _settle(tee, h, grace_s, since)
     list(tee.events(h, idle_s=0.3))
 
 
