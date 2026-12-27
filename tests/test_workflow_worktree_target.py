@@ -8,9 +8,11 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git_quiet
 
+from ddflow.config import Config
 from ddflow.services import approval as AP
 from ddflow.services import review as RV
 from ddflow.surfaces import mcp
@@ -27,7 +29,7 @@ def _a_person(monkeypatch):
 
 @pytest.fixture
 def proj(repo):
-    assert run_cli(repo, "init")[0] == OK
+    installed_project(repo)
     _file(repo).write_text(SEED, "utf-8")
     git_quiet(repo, "add", "-f", ".ddflow/config.toml")
     git_quiet(repo, "commit", "-qm", "config")
@@ -95,9 +97,9 @@ def test_a_gate_only_that_checkout_defines_may_enter_its_pipeline(proj, tree):
     assert run_cli(tree, "workflow", "gate", "smoke", "--command", "true")[0] == OK
     code, out, err = run_cli(tree, "workflow", "gate", "smoke", "--into", "task")
     assert code == OK, out + err
-    code, out, err = run_cli(tree, "workflow", "pipeline", "phase", "smoke,merge")
+    code, out, err = run_cli(tree, "workflow", "pipeline", "task", "implement,smoke,merge")
     assert code == OK, out + err
-    assert _data(tree)["gates"]["phase_pipeline"] == ["smoke", "merge"]
+    assert _pipeline(tree) == ["implement", "smoke", "merge"]
 
 
 def test_a_dry_run_writes_neither(proj, tree):
@@ -106,19 +108,12 @@ def test_a_dry_run_writes_neither(proj, tree):
     assert _file(proj).read_text("utf-8") == _file(tree).read_text("utf-8") == SEED
 
 
-@pytest.mark.parametrize(
-    ("tool", "args"),
-    [
-        ("ddflow_workflow_pipeline", {"which": "task", "gates": "implement,ci,unit_tests,merge"}),
-        ("ddflow_workflow_gate", {"id": "smoke", "command": "true", "into": "task"}),
-        ("ddflow_workflow_drop", {"id": "bug_hunt"}),
-        ("ddflow_reviewers_detect", {"write": True, "shared": True}),
-    ],
-)
-def test_so_does_a_server_that_stands_in_a_worktree(proj, tree, monkeypatch, tool, args):
-    monkeypatch.setattr(RV, "detect", lambda *a, **k: [("http://127.0.0.1:1/v1", "x", ["m"])])
-    server = mcp.Server(proj, called_from=tree)
-    got = server.handle(
+#: The shipped pipeline in another order: an agent may write it, for it drops no gate.
+SAME_GATES = sorted(Config().gates.task_pipeline)
+
+
+def _call(proj: Path, tree: Path, tool: str, args: dict) -> dict:
+    return mcp.Server(proj, called_from=tree).handle(
         {
             "jsonrpc": "2.0",
             "id": 1,
@@ -126,8 +121,33 @@ def test_so_does_a_server_that_stands_in_a_worktree(proj, tree, monkeypatch, too
             "params": {"name": tool, "arguments": args},
         }
     )["result"]
-    assert not got.get("isError"), got
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("ddflow_workflow_pipeline", {"which": "task", "gates": ",".join(SAME_GATES)}),
+        ("ddflow_workflow_gate", {"id": "bug_hunt", "into": "task", "required": True}),
+        ("ddflow_reviewers_detect", {"write": True, "shared": True}),
+    ],
+)
+def test_so_does_a_server_that_stands_in_a_worktree(proj, tree, monkeypatch, tool, args):
+    monkeypatch.setattr(RV, "detect", lambda *a, **k: [("http://127.0.0.1:1/v1", "x", ["m"])])
+    got = _call(proj, tree, tool, args)
+    assert not got.get("isError") and "refusal" not in str(got), got
     assert _file(proj).read_text("utf-8") == SEED and _file(tree).read_text("utf-8") != SEED
+
+
+def test_an_agents_drop_is_judged_on_the_pipeline_of_its_own_checkout(proj, tree):
+    """An agent may drop no gate, so the reply tells which pipeline was read: the worktree's has no
+    `bug_hunt` left, the primary's has."""
+    assert run_cli(tree, *WRITES["drop"])[0] == OK
+    before = _file(tree).read_text("utf-8")
+    here = _call(proj, tree, "ddflow_workflow_drop", {"id": "bug_hunt"})
+    there = _call(proj, proj, "ddflow_workflow_drop", {"id": "bug_hunt"})
+    assert "loosening" in str(there), there
+    assert "loosening" not in str(here), here
+    assert _file(proj).read_text("utf-8") == SEED and _file(tree).read_text("utf-8") == before
 
 
 def test_a_reviewer_of_this_machine_stays_with_the_primary(proj, tree):

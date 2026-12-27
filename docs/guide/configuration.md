@@ -42,7 +42,8 @@ refuses a non-string element instead of casting it (`null` is not the string `"N
 A test asserts every knob carries documentation, so the reference cannot rot.
 
 **Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
-through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
+through a branch, so `ddflow config --set`, `--append-toml`, `ddflow_configure`,
+`workflow pipeline|gate|drop` and `reviewers add|detect --shared` write it in
 the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
 answer names the file written, and a write in a worktree says that it takes effect when that
 branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the

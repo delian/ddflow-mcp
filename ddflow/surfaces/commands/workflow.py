@@ -162,13 +162,20 @@ def _render_workflow(v) -> str:
     return "\n".join(out)
 
 
+def _in(out) -> str:
+    """The file a write changed, when it is a worktree's own."""
+    return f"   (in {out.data['path']})" if out.data.get("path") else ""
+
+
 def _workflow_pipeline(a, c: Ctx) -> int:
-    out = A.pipeline(c.repo, a.which, a.gates, dry_run=a.dry_run, agent=c.requested_agent)
+    out = A.pipeline(
+        c.repo, a.which, a.gates, dry_run=a.dry_run, agent=c.requested_agent, where=c.called_from
+    )
     verb = "would set" if a.dry_run else "set"
     return _report(
         c,
         out,
-        f"{verb} {out.data.get('key')} = {', '.join(out.data.get('gates') or [])}",
+        f"{verb} {out.data.get('key')} = {', '.join(out.data.get('gates') or [])}{_in(out)}",
         ("key", "gates", "applied"),
     )
 
@@ -191,18 +198,19 @@ def _workflow_gate(a, c: Ctx) -> int:
         ),
         dry_run=a.dry_run,
         agent=c.requested_agent,
+        where=c.called_from,
     )
     verb = "would configure" if a.dry_run else "configured"
     return _report(
         c,
         out,
-        f"{verb} gate {a.id}: " + ", ".join(out.data.get("changed") or []),
+        f"{verb} gate {a.id}: " + ", ".join(out.data.get("changed") or []) + _in(out),
         ("gate", "changed", "applied"),
     )
 
 
 def _workflow_drop(a, c: Ctx) -> int:
-    out = A.drop(c.repo, a.id, dry_run=a.dry_run, agent=c.requested_agent)
+    out = A.drop(c.repo, a.id, dry_run=a.dry_run, agent=c.requested_agent, where=c.called_from)
     if out.exit == NOTHING:
         print(out.reason, file=sys.stderr)
         return NOTHING
@@ -212,7 +220,7 @@ def _workflow_drop(a, c: Ctx) -> int:
         out,
         f"{verb} {a.id} from: {', '.join(out.data.get('removed_from') or [])}. Its "
         f"[gate.{a.id}] definition is left in place — put it back with "
-        f"`ddflow workflow gate {a.id} --into task`.",
+        f"`ddflow workflow gate {a.id} --into task`.{_in(out)}",
         ("gate", "removed_from", "applied"),
     )
 

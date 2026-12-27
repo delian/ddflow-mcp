@@ -18,8 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
+from ..config_sections._layers import layer_path
 from ..core import outcome as O
 from ..core.plain import plain as _plain
+from ..infra import worktree as W
 from ..services import gates as G
 from ..services import workflow as WF
 from ..services.configwrite import KeyRefused, SetPairs, apply_edit, gate_id_problem
@@ -81,18 +84,56 @@ def view_for_render(repo: Path):
     return _view(repo)[0]
 
 
+@dataclass(frozen=True)
+class _Place:
+    """The checkout whose committed config a write changes, and that config as it stands there."""
+
+    repo: Path
+    tree: Path
+    cfg: Any
+    known: dict[str, Any]
+
+    def write(self, pairs: list[tuple[str, object]], *, dry_run: bool, agent: str):
+        return apply_edit(self.repo, SetPairs(pairs), dry_run=dry_run, agent=agent, tree=self.tree)
+
+    def named(self) -> dict[str, str]:
+        """The file written, when it is not the primary's: the reply says it (B656aa0cd5e)."""
+        elsewhere = self.tree.resolve() != self.repo.resolve()
+        return {"path": str(layer_path(self.tree, "file"))} if elsewhere else {}
+
+
+def _place(repo: Path, where: Path | None) -> _Place:
+    """The caller's own checkout, as `ddflow config` writes it (B542ea15064). A pipeline is written
+    whole, so it is READ there too: from the primary's, a second edit in a worktree would drop the
+    first. The machine-local layer and its gates are the primary's in every worktree."""
+    _log, cfg, _st = _load(repo)
+    tree = W.files_tree(repo, where)
+    known = load_gates(repo, cfg)
+    if tree.resolve() == Path(repo).resolve():
+        return _Place(Path(repo), Path(repo), cfg, known)
+    cfg = Config.load(repo, committed=tree)
+    return _Place(Path(repo), tree, cfg, {**known, **load_gates(tree, cfg)})
+
+
 def _not_written(kind: str, err: str, **data: Any) -> O.Outcome:
     """A refused write is exit 3 when the key was not plain (D-plain-keys), else 1."""
     return (O.refused if isinstance(err, KeyRefused) else O.failed)(kind, err, **data)
 
 
 def pipeline(
-    repo: Path, which: str, gates: str, *, dry_run: bool = False, agent: str = ""
+    repo: Path,
+    which: str,
+    gates: str,
+    *,
+    dry_run: bool = False,
+    agent: str = "",
+    where: Path | None = None,
 ) -> O.Outcome:
-    """Set the task or phase pipeline. Refuses an empty one, and an undefined gate."""
+    """Set the task or phase pipeline. Refuses an empty one, and an undefined gate. ``where`` is the
+    caller's location, for this and the other writes: see `_place`."""
 
-    _log, cfg, _st = _load(repo)
-    known = load_gates(repo, cfg)
+    place = _place(repo, where)
+    known = place.known
     ids = [x.strip() for x in gates.split(",") if x.strip()]
     if not ids:
         return O.failed(
@@ -122,10 +163,10 @@ def pipeline(
             unknown=unknown,
         )
     key = f"gates.{which}_pipeline"
-    res = apply_edit(repo, SetPairs([(key, ids)]), dry_run=dry_run, agent=agent)
+    res = place.write([(key, ids)], dry_run=dry_run, agent=agent)
     if res.error:
         return _not_written("workflow.pipeline", res.error, key=key, gates=ids, applied=False)
-    return O.ok("workflow.pipeline", key=key, gates=ids, applied=not dry_run)
+    return O.ok("workflow.pipeline", key=key, gates=ids, applied=not dry_run, **place.named())
 
 
 @dataclass
@@ -194,7 +235,14 @@ def _place_in_pipelines(
     return None
 
 
-def gate(repo: Path, edit: GateEdit, *, dry_run: bool = False, agent: str = "") -> O.Outcome:
+def gate(
+    repo: Path,
+    edit: GateEdit,
+    *,
+    dry_run: bool = False,
+    agent: str = "",
+    where: Path | None = None,
+) -> O.Outcome:
     """Define a gate, and optionally place it in a pipeline.
 
     Refuses to put a gate with no command and no prompt into a pipeline: that gate can
@@ -207,8 +255,8 @@ def gate(repo: Path, edit: GateEdit, *, dry_run: bool = False, agent: str = "") 
     problem = gate_id_problem(edit.id)
     if problem:
         return O.refused("workflow.gate", problem, gate=edit.id, changed=[], applied=False)
-    _log, cfg, _st = _load(repo)
-    known = load_gates(repo, cfg)
+    place = _place(repo, where)
+    cfg, known = place.cfg, place.known
     pairs = _gate_pairs(edit)
     if not pairs and not edit.into:
         return O.failed(
@@ -239,7 +287,7 @@ def gate(repo: Path, edit: GateEdit, *, dry_run: bool = False, agent: str = "") 
     if edit.required:
         pairs.append(("gates.required", sorted({*cfg.gates.required, edit.id})))
 
-    res = apply_edit(repo, SetPairs(pairs), dry_run=dry_run, agent=agent)
+    res = place.write(pairs, dry_run=dry_run, agent=agent)
     if res.error:
         return _not_written(
             "workflow.gate", res.error, gate=edit.id, changed=[k for k, _v in pairs], applied=False
@@ -249,10 +297,18 @@ def gate(repo: Path, edit: GateEdit, *, dry_run: bool = False, agent: str = "") 
         gate=edit.id,
         changed=[k for k, _v in pairs],
         applied=not dry_run,
+        **place.named(),
     )
 
 
-def drop(repo: Path, item: str, *, dry_run: bool = False, agent: str = "") -> O.Outcome:
+def drop(
+    repo: Path,
+    item: str,
+    *,
+    dry_run: bool = False,
+    agent: str = "",
+    where: Path | None = None,
+) -> O.Outcome:
     """Remove a gate from every pipeline, and from `required` with it.
 
     Dropping it from a pipeline but leaving it `required` creates an INERT requirement:
@@ -260,7 +316,8 @@ def drop(repo: Path, item: str, *, dry_run: bool = False, agent: str = "") -> O.
     gate in no pipeline quietly requires nothing. Its `[gate.<id>]` definition is left
     in place, because the definition is the part that is expensive to rewrite.
     """
-    _log, cfg, _st = _load(repo)
+    place = _place(repo, where)
+    cfg = place.cfg
     pairs: list[tuple[str, object]] = []
     removed: list[str] = []
     # Every pipeline, promotion included (B7f0b7c8839): walking task and phase only left
@@ -288,9 +345,11 @@ def drop(repo: Path, item: str, *, dry_run: bool = False, agent: str = "") -> O.
             removed_from=[],
             applied=False,
         )
-    res = apply_edit(repo, SetPairs(pairs), dry_run=dry_run, agent=agent)
+    res = place.write(pairs, dry_run=dry_run, agent=agent)
     if res.error:
         return _not_written(
             "workflow.drop", res.error, gate=item, removed_from=removed, applied=False
         )
-    return O.ok("workflow.drop", gate=item, removed_from=removed, applied=not dry_run)
+    return O.ok(
+        "workflow.drop", gate=item, removed_from=removed, applied=not dry_run, **place.named()
+    )

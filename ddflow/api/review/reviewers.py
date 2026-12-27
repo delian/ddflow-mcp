@@ -14,6 +14,7 @@ from ...core import outcome as O
 from ...core.digest import content_digest
 from ...core.slug import safe_filename
 from ...infra import tomlcfg as TC
+from ...infra import worktree as W
 from ...services import modelreg, review_keys
 from ...services import review as RV
 from ...services.configwrite import Block, KeyRefused, ReviewerRefusal, apply_edit
@@ -64,7 +65,7 @@ def reviewer_block(entry: dict[str, object]) -> str:
     return "\n[[reviewer]]\n" + "".join(f"{k} = {TC.value(v)}\n" for k, v in entry.items())
 
 
-def reviewers_add(
+def reviewers_add(  # noqa: PLR0913 -- one keyword per field of the block, and where it goes
     repo: Path,
     *,
     preset: str = "",
@@ -76,8 +77,10 @@ def reviewers_add(
     shared: bool = False,
     person: bool = False,
     agent: str = "",
+    where: Path | None = None,
 ) -> O.Outcome:
-    """Append a `[[reviewer]]` block. Writes the KEY's variable NAME, never the key.
+    """Append a `[[reviewer]]` block. Writes the KEY's variable NAME, never the key. A ``shared`` one
+    goes into the checkout the caller is in (``where``), as every committed setting (B656aa0cd5e).
 
     Local unless ``shared``: an endpoint and a key variable are one operator's setup, and a
     reviewer added here is for THIS machine (bug B-reviewers-write-committed). A command
@@ -117,6 +120,7 @@ def reviewers_add(
         layer="file" if shared else "local",
         person=person,
         agent=agent,
+        tree=W.files_tree(repo, where),
     )
     if res.error:
         done = O.refused if isinstance(res.error, (KeyRefused, ReviewerRefusal)) else O.failed
@@ -147,7 +151,12 @@ def reviewers_add(
 
 
 def reviewers_detect(
-    repo: Path, *, write: bool = False, shared: bool = False, agent: str = ""
+    repo: Path,
+    *,
+    write: bool = False,
+    shared: bool = False,
+    agent: str = "",
+    where: Path | None = None,
 ) -> O.Outcome:
     """Probe well-known local ports for an OpenAI-compatible endpoint.
 
@@ -195,6 +204,7 @@ def reviewers_detect(
             Block("".join(blocks), own="reviewers.toml"),
             layer="file" if shared else "local",
             agent=agent,
+            tree=W.files_tree(repo, where),
         )
         if res.error:
             done = O.refused if isinstance(res.error, (KeyRefused, ReviewerRefusal)) else O.failed
