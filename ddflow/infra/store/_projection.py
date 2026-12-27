@@ -27,7 +27,7 @@ from ._fingerprint import (
     collect_over_cap,
 )
 from ._foldseed import as_folded, is_recorded, seeded_fold
-from ._shardmarks import META_SIGNATURES, ShardMark, as_meta, from_meta, read_marked
+from ._shardmarks import META_SIGNATURES, ShardMark, as_meta, file_clock, from_meta, read_marked
 from ._tables import (
     _fill_trigram,
     _insert_similar,
@@ -316,9 +316,10 @@ class _ProjectionMixin:
         and a `None` is a full rebuild. The store-side copy of what `_read_delta` checks
         before reusing a parse; here it licenses reconciling instead of recreating."""
         out: dict[str, ShardMark] = {}
+        now = file_clock(self.path)
         for p in log.shards():
             try:
-                data, signature = read_marked(p)
+                data, signature = read_marked(p, now)
             except OSError:
                 return None
             if p.name in stored:

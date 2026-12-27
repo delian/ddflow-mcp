@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import secrets
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.fsio import atomic_write
 from ...core import digest as D
 from ._fingerprint import META_MARK, META_SHARD_DIGESTS
@@ -21,16 +21,12 @@ from ._fingerprint import META_MARK, META_SHARD_DIGESTS
 META_SIGNATURES = "shard_signatures"
 #: Beside the index: signatures that were confirmed after it was built (`Confirmed`).
 CONFIRMED_SUFFIX = "-signatures"
-#: A file written this shortly before it was looked at can be written again without any of its
-#: times changing, so that look says nothing. Longer than the coarsest tick of file times in use
-#: (two seconds, on FAT); not a setting, because a shorter one would be wrong somewhere.
-_SETTLED_NS = 3_000_000_000
 
 
 class ShardMark(NamedTuple):
     size: int
     digest: str
-    #: "" when the file was too fresh for its times to tell a later write.
+    #: "" when the file's times could not have told a later write.
     signature: str = ""
 
 
@@ -39,13 +35,29 @@ def signature(st: Any) -> str:
     return f"{st.st_mtime_ns}/{st.st_ctime_ns}/{st.st_ino}"
 
 
-def read_marked(path: Path) -> tuple[bytes, str]:
-    """The shard's bytes and the signature it had while they were read: "" when that changed
-    meanwhile, or is too fresh to tell a later write."""
-    now, before = CLOCK.wall_ns(), path.stat()
+def file_clock(index: Path) -> int:
+    """What the file system of ``index`` gives a file written now, in ns; 0 when it cannot be
+    asked. Its clock and its tick, which may be two seconds long and another machine's. The name is
+    one the clean-up after a dead rebuild knows."""
+    probe = index.with_name(f"{index.name}-rebuilding.clock.{secrets.token_hex(4)}")
+    try:
+        probe.touch(exist_ok=False)
+        try:
+            return probe.stat().st_mtime_ns
+        finally:
+            probe.unlink(missing_ok=True)
+    except OSError:
+        return 0
+
+
+def read_marked(path: Path, now: int) -> tuple[bytes, str]:
+    """The shard's bytes and the signature it had while they were read. "" when that changed
+    meanwhile, or when its times are not before ``now`` (`file_clock`, asked before): a write in
+    the same tick would leave them as they are, any later one moves them past ``now``."""
+    before = path.stat()
     data = path.read_bytes()
-    settled = now - max(before.st_mtime_ns, before.st_ctime_ns) > _SETTLED_NS
-    held = settled and signature(path.stat()) == signature(before)
+    told = max(before.st_mtime_ns, before.st_ctime_ns) < now
+    held = told and signature(path.stat()) == signature(before)
     return data, signature(before) if held else ""
 
 
@@ -66,6 +78,8 @@ def from_meta(rows: dict[str, str]) -> dict[str, ShardMark] | None:
         sizes, digests = json.loads(rows[META_MARK]), json.loads(rows[META_SHARD_DIGESTS])
         signatures = json.loads(rows.get(META_SIGNATURES, "{}"))
         out = {}
+        if not (isinstance(sizes, dict) and isinstance(signatures, dict)):
+            return None
         for name, spec in digests.items():
             size, slash, hexed = str(spec).partition("/")
             if not slash or not hexed or not size.isdigit() or sizes[name] != int(size):
@@ -83,6 +97,7 @@ class Confirmed:
     hint only: an entry counts for its digest alone, and a lost or broken file costs one look."""
 
     def __init__(self, index: Path) -> None:
+        self.index = index
         self.path = index.with_name(index.name + CONFIRMED_SUFFIX)
 
     def load(self) -> dict[str, list[str]]:
@@ -115,8 +130,9 @@ def moved(marks: dict[str, ShardMark], shards: list[Path], confirmed: Confirmed)
             if known.get(p.name) != [mark.digest, now]:
                 doubtful.append(p)
         learnt = {}
+        now = file_clock(confirmed.index) if doubtful else 0
         for p in doubtful:
-            data, held = read_marked(p)
+            data, held = read_marked(p, now)
             digest = D.hasher(data).hexdigest()
             if digest != marks[p.name].digest:
                 return True
