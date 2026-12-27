@@ -6595,11 +6595,23 @@
           2: a small fix spent 2.9 rounds of each gate, most failing on findings later
           refuted). A larger change keeps one review per gate, one after the other.
           Not for --chunk, --delta, --commit or --base, nor when either gate is out of
-          rounds, the two are served by different reviewers, or a gate is not
-          rubber_duck or critic; the combined review is a full round of each gate.
-          Change it for the project (`ddflow config review.combined_under_lines 100`),
-          for this machine (add --local), per run
-          (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with `ddflow_configure`.
+          rounds, the two are served by different reviewers, a gate is not rubber_duck
+          or critic, or the change touches a high-risk file ([review].risk_globs); the
+          combined review is a full round of each gate. Change it for the project
+          (`ddflow config review.combined_under_lines 100`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with
+          `ddflow_configure`.
+      review.risk_globs = ['*guard*', '*enforce*', '*approv*', '**/enforce/**', '**/approvals/**', '**/gates/**', '*hook*', '**/hooks/**', 'lease*', '*_lease*', '*merge*']   [default]
+          Globs of high-risk files: a change that touches one always gets a review of
+          its own for each gate, however small it is, never one combined review for
+          rubber_duck and critic (see [review].combined_under_lines). A bare pattern
+          matches at any depth; the old and the new name of a renamed file both count,
+          and so does a deleted file. Default: files that guard, enforce or approve,
+          hooks, leases, merges and gates, by name. An empty list makes no file high-
+          risk. It decides how a gate is judged, so an agent's change of it needs a
+          person's approval. Change it for the project (`ddflow config
+          review.risk_globs ...`), for this machine (add --local), per run
+          (DDFLOW_REVIEW_RISK_GLOBS), or over MCP with `ddflow_configure`.
       review.triage_ignore_globs = ['tests/**', '**/test_*.py', '**/*_test.py', '**/conftest.py']   [default]
           Globs of files whose change after a review round does not void a triage pass
           (bugs B-review-pass-on-refutation-invalidated-by-test-only-commit,
