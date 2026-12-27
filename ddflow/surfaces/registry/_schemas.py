@@ -23,6 +23,8 @@ SCHEMA_VERSIONS: dict[str, int] = {
     # AD-tick-contract: actions changed from dispatch@1 monitor/fill/question rows
     # to the actor-neutral dispatch@2 verb and envelope contract.
     "dispatch": 2,
+    # --keep-local uses no stash: kept_copy and kept_files are what kept_stash and stash_note were.
+    "sync": 2,
 }
 #: The key a non-zero exit's body leads with (`mcp._refusal_body`): any schema may carry it.
 REFUSAL_KEY = "refusal"

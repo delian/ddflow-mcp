@@ -1,0 +1,364 @@
+"""Set a worktree's uncommitted work aside while a base is merged in, and put it back
+(`ddflow sync --keep-local`), without `git stash`: its stack is shared by every worktree, and the
+project forbids agents to touch it (B-sync-keep-local-uses-git-stash).
+
+`away` MOVES the changed files into a folder of the salvage directory (`[worktree].salvage_dir`),
+so each is in one place at any moment, after it wrote the manifest that says what was where:
+
+* ``files/<path>``: the file as it was in the tree;
+* ``staged/<path>``: what was staged of it;
+* ``MANIFEST.json`` and ``refs/ddflow/salvage/<folder>``: as `cleanup.salvage` writes them, so
+  after a crash `ddflow cleanup` lists the folder with its age.
+
+An untracked file stays where it is unless the base, or a file put back in its place, needs the
+path. `back` returns each file: moved back where the base left it alone, merged where it did not. One
+that does not merge stays in the folder and the base's version in the tree: nothing is overwritten.
+
+Ports and adapters: git and the filesystem through their adapters; no process, no clock of its own.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import NamedTuple
+
+from ..adapters import git as G
+from ..core import clock as CK
+from ..core.flow import safe_name
+from ..infra import fsio
+from .cleanup.salvage import MANIFEST, REF_PREFIX
+from .pins_text import _merge_file, merge_pin_text
+
+LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
+
+
+class Blob(NamedTuple):
+    """One version of a file as git keeps it."""
+
+    mode: str
+    sha: str
+
+
+class SetAsideError(RuntimeError):
+    """The work could not be set aside. The message says where it is."""
+
+
+class _Conflict(Exception):
+    """Two versions of a file that do not merge."""
+
+
+@dataclass
+class File:
+    path: str
+    #: in the commit the tree stood on, staged, and in the tree; None where it was absent.
+    head: Blob | None
+    staged: Blob | None
+    here: Blob | None
+
+    def row(self) -> dict:
+        return {"path": self.path, "head": self.head, "staged": self.staged, "tree": self.here}
+
+
+@dataclass
+class Aside:
+    folder: Path
+    files: list[File] = field(default_factory=list)
+    #: the files `back` left in the folder
+    kept: list[str] = field(default_factory=list)
+
+
+def _name(raw: bytes) -> str:
+    """A path as `G.paths` spells it, whatever its bytes are; `_raw` is the way back."""
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _raw(name: str) -> bytes:
+    return name.encode("utf-8", "surrogateescape")
+
+
+def _is_there(at: Path) -> bool:
+    """Whether anything is at ``at``, a link to nowhere included."""
+    return at.is_symlink() or at.exists()
+
+
+def _git(tree: Path, *args: str, **kw) -> G.GitResult:
+    return G.run(tree, *args, check=True, **kw)
+
+
+def _names(tree: Path, *args: str) -> set[str]:
+    found = G.paths(tree, *args)
+    if found is None:
+        raise G.GitError(f"git {' '.join(args)} failed")
+    return set(found)
+
+
+def _diff(tree: Path, *args: str) -> set[str]:
+    return _names(tree, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", *args)
+
+
+def _commit(tree: Path, rev: str) -> dict[str, Blob]:
+    return {p: Blob(mode, sha) for mode, sha, p, _ in G.tree_entries(tree, rev)}
+
+
+def _index(tree: Path) -> dict[str, Blob]:
+    raw = _git(tree, "ls-files", "--stage", z=True).out_bytes or b""
+    out = {}
+    for rec in filter(None, raw.split(b"\0")):
+        meta, _, path = rec.partition(b"\t")
+        mode, sha, _stage = meta.decode().split()
+        out[_name(path)] = Blob(mode, sha)
+    return out
+
+
+def _on_disk(at: Path, tree: Path, path: str) -> Blob | None:
+    """The file ``at`` as git would store it under ``path`` (its line ends and filters applied)."""
+    if at.is_symlink():
+        data, mode, how = bytes(at.readlink()), LINK, "--no-filters"
+    elif at.is_file():
+        data, mode = at.read_bytes(), EXECUTABLE if at.stat().st_mode & 0o100 else PLAIN
+        how = f"--path={path}"
+    else:
+        return None
+    return Blob(mode, _git(tree, "hash-object", "-w", how, "--stdin", input=data).out)
+
+
+def _in_the_way(path: str, wanted: set[str]) -> bool:
+    """Whether a file at ``path`` stands where one of ``wanted`` goes: at it, above it or below it."""
+    return (
+        path in wanted
+        or any(str(p) in wanted for p in Path(path).parents)
+        or any(w.startswith(f"{path}/") for w in wanted)
+    )
+
+
+def _found(tree: Path, base: str) -> list[File]:
+    """The files to set aside before ``base`` is merged in."""
+    head, staged = _commit(tree, "HEAD"), _index(tree)
+    changed = _diff(tree, "HEAD") | _diff(tree, "--cached", "HEAD")
+    wanted = changed & set(head) | _diff(tree, "HEAD", base)
+    loose = _names(tree, "ls-files", "--others", "--exclude-standard")
+    changed |= {p for p in loose if _in_the_way(p, wanted)}
+    if nested := sorted(p for p in changed if p.endswith("/")):
+        raise SetAsideError(f"a repository of its own is in the way of the merge: {nested[0]}")
+    return [
+        File(p, head.get(p), staged.get(p), _on_disk(tree / p, tree, p)) for p in sorted(changed)
+    ]
+
+
+def _new_folder(home: Path, tree: Path) -> Path:
+    fsio.ensure_ignored_dir(home, comment="work set aside or moved here by ddflow")
+    name, serial = f"sync-{safe_name(tree.name)}-{CK.compact_at()[:15]}Z", 1
+    while True:
+        folder = home / (name if serial == 1 else f"{name}-{serial}")
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            serial += 1
+
+
+def _move(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fsio.move(src, dst)
+
+
+def _drop_empty(folder: Path, top: Path) -> None:
+    """Remove ``folder`` and the folders above it, below ``top``, that hold nothing any more."""
+    while folder != top and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        folder = folder.parent
+
+
+def _clear(at: Path) -> None:
+    """Remove ``at`` when it is a folder that holds no file, only folders like it."""
+    if at.is_dir() and not at.is_symlink():
+        for inner in list(at.iterdir()):
+            _clear(inner)
+        _drop_empty(at, at.parent)
+
+
+def away(tree: Path, base: str, home: Path) -> Aside | None:
+    """Move the uncommitted work of ``tree`` into a new folder under ``home`` and leave the tree as
+    its commit has it; None when there is none. Raises `SetAsideError`, with the work put back."""
+    try:
+        files = _found(tree, base)
+    except (G.GitError, OSError) as exc:
+        raise SetAsideError(str(exc)) from exc
+    if not files:
+        return None
+    aside = Aside(Path(), files)
+    try:
+        aside.folder = _new_folder(home, tree)
+        _describe(aside, tree)
+        for f in files:
+            if f.here is not None:
+                _move(tree / f.path, aside.folder / "files" / f.path)
+                _drop_empty((tree / f.path).parent, tree)
+        for f in files:
+            _clear(tree / f.path)
+        _checkout(tree, [f for f in files if f.head or f.staged])
+    except (G.GitError, OSError) as exc:
+        left = _undo(aside, tree) if aside.folder.name else []
+        where = (
+            f"; {', '.join(left)} could not be put back and stay in {aside.folder}" if left else ""
+        )
+        raise SetAsideError(f"{exc}{where}") from exc
+    return aside
+
+
+def _undo(aside: Aside, tree: Path) -> list[str]:
+    """Take back an `away` that failed on its way: the files that could not be, which stay."""
+    for f in aside.files:
+        at, saved = tree / f.path, aside.folder / "files" / f.path
+        try:
+            if _is_there(saved):
+                _move(saved, at)
+            elif f.here is None and not at.is_dir():
+                fsio.unlink(at, missing_ok=True)
+        except OSError:
+            aside.kept.append(f.path)
+    try:
+        _stage(tree, {f.path: f.staged for f in aside.files})
+    except (G.GitError, OSError):
+        aside.kept = [f.path for f in aside.files if f.staged != f.head or f.path in aside.kept]
+    return _close(aside, tree)
+
+
+def _close(aside: Aside, tree: Path) -> list[str]:
+    """Remove the folder and its ref when every file went back; the files that did not."""
+    if not aside.kept:
+        G.delete_ref(tree, REF_PREFIX + aside.folder.name)
+        fsio.rmtree(aside.folder)
+    return aside.kept
+
+
+def _describe(aside: Aside, tree: Path) -> None:
+    head = _git(tree, "rev-parse", "HEAD").out
+    ref = REF_PREFIX + aside.folder.name
+    G.set_ref(tree, ref, head)
+    body = {
+        "item": tree.name,
+        "tree": str(tree),
+        "saved_at": CK.now_iso(timespec="seconds"),
+        "head": head,
+        "ref": ref,
+        "files": [f.row() for f in aside.files],
+        "restore": [
+            "uncommitted work that `ddflow sync --keep-local` set aside and did not put back",
+            "files/ holds each file as it was in the tree, staged/ what was staged of it",
+            "a file whose `tree` is null had been deleted; `head` is the commit it was changed from",
+        ],
+    }
+    fsio.atomic_write(aside.folder / MANIFEST, json.dumps(body, indent=2) + "\n")
+    staged = {f.path: f.staged for f in aside.files if f.staged and f.staged != f.head}
+    blobs = G.read_blobs(tree, sorted({b.sha for b in staged.values() if b.mode != SUBMODULE}))
+    for path, blob in staged.items():
+        if blob.sha in blobs:
+            _write(aside.folder / "staged" / path, blobs[blob.sha], blob.mode)
+
+
+def _write(at: Path, data: bytes, mode: str) -> None:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    if mode == LINK:
+        at.unlink(missing_ok=True)
+        at.symlink_to(_name(data))
+        return
+    at.write_bytes(data)
+    at.chmod(at.stat().st_mode | 0o111 if mode == EXECUTABLE else at.stat().st_mode & ~0o111)
+
+
+def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
+    if blobs:
+        none = f"0 {'0' * len(_git(tree, 'rev-parse', 'HEAD').out)}"
+        lines = (
+            _raw(f"{b.mode} {b.sha}\t{p}\0" if b else f"{none}\t{p}\0") for p, b in blobs.items()
+        )
+        _git(tree, "update-index", "-z", "--index-info", input=b"".join(lines))
+
+
+def _checkout(tree: Path, files: list[File]) -> None:
+    """Index and tree as the commit has these ``files``, which are gone from the tree."""
+    _stage(tree, {f.path: f.head for f in files})
+    names = b"".join(_raw(f"{f.path}\0") for f in files if f.head)
+    if names:
+        _git(tree, "checkout-index", "--index", "-z", "--stdin", input=names)
+
+
+def _merged(tree: Path, path: str, base: Blob | None, mine: Blob | None, new: Blob | None):
+    """What becomes of a file that was ``base``, is ``mine`` here and ``new`` after the merge."""
+    if mine in (base, new):
+        return new
+    if new == base:
+        return mine
+    if not (base and mine and new) or {base.mode, mine.mode, new.mode} - {PLAIN, EXECUTABLE}:
+        raise _Conflict
+    blobs = G.read_blobs(tree, sorted({base.sha, mine.sha, new.sha}))
+    three = (blobs[mine.sha], blobs[base.sha], blobs[new.sha])
+    driver = _git(tree, "check-attr", "merge", "--", path).out.rsplit(": ", 1)[-1]
+    if driver == "pinsregen":
+        data, conflicted = merge_pin_text(*three)
+    else:
+        code, data = _merge_file(three, *(["--union"] if driver == "union" else []))
+        conflicted = code != 0
+    if conflicted:
+        raise _Conflict
+    sha = _git(tree, "hash-object", "-w", "--no-filters", "--stdin", input=data).out
+    return Blob(mine.mode if mine.mode != base.mode else new.mode, sha)
+
+
+def back(aside: Aside, tree: Path) -> list[str]:
+    """Put the work back into ``tree``, whatever its commit is now. The files that did not go back,
+    which stay in the folder; without any, the folder and its ref are gone."""
+    try:
+        now = _commit(tree, "HEAD")
+        touched = _diff(tree, "HEAD")
+    except (G.GitError, OSError):
+        aside.kept = [f.path for f in aside.files]
+        return aside.kept
+    stage: dict[str, Blob | None] = {}
+    # a folder can stand where a file was: what goes away first makes room for what comes
+    for f in sorted(aside.files, key=lambda f: f.here is not None):
+        try:
+            staged = _back_one(aside.folder, tree, f, now.get(f.path), f.path in touched)
+        except (_Conflict, G.GitError, OSError):
+            aside.kept.append(f.path)
+            continue
+        if staged != now.get(f.path):
+            stage[f.path] = staged
+    aside.kept.sort()
+    try:
+        _stage(tree, stage)
+    except (
+        G.GitError,
+        OSError,
+    ):  # every file is back, but not what was staged: say so by keeping it
+        aside.kept = sorted({*aside.kept, *stage})
+    for f in aside.files:
+        if f.path not in aside.kept:  # what is left in the folder is what did not go back
+            for at in (aside.folder / "files" / f.path, aside.folder / "staged" / f.path):
+                if at.is_symlink() or at.is_file():  # a folder there holds another file's copy
+                    fsio.unlink(at)
+    return _close(aside, tree)
+
+
+def _back_one(folder: Path, tree: Path, f: File, new: Blob | None, touched: bool) -> Blob | None:
+    """Put one file back; what is to be staged of it. Raises before it changes a file."""
+    at, saved = tree / f.path, folder / "files" / f.path
+    here = _merged(tree, f.path, f.head, f.here, new)
+    staged = _merged(tree, f.path, f.head, f.staged, new)
+    if here == new:
+        return staged
+    _clear(at)
+    if touched or (new is None and _is_there(at)):
+        raise _Conflict  # written since the merge put it there
+    if here is None:
+        fsio.unlink(at)
+        _drop_empty(at.parent, tree)
+    elif here == f.here:
+        _move(saved, at)
+    else:
+        text = _git(tree, "cat-file", "--filters", f"--path={f.path}", here.sha, binary=True)
+        _write(at, text.out_bytes or b"", here.mode)
+    return staged
