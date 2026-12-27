@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 from test_bug_fixed_landed import _item, _landed_elsewhere
 from test_bug_regression_verified import FAILS_FIRST, _commit
@@ -104,7 +105,7 @@ def test_other_needs_stay_and_none_is_named_twice(repo, stuck):
 
 def _inner_commit_of_a_merge(repo: Path) -> str:
     """The fix is one commit of a branch that is merged; HEAD is the merge."""
-    run_cli(repo, "init")
+    installed_project(repo)
     (repo / "src.py").write_text("def f():\n    return 1\n")
     run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
     _commit(repo, "src")
