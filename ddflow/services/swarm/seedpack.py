@@ -210,14 +210,24 @@ def _fill(
         lines.setdefault(name, {})[i] = got
         return cost + len(got)
 
-    def whole(name: str) -> int:
-        recs, cap = pools[name]
-        return len(fence_line(_KIND[name], recs[0], red, cap, sys.maxsize) or "") + _head(name)
+    def size(name: str, body: int) -> int:
+        recs, _cap = pools[name]
+        return len(fence_line(_KIND[name], recs[0], red, body, sys.maxsize) or "") + _head(name)
 
-    # the shortest first, so what it leaves of its share goes to the longer ones
-    first = sorted((n for n in _REST if n != "handoff" and pools[n][0]), key=whole)
+    # in priority order, the first entries whose smallest form fits beside each other
+    least: dict[str, int] = {}
+    for name in _REST:
+        if name != "handoff" and pools[name][0]:
+            bare = size(name, 0)
+            if sum(least.values()) + bare <= room:
+                least[name] = bare
+    # each gets that and a fair share of the rest; the shortest first leaves more to the longer
+    extra = room - sum(least.values())
+    first = sorted(least, key=lambda n: size(n, pools[n][1]) - least[n])
     for left, name in zip(range(len(first), 0, -1), first, strict=True):
-        room -= place(name, 0, room // left)
+        took = place(name, 0, least[name] + extra // left)
+        extra -= took - least[name]
+        room -= took
     for name in ORDER:
         for i, rec in enumerate(pools.get(name, ((), 0))[0]):
             if i in lines.get(name, {}):

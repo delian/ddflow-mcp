@@ -156,3 +156,26 @@ def test_a_short_word_the_item_shares_with_a_lesson_is_enough(tmp_path):
     log.add("task.added", "X-1", "lead", T0 - 1, title="Fix CI", body="", globs=[], needs=[])
     log.add("lesson.recorded", "L-1", "lead", T0, title="CI runners", rule="pin them")
     assert [x.id for x in _input(log, tmp_path).lessons] == ["L-1"]
+
+
+def _line(name: str, rec: S.Rec, body: int) -> int:
+    return len(S.fence_line(S._KIND[name], rec, str, body, 10**9)) + S._head(name)
+
+
+@pytest.mark.parametrize("spare", [0, 1, 20, 60])
+def test_a_first_entry_that_fits_in_priority_order_is_never_lost_to_the_fair_share(spare):
+    d = S.Rec("D-" + "1" * 40, "", "x" * 80, trust="operator")  # the longest smallest form
+    r = S.Rec("r", "", "y" * 10)
+    pools = {"decisions": ((d,), 600), "rules": ((r,), 600), "lessons": ((), 600)}
+    room = _line("decisions", d, 0) + spare
+    lines, dropped = S._fill(pools, room, str)
+    assert "decisions" in lines and d.id not in dropped
+
+
+def test_a_later_entry_never_takes_the_room_of_a_first_one():
+    d0, d1 = (S.Rec(f"D-{n}", "", "x" * 400, trust="operator") for n in range(2))
+    r = S.Rec("r-1", "", "y" * 400)
+    pools = {"decisions": ((d0, d1), 600), "rules": ((r,), 600), "lessons": ((), 600)}
+    room = _line("rules", r, 0) + _line("decisions", d0, 0) + 5
+    lines, dropped = S._fill(pools, room, str)
+    assert set(lines) == {"decisions", "rules"} and dropped == ["D-1"]
