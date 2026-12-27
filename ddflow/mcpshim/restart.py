@@ -323,6 +323,8 @@ class Restart:
                     "watching": a.watching,
                     "unacknowledged": a.unacknowledged,
                     "subs": [[cid, dict(on)] for cid, on in a.subs.items()],
+                    # (left out when not known, as by a shim older than this field)
+                    **({} if a.offered is None else {"offered": a.offered}),
                 },
             }
 
@@ -352,6 +354,7 @@ class Restart:
         self.told, self.done = data["digest"], deque(float(t) for t in data["done"])
         a.modern, a.info, a.session = bool(ann["modern"]), dict(ann["info"]), ann["session"]
         a.watching, a.unacknowledged = bool(ann["watching"]), bool(ann["unacknowledged"])
+        a.offered = ann["offered"] if isinstance(ann.get("offered"), bool) else None
         a.subs = streams
 
     def intercept(self, msg: dict[str, Any]) -> bool:

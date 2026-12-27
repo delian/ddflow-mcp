@@ -164,6 +164,8 @@ class Announcer:
             store, silent_sessions=int(lim.get("observe_silent_sessions", 2))
         )
         self.session = secrets.token_hex(8)
+        #: `capabilities.tools.listChanged` of the `initialize` answer; None: it did not say.
+        self.offered: bool | None = None
         self.lock = threading.RLock()
         self.modern = False
         self.info: dict[str, Any] = {}
@@ -176,8 +178,9 @@ class Announcer:
 
     @property
     def enabled(self) -> bool:
-        """`[mcp].announce_list_changed`, as the newest worker told it."""
-        return bool(self.shim.lim.get("announce", 1))
+        """`[mcp].announce_list_changed`, as the newest worker told it; but a client that was told at
+        `initialize` that it would hear nothing hears nothing on this connection."""
+        return self.offered is not False and bool(self.shim.lim.get("announce", 1))
 
     # -- the client's capability --------------------------------------------------------------
 

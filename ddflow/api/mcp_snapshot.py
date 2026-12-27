@@ -19,12 +19,16 @@ from ..infra import fsio
 from ..mcpshim import snapshot as shim_snapshot
 from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
 
+#: How long a writer waits for another. A snapshot that is not written costs one slower handshake.
+LOCK_S = 5.0
+
 
 def write(repo: Path | str, text: str) -> Path:
     """Replace the snapshot of `repo` with `text`; returns the path written."""
     target = shim_snapshot.path(repo)
     fsio.ensure_ignored_dir(target.parent, comment="ddflow machine-local state: never committed")
-    fsio.replace_text(target, text)
+    with fsio.file_lock(fsio.lock_path_for(target), LOCK_S):  # `refresh_limits` reads, then writes
+        fsio.replace_text(target, text)
     return target
 
 
@@ -61,13 +65,23 @@ def limits(repo: Path | str) -> dict[str, Any]:
 
 
 def refresh_limits(repo: Path | str) -> bool:
-    """Bring the settings in the snapshot up to date, and nothing else in it. True when it wrote.
-    Never raises: without it the next whole snapshot has them."""
+    """Bring the settings in the snapshot up to date, and nothing else in it. True when it changed
+    something. When `announce_list_changed` is among them the snapshot goes instead: the
+    capabilities in it say the same to the client, and only a server can write those. Never raises:
+    without it the next whole snapshot has the settings."""
+    target = shim_snapshot.path(repo)
     try:
-        data, now = shim_snapshot.read(repo), limits(repo)
-        if data is None or not now or data.get("limits") == now:
+        if not target.is_file():
             return False
-        write(repo, shim_snapshot.dumps({**data, "limits": now}))
+        with fsio.file_lock(fsio.lock_path_for(target), LOCK_S):
+            now, data = limits(repo), shim_snapshot.read(repo)
+            was = data.get("limits") if data else None
+            if data is None or not now or was == now:
+                return False
+            if not isinstance(was, dict) or was.get("announce") != now["announce"]:
+                target.unlink()
+            else:
+                fsio.replace_text(target, shim_snapshot.dumps({**data, "limits": now}))
     except (OSError, ValueError, TypeError):
         return False
     return True

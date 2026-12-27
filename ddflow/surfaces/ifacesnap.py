@@ -90,6 +90,7 @@ def write(server: Any, *, instructions: str) -> bool:
         raise ValueError(f"the interface snapshot would not reproduce: {', '.join(wrong)}")
     data["written_at"] = round(time.time(), 3)
     mcp_snapshot.write(server.repo, S.dumps(data))
+    mcp_snapshot.refresh_limits(server.repo)  # a setting may have changed since `build`
     return True
 
 

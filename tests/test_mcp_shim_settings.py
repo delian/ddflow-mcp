@@ -6,10 +6,12 @@ read from the record it keeps (`mcpshim.stale`)."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -40,7 +42,7 @@ def proj(repo, monkeypatch):
     return repo
 
 
-def work(repo) -> dict:
+def work(repo, seen: dict | None = None) -> dict:
     """One connection that makes a call; what its shim says it goes by, before it ends."""
     proc = subprocess.Popen(
         [sys.executable, "-P", "-m", "ddflow.mcpshim.shim", "--repo", str(repo)],
@@ -52,8 +54,10 @@ def work(repo) -> dict:
         msg = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
         proc.stdin.write(json.dumps(msg) + "\n")
         proc.stdin.flush()
-        while json.loads(proc.stdout.readline()).get("id") != rid:
+        while (got := json.loads(proc.stdout.readline())).get("id") != rid:
             pass
+        if seen is not None:
+            seen[rid] = got["result"]
 
     try:
         client = {"name": "kilo", "version": "9"}
@@ -149,6 +153,101 @@ def test_only_the_limits_of_a_snapshot_are_replaced(proj):
     assert {k: v for k, v in new.items() if k != "limits"} == {
         k: v for k, v in old.items() if k != "limits"
     }
+
+
+def offers(repo) -> bool:
+    """Whether a new connection is told, at `initialize`, that it will hear of changed tools."""
+    seen = {}
+    work(repo, seen)
+    return seen[1]["capabilities"]["tools"]["listChanged"]
+
+
+def test_what_is_offered_follows_the_setting_of_announcing(proj):
+    """The snapshot says it twice: in the settings, and to the client in the capabilities."""
+    assert offers(proj)
+    run_cli(proj, "config", "mcp.announce_list_changed", "false", "--local")
+    assert not offers(proj)
+    run_cli(proj, "config", "mcp.announce_list_changed", "true", "--local")
+    assert offers(proj)
+
+
+def test_a_whole_snapshot_written_meanwhile_is_not_lost(proj, monkeypatch):
+    by_hand(proj, "auto")
+    real, reading, done = MS.limits, threading.Event(), []
+
+    def slow(repo):
+        reading.set()
+        time.sleep(0.4)
+        return real(repo)
+
+    monkeypatch.setattr(MS, "limits", slow)
+    partial = threading.Thread(target=MS.refresh_limits, args=(proj,))
+    partial.start()
+    assert reading.wait(10)
+    newer = {**S.read(proj), "instructions": "newer"}
+    whole = threading.Thread(target=lambda: done.append(MS.write(proj, S.dumps(newer))))
+    whole.start()
+    partial.join(20)
+    whole.join(20)
+    monkeypatch.undo()
+    assert done and S.read(proj)["instructions"] == "newer"
+    MS.refresh_limits(proj)
+    assert cached(proj) == L.RESTART_AUTO and S.read(proj)["instructions"] == "newer"
+
+
+def test_a_whole_snapshot_ends_with_the_settings_of_now(proj, monkeypatch):
+    """It was built before the setting changed, and is written after."""
+    from ddflow.surfaces import ifacesnap
+    from ddflow.surfaces.mcp import Server
+
+    real = ifacesnap.build
+
+    def build(server, **kw):
+        data = real(server, **kw)
+        by_hand(proj, "auto")
+        return data
+
+    monkeypatch.setattr(ifacesnap, "build", build)
+    ifacesnap.write(Server(proj), instructions="x")
+    assert cached(proj) == L.RESTART_AUTO
+
+
+def initialized(tmp_path, offered):
+    from ddflow.mcpshim import announce as A
+
+    shim = a_shim(tmp_path, announce=int(offered is not False))
+    shim.out = io.StringIO()
+    a = A.of(shim)
+    tools = {} if offered is None else {"listChanged": offered}
+    caps = {"tools": tools}
+    shim.write(
+        {"id": 1, "result": {"protocolVersion": "x", "serverInfo": {}, "capabilities": caps}}
+    )
+    return shim, a
+
+
+def test_a_connection_is_not_told_of_what_it_was_not_offered(tmp_path):
+    shim, a = initialized(tmp_path, False)
+    greet(shim, {"announce": 1})
+    assert not a.enabled, "it was told at the start that it would hear nothing"
+    shim, a = initialized(tmp_path, True)
+    greet(shim, {"announce": 1})
+    assert a.enabled
+    shim, a = initialized(tmp_path, None)
+    assert a.enabled, "a server that does not say: the setting decides"
+
+
+@pytest.mark.parametrize("offered", [True, False, None])
+def test_a_restart_in_place_carries_what_was_offered(tmp_path, offered):
+    old, _a = initialized(tmp_path, offered)
+    state = json.loads(RS.dumps(old.restart.state()))
+    new = a_shim(tmp_path)
+    new.restart.adopt(state)
+    assert json.loads(RS.dumps(new.restart.state())) == state, "else the restart is refused"
+    greet(new, {"announce": 1})
+    from ddflow.mcpshim import announce as A
+
+    assert A.of(new).enabled == (offered is not False)
 
 
 def test_no_snapshot_or_a_damaged_one_is_no_failure(proj):
