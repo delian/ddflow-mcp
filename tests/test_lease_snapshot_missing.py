@@ -5,10 +5,9 @@ claim from the very first one (operator, Q39f9e551ec). ``locks.snapshot = off`` 
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 from _cli_helpers import run_cli
+from _templates import installed_project
 
 from ddflow.core import leasesnap as H
 from ddflow.services.swarm import lanehooks_check as CK
@@ -16,19 +15,7 @@ from ddflow.services.swarm import lanehooks_check as CK
 
 @pytest.fixture
 def repo(tmp_path):
-    root = tmp_path / "repo"
-    root.mkdir()
-    for argv in (
-        ["init", "-q", "-b", "main"],
-        ["config", "user.email", "t@example.invalid"],
-        ["config", "user.name", "t"],
-    ):
-        subprocess.run(["git", "-C", str(root), *argv], check=True)
-    (root / "a.txt").write_text("a\n")
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(root), "commit", "-qm", "init"], check=True)
-    assert run_cli(root, "init")[0] == 0
-    return root
+    return installed_project(tmp_path / "repo")
 
 
 def _write(repo, path, agent="bot"):
