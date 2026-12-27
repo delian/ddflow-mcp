@@ -4,15 +4,21 @@
 it needs the list the client has, and after an upgrade the code that gave it is gone from disk. So
 the shim keeps every full `tools/list` answer beside its record (`stale.hold`), with the client's
 name and version, the `[mcp]` settings its environment gives it, and whether the client is told of
-a change. The connection's id says whose it is. Stdlib only; a failure to keep it is never the
+a change. The connection's id says whose it is.
+
+It is the list the client USES, not the last one sent: a client that keeps the old schema of a tool
+it knows (`clients.Entry.adopts_schema`) has the entry it was first given, until it starts anew.
+Whether a client of the 2026-07-28 protocol is told of a change depends on its subscription of the
+moment, so that is noted when it changes (`listening`). Stdlib only; a failure to keep it is never the
 client's problem: that server's tools are then said to be not compared.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
-from . import announce as A
+from . import clients as C
 from . import stale as ST
 from .writing import write_json
 
@@ -33,17 +39,34 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
         return
     if "nextCursor" in result:
         return ST.hold(shim.repo, None)  # a page: ddflow sends none, and a part would mislead
-    a = A.of(shim)
-    info = a.client_info()
+    a = vars(shim).get("announcer")  # there from the client's first message on
+    if a is None:
+        return ST.hold(shim.repo, None)
+    info = {k: str(a.client_info().get(k, ""))[:80] for k in ("name", "version")}
+    row, tools = C.lookup(info), result["tools"]
+    if row is not None and not row.adopts_schema and (before := _own(shim)):
+        knew = {t["name"]: t for t in before["tools"]}
+        tools = [knew.get(t.get("name"), t) for t in tools]
     ST.hold(
         shim.repo,
         {
             "connection": shim.connection,
-            "client": {k: str(info.get(k, ""))[:80] for k in ("name", "version")},
+            "client": info,
             "env": {k: v for k, v in (shim.env or {}).items() if k.startswith(ENV)},
             "modern": a.modern,
             "protocol": shim.protocol,  # what it negotiated: older ones get another list
             "announce": a.enabled,
-            "tools": result["tools"],
+            "listening": a.listening_tools(),
+            "tools": tools,
         },
     )
+
+
+def _own(shim: Any) -> dict[str, Any] | None:
+    return ST.held(shim.repo, {"pid": os.getpid(), "connection": shim.connection})
+
+
+def listening(shim: Any, on: bool) -> None:
+    """The client subscribed to changes of the tools, or ended that."""
+    if (data := _own(shim)) and data["listening"] != on:
+        ST.hold(shim.repo, {**data, "listening": on})

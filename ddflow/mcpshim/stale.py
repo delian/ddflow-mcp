@@ -311,7 +311,7 @@ def held(repo: Path | str, rec: dict) -> dict | None:
         isinstance(data, dict)
         and bool(rec.get("connection"))
         and data.get("connection") == rec["connection"]
-        and all(isinstance(data.get(k), bool) for k in ("modern", "announce"))
+        and all(isinstance(data.get(k), bool) for k in ("modern", "announce", "listening"))
         and isinstance(data.get("protocol"), str)
         and all(_texts(data.get(k)) for k in ("client", "env"))
         and isinstance(data.get("tools"), list)

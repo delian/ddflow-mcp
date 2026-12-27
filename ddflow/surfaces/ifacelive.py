@@ -6,7 +6,8 @@ one this code gives the same client with the same settings, and puts both and th
 capability to `ifacedigest.classify`. Reads only.
 
 The capability is judged now, not when the list was kept: a runtime observation counts before the
-client table (`clients.capability`). A client that ddflow does not tell of changes
+client table (`clients.capability`). A client of the 2026-07-28 protocol is told exactly while it is
+subscribed, so there the subscription decides alone. A client that ddflow does not tell of changes
 ([mcp].announce_list_changed off) lists nothing again, whatever it could do.
 Prompts are not compared.
 """
@@ -48,6 +49,8 @@ def tools(repo: Path, held: dict[str, Any]) -> list[dict[str, Any]]:
 def _capability(repo: Path, cfg: Config, held: dict[str, Any]) -> str:
     if not held["announce"]:
         return D.IGNORES
+    if held["modern"]:  # it is sent nothing that it did not subscribe to on this connection
+        return D.HONOURS if held["listening"] else D.IGNORES
     rows, days = cfg.mcp.observe_cache_rows, cfg.mcp.observe_cache_days
     store = CS.FileStore(CS.path(repo), max_age_days=days) if rows > 0 else None
     return C.capability(held["client"], observed=Observations(store).state(held["client"]))
@@ -74,6 +77,8 @@ def _why(v: D.Verdict, held: dict[str, Any], able: str) -> str:
     }[able]
     if not held["announce"]:
         how = "is not told of changes ([mcp].announce_list_changed is off)"
+    elif held["modern"] and able == D.IGNORES:
+        how = "did not subscribe to changes, so it is not told"
     return f"its client {how}: {_named(v.reasons[1:])}"
 
 

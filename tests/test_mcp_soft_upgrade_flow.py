@@ -72,6 +72,7 @@ def test_a_restart_in_place_keeps_what_the_client_holds(client):
         "modern": False,
         "announce": True,
         "protocol": "",
+        "listening": False,
     }  # (the fixture's worker lists no tools)
     (c.repo / ST.REGISTRY / f"{c.proc.pid}.tools").write_text(json.dumps(kept))
     before = ST.held(c.repo, c.record())

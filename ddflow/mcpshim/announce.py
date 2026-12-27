@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import clients as C
 from . import clientstore as CS
+from . import held as H
 from .wire import log
 
 if TYPE_CHECKING:
@@ -206,6 +207,7 @@ class Announcer:
         elif "id" not in msg and method == "notifications/cancelled" and isinstance(params, dict):
             with self.lock:
                 self.subs.pop(params.get("requestId"), None)
+            H.listening(self.shim, self.listening_tools())
         return False
 
     def listen(self, cid: Any, params: Any, modern: bool) -> None:
@@ -242,6 +244,7 @@ class Announcer:
                 "params": {"notifications": agreed, "_meta": {SUB_ID: cid}},
             }
         )
+        H.listening(self.shim, self.listening_tools())
         if tools:
             self.observations.listen(self.client_info())
 

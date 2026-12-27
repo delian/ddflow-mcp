@@ -8,6 +8,7 @@ changing the kept list, as if the running server were the older one."""
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import subprocess
@@ -163,7 +164,8 @@ def kept(repo, info, change=lambda tools: tools):
         IL.tools(repo, {"client": info, "env": {}, "modern": False, "protocol": ""})
     )
     return {
-        "client": info, "env": {}, "modern": False, "protocol": "", "announce": True, "tools": change(tools) or tools
+        "client": info, "env": {}, "modern": False, "protocol": "", "announce": True,
+        "listening": False, "tools": change(tools) or tools
     }  # fmt: skip
 
 
@@ -212,6 +214,64 @@ def test_a_client_that_is_not_told_does_not_list_again(proj):
     old = {**kept(proj, HONOURS, removed), "announce": False}
     got = IL.view(proj)(old)
     assert got["kind"] == "hard" and "not told" in got["why"]
+
+
+@pytest.mark.parametrize("listening", [True, False])
+@pytest.mark.parametrize("info", [NOBODY, HONOURS, IGNORES])
+def test_a_client_of_the_new_protocol_is_told_while_it_subscribes(proj, info, listening):
+    """Whatever the table or an earlier session says: it is sent nothing it did not ask for."""
+    seen = A.Observations(CS.FileStore(CS.path(proj)))
+    seen.listen(info)
+    old = {**kept(proj, info, removed), "modern": True, "listening": listening}
+    got = IL.view(proj)(old)
+    assert (got["kind"], got["rung"]) == (("soft", 2) if listening else ("hard", 5)), got
+    assert listening or "did not subscribe" in got["why"]
+
+
+def fake_shim(repo, info):
+    shim = SH.Shim(repo, ["-"], env={})
+    shim.out = io.StringIO()
+    shim.client_info = dict(info)
+    A.of(shim)
+    return shim
+
+
+def own(shim):
+    return ST.held(shim.repo, {"pid": os.getpid(), "connection": shim.connection})
+
+
+def tool(name, *required):
+    return {"name": name, "inputSchema": {"type": "object", "required": list(required)}}
+
+
+@pytest.mark.parametrize(("info", "keeps"), [(KEEPS_SCHEMA, True), (HONOURS, False)])
+def test_a_list_given_again_does_not_change_what_such_a_client_kept(proj, info, keeps):
+    """Claude Code lists again when told, takes new tools and drops old ones, but goes on using the
+    schema it had for a tool it knows: only a new session replaces it."""
+    shim = fake_shim(proj, info)
+    shim.write({"id": 1, "result": {"tools": [tool("a"), tool("b")]}})
+    shim.write({"id": 2, "result": {"tools": [tool("a", "x"), tool("c")]}})
+    want = [tool("a") if keeps else tool("a", "x"), tool("c")]
+    assert own(shim)["tools"] == want
+    shim.write({"id": 3, "result": {"tools": [tool("a", "x"), tool("c")]}})
+    assert own(shim)["tools"] == want, "asking twice changes nothing"
+    shim.write({"id": 4, "result": {"protocolVersion": "2025-06-18", "serverInfo": {}}})
+    shim.write({"id": 5, "result": {"tools": [tool("a", "x")]}})
+    assert own(shim)["tools"] == [tool("a", "x")], "a new session starts anew"
+
+
+def test_the_subscription_of_now_is_kept_not_the_one_of_the_list(proj):
+    shim = fake_shim(proj, NOBODY)
+    a = A.of(shim)
+    meta = {**MODERN, "io.modelcontextprotocol/clientInfo": NOBODY}
+    a.intercept({"id": 1, "method": "tools/list", "params": {"_meta": meta}})
+    shim.write({"id": 1, "result": {"tools": [tool("a")]}})
+    assert own(shim)["modern"] and not own(shim)["listening"]
+    ask = {"_meta": meta, "notifications": {"toolsListChanged": True}}
+    a.intercept({"id": 2, "method": "subscriptions/listen", "params": ask})
+    assert own(shim)["listening"] and own(shim)["tools"] == [tool("a")]
+    a.intercept({"method": "notifications/cancelled", "params": {"requestId": 2}})
+    assert not own(shim)["listening"]
 
 
 def test_the_two_wrong_answers(proj):
@@ -307,7 +367,7 @@ def test_a_list_too_big_to_keep_is_not_kept(proj, monkeypatch):
 
 
 def test_a_part_of_a_list_is_not_taken_for_the_list(proj):
-    shim = SH.Shim(proj, ["-"], env={})
+    shim = fake_shim(proj, NOBODY)
     H._told(shim, {"tools": []})
     assert list((proj / ST.REGISTRY).glob("*.tools"))
     H._told(shim, {"tools": [], "nextCursor": "2"})
