@@ -25,8 +25,9 @@ from ._decls import (
     strictest,
 )
 from ._env import apply as _apply_env
-from ._errors import InvalidValue
+from ._errors import InvalidValue, Misplaced
 from ._packaged import apply_packaged
+from ._repair import leave_out
 from ._tree import _is_code_tree
 from ._warn import _dropped_list_entries, _warn_dropped, _warn_unknown
 
@@ -372,7 +373,10 @@ class Config(_SectionFields):
                     continue
                 if knob not in known:
                     raise ValueError(f"unknown knob '{sec}.{knob}'. Known: {sorted(known)}")
-                self._apply_knob(sec, knob, raw, source, soft(key), layer=layer)
+                try:
+                    self._apply_knob(sec, knob, raw, source, soft(key), layer=layer)
+                except InvalidValue as exc:
+                    leave_out(exc, key, source, soft(key))
 
     def _take_format(self, data: dict[str, Any], source: str, lenient: bool) -> dict[str, Any]:
         """``data`` without its top-level `format = N`, which is not a section. A file layer
@@ -403,7 +407,7 @@ class Config(_SectionFields):
         value = _coerce_layer_knob(sec, knob, raw, typ, lenient, source)
         if key in _OPERATOR_ONLY and (source == "file" or layer == "file"):
             if why := _operator_only_refusal(sec, knob, key):
-                raise InvalidValue(why)
+                raise Misplaced(why)
         written = value  # what THIS layer says, before any merge: what a note names
         value = _merge_layer(key, getattr(target, knob), value)
         ignored: list[str] = []
