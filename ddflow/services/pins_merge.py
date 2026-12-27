@@ -41,8 +41,11 @@ def merge_driver(paths: str | list[str]) -> int:
         return 0
     if not merge_into(Path(ours), Path(base), Path(theirs)):
         return 0
-    if to_regenerate(Path(ours).read_text(encoding="utf-8", errors="replace")):
-        _say(f"both sides reworded {SETTLE}")
+    text = Path(ours).read_text(encoding="utf-8", errors="replace")
+    if to_regenerate(text):
+        _say(f"both sides changed {SETTLE}")
+    elif "<<<<<<< " not in text:
+        _say("git could not merge a pin file: it holds our side only, merge theirs by hand")
     return 1
 
 

@@ -104,6 +104,48 @@ def test_a_block_whose_markers_share_a_line_is_kept_whole_as_ours(page):
     assert T.merge_pin_text(*three) == (page.format("ours").encode(), False)
 
 
+def _crlf(text: str) -> bytes:
+    return text.replace("\n", "\r\n").encode()
+
+
+@pytest.mark.parametrize("theirs_too", [True, False], ids=["both", "ours only"])
+def test_a_file_with_windows_line_ends_is_merged_too_and_keeps_them(theirs_too):
+    ours, theirs = _page(BASE | {"a.new": "x"}), _page(BASE | {"c.new": "y"})
+    end = _crlf if theirs_too else str.encode
+    out, conflicted = T.merge_pin_text(_crlf(ours), end(_page(BASE)), end(theirs))
+    assert (out, conflicted) == (_crlf(_page(BASE | {"a.new": "x", "c.new": "y"})), False)
+
+
+def test_a_conflict_in_a_file_with_windows_line_ends_is_one(tmp_path):
+    three = (_page(BASE, x) for x in ("Ours.", "Prose.", "Theirs."))
+    out, conflicted = T.merge_pin_text(*map(_crlf, three))
+    assert conflicted and b"Ours." in out and b"Theirs." in out
+    three = [_text(f"{x} words.", *HEAD, "| `a` | 1 |") for x in ("Our", "The", "Their")]
+    out, conflicted = T.merge_pin_text(*map(_crlf, three))
+    assert conflicted and T.to_regenerate(out.decode().replace("\r\n", "\n"))
+    (tmp_path / "README.md").write_bytes(out)
+    (settled,) = CF.settle_files(tmp_path, ["README.md"])  # as `pins regenerate` reads it
+    assert settled.refused == [] and settled.text == three[0]
+
+
+@pytest.mark.parametrize("failing", [1, 2], ids=["the prose", "the block"])
+def test_a_merge_that_git_could_not_run_is_no_clean_merge(failing, monkeypatch, tmp_path, capsys):
+    real, calls = T._merge_file, []
+
+    def merge_file(*a):
+        calls.append(a)
+        return (-1, b"") if len(calls) == failing else real(*a)
+
+    monkeypatch.setattr(T, "_merge_file", merge_file)
+    files = []
+    for name, new in (("ours", {"a.new": "x"}), ("base", {}), ("theirs", {"c.new": "y"})):
+        (tmp_path / name).write_text(_page(BASE | new))
+        files.append(str(tmp_path / name))
+    assert PM.merge_driver(files) == 1
+    assert len(calls) >= failing and "`a.new`" in (tmp_path / "ours").read_text()
+    assert capsys.readouterr().err.strip()
+
+
 def test_a_count_of_something_else_is_left_alone():
     """The same number, in prose neither side touched and in another block."""
     other = "<!-- ddflow:begin README/other sha=0 -->\n4 knobs elsewhere\n<!-- ddflow:end README/other -->\n"

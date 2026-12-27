@@ -212,20 +212,21 @@ def _stamped(head: str, rest: str, sides: list[str]) -> str:
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says.
-    A conflict as a whole: one both sides added, each its own (no base tells what a total was), and
-    one whose table has another head on each side (the rows of one do not fit the other)."""
+    A conflict as a whole: one both sides added, each its own (no base tells what a total was), one
+    whose table has another head on each side (the rows of one do not fit the other), and one that
+    git could not merge."""
     if not all(_OWN_LINES.fullmatch(x) for x in (ours, base or ours, theirs)):
         return ours  # content beside a marker, as no recipe writes it: kept whole, no conflict
     (head, o), (_, t) = (x.split("\n", 1) for x in (ours, theirs))
     tops = [[x[n] for n in sorted(_heads(x))] for x in (o.split("\n"), t.split("\n"))]
-    if not base or tops[0] != tops[1]:
+    b = base.partition("\n")[2]
+    code, out = -1, b""
+    if base and tops[0] == tops[1]:
+        flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
+        code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
+    if code < 0:
         (mine, end), their = o.rsplit("\n", 1), t.rsplit("\n", 1)[0]
         return f"{head}\n<<<<<<< ours\n{mine}\n=======\n{their}\n{_LAST}{end}"
-    b = base.split("\n", 1)[1]
-    flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
-    code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
-    if code < 0:
-        return ours
     name = _identity((o, b, t))
     rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
     hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=set(tops[0]))
@@ -297,26 +298,32 @@ def to_regenerate(text: str) -> bool:
 def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool]:
     """(result, conflicted): the pin file's three versions merged. ``conflicted`` is true when
     the result holds conflict markers because of prose, or a generated block's text, both sides
-    edited; content git cannot merge at all (binary) keeps our side."""
+    edited, and when git failed to merge: our side as it was. Binary content keeps our side."""
+    files = (ours, base, theirs)
+    failed = ours, not any(b"\0" in x for x in files)
     try:
-        o, b, t = (x.decode("utf-8") for x in (ours, base, theirs))
+        o, b, t = (x.decode("utf-8") for x in files)
     except UnicodeDecodeError:  # no blocks can be told apart: merge the bytes, conflicts stay
-        code, out = _merge_file((ours, base, theirs))
-        return (ours, False) if code < 0 else (out, code > 0)
+        code, out = _merge_file(files)
+        return failed if code < 0 else (out, code > 0)
     if not (_blocks(o) or _blocks(b) or _blocks(t)):
-        code, out = _merge_file((ours, base, theirs), "--ours")
-        return (ours, False) if code < 0 else (out, False)
+        code, out = _merge_file(files, "--ours")
+        return failed if code < 0 else (out, False)
+    # merged with plain line ends, which stamps are made of, and written with those most of ours has
+    windows = 2 * o.count("\r\n") > o.count("\n")
+    o, b, t = (x.replace("\r\n", "\n") for x in (o, b, t))
     code, out = _merge_file(
         tuple(_holed(x).encode() for x in (o, b, t)), "-L", "ours", "-L", "base", "-L", "theirs"
     )  # type: ignore[arg-type]
     if code < 0:
-        return ours, False
+        return failed
     text = out.decode("utf-8", errors="replace")
     if code > 0:
         text = _HUNK.sub(_counts_only, text)
         code = text.count("<<<<<<< ours\n")
     text = _filled(text, (o, b, t))
-    return text.encode(), code > 0 or to_regenerate(text)
+    conflicted = code > 0 or to_regenerate(text)
+    return (text.replace("\n", "\r\n") if windows else text).encode(), conflicted
 
 
 def merge_into(ours: Path, base: Path, theirs: Path) -> bool:
