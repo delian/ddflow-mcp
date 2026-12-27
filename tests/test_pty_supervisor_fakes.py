@@ -20,7 +20,7 @@ from ddflow.adapters import fsio_beneath as FB
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
 from ddflow.adapters.fakes.poller import FakePoller
-from ddflow.adapters.fakes.pty import FakePty, FakePtySession
+from ddflow.adapters.fakes.pty import FakeDetach, FakePty, FakePtySession
 from ddflow.config import Config
 from ddflow.services.ptysup import daemon
 from ddflow.services.ptysup import spec as SP
@@ -515,6 +515,39 @@ def test_a_refused_start_writes_no_state_while_another_one_has_the_socket(tmp_pa
     other.close()
     daemon._failed(spec, tmp_path, ports, "no such command")
     assert SP.read_state(tmp_path)["status"] == "failed"
+
+
+class _Full(FakePoller):
+    """No descriptor can be watched (the table is full)."""
+
+    def register(self, *a, **k):
+        raise OSError(24, "too many open files")
+
+
+def _fails(monkeypatch, tmp_path, poller, clock):
+    """A whole start on fakes that fails after its socket was made: its exit code, endpoint, session."""
+    SP.ensure_folder(tmp_path)
+    path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
+    pty, endpoint = FakePty(), FakeEndpoint()
+    monkeypatch.setattr(daemon, "CLOCK", clock)
+    code = daemon.serve(path, ports=daemon.Ports(pty, endpoint, poller, FakeDetach(), clock))
+    return code, endpoint, pty.sessions[0]
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["before its state", "after it"])
+def test_a_start_that_fails_after_its_socket_was_made_says_why(tmp_path, monkeypatch, running):
+    """The socket, or the state, that is there then is its own: no other supervisor's to be kept."""
+    clock = FakeClock()
+    if running:
+        monkeypatch.setattr(
+            Supervisor, "run", lambda self: (_ for _ in ()).throw(OSError(5, "too many open files"))
+        )
+    poller = FakePoller(clock) if running else _Full(clock)
+    code, endpoint, session = _fails(monkeypatch, tmp_path, poller, clock)
+    state = SP.read_state(tmp_path)
+    assert code == 1 and state["status"] == "failed" and "too many open files" in state["reason"]
+    assert all(x.closed for x in endpoint.listeners.values())
+    assert signal.SIGKILL in session.signals, "the lane was left with nobody to look after it"
 
 
 def test_who_does_not_get_the_lanes_lock_writes_no_state(tmp_path, capsys):

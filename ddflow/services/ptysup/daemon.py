@@ -191,7 +191,7 @@ def _failed(spec: SP.Spec, work: Path, ports: Ports, why: str) -> None:
     """Say why the start failed: on stderr, and in the state file, unless that is a live supervisor's
     (one from before there was a lock, which has its socket before it writes its state)."""
     sys.stderr.write(f"ddflow pty supervisor: {why}\n")
-    if _served(work, ports) or SP.supervisor_alive(SP.read_state(work)):
+    if _served(work, ports) or _others(SP.read_state(work)):
         return
     with contextlib.suppress(OSError):
         folder = FB.open_folder(SP.folder(work))
@@ -208,6 +208,11 @@ def _served(work: Path, ports: Ports) -> bool:
     except OSError:
         return False
     return True
+
+
+def _others(state: dict[str, Any] | None) -> bool:
+    """Whether a state is a live supervisor's other than this one's."""
+    return SP.supervisor_alive(state) and (state or {}).get("supervisor_pid") != current_pid()
 
 
 def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
@@ -238,24 +243,28 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
             session, float(cfg.pty_sup.stop_grace_s)
         )  # no socket, no supervisor: the lane is not left unattended
         raise
-    sup = Supervisor(
-        spec=spec,
-        cfg=cfg,
-        work_dir=work,
-        session=session,
-        listener=listener,
-        poller=ports.poller,
-        clock=ports.clock,
-        io=io,
-        on_state=lambda s: _state(s, spec, work, folder, io_note=note),
-    )
-    holder.append(sup)
-    if asked:
-        sup.note_stop(asked[0])
-    _state(sup, spec, work, folder, io_note=note)
     try:
+        sup = Supervisor(
+            spec=spec,
+            cfg=cfg,
+            work_dir=work,
+            session=session,
+            listener=listener,
+            poller=ports.poller,
+            clock=ports.clock,
+            io=io,
+            on_state=lambda s: _state(s, spec, work, folder, io_note=note),
+        )
+        holder.append(sup)
+        if asked:
+            sup.note_stop(asked[0])
+        _state(sup, spec, work, folder, io_note=note)
         code = sup.run()
+    except _START_FAILURES:  # nobody looks after the lane from here on, and its place is free
+        _abandon(session, float(cfg.pty_sup.stop_grace_s))
+        raise
     finally:
+        listener.close()
         session.close()
         if io is not None:
             if note_head is not None:
