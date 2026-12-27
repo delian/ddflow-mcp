@@ -253,6 +253,15 @@ def test_an_upgrade_step_that_would_write_first_is_refused_to_an_agent(bare):
     assert consents(bare) == {"settings.json": True}
 
 
+def test_a_rehearsals_copy_gets_every_consent_but_a_recorded_no(bare):
+    assert run_cli(bare, "config", "--set", FC.KEY, '{ "settings.json" = false }')[0] == 0
+    FC.consent_in_copy(bare)
+    assert consents(bare).pop("settings.json") is False
+    assert {k for k, v in consents(bare).items() if v} == {
+        FC.kind(r) for r in FC.shared_files()
+    } - {"settings.json"}
+
+
 # --- the list of files cannot fall behind the writers -------------------------------------
 
 

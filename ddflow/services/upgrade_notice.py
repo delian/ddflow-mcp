@@ -39,6 +39,7 @@ from ..core.model import State
 from ..infra import fsio
 from ..infra import paths as _paths
 from ..infra.log import running_version
+from . import file_consent as FC
 from . import upgrade_apply as UA
 from . import upgrade_plan as UP
 from .install_info import install_info
@@ -104,15 +105,27 @@ def apply_safe(
         )
     except Exception as exc:  # a snapshot refused on a dirty tree, an unreadable file...
         return f"could not apply {' and '.join(SAFE_CATEGORIES)} by itself ({exc})"
-    applied = sum(1 for r in done.get("results", []) if r.get("status") == "applied")
+    results = done.get("results", [])
+    did = [c for c in SAFE_CATEGORIES if any(_is(r, UA.APPLIED, c) for r in results)]
+    applied = sum(1 for r in results if _is(r, UA.APPLIED))
+    # the first write of a shared file is the operator's to allow: say so, or nobody asks them
+    asks = dict.fromkeys(
+        r["detail"] for r in results if _is(r, UA.REFUSED) and FC.KEY in r["detail"]
+    )
+    waits = "; ".join(asks)
     if not applied and not done.get("failed"):
-        return ""
+        return waits
     detail = f"{applied} item(s)"
     if done.get("backup"):
         detail += f", backup {done['backup']}"
     if done.get("failed"):
         detail += f", {done['failed']} step(s) failed"
-    return f"applied {' and '.join(SAFE_CATEGORIES)} ({detail})"
+    said = f"applied {' and '.join(did or SAFE_CATEGORIES)} ({detail})"
+    return f"{said}; {waits}" if waits else said
+
+
+def _is(result: dict[str, Any], status: str, category: str = "") -> bool:
+    return result.get("status") == status and category in ("", result.get("category"))
 
 
 def line(repo: Path, log: Any, cfg: Config, st: State, *, agent: str = "") -> str:

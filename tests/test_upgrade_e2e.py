@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _consent import grant
 from conftest import run_cli
 from readme_corpus import readme_corpus
 
@@ -40,8 +41,16 @@ def _json(out: str) -> dict:
 
 @pytest.fixture(params=VERSIONS)
 def old(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+    root = _project(request.param, tmp_path)
+    grant(root, "settings.json")  # an agent upgrades it, with the operator's consent
+    _git(root, "add", "-A")
+    _git(root, "commit", "--quiet", "--no-verify", "-m", "consent")
+    return root
+
+
+def _project(version: str, tmp_path: Path) -> Path:
     root = tmp_path / "proj"
-    shutil.copytree(RELEASES / request.param / "project", root)
+    shutil.copytree(RELEASES / version / "project", root)
     _git(root, "init", "--quiet", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "--quiet", "--no-verify", "-m", "fixture")
@@ -80,6 +89,23 @@ def test_old_project_upgrades_end_to_end(old: Path, monkeypatch: pytest.MonkeyPa
 
     code, out, err = run_cli(old, "upgrade", "--apply", agent=AGENT)  # idempotent
     assert code == 0, (code, out, err)
+
+
+def test_without_consent_only_the_first_write_waits(tmp_path: Path) -> None:
+    """No release before the hooks wrote `.claude/settings.json`, so an agent's upgrade asks; what
+    ddflow wrote before is upgraded, and a person's own upgrade is the consent."""
+    root = _project(VERSIONS[0], tmp_path)
+    code, out, err = run_cli(root, "--json", "upgrade", "--apply", agent=AGENT)
+    results = _json(out)["applied"]["results"]
+    waits = [r for r in results if r["category"] == "hooks"]
+    assert code == 3 and waits and {r["status"] for r in waits} == {"refused"}, (out, err)
+    assert all("managed_files_consent" in r["detail"] for r in waits)
+    assert [r for r in results if r["category"] == "instructions" and r["status"] == "applied"]
+    assert not (root / ".claude" / "settings.json").exists()
+
+    code, out, err = run_cli(root, "--json", "upgrade", "--apply")
+    assert not [r for r in _json(out)["applied"]["results"] if r["detail"].startswith("ddflow has")]
+    assert (root / ".claude" / "settings.json").is_file(), (code, out, err)
 
 
 def test_fresh_init_has_an_empty_plan(tmp_path: Path) -> None:

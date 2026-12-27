@@ -218,6 +218,20 @@ class Consent:
         return [f"recorded your consent to write {names} ([{KEY.replace('.', '].', 1)})"]
 
 
+def consent_in_copy(copy: Path) -> None:
+    """Give every consent nobody refused in ``copy``, a throwaway clone of a project: a rehearsal
+    of what happens once the operator has said yes. Never call it on a project somebody uses."""
+    have = _granted(copy)
+    every = {kind(r): True for r in shared_files()}
+    res = CW.apply_edit(
+        copy,
+        CW.SetPairs([(KEY, CW.Spelled(consents_literal({**every, **have})))]),
+        person=True,
+    )
+    if res.error:
+        raise ValueError(res.error)
+
+
 def _granted(root: Path) -> dict[str, bool]:
     """The consents in ``root``'s own committed file: what a new one is added to, so another
     layer's answers (this machine's, an organisation's) are not copied into it."""

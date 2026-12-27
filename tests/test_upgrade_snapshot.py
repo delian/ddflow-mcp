@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _consent import grant
 from conftest import run_cli
 from helpers import git
 
@@ -30,6 +31,7 @@ DRIVER = "docs/ddflow/drivers/implement-phase.md"
 def old(tmp_path: Path) -> Path:
     r = tmp_path / "old"
     shutil.copytree(OLD, r)
+    grant(r, "settings.json")  # an agent applies these upgrades, with the operator's consent
     subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
     for k, v in (("user.email", "t@e.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
         subprocess.run(["git", "-C", str(r), "config", k, v], check=True)

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _consent import grant
 from conftest import run_cli
 from readme_corpus import readme_corpus
 
@@ -41,7 +42,11 @@ def _seed_old(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def old(tmp_path: Path) -> Path:
-    return _seed_old(tmp_path)
+    r = _seed_old(tmp_path)
+    grant(r, "settings.json")  # what the starting container writes for the first time
+    subprocess.run(["git", "-C", str(r), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(r), "commit", "-qm", "consent"], check=True)
+    return r
 
 
 def _start(repo: Path, surf: str = "mcp", **env: str) -> dict:
@@ -84,6 +89,21 @@ def test_a_container_start_applies_the_safe_categories_and_leaves_the_rest(old: 
     _log, _cfg, st = _load(old, "starter")
     assert st.upgrades, "an upgrade.applied event was recorded"
     assert any((old / ".ddflow" / "backups").iterdir()), "the originals were saved first"
+
+
+def test_a_container_start_leaves_the_first_write_of_a_shared_file_to_the_operator(
+    tmp_path: Path,
+) -> None:
+    """Consent items wait (D-self-upgrade-defaults): the rest is applied, and what waits is named."""
+    r = _seed_old(tmp_path)
+    before = _totals(r)
+    rep = _start(r, "container")
+    assert rep["status"] == US.APPLIED and "applied instructions" in rep["text"], rep
+    assert "applied hooks" not in rep["text"] and "consent" in rep["text"]
+    assert ".claude/settings.json" in rep["text"]
+    after = _totals(r)
+    assert after["instructions"] == 0 and after["hooks"] == before["hooks"] > 0
+    assert not (r / ".claude" / "settings.json").exists()
 
 
 def test_an_mcp_connect_proposes_and_applies_nothing_without_the_operator(old: Path) -> None:
