@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ...core.digest import hasher
 from ...core.events import TAIL_MAX_BYTES, TAIL_WINDOW_BYTES, Event
-from ._parse import _parse_lines
+from ._parse import _READ_CHUNK, _parse_lines
 
 #: Bytes before a shard's consumed end that must still be there for what follows them to
 #: count as appended: a rewrite that moved or changed the last line fails the comparison.
@@ -104,8 +104,12 @@ def unchanged(directory: Path, cursor: Cursor) -> bool:
 
 
 def _prefix(path: Path, end: int) -> str:
+    h = hasher()
     with path.open("rb") as fh:
-        return hasher(fh.read(end)).hexdigest()
+        while block := fh.read(min(end, _READ_CHUNK)):
+            h.update(block)
+            end -= len(block)
+    return h.hexdigest()
 
 
 def _grown(path: Path, old: _Seen) -> tuple[bytes, _Seen] | None:

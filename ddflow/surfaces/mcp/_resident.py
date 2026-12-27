@@ -10,9 +10,13 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ...api.surf_mcp import Resident
 from ..tools.tiers import resolve_state_cache
+from ._core import _surf
+
+if TYPE_CHECKING:
+    from ...api.surf_mcp import Resident
 
 READS = frozenset(
     {
@@ -27,7 +31,7 @@ READS = frozenset(
 
 def resident_for(repo: Path) -> Resident | None:
     """What a new server keeps its State in; None when `[mcp].state_cache` is off."""
-    return Resident() if resolve_state_cache(repo) else None
+    return _surf().Resident() if resolve_state_cache(repo) else None
 
 
 @contextlib.contextmanager

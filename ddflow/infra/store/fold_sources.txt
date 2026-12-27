@@ -310,7 +310,7 @@ ddflow/infra/log/_agent.py
 ddflow/infra/log/_busy.py
   3a24fd78355265cf
 ddflow/infra/log/_catchup.py
-  65d045d29a955108
+  c57d6dcb3a206a24
 ddflow/infra/log/_dead_temps.py
   d95fca90e541e10d
 ddflow/infra/log/_eventlog.py

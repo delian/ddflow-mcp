@@ -196,3 +196,26 @@ def test_it_can_be_switched_off(project, cost):
     before = dict(cost)
     _title(server)
     assert cost["reads"] > before["reads"]
+
+
+def test_the_hash_of_a_shard_is_taken_in_blocks(tmp_path, monkeypatch):
+    """A long log is not held a second time, whole, to compare its beginning."""
+    from ddflow.core.digest import hasher
+    from ddflow.infra.log import _catchup
+
+    text = b"0123456789" * 10
+    (tmp_path / "a.jsonl").write_bytes(text)
+    monkeypatch.setattr(_catchup, "_READ_CHUNK", 7)
+    asked, real = [], hasher()
+
+    class Spy:
+        def update(self, block):
+            asked.append(len(block))
+            real.update(block)
+
+        def hexdigest(self):
+            return real.hexdigest()
+
+    monkeypatch.setattr(_catchup, "hasher", Spy)
+    assert _catchup._prefix(tmp_path / "a.jsonl", 95) == hasher(text[:95]).hexdigest()
+    assert max(asked) == 7 and sum(asked) == 95
