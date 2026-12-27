@@ -49,7 +49,7 @@ class AdaptersConfig:
     )
     managed_files_consent: Mapping[str, bool] = knob(
         factory=dict,
-        doc="Consent for the `ManagedFile` adapter to merge one shared file kind (`settings.json`, `.mcp.json`, `opencode.json`, `hooks.toml`, the AGENTS.md/README regions), once per kind (D-adapters-answers-2): a table `[adapters.managed_files]`-style map keyed by file kind whose true value records consent. A kind with no recorded consent is refused, never silently written.",
+        doc="Consent to write a file ddflow shares with other tools, once per kind of file (D-adapters-answers-2): a map from the file's name (`settings.json`, `.mcp.json`, `opencode.json`, `AGENTS.md`) to true. It is asked for at the first write: a person who runs `adopt` or `hooks install` has consented and is recorded here, an agent is refused until the operator approves this setting, and a file that already holds ddflow's entries is accepted. False refuses the first write to everybody.",
     )
     managed_files_backup: bool = knob(
         True,

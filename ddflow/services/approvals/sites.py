@@ -77,6 +77,7 @@ INFRASTRUCTURE: dict[str, int] = {
 #: this map, so the test fails until the author decides which verb it gates and amends the row
 #: that names the function in `Site.functions`.
 MARKER_CALLS: dict[str, int] = {
+    "ddflow/services/file_consent.py:begin": 1,
     "ddflow/api/gates/_vet.py:_agent_skip_refusal": 1,
     "ddflow/api/gates/_run.py:record": 1,
     "ddflow/services/grants.py:_agent_approval": 1,
@@ -345,6 +346,7 @@ SITES: tuple[Site, ...] = (
         (
             "ddflow/api/setup/config.py:configure",
             "ddflow/services/configwrite/_write.py:apply_edit",
+            "ddflow/services/file_consent.py:begin",  # its refusal names this command
         ),
         "ddflow config <key> <value> [--local] --approval request|ID",
     ),

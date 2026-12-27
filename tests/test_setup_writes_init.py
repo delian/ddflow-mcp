@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _consent import grant
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import Server
@@ -40,6 +41,8 @@ def _fresh(root: Path) -> Path:
 
 
 def _mcp_setup(repo: Path) -> dict:
+    if not (repo / "AGENTS.md").exists():  # the operator's answer to the first refusal
+        grant(repo, "settings.json", ".mcp.json", "AGENTS.md", "CLAUDE.md")
     reply = Server(repo).handle(
         {
             "jsonrpc": "2.0",
@@ -106,7 +109,10 @@ def test_setup_keeps_the_projects_own_files(tmp_path, surface):
     else:
         assert not _mcp_setup(repo).get("isError")
 
-    assert (repo / ".ddflow" / "config.toml").read_text("utf-8") == "[lease]\nttl_s = 60\n"
+    config = (repo / ".ddflow" / "config.toml").read_text("utf-8")
+    own, consent = config.split("[adapters]")  # only the consent this install rests on is added
+    assert own == "[lease]\nttl_s = 60\n\n" and consent.startswith("\nmanaged_files_consent = ")
+    assert len(consent.splitlines()) == 2
     gi = (repo / ".gitignore").read_text("utf-8")
     assert gi.startswith("node_modules/\n") and ".ddflow-worktrees/" in gi
     ga = (repo / ".gitattributes").read_text("utf-8")
