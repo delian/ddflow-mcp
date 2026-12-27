@@ -27,9 +27,13 @@ LONG_AGO = time.time() - 3600
 def package(tmp_path_factory):
     """A copy of the package whose files were all written an hour ago."""
     top = tmp_path_factory.mktemp("installed")
-    shutil.copytree(CODE, top / "ddflow", ignore=shutil.ignore_patterns("__pycache__"))
-    for path in (top / "ddflow").rglob("*.py"):
-        os.utime(path, (LONG_AGO, LONG_AGO))
+
+    def old(source, target):
+        shutil.copyfile(source, target)
+        os.utime(target, (LONG_AGO, LONG_AGO))
+
+    skip = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(CODE, top / "ddflow", ignore=skip, copy_function=old)
     return top
 
 
