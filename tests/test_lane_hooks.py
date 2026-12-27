@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ddflow.api import setup as AS
+from ddflow.services import harnessreg as HR
 from ddflow.services.swarm import conformance as C
 from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
@@ -466,3 +467,67 @@ def test_a_file_named_like_the_unreadable_marker_is_judged_as_a_file(tmp_path, m
         ("patch", {"patchText": _patch(f"*** Add File: {name}")}),
     ):
         assert _lane_check(tmp_path, monkeypatch, capsys, tool, args)[0] == 0
+
+
+# --- fix-B-opencode-automation-tool-unjudged: opencode schedules work that runs unseen --------
+
+
+def _automation(kind, **action):
+    return {
+        "name": "a",
+        "trigger": {"type": "at", "at": "in 10 minutes"},
+        "action": {"type": kind, **action},
+    }
+
+
+def test_a_scheduled_shell_command_is_judged_at_both_doors(tmp_path, monkeypatch, capsys):
+    args = _automation("shell", command=PUSH)
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "automation_create", args)
+    assert code == CK.REFUSE and "git push" in err
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "denied"
+    top = {**args, "command": "ls"}  # a second `command` must not hide the one that runs
+    assert _project_hook(tmp_path, "automation_create", top, "opencode") == "denied"
+    ok = _automation("shell", command="ls")
+    assert _project_hook(tmp_path, "automation_create", ok, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("automation_create", _automation("code", code="await tools.shell({command: 'x'})")),
+        ("automation_create", _automation("later-kind")),
+        ("automation_create", {}),
+        ("automation_resume", {"id": "aut_1"}),
+    ],
+    ids=["code", "unknown_type", "no_action", "resume"],
+)
+def test_a_schedule_that_cannot_be_judged_is_refused_at_both_doors(
+    tmp_path, monkeypatch, capsys, tool, args
+):
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "cannot" in err
+    assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_scheduled_prompt_is_left_to_the_guard_of_its_own_calls(tmp_path):
+    args = _automation("prompt", prompt="look again")
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize("tool", ["automation_create", "automation_resume"])
+def test_an_opencode_lane_may_not_schedule(tmp_path, monkeypatch, capsys, tool):
+    args = _automation("prompt", prompt="look again")
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=opencode")
+    assert code == CK.REFUSE and "not available to a lane" in err
+
+
+def test_an_action_object_does_not_replace_the_command_of_an_ordinary_shell_call(tmp_path):
+    # `shell` runs its own `command`; a stray `action` must not be what gets judged
+    args = {"command": PUSH, "action": {"type": "shell", "command": "ls"}}
+    assert _project_hook(tmp_path, "shell", args, "opencode") == "denied"
+
+
+def test_the_scheduling_tools_are_descriptor_data():
+    hooks = HR.get("opencode").hooks
+    assert hooks.schedule_tools == ("automation_create",)
+    assert hooks.unseen_tools == ("automation_resume",)

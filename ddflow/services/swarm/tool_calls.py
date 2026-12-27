@@ -38,13 +38,19 @@ def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
     )
 
 
+def _declared(key: str) -> frozenset[str]:
+    """The tool names every descriptor's `[hooks]` ``key`` lists, lower-cased."""
+    return frozenset(t.lower() for h in harnessreg.load() if h.hooks for t in getattr(h.hooks, key))
+
+
 def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
     """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
     return frozenset(
         (
             *SHELL_TOOLS,
             *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
+            *_declared("shell_tools"),
+            *_declared("schedule_tools"),  # a scheduled shell line is a shell line
         )
     )
 
@@ -61,11 +67,19 @@ JS_SPACE = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join
 
 
 class Unreadable(str):
-    """In place of the paths of a patch call that names none: refused, never "writes nothing".
-    Told apart by its type, so no file name a call carries can be taken for it."""
+    """In place of the paths of a call that writes what cannot be read from it (a patch naming no
+    file, scheduled code): refused, never "writes nothing". The value says why. Told apart by
+    its type, so no file name a call carries can be taken for it."""
 
 
-UNREADABLE_PATCH = Unreadable("<unreadable patch>")
+UNREADABLE_PATCH = Unreadable(
+    "no file the patch writes can be read from it, so it cannot be checked. Name each file in a "
+    "`*** Add File: <path>` (or Update File, Delete File, Move to) line"
+)
+
+
+def _tool_of(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
 
 
 def tool_args(payload: Any) -> dict[str, Any]:
@@ -79,7 +93,14 @@ def tool_args(payload: Any) -> dict[str, Any]:
             inp = json.loads(inp)
         except (ValueError, RecursionError):
             return {}
-    return inp if isinstance(inp, dict) else {}
+    if not isinstance(inp, dict):
+        return {}
+    action = inp.get("action")
+    if isinstance(action, dict) and action.get("type") == "shell":
+        if _tool_of(payload).lower() in _declared("schedule_tools"):
+            # the line that will run: it wins over any other `command` of the call
+            return {**inp, "command": action.get("command")}
+    return inp
 
 
 def _patch_files(texts: Collection[Any]) -> list[str]:
@@ -104,6 +125,20 @@ def _copilot_paths(
     return None
 
 
+def _unreadable_schedule(tool: str, inp: Mapping[str, Any]) -> str:
+    """Why a scheduling call would run something no guard can read, or "": a shell line is
+    judged as a command, and a prompt's own tool calls are judged when it runs."""
+    if tool in _declared("unseen_tools"):
+        return "it runs a stored action the call does not carry, so it cannot be judged"
+    if tool not in _declared("schedule_tools"):
+        return ""
+    action = inp.get("action")
+    kind = action.get("type") if isinstance(action, dict) else None
+    if kind == "prompt" or (kind == "shell" and isinstance(inp.get("command"), str)):
+        return ""
+    return "only a scheduled prompt or shell command line can be judged, so this one cannot be"
+
+
 def paths_of(
     payload: Any,
     write_tools: Collection[str] = (),
@@ -123,6 +158,8 @@ def paths_of(
     ) or tool
     if tool_name.lower() in known_read_tools(read_tools):
         return []
+    if why := _unreadable_schedule(tool_name.lower(), inp):
+        return [Unreadable(why)]
     if isinstance(payload, dict) and "toolArgs" in payload:
         named = _copilot_paths(payload, inp, tool_name, write_tools)
         if named is not None:
