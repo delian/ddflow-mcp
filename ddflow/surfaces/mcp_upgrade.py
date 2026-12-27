@@ -143,7 +143,7 @@ def _server_note(srv, fallback_every_s: float) -> str:
     try:
         row = _server_row(srv)
         text = _api().upgrade_live.own_line(row) if row else ""
-    except Exception:  # a courtesy never costs the answer
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
         text = ""
     _SAID[srv.connection] = (now, text or said)
     return f"note: {text}" if text and text != said else ""

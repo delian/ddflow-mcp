@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 
 import pytest
 from _cli_helpers import run_cli
@@ -188,3 +190,18 @@ def test_both_doors_hand_the_comparison_in(proj):  # noqa: F811
     call = {"name": "ddflow_doctor", "arguments": {}}
     got = Server(proj).handle({"id": 1, "method": "tools/call", "params": call})
     assert "ddflow_gone" in json.dumps(got)
+
+
+def test_an_mcp_server_process_hands_the_comparison_in_by_itself(proj):  # noqa: F811
+    """A fresh process, as a worker is one: no command line and no test has registered anything."""
+    broken_list(proj)
+    code = (
+        "import sys; from pathlib import Path; from ddflow.surfaces.mcp import Server;"
+        "s = Server(Path(sys.argv[1])); s.connection = 'c-1';"
+        "print(s.handle({'id': 1, 'method': 'tools/call',"
+        " 'params': {'name': 'ddflow_help', 'arguments': {}}}))"
+    )
+    got = subprocess.run(
+        [sys.executable, "-c", code, str(proj)], capture_output=True, text=True, timeout=120
+    )
+    assert "ddflow_gone" in got.stdout, got.stderr[-500:]

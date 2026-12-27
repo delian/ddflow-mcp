@@ -298,7 +298,7 @@ def _session_start(repo: Path, agent: str, stdin: str = "", *, dry_run: bool = F
     try:  # an agent whose MCP server is out of date does not know it
         if line := UL.start_line(UL.servers(repo)):
             parts += [f"**{line}**", ""]
-    except Exception as exc:  # never fail a session start
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
         parts += [f"_(the running MCP servers could not be judged: {exc})_", ""]
     if not dry_run:
         parts += _sync_sections(repo, agent)
