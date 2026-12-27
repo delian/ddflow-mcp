@@ -100,6 +100,11 @@ def test_a_busy_log_lock_refuses_and_says_to_try_again(repo, monkeypatch):
 
     # a write outside the project is not judged, lock or no lock
     outside = str(repo.parent / "elsewhere.txt")
+
+    def never(self):
+        raise AssertionError("an outside-only write must not build anything")
+
+    monkeypatch.setattr(EventLog, "transaction", never)
     assert CK.verdict(repo, "bot", [outside], repo, root=repo, project_only=True)[0] == 0
 
 
@@ -110,7 +115,7 @@ def test_a_store_that_times_out_refuses_too_and_says_to_try_again(repo, monkeypa
         raise TimeoutError("the store timed out")
 
     _drop_snapshot(repo)
-    monkeypatch.setattr(SNAP, "apply", slow)
+    monkeypatch.setattr(SNAP.LocalStore, "update", slow)  # the store's own lock, under `apply`
     code, why = _write(repo, "a.txt")
     assert code == CK.REFUSE and "could not be built in time" in why, why
 

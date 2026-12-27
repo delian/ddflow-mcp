@@ -232,6 +232,9 @@ def apply(
         if not cfg.locks.snapshot:
             _discard(store)  # off: a file left from before would be an old picture
             return False
+    except TimeoutError:
+        _discard(store)
+        raise  # the guard refuses on a timeout (`build_if_missing`); the append hook suppresses it
     except Exception:
         _discard(store)
         return False
@@ -259,6 +262,9 @@ def apply(
             if attempt:
                 break
             store.remove(H.NAME)  # torn: rebuilt on the next pass
+        except TimeoutError:
+            _discard(store)
+            raise
         except Exception:
             break
     _discard(store)
@@ -307,7 +313,7 @@ def build_if_missing(repo: Path) -> str:
         cfg = Config.load(repo)
         if H.read(repo).status not in _UNUSABLE or not cfg.locks.snapshot:
             return ""
-        log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
+        log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s, log_cfg=cfg.log)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
             return ""
     except Exception:  # nothing was being built yet: a check that could not run

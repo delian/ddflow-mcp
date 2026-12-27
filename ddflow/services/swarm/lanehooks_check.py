@@ -6,10 +6,12 @@ lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.chec
 ``--repo R --agent LANE`` and the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
-(`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
+(`enforce.hooksnap`) for the lease and path decisions, and the event log only to build that file
+when it is missing or unreadable (`services.leases.snapshot.build_if_missing`; a build that times
+out refuses a write inside the project). Otherwise only a refused shell
 command appends one audit session note (best effort, the refusal stands if that fails), and only
 a harness's own question tool (`[hooks] question_tools`) reads the log (the lane's item) and
-appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash or an unreadable lease allows the
+appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash, or a lease picture that cannot be read or built, allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against
@@ -348,8 +350,8 @@ def verdict(
         return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
-    busy = build_if_missing(repo)
-    if busy and (not project_only or any(_relative(p, cwd, repo) is not None for p in paths)):
+    judged = not project_only or any(_relative(p, cwd, repo) is not None for p in paths)
+    if judged and (busy := build_if_missing(repo)):
         return REFUSE, busy
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
     if by_tree.refused:
