@@ -1,6 +1,6 @@
 """Bf128a2319a: with no lease snapshot the per-edit guard allowed every write unchecked: in a
 repository that never had a lease, and in every fresh clone or container until its first lease
-call. The guard now builds the snapshot from the event log when it is MISSING, so an edit needs a
+call. The guard now builds the snapshot from the event log when it is MISSING or unreadable, so an edit needs a
 claim from the very first one (operator, Q39f9e551ec). ``locks.snapshot = off`` stays allowed."""
 
 from __future__ import annotations
@@ -61,12 +61,23 @@ def test_a_directory_with_no_ddflow_log_is_left_alone(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_torn_snapshot_is_not_rebuilt_by_the_guard(repo):
-    """Only a MISSING one (the answer's words): a torn file keeps the said, unchecked allow."""
+@pytest.mark.parametrize("torn", ["{torn", "not json", '{"schema": 1, "data": {}}'])
+def test_a_torn_or_unreadable_snapshot_is_rebuilt_too(repo, torn):
+    """It says nothing about who holds what, the same as none (operator, Q373058f934)."""
     H.path_of(repo).parent.mkdir(parents=True, exist_ok=True)
-    H.path_of(repo).write_text("{torn")
+    H.path_of(repo).write_text(torn)
+    code, why = _write(repo, "a.txt")
+    assert code == CK.REFUSE and "holds no live lease" in why, why
+    assert H.read(repo).status == H.OK
+
+
+def test_a_snapshot_a_newer_ddflow_wrote_is_left_alone(repo):
+    newer = '{"schema": 99, "data": {"leases": {}}}'
+    H.path_of(repo).parent.mkdir(parents=True, exist_ok=True)
+    H.path_of(repo).write_text(newer)
     code, why = _write(repo, "a.txt")
     assert code == 0 and "not checked" in why, why
+    assert H.path_of(repo).read_text() == newer
 
 
 def test_a_project_whose_log_is_still_empty_refuses_too(tmp_path):

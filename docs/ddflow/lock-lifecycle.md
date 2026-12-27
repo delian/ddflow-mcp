@@ -144,7 +144,7 @@ counts and ids only, never patch or prompt text.
 | Failure | Response |
 |---|---|
 | Hook or probe could not run | Recorded `unavailable`, fails open to the commit-time check, never `passed` |
-| Lease snapshot missing (never a lease, fresh clone or container) | The edit guard builds it once from the log, under the log lock, so an edit needs a claim from the first one; a build that times out refuses the call with "try again" (10 s measured on a 527 MB log on a loaded host; later calls read the file). `locks.snapshot` off: the call is allowed and said to be unchecked |
+| Lease snapshot missing or unreadable (never a lease, fresh clone or container, a torn file) | The edit guard builds it once from the log, under the log lock, so an edit needs a claim from the first one; a build that times out refuses the call with "try again" (10 s measured on a 527 MB log on a loaded host; later calls read the file). `locks.snapshot` off: the call is allowed and said to be unchecked |
 | Cached lease snapshot stale | Hook is cheap by design (a full-log fold costs 3.7 s per call, R-lock-inventory); a stale snapshot is caught by the commit-time check |
 | Clean merge-tree but broken (rename vs new call gave a NameError, R-handoff-protocol) | ci on the merge result at merge |
 | Red-main bug (8.4 percent of merges, R-lock-landscape-verified) | Mandatory ci on the merge result; revert-and-alert per existing merge rules |

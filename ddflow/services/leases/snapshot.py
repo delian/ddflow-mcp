@@ -289,20 +289,23 @@ def _discard(store: LocalStore) -> None:
 BUILDING = "ddflow: the lease snapshot could not be built in time: try the call again"
 
 
+_UNUSABLE = (H.MISSING, H.UNREADABLE)
+
+
 def build_if_missing(repo: Path) -> str:
-    """Write the snapshot from the log when there is NONE: never a lease, a fresh clone or
-    container. So the per-edit guard judges from the first edit (Bf128a2319a;
+    """Write the snapshot from the log when there is none to read: never a lease, a fresh clone or
+    container, or a torn or unreadable file (Q373058f934). So the per-edit guard judges from the first edit (Bf128a2319a;
     operator, Q39f9e551ec). Under the log lock, and looked at again there: of many hooks arriving
     at once one folds. Returns `BUILDING` when it timed out, so the caller refuses rather than
     allows unchecked; "" otherwise, also when it could not be written (not a ddflow project,
-    the knob off, a store that cannot be written): the guard then says it did not check. A torn,
+    the knob off, a store that cannot be written): the guard then says it did not check. A
     stale or newer file is left as it is. Never raises.
 
     Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold) and the
     snapshot store `apply` writes; this function is in the service layer beside `apply`."""
     try:
         cfg = Config.load(repo)
-        if H.read(repo).status != H.MISSING or not cfg.locks.snapshot:
+        if H.read(repo).status not in _UNUSABLE or not cfg.locks.snapshot:
             return ""
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
@@ -311,7 +314,7 @@ def build_if_missing(repo: Path) -> str:
         return ""
     try:
         with log.transaction():
-            if H.read(repo).status == H.MISSING:
+            if H.read(repo).status in _UNUSABLE:
                 apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
     except TimeoutError:
         return BUILDING

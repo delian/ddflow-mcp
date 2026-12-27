@@ -4,5 +4,5 @@
 kind = "feature"
 key = "edit-guard-builds-missing-lease-snapshot"
 why = "With no lease snapshot the per-edit guard allowed every write unchecked: in a repository that never had a lease and in every fresh clone or container until its first lease call (bug Bf128a2319a; operator answer Q39f9e551ec)."
-effect = "The guard builds the snapshot from the event log when it is missing, so where a project hook is installed an edit needs a claim from the very first one, also right after setup and in a fresh clone. The first such check folds the log once. With `locks.snapshot` off, writes are allowed and said to be unchecked, as before."
+effect = "The guard builds the snapshot from the event log when it is missing or unreadable, so where a project hook is installed an edit needs a claim from the very first one, also right after setup and in a fresh clone. The first such check folds the log once. With `locks.snapshot` off, writes are allowed and said to be unchecked, as before."
 impact = "breaking"
