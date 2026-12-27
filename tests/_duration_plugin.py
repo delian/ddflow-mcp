@@ -35,6 +35,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--duration-enforce", action="store_true", help="fail on a budget over")
 
 
+#: Python options after which no module of the command line runs.
+_RUNS_SOMETHING_ELSE = ("-c", "-V", "-VV", "--version", "-h", "-?", "--help")
+
+
 def _starts_ddflow(args: object) -> bool:
     """Whether this argument vector runs ddflow: its own program, or a python's `-m ddflow`
     (an `-m` after `-c` or a script belongs to that program, not to python)."""
@@ -50,9 +54,9 @@ def _starts_ddflow(args: object) -> bool:
     for word in rest:
         if word == "-m":
             return next(rest, "") == "ddflow"
-        if word in ("-W", "-X"):
-            next(rest, "")
-        elif not word.startswith("-") or word == "-c":
+        if word in ("-W", "-X", "--check-hash-based-pycs"):
+            next(rest, "")  # the option's value
+        elif not word.startswith("-") or word in _RUNS_SOMETHING_ELSE:
             return False
     return False
 

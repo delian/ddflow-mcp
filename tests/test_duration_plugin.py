@@ -115,6 +115,10 @@ def test_without_the_option_the_plugin_does_nothing(tmp_path):
         (["python", "tool.py", "-m", "ddflow"], False),
         (["git", "-m", "ddflow"], False),
         ("python -m ddflow", False),
+        (["python", "--check-hash-based-pycs", "always", "-m", "ddflow"], True),
+        (["python", "--version", "-m", "ddflow"], False),
+        (["python", "-V", "-m", "ddflow"], False),
+        (["python", "-h", "-m", "ddflow"], False),
     ],
 )
 def test_only_a_ddflow_launch_is_counted(args, counted):
