@@ -27,7 +27,10 @@ from _cli_helpers import run_cli
 from hard_restart_support import NEW_PING, OLD_PING
 
 GOVERNS = ("ddflow/mcpshim/**", "ddflow/api/upgrade_live.py", "ddflow/surfaces/ifacelive.py")
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="reads the shim's children from /proc")
+pytestmark = pytest.mark.skipif(
+    not Path(f"/proc/self/task/{os.getpid()}/children").exists(),
+    reason="reads the shim's children from /proc, which this system does not have",
+)
 ROOT = Path(__file__).resolve().parents[1]
 REAL = os.environ.get("MCP_E2E_REAL_CLIENT", "")
 
@@ -341,11 +344,13 @@ def test_a_real_agent_client(install, tmp_path):
         "tools of the ddflow server that you have now. Reply with those names only."
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("DDFLOW_")}
-    out = subprocess.run(
-        [cli, "-p", "--strict-mcp-config", "--mcp-config", str(config), "--allowedTools",
-         "mcp__ddflow", "--model", "haiku", prompt],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300,
-    )  # fmt: skip
-    done.set()
+    try:
+        out = subprocess.run(
+            [cli, "-p", "--strict-mcp-config", "--mcp-config", str(config), "--allowedTools",
+             "mcp__ddflow", "--model", "haiku", prompt],
+            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300,
+        )  # fmt: skip
+    finally:
+        done.set()
     assert out.returncode == 0, out.stderr[-800:]
     assert "ddflow_release" in out.stdout, "it saw the tool that came with the upgrade"
