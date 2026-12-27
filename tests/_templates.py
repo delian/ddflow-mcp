@@ -112,9 +112,14 @@ def _refuse_uncopyable(template: Path) -> None:
     for path in template.rglob("*"):
         name = path.relative_to(template).as_posix()
         assert not path.is_symlink(), f"{name}: a link in a template is not supported"
-    for gitdir in template.glob(".git/worktrees/*/gitdir"):
-        worktree = Path(os.path.normpath(gitdir.parent / gitdir.read_text().strip()))
-        assert worktree.is_relative_to(template), f"{worktree}: a worktree outside the template"
+    # Git names a folder elsewhere in two files, at any depth: a repository's list of its
+    # linked worktrees, and the `.git` file of a checkout whose repository is elsewhere.
+    for named in (*template.rglob("worktrees/*/gitdir"), *template.rglob(".git")):
+        if not named.is_file():
+            continue
+        text = named.read_text().strip().removeprefix("gitdir: ")
+        path = Path(os.path.normpath(named.parent / text))
+        assert path.is_relative_to(template), f"{path}: git state outside the template"
 
 
 #: History addressed by its content (blobs) or chained by hashes (event shards): a path inside

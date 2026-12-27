@@ -21,6 +21,18 @@ STEPS = (
 )
 
 
+def _dirty(repo: Path) -> list[str]:
+    """What git says changed, outside the event shards."""
+    status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain", "-z", "--no-renames"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    paths = (record[3:] for record in status.split("\0") if record)
+    return sorted(p for p in paths if not p.startswith(".ddflow/events/"))
+
+
 def _facts(repo: Path) -> dict:
     """What a project says about itself, without ids, times and paths."""
     code, out, err = run_cli(repo, "list", "task", "--all", "--json")
@@ -30,15 +42,7 @@ def _facts(repo: Path) -> dict:
     events = []
     for shard in sorted((repo / ".ddflow" / "events").glob("*.jsonl")):
         events += [json.loads(line)["kind"] for line in shard.read_text().splitlines()]
-    status = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    paths = (line[3:] for line in status.splitlines())
-    dirty = sorted(p for p in paths if not p.startswith(".ddflow/events/"))
-    return {"tasks": tasks, "doctor": code, "events": sorted(events), "dirty": dirty}
+    return {"tasks": tasks, "doctor": code, "events": sorted(events), "dirty": _dirty(repo)}
 
 
 def test_a_copy_reads_like_a_fresh_build(tmp_path, repo):
@@ -142,6 +146,35 @@ def test_a_worktree_outside_the_template_is_refused(tmp_path):
             T.installed_project(tmp_path / "b", *STEPS)
     finally:
         subprocess.run([*git, "remove", "--force", str(outside)], check=True)
+
+
+@pytest.mark.parametrize("shape", ["a nested repository's worktree", "a repository kept outside"])
+def test_git_state_outside_the_template_is_refused_at_any_depth(tmp_path, shape):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    nested, outside = template / "nested", tmp_path / "outside"
+    if shape == "a repository kept outside":
+        subprocess.run(
+            ["git", "init", "-q", f"--separate-git-dir={outside}", str(nested)], check=True
+        )
+    else:
+        T.new_git_repo(nested)
+        git = ["git", "-C", str(nested), "worktree", "add", "-q", "-b", "side", str(outside)]
+        subprocess.run(git, check=True)
+    try:
+        with pytest.raises(AssertionError, match="outside the template"):
+            T.installed_project(tmp_path / "b", *STEPS)
+    finally:
+        shutil.rmtree(nested)
+        shutil.rmtree(outside)
+
+
+def test_a_renamed_event_shard_still_counts_as_a_change(repo):
+    T.installed_project(repo, *STEPS)
+    shard = next((repo / ".ddflow" / "events").glob("*.jsonl")).relative_to(repo)
+    subprocess.run(["git", "-C", str(repo), "mv", str(shard), "moved.txt"], check=True)
+    assert "moved.txt" in _dirty(repo)
 
 
 def test_history_inside_a_worktree_is_not_rewritten_either(tmp_path):
