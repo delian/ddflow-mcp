@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import signal
+import time
 
 import pytest
 from test_pty_supervisor import ECHO, alive, child, configured, started, until
@@ -78,5 +79,26 @@ def test_a_work_directory_has_one_supervisor_also_after_its_folder_was_deleted(r
         assert getattr(chain, "ok", chain), chain
     finally:
         for p in first + second:
+            if alive(p):
+                os.kill(p, signal.SIGKILL)
+
+
+def test_a_second_start_leaves_a_live_lane_whose_state_is_gone(repo, tmp_path):
+    """With no state the launcher cannot see that it runs. It must not take its socket away: a
+    supervisor that nobody can reach ends its lane."""
+    cfg = configured(repo, "stop_grace_s = 0.5\nstart_timeout_s = 2\n")
+    work = started(repo, cfg, tmp_path, ECHO)
+    st = SP.read_state(work)
+    pids = [int(st["supervisor_pid"]), int(st["child_pid"])]
+    socket = SP.socket_path(work).stat().st_ino
+    try:
+        (SP.folder(work) / SP.STATE).unlink()
+        refused = LA.start(repo, cfg, "lane-a", child(tmp_path, ECHO))
+        assert not refused.ok and "still running" in refused.reason, refused
+        assert SP.socket_path(work).stat().st_ino == socket
+        time.sleep(1.5)  # three times the grace after which it would stop
+        assert all(alive(p) for p in pids) and CL.status(SP.socket_path(work), 5).ok
+    finally:
+        for p in pids:
             if alive(p):
                 os.kill(p, signal.SIGKILL)
