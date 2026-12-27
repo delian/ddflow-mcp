@@ -8,6 +8,7 @@ import pytest
 from conftest import run_cli
 
 from ddflow.api.reporting import records
+from ddflow.infra.log import EventLog
 
 
 def _queue(repo):
@@ -145,3 +146,62 @@ def test_cli_renders_an_unreadable_record_as_such_and_exits_nonzero(repo, monkey
     for compact in (True, False):
         a = SimpleNamespace(id="T1", ids=["BAD"], compact=compact, history=False)
         assert CR.cmd_show(a, ctx) != 0
+
+
+def _row(repo, *ids):
+    out = records.show_many(repo, list(ids), compact=True)
+    assert out.exit == 0
+    return {r["id"]: r for r in out.data["item"]["items"]}
+
+
+def test_eight_ids_give_eight_rows_with_what_is_really_unmet(repo):
+    """Title, the needs that still stand in the way (a phase's too), why it cannot start and where
+    it landed: what a check asked twenty commands for (AE-state-batch)."""
+    run_cli(repo, "init")
+    log = EventLog(repo, "agent-test")
+    log.append("phase.added", "P1", {"title": "One", "needs": ["D1"], "needs_apply": "tasks"})
+    log.append("task.added", "D1", {"title": "done one"})
+    log.append("item.completed", "D1", {"sha": "a" * 40})
+    log.append("task.added", "O1", {"title": "open one"})
+    log.append("task.added", "A1", {"title": "abandoned one"})
+    log.append("item.abandoned", "A1", {"reason": "no"})
+    log.append(
+        "task.added", "T1", {"title": "waits  for\nsome", "needs": ["D1", "O1"], "parent": "P1"}
+    )
+    log.append("task.added", "T2", {"title": "free", "needs": ["D1"]})
+    log.append("task.added", "T3", {"title": "waits for a stranger", "needs": ["NO-SUCH"]})
+    log.append("bug.found", "B1", {"summary": "a bug"})
+    rows = _row(repo, "P1", "D1", "O1", "A1", "T1", "T2", "T3", "B1")
+    assert len(rows) == 8 and all(r["found"] for r in rows.values())
+    assert {i: r["unmet"] for i, r in rows.items() if i != "B1"} == {
+        "P1": [], "D1": [], "O1": [], "A1": [], "T1": ["O1"], "T2": [], "T3": ["NO-SUCH"]}  # fmt: skip
+    assert rows["T1"]["needs"] == ["D1", "O1"], "all of them, as before"
+    assert "O1" in rows["T1"]["blocker"] and rows["T2"]["blocker"] == ""
+    assert rows["D1"]["landed"] == "a" * 40 and rows["O1"]["landed"] == ""
+    assert rows["O1"]["title"] == "open one" and rows["B1"]["title"] == "a bug"
+
+
+def test_the_line_says_it_too_and_stays_one_line(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "agent-test")
+    log.append("task.added", "O1", {"title": "open one"})
+    log.append("task.added", "T1", {"title": "waits  for\nsome " + "long " * 60, "needs": ["O1"]})
+    log.append("task.added", "D1", {"title": "done one"})
+    log.append("item.completed", "D1", {"sha": "a" * 40})
+    code, out, err = run_cli(repo, "show", "--compact", "T1", "D1", "NOPE")
+    assert code == 0, err
+    waits, done, nope = out.strip().splitlines()
+    assert waits.startswith("T1 [task] open phase=- needs=O1 holder=- step=")
+    assert " unmet=O1 " in waits and "blocker=" in waits and "waits for some" in waits
+    assert len(waits) < 400
+    assert "landed=aaaaaaaaaa " in done and "unmet=" not in done and done.endswith("done one")
+    assert nope == "NOPE UNKNOWN"
+
+
+def test_a_compact_row_asks_for_the_gates_once_and_not_for_the_whole_record(repo, monkeypatch):
+    _queue(repo)
+    asked, real = [], records.G.status
+    monkeypatch.setattr(records.G, "status", lambda *a, **k: (asked.append(a[2]), real(*a, **k))[1])
+    monkeypatch.setattr(records, "show", lambda *a, **k: pytest.fail("the whole record was built"))
+    assert [r["step"] for r in _row(repo, "T1", "T2").values()] == ["research"] * 2
+    assert asked == ["T1", "T2"]

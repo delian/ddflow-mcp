@@ -14,7 +14,7 @@ from ...core.complexity import configured_model, estimate
 from ...core.plain import plain
 from ...core.record_summary import addenda, record_summary
 from ...core.records import contested_summary, record_pools
-from ...core.schedule import plan_blocker
+from ...core.schedule import dep_status, plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
@@ -157,8 +157,34 @@ def show(
     )
 
 
-def _compact_row(item_id: str, out: O.Outcome) -> dict:
-    """One line of facts for `show --compact`: state, phase, needs, holder, gate step."""
+def _item_row(repo: Path, loaded, it, defs) -> dict:
+    """One line of facts of a work item for `show --compact`, from the loaded queue: ``needs`` are
+    all its needs, its phase's too, ``unmet`` those that still stand in the way."""
+    _log, cfg, st = loaded
+    now = CLOCK.wall()
+    live = st.active_leases(now, cfg.lease.grace_s)
+    blocker = None if it.terminal else plan_blocker(st, cfg, it, now=now, live=live)
+    needs = inherited_need_ids(st, it)
+    unmet = [n for n in needs if not dep_status(st, n, cfg, now=now, live=live)[0]]
+    status = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it), repo=repo)
+    return {
+        "id": it.id,
+        "found": True,
+        "kind": it.kind,
+        "state": it.state,
+        "phase": it.parent,
+        "needs": needs,
+        "holder": it.lease.holder if it.lease else "",
+        "step": plain(status).get("current", "") or "",
+        "title": it.title,
+        "unmet": [] if it.terminal else unmet,
+        "blocker": blocker.detail if blocker else "",
+        "landed": it.landed_after or it.merged_sha,
+    }
+
+
+def _record_row(item_id: str, out: O.Outcome) -> dict:
+    """The same line for what is not a work item (a bug, a decision, ...)."""
     if out.exit != O.OK or not isinstance(out.data.get("item"), dict):
         return {"id": item_id, "found": False}
     body = out.data["item"]
@@ -173,6 +199,10 @@ def _compact_row(item_id: str, out: O.Outcome) -> dict:
         "needs": list(body.get("needs") or []),
         "holder": lease.get("holder", "") if isinstance(lease, dict) else "",
         "step": gates.get("current", "") if isinstance(gates, dict) else "",
+        "title": body.get("title") or body.get("summary") or body.get("question") or "",
+        "unmet": [],
+        "blocker": "",
+        "landed": "",
     }
 
 
@@ -191,7 +221,12 @@ def show_many(
     outcomes: dict[str, O.Outcome] = {}
     missing: list[str] = []
     errors: list[str] = []
+    st = loaded[2]
+    defs = G.load_gates(repo, loaded[1]) if compact else None
     for rid in dict.fromkeys(ids):
+        if compact and rid in st.items and not st.items[rid].removed:
+            rows.append(_item_row(repo, loaded, st.items[rid], defs))
+            continue
         out = show(repo, rid, agent=agent, history=history, _loaded=loaded)
         if out.exit != O.OK:
             if out.data.get("absent"):
@@ -201,7 +236,7 @@ def show_many(
                 errors.append(rid)
                 rows.append({"id": rid, "found": False, "error": out.reason})
         elif compact:
-            rows.append(_compact_row(rid, out))
+            rows.append(_record_row(rid, out))
         else:
             rows.append(
                 {"id": rid, "found": True, **out.data["item"], "gates": out.data.get("gates")}
