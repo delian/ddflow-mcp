@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from _consent import grant
 from helpers import git_raw as _git
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,6 +114,7 @@ def test_mcp_setup_from_a_server_in_a_linked_worktree_writes_there(repo):
     from ddflow.surfaces.mcp import Server
 
     tree = _worktree(repo)
+    grant(tree)
     reply = Server(repo, called_from=tree).handle(
         {
             "jsonrpc": "2.0",
@@ -136,6 +138,7 @@ def test_mcp_setup_under_a_foreign_as_agent_does_not_write_into_the_parents_tree
     from ddflow.surfaces.mcp import Server
 
     tree = _worktree(repo)
+    grant(repo)
     reply = Server(repo, agent="parent", called_from=tree).handle(
         {
             "jsonrpc": "2.0",
@@ -149,3 +152,4 @@ def test_mcp_setup_under_a_foreign_as_agent_does_not_write_into_the_parents_tree
     )
     assert reply is not None and not reply["result"].get("isError"), reply
     assert not (tree / "AGENTS.md").exists(), "the parent's branch got the subagent's files"
+    assert (repo / "AGENTS.md").is_file()

@@ -21,6 +21,7 @@ from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
+from ...services import file_consent as FCO
 from ...services import forbidden as FB
 from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
@@ -96,6 +97,10 @@ def _agent_hooks_outcome(
     if harness in RETIRED_HARNESSES:  # a clear refusal, nothing written or read
         why = RETIRED_HARNESSES[harness]
         return O.refused("hooks", why, message=why, installed=E.installed(repo))
+    ids = [i for i, on in ((HR.default_id(), claude), (harness, bool(harness))) if on]
+    consent = FCO.begin(repo, tree, FCO.hook_files(ids) if action == "install" else [], agent)
+    if consent.why:
+        return O.refused("hooks", consent.why, message=consent.why, installed=E.installed(repo))
     if claude:
         try:
             msgs += _agent_hooks(tree, action, claude=claude)
@@ -109,7 +114,7 @@ def _agent_hooks_outcome(
             return got
         msgs.append(got.data["message"])
     if action == "install":
-        msgs += _matcher_lines(tree, agent, claude, harness)
+        msgs += _matcher_lines(tree, agent, claude, harness) + consent.record()
     return O.ok(
         "hooks",
         message="\n".join(msgs),
