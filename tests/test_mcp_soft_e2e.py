@@ -111,12 +111,13 @@ class Install:
              "--status"],
             env=self.env, cwd=self.repo, capture_output=True, text=True, timeout=300,
         )  # fmt: skip
+        assert out.stdout.startswith("{"), out.stderr[-800:]
         rows = json.loads(out.stdout)["servers"]
         return next(r for r in rows if r["pid"] == client.proc.pid)
 
     def close(self):
-        for c in self.clients:
-            c.close()
+        stuck = [c.proc.pid for c in self.clients if not c.close()]
+        assert not stuck, "a shim that outlives its client"
 
 
 class Client:
@@ -185,12 +186,25 @@ class Client:
             time.sleep(0.02)
         return rid
 
-    def workers(self) -> list[int]:
-        tasks = Path(f"/proc/{self.proc.pid}/task").glob("*/children")  # any thread may start one
-        return [int(p) for t in tasks for p in t.read_text().split()]
+    def _children(self) -> list[int]:
+        found = []
+        for task in Path(f"/proc/{self.proc.pid}/task").glob("*/children"):  # any thread starts one
+            try:
+                found += [int(p) for p in task.read_text().split()]
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # that thread has just ended: its children are another's now
+        return sorted(found)
 
-    def settle(self, was: list[int]):
-        """Work on until the new code serves, then do what this kind of client does when told."""
+    def workers(self) -> list[int]:
+        """The shim's processes: read until two looks agree, as threads end while they are read."""
+        now = self._children()
+        while (again := self._children()) != now:
+            now = again
+        return now
+
+    def settle(self, was: list[int], news: bool = True):
+        """Work on until the new code serves, then do what this kind of client does when told.
+        ``news``: whether there is anything to tell; if not, a while without a word is enough."""
         end = time.monotonic() + 60
         while set(self.workers()) & set(was) or not self.workers():
             assert time.monotonic() < end, self.err.read_text()
@@ -199,14 +213,21 @@ class Client:
         if self.info is NEVER_LISTS:
             return
         with self.got:
-            self.got.wait_for(lambda: self.told, 5)
+            self.got.wait_for(lambda: self.told, 60 if news else 3)
         if self.told:
             self.list()
 
-    def close(self):
+    def close(self) -> bool:
+        """Whether the shim ended by itself once its client had left. It is ended either way."""
         if not self.proc.stdin.closed:
             self.proc.stdin.close()
-        self.proc.wait(60)
+        try:
+            self.proc.wait(60)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(30)
+            return False
+        return True
 
 
 @pytest.fixture
@@ -241,7 +262,7 @@ def test_the_upgrade_is_what_the_report_says_it_is(install, change, info):
     c.call()
     was, shim = c.workers(), c.proc.pid
     change(install.pkg)
-    c.settle(was)
+    c.settle(was, news=change is not nothing_seen)
     assert c.proc.pid == shim and c.proc.poll() is None, "the same connection"
     new = install.connect(info)
     row, truth = install.judgement(c), expected(c, new)
@@ -264,13 +285,15 @@ def test_a_call_in_flight_ends_on_the_old_code_and_the_next_runs_on_the_new(inst
     c.call()
     held = c.hold(go)
     was = c.workers()
-    tool_removed(install.pkg)
-    c.call()  # served by the new worker, while the old one still holds the first call
-    assert set(was) < set(c.workers()), "both run"
+    tool_added(install.pkg)
+    c.call()
+    assert install.helped() == ["old", "new"], "the call after the change ran on the new code"
+    assert set(was) < set(c.workers()), "while the old worker still holds the first one"
     go.write_text("")
     assert "result" in c.answer(held)
+    assert install.helped() == ["old", "new", "old"], "which it ends itself"
     c.settle(was)
-    assert "ddflow_companions" not in c.tools
+    assert "ddflow_release" in c.tools
 
 
 def test_a_worker_that_dies_costs_its_calls_only(install, tmp_path):
@@ -318,15 +341,18 @@ def test_the_agent_reads_it_in_a_tool_result(install):
     c.call()
     was = c.workers()
     tool_removed(install.pkg)
-    texts, end = [], time.monotonic() + 60
-    while (set(c.workers()) & set(was) or len(texts) < 3) and time.monotonic() < end:
-        texts += [
-            t["text"] for t in c.call()["content"] if "ddflow_companions removed" in t["text"]
-        ]
-        if texts and not set(c.workers()) & set(was):
-            c.call()
-            break
-    assert len(texts) == 1 and "restart the agent" in texts[0], texts
+    said, end = [], time.monotonic() + 60
+
+    def work():
+        texts = [t["text"] for t in c.call()["content"]]
+        said.extend(t for t in texts if "ddflow_companions removed" in t)
+
+    while not said or set(c.workers()) & set(was):
+        assert time.monotonic() < end, c.err.read_text()
+        work()
+    for _ in range(3):
+        work()
+    assert len(said) == 1 and "restart the agent" in said[0], said
 
 
 #: What a client that worked across the upgrade leaves in `Install.helped`.
