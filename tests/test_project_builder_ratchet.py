@@ -131,7 +131,7 @@ def installs(source: str) -> bool:
                 return True
             # A call inside compared data (`sorted`) leaves it data; a command's words run.
             runs = _runs_ddflow(name) or (name in _COMMANDS and not _is_mock_call(node))
-            data = asserting or (data and not runs)
+            data = asserting or _is_mock_call(node) or (data and not runs)
         elif isinstance(node, ast.List | ast.Tuple) and not data:
             if _verb([_word(e) for e in node.elts]) in _VERBS:
                 return True
@@ -191,6 +191,7 @@ def test_installing_is_counted(source):
         'say(repo, "ddflow init")',
         're.compile("ddflow init")',
         'runner.assert_has_calls([mock.call("ddflow init")])',
+        'expected = [mock.call(["ddflow", "init"], cwd=repo)]',
         'path.write_text("ddflow init")',
         'self.assertEqual("ddflow init", output)',
         'self.assertEqual(sorted(SEEN), sorted([("ddflow", "init")]))',
