@@ -10,7 +10,7 @@ refused, a higher one raises the floor and evicts the clients of the old epoch.
 
 When the child exits the supervisor drains what is left, writes the exit frame and the state file,
 tells the clients, lingers so an attached client can read the tail, and ends. It never outlives
-its lane.
+its lane, and it ends the lane when its folder is deleted (`_look_home`).
 """
 
 from __future__ import annotations
@@ -110,6 +110,10 @@ class Supervisor:
             ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
         )
         self.last_output = self.clock.monotonic()
+        #: `_look_home`: when to look next (never, for a supervisor started without a folder), and
+        #: since when the folder is missing with nobody attached (None: it is not).
+        self._next_look = float("inf") if SP.folder_gone(work_dir) else self.last_output
+        self._gone_since: float | None = None
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
         self.poller.register(session, READ, "pty")
@@ -173,6 +177,8 @@ class Supervisor:
             self.request_stop(why)
         if not self.ended and self.session.poll() is not None:
             self._on_exit()
+        if now >= self._next_look and not self.ended:
+            self._look_home(now)
         if self.stopping and not self.ended and self.stop_deadline and now >= self.stop_deadline:
             self._log(
                 "meta", "marker", f"no exit {self.cfg.stop_grace_s:g}s after SIGTERM: SIGKILL"
@@ -185,6 +191,20 @@ class Supervisor:
         for c in list(self.clients.values()):
             if not c.attached and now >= c.deadline:
                 self._drop(c, "no hello in time")
+
+    def _look_home(self, now: float) -> None:
+        """Stop the lane once its folder has been gone for the stop grace with nobody attached: the
+        socket went with it, so no one can attach, stop it or read its state any more. The death of
+        its owner is no reason: to outlive that is what a supervisor is for."""
+        grace = float(self.cfg.stop_grace_s)
+        self._next_look = now + grace / 10
+        if any(c.attached for c in self.clients.values()) or not SP.folder_gone(self.work_dir):
+            self._gone_since = None
+            return
+        if self._gone_since is None:
+            self._gone_since = now
+        elif now - self._gone_since >= grace:
+            self.request_stop(f"its folder {SP.folder(self.work_dir)} is gone")
 
     def _finished(self) -> bool:
         if not self.ended:

@@ -10,6 +10,7 @@ lane outlives the process that launched it, a stale owner is fenced, and everyth
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -808,3 +809,20 @@ def test_a_connected_socket_blocks_after_the_connect_as_documented(start):
     sock = PT.connect_unix(SP.socket_path(work), 0.5)
     assert sock.gettimeout() is None  # the timeout was for connecting, not for the whole session
     sock.close()
+
+
+def test_a_real_supervisor_ends_with_its_lane_when_the_work_directory_is_deleted(repo, tmp_path):
+    """Bpty-supervisor-orphan: it left its session and every group, so nothing else ends it."""
+    cfg = configured(repo, "stop_grace_s = 0.5\n")
+    work = started(repo, cfg, tmp_path, ECHO)
+    st = SP.read_state(work)
+    pids = [int(st["supervisor_pid"]), int(st["child_pid"])]
+    try:
+        assert all(alive(p) for p in pids)
+        shutil.rmtree(work)
+        until(lambda: not any(alive(p) for p in pids), "the lane and its supervisor to end")
+        assert not work.exists(), "the last state must not bring the folder back"
+    finally:
+        for p in pids:
+            if alive(p):
+                os.kill(p, signal.SIGKILL)

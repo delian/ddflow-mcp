@@ -57,6 +57,9 @@ tests in `tests/test_pty_supervisor*.py` stay as the integration check.
   code, or the signal), writes `state.json`, tells attached clients, lingers `exit_linger_s` and ends,
   removing its socket. If the supervisor itself is killed the pty master closes and the kernel hangs the
   lane up: there is no orphaned lane without its supervisor.
+- **It ends with its folder.** When the lane's `pty` folder has been deleted, its socket is gone and
+  nobody can attach or stop the lane. After `stop_grace_s` without the folder and with nobody attached,
+  the supervisor stops the lane as `--stop` does. The death of the lane's owner alone stops nothing.
 - **One writer.** The first `rw` attach holds the writer lease (the lane's terminal size follows it); a
   second `rw` is refused with the holder's name; any number of `ro` clients up to `max_clients` read.
   A `ctl` connection (signal, redraw) takes no lease. The lease is freed when the holder disconnects.
