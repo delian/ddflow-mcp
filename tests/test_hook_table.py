@@ -250,6 +250,7 @@ def test_the_table_names_every_harness_hook_once() -> None:
         ("claude", "session-start"),
         ("claude", "pre-compact"),
         ("claude", "stop"),
+        ("claude", "subagent-stop"),  # installed only while its setting is on
         ("claude", "session-end"),
         ("claude", "prompt"),
         ("claude", "pre-tool"),

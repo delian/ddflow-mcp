@@ -1,0 +1,218 @@
+"""A lane that ends its turn with its item unfinished is asked once to finish or to record what it
+waits for (DX-dispatch-nudge-stop-door; operator, Qa13c884fcd: "ask an unfinished lane once, off by
+default"). The payload is Claude Code's own recorded one, sent through the hook command. A subagent
+is matched by the name it claimed its lease with (`services.hook_callers`), or not at all."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from _cli_helpers import run_cli
+
+from ddflow.api import setup as API
+from ddflow.core import continuation as C
+from ddflow.services import claudehooks as CH
+from ddflow.services import harnessreg as HR
+from ddflow.services import hook_callers as HC
+from ddflow.services import hookwriters as HW
+from ddflow.services import upgrade_plan as UP
+
+GOVERNS = ("ddflow/api/setup/hooks_continuation.py",)
+ROOT = Path(__file__).resolve().parents[1]
+STOPPED = ROOT / "tests" / "fixtures" / "harness" / "claude" / "subagent_stop.json"
+KEY = "continuation.unfinished_lane"
+LANE = "lane-a"
+
+
+@pytest.fixture
+def proj(repo, monkeypatch, tmp_path):
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "L-1", "--title", "work", "--globs", "src/x/*.py")
+    run_cli(repo, "config", KEY, "once", "--local")
+    code, out, err = run_cli(repo, "claim", "L-1", "--no-worktree", agent=LANE)
+    assert code == 0, out + err
+    HC.learn(repo, "sub-1", f"ddflow --agent {LANE} claim L-1")
+    return repo
+
+
+def ends(repo, sub="sub-1", *extra, **kw):
+    """(the reply, stderr) of a subagent's stop."""
+    raw = {**json.loads(STOPPED.read_text())["stdin"], "agent_id": sub, **kw}
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), "hooks", "run", "subagent_stop",
+         "--harness", "claude", *extra],
+        input=json.dumps(raw), capture_output=True, text=True, cwd=repo, timeout=300,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
+    return (json.loads(p.stdout) if p.stdout.strip() else {}), p.stderr
+
+
+def events(repo):
+    return sum(len(f.read_text().splitlines()) for f in (repo / ".ddflow/events").glob("*.jsonl"))
+
+
+def test_an_unfinished_lane_is_asked_once(proj):
+    before = events(proj)
+    got, _ = ends(proj)
+    assert got["decision"] == "block"
+    assert "L-1" in got["reason"] and f"--agent {LANE} pause L-1" in got["reason"]
+    assert f"--agent {LANE} session decline" in got["reason"]
+    assert ends(proj)[0] == {}, "the same stop again is not asked again"
+    assert events(proj) == before, "asking records nothing in the project's log"
+
+
+def test_off_is_the_default_and_asks_nobody(proj):
+    run_cli(proj, "config", KEY, "off", "--local")
+    assert ends(proj)[0] == {}
+    from ddflow.config import Config
+
+    assert Config().continuation.unfinished_lane == "off"
+
+
+def test_continuation_switched_off_asks_nobody(proj):
+    run_cli(proj, "config", "continuation.mode", "off", "--local")
+    assert ends(proj)[0] == {}
+
+
+def test_a_stop_that_follows_a_forced_continuation_is_let_go(proj):
+    assert ends(proj, stop_hook_active=True)[0] == {}
+
+
+@pytest.mark.parametrize("sub", ["never-seen", ""])
+def test_a_subagent_that_cannot_be_matched_is_let_go(proj, sub):
+    assert ends(proj, sub)[0] == {}
+
+
+def test_a_lane_that_holds_nothing_is_let_go(proj):
+    assert run_cli(proj, "pause", "L-1", "--note", "waits for a file", agent=LANE)[0] == 0
+    assert ends(proj)[0] == {}
+
+
+def test_a_lane_that_said_what_it_waits_for_is_let_go(proj):
+    code, out, err = run_cli(proj, "session", "decline", "my gate run wakes me", agent=LANE)
+    assert code == 0, out + err
+    assert ends(proj)[0] == {}
+
+
+def test_a_lane_with_a_question_to_the_operator_is_let_go(proj):
+    code, out, err = run_cli(proj, "approvals", "question", "Which way?", agent=LANE)
+    assert code == 0, out + err
+    assert ends(proj)[0] == {}
+
+
+def test_a_lane_whose_gate_runs_is_let_go(proj, monkeypatch):
+    monkeypatch.setattr("ddflow.services.gates.running.running_since", lambda _r: lambda _i: 1.0)
+    raw = json.dumps({**json.loads(STOPPED.read_text())["stdin"], "agent_id": "sub-1"})
+    run = lambda: API.hooks(  # noqa: E731
+        proj, action="run", event="subagent_stop", harness="claude", stdin=raw
+    )
+    assert run().data["stdout"] == ""
+    monkeypatch.setattr("ddflow.services.gates.running.running_since", lambda _r: lambda _i: 0.0)
+    assert "block" in run().data["stdout"]
+
+
+def test_the_other_lanes_item_is_not_its_own(proj):
+    HC.learn(proj, "sub-2", "ddflow --agent lane-b claim L-9")
+    assert ends(proj, "sub-2")[0] == {}
+
+
+def test_another_item_of_the_same_lane_is_asked_for_too(proj):
+    assert ends(proj)[0]
+    run_cli(proj, "task", "add", "L-2", "--title", "more", "--globs", "src/y/*.py")
+    assert run_cli(proj, "claim", "L-2", "--no-worktree", agent=LANE)[0] == 0
+    assert "L-2" in ends(proj)[0]["reason"]
+    assert ends(proj)[0] == {}
+
+
+def test_a_state_that_cannot_be_kept_asks_nothing(proj):
+    """It could not know that it had asked, and would ask at every stop."""
+    d = proj / ".ddflow" / "local" / "continuation"
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_text("a file where the directory goes")
+    got, err = ends(proj)
+    assert got == {} and "unfinished" in err
+
+
+def test_a_damaged_state_asks_nothing(proj):
+    assert ends(proj)[0]
+    (kept,) = (proj / ".ddflow" / "local" / "continuation").glob("*sub-1*.json")
+    kept.write_text("{")
+    assert ends(proj)[0] == {}
+
+
+def test_a_dry_run_shows_the_reply_and_forgets_it(proj):
+    assert ends(proj, "sub-1", "--dry-run")[0]["decision"] == "block"
+    assert ends(proj)[0]["decision"] == "block"
+
+
+def test_a_payload_that_is_not_json_is_let_go(proj):
+    out = API.hooks(proj, action="run", event="subagent_stop", harness="claude", stdin="not json")
+    assert out.exit == 0 and out.data["stdout"] == ""
+
+
+def test_only_a_harness_that_says_so_has_the_event():
+    assert [h.id for h in HR.load() if h.hooks and "subagent_stop" in h.hooks.events] == ["claude"]
+
+
+def test_the_decision_is_pure_and_bounded():
+    inp = C.Inputs(mode="auto", held=("L-1",), lane=LANE)
+    assert C.ask_unfinished(inp).forced and C.ask_unfinished(inp).item == "L-1"
+    for kw in (
+        {"mode": "off"}, {"mode": "ask"}, {"held": ()}, {"loop_guard_active": True},
+        {"loop_guard_active": True, "loop_guard": "count"}, {"waiting": ("Q1",)},
+        {"declined": "my gate wakes me"}, {"quota_pause": "5h at 97%"},
+    ):  # fmt: skip
+        assert not C.ask_unfinished(C.Inputs(**{**vars(inp), **kw})).forced, kw
+
+
+# -- the hook row: there only while the setting is on --------------------------------------------
+
+
+def row():
+    return CH.spec("claude", "subagent-stop")
+
+
+def settings(repo):
+    f = repo / ".claude" / "settings.json"
+    return json.loads(f.read_text()).get("hooks", {}) if f.is_file() else {}
+
+
+def test_install_writes_the_row_only_while_the_setting_is_on(proj):
+    HW.apply(proj, HR.get("claude"), "install")
+    (group,) = settings(proj)["SubagentStop"]
+    assert "hooks run subagent_stop --harness claude" in group["hooks"][0]["command"]
+    assert "async" not in group["hooks"][0], "its reply is a decision"
+    run_cli(proj, "config", KEY, "off", "--local")
+    HW.apply(proj, HR.get("claude"), "install")
+    assert "SubagentStop" not in settings(proj) and "Stop" in settings(proj)
+
+
+def test_with_the_setting_off_nobody_is_told_of_a_missing_hook(proj, monkeypatch):
+    monkeypatch.setattr(UP.AD, "adopted_agents", lambda _repo: ["claude"])
+    run_cli(proj, "config", KEY, "off", "--local")
+    msgs = HW.apply(proj, HR.get("claude"), "install")
+    assert all(msgs), "no empty line for the row left out"
+    assert not any("SubagentStop" in m for m in msgs)
+    assert CH.hook_drift_lines(proj, {"claude"}) == []
+    assert not [s for s, _on, _w in HW.state(proj, HR.get("claude")) if s.name == "subagent-stop"]
+    assert not CH.wanted(proj, row())
+    planned = lambda: [i["id"] for i in UP.hook_items(proj) if "subagent" in i["id"]]  # noqa: E731
+    assert planned() == []
+    run_cli(proj, "config", KEY, "once", "--local")
+    assert planned() == ["hooks:missing:claude:subagent-stop"]
+    assert "1 harness hook(s)" in CH.hook_drift_lines(proj, {"claude"})[0]
+
+
+def test_uninstall_removes_it_whatever_the_setting_says(proj):
+    HW.apply(proj, HR.get("claude"), "install")
+    run_cli(proj, "config", KEY, "off", "--local")
+    HW.apply(proj, HR.get("claude"), "uninstall")
+    assert "SubagentStop" not in settings(proj)

@@ -49,6 +49,7 @@ from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
     _prompt_hook_line,
     _state_line,
 )
+from .hooks_continuation import _asked_unfinished
 from .hooks_continuation import _continuation as _decide_continuation
 from .hooks_continuation import _other_open_session as _sib
 from .hooks_continuation import _stop_at_end as _decide_stop_at_end
@@ -68,7 +69,8 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
         if action != "install":
             msgs.append(CH.uninstall_spec(repo, h))
             continue
-        msgs.append(CH.install_spec(repo, h))
+        if msg := CH.install_spec(repo, h):
+            msgs.append(msg)
         # Said once, after the first hook: every line points where this one does.
         if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
             msgs.append(note)
@@ -445,6 +447,10 @@ def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Hook
     return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
 
 
+def _on_subagent_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+    return _HookResult(**_asked_unfinished(repo, p, plan, dry_run=dry_run))
+
+
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
     return _on_lifecycle(repo, agent, p, plan, dry_run=dry_run, ending=True)
 
@@ -491,6 +497,7 @@ _HOOK_HANDLERS = {
     "pre_tool": _on_pre_tool,
     "post_tool": _on_nothing,
     "stop": _on_stop,
+    "subagent_stop": _on_subagent_stop,
     "session_end": _on_session_end,
 }
 

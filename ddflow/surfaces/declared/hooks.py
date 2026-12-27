@@ -290,7 +290,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("route", help="model_resolve: the catalog route id (see model_list)."),
             Param(
                 "event",
-                help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end.",
+                help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, subagent_stop, session_end.",
             ),
             Param(
                 "stdin",

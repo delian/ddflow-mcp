@@ -40,6 +40,7 @@ pre_tool = "PreToolUse"
 post_tool = "PostToolUse"
 pre_compact = "PreCompact"
 stop = "Stop"
+subagent_stop = "SubagentStop"
 session_end = "SessionEnd"
 
 [plugin]
@@ -249,7 +250,7 @@ s = "documented"
 src = "https://code.claude.com/docs/en/hooks.md"
 d = "2026-11-27"
 by = "docs read, aa-D"
-note = "a Stop hook that prints {\"decision\": \"block\", \"reason\": ...} (exit 0) keeps Claude from stopping and gives it the reason as its next instruction; not observed here (no real session was run)"
+note = "a Stop hook that prints {\"decision\": \"block\", \"reason\": ...} (exit 0) keeps Claude from stopping and gives it the reason as its next instruction; not observed here (no real session was run). The page says the same of SubagentStop (read 2026-12-27, R-subagent-stop-reaches-subagent): the subagent, not its parent, receives the reason; its payload was recorded live (2.1.318), the reply was not observed"
 
 [facts."continuation.loop_guard"]
 s = "documented"

@@ -18,6 +18,7 @@ from ...core.model import fold
 from ...infra.log import bare_agent_id, default_agent_id
 from ...services import continuation as CS
 from ...services import harnessreg as HR
+from ...services import hook_callers as HC
 from ...services import identity as ID
 from ...services import sessions as S
 from ..lifecycle.leaving import stop as _leave
@@ -179,3 +180,39 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     ):  # unexpected stop: say why, never silently
         return "", f"ddflow: not continued: {d.reason}"
     return "", ""
+
+
+def _ask_unfinished(repo: Path, p, plan, *, dry_run: bool) -> str:
+    """What a stopping subagent is asked about its unfinished item, "" for nothing
+    (`[continuation] unfinished_lane`). It is that lane whose name it claimed its lease with
+    (`hook_callers`); a subagent with no such name is let go. That it was asked is kept before the
+    question goes out: where it cannot be kept, nothing is asked."""
+    h = HR.get(plan.harness)
+    mech = h.continuation if h is not None else None
+    if mech is None or CS.emit(mech.mechanism, "") is None:
+        return ""
+    cfg = Config.load(repo)
+    sub = HC.sub_id(p.raw)
+    if cfg.continuation.unfinished_lane == "off" or not (lane := HC.name_of(repo, sub)):
+        return ""
+    log = ID.open_log(repo, cfg, lane, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))[0]
+    events = log.read_all()
+    guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
+    inp, session = CS.unfinished(
+        repo, cfg, fold(events, strict=False), agent=lane, sub=sub, harness=plan.harness,
+        guard=guard, events=events,
+    )  # fmt: skip
+    d = CC.ask_unfinished(inp)
+    if d.forced and not dry_run:
+        CS.record(repo, CS.sub_state(sub), session, d)
+    return d.prompt
+
+
+def _asked_unfinished(repo: Path, p, plan, *, dry_run: bool) -> dict[str, str]:
+    """`_ask_unfinished`'s question (`proceed`) or a stderr `note`. A problem is the note, never a question that
+    could be asked twice, and never a failure of the stop. Nothing goes to the event log."""
+    try:
+        return {"proceed": _ask_unfinished(repo, p, plan, dry_run=dry_run)}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        why = f"{type(exc).__name__}: {exc}"
+        return {"note": f"ddflow hooks: the unfinished lane was not asked: {why}"}
