@@ -413,13 +413,15 @@ def _fix_task_tail(data: dict) -> str:
     never dressed as either."""
     gone = data.get("fix_task_removed", "")
     task, why = data.get("fix_task", ""), data.get("fix_task_kept", "")
+    moved = data.get("needs_moved") or {}
+    now = f"; {', '.join(moved['of'])} waits for {moved['to']} instead" if moved else ""
     if gone:
-        return f"\nfix task {gone} removed from the queue"
+        return f"\nfix task {gone} removed from the queue{now}"
     if data.get("fix_task_abandoned"):
         tree = data.get("fix_task_tree", "")
         return (
             f"\nfix task {data['fix_task_abandoned']} ended (abandoned) and released from "
-            f"your lease" + (f"; {tree}" if tree else "")
+            f"your lease{now}" + (f"; {tree}" if tree else "")
         )
     if not task or not why:
         return ""
