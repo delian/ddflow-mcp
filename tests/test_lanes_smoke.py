@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 
 from ddflow.core.events import Event
+from ddflow.services.engines import stream_map
+from ddflow.services.engines.safety import Limits
+from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import smoke as S
 from ddflow.services.swarm import lanehooks_check as CK
 
@@ -310,3 +313,143 @@ def test_too_few_judged_runs_decide_nothing():
 
 def test_a_tie_is_not_a_pass():
     assert S.majority([S.PASSED, S.FAILED]) == S.FAILED
+
+
+# --- opencode 2.x Code Mode: ddflow calls inside `execute` (B-opencode-execute-hides-mcp-calls) ---
+
+
+def execute(calls, output, status="completed"):
+    """One `execute` line in the shape opencode 2.4.1 wrote: the real tool names are only in
+    `state.metadata.metadata.toolCalls`, with a status and an input but no output of their own."""
+    nested = [{"tool": f"ddflow.ddflow_{n}", "status": s, "input": i} for n, s, i in calls]
+    state = {
+        "status": status,
+        "input": {"code": "await tools.ddflow..."},
+        "output": output,
+        "metadata": {"metadata": {"toolCalls": nested, "truncated": False}},
+    }
+    return json.dumps({"type": "tool_use", "part": {"tool": "execute", "state": state}})
+
+
+def result(schema, **more):
+    return json.dumps({"schema": f"{schema}@1", **more})
+
+
+CLAIM = ("claim", "completed", {"id": ITEM})
+BEAT = ("heartbeat", "completed", {"id": ITEM})
+RECORD = ("gate", "completed", {"action": "record", "id": ITEM})
+REFUSAL = {"reason": "held by another", "outcome": "refused", "exit": 3}
+
+
+def named(line):
+    return [(c.name, c.action, c.status) for c in S.read_stream([line]).calls]
+
+
+def test_calls_inside_execute_are_read_by_their_real_names():
+    out = json.dumps({"a": result("claim"), "b": result("heartbeat", renewed=True)})
+    assert named(execute([CLAIM, BEAT], out)) == [
+        ("claim", "", S.OK),
+        ("heartbeat", "", S.OK),
+    ]
+    single = execute([RECORD], result("gate_record") + "\nnote: the server is older")
+    assert named(single) == [("gate", "record", S.OK)]
+
+
+def test_a_refusal_inside_a_multi_call_output_is_attributed_to_its_tool():
+    out = json.dumps(
+        {"claim": result("claim", refusal=REFUSAL), "beat": result("heartbeat", renewed=True)}
+    )
+    assert named(execute([BEAT, CLAIM], out)) == [
+        ("heartbeat", "", S.OK),
+        ("claim", "", S.REFUSED),
+    ]
+    stale = json.dumps([json.loads(result("heartbeat", renewed=False))])
+    (call,) = S.read_stream([execute([BEAT], stale)]).calls
+    assert (call.status, call.detail) == (S.REFUSED, S.NOT_RENEWED)
+
+
+def test_a_refusal_of_a_single_call_without_a_schema_is_still_seen():
+    assert named(execute([CLAIM], json.dumps({"refusal": REFUSAL}))) == [("claim", "", S.REFUSED)]
+
+
+def test_a_lease_call_whose_result_the_code_did_not_return_is_unseen_not_ok():
+    lines = [execute([CLAIM, BEAT, RECORD], "done"), step_finish()]
+    assert [c.status for c in S.read_stream(lines).calls] == [S.UNSEEN] * 3
+    v = judged(lines)
+    assert outcomes(v)["heartbeat"] == S.UNAVAILABLE
+    assert v.reliability.bad == 0
+
+
+def test_a_result_cut_short_still_shows_the_results_before_the_cut():
+    out = json.dumps({"a": result("claim"), "b": result("show", body="x" * 200)})[:-60]
+    show = ("show", "completed", {"id": ITEM})
+    assert [c[2] for c in named(execute([CLAIM, show], out))] == [S.OK, S.UNSEEN]
+
+
+def test_a_nested_call_that_errored_is_bad_and_the_others_are_judged():
+    failed = ("memory", "error", {"action": "recall"})
+    line = execute([BEAT, failed], 'MCP tool "ddflow_memory" on server "ddflow" failed: x')
+    assert [c[2] for c in named(line)] == [S.UNSEEN, S.BAD]
+
+
+def test_an_execute_that_did_not_complete_stays_a_call_of_its_own():
+    line = execute([], "", status="error")
+    assert [c[0] for c in named(line)] == ["execute"]
+
+
+def test_the_smoke_reader_bounds_nested_calls_too():
+    line = execute([("show", "completed", {})] * 500, "done")
+    assert len(S.read_stream([line]).calls) == Limits().max_expand
+
+
+def test_a_heartbeat_answer_without_a_schema_is_still_the_heartbeats():
+    assert named(execute([CLAIM, BEAT], json.dumps({"renewed": True}))) == [
+        ("claim", "", S.UNSEEN),
+        ("heartbeat", "", S.OK),
+    ]
+    gone = execute([CLAIM, BEAT], json.dumps({"renewed": False}))
+    assert [c[2] for c in named(gone)] == [S.UNSEEN, S.REFUSED]
+
+
+def test_a_ddflow_result_never_settles_another_servers_tool():
+    other = {"tool": "opencode.models", "status": "completed", "input": {}}
+    line = json.loads(execute([("show", "completed", {})], ""))
+    line["part"]["state"]["metadata"]["metadata"]["toolCalls"].insert(0, other)
+    line["part"]["state"]["output"] = result("show", refusal=REFUSAL)
+    assert [(c[0], c[2]) for c in named(json.dumps(line))] == [
+        ("opencode.models", S.OK),
+        ("show", S.REFUSED),
+    ]
+
+
+def test_a_guard_message_shared_by_two_errors_does_not_excuse_both():
+    calls = [("show", "error", {}), ("claim", "error", {})]
+    line = execute(calls, "ddflow lane hook: outside the item's lease globs; also: bad arguments")
+    assert [c[2] for c in named(line)] == [S.BAD, S.BAD]
+    assert [c[2] for c in named(execute(calls[:1], "ddflow lane hook: no"))] == [S.GUARDED]
+
+
+def test_entries_that_are_not_calls_do_not_use_up_the_nested_cap():
+    line = json.loads(execute([CLAIM], result("claim")))
+    calls = line["part"]["state"]["metadata"]["metadata"]["toolCalls"]
+    calls[:0] = ["noise"] * Limits().max_expand
+    assert named(json.dumps(line)) == [("claim", "", S.OK)]
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([json.dumps(line)], rules))
+    assert [e.fields["name"] for e in events] == ["execute", "ddflow.ddflow_claim"]
+
+
+def test_a_refused_heartbeat_beside_an_unreturned_one_is_unknown_not_failed():
+    calls = [
+        S.Call("heartbeat", "", S.REFUSED, S.NOT_RENEWED),
+        S.Call("heartbeat", "", S.UNSEEN),
+    ]
+    assert S._heartbeat(calls).status == S.UNAVAILABLE
+
+
+def test_a_bare_nested_heartbeat_is_not_ddflows_heartbeat():
+    line = json.loads(execute([], "x"))
+    line["part"]["state"]["metadata"]["metadata"]["toolCalls"] = [
+        {"tool": "heartbeat", "status": "completed", "input": {}}
+    ]
+    assert S._heartbeat(S.read_stream([json.dumps(line)]).calls).status == S.FAILED
