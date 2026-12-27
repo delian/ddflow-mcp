@@ -34,6 +34,7 @@ from .adapters import managed_files_consented
 from .adopt import AGENT_TARGETS, NATIVE_RULES, adopted_agents, has_been_adopted
 from .adopt._aider import _aider_lists_agents_md
 from .adopt._docs import _wants_claude_pointer
+from .adopt._rules import RULES_FILES
 from .adopt._scaffold import CONSENT_KEY, consents_in, consents_literal
 from .adopt._targets import FORM_AIDER
 from .adopt._upsert import _begin_lines
@@ -57,8 +58,6 @@ _SHAPES = (
     SHAPE_MCP_DOT_SERVERS,
     SHAPE_OPENCODE,
 )
-#: The instruction files `adopt` puts its block in, whatever the agents.
-RULES = ("AGENTS.md", "CLAUDE.md")
 
 
 def kind(rel: str) -> str:
@@ -91,7 +90,8 @@ def approval_files(ids: Iterable[str]) -> list[str]:
 def rules_files(root: Path, ids: Iterable[str]) -> list[str]:
     """The instruction files these agents read, `CLAUDE.md` only where it is used."""
     ids = list(ids)
-    common = [n for n in RULES if n != "CLAUDE.md" or _wants_claude_pointer(root / n, ids)]
+    main, pointer = RULES_FILES
+    common = [main, *([pointer] if _wants_claude_pointer(root / pointer, ids) else [])]
     return common + [NATIVE_RULES[i].path for i in ids if i in NATIVE_RULES]
 
 
@@ -118,7 +118,7 @@ def shared_files() -> frozenset[str]:
     """Every shared file ddflow knows how to write, over all agents."""
     ids = HR.ids()
     native = [r.path for r in NATIVE_RULES.values()]
-    every = [*RULES, *native, *mcp_files(ids), *hook_files(ids), *approval_files(ids)]
+    every = [*RULES_FILES, *native, *mcp_files(ids), *hook_files(ids), *approval_files(ids)]
     return frozenset(r for r in every if not _own(r))
 
 
