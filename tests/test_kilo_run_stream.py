@@ -118,3 +118,11 @@ def test_an_opencode_2_error_line_keeps_its_message():
     )
     (ev,) = stream_map.map_stream([line], stream_map.parse_rules(list(OC.STREAM_RULES)))
     assert (ev.event, ev.fields) == ("error", {"message": "invalid api key"})
+
+
+def test_error_data_on_another_kind_of_line_does_not_reclassify_it():
+    line = json.dumps(
+        {"type": "text", "part": {"text": "working"}, "error": {"data": {"message": "old"}}}
+    )
+    (ev,) = stream_map.map_stream([line], stream_map.parse_rules(list(OC.STREAM_RULES)))
+    assert (ev.event, ev.fields) == ("settled", {"text": "working"})

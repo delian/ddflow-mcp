@@ -126,7 +126,8 @@ STREAM_RULES = (
     # is still running gets its latest prose, with the result's `over` false until the lane ends
     {"when": {"path": "type", "equals": "text"}, "emit": "settled",
      "fields": {"text": "part.text"}},
-    # Kilo (and 1.x) nest the message under `data`; opencode 2.x has it on `error` itself
+    # Kilo (and 1.x) nest the message under `data`; opencode 2.x has it on `error` itself. A rule
+    # tests one path, so these come after every other type: stray error data reclassifies none
     {"when": {"path": "error.data.message", "exists": True}, "emit": "error",
      "fields": {"message": "error.data.message"}},
     {"when": {"path": "type", "equals": "error"}, "emit": "error",
