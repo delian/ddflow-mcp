@@ -55,6 +55,19 @@ def test_an_id_inherited_from_the_harness_that_started_the_lane_is_not_the_lanes
     assert S.resolve(lane) == (LANE, "latest")
 
 
+def test_nor_when_a_hook_opened_that_conversation_under_the_lanes_identity(lane, monkeypatch):
+    """A prompt hook records `hook` as the tool, never the harness: the inherited variable itself
+    says whose the conversation is, and it is neither found by its id nor taken as the latest."""
+    _says(monkeypatch, "coord-1")
+    assert S.capture_prompt(lane, SR._cfg_of(lane), "coord-1", "hello", tool="hook") == "recorded"
+    lane.append("session.started", "h-coord-9", {"tool": "hook"})
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "coord-9")
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+    _under(monkeypatch, CLAUDE)
+    assert S.resolve(lane) == ("h-coord-9", "harness")
+
+
 @pytest.mark.parametrize("names", [[], ["zsh", "systemd"]], ids=["no /proc", "no harness"])
 def test_a_caller_nobody_can_name_changes_nothing(lane, monkeypatch, names):
     _says(monkeypatch, "coord-1")

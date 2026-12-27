@@ -220,24 +220,37 @@ def _ids(names: Iterable[str]) -> list[str]:
     return [i for i in dict.fromkeys(ids) if i]
 
 
+def _not_of_others(events: list, live: list[str], here: HR.Harness) -> list[str]:
+    """``live`` less the conversations known to be of another harness than ``here``: by the harness
+    recorded at their start, or by that harness's own variable. A harness further up leaves it in
+    the environment of the lanes it starts, where it is no proof of whose a write is, but it is one
+    of whose that conversation is not."""
+    others = [h for h in HR.load() if h.id != here.id]
+    names = {v for h in others if h.env for v in h.env.session_id}
+    if names.intersection(HR.LEGACY_SESSION_ENV):  # the older names of the same variable
+        names.update(HR.LEGACY_SESSION_ENV[1:])
+    theirs = {*_ids(names.difference(here.env.session_id if here.env else ()))}
+    ids = {h.id for h in others}
+    for e in events:
+        if e.kind == "session.started" and e.data.get("tool") in ids:
+            theirs.add(e.subject)
+    return [s for s in live if not s.startswith(_HARNESS) or s not in theirs]
+
+
 def _of_the_caller(
     log: EventLog, events: list, live: list[str], *, model: str, tool: str, opens: bool
 ) -> tuple[str, str]:
     """The session of ``live``, this agent's open ones, that a write without an id belongs to, or
     ``("", "")``. A command run in another lane's worktree has that lane's identity, so ``live``
     can hold the lane's conversation and not the caller's (B770d2579cb): then the caller's own is
-    taken, and one recorded as of another harness never is. A session the agent started itself (no
+    taken, and one known to be of another harness never is. A session the agent started itself (no
     `h-` id) is its own wherever it runs: a subagent has its parent's process and environment."""
     here = _harness_here(log)
     if here is not None:
-        tools = {e.subject: e.data.get("tool") for e in events if e.kind == "session.started"}
-        others = {h.id for h in HR.load()} - {here.id}
-        live = [s for s in live if not (s.startswith(_HARNESS) and tools.get(s) in others)]
+        live = _not_of_others(events, live, here)
     if found := next((i for i in _ids(HR.session_env_vars()) if i in live), ""):
         return found, "harness"
-    # not one of this agent's: only the harness it runs in is believed, for a harness further up
-    # leaves its variable in the environment of the lanes it starts
-    own = _ids(here.env.session_id if here is not None and here.env else ())
+    own = _ids(here.env.session_id) if here is not None and here.env else []
     if own and here and (not live or live[0].startswith(_HARNESS)):
         if opens:
             _open(log, events, own[0], model=model, tool=tool or here.id)
