@@ -118,9 +118,10 @@ def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo,
         assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["at the write", "at the close"])
 @pytest.mark.parametrize("staged_only", [False, True], ids=["edited", "staged only"])
 def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
-    repo, monkeypatch, staged_only
+    repo, monkeypatch, staged_only, late
 ):
     wt = _claimed(repo)
     _land(repo, "src/a.py")
@@ -143,11 +144,17 @@ def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
 
         def __exit__(self, *exc):
             self.fh.close()
+            if late:  # as a network filesystem tells of it
+                raise OSError(errno.ENOSPC, "disk full")
+
+        def flush(self):
+            self.fh.flush()
 
         def write(self, data):
             self.fh.write(data[:2])
             self.fh.flush()
-            raise OSError(errno.ENOSPC, "disk full")
+            if not late:
+                raise OSError(errno.ENOSPC, "disk full")
 
     def half(self, mode="r", *a, **kw):
         fh = real(self, mode, *a, **kw)

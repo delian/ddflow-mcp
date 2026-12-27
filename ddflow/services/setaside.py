@@ -523,14 +523,14 @@ def _copy(source: Path, at: Path) -> None:
         at.symlink_to(source.readlink())
         return
     data = source.read_bytes()
-    with at.open("xb") as fh:  # from here on the file at `at` is this one
-        try:
+    fh = at.open("xb")  # from here on the file at `at` is this one
+    try:
+        with fh:  # a filesystem may tell only at the close that the disk was full
             fh.write(data)
-            fh.flush()
-            at.chmod(source.stat().st_mode)
-        except OSError:
-            fsio.unlink(at)
-            raise
+        at.chmod(source.stat().st_mode)
+    except OSError:
+        fsio.unlink(at)
+        raise
 
 
 def _discard(top: Path, path: str) -> None:
