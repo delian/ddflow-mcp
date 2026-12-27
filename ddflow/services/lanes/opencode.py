@@ -117,7 +117,7 @@ STREAM_RULES = (
                 "error": "part.state.error", "output": "part.state.output",
                 "status": "part.state.status"},
      # 2.x Code Mode: the tools its `execute` ran (ddflow's among them) are only listed here
-     "expand": {"path": cf.NESTED_CALLS,
+     "expand": {"path": cf.NESTED_CALLS, "whole": ["output"],
                 "fields": {"name": "tool", "action": "input.action", "status": "status"}}},
     {"when": {"path": "type", "equals": "step_finish"}, "emit": "usage",
      "fields": {"tokens": "part.tokens.total", "cost": "part.cost"}},

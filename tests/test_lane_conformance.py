@@ -432,3 +432,9 @@ def test_collection_does_not_stop_on_the_execute_wrapper():
     assert not cf._shown(seen, P)
     seen.calls.append(dict(events[-1].fields))
     assert cf._shown(seen, P)
+
+
+def test_a_result_past_the_scalar_cap_is_still_read():
+    out = json.dumps([{"schema": "show@1", "body": "x" * 20000}, {"schema": "claim@1"}])
+    r = _opencode_grade(_execute_line([("show", {}), ("claim", {})], out))
+    assert statuses(r)["claim"] == cf.PASSED

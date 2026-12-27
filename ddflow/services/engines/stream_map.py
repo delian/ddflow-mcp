@@ -9,7 +9,9 @@ line than the one that ends the turn (codex) has the newest ``field`` of that ``
 last turn end put on ``settled`` (a ``Mapper`` holds it; one per stream). A rule that yields
 ``tool`` may ``expand = {path, fields}``: a line whose tool ran other tools lists them at
 ``path``, and each then follows as a ``tool`` event of its own, its ``fields`` read from that
-list item, marked ``nested`` (at most ``Limits.max_expand`` of them). Lines that are not objects, are too long or
+list item, marked ``nested`` (at most ``Limits.max_expand`` of them). ``expand.whole`` names the
+rule's own fields that are not cut on such a line (``max_line_chars`` still bounds them): the
+nested calls' results are read from them. Lines that are not objects, are too long or
 too deep are counted as skipped, never an error: an agent's stream is untrusted input.
 """
 
@@ -53,6 +55,7 @@ class Rule:
     carry: dict[str, str] = field(default_factory=dict)  #: settled field -> earlier event
     expand: str = ""  #: the path of the list of nested calls
     expand_fields: dict[str, str] = field(default_factory=dict)  #: field -> path inside one
+    expand_whole: tuple[str, ...] = ()  #: the rule's fields kept uncut beside nested calls
 
     def __post_init__(self) -> None:
         if not self.emits:
@@ -124,17 +127,20 @@ def _check_carry(carry: object, emits: tuple[str, ...], w: str) -> dict[str, str
 
 def _check_expand(
     expand: object, emits: tuple[str, ...], w: str, limits: Limits
-) -> tuple[str, dict[str, str]]:
-    """``{path, fields}``, both required: only a rule that yields ``tool`` has nested calls."""
+) -> tuple[str, dict[str, str], tuple[str, ...]]:
+    """``{path, fields, whole?}``: only a rule that yields ``tool`` has nested calls."""
     if expand is None:
-        return "", {}
-    e = expect_keys(expand, {"path", "fields"}, f"{w}.expand")
+        return "", {}, ()
+    e = expect_keys(expand, {"path", "fields", "whole"}, f"{w}.expand")
     if "tool" not in emits:
         raise EngineError(f"{w}.expand: only a rule that emits tool can expand")
     fields = _check_fields(e.get("fields"), f"{w}.expand", limits)
     if not fields:
         raise EngineError(f"{w}.expand.fields: at least one field")
-    return check_path(e.get("path"), f"{w}.expand.path", limits), fields
+    whole = e.get("whole", [])
+    if not isinstance(whole, list) or not all(isinstance(n, str) for n in whole):
+        raise EngineError(f"{w}.expand.whole: a list of field names")
+    return check_path(e.get("path"), f"{w}.expand.path", limits), fields, tuple(whole)
 
 
 def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
@@ -142,7 +148,7 @@ def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
     when = expect_keys(r.get("when"), {"path", "equals", "regex", "exists"}, f"{w}.when")
     emits = _check_emit(r.get("emit"), w)
     _check_when(when, w)
-    expand, expand_fields = _check_expand(r.get("expand"), emits, w, limits)
+    expand, expand_fields, whole = _check_expand(r.get("expand"), emits, w, limits)
     return Rule(
         path=check_path(when.get("path"), f"{w}.when.path", limits),
         emit=emits[0],
@@ -154,6 +160,7 @@ def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
         carry=_check_carry(r.get("carry", {}), emits, w),
         expand=expand,
         expand_fields=expand_fields,
+        expand_whole=whole,
     )
 
 
@@ -203,8 +210,13 @@ def _match_line(line: str, rules: tuple[Rule, ...], limits: Limits) -> tuple[Rul
     for rule in rules:
         if _matches(rule, raw, limits):
             kept = _pick(raw, rule.fields, limits)
+            if nested := _nested(rule, raw, limits):
+                for name in rule.expand_whole:  # the line's own length still bounds it
+                    value = _dig(raw, rule.fields.get(name, ""))
+                    if isinstance(value, str):
+                        kept[name] = value
             events = [Event(e, dict(kept)) for e in rule.emits]
-            if nested := _nested(rule, raw, limits):  # a terminal event stays last
+            if nested:  # a terminal event stays last
                 at = rule.emits.index("tool") + 1
                 events[at:at] = nested
             return rule, tuple(events)

@@ -418,3 +418,10 @@ def test_a_ddflow_result_never_settles_another_servers_tool():
         ("opencode.models", S.OK),
         ("show", S.REFUSED),
     ]
+
+
+def test_a_guard_message_shared_by_two_errors_does_not_excuse_both():
+    calls = [("show", "error", {}), ("claim", "error", {})]
+    line = execute(calls, "ddflow lane hook: outside the item's lease globs; also: bad arguments")
+    assert [c[2] for c in named(line)] == [S.BAD, S.BAD]
+    assert [c[2] for c in named(execute(calls[:1], "ddflow lane hook: no"))] == [S.GUARDED]

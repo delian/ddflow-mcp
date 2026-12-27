@@ -147,11 +147,15 @@ def _calls(part: dict[str, Any], step: int) -> list[Call]:
         action = str(args.get("action") or "")
         keys.append((str(n.get("tool", "")), action, str(n.get("status") or "")))
     out = [] if state.get("status") == "completed" else [_call(part, step)]
+    #: one output for all of them: it says whose guard refusal it is only when one call errored
+    alone = sum(status != "completed" for _, _, status in keys) == 1
     for (tool, action, _), (verdict, why) in zip(keys, cf.settle(keys, output), strict=True):
         name = cf.norm_tool(tool)
         if verdict == "error":
             text = str(output or why)
-            out.append(Call(name, action, GUARDED if is_guard_refusal(text) else BAD, text, step))
+            out.append(
+                Call(name, action, GUARDED if alone and is_guard_refusal(text) else BAD, text, step)
+            )
         else:
             status = {"ok": OK, "refused": REFUSED, "unseen": UNSEEN}[verdict]
             out.append(Call(name, action, status, why, step))
