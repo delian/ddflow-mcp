@@ -1,9 +1,9 @@
 """The git side of pin regeneration: a merge driver and a post-merge hook (DX-pins-regenerate).
 
 Two branches that each re-record the same pin file conflict in it. The driver merges the prose
-of a mixed file normally and keeps our side of the generated regions, so the merge does not stop
-over them (the tree is not complete while it runs, so it cannot regenerate); a prose conflict
-both sides made stays a conflict. The post-merge hook, which runs once the tree is final,
+of a mixed file normally and the generated regions row by row, so the merge rarely stops over
+them (the tree is not complete while it runs, so it cannot regenerate); a sentence both sides
+reworded stays a conflict, in prose and in a region. The post-merge hook, which runs once the tree is final,
 regenerates the stale pins and folds them into the merge commit.
 """
 
@@ -19,7 +19,7 @@ from ..infra.fsio import atomic_write, replace_text
 from . import shared_files as SF
 from .enforce import command_line, hooks_dir
 from .pins import load_recipes, pin_files, regenerate
-from .pins_text import merge_into
+from .pins_text import SETTLE, merge_into, to_regenerate
 
 #: The merge driver's name in `.gitattributes` and `git config merge.<name>.driver`.
 DRIVER = "pinsregen"
@@ -27,17 +27,26 @@ HOOK_MARK = "# DDFLOW-PINS-HOOK v1 -- managed by `ddflow pins regenerate --insta
 
 
 def merge_driver(paths: str | list[str]) -> int:
-    """`git merge` driver for a pin file (the file at `ours` is the result): the prose of the
-    three versions merged, our side of the generated regions kept; the post-merge hook then
-    re-records every stale pin. ``paths`` is what git passes (`%A %O %B`: ours, the common
-    ancestor, theirs); a lone path keeps ours. 1 (a conflict) only for prose both sides edited."""
+    """`git merge` driver for a pin file (the file at `ours` is the result): prose merged as git
+    does, a generated region both sides changed merged row by row (`pins_text`); the post-merge
+    hook then re-records every stale pin. ``paths`` is what git passes (`%A %O %B`: ours, the
+    common ancestor, theirs); a lone path keeps ours. 1 (a conflict) for prose both sides edited, and
+    for generated text both reworded, where it says that `pins regenerate` settles it. A region with
+    content on a marker's own line, which no recipe writes, is kept whole as ours."""
     given = [paths] if isinstance(paths, str) else list(paths)
     ours, base, theirs = [*given, "", "", ""][:3]
     if not Path(ours or "-").exists():
         return 1
     if not (base and theirs and Path(base).exists() and Path(theirs).exists()):
         return 0
-    return 1 if merge_into(Path(ours), Path(base), Path(theirs)) else 0
+    if not merge_into(Path(ours), Path(base), Path(theirs)):
+        return 0
+    text = Path(ours).read_text(encoding="utf-8", errors="replace")
+    if to_regenerate(text):
+        _say(f"both sides changed {SETTLE}")
+    elif "<<<<<<< " not in text:
+        _say("a pin file could not be merged: it holds our side only, merge theirs by hand")
+    return 1
 
 
 def _fold_into_merge(repo: Path, files: list[str], done: list[str]) -> str:
@@ -259,8 +268,8 @@ def ensure_driver(repo: Path, cfg: Config) -> list[str]:
     `info/attributes`, also shared and read before the tracked file: a merge reads the tree's
     attributes, not the incoming ones, so the first merge of main would otherwise conflict.
     A file a person gave another merge driver, and a driver command a person set, are left
-    alone (`driver_gaps` says so). The post-merge hook is also ensured here: keeping our side
-    is only safe while the hook re-records the other side's pins (B38ceb8819e). The actions."""
+    alone (`driver_gaps` says so). The post-merge hook is also ensured here: a merge
+    of generated text is only safe while the hook re-records it (B38ceb8819e). The actions."""
     files = _wanted(repo, cfg)
     if not files:
         return []
@@ -360,8 +369,8 @@ def install(repo: Path, cfg: Config, *, line=None) -> list[str]:
     """Write the merge driver for the recipes' files, and the post-merge hook; the actions."""
     line = line or command_line
     files = pin_files(repo, cfg)
-    # Keeping our side is only safe while the post-merge hook re-records the other side's
-    # pins: with after_merge off nothing would, so nothing is installed.
+    # A merge of generated text is only safe while the post-merge hook re-records it: with
+    # after_merge off nothing would, so nothing is installed.
     if not files or cfg.pins.after_merge == "off":
         return []
     actions = sync_attributes(repo, cfg)
