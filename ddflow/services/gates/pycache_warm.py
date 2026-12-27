@@ -10,6 +10,9 @@ the command line. Whatever happens here, the gate's outcome is the command's.
 Ports and adapters: this module is the service (policy: whether to warm, and the evidence).
 Compiling is the `PyCompiler` port (`adapters.pycompile`, new: child process and files behind
 it); the clock is the `Clock` port; the environment is the gate's own mapping, handed in.
+`_warm_for_ci_tree` (this layer, called by `services.ci.runner_stages`) adds no port: it reads
+the ci gate's definition (`load_gates`), is handed the stage environment, and takes the folder
+the run was started in as the base of a relative interpreter.
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
 from .defs import GateDef, load_gates
+
+#: How the folder a gate makes for its private prefix is named (`gates.runner`).
+GATE_PREFIX = "ddflow-pyc-"
 
 _SHELL_QUOTING = str.maketrans("", "", "'\"\\")
 
@@ -79,7 +85,7 @@ def _warm_for_ci_tree(
     is resolved from the folder the run was started in, the only one with its virtualenv yet.
     `{}` for a run no warming gate started: a cache prefix of the user's own is left alone."""
     prefix = env.get("PYTHONPYCACHEPREFIX", "")
-    if env.get("DDFLOW_RUNNING_GATE") != "ci" or not prefix:
+    if env.get("DDFLOW_RUNNING_GATE") != "ci" or not Path(prefix).name.startswith(GATE_PREFIX):
         return {}
     gdef = load_gates(tree, cfg).get("ci")
     if gdef is None or not gdef.pycache_python:

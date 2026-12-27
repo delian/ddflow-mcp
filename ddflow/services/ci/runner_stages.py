@@ -153,7 +153,7 @@ def _execute(
             "",
             0.0,
         )
-    warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # said in the run's output
+    warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite

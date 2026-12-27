@@ -8,12 +8,14 @@ GOVERNS: ddflow/services/ci/runner_stages.py ddflow/services/gates/pycache_warm.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
 from ddflow.adapters.fakes.pycompile import FakePyCompiler
 from ddflow.config import Config
 from ddflow.services.ci import runner_stages
+from ddflow.services.gates import GateDef, run_command_gate
 from ddflow.services.gates import pycache_warm as PW
 
 LOOK = """
@@ -26,7 +28,7 @@ print("cached", pathlib.Path(importlib.util.cache_from_source(src)).is_file())
 @pytest.fixture
 def trees(tmp_path, monkeypatch):
     """(the tree the run was started from, the scratch tree it tests in, the private prefix)."""
-    item, scratch, prefix = tmp_path / "item", tmp_path / "scratch", tmp_path / "prefix"
+    item, scratch, prefix = tmp_path / "item", tmp_path / "scratch", tmp_path / "ddflow-pyc-probe"
     (item / ".venv" / "bin").mkdir(parents=True)
     (item / ".venv" / "bin" / "python").symlink_to(sys.executable)
     (scratch / "probe_pkg").mkdir(parents=True)
@@ -88,3 +90,23 @@ def test_the_tree_warm_up_skips_a_command_that_sets_how_pycs_are_checked(trees):
         _cfg(), scratch, f"{sys.executable} --check-hash-based-pycs never look.py", None, 120
     )
     assert p.code == 0 and "cached False" in p.output, p.output
+
+
+def test_a_users_own_cache_prefix_is_left_alone(trees, tmp_path):
+    """A gate `env` may point the prefix at a folder of the user's: nothing is written there."""
+    _, scratch, _ = trees
+    env = {"DDFLOW_RUNNING_GATE": "ci", "PYTHONPYCACHEPREFIX": str(tmp_path / "my-pycache")}
+    fake = FakePyCompiler()
+    assert PW._warm_for_ci_tree(_cfg(), scratch, env, compiler=fake) == {}
+    assert not fake.calls
+
+
+def test_the_prefix_a_gate_makes_is_the_one_recognised_as_its_own(tmp_path):
+    g = GateDef(
+        id="probe",
+        command=f"{sys.executable} -c 'import sys; print(sys.pycache_prefix)'",
+        cwd="repo",
+    )
+    outcome, ev = run_command_gate(g, tmp_path, cfg=Config())
+    assert outcome == "passed", ev
+    assert Path(ev["tail"].split()[-1]).name.startswith(PW.GATE_PREFIX), ev["tail"]
