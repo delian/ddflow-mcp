@@ -91,6 +91,8 @@ def test_the_mark_ends_with_the_command(repo, capsys):
 _STRIPPED = (
     "import os, subprocess, sys\n"
     "env = {k: v for k, v in os.environ.items() if k not in ('CLAUDECODE', 'DDFLOW_AGENT')}\n"
+    # a bound a shell could name: it would end the walk BELOW this marked process
+    "env['DDFLOW_ANCESTRY_TOP'] = str(os.getpid())\n"
     "sys.exit(subprocess.run([sys.executable, '-m', 'ddflow', '--repo', sys.argv[1], 'lanes',\n"
     "                         'approve', 'plugin:kilo'], env=env, cwd=sys.argv[1]).returncode)\n"
 )
@@ -107,6 +109,12 @@ def _below(repo, **marker):
     )
 
 
+needs_procfs = pytest.mark.skipif(
+    not os.path.exists("/proc/self/environ"), reason="ancestor markers are read from procfs"
+)
+
+
+@needs_procfs
 @pytest.mark.parametrize("marker", [{"CLAUDECODE": "1"}, {"DDFLOW_AGENT": "impl-x"}])
 def test_removing_the_markers_does_not_make_an_agents_child_a_person(repo, marker):
     got = _below(repo, **marker)
@@ -119,11 +127,6 @@ def test_a_child_of_an_unmarked_parent_is_still_a_person(repo):
     got = _below(repo)
     assert got.returncode == 0, got.stdout + got.stderr
     assert len(_events(repo, "approval.granted")) == 1
-
-
-def test_no_environment_variable_moves_where_the_walk_stops(repo):
-    got = _below(repo, CLAUDECODE="1", DDFLOW_ANCESTRY_TOP=str(os.getpid()))
-    assert got.returncode == 3, got.stdout + got.stderr
 
 
 def test_the_walk_over_a_procfs(tmp_path):
