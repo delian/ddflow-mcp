@@ -40,8 +40,8 @@
 "mcp start, unnamed" = { reads = 3, folds = 3 }
 "mcp start and one show, named" = { reads = 13, folds = 11, plans = 1 }
 "mcp start and one show, unnamed" = { reads = 17, folds = 15, plans = 1 }
-"mcp start and two shows, named" = { reads = 14, folds = 12, plans = 1 }
-"mcp start and two shows, unnamed" = { reads = 20, folds = 18, plans = 1 }
+"mcp start and two shows, named" = { reads = 13, folds = 11, plans = 1 }
+"mcp start and two shows, unnamed" = { reads = 19, folds = 17, plans = 1 }
 "next, named" = { reads = 1, folds = 1, plans = 1 }
 "next, unnamed" = { reads = 1, folds = 1, plans = 1 }
 "phase tasks, named" = { reads = 1, folds = 1 }

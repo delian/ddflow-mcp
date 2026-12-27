@@ -1,0 +1,158 @@
+"""The MCP server keeps the folded State between read calls (B-perf-mcp-start, D-perf-index 4).
+
+Only tools that read use it. What it answers is always what a fresh read of the log would: an
+append of any process is taken in, anything else means the log is read whole again.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+
+import pytest
+from conftest import run_cli
+
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import logview
+from ddflow.surfaces.mcp import Server
+
+
+@pytest.fixture
+def project(repo, monkeypatch):
+    monkeypatch.setenv("DDFLOW_AGENT", "w1")
+    run_cli(repo, "init")
+    log = EventLog(repo, "w1")
+    log.append("phase.added", "P1", {"title": "One"})
+    for i in (1, 2, 3):
+        log.append("task.added", f"T{i}", {"title": f"task {i}", "parent": "P1"})
+    return repo
+
+
+def _call(server, name, **args):
+    reply = server.handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+    )  # fmt: skip
+    return reply["result"]["content"][0]["text"]
+
+
+def _title(server, item="T1"):
+    return json.loads(_call(server, "ddflow_show", id=item))["title"]
+
+
+@pytest.fixture
+def server(project):
+    found = Server(project)
+    _title(found)  # the first call carries the session's preamble, which reads on its own
+    _title(found)
+    return found
+
+
+@pytest.fixture
+def cost(monkeypatch):
+    """Whole reads and whole folds from here on."""
+    counts = {"reads": 0, "folds": 0}
+    read, whole = EventLog.read_all, logview.fold
+
+    def read_all(self, *a, **k):
+        counts["reads"] += 1
+        return read(self, *a, **k)
+
+    def folded(*a, **k):
+        counts["folds"] += 1
+        return whole(*a, **k)
+
+    monkeypatch.setattr(EventLog, "read_all", read_all)
+    monkeypatch.setattr(logview, "fold", folded)
+    from ddflow.api import _base
+
+    monkeypatch.setattr(_base, "fold", folded)
+    return counts
+
+
+def test_another_show_on_an_unchanged_log_reads_and_folds_nothing(server, cost):
+    assert _title(server) == "task 1" and _title(server, "T2") == "task 2"
+    assert cost == {"reads": 0, "folds": 0}
+
+
+def test_what_another_process_appends_is_in_the_next_answer(server, project, cost):
+    EventLog(project, "someone-else").append("task.updated", "T1", {"title": "renamed"})
+    assert _title(server) == "renamed"
+    assert cost == {"reads": 0, "folds": 0}, "only what was appended was read"
+
+
+def test_an_earlier_line_that_changed_before_the_file_grew_is_seen(server, project):
+    """The catch-up looks at the last bytes it took, which such an edit leaves alone."""
+    log = EventLog(project, "w1")
+    log.append("task.added", "T9", {"title": "filler " * 60})
+    assert _title(server, "T9")
+    raw = log.shard.read_bytes()
+    with log.shard.open("r+b") as f:  # in place, as an editor or the redaction does
+        f.write(raw.replace(b'"task 1"', b'"TASK 1"'))
+    log.append("task.added", "T10", {"title": "after"})
+    assert _title(server) == "TASK 1"
+
+
+def test_a_call_leaves_nothing_behind_for_the_next_one(server, project):
+    """Every read tool that uses the held State, twice: the State is still what a fold gives."""
+    from ddflow.surfaces.mcp import _resident
+
+    EventLog(project, "w1").append(
+        "lease.acquired", "T1", {"holder": "w1", "ttl_s": 3600, "at": 1.0, "globs": ["a.py"]}
+    )
+    args = {
+        "ddflow_show": {"id": "T1"},
+        "ddflow_list": {"kind": "task"},
+        "ddflow_recall": {"query": "task"},
+        "ddflow_gate_status": {"id": "T1"},
+        "ddflow_bug_search": {"text": "task"},
+    }
+    assert set(args) <= _resident.READS
+    for name in sorted(_resident.READS):
+        for _ in range(2):
+            _call(server, name, **args.get(name, {}))
+    log = EventLog(project, "w1")
+    with server.resident.scope():
+        held = logview.view_state(log)
+        assert held == fold(log.read_all(), strict=False)
+
+
+def test_two_calls_at_once_each_get_a_whole_answer(server, project, monkeypatch):
+    """The second does not wait for the first, nor share its State while it is being used."""
+    inside, go = threading.Event(), threading.Event()
+    real, got = logview.view_state, []
+
+    def slow(log):
+        if threading.current_thread().name == "slow":
+            inside.set()
+            assert go.wait(20)
+        return real(log)
+
+    from ddflow.api import _base
+
+    monkeypatch.setattr(_base, "view_state", slow)
+    t = threading.Thread(target=lambda: got.append(_title(server)), name="slow")
+    t.start()
+    assert inside.wait(20)
+    EventLog(project, "x").append("task.updated", "T2", {"title": "meanwhile"})
+    assert _title(server, "T2") == "meanwhile"
+    go.set()
+    t.join(20)
+    assert got == ["task 1"]
+
+
+def test_a_write_does_not_use_the_held_state_and_is_seen_after_it(server):
+    assert "task 1" in _title(server)
+    _call(server, "ddflow_task", action="add", id="T4", title="new one", phase="P1")
+    assert _title(server, "T4") == "new one"
+
+
+def test_it_can_be_switched_off(project, cost):
+    (project / ".ddflow" / "local").mkdir(exist_ok=True)
+    (project / ".ddflow" / "local" / "config.toml").write_text('[mcp]\nstate_cache = "off"\n')
+    server = Server(project)
+    assert server.resident is None
+    _title(server)
+    before = dict(cost)
+    _title(server)
+    assert cost["reads"] > before["reads"]

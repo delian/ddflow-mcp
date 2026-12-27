@@ -14,6 +14,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...core.digest import hasher
 from ...core.events import TAIL_MAX_BYTES, TAIL_WINDOW_BYTES, Event
 from ._parse import _parse_lines
 
@@ -89,6 +90,17 @@ def capture(directory: Path) -> Cursor:
         except FileNotFoundError:
             continue  # gone since the scan: the read will not see it either
     return out
+
+
+def prefix_digests(directory: Path, cursor: Cursor) -> dict[str, str]:
+    """The content hash of what ``cursor`` says was consumed of each shard. For a view that is kept
+    for long: the anchor `_grown` compares misses an edit further up."""
+    return {n: _prefix(directory / n, seen.end) for n, seen in cursor.items()}
+
+
+def _prefix(path: Path, end: int) -> str:
+    with path.open("rb") as fh:
+        return hasher(fh.read(end)).hexdigest()
 
 
 def _grown(path: Path, old: _Seen) -> tuple[bytes, _Seen] | None:
