@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from ddflow import api
-from ddflow.api.setup import upgrade_live as UL
+from ddflow.api import upgrade_live as UL
 from ddflow.mcpshim import stale as ST
 
 

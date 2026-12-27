@@ -20,10 +20,10 @@ from ...services import upgrade_check as UC
 from ...services import upgrade_plan as UP
 from ...services import upgrade_status as UST
 from .._base import _load
+from ..upgrade_live import ask as ask_servers
+from ..upgrade_live import render as render_servers
+from ..upgrade_live import servers as running_servers
 from .session import _START_REPORTS
-from .upgrade_live import ask as ask_servers
-from .upgrade_live import render as render_servers
-from .upgrade_live import servers as running_servers
 
 #: The wire fields of the plan: the body of `ddflow upgrade --json` and of `ddflow_upgrade`.
 UPGRADE_PAYLOAD = ("running", "project_version", "up_to_date", "total", "categories")

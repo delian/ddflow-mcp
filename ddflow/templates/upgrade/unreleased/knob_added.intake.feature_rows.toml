@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.feature_rows"
+new = "60"
+why = "The most tasks of the matched phase that the feature section of `ddflow plan request` lists."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

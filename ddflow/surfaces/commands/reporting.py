@@ -302,16 +302,28 @@ def contest_block(it) -> str:
     return "\n".join(lines)
 
 
+def _one_line(text: str, limit: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
 def _compact_line(r: dict) -> str:
     if r.get("error"):
         return f"{r['id']} UNREADABLE: {' '.join(str(r['error']).split())[:160]}"
     if not r.get("found"):
         return f"{r['id']} UNKNOWN"
     needs = ",".join(r["needs"]) or "-"
+    more = ""
+    if r["unmet"]:
+        more += f" unmet={','.join(r['unmet'])}"
+    if r["blocker"]:
+        more += f" blocker={_one_line(r['blocker'], 120)!r}"
+    if r["landed"]:
+        more += f" landed={r['landed'][:10]}"
     return (
         f"{r['id']} [{r['kind']}] {r['state']} phase={r['phase'] or '-'} needs={needs} "
-        f"holder={r['holder'] or '-'} step={r['step'] or '-'}"
-    )
+        f"holder={r['holder'] or '-'} step={r['step'] or '-'}{more} {_one_line(r['title'], 72)}"
+    ).rstrip()
 
 
 def cmd_show(a, c: Ctx) -> int:

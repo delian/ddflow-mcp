@@ -35,10 +35,10 @@ judged by running the failing tests on it, and (`[baseline].measure = auto`) ONE
 run records it: the unit_tests command whole on a scratch checkout, then each failure
 again apart from the suite. A failure that passes apart from the suite failed under load:
 it is recorded `flaky`, never baseline-red. Only ONE such run is alive per project
-(`[baseline].single_flight`), and a gate whose sha has no record reads the newest record of an
-ancestor at most `[baseline].max_behind` commits back (150), comparing test ids by name: red
-there and red now is baseline-red, red now and not red there is new. The gate evidence names
-that ancestor and how far behind it was. A sha further behind its branch tip than that is not
+(`[baseline].single_flight`), and none is started for a gate whose sha has no record while an
+ancestor at most `[baseline].max_behind` commits back (150) has one: the failing tests run once
+more on the sha itself. Red there too is baseline-red, passing there is new. The gate evidence
+names that ancestor and how far behind it was. A sha further behind its branch tip than that is not
 measured.
 
 Ask the agent in plain words, or run the command:

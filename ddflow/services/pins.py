@@ -45,7 +45,7 @@ from .cmdrunner import TIMEOUT, CommandRunner, Declared
 from .gateenv import REPO_VARS, without_git_identity
 from .install_info import FOREIGN_LAUNCH_REFUSAL
 from .pins_conflict import apply as apply_settled
-from .pins_conflict import settle_files, take_side
+from .pins_conflict import as_written, settle_files, take_side
 
 
 @dataclass(frozen=True)
@@ -617,7 +617,7 @@ def _decided_by_generators(
     owners = [r for r in chosen if s.file is not None and _owns(r, s.path)]
     if not owners or s.file is None:
         return False
-    original = s.file.read_text("utf-8")
+    original = as_written(s.file)
     result: dict[str, str] = {}
     snaps = [(r, _snapshot(repo, r)) for r in owners]
 
@@ -635,7 +635,7 @@ def _decided_by_generators(
             if _run(repo, r.regen, r, limit, write=True, tick=tick).returncode != 0:
                 put_back()
                 return False
-        result[side] = s.file.read_text("utf-8")
+        result[side] = as_written(s.file)
     if result["ours"] == result["theirs"]:
         replace_text(s.file, result["ours"])
         return True

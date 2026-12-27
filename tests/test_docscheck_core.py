@@ -162,9 +162,9 @@ def test_a_directory_that_is_not_a_repository_cannot_answer(tmp_path):
 
 
 #: `check_docs(README.md)` may cost this many times a fixed reference workload measured in
-#: the same process just before it. Idle the ratio is ~5 (1.2 s against ~0.25 s); the
+#: the same process just before it. Idle the ratio is ~6 (it grows with the repository); the
 #: checker is dominated by regex scans of every tracked file, as is the reference, so
-#: SMT/cache contention inflates both alike. 15 is 3x the idle ratio. An absolute budget
+#: SMT/cache contention inflates both alike. 15 was 3x the idle ratio. An absolute budget
 #: flaked at 2.03 s of CPU in the parallel run on a 192-thread box (load 60-180).
 RUNTIME_RATIO = 15.0
 RUNTIME_ATTEMPTS = 3  #: contention comes and goes: the best of a few ratios is the cost
@@ -222,6 +222,33 @@ def test_the_readme_budget_does_not_charge_time_spent_waiting_for_a_core(monkeyp
 
     monkeypatch.setattr(D, "check_docs", descheduled)
     test_runtime_on_this_repositorys_readme()
+
+
+def test_the_flags_of_a_text_cost_little_beside_its_words():
+    """The pattern was tried at every character of every tracked file: half the checker's cost, which
+    grew with the repository until a loaded host was over the budget (B6e843fbbed)."""
+    shares = []
+    for _ in range(RUNTIME_ATTEMPTS):
+        words, _ = _cost(lambda: D._WORD.findall(_REF_TEXT))
+        flags, _ = _cost(lambda: D._CORPUS_FLAG.findall(_REF_TEXT))
+        shares.append(flags / max(words, 0.01))
+    assert min(shares) < 0.6, shares
+
+
+@pytest.mark.parametrize(
+    ("text", "flags"),
+    [
+        ("--a", ["--a"]),
+        ("x --dry-run, (--json) `--no-x-`", ["--dry-run", "--json", "--no-x"]),
+        ("a--b _--c ---d 9--e", []),
+        ("----f --9 --G --", []),
+        ("\n--g\n--", ["--g"]),
+        ("é--h", []),
+        ("--i--j", ["--i--j"]),
+    ],
+)
+def test_which_flags_a_text_spells(text, flags):
+    assert D._CORPUS_FLAG.findall(text) == flags
 
 
 def test_the_readme_budget_catches_a_checker_that_became_quadratic(monkeypatch):
