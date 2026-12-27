@@ -167,18 +167,31 @@ def _call(proj: Path, tree: Path, tool: str, args: dict) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("tool", "args"),
+    ("tool", "args", "written"),
     [
-        ("ddflow_workflow_pipeline", {"which": "task", "gates": ",".join(SAME_GATES)}),
-        ("ddflow_workflow_gate", {"id": "bug_hunt", "into": "task", "required": True}),
-        ("ddflow_reviewers_detect", {"write": True, "shared": True}),
+        (
+            "ddflow_workflow_pipeline",
+            {"which": "task", "gates": ",".join(SAME_GATES)},
+            lambda d: d["gates"]["task_pipeline"] == SAME_GATES,
+        ),
+        (
+            "ddflow_workflow_gate",
+            {"id": "bug_hunt", "into": "task", "required": True},
+            lambda d: "bug_hunt" in d["gates"]["required"],
+        ),
+        (
+            "ddflow_reviewers_detect",
+            {"write": True, "shared": True},
+            lambda d: [r["model"] for r in d["reviewer"]] == ["m"],
+        ),
     ],
 )
-def test_so_does_a_server_that_stands_in_a_worktree(proj, tree, monkeypatch, tool, args):
+def test_so_does_a_server_that_stands_in_a_worktree(proj, tree, monkeypatch, tool, args, written):
     monkeypatch.setattr(RV, "detect", lambda *a, **k: [("http://127.0.0.1:1/v1", "x", ["m"])])
     got = _call(proj, tree, tool, args)
     assert not got.get("isError") and "refusal" not in str(got), got
-    assert _file(proj).read_text("utf-8") == SEED and _file(tree).read_text("utf-8") != SEED
+    assert _file(proj).read_text("utf-8") == SEED
+    assert written(_data(tree)) and _data(tree)["review"] == {"max_rounds": 4}, _data(tree)
 
 
 def test_an_agents_drop_is_judged_on_the_pipeline_of_its_own_checkout(proj, tree):
@@ -189,6 +202,7 @@ def test_an_agents_drop_is_judged_on_the_pipeline_of_its_own_checkout(proj, tree
     here = _call(proj, tree, "ddflow_workflow_drop", {"id": "bug_hunt"})
     there = _call(proj, proj, "ddflow_workflow_drop", {"id": "bug_hunt"})
     assert "loosening" in str(there), there
+    assert here["_meta"]["exit"] == 2 and "bug_hunt" in str(here["content"]), here
     assert "loosening" not in str(here), here
     assert _file(proj).read_text("utf-8") == SEED and _file(tree).read_text("utf-8") == before
 
@@ -202,7 +216,7 @@ def test_another_agent_on_the_same_connection_is_not_in_its_worktree(proj, tree)
         {"which": "task", "gates": ",".join(SAME_GATES), "as_agent": "helper"},
     )
     assert not got.get("isError") and "refusal" not in str(got), got
-    assert _file(tree).read_text("utf-8") == SEED and _file(proj).read_text("utf-8") != SEED
+    assert _file(tree).read_text("utf-8") == SEED and _pipeline(proj) == SAME_GATES
 
 
 def test_a_reviewer_of_this_machine_stays_with_the_primary(proj, tree):
