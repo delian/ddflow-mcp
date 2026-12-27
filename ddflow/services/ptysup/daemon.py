@@ -165,21 +165,29 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
     try:
         # One that is just ending is waited for, within the time the launcher waits for this start.
         with fsio.file_lock(work / SP.ALIVE, float(spec.settings.get("start_timeout_s", 2)) / 2):
-            return _serve(spec, work, ports)
-    except fsio.LockTimeout:
-        why = (
-            f"another supervisor of lane {spec.lane} is still running. When its folder was deleted, it "
-            "ends once nobody has been attached to it for [pty_sup].stop_grace_s"
+            return _serve_or_say(spec, work, ports)
+    except fsio.LockTimeout:  # the state is the other one's: the launcher quotes this log instead
+        sys.stderr.write(
+            f"ddflow pty supervisor: another supervisor of lane {spec.lane} is still running. When its "
+            "folder was deleted, it ends once nobody has been attached to it for "
+            "[pty_sup].stop_grace_s\n"
         )
+        return 1
+
+
+def _serve_or_say(spec: SP.Spec, work: Path, ports: Ports) -> int:
+    """`_serve`; a start that fails says why in the state file, which the launcher reads. Whoever writes
+    the state holds the lane's lock."""
+    try:
+        return _serve(spec, work, ports)
     except _START_FAILURES as exc:
-        why = f"{type(exc).__name__}: {exc}"
-    _failed(spec, work, why)
-    return 1
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
+        return 1
 
 
 def _failed(spec: SP.Spec, work: Path, why: str) -> None:
-    """Say why the start failed: on stderr, and in the state file, which the launcher reads, unless
-    that is a live supervisor's."""
+    """Say why the start failed: on stderr, and in the state file, unless that is a live supervisor's
+    (one from before there was a lock)."""
     sys.stderr.write(f"ddflow pty supervisor: {why}\n")
     if SP.supervisor_alive(SP.read_state(work)):
         return

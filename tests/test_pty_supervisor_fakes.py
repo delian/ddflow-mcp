@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ddflow.adapters import fsio
 from ddflow.adapters import fsio_beneath as FB
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
@@ -500,3 +501,14 @@ def test_a_refused_start_leaves_a_live_supervisors_state(tmp_path, monkeypatch, 
     monkeypatch.setattr(SP, "supervisor_alive", lambda st: live and bool(st))
     daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, "taken")
     assert SP.read_state(tmp_path)["status"] == ("running" if live else "failed")
+
+
+def test_who_does_not_get_the_lanes_lock_writes_no_state(tmp_path, capsys):
+    """The one that holds it may be about to write its first."""
+    SP.ensure_folder(tmp_path)
+    spec = SP.Spec(lane="l", repo=str(tmp_path), argv=["x"], settings={"start_timeout_s": 0.1})
+    path = SP.write_spec(tmp_path, spec)
+    with fsio.file_lock(tmp_path / SP.ALIVE, 0):
+        assert daemon.serve(path, ports=SimpleNamespace()) == 1
+    assert SP.read_state(tmp_path) is None
+    assert "still running" in capsys.readouterr().err
