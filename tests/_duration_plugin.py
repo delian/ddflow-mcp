@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 import tomllib
@@ -39,6 +40,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 _SWITCHES = frozenset(("-B", "-E", "-I", "-O", "-OO", "-P", "-S", "-s", "-u", "-q"))
 
 
+#: A python interpreter's file name (not `python3-config`).
+_PYTHON = re.compile(r"python(\d+(\.\d+)?)?(\.exe)?")
+
+
 def _starts_ddflow(args: object) -> bool:
     """Whether this argument vector is a launch the suite makes: the `ddflow` program, or a
     python given only `_SWITCHES` and then `-m ddflow`. Python's command line is not parsed: a
@@ -50,7 +55,7 @@ def _starts_ddflow(args: object) -> bool:
     if program == "ddflow":
         return True
     at = next((i for i, w in enumerate(words[1:], 1) if w not in _SWITCHES), len(words))
-    return program.startswith("python") and words[at : at + 2] == ["-m", "ddflow"]
+    return bool(_PYTHON.fullmatch(program)) and words[at : at + 2] == ["-m", "ddflow"]
 
 
 class Profile:

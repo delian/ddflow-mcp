@@ -114,6 +114,8 @@ def test_without_the_option_the_plugin_does_nothing(tmp_path):
         (["python", "--bogus", "-m", "ddflow"], False),
         (["python", "--help-all", "-m", "ddflow"], False),
         (["python", "-cpass", "-m", "ddflow"], False),
+        (["/usr/bin/python3-config", "-m", "ddflow"], False),
+        (["/usr/bin/python3.12", "-m", "ddflow"], True),
         (["/x/.ddflow/local/bin/ddflow", "brief"], True),
         (["python", "-m", "pytest", "-m", "ddflow"], False),
         (["python", "-c", "pass", "-m", "ddflow"], False),
@@ -176,3 +178,24 @@ def test_the_wall_time_covers_the_end_of_the_session(tmp_path):
     )
     _, data = _session(tmp_path, "-p", "late")
     assert data["wall_s"] >= 1.5, data["wall_s"]
+
+
+SHARED = """
+import pytest
+
+@pytest.fixture(scope="session")
+def repo():
+    pass
+
+def test_one(repo):
+    pass
+
+def test_two(repo):
+    pass
+"""
+
+
+def test_a_fixture_served_from_the_cache_is_not_counted_as_built(tmp_path):
+    (tmp_path / "test_shared.py").write_text(SHARED)
+    _, data = _session(tmp_path, "-k", "test_one or test_two")
+    assert data["repo_fixtures"] == 1, data
