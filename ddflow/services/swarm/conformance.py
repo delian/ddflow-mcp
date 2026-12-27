@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...config import Config
+from ..engines.safety import DEFAULT as SAFE
 from ..lane_driver import Lane, LaneEvent, LaunchSpec, Result
 
 CHECKS = (
@@ -54,8 +55,6 @@ PROOF = {
     ("gate_record", ""): "gate_record",
 }
 NOT_RENEWED = "the heartbeat renewed nothing"
-_SCAN_CHARS = 262144  #: of an ``execute`` output, read for results
-_SCAN_DEPTH = 6
 _JSON_START = re.compile(r'[\[{"]')
 
 
@@ -158,7 +157,7 @@ def _decode(text: str, at: int) -> tuple[Any, int] | None:
 def _walk(value: Any, found: list[tuple[str, str]], depth: int = 0) -> None:
     """Every ddflow result inside ``value`` as (schema name, refusal reason or ""). A result's
     own fields are not searched: a ``show`` payload may quote another call's refusal."""
-    if depth > _SCAN_DEPTH:
+    if depth > SAFE.max_result_depth:
         return
     if isinstance(value, str):
         text = value.lstrip()
@@ -184,7 +183,7 @@ def _results(output: Any) -> list[tuple[str, str]]:
     It may be a single result with notes after it, an object or list of results (as objects or
     strings), prose, or any of these cut short: every complete JSON value in it is read."""
     found: list[tuple[str, str]] = []
-    text = output[:_SCAN_CHARS] if isinstance(output, str) else ""
+    text = output[: SAFE.max_line_chars] if isinstance(output, str) else ""
     at = 0
     while m := _JSON_START.search(text, at):
         got = _decode(text, m.start())

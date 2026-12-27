@@ -33,6 +33,7 @@ class Limits:
     max_path_parts: int = 16
     max_rules: int = 64
     max_expand: int = 64  #: nested tool calls one stream line may add
+    max_result_depth: int = 6  #: how deep a nested call's result is looked for
     max_argv: int = 128
     probe_timeout_s: float = 10.0
     probe_output_bytes: int = 65536
