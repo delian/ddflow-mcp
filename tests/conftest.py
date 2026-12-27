@@ -9,6 +9,7 @@ from contextvars import Context, ContextVar
 from pathlib import Path
 
 import _gitquiet
+import marked_ancestors_seam
 import pytest
 from _cli_helpers import RUN_CLI_TIMEOUT_MAX_S, RUN_CLI_TIMEOUT_S, _text, run_cli, run_setup  # noqa: F401
 
@@ -314,6 +315,7 @@ def pytest_configure(config: pytest.Config) -> None:
     lists see the scrubbed environment, not a lane's."""
     for var in CALLER_IDENTITY_VARS:
         os.environ.pop(var, None)
+    marked_ancestors_seam.install()  # or an agent's suite could never act as the person
     config.addinivalue_line(
         "markers",
         "reads_shared_timings: may read the test durations of this machine from the real project",
