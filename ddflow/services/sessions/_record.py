@@ -14,20 +14,17 @@ import time
 from collections.abc import Iterable
 
 from ...adapters import fs as FS
-from ...adapters.proc import parent_pid
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
-from ...core.digest import content_digest
 from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
-from ...core.slug import safe_filename
 from ...infra.log import EventLog
-from .. import agentdetect as AD
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
 from ..redact_report import redactor
+from ._caller import harness_here, harness_session_id, of_the_caller
 
 
 def redact(text: str, cfg: Config) -> tuple[str, int]:
@@ -204,71 +201,15 @@ def open_sessions(events: list, agent: str) -> list[str]:
     return sorted(live, key=lambda sid: last.get(sid, (0, "")), reverse=True)
 
 
-def _harness_here(log: EventLog) -> HR.Harness | None:
-    """The harness this command runs in: the nearest process above it that one names as its own.
-    A harness further up only started that one, and the session id it left in the environment is
-    not this conversation's. None when no process says (no /proc, or a person's shell)."""
-    depth = _cfg_of(log).agents.detect_process_depth
-    named = {p.lower(): h for h in HR.load() if h.detect for p in h.detect.process_names}
-    above = AD.ancestry_names(parent_pid(), depth)
-    return next((named[n.lower()] for n in above if n.lower() in named), None)
-
-
-def _ids(names: Iterable[str]) -> list[str]:
-    """The conversations these environment variables name, as session ids."""
-    ids = (harness_session_id(os.environ.get(var, "")) for var in names)
-    return [i for i in dict.fromkeys(ids) if i]
-
-
-def _not_of_others(events: list, live: list[str], here: HR.Harness) -> list[str]:
-    """``live`` less the conversations known to be of another harness than ``here``: by the harness
-    recorded at their start, or by that harness's own variable. A harness further up leaves it in
-    the environment of the lanes it starts, where it is no proof of whose a write is, but it is one
-    of whose that conversation is not."""
-    others = [h for h in HR.load() if h.id != here.id]
-    names = {v for h in others if h.env for v in h.env.session_id}
-    if names.intersection(HR.LEGACY_SESSION_ENV):  # the older names of the same variable
-        names.update(HR.LEGACY_SESSION_ENV[1:])
-    theirs = {*_ids(names.difference(here.env.session_id if here.env else ()))}
-    ids = {h.id for h in others}
-    for e in events:
-        if e.kind == "session.started" and e.data.get("tool") in ids:
-            theirs.add(e.subject)
-    return [s for s in live if not s.startswith(_HARNESS) or s not in theirs]
-
-
-def _of_the_caller(
-    log: EventLog, events: list, live: list[str], *, model: str, tool: str, opens: bool
-) -> tuple[str, str]:
-    """The session of ``live``, this agent's open ones, that a write without an id belongs to, or
-    ``("", "")``. A command run in another lane's worktree has that lane's identity, so ``live``
-    can hold the lane's conversation and not the caller's (B770d2579cb): then the caller's own is
-    taken, and one known to be of another harness never is. A session the agent started itself (no
-    `h-` id) is its own wherever it runs: a subagent has its parent's process and environment."""
-    here = _harness_here(log)
-    if here is not None:
-        live = _not_of_others(events, live, here)
-    if found := next((i for i in _ids(HR.session_env_vars()) if i in live), ""):
-        return found, "harness"
-    own = _ids(here.env.session_id) if here is not None and here.env else []
-    if own and here and (not live or live[0].startswith(_HARNESS)):
-        if opens:
-            _open(log, events, own[0], model=model, tool=tool or here.id)
-        return own[0], "harness"
-    return (live[0], "latest") if live else ("", "")
-
-
 def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> None:
     """Start session ``sid`` unless it is open; an ended one is resumed."""
-    data = {"model": model, "tool": tool, "cwd": _cwd()}
+    here = harness_here(_cfg_of(log))
+    ident = here.id if here is not None else ""
+    data = {"model": model, "tool": tool or ident, "cwd": _cwd(), "harness": ident}
     if not is_started(events, sid):
         log.append("session.started", sid, data)
     elif _is_ended(events, sid):
         log.append("session.started", sid, {**data, "resumed": True})
-
-
-#: What the id of a harness's own conversation starts with (`harness_session_id`).
-_HARNESS = "h-"
 
 
 def resolve(
@@ -289,9 +230,11 @@ def resolve(
     literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
     if literal and literal in live:
         return literal, "harness"
-    found = _of_the_caller(log, events, live, model=model, tool=tool, opens=opens)
-    if found[0]:
-        return found
+    sid, how, is_open = of_the_caller(_cfg_of(log), events, live, os.environ)
+    if sid:
+        if opens and not is_open:
+            _open(log, events, sid, model=model, tool=tool)
+        return sid, how
     sid = new_session_id(_cfg_of(log), events)
     log.append(
         "session.started",
@@ -366,8 +309,10 @@ def prompt(
     *,
     item: str = "",
     relayed_by: str = "",
+    opens: bool = False,
 ) -> int:
-    """Record one operator prompt verbatim (after redaction). Returns redaction count.
+    """Record one operator prompt verbatim (after redaction). Returns redaction count. ``opens``
+    starts or resumes the session first, when it is not open and the prompt is written.
 
     Not written again when the prompt hook already captured the same words a moment ago.
 
@@ -380,33 +325,14 @@ def prompt(
     clean, n = redact(text, cfg)
     if _recorded_recently(log, clean, auto_only=True):
         return n
+    if opens:
+        _open(log, log.read_all(), session_id, model="", tool="")
     log.append(
         "session.prompt",
         session_id,
         {"text": clean, "item": item, "relayed_by": relayed_by, "redactions": n},
     )
     return n
-
-
-def harness_session_id(raw: str) -> str:
-    """The ddflow session id for a harness's own session id (one session per conversation)."""
-    raw = str(raw)
-    if not raw:
-        return ""
-    safe = safe_filename(raw, repl="", max=48)
-    if safe == raw:
-        return f"h-{raw}"
-    # Sanitising or truncating changed the raw (or emptied it). Digest the FULL raw: the
-    # 64-hex suffix makes the id longer than any clean id (`safe == raw` caps at 48), so a
-    # sanitised id can never collide with the clean id that spells its digest back, and an
-    # id like '///' that sanitises to nothing still gets a non-empty id. (`surrogatepass`
-    # keeps a lone-surrogate harness id, e.g. from a surrogateescape-decoded env var, from
-    # raising here.)
-    return (
-        f"h-{safe}-{content_digest(raw, errors='surrogatepass')}"
-        if safe
-        else f"h-{content_digest(raw, errors='surrogatepass')}"
-    )
 
 
 def capture_prompt(

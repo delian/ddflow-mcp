@@ -8,6 +8,7 @@ import pytest
 
 from ddflow.api.knowledge.sessions import session_prompt
 from ddflow.infra.log import EventLog
+from ddflow.services import agentdetect
 from ddflow.services import sessions as S
 from ddflow.services.sessions import _record as SR
 
@@ -29,7 +30,7 @@ def lane(repo, monkeypatch) -> EventLog:
 
 
 def _under(monkeypatch, names: list[str]) -> None:
-    monkeypatch.setattr(SR.AD, "ancestry_names", lambda pid, depth: names if depth else [])
+    monkeypatch.setattr(agentdetect, "ancestry_names", lambda pid, depth: names if depth else [])
 
 
 def _says(monkeypatch, session: str) -> None:
@@ -135,6 +136,39 @@ def test_a_hook_that_fires_twice_does_not_reopen_an_ended_conversation(lane, rep
     assert SR._is_ended(lane.read_all(), COORD)
     assert S.capture_prompt(lane, cfg, "", "and one more thing") == "recorded"
     assert not SR._is_ended(lane.read_all(), COORD)
+
+
+def test_an_older_conversation_a_hook_opened_is_known_by_its_harness(lane, monkeypatch):
+    """The inherited variable names another one by now, or is gone: the start event says it."""
+    assert S.capture_prompt(lane, SR._cfg_of(lane), "old", "hello", tool="hook") == "recorded"
+    assert _started(lane, "h-old")[-1]["harness"] == "claude"
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+    _says(monkeypatch, "coord-7")
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+def test_one_of_unknown_origin_is_only_for_a_harness_that_gives_no_ids(lane, monkeypatch):
+    """Recorded before the harness was: Kilo would lose its own; Claude would name its own."""
+    lane.append("session.started", "h-unknown", {"tool": "hook"})
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == ("h-unknown", "latest")
+    _under(monkeypatch, CLAUDE)
+    sid, how = S.resolve(lane)
+    assert how == "implicit" and not sid.startswith("h-")
+
+
+def test_words_already_captured_do_not_reopen_the_conversation(lane, repo, monkeypatch):
+    """The agent repeats what the hook has recorded a moment ago: nothing is written, so nothing
+    is opened. Words that are new open it."""
+    _says(monkeypatch, "coord-1")
+    assert S.capture_prompt(lane, SR._cfg_of(lane), "", "ship it") == "recorded"
+    EventLog(repo, "coordinator").append("session.ended", COORD, {})
+    out = session_prompt(repo, "", "ship it", agent="lane-tick")
+    assert out.data["session"] == COORD and SR._is_ended(lane.read_all(), COORD)
+    session_prompt(repo, "", "and test it", agent="lane-tick")
+    assert not SR._is_ended(lane.read_all(), COORD)
+    assert _started(lane, COORD)[-1]["resumed"] and _started(lane, COORD)[-1]["tool"] == "claude"
 
 
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):
