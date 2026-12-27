@@ -284,6 +284,14 @@ def run(sc: Scenario) -> None:
 
         # -- 5. gates -------------------------------------------------------------
         sc.step("Run the real test suites through MCP")
+        # By default a gate never starts a whole suite unasked: PARTIAL, the rest is owed.
+        out, code = alpha.tool("ddflow_gate_run", id="P1.T1", gate="unit_tests")
+        sc.check(
+            "unasked, unit_tests leaves the whole suite to the scheduled run",
+            code == 2 and "PARTIAL" in out.upper() and '"deferred":true' in out.replace(" ", ""),
+            out[-400:],
+        )
+        sc.operator_config("gates.unit_tests_scope", "full")  # the operator asks for it
         for agent, item in ((alpha, "P1.T1"), (beta, "P1.T2")):
             out, code = agent.tool("ddflow_gate_run", id=item, gate="unit_tests")
             sc.check(

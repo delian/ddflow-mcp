@@ -112,14 +112,17 @@ class Scenario:
         return p.returncode, p.stdout, p.stderr
 
     def operator_gate_command(self, gate: str, command: str) -> None:
-        """Set a gate's command as the OPERATOR, from a shell with no agent marker: it is code
-        ddflow runs, so an agent's write of it is refused."""
+        """Set a gate's command as the OPERATOR: it is code ddflow runs, so an agent's write of
+        it is refused."""
+        self.operator_config(f"gate.{gate}.command", command)
+
+    def operator_config(self, key: str, value: str) -> None:
+        """`ddflow config --set` as the OPERATOR, from a shell with no agent marker."""
         from ddflow.services.identity import HARNESS_MARKERS
 
         env = {k: v for k, v in os.environ.items() if k not in (*HARNESS_MARKERS, "DDFLOW_AGENT")}
-        key = f"gate.{gate}.command"
         p = subprocess.run(
-            [PY, "-m", "ddflow", "--repo", str(self.repo), "config", "--set", key, command],
+            [PY, "-m", "ddflow", "--repo", str(self.repo), "config", "--set", key, value],
             capture_output=True,
             text=True,
             env={**env, "PYTHONPATH": str(ROOT)},
