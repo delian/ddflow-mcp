@@ -6,10 +6,15 @@ only ever files a request, at every verb that asks who is calling."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from _cli_helpers import run_cli
+from _wait import scaled
 
+from ddflow.adapters import proc as AP
 from ddflow.services import identity as ID
 
 
@@ -24,8 +29,6 @@ def _events(repo, kind):
 
 @pytest.fixture
 def repo(tmp_path):
-    import subprocess
-
     root = tmp_path / "repo"
     root.mkdir()
     for argv in (
@@ -82,3 +85,60 @@ def test_the_mark_ends_with_the_command(repo, capsys):
 
     cli.main(["--repo", str(repo), "lanes", "approve", "plugin:kilo", "--approval", "request"])
     assert ID.agent_marker() == ""
+
+
+#: Runs `lanes approve` in a child whose OWN environment carries no marker: what `env -i` does.
+_STRIPPED = (
+    "import os, subprocess, sys\n"
+    "env = {k: v for k, v in os.environ.items() if k not in ('CLAUDECODE', 'DDFLOW_AGENT')}\n"
+    "sys.exit(subprocess.run([sys.executable, '-m', 'ddflow', '--repo', sys.argv[1], 'lanes',\n"
+    "                         'approve', 'plugin:kilo'], env=env, cwd=sys.argv[1]).returncode)\n"
+)
+
+
+def _below(repo, **marker):
+    """``lanes approve`` run, with no marker of its own, under a parent that has ``marker``."""
+    return subprocess.run(
+        [sys.executable, "-c", _STRIPPED, str(repo)],
+        env={**os.environ, **marker},
+        capture_output=True,
+        text=True,
+        timeout=scaled(120),
+    )
+
+
+@pytest.mark.parametrize("marker", [{"CLAUDECODE": "1"}, {"DDFLOW_AGENT": "impl-x"}])
+def test_removing_the_markers_does_not_make_an_agents_child_a_person(repo, marker):
+    got = _below(repo, **marker)
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "a parent process" in got.stderr
+    assert _events(repo, "approval.granted") == []
+
+
+def test_a_child_of_an_unmarked_parent_is_still_a_person(repo):
+    got = _below(repo)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert len(_events(repo, "approval.granted")) == 1
+
+
+def test_no_environment_variable_moves_where_the_walk_stops(repo):
+    got = _below(repo, CLAUDECODE="1", DDFLOW_ANCESTRY_TOP=str(os.getpid()))
+    assert got.returncode == 3, got.stdout + got.stderr
+
+
+def test_the_walk_over_a_procfs(tmp_path):
+    def proc(pid, parent, *env):
+        (tmp_path / str(pid)).mkdir()
+        fields = " ".join(["S", str(parent), *["0"] * 20])
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} (p) {fields}")
+        (tmp_path / str(pid) / "environ").write_bytes(b"".join(v.encode() + b"\0" for v in env))
+
+    proc(10, 1, "CLAUDECODE=1")
+    proc(20, 10, "CLAUDECODE=", "OTHER=1")  # an empty value is no marker
+    proc(30, 20)
+    names = ("CLAUDECODE",)
+    assert AP.marked_ancestor(30, names, procfs=tmp_path) == (10, "CLAUDECODE")
+    assert AP.marked_ancestor(30, names, top=10, procfs=tmp_path) is None
+    (tmp_path / "20" / "environ").unlink()  # unreadable: walked past, not an answer
+    assert AP.marked_ancestor(30, names, procfs=tmp_path) == (10, "CLAUDECODE")
+    assert AP.marked_ancestor(30, names, procfs=tmp_path / "none") is None

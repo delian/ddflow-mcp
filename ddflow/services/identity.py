@@ -40,14 +40,17 @@ with `--agent <bare id>` (`as_agent` over MCP), the workaround B205 was filed wi
 from __future__ import annotations
 
 import os
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config, env_judged_by, settle_env
@@ -352,6 +355,27 @@ def _named_marker(requested_agent: str) -> str:
     return ""
 
 
+@lru_cache(maxsize=8)  # a parent's start environment never changes
+def _marked_above(me: int, parent: int, top: int) -> str:
+    if me == top:
+        return ""
+    found = PROC.marked_ancestor(parent, ("DDFLOW_AGENT", *HARNESS_MARKERS), top=top)
+    if not found:
+        return ""
+    return (
+        f"{found[1]} is set in a parent process (pid {found[0]}): a shell whose own markers were "
+        "removed is still an agent's"
+    )
+
+
+def _ancestor_marker() -> str:
+    """Why a marker-free process is still an agent's: a process above it carries a marker, which
+    ``env -i`` or ``unset`` cannot take away (operator, Qd56fd8b120). The attribute of ``sys`` that
+    bounds the walk is set by the test suite's code alone; no environment or file moves it."""
+    top = getattr(sys, "_ddflow_ancestry_top", 0)
+    return _marked_above(PROC.current_pid(), PROC.parent_pid(), top)
+
+
 def _marker(requested_agent: str) -> str:
     if requested_agent and (why := _named_marker(requested_agent)):
         return why
@@ -360,6 +384,8 @@ def _marker(requested_agent: str) -> str:
     for var in HARNESS_MARKERS:
         if os.environ.get(var):
             return f"{var} is set (an agent harness's shell)"
+    if why := _ancestor_marker():
+        return why
     # Last: the more specific marker names the agent; this is the one that cannot be unset.
     return "the MCP surface" if _MCP_CALL.get() else ""
 
@@ -387,8 +413,9 @@ def agent_marker(requested_agent: str = "") -> str:
 
     A verified token decides first, whatever else is set: its role is the operator's or it is
     not. Without one: an explicit `--agent`, `DDFLOW_AGENT`, or a harness's own marker. A person
-    at their own terminal sets none of them; an agent that unsets all three is the shell edit
-    the decision accepts it cannot stop, unless `[agent].require_operator_token` asks for proof.
+    at their own terminal sets none of them; a shell that unsets all three is still an agent's
+    when a parent process carries a marker (`_ancestor_marker`). What is left (a process detached
+    from the agent's tree) is stopped only by `[agent].require_operator_token`.
     """
     if route := _route_marker():
         return route

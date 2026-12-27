@@ -128,6 +128,28 @@ def process_stat(pid: int, procfs: Path = Path("/proc")) -> tuple[str, int, str]
         return None
 
 
+def marked_ancestor(
+    pid: int, names: tuple[str, ...], *, top: int = 0, procfs: Path = Path("/proc")
+) -> tuple[int, str] | None:
+    """The nearest process from ``pid`` upwards whose start environment sets one of ``names``, as
+    ``(pid, name)``; None when none does. ``top`` ends the walk before it. A process of another user
+    cannot be read and is walked past; without a procfs there is nothing to walk."""
+    for _ in range(64):  # no real tree is deeper; a loop in a broken procfs ends here
+        st = process_stat(pid, procfs) if pid > 1 and pid != top else None
+        if st is None:
+            break
+        try:
+            env = (procfs / str(pid) / "environ").read_bytes().split(b"\0")
+        except OSError:
+            env = []
+        for name in names:
+            prefix = name.encode() + b"="
+            if any(v.startswith(prefix) and len(v) > len(prefix) for v in env):
+                return pid, name
+        pid = st[1]
+    return None
+
+
 def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
     """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
     many more; None without a readable procfs. Names only: a command line can hold a secret."""
