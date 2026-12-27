@@ -13,6 +13,9 @@ section that feeds them lands with the perf config task.
 
 Next call: the stamp is read back with ``ddflow perf env`` / MCP ``ddflow_perf action=env``
 once the perf CLI task registers it.
+
+Ports and adapters: every probe reads through an injected `Reader` (the default reads the file
+system), so the cgroup walk is tested without a host.
 """
 
 from __future__ import annotations

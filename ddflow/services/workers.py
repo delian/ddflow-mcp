@@ -3,7 +3,11 @@
 ``workers = clamp(floor(cores * load_high - loadavg), [ci].min_workers, [ci].max_workers)``,
 cut when memory is short and never above the number of test files; ``[ci].workers = N``
 fixes it. The inputs come from ``infra/signals`` and are returned with the answer so the
-gate evidence can show how it was reached. A command spells the count ``{workers}``."""
+gate evidence can show how it was reached. A command spells the count ``{workers}``.
+
+Ports and adapters: the sizing rule is this service. The CPU quota comes through the
+``HostResources`` port (adapter ``infra.hostprobe.HostProbe``, fake ``FakeHostResources``), load
+and free memory from ``infra.signals``."""
 
 from __future__ import annotations
 
@@ -63,7 +67,7 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
     """The worker count for ``files`` test files on this host, now, with its inputs.
     ``holding_suite``: the run holds the host-wide full-suite lock, so load never cuts it
     below ``[ci].suite_min_workers`` -- every other suite queues for as long as it runs.
-    ``host``: where the CPU quota is read; probed when neither it nor ``cores`` is given."""
+    ``host``: where the CPU quota is read (default: this host)."""
     ci = cfg.ci
     lo, hi = max(1, int(ci.min_workers)), max(1, int(ci.max_workers))
     hi = max(lo, hi)
@@ -75,10 +79,8 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
         if files is not None:
             n = min(n, files)
         return Workers(max(1, n), {**inputs, "rule": "fixed by [ci].workers"})
-    if host is None and cores is None:
-        host = HostProbe()
     cores = cores or os.cpu_count() or 1
-    quota = host.read().cpu_cores if host else None  # tightest cpu.max, else the affinity
+    quota = (host or HostProbe()).read().cpu_cores  # tightest cpu.max, else the affinity
     values = (source or S.HostSignals()).sample()
     load, free = values.get("load"), values.get("memory_free_frac")
     high = _mark(cfg, "load_per_core", "high", 0.75) or 0.75

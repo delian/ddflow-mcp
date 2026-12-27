@@ -1,2 +1,2 @@
-bytes = 830
+bytes = 1110
 reason = "size test workers within the CPU quota and read ancestor cgroup limits"

@@ -66,19 +66,12 @@ def test_the_minimum_and_the_suite_floor_still_hold_below_the_quota():
     assert got.n == 8, got.inputs
 
 
-def test_without_an_injected_core_count_the_hosts_quota_is_read(monkeypatch):
+def test_the_hosts_quota_caps_a_run_whether_or_not_the_core_count_is_given(monkeypatch):
     monkeypatch.setattr(WK.os, "cpu_count", lambda: 192)
     monkeypatch.setattr(WK.HostProbe, "read", lambda self: Resources(cpu_cores=3.0))
-    got = WK.compute(_cfg(), source=Load(0.0))
+    assert WK.compute(_cfg(), source=Load(0.0)).n == 3
+    got = WK.compute(_cfg(), source=Load(0.0), cores=192)
     assert got.n == 3, got.inputs
-
-
-def test_an_injected_core_count_probes_nothing(monkeypatch):
-    def boom(self):
-        raise AssertionError("the real host was probed")
-
-    monkeypatch.setattr(WK.HostProbe, "read", boom)
-    assert WK.compute(_cfg(), source=Load(0.0), cores=8).n == 6
 
 
 def _reader(files):
