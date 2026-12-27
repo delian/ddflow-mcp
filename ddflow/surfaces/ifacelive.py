@@ -1,6 +1,6 @@
 """What the code on disk means to the client of a running server (SU-upgrade-class).
 
-`view(repo)` gives `api.upgrade` the comparison it may not make itself (the tool lists and
+`view(repo)` gives `api.upgrade_live` the comparison it may not make itself (the tool lists and
 `ifacedigest` are surfaces). It takes the list a client was last given (`mcpshim.held`), builds the
 one this code gives the same client with the same settings, and puts both and the client's
 capability to `ifacedigest.classify`. Reads only.
@@ -84,7 +84,7 @@ def _why(v: D.Verdict, held: dict[str, Any], able: str) -> str:
 
 
 def view(repo: Path) -> Callable[[dict[str, Any]], dict[str, Any]]:
-    """The comparison for `api.upgrade(client_view=...)`: a kept list -> {kind, rung, why}."""
+    """The comparison of `upgrade_live.ClientView`: a kept list -> {kind, rung, why}."""
     cfg = Config.load(repo)
     made: dict[str, list[dict[str, Any]]] = {}
 

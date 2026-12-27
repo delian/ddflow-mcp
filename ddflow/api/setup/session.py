@@ -29,6 +29,7 @@ from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
 from .. import controllers as CA
+from .. import upgrade_live as UL
 from .._base import _load
 from ..knowledge.self_assessment import auto_file
 from ..lifecycle import brief
@@ -294,6 +295,11 @@ def _session_start(repo: Path, agent: str, stdin: str = "", *, dry_run: bool = F
             parts += [f"**{drift}**", ""]
     except Exception as exc:
         parts += [f"_(worktree drift check failed: {exc})_", ""]
+    try:  # an agent whose MCP server is out of date does not know it
+        if line := UL.start_line(UL.servers(repo)):
+            parts += [f"**{line}**", ""]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as exc:
+        parts += [f"_(the running MCP servers could not be judged: {exc})_", ""]
     if not dry_run:
         parts += _sync_sections(repo, agent)
     try:
