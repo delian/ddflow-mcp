@@ -26,7 +26,8 @@ from .forbidden_discard import Refusal
 LIFT = "agent-settings"
 INSTEAD = (
     "write what the file should hold to another file and ask the operator with `ddflow "
-    "agent-settings FILE --from NEWFILE --approval request`; ddflow's own hooks and servers are "
+    "agent-settings FILE --from NEWFILE --approval request` (without a shell: ask them to run it "
+    "themselves, without --approval, which is their consent); ddflow's own hooks and servers are "
     "put right by `ddflow adopt` or `ddflow hooks install`, which need no approval"
 )
 HOST = Posix()

@@ -62,6 +62,11 @@ def test_an_edit_tool_may_not_write_a_projects_settings(proj, rel):
     assert _settings_refusal(_call(proj, "Write", file_path=rel, content="{}"))
 
 
+def test_an_agent_without_a_shell_is_told_who_can_run_the_command(proj):
+    said = _call(proj, "Write", file_path=SETTINGS, content="{}")
+    assert "without a shell" in said and "themselves" in said, said
+
+
 def test_an_edit_of_one_line_is_refused_too(proj):
     said = _call(proj, "Edit", file_path=SETTINGS, old_string="{", new_string='{"x": 1,')
     assert _settings_refusal(said), said

@@ -1,2 +1,2 @@
-bytes = 16648
+bytes = 16902
 reason = "the guard and the approval command for an agent changing agent settings itself, which the operator asked for (D76f85e03b4)"

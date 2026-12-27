@@ -1,7 +1,8 @@
 """The `agent-settings` command, declared once: a change of agent settings with the operator's
-consent. CLI-only: an agent asks for it rarely, and tools/list has no room for it. The hook that
-refuses an agent's edit is this same local ddflow, so wherever it refuses, this command can be run;
-a session over a remote server alone has no such hook and no local settings to change."""
+consent. CLI-only: as a tool it would cost every session some 200 tokens and take the start cost
+over its ceiling (tests/test_session_start_budget.py), for a change made a few times a year. An
+agent with edit tools and no shell has a way too, and the refusal of its edit names it: it writes
+the new content to a file, and a person runs the command, which is the consent."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ def _call(repo, a, agent):
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("agent-settings",),
-        reason="CLI-only by design: a rare change the operator approves; tools/list has no room for a verb nobody calls twice",
+        reason="CLI-only by design: as a tool it takes the session start cost over its ceiling for a rare change; an agent without a shell is told to have a person run it, which is the consent",
         summary="change a coding agent's settings file (hooks, MCP servers, permissions) with the operator's consent",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
