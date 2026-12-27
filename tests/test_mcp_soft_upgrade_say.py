@@ -7,6 +7,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from _cli_helpers import run_cli
@@ -137,6 +140,32 @@ def test_the_footer_is_said_once_though_each_request_has_a_server_of_its_own(pro
     assert MU.footer(again, 0) == ""
     running(proj, kept(proj, IGNORES, narrowed))  # another reason is news
     assert MU.footer(again, 0)
+
+
+@pytest.mark.parametrize(("every", "looks"), [("60", 1), ("0", 4)])
+def test_calls_at_the_same_moment_say_it_once(proj, monkeypatch, every, looks):  # noqa: F811
+    """A shim's worker runs each request in a thread of its own."""
+    run_cli(proj, "config", "mcp.stale_check_every_s", every, "--local")
+    broken_list(proj)
+    real, seen, gate = MU._server_row, [], threading.Barrier(4)
+
+    def slow(srv):
+        seen.append(1)
+        time.sleep(0.2)
+        return real(srv)
+
+    monkeypatch.setattr(MU, "_server_row", slow)
+    MU._SAID.clear()
+
+    def call(_n):
+        srv = Server(proj)
+        srv.connection = "c-1"
+        gate.wait(10)
+        return MU.footer(srv, 0)
+
+    with ThreadPoolExecutor(4) as pool:
+        said = list(pool.map(call, range(4)))
+    assert sum(bool(t) for t in said) == 1 and len(seen) == looks
 
 
 def test_a_call_run_in_a_process_of_its_own_leaves_the_footer_to_the_next_one(proj):  # noqa: F811

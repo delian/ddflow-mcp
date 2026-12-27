@@ -118,6 +118,7 @@ def refusal(srv, exc: Exception) -> dict[str, Any] | None:
 #: connection -> (when its server was last looked at, what was said of it). Of the process, not of a
 #: `Server`: behind the shim each request has a `Server` of its own.
 _SAID: dict[str, tuple[float, str]] = {}
+_SAYING = threading.Lock()
 
 
 def footer(srv, fallback_every_s: float = 60.0) -> str:
@@ -136,17 +137,22 @@ def _server_note(srv, fallback_every_s: float) -> str:
     if not srv.connection or srv.controller_client:
         return ""  # no shim; or a call in a process of its own, which cannot know what was said
     now = time.monotonic()
-    at, said = _SAID.get(srv.connection, (None, ""))
     mode, every = settings(srv.repo, fallback_every_s)
-    if mode == "off" or (at is not None and now - at < every):
-        return ""
+    with _SAYING:  # requests run in threads: one of them takes the look that is due
+        at, said = _SAID.get(srv.connection, (None, ""))
+        if mode == "off" or (at is not None and now - at < every):
+            return ""
+        _SAID[srv.connection] = (now, said)
     try:
         row = _server_row(srv)
         text = _api().upgrade_live.own_line(row) if row else ""
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
-        text = ""
-    _SAID[srv.connection] = (now, text or said)
-    return f"note: {text}" if text and text != said else ""
+        return ""
+    with _SAYING:  # ... and the first to find a reason says it
+        if not text or text == _SAID[srv.connection][1]:
+            return ""
+        _SAID[srv.connection] = (now, text)
+    return f"note: {text}"
 
 
 def _version_note(srv, fallback_every_s: float) -> str:

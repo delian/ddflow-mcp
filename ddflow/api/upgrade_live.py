@@ -58,7 +58,7 @@ TODO = {
     CURRENT: "nothing to do",
     SOFT: "no restart needed",
     HARD: "restart the agent, or reconnect its MCP server",
-    UNKNOWN: "`ddflow doctor` may say more",
+    UNKNOWN: "restart the agent to be sure",
 }
 
 
