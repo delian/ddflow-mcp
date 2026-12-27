@@ -367,7 +367,7 @@ def test_a_page_that_only_quotes_the_advice_is_no_conflict(tmp_path):
     assert PM.merge_driver(files) == 0
 
 
-@pytest.mark.parametrize("line", ["Mode 2 is enabled", "2 knobs"])
+@pytest.mark.parametrize("line", ["Mode 2 is enabled", "2 knobs", "(1 of the 2)"])
 def test_a_number_that_never_changed_is_a_total_only_when_it_says_of_what(line):
     """Each side swapped one row for another, so all three have two rows and the merge three."""
     three = (
@@ -376,7 +376,7 @@ def test_a_number_that_never_changed_is_a_total_only_when_it_says_of_what(line):
         _text(line, *HEAD, "| `a` | 1 |", "| `y` | 1 |"),
     )
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
-    said = line.replace("2 knobs", "3 knobs")
+    said = line.replace("2 knobs", "3 knobs").replace("the 2", "the 3")
     want = _text(said, *HEAD, "| `a` | 1 |", "| `x` | 1 |", "| `y` | 1 |")
     assert (out.decode(), conflicted) == (want, False)
 
@@ -391,6 +391,26 @@ def test_a_setting_that_happens_to_follow_the_row_count_is_no_total():
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     added = (f"| `{k}` | 1 |" for k in "xyz")
     assert (out.decode(), conflicted) == (_text("Mode 3 is enabled", *HEAD, *rows, *added), False)
+
+
+@pytest.mark.parametrize(
+    ("ours", "base", "theirs", "want"),
+    [
+        (
+            ["See 1 too", "New.", "See 2 too"],
+            ["See 1 too", "See 2 too"],
+            ["End."],
+            ["New.", "End."],
+        ),
+        (["See 1 too", "See 5 too"], ["See 1 too", "See 2 too"], ["See 2 too"], ["See 5 too"]),
+        (["Same.", "New.", "Same."], ["Same.", "Same."], ["End."], ["New.", "End."]),
+    ],
+    ids=["they dropped both", "they dropped one, we changed the other", "twice the same"],
+)
+def test_lines_that_differ_only_in_a_number_are_not_one_line(ours, base, theirs, want):
+    three = (_text(*x) for x in (ours, base, theirs))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert (out.decode(), conflicted) == (_text(*want), False)
 
 
 @pytest.mark.parametrize("gone", ["ours", "theirs", "both"])

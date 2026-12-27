@@ -11,8 +11,10 @@ the hunks that conflict take our side, the rest of both sides is kept, and the r
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Sequence
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 
 from ..core.digest import content_digest
@@ -54,20 +56,23 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
 
 
-def _identity(blocks: Iterable[str]) -> Name:
+def _identity(blocks: Sequence[str]) -> Name:
     """What names a line of these blocks. Of a table row, the first column whose cells tell the
     rows of each block apart, one of `marked` names before any other: the tool in README/tools,
     where the group is first and can change. With no such column, the whole row; of any other
-    line, the line less its numbers."""
+    line, the line less its numbers when that tells them apart too, else the whole line."""
     tables = [_rows(b) for b in blocks]
     least = min((len(r) for t in tables for r in t), default=0)
     apart = [n for n in range(least) if all(len({r[n] for r in t}) == len(t) for t in tables)]
     marked = [n for n in apart if all(r[n].startswith("`") for t in tables for r in t)]
     key = next(iter(marked + apart), None)
 
+    text = [Counter(_NUMBER.sub("#", x) for x in b.split("\n") if x[:1] != "|") for b in blocks]
+
     def name(line: str) -> str:
         if not line.startswith("|"):
-            return _NUMBER.sub("#", line)
+            plain = _NUMBER.sub("#", line)
+            return line if any(t[plain.rstrip("\n")] > 1 for t in text) else plain
         return line if key is None else f"| {_cells(line)[key]}"
 
     return name
@@ -81,14 +86,16 @@ def _rows(block: str) -> list[list[str]]:
     return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
 
 
-def _tallies(about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
-    """What a number followed by the words ``about`` counts, as its count in each of ``tables``:
+def _tallies(before: str, about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
+    """What a number between the words ``before`` and ``about`` counts, as its count in each of ``tables``:
     the sections (`a` of `a.one`) or the rows with a value the words name ("2 in the `core` tier"),
     or, when they name what ddflow counts, the rows: "Mode 2" beside two rows is no total."""
     if re.match(r"\W*sections?\b", about):
         return [tuple(len({r[0].partition(".")[0] for r in rows}) for rows in tables)]
     named = {(n, c) for t in tables for r in t for n, c in enumerate(r) if c and f"`{c}`" in about}
-    total = re.match(rf"\W*(?:\w+ )?{_THINGS}", about)
+    total = re.match(rf"\W*(?:\w+ )?{_THINGS}", about) or (
+        before.endswith("of the ") and about.startswith(")")
+    )
     return [
         *(
             tuple(sum(r[n : n + 1] == [c] for r in rows) for rows in tables)
@@ -116,28 +123,38 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
         said = stated.get(_NUMBER.sub("#", line), [])
         if line.startswith("|") or len(said) != len(sides):
             return line
-        words = _NUMBER.split(line)[1:]
+        words = pairwise(_NUMBER.split(line))
         new = iter(
-            next((t[-1] for t in _tallies(about, tables) if t[:-1] == at), at[0])
-            for about, at in zip(words, zip(*said, strict=True), strict=True)
+            next((t[-1] for t in _tallies(*around, tables) if t[:-1] == at), at[0])
+            for around, at in zip(words, zip(*said, strict=True), strict=True)
         )
         return _NUMBER.sub(lambda _: str(next(new)), line)
 
     return "\n".join(map(corrected, text.split("\n")))
 
 
+def _keyed(lines: list[str], name: Name) -> dict[tuple[str, int], str]:
+    """The lines by name; of lines with one name, each by its place among them."""
+    seen: Counter[str] = Counter()
+    out = {}
+    for line in lines:
+        key = name(line)
+        out[key, seen[key]] = line
+        seen[key] += 1
+    return out
+
+
 def _merged_rows(ours: list[str], base: list[str], theirs: list[str], name: Name) -> list[str]:
     """Our lines, less what they alone dropped, with the lines they alone added or changed. A line
     both changed stays ours: the recipe says."""
-    was, now = {name(x): x for x in base}, {name(x): x for x in theirs}
+    mine, was, now = (_keyed(x, name) for x in (ours, base, theirs))
     out = []
-    for line in ours:
-        key = name(line)
+    for key, line in mine.items():
         if was.get(key) != line:
             out.append(line)  # ours: added or changed here
         elif key in now:
             out.append(now[key])
-    return out + [x for x in theirs if name(x) not in {name(x) for x in ours} | set(was)]
+    return out + [x for key, x in now.items() if key not in mine and key not in was]
 
 
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
@@ -198,8 +215,9 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
 
 
 def _block_of(ours: str, base: str, theirs: str) -> str:
-    """The generated block to keep, "" standing for a side that has none. One only the incoming
-    side changed is taken from it: `git merge main` in a linked worktree must not drop main's
+    """The generated block to keep, "" standing for a side that has none; asked only for a block
+    that is still in the merged text, so for none that a side removed. One only the incoming side
+    changed is taken from it: `git merge main` in a linked worktree must not drop main's
     regenerated region (B8bb24fad16). One both sides changed is merged (B-pinsregen-premerge-code);
     one with no common base keeps our side."""
     if theirs and ours == base:
