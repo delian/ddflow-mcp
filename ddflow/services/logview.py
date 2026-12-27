@@ -57,9 +57,12 @@ class _View:
         self.cursor: Cursor = capture(log.dir)
         #: of a view kept between commands: what it consumed of each shard, to be found unchanged;
         #: None when it is not to be kept
-        self.digests = prefix_digests(log.dir, self.cursor) if kept else None
+        self.digests = None
+        if kept:
+            with contextlib.suppress(FileNotFoundError):  # a shard went: the read leaves it out too
+                self.digests = prefix_digests(log.dir, self.cursor)
         self.events = log.read_all()
-        if kept and not self._read_what_was_hashed(log):
+        if self.digests is not None and not self._read_what_was_hashed(log):
             self.digests = None  # good for this command only
 
     def catch_up(self, log: EventLog) -> bool:

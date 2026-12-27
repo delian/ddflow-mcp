@@ -273,3 +273,24 @@ def test_a_log_that_is_written_to_at_every_read_is_not_kept(project, monkeypatch
     with resident.scope():
         assert logview.view_state(log).items["T1"].title == "secret"
     assert not resident._views
+
+
+@pytest.mark.parametrize("step", ["prefix_digests", "capture", "read_all"])
+def test_a_shard_that_vanishes_while_the_log_is_first_read_is_left_out(project, monkeypatch, step):
+    """At every step of that read, as in a read that keeps nothing."""
+    log, resident = EventLog(project, "w1"), logview.Resident()
+    gone = EventLog(project, "w2")
+    gone.append("task.added", "T9", {"title": "of a shard that goes"})
+    where, name = (EventLog, "read_all") if step == "read_all" else (logview, step)
+    real = getattr(where, name)
+
+    def vanished(*args):
+        gone.shard.unlink(missing_ok=True)
+        return real(*args)
+
+    monkeypatch.setattr(where, name, vanished)
+    with resident.scope():
+        items = logview.view_state(log).items
+        assert "T1" in items and "T9" not in items
+    with resident.scope():
+        assert "T9" not in logview.view_state(log).items
