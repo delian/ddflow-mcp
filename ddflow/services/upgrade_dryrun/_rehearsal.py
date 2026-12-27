@@ -13,7 +13,6 @@ from typing import Any
 from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
-from .. import file_consent as FC
 from ..backups import SNAPSHOT_PREFIX
 from ._model import (
     FAIL,
@@ -192,14 +191,6 @@ class Rehearsal(_RehearsalSteps):
         for key, value in (("user.name", "dry-run"), ("user.email", "dry-run@example.invalid")):
             self.git(dest, "config", key, value)
         self.git(dest, "config", "commit.gpgsign", "false")
-        return dest
-
-    def clone_with_consent(self, name: str) -> Path:
-        """A clone in which the operator has allowed the shared files, as `apply_args` gives the
-        confirmations: what a real upgrade asks first is not a problem of the release."""
-        dest = self.clone(name)
-        FC.consent_in_copy(dest)
-        self.commit_all(dest, "the operator's consent")
         return dest
 
     def apply_args(self, backup: str, keys: Iterable[str] = ()) -> list[str]:

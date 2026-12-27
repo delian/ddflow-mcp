@@ -1,17 +1,14 @@
 """Consent to write a file ddflow shares with other tools, once per kind of file.
 
-`.claude/settings.json`, `.mcp.json`, `AGENTS.md` and the other agents' files belong to the
-project, not to ddflow. The operator's rule (D-adapters-answers-2, Q4e44982571) is: ask at the
-FIRST write and accept what is there. So for a file that holds nothing of ddflow's yet:
+ddflow's own `upgrade` and `adopt` never ask (operator decision D76f85e03b4): they keep the agents'
+settings right by themselves, whoever runs them. This check stands before the verbs that decision
+does not name: `hooks install`, `onboard harness` and `companions add`. There, for a file that
+holds nothing of ddflow's yet (Q4e44982571: ask at the first write, accept what is there):
 
-* a person who runs the installing command has consented, and that is recorded in
+* a person who runs the command has consented, and that is recorded in
   `[adapters].managed_files_consent` under the file's name;
 * an agent is refused before anything is written, and told how to ask the operator;
 * a kind recorded as `false` is refused for everybody until a person changes it.
-
-A file that already holds an entry of ddflow's was consented to when it was put there, so a
-refresh, an upgrade and a second `adopt` go on as before. Files that are ddflow's alone (its
-documents, its commands, everything under `.ddflow/`) are not shared and not asked about.
 """
 
 from __future__ import annotations
@@ -31,13 +28,8 @@ from . import configwrite as CW
 from . import harnessreg as HR
 from . import hookwriters as HW
 from .adapters import managed_files_consented
-from .adopt import AGENT_TARGETS, NATIVE_RULES, adopted_agents, has_been_adopted
-from .adopt._aider import _aider_lists_agents_md
-from .adopt._docs import _wants_claude_pointer
-from .adopt._rules import RULES_FILES
+from .adopt import AGENT_TARGETS
 from .adopt._scaffold import CONSENT_KEY, consents_in, consents_literal
-from .adopt._targets import FORM_AIDER
-from .adopt._upsert import _begin_lines
 from .identity import agent_marker
 from .mcpconfig import (
     SHAPE_COPILOT,
@@ -87,38 +79,11 @@ def approval_files(ids: Iterable[str]) -> list[str]:
     return [h.mcp.approve_file for h in found if h and h.mcp and h.mcp.approve_file]
 
 
-def rules_files(root: Path, ids: Iterable[str]) -> list[str]:
-    """The instruction files these agents read, `CLAUDE.md` only where it is used."""
-    ids = list(ids)
-    main, pointer = RULES_FILES
-    common = [main, *([pointer] if _wants_claude_pointer(root / pointer, ids) else [])]
-    return common + [NATIVE_RULES[i].path for i in ids if i in NATIVE_RULES]
-
-
-def adopt_files(root: Path, ids: Iterable[str], *, hooks: bool = True) -> list[str]:
-    """Every file `adopt` writes for these agents that another tool may write too; none when it
-    does not know one of them, for then it refuses before it writes."""
-    ids = list(ids)
-    if any(i not in AGENT_TARGETS for i in ids):
-        return []
-    return rules_files(root, ids) + mcp_files(ids) + (hook_files(ids) if hooks else [])
-
-
-def refresh_files(root: Path, docs_dir: str, skip: Iterable[str]) -> list[str]:
-    """What `adopt --refresh-docs` writes: the instruction files of the adopted agents,
-    none in a project it refuses because ddflow was never adopted there."""
-    if not has_been_adopted(root, docs_dir=docs_dir):
-        return []
-    off = set(skip)
-    return rules_files(root, [a for a in adopted_agents(root, docs_dir=docs_dir) if a not in off])
-
-
 @cache
 def shared_files() -> frozenset[str]:
     """Every shared file ddflow knows how to write, over all agents."""
     ids = HR.ids()
-    native = [r.path for r in NATIVE_RULES.values()]
-    every = [*RULES_FILES, *native, *mcp_files(ids), *hook_files(ids), *approval_files(ids)]
+    every = [*mcp_files(ids), *hook_files(ids), *approval_files(ids)]
     return frozenset(r for r in every if not _own(r))
 
 
@@ -154,16 +119,12 @@ def _approve_keys() -> frozenset[str]:
 
 
 def holds_ours(path: Path) -> bool:
-    """Does the file hold an entry ddflow wrote: its block, its server or one of its hooks?
+    """Does the file hold an entry ddflow wrote: its server or one of its hooks?
 
     A file that cannot be read or parsed holds none that can be told, so it is asked about;
     a mention of ddflow in the project's own text or permissions is not an entry."""
     try:
         text = path.read_text(encoding="utf-8")
-        if path.suffix not in (".json", ".toml"):
-            return _begin_lines(text) > 0 or (
-                path.name in _reads_lists() and _aider_lists_agents_md(text)
-            )
         data = TOML.loads(text) if path.suffix == ".toml" else json.loads(text)
     except (OSError, ValueError):
         return False
@@ -172,11 +133,6 @@ def holds_ours(path: Path) -> bool:
     return _entry(data) or any(
         CH._ours({"command": s}, m) for s in _strings(data.get("hooks")) for m in _markers()
     )
-
-
-def _reads_lists() -> set[str]:
-    """The files that name the instructions to read instead of holding them."""
-    return {kind(r.path) for r in NATIVE_RULES.values() if r.form == FORM_AIDER}
 
 
 def _digest(path: Path) -> str:
@@ -216,20 +172,6 @@ class Consent:
         if res.error:
             return [f"consent to write {names} NOT recorded: {res.error}"]
         return [f"recorded your consent to write {names} ([{KEY.replace('.', '].', 1)})"]
-
-
-def consent_in_copy(copy: Path) -> None:
-    """Give every consent nobody refused in ``copy``, a throwaway clone of a project: a rehearsal
-    of what happens once the operator has said yes. Never call it on a project somebody uses."""
-    have = _granted(copy)
-    every = {kind(r): True for r in shared_files()}
-    res = CW.apply_edit(
-        copy,
-        CW.SetPairs([(KEY, CW.Spelled(consents_literal({**every, **have})))]),
-        person=True,
-    )
-    if res.error:
-        raise ValueError(res.error)
 
 
 def _granted(root: Path) -> dict[str, bool]:

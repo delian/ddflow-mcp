@@ -215,7 +215,7 @@ class _RehearsalSteps:
         )
 
     def step_apply(self) -> bool:
-        repo = self.clone_with_consent("apply")
+        repo = self.clone("apply")
         edited = self._hand_edit(repo)
         before_users = users_part(state_digests(repo))
         before_tree, before_shards = tree_digest(repo), shard_bytes(repo)
@@ -315,7 +315,7 @@ class _RehearsalSteps:
                 "no old ddflow given (--old-cmd, --build-old or --simulate-old)",
             )
         old = self.opt.old
-        repo = self.clone_with_consent("old")
+        repo = self.clone("old")
         upgraded = self.apply_in(repo, "none", "dry-apply")
         if upgraded.returncode != O.OK:
             return self.add(
@@ -365,7 +365,7 @@ class _RehearsalSteps:
         )
 
     def step_connect(self) -> bool:
-        repo = self.clone_with_consent("connect")
+        repo = self.clone("connect")
         before_tree, known = tree_digest(repo), {e.get("id") for e in events_of(repo)}
         forced = self._serve(repo, _HELLO, start_timeout=FORCED_TIMEOUT_S)
         self._forget_start(repo)  # each session runs the start check itself, not a kept answer
@@ -518,7 +518,7 @@ class _RehearsalSteps:
 
     def step_agents(self) -> bool:
         a, b = self.opt.agents
-        repo = self.clone_with_consent("agents")
+        repo = self.clone("agents")
         up = self.apply_in(repo, "none", a)
         self.commit_all(repo, "applied")
         problems: list[str] = (
