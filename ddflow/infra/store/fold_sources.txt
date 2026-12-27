@@ -346,11 +346,13 @@ ddflow/infra/store/_fold_sources.py
 ddflow/infra/store/_foldseed.py
   c3bd9fddf88dbfb8
 ddflow/infra/store/_projection.py
-  71bb1af262ce9652
+  0519ed53d5e4615f
 ddflow/infra/store/_schema.py
-  8e03a839a334c869
+  ea1dfdd82f3a564b
 ddflow/infra/store/_search.py
   c7f656cb39344869
+ddflow/infra/store/_shardmarks.py
+  f480b0fca6801206
 ddflow/infra/store/_store.py
   f6379887ffc9c46e
 ddflow/infra/store/_tables.py

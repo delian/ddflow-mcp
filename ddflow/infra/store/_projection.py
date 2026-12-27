@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import operator
 import os
 import secrets
@@ -28,6 +27,7 @@ from ._fingerprint import (
     collect_over_cap,
 )
 from ._foldseed import as_folded, is_recorded, seeded_fold
+from ._shardmarks import META_SIGNATURES, ShardMark, as_meta, from_meta, read_marked
 from ._tables import (
     _fill_trigram,
     _insert_similar,
@@ -220,7 +220,7 @@ class _ProjectionMixin:
                 tmp.with_name(tmp.name + suf).unlink(missing_ok=True)
 
     def _build_into(
-        self, tmp: Path, state: State, events: list, fingerprint, marks: dict[str, tuple[int, str]]
+        self, tmp: Path, state: State, events: list, fingerprint, marks: dict[str, ShardMark]
     ) -> State:
         """Write the projection into `tmp` and publish it over the index."""
         con = sqlite3.connect(tmp, isolation_level=None)
@@ -286,7 +286,7 @@ class _ProjectionMixin:
             "1" if self.trigram else "0"
         )
 
-    def _load_shard_digests(self) -> dict[str, tuple[int, str]] | None:
+    def _load_shard_digests(self) -> dict[str, ShardMark] | None:
         """The per-shard `(consumed bytes, sha256)` of the projection the EXISTING index
         holds, or `None` when there is none (no index, or one written before the marks
         existed). Any incoherence -- rows missing, offsets disagreeing with the digests --
@@ -298,59 +298,48 @@ class _ProjectionMixin:
                 rows = {
                     r["k"]: r["v"]
                     for r in con.execute(
-                        "select k, v from meta where k in (?, ?)", (META_MARK, META_SHARD_DIGESTS)
+                        "select k, v from meta where k in (?, ?, ?)",
+                        (META_MARK, META_SHARD_DIGESTS, META_SIGNATURES),
                     )
                 }
         except sqlite3.DatabaseError:
             return None
-        try:
-            offsets = dict(json.loads(rows[META_MARK]))
-            digests = json.loads(rows[META_SHARD_DIGESTS])
-            if set(offsets) != set(digests):
-                return None
-            stored: dict[str, tuple[int, str]] = {}
-            for name, spec in digests.items():
-                size_s, slash, hexed = str(spec).partition("/")
-                if not slash or not size_s.isdigit() or offsets.get(name) != int(size_s):
-                    return None
-                stored[name] = (int(size_s), hexed)
-            return stored or None
-        except (TypeError, ValueError, KeyError, AttributeError):
-            return None
+        return from_meta(rows) or None
 
     def _verified_shard_marks(
-        self, stored: dict[str, tuple[int, str]], log: EventLog
-    ) -> dict[str, tuple[int, str]] | None:
+        self, stored: dict[str, ShardMark], log: EventLog
+    ) -> dict[str, ShardMark] | None:
         """Verify every consumed prefix is still the exact bytes the projection was built
         from, and return the marks the NEXT projection is about to consume: per shard, its
         byte length and the sha256 of those bytes, extended from `stored`. `None` on any
         doubt -- a shard that shrank, one rewritten in place, one vanished, one added --
         and a `None` is a full rebuild. The store-side copy of what `_read_delta` checks
         before reusing a parse; here it licenses reconciling instead of recreating."""
-        out: dict[str, tuple[int, str]] = {}
+        out: dict[str, ShardMark] = {}
         for p in log.shards():
             try:
-                data = p.read_bytes()
+                data, signature = read_marked(p)
             except OSError:
                 return None
             if p.name in stored:
-                size, want = stored[p.name]
+                size, want, _signature = stored[p.name]
                 if len(data) < size:
                     return None
                 h = D.hasher(data[:size])
                 if h.hexdigest() != want:
                     return None
                 h.update(data[size:])
-                out[p.name] = (len(data), h.hexdigest())
+                out[p.name] = ShardMark(len(data), h.hexdigest(), signature)
             else:
                 # A new shard: nothing of it is consumed yet, so nothing to verify.
-                out[p.name] = (len(data), D.hasher(data).hexdigest())
+                digest = D.hasher(data).hexdigest()
+                out[p.name] = ShardMark(len(data), digest, signature)
         if set(stored) - set(out):
             return None  # a shard the projection consumed is gone
         return out
 
     def _reconcile(
-        self, state: State, events: list, fingerprint, marks: dict[str, tuple[int, str]]
+        self, state: State, events: list, fingerprint, marks: dict[str, ShardMark]
     ) -> State:
         """Bring a COPY of the current index current for the appended deltas, in one
         transaction, then swap the copy over the index like `_build_into` does. The one
@@ -411,7 +400,7 @@ class _ProjectionMixin:
         con,
         n_events: int,
         fingerprint,
-        marks: dict[str, tuple[int, str]],
+        marks: dict[str, ShardMark],
     ) -> None:
         """The meta both writers leave behind -- the figures `stale()` compares its next
         cheap read against, and the verification marks the next rebuild must re-earn before
@@ -433,20 +422,7 @@ class _ProjectionMixin:
             "insert or replace into meta values('built_at', ?), ('fts', ?), ('trigram', ?)",
             (str(time.time()), "1" if self.fts else "0", "1" if self.trigram else "0"),
         )
-        con.execute(
-            "insert or replace into meta values(?, ?)",
-            (META_MARK, json.dumps({name: pair[0] for name, pair in sorted(marks.items())})),
-        )
-        con.execute(
-            "insert or replace into meta values(?, ?)",
-            (
-                META_SHARD_DIGESTS,
-                json.dumps(
-                    {name: f"{size}/{hexed}" for name, (size, hexed) in sorted(marks.items())},
-                    sort_keys=True,
-                ),
-            ),
-        )
+        con.executemany("insert or replace into meta values(?, ?)", as_meta(marks).items())
 
     def _collect_stale_indexes(self) -> list[Path]:
         """Delete the indexes of OTHER code untouched for `[store].stale_index_days`. Best effort,
