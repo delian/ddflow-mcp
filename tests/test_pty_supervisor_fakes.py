@@ -431,6 +431,16 @@ def test_the_last_state_is_left_out_when_the_folder_is_not_its_own_any_more(tmp_
     assert (SP.folder(tmp_path) / SP.STATE).exists() is not lost
 
 
+def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
+    """Not only from the next look on: a client that leaves writes one, too."""
+    SP.folder(tmp_path).mkdir()
+    rig = Rig(tmp_path)
+    rig.step()
+    rig.listener.lost = True  # no look since
+    daemon._state(rig.sup, rig.sup.spec, tmp_path)
+    assert not (SP.folder(tmp_path) / SP.STATE).exists()
+
+
 def test_a_state_makes_no_folder(tmp_path):
     rig = Rig(tmp_path)
     daemon._state(rig.sup, rig.sup.spec, tmp_path)

@@ -68,7 +68,7 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
 def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
     """Write ``state.json``: what a reader needs when the supervisor is not answering. A folder that
     was deleted is not made again, and one that another supervisor has now is left to it."""
-    if sup is not None and sup.unreachable:
+    if sup is not None and sup.lost():
         return
     pid = current_pid()
     data: dict[str, Any] = {

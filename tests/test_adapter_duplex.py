@@ -235,3 +235,39 @@ def test_a_listener_whose_folder_is_gone_or_hidden(tmp_path, monkeypatch):
     shutil.rmtree(home)
     assert not listener.reachable()
     listener.close()
+
+
+def test_a_socket_taken_over_while_it_is_made_is_not_the_others(tmp_path, monkeypatch):
+    """Its folder is deleted and made again by another listener before it is in place."""
+    path = tmp_path / "home" / "s"
+    path.parent.mkdir()
+    real, others = Path.rename, []
+
+    def taken_over(src, dst):
+        monkeypatch.setattr(Path, "rename", real)
+        shutil.rmtree(path.parent)
+        path.parent.mkdir()
+        others.append(D.UnixEndpoint().listen(str(path)))
+        real(src, dst)
+
+    monkeypatch.setattr(Path, "rename", taken_over)
+    with pytest.raises(StreamError):
+        D.UnixEndpoint().listen(str(path))
+    assert others[0].reachable() and [p.name for p in path.parent.iterdir()] == ["s"]
+    others[0].close()
+
+
+def test_nobody_can_take_the_place_of_a_listener_that_closes(tmp_path, monkeypatch):
+    path, listener = _listening(tmp_path)
+    real, tried = Path.unlink, []
+
+    def meanwhile(self, *a, **k):
+        if self == path and not tried:
+            tried.append(True)
+            with pytest.raises(StreamError):  # it still answers
+                D.UnixEndpoint().listen(str(path))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", meanwhile)
+    listener.close()
+    assert tried and not path.exists()

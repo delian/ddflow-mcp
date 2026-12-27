@@ -113,8 +113,7 @@ class Supervisor:
         #: `_look_at_door`: when to look next, and since when no one can come in (None: they can).
         self._next_look = self.last_output
         self._shut_since: float | None = None
-        #: The socket was deleted or replaced: the folder is not this supervisor's any more.
-        self.unreachable = False
+        self._closed = self._lost = False
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
         self.poller.register(session, READ, "pty")
@@ -193,6 +192,13 @@ class Supervisor:
             if not c.attached and now >= c.deadline:
                 self._drop(c, "no hello in time")
 
+    def lost(self) -> bool:
+        """Whether its socket was deleted or replaced: the folder is not this supervisor's any more.
+        Looked at each time, and as it was at the end once the listener is closed."""
+        if not self._closed:
+            self._lost = not self.listener.reachable()
+        return self._lost
+
     def _look_at_door(self, now: float) -> None:
         """Stop the lane once its socket has been gone for the stop grace with nobody attached: its
         folder was deleted, and no one can attach or stop it any more, also not when the folder, or a
@@ -200,8 +206,7 @@ class Supervisor:
         that is what it is for."""
         grace = float(self.cfg.stop_grace_s)
         self._next_look = now + grace / 10
-        self.unreachable = not self.listener.reachable()
-        if not self.unreachable or any(c.attached for c in self.clients.values()):
+        if not self.lost() or any(c.attached for c in self.clients.values()):
             self._shut_since = None
             return
         if self._shut_since is None:
@@ -290,7 +295,6 @@ class Supervisor:
             self.io.finish(f"{how} (pty child pid {self.session.process_id()}){stopped}")
         if self.writer:
             self.writer = 0
-        self.unreachable = not self.listener.reachable()  # before the last state is written
         self.seen_at_exit = {c.cid for c in self.clients.values() if c.attached}
         packet = W.pack_json(W.EXIT, self._exit_info())
         for c in list(self.clients.values()):
@@ -308,6 +312,8 @@ class Supervisor:
             self.poller.unregister(self.listener)
         except KeyError:
             pass
+        self.lost()
+        self._closed = True
         self.listener.close()
         self.poller.close()
 

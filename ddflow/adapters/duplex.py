@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import secrets
 import socket
 import struct
 from collections.abc import Iterator
@@ -129,9 +130,28 @@ def _address(path: Path) -> Iterator[str]:
         os.close(dirfd)
 
 
+#: Which file one is: device, inode and modification time (a freed inode number is used again).
+FileId = tuple[int, int, int]
+
+
+def _file_at(path: Path) -> FileId | None:
+    """The file at ``path``, None for none. `OSError` when it cannot be looked at."""
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return st.st_dev, st.st_ino, st.st_mtime_ns
+
+
 def listen_unix(path: Path, backlog: int = BACKLOG) -> socket.socket:
-    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under). A stale
-    socket file of a dead server at the same path is replaced; a live one is not (OSError)."""
+    """`_listen` without the file."""
+    return _listen(path, backlog)[0]
+
+
+def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId]:
+    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under), and
+    its file. A stale socket file of a dead server at the same path is replaced; a live one is not (OSError).
+    It is bound under a name of its own and moved to ``path``, so the file is known to be this socket's."""
     if path.is_symlink():
         raise OSError(errno.ELOOP, f"{path} is a symlink")
     if path.exists():
@@ -139,18 +159,25 @@ def listen_unix(path: Path, backlog: int = BACKLOG) -> socket.socket:
             raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
         path.unlink()
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    own = path.with_name(f".{secrets.token_hex(4)}")
     old = os.umask(0o177)
     try:
-        with _address(path) as addr:
+        with _address(own) as addr:
             sock.bind(addr)
         sock.listen(backlog)
         sock.setblocking(False)
+        made = _file_at(own)
+        if made is None:
+            raise OSError(errno.ENOENT, f"{own} was deleted while it was made")
+        own.rename(path)
     except OSError:
         sock.close()
+        with contextlib.suppress(OSError):
+            own.unlink()
         raise
     finally:
         os.umask(old)
-    return sock
+    return sock, made
 
 
 def _answers(path: Path) -> bool:
@@ -236,24 +263,14 @@ class UnixStream:
 class UnixListener:
     """A `Listener` on a Unix-domain socket; closing it removes the socket file."""
 
-    def __init__(self, sock: socket.socket, path: Path) -> None:
-        self._sock, self._path = sock, path
-        self._made = self._file()
-
-    def _file(self) -> tuple[int, ...] | None:
-        """Which file is at the path now, None for none. `OSError` when it cannot be looked at."""
-        try:
-            st = os.lstat(self._path)
-        except (FileNotFoundError, NotADirectoryError):
-            return None
-        return st.st_dev, st.st_ino, st.st_mtime_ns  # a freed inode number is used again
+    def __init__(self, sock: socket.socket, path: Path, made: FileId) -> None:
+        self._sock, self._path, self._made = sock, path, made
 
     def reachable(self) -> bool:
         try:
-            now = self._file()
+            return _file_at(self._path) == self._made
         except OSError:
             return True
-        return now is not None and now == self._made
 
     def accept(self) -> Stream | None:
         try:
@@ -268,10 +285,12 @@ class UnixListener:
         return self._sock.fileno()
 
     def close(self) -> None:
+        with contextlib.suppress(
+            OSError
+        ):  # before the socket: nobody takes the place of a live one
+            if _file_at(self._path) == self._made:
+                self._path.unlink()
         self._sock.close()
-        with contextlib.suppress(OSError):
-            if self._file() == self._made:
-                self._path.unlink(missing_ok=True)
 
 
 class UnixEndpoint:
@@ -287,7 +306,8 @@ class UnixEndpoint:
     def listen(self, address: str, backlog: int = BACKLOG) -> Listener:
         path = Path(address)
         try:
-            return UnixListener(listen_unix(path, backlog), path)
+            sock, made = _listen(path, backlog)
+            return UnixListener(sock, path, made)
         except OSError as exc:
             raise StreamError(exc.errno, exc.strerror or str(exc)) from exc
 
