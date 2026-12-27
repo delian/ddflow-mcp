@@ -89,6 +89,24 @@ def test_doctor_names_a_client_that_goes_against_its_trusted_row(repo):
     assert "claude-code" in note and "2.1.400" in note and "2 sessions" in note
 
 
+def test_doctor_names_a_client_that_stopped_listing_again(repo):
+    seen(repo).listen(CC)
+    for s in ("s1", "s2"):
+        seen(repo).silent(CC, s)
+    assert seen(repo).state(CC) == "honours", "the row and what was seen stand"
+    assert "2.1.400" in notes(repo)[0]
+    got = shown(repo, "claude")
+    assert "it subscribed to the change" in got and "since then silent in 2 session(s)" in got
+
+
+def test_silence_after_a_refetch_says_nothing_of_a_client_nobody_vouched_for(repo):
+    other = {"name": "a-client-nobody-has-heard-of", "version": "1"}
+    seen(repo).refetched(other)
+    for s in ("s1", "s2"):
+        seen(repo).silent(other, s)
+    assert seen(repo).raw(other)["sessions"] == [] and notes(repo) == []
+
+
 def test_one_silent_session_is_no_contradiction_yet(repo):
     for _ in range(3):
         seen(repo).silent(CC, "s1")

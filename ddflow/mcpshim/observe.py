@@ -37,7 +37,8 @@ class Seen:
         when = date.fromordinal(self.day).isoformat()
         what = f"{self.version or 'no version'}, {when}"
         if self.state == C.HONOURS:
-            return f"honours ({what}: {_HOW.get(self.basis or '', 'observed')})"
+            since = f", since then silent in {self.silent} session(s)" if self.silent else ""
+            return f"honours ({what}: {_HOW.get(self.basis or '', 'observed')}{since})"
         silence = f"{what}: silent in {self.silent} session(s)"
         return f"{self.state if self.state == C.IGNORES else 'undecided'} ({silence})"
 
@@ -71,7 +72,7 @@ def line(harness_id: str, rows: Iterable[Seen]) -> str:
 def contradictions(rows: Iterable[Seen], need: int) -> list[Seen]:
     """The clients whose table row says that they list again (`clients.vouched`) and that did not,
     in `need` different sessions. The row still stands: silence may have another cause.
-    (One that did list again has no silent sessions left.)"""
+    (Only the sessions since it last listed again count.)"""
     return [
         s for s in rows if s.silent >= need and C.vouched({"name": s.name, "version": s.version})
     ]

@@ -123,7 +123,8 @@ class Observations:
             log("observation contradicts a verified table row; the row stands")
 
         def change(cur: dict[str, Any]) -> dict[str, Any] | None:
-            if cur.get("state") == C.HONOURS:
+            honours = cur.get("state") == C.HONOURS
+            if honours and not vouched:
                 return None
             sessions = list(cur.get("sessions") or [])
             if session not in sessions:
@@ -133,7 +134,7 @@ class Observations:
                 **cur,
                 "sessions": sessions,
                 "state": C.IGNORES if ign else cur.get("state"),
-                "basis": "observed",
+                "basis": cur.get("basis") if honours else "observed",
             }
 
         with self.lock:
