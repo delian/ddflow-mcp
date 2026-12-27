@@ -226,7 +226,7 @@ def test_a_lane_that_paused_on_its_ask_is_shown_waiting(log, cfg, repo):
     assert LBL.blocked(repo, st, cfg, now) == {}  # it holds no slot
     found = LBL.shown(repo, st, cfg, now)
     assert found["A"].on == ("Q1",)
-    lanes = LBL.mark(list(_lanes(log, cfg).values()), found, now)
+    lanes = LBL.mark(list(_lanes(log, cfg).values()), found, now, {})
     lane = next(ln for ln in lanes if ln.name == log.agent_id)
     assert lane.blocked.startswith("waiting on approval Q1")
     assert "waiting" in LN.render_ledger([lane], now)
@@ -341,3 +341,51 @@ def test_heartbeats_are_said_of_a_lane_that_wrote_no_work_at_all(log, cfg):
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == "quiet-lane")
     assert lane.last_work == 0.0 and lane.quiet.startswith("heartbeats only for 1h"), lane
+
+
+def test_a_hidden_old_item_takes_its_step_with_it(log, cfg):
+    _task(log, "Old")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Old")
+    log.append("gate.started", "Old", {"gate": "unit_tests"})
+    _release(log, "Old")
+    cfg.lanes.window_s = 100
+    cfg.lanes.ghost_after_s = 0
+    events = [*log.read_all()]
+    log.append("session.prompt", "s1", {"text": "hello"})
+    events.append(_shifted(log.read_all()[-1], 999))
+    st = fold(events, strict=False)
+    now = time.time() + 1000
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert (lane.item, lane.mid_gate) == ("", "") and lane.step != "unit_tests", lane
+
+
+def test_a_lane_with_another_item_it_can_work_on_is_not_waiting(log, cfg, repo):
+    _task(log, "B")
+    _task(log, "A")
+    _claim(log, "B")
+    _claim(log, "A")
+    _ask(log, "Q1", "A")
+    cfg.schedule.blocked_after_s = 0
+    st = fold(log.read_all())
+    now = time.time() + 1
+    found = LBL.shown(repo, st, cfg, now)
+    assert list(found) == ["A"]
+    lane = LN.Lane(name=log.agent_id, item="A", state=S.WORKING)
+    assert LBL.mark([lane], found, now, st.active_leases(now, cfg.lease.grace_s)) == [lane]
+
+
+def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
+    _task(log, "A")
+    _claim(log, "A")
+    log.append("gate.passed", "A", {"gate": "rules"})
+    limit = cfg.lanes.idle_s
+    events = log.read_all()
+    st = fold(events)
+    now = time.time() + 6 * limit
+    st.items["A"].lease.renewed_at = now - 2 * limit  # beat after the work, then none for a while
+    st.items["A"].lease.ttl_s = 100_000
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert lane.quiet.startswith("heartbeats only for 3h"), lane

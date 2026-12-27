@@ -670,7 +670,7 @@ def _current(lane: Lane, f: _Facts, cfg: Config, now: float) -> Lane:
     horizon = now - cfg.lanes.window_s
     seen = max(epoch(f.item_ts), epoch(f.work.touched.get(f.item, "")))
     if f.item and seen < horizon:
-        lane = replace(lane, item="", worktree="", why="")
+        lane = replace(lane, item="", worktree="", why="", mid_gate="", step=f.last_kind)
     if lane.heartbeat and lane.heartbeat < horizon:
         lane = replace(lane, heartbeat=0.0)
     return lane
@@ -690,7 +690,7 @@ def _with_activity(
     limit = cfg.lanes.idle_s
     since = lane.last_work or epoch(f.item_ts)  # no work of its own: since it took the item
     silent = now - since
-    if limit and since and silent >= limit and now - lane.heartbeat < limit:
+    if limit and since and silent >= limit and lane.heartbeat > since:
         said = fmt_age(silent, "h")
         return replace(
             lane,

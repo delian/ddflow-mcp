@@ -17,12 +17,13 @@ Ports and adapters: a service over the folded state and the two machine-local re
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core import clock
 from ..core.handlers.asks import APPROVAL, PENDING, asks_of, status
+from ..core.model import Lease
 from . import jobs as JOBS
 from . import waiting as WG
 from . import waits as WT
@@ -138,10 +139,17 @@ def shown(repo: Path, state, cfg, now: float) -> dict[str, Blocked]:
     return {**paused_waits(state, cfg, now), **blocked(repo, state, cfg, now)}
 
 
-def mark(lanes: Sequence[Lane], found: dict[str, Blocked], now: float) -> list[Lane]:
-    """The ledger with the waiting lanes saying so; every other lane is the same object."""
+def mark(
+    lanes: Sequence[Lane], found: dict[str, Blocked], now: float, live: Mapping[str, Lease]
+) -> list[Lane]:
+    """The ledger with the waiting lanes saying so; every other lane is the same object. A lane
+    that holds (``live``) another item nothing blocks has work: it is not waiting."""
+    busy = {lease.holder for item, lease in live.items() if item not in found}
     by_holder = {b.holder: b for b in sorted(found.values(), key=lambda b: -b.since)}
-    return [_marked(ln, found.get(ln.item), by_holder.get(ln.name), now) for ln in lanes]
+    return [
+        ln if ln.name in busy else _marked(ln, found.get(ln.item), by_holder.get(ln.name), now)
+        for ln in lanes
+    ]
 
 
 def _marked(ln: Lane, held: Blocked | None, asked: Blocked | None, now: float) -> Lane:
