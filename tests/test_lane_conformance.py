@@ -417,3 +417,18 @@ def test_the_standalone_gate_record_tool_is_a_gate_record():
     out = json.dumps({"schema": "gate_record@1"})
     r = _opencode_grade(_execute_line([("gate_record", {})], out))
     assert statuses(r)["gate_record"] == cf.PASSED
+
+
+def test_collection_does_not_stop_on_the_execute_wrapper():
+    calls = [*LEASE, ("show", {}), ("show", {})]
+    out = json.dumps(
+        [json.loads(v) for v in json.loads(_results()).values()] + [{"schema": "show@1"}] * 2
+    )
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([_execute_line(calls, out)], rules))
+    seen = cf.Observed(started=True, tool_events=True)
+    for ev in events[:-1]:  # the wrapper and all but the last nested call: five raw calls
+        seen.calls.append(dict(ev.fields))
+    assert not cf._shown(seen, P)
+    seen.calls.append(dict(events[-1].fields))
+    assert cf._shown(seen, P)

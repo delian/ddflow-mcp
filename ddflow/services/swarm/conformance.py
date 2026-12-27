@@ -350,17 +350,22 @@ def _probe(check: str, value: bool | None, note: str, yes: str, no: str) -> Outc
     return Outcome(check, PASSED if value else FAILED, note or (yes if value else no))
 
 
+def _sample(o: Observed, p: Params) -> list[dict[str, Any]]:
+    """The calls accuracy is judged over: the lane's ddflow calls whose outcome is known."""
+    return [
+        c
+        for c in _settled(o.calls)
+        if norm_tool(c.get("name", "")) in p.tools and not c.get("unseen")
+    ]
+
+
 def _accuracy(o: Observed, p: Params) -> Outcome:
     if (miss := _need_tool(o, "tool_accuracy")) is not None:
         return miss
     # Well formed is judged over the lane's DDflow (lean-core) calls only: a call the
     # harness makes in the course of its work (writing a file, running git) is not a ddflow
     # call at all, so it neither counts as well formed nor dilutes the rate (B09100a25b3).
-    ddflow = [
-        c
-        for c in _settled(o.calls)
-        if norm_tool(c.get("name", "")) in p.tools and not c.get("unseen")
-    ]
+    ddflow = _sample(o, p)
     n = len(ddflow)
     if n < p.min_calls or n == 0:
         return Outcome("tool_accuracy", UNAVAILABLE, f"{n} call(s) seen, {p.min_calls} needed")
@@ -427,7 +432,7 @@ def _shown(o: Observed, p: Params) -> bool:
             any(_ok(c) for c in _named(o.calls, tool, acts))
             for tool, acts in (("claim", ("",)), ("heartbeat", ("",)), ("gate", ("", "record")))
         )
-        and len(o.calls) >= p.min_calls
+        and len(_sample(o, p)) >= p.min_calls
     )
 
 
