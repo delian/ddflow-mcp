@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "lane-idle-stop-evidence"
+why = "A lane stopped for silence left no record of what it was doing, so a hung model request could not be told from a long foreground command (bug Bd9b99f5fc9)."
+effect = "The detail of a lane.ended record written for an idle or wall stop now also names the last stream event and its age, the stdout lines no stream rule read since, and the names of the processes under the lane (no arguments, no tool input or output). Nothing to configure."
+impact = "additive"

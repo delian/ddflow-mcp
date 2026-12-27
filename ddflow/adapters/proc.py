@@ -105,10 +105,10 @@ def current_pid() -> int:
     return os.getpid()
 
 
-def _process_stat_parts(pid: int) -> tuple[str, list[str]] | None:
+def _process_stat_parts(pid: int, procfs: Path = Path("/proc")) -> tuple[str, list[str]] | None:
     """A process name and the fields after it, or None when `/proc` cannot supply them."""
     try:
-        raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
+        raw = (procfs / str(pid) / "stat").read_bytes().decode("utf-8", "replace")
     except OSError:
         return None
     # The name may itself contain spaces or closing parentheses.
@@ -116,9 +116,9 @@ def _process_stat_parts(pid: int) -> tuple[str, list[str]] | None:
     return comm, rest.split()
 
 
-def process_stat(pid: int) -> tuple[str, int, str] | None:
+def process_stat(pid: int, procfs: Path = Path("/proc")) -> tuple[str, int, str] | None:
     """Linux process name, parent PID and start clock ticks, or None if unavailable."""
-    parts = _process_stat_parts(pid)
+    parts = _process_stat_parts(pid, procfs)
     if parts is None:
         return None
     comm, fields = parts
@@ -126,6 +126,29 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
         return comm, int(fields[1]), fields[19]
     except (IndexError, ValueError):
         return None
+
+
+def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
+    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
+    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+    try:
+        ids = sorted(int(d.name) for d in procfs.iterdir() if d.name.isdigit())
+    except OSError:
+        return None
+    children: dict[int, list[tuple[int, str]]] = {}
+    for child in ids:
+        if st := process_stat(child, procfs):
+            children.setdefault(st[1], []).append((child, st[0]))
+    names: list[str] = []
+    todo, seen = [int(pid)], {int(pid)}
+    while todo:
+        for child, name in children.get(todo.pop(0), []):
+            if child not in seen:
+                seen.add(child)
+                todo.append(child)
+                names.append(name)
+    more = len(names) - limit
+    return names[:limit] + ([f"+{more} more"] if more > 0 else [])
 
 
 def home_and_cwd(pid: int, timeout_s: float, *, procfs: Path = Path("/proc")) -> tuple[str, str]:

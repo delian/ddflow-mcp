@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _consent import grant
 from conftest import run_cli
 from helpers import git
 
@@ -573,6 +574,7 @@ def test_a_refused_adoption_fails_over_mcp_too(repo):
     cfg = repo / ".kilo" / "kilo.json"
     cfg.parent.mkdir(parents=True)
     cfg.write_text('{"mcp": null}')
+    grant(repo)
     reply = Server(repo).handle(
         {
             "jsonrpc": "2.0",
