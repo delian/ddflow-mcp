@@ -468,3 +468,18 @@ def test_two_tables_that_count_alike_each_keep_their_own_total():
         assert not conflicted
         # the sentence outside could be about either: only the tables themselves are certain
         assert out.decode().split("\n", 1)[1] == want.split("\n", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("top_end", "end"), [("", " |"), ("", ""), (" |", " |")], ids=["of its head", "all", "none"]
+)
+def test_a_table_may_leave_out_closing_pipes(top_end, end):
+    """Its rows are named by the second column, which the line under the header has too."""
+    top = [f"| Group | Tool{top_end}", f"|---|---{top_end.strip()}"]
+
+    def page(*tools: str) -> str:
+        return _text(*top, *(f"| g | `{x}`{end}" for x in tools))
+
+    three = (page("a", "x"), page("a"), page("a", "y"))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert (out.decode(), conflicted) == (page("a", "x", "y"), False)

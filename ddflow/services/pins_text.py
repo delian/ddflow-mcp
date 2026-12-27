@@ -53,7 +53,9 @@ _SHA = re.compile(r"(?<= sha=)[0-9a-f]+")
 
 
 def _cells(line: str) -> list[str]:
-    return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+    """The cells of a table line, whose closing pipe may be left out."""
+    cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:]]
+    return cells if cells and cells[-1] else cells[:-1]
 
 
 def _identity(blocks: Iterable[str]) -> Name:
@@ -70,7 +72,8 @@ def _identity(blocks: Iterable[str]) -> Name:
     def name(line: str) -> str:
         if not line.startswith("|"):
             return _NUMBER.sub("#", line)
-        return line if key is None else f"| {_cells(line)[key]}"
+        cells = _cells(line)
+        return line if key is None or key >= len(cells) else f"| {cells[key]}"
 
     return name
 
