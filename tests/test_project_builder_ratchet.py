@@ -7,8 +7,8 @@ and copies it per test. The files that still do it themselves are the baseline i
 run the verb itself, lists itself there under `[about_installing]` with the reason.
 
 The count reads the source: a literal verb given to a CLI runner (`run_cli(repo, "init")`),
-to `run_setup`/`run_cli_each`, or in a literal ddflow command line (a list, or a string that is a
-call's first argument). What a comparison or an `assert*` call holds is data. A verb that arrives through
+to `run_setup`/`run_cli_each`, or in a literal ddflow command line (a list, or the string a
+command-running call is given). What a comparison or an `assert*` call holds is data. A verb that arrives through
 a variable, or a call of the Python function behind the verb, is not seen.
 
 GOVERNS: tests/**
@@ -32,6 +32,11 @@ HELPER = "tests/_templates.py"
 _VERBS = frozenset({"init", "adopt", "setup"})
 #: Runs several commands, each a list: a verb opens one of them.
 _EACH = frozenset({"run_setup", "run_cli_each"})
+#: The calls, besides the runner helpers, that run a command line given as one string (or split
+#: it into one). Any other call's string is just text.
+_COMMANDS = frozenset(
+    {"system", "popen", "Popen", "call", "check_call", "check_output", "getoutput", "split"}
+)
 
 
 def _text(node: ast.AST) -> str | None:
@@ -85,9 +90,9 @@ def _call_installs(call: ast.Call, name: str) -> bool:
             for arg in call.args
             for n in ast.walk(arg)
         )
-    # A whole command line as one string: a call's first argument (`system`, `subprocess.run`,
-    # `shlex.split`), or what is split. Later arguments are values, not command lines.
-    lines = call.args[:1]
+    # A whole command line as one string: the first argument of a call that runs or splits one,
+    # or what is split. Later arguments are values, not command lines.
+    lines = call.args[:1] if name in _COMMANDS or _runs_ddflow(name) else []
     if name == "split" and isinstance(call.func, ast.Attribute):
         lines.append(call.func.value)
     if any(_verb((_text(line) or "").split()) in _VERBS for line in lines):
@@ -110,10 +115,12 @@ def installs(source: str) -> bool:
         elif isinstance(node, ast.Call):
             f = node.func
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+            asserting = name.startswith("assert")
             split_as_data = data and name == "split"
-            if not split_as_data and _call_installs(node, name):
+            if not (asserting or split_as_data) and _call_installs(node, name):
                 return True
-            data = name.startswith("assert")
+            # A call inside compared data (`sorted`) leaves it data; a runner's words run.
+            data = asserting or (data and not _runs_ddflow(name))
         elif isinstance(node, ast.List | ast.Tuple) and not data:
             if _verb([_word(e) for e in node.elts]) in _VERBS:
                 return True
@@ -170,6 +177,10 @@ def test_installing_is_counted(source):
         'assert ("ddflow", "init") in COMMANDS',
         'run_cli(repo, "task", "add", "T1", "--title", "ddflow init")',
         'say(repo, "ddflow init")',
+        're.compile("ddflow init")',
+        'path.write_text("ddflow init")',
+        'self.assertEqual("ddflow init", output)',
+        'self.assertEqual(sorted(SEEN), sorted([("ddflow", "init")]))',
         'expect("run ddflow init first")',
         'subprocess.run(["echo", "ddflow", "init"])',
         'self.assertIn(("ddflow", "init"), COMMANDS)',
