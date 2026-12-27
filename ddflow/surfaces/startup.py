@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib
 import sys
 
-
 #: The global options that take a value; no parser can be loaded when they matter.
 WITH_VALUE = ("--repo", "--agent", "--reason")
 
