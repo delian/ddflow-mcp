@@ -137,7 +137,7 @@ def holds_ours(path: Path) -> bool:
 
 def _digest(path: Path) -> str:
     try:
-        return content_digest(path.read_bytes().decode("utf-8", "surrogateescape"))
+        return content_digest(path.read_bytes())
     except OSError:
         return ""
 
