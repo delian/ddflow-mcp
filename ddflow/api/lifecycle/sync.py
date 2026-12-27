@@ -107,6 +107,7 @@ def _sync_item(
         "aborted": r.aborted,
         "kept_copy": r.kept_copy,
         "kept_files": r.kept_files,
+        "merged_files": r.merged_files,
         "merge_back": r.merge_back,
     }
     if r.status in ("merged", "rebased"):
@@ -149,17 +150,29 @@ def _sync_item(
 _SHOWN = 20
 
 
+def _named(files: list[str]) -> str:
+    more = f"\n  and {len(files) - _SHOWN} more" if len(files) > _SHOWN else ""
+    return "".join(f"\n  {p}" for p in files[:_SHOWN]) + more
+
+
 def _kept(r: BS.SyncResult, days: int) -> str:
-    """Where the uncommitted work is that did not go back, and what to do with it."""
-    files = "".join(f"\n  {p}" for p in r.kept_files[:_SHOWN])
-    more = f"\n  and {len(r.kept_files) - _SHOWN} more" if len(r.kept_files) > _SHOWN else ""
-    rule = f" (`ddflow cleanup --apply` does it after {days} days)" if days else ""
-    return (
-        "\nNOT PUT BACK: your uncommitted work on these files, which changed here meanwhile or do "
-        f"not merge. The tree has the other version:{files}{more}\nYours is in {r.kept_copy}: "
-        "`files/` as it was in the tree, `staged/` what was staged; one that is in neither you had "
-        f"deleted. Take over what is still needed, then remove that folder{rule}."
-    )
+    """Where the uncommitted work is that did not go back as it was, and what to do with it."""
+    text = ""
+    if r.kept_files:
+        text += (
+            "\nNOT PUT BACK: your uncommitted work on these files, which changed here meanwhile or "
+            f"do not merge. The tree has the other version:{_named(r.kept_files)}\nTake over from "
+            f"{r.kept_copy} what is still needed: `files/` as it was in the tree, `staged/` what "
+            "was staged; one that is in neither you had deleted."
+        )
+    if r.merged_files:
+        text += (
+            f"\nYour uncommitted work on these files was merged with `{r.base}`'s change without a "
+            f"conflict, so check them:{_named(r.merged_files)}\nAs they were: "
+            f"{r.kept_copy}/files/."
+        )
+    rule = f"; `ddflow cleanup --apply` does it after {days} days" if days else ""
+    return f"{text}\nRemove that folder when you need it no more{rule}."
 
 
 def _unit_tests_need_ci(repo: Path, cfg, st, it, tree: Path) -> bool:

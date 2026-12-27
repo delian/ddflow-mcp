@@ -11,8 +11,9 @@ so each is in one place at any moment, after it wrote the manifest that says wha
   after a crash `ddflow cleanup` lists the folder with its age.
 
 An untracked file stays where it is unless the base, or a file put back in its place, needs the
-path. `back` returns each file: moved back where the base left it alone, merged where it did not. One
-that does not merge stays in the folder and the base's version in the tree: nothing is overwritten.
+path. `back` returns each file: moved back where the base left it alone, merged where it did not; the
+folder keeps the one it was merged from. One that does not merge stays there, and the base's version
+in the tree: nothing is overwritten.
 
 Ports and adapters: git and the filesystem through their adapters; no process, no clock of its own.
 """
@@ -69,6 +70,8 @@ class Aside:
     files: list[File] = field(default_factory=list)
     #: the files `back` left in the folder
     kept: list[str] = field(default_factory=list)
+    #: those it merged with the base's change; the folder has them as they were
+    merged: list[str] = field(default_factory=list)
 
 
 def _name(raw: bytes) -> str:
@@ -254,8 +257,8 @@ def _undo(aside: Aside, tree: Path) -> list[str]:
 
 
 def _close(aside: Aside, tree: Path) -> list[str]:
-    """Remove the folder and its ref when every file went back; the files that did not."""
-    if not aside.kept:
+    """Remove the folder and its ref when nothing in it is needed; the files that did not go back."""
+    if not aside.kept and not aside.merged:
         G.delete_ref(tree, REF_PREFIX + aside.folder.name)
         fsio.rmtree(aside.folder)
     return aside.kept
@@ -275,6 +278,7 @@ def _describe(aside: Aside, tree: Path) -> None:
         "restore": [
             "uncommitted work that `ddflow sync --keep-local` set aside and did not put back",
             "files/ holds each file as it was in the tree, staged/ what was staged of it",
+            "met/ is what stood in a file's place when it was to go back, if that is not in the tree",
             "a file whose `tree` is null had been deleted; `head` is the commit it was changed from",
         ],
     }
@@ -343,7 +347,7 @@ def _merged(tree: Path, path: str, base: Blob | None, mine: Blob | None, new: Bl
 
 def back(aside: Aside, tree: Path) -> list[str]:
     """Put the work back into ``tree``, whatever its commit is now. The files that did not go back,
-    which stay in the folder; without any, the folder and its ref are gone."""
+    which stay in the folder; without any, or any merged one, the folder and its ref are gone."""
     try:
         now = _commit(tree, "HEAD")
     except (G.GitError, OSError):
@@ -353,7 +357,7 @@ def back(aside: Aside, tree: Path) -> list[str]:
     # a folder can stand where a file was: what goes away first makes room for what comes
     for f in sorted(aside.files, key=lambda f: f.here is not None):
         try:
-            staged = _back_one(aside.folder, tree, f, now.get(f.path))
+            staged = _back_one(aside, tree, f, now.get(f.path))
         except (_Conflict, G.GitError, OSError):
             aside.kept.append(f.path)
             continue
@@ -369,14 +373,15 @@ def back(aside: Aside, tree: Path) -> list[str]:
     ):  # every file is back, but not what was staged: say so by keeping it
         aside.kept = sorted({*aside.kept, *stage})
     for f in aside.files:
-        if f.path not in aside.kept:  # what is left in the folder is what did not go back
+        if f.path not in {*aside.kept, *aside.merged}:  # what is left is what is not in the tree
             for part in ("files", "staged"):
                 _discard(aside.folder / part / f.path)
     return _close(aside, tree)
 
 
-def _back_one(folder: Path, tree: Path, f: File, new: Blob | None) -> Blob | None:
+def _back_one(aside: Aside, tree: Path, f: File, new: Blob | None) -> Blob | None:
     """Put one file back; what is to be staged of it. A `_Conflict` leaves the tree's file alone."""
+    folder = aside.folder
     saved = folder / "files" / f.path
     mine = _on_disk(saved, tree, f.path)  # not the listing's: it may have been written to since
     if f.here is not None and mine is None:
@@ -385,11 +390,14 @@ def _back_one(folder: Path, tree: Path, f: File, new: Blob | None) -> Blob | Non
     staged = _merged(tree, f.path, f.head, f.staged, new)
     if here == new:
         return staged
-    if here is not None and here != mine:
+    merged = here is not None and here != mine
+    if merged and here:
         text = _git(tree, "cat-file", "--filters", f"--path={f.path}", here.sha, binary=True)
         saved = folder / "merged" / f.path
         _write(saved, text.out_bytes or b"", here.mode)
     _put(folder, tree, f.path, saved if here else None, new)
+    if merged:
+        aside.merged.append(f.path)
     return staged
 
 
@@ -409,8 +417,10 @@ def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blo
                 raise _Conflict
         if source is not None:
             _place(source, at)
-    except FileExistsError:
-        raise _Conflict from None
+    except (OSError, G.GitError) as exc:
+        if _is_there(met) and not _is_there(at):
+            _place(met, at)
+        raise _Conflict from exc
     _discard(met)
     _drop_empty(at.parent, tree)
 

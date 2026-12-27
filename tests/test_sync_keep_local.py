@@ -125,10 +125,16 @@ def test_an_edit_in_another_place_of_a_file_main_changed_is_merged_in(repo):
     (wt / "src/long.txt").write_text("".join([*LINES[:-1], "mine\n"]))
     _git(wt, "add", "src/long.txt")
     out = _keep(repo)
-    assert out.ok and not out.data["kept_copy"], out.reason
+    assert out.ok and out.data["kept_files"] == [], out.reason
     assert (wt / "src/long.txt").read_text() == "".join(["main's\n", *LINES[1:-1], "mine\n"])
     assert _status(wt) == ["M  src/long.txt"]  # staged work stays staged
-    assert _folders(repo) == []
+    # a merge without a conflict can still be wrong: what was here before is kept, and named
+    (folder,) = _folders(repo)
+    assert out.data["merged_files"] == ["src/long.txt"]
+    assert out.data["kept_copy"] == str(folder) and str(folder) in out.data["text"]
+    assert "NOT PUT BACK" not in out.data["text"]
+    kept = folder / "files/src/long.txt"
+    assert kept.read_text() == "".join([*LINES[:-1], "mine\n"])
 
 
 @pytest.mark.parametrize("mine", ["edited", "deleted", "staged"])
@@ -252,7 +258,7 @@ def test_an_edit_made_while_the_file_was_being_set_aside_is_merged_not_lost(repo
 
     monkeypatch.setattr(SA, "_describe", describe)
     out = _keep(repo)
-    assert out.ok and not out.data["kept_copy"], out.reason
+    assert out.ok and out.data["kept_files"] == [], out.reason
     assert (wt / "src/long.txt").read_text() == "".join(["main's\n", *LINES[1:-1], "mine, later\n"])
 
 
@@ -310,7 +316,7 @@ def test_an_event_log_both_sides_appended_to_keeps_every_line(repo):
     _land(repo, "log.jsonl", "1\n2 main\n")
     (wt / "log.jsonl").write_text("1\n2 mine\n")
     out = _keep(repo)
-    assert out.ok and not out.data["kept_copy"], out.reason
+    assert out.ok and out.data["kept_files"] == [], out.reason
     assert sorted((wt / "log.jsonl").read_text().splitlines()) == ["1", "2 main", "2 mine"]
 
 
@@ -336,6 +342,25 @@ def test_a_file_that_cannot_be_moved_refuses_and_puts_the_others_back(repo, monk
     assert _git(wt, "rev-parse", "HEAD") == head
     assert (wt / "README.md").read_text() == "mine\n" and (wt / "z.txt").read_text() == "mine too\n"
     assert _folders(repo) == []
+
+
+def test_a_file_that_cannot_be_put_back_leaves_mains_version_in_the_tree(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was = (wt / "README.md").read_text()
+    (wt / "README.md").write_text("mine\n")
+    real = SA._place
+
+    def place(src, dst):
+        if "files" in src.parts:
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_place", place)
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == was and _status(wt) == []
+    assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
 
 
 def test_a_crash_after_the_work_was_set_aside_leaves_it_whole_and_listed(repo, monkeypatch):
