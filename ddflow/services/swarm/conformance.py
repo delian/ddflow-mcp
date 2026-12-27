@@ -235,10 +235,9 @@ def _match_named(
 
 
 def _match_rest(out: list[Verdict | None], names: list[str], found: list[tuple[str, str]]) -> None:
-    """Give the other results to the calls not graded by one. A schema that names no tool
-    settles calls only while nothing is left to guess: a refusal goes to one (a lease call with
-    no result first when it has no schema), and successes count only when there is one for
-    every call still open."""
+    """Give the other results to the calls not graded by one. A result that names no tool of
+    these calls proves no success (a count is not an identity: the call stays ``unseen``); a
+    refusal of it still goes to one, a lease call with no result first when it has no schema."""
     loose = _match_named(out, names, [r for r in found if r[0] not in PROOF.values()])
     for schema, why in loose:
         free = [i for i, v in enumerate(out) if v is None]
@@ -246,10 +245,6 @@ def _match_rest(out: list[Verdict | None], names: list[str], found: list[tuple[s
             free = [i for i, v in enumerate(out) if v and v[0] == "unseen"] + free
         if why and free:
             out[free[0]] = ("refused", why)
-    left = [i for i, v in enumerate(out) if v is None]
-    if sum(not why for _, why in loose) >= len(left):
-        for i in left:
-            out[i] = ("ok", "")
 
 
 def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
@@ -270,7 +265,7 @@ def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
     ]
     _match_proofs(out, proof, found)
     _match_rest(out, names, found)
-    return [v or ("unseen", "") for v in out]
+    return [v or ("unseen", "its result was not returned") for v in out]
 
 
 def _settled(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:

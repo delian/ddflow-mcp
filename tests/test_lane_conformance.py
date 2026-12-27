@@ -482,7 +482,9 @@ def test_a_returned_result_settles_the_call_of_its_own_tool():
 
 def test_a_result_that_names_no_tool_settles_nobody_while_it_is_ambiguous():
     assert _verdicts(["show", "memory"], '{"schema":"recall@1"}') == ["unseen", "unseen"]
-    assert _verdicts(["memory"], '{"schema":"recall@1"}') == ["ok"]
+    assert _verdicts(["memory"], '{"schema":"recall@1"}') == ["unseen"]
+    foreign = '{"schema":"foo"} {"schema":"bar"}'
+    assert _verdicts(["show", "release"], foreign) == ["unseen", "unseen"]
 
 
 def test_expand_whole_must_name_a_declared_field():
