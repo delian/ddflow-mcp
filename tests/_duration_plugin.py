@@ -8,11 +8,14 @@ processes the test process starts itself are counted, not those its children sta
 Budgets are read from `[tool.ddflow-tests]` of the root `pyproject.toml` (`wall_s`, `per_test_s`,
 `max_starts`, `top`), each overridden by `TEST_BUDGET_<NAME>`; one over its limit is said, and
 fails the run only with `--duration-enforce`. Without `--duration-report` nothing is touched.
+
+Ports and adapters: test tooling, outside the product's layers. It takes pytest's hooks, the
+process boundary (`subprocess.Popen`), the environment, the clock and two files directly, and
+adds no port.
 """
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import subprocess
@@ -33,8 +36,25 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def _starts_ddflow(args: object) -> bool:
-    words = [str(a) for a in args] if isinstance(args, (list, tuple)) else []
-    return any(a == "-m" and b == "ddflow" for a, b in itertools.pairwise(words))
+    """Whether this argument vector runs ddflow: its own program, or a python's `-m ddflow`
+    (an `-m` after `-c` or a script belongs to that program, not to python)."""
+    if not isinstance(args, (list, tuple)) or not args:
+        return False
+    words = [str(a) for a in args]
+    program = Path(words[0]).name
+    if program == "ddflow":
+        return True
+    if not program.startswith("python"):
+        return False
+    rest = iter(words[1:])
+    for word in rest:
+        if word == "-m":
+            return next(rest, "") == "ddflow"
+        if word in ("-W", "-X"):
+            next(rest, "")
+        elif not word.startswith("-") or word == "-c":
+            return False
+    return False
 
 
 class Profile:
@@ -44,12 +64,11 @@ class Profile:
         self.config, self.began = config, time.monotonic()
         self.starts = self.repos = 0
         self.tests: dict[str, dict] = {}
-        self.over: list[dict] = []
         popen, profile = subprocess.Popen.__init__, self
 
         def counted(proc, args, *rest, **kwargs):
-            profile.starts += _starts_ddflow(args)
             popen(proc, args, *rest, **kwargs)
+            profile.starts += _starts_ddflow(args)  # only a process that did start
 
         self._popen, subprocess.Popen.__init__ = popen, counted
 
@@ -61,12 +80,11 @@ class Profile:
         self.starts = self.repos = 0
         return (yield)
 
-    def pytest_fixture_setup(self, fixturedef) -> None:
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(self, fixturedef):
+        built = yield  # raises when the fixture failed: that one was not built
         self.repos += fixturedef.argname == "repo"
-
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_runtest_teardown(self, item: pytest.Item) -> None:
-        self._item = item
+        return built
 
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_makereport(self, item: pytest.Item, call):
@@ -134,21 +152,27 @@ class Profile:
         ]
         return data
 
-    @pytest.hookimpl(wrapper=True)
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_sessionfinish(self, session: pytest.Session):
-        data = self.report()
-        self.over, self.data = data["over_budget"], data
+        result = yield  # everyone else's end of session is part of the wall time
+        if hasattr(self.config, "workerinput"):  # an xdist worker: the controller reports
+            return result
+        self.data = self.report()
         path = self.config.getoption("duration_json") or os.environ.get("TEST_DURATION_JSON")
         if path:
-            Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
-        result = yield
-        if self.over and self.config.getoption("duration_enforce") and not session.exitstatus:
+            Path(path).write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        over = self.data["over_budget"]
+        if over and self.config.getoption("duration_enforce") and not session.exitstatus:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        self._say()
         return result
 
-    def pytest_terminal_summary(self, terminalreporter) -> None:
-        data, say = self.data, terminalreporter.write_line
-        terminalreporter.section("duration report")
+    def _say(self) -> None:
+        reporter = self.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is None:
+            return
+        data, say = self.data, reporter.write_line
+        reporter.section("duration report")
         say(
             f"{data['tests_run']} tests, {data['test_seconds']}s in them, "
             f"setup share {data['setup_share']:.0%}, wall {data['wall_s']}s"
