@@ -79,8 +79,6 @@ def test_a_launched_lane_gets_the_projects_wait(tmp_path, harness):
     repo = tmp_path / "repo"
     (repo / ".ddflow").mkdir(parents=True)
     (repo / ".ddflow" / "config.toml").write_text("[hooks]\nplugin_timeout_s = 7\n")
-    plan = LH._plan(
-        LH.strength(harness), tmp_path / "home", repo, "lane-1", tmp_path / "wt"
-    )
+    plan = LH._plan(LH.strength(harness), tmp_path / "home", repo, "lane-1", tmp_path / "wt")
     [text] = plan.files.values()
     assert "const TIMEOUT_MS = 7000;" in text
