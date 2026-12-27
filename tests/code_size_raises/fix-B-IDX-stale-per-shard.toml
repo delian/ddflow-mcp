@@ -1,0 +1,2 @@
+bytes = 5019
+reason = "Each event file is compared on its own, so that a change which keeps the totals is seen; the check got nine times cheaper."

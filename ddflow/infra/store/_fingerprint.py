@@ -46,7 +46,9 @@ INDEX_MAX_MB = 2048.0
 MIN_FINGERPRINT_SOURCES = 3
 
 #: Every file a fingerprinted index (or an earlier one) can leave beside it.
-_INDEX_FILE = re.compile(r"^index\.db(-[0-9a-f]{16})?(-wal|-shm|-lock|-rebuilding\..*)?$")
+_INDEX_FILE = re.compile(
+    r"^index\.db(-[0-9a-f]{16})?(-wal|-shm|-lock|-signatures|-rebuilding\..*)?$"
+)
 
 
 def _has_source() -> bool:
@@ -203,7 +205,7 @@ def _capability_tables(con, fts: bool, trig: bool) -> bool:
     return True
 
 
-_COMPANIONS = ("-wal", "-shm", "-lock")
+_COMPANIONS = ("-wal", "-shm", "-lock", "-signatures")
 
 
 def _env_num(name: str, default: float) -> float:
