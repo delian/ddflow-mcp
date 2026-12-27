@@ -10,7 +10,7 @@ timeout yields ``None`` plus a one-line reason kept in :attr:`HostSignals.reason
 =================== ============================================= =====================
 signal              how                                           unavailable when
 =================== ============================================= =====================
-``load``            ``os.getloadavg()[0] / os.cpu_count()``       no getloadavg (Windows)
+``load``            ``os.getloadavg()[0]`` over ``cores``         no getloadavg (Windows)
 ``memory_free_frac`` Linux: MemAvailable/MemTotal, /proc/meminfo;  any other platform, a
                     macOS: vm_stat + ``sysctl hw.memsize`` (2 s);  parse error, a timeout
                     Windows: GlobalMemoryStatusEx
@@ -94,11 +94,11 @@ def open_fd_count(fd_dir: str | Path) -> int:
     return sum(1 for _ in Path(fd_dir).iterdir())
 
 
-def _load() -> float:
+def _load(cores_of: Callable[[], float | None]) -> float:
     one_minute = load_raw()
-    cores = os.cpu_count()
+    cores = cores_of()
     if not cores:
-        raise Unavailable("os.cpu_count() reports no core count")
+        raise Unavailable("no core count is known")
     return float(one_minute) / cores
 
 
@@ -204,7 +204,8 @@ def _disk(roots: Sequence[Path | None]) -> tuple[float, float]:
 
 class HostSignals:
     """Samples this host. ``root`` is the worktree to measure the disk of; when it does
-    not exist ``fallback_root`` (the repository root) is measured instead."""
+    not exist ``fallback_root`` (the repository root) is measured instead. ``cores`` counts what
+    the load is divided by: the machine's cpus, or `hostprobe.usable_cores` for the governor."""
 
     def __init__(
         self,
@@ -212,7 +213,9 @@ class HostSignals:
         fallback_root: Path | str | None = None,
         *,
         timeout_s: float = SUBPROCESS_TIMEOUT_S,
+        cores: Callable[[], float | None] = cpu_count,
     ) -> None:
+        self.cores = cores
         self.root = Path(root) if root is not None else None
         self.fallback_root = Path(fallback_root) if fallback_root is not None else None
         if self.root is None and self.fallback_root is None:
@@ -234,7 +237,7 @@ class HostSignals:
 
     def sample(self) -> dict[str, float | None]:
         out: dict[str, float | None] = dict.fromkeys(SIGNALS)
-        out["load"] = self._guard(("load",), _load)  # type: ignore[assignment]
+        out["load"] = self._guard(("load",), lambda: _load(self.cores))  # type: ignore[assignment]
         out["memory_free_frac"] = self._guard(  # type: ignore[assignment]
             ("memory_free_frac",), lambda: _memory_free_frac(self.timeout_s)
         )
