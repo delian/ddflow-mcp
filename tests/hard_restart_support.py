@@ -130,6 +130,10 @@ class Client:
         assert reply.get("id") == rid, reply
         return reply["result"]
 
+    def asks(self):
+        """What `ddflow upgrade --apply` leaves for the shims. The next call sees it."""
+        ST.ask(self.repo, {ST.stamp(ST.own_scan(self.pkg))})
+
     def new_code(self, old=OLD_PING, new=NEW_PING, file="shim.py"):
         path = self.pkg / "mcpshim" / file
         text = path.read_text()
@@ -181,13 +185,14 @@ LONG_ENOUGH = ST.SETTLE_NS / 1e9 + 1.5
 KEPT = "restart your agent"
 
 
-def draining(client, tmp_path):
+def draining(client, tmp_path, mode=RS.ON_UPGRADE):
     """A client whose shim is in the middle of its replacement: its worker drains until let go."""
     go = tmp_path / "drained"
-    c = client(RS.ON_UPGRADE, {"DRAIN_HOLD": str(go)}, stale_swap=0)
+    c = client(mode, {"DRAIN_HOLD": str(go)}, stale_swap=0)
     c.call()
     c.new_code()
-    c.call(note=RS.METHOD)
+    c.asks()
+    c.call()
     end = time.monotonic() + 40
     while not Path(f"{go}.draining").exists():
         assert time.monotonic() < end, c.err.read_text()
