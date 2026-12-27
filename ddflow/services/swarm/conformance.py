@@ -148,6 +148,15 @@ def norm_tool(name: str) -> str:
             return n
 
 
+def nested_name(tool: str) -> str:
+    """The graded name of a tool an ``execute`` ran: ddflow's own by its short name. Another
+    server's keeps its dotted name; a bare one is marked, so no bare ``heartbeat`` or
+    ``search`` is ever taken for ddflow's."""
+    name = norm_tool(tool)
+    bare = name == str(tool).strip().lower() and "." not in name
+    return f"foreign:{name}" if bare else name
+
+
 def _decode(text: str, at: int) -> tuple[Any, int] | None:
     try:
         return json.JSONDecoder().raw_decode(text, at)
@@ -281,7 +290,16 @@ def _settled(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for c in group
         ]
         for c, (verdict, why) in zip(group, settle(keys, output), strict=True):
-            out.append({**c, "ok": verdict == "ok", "unseen": verdict == "unseen", "detail": why})
+            name = nested_name(c.get("name", ""))
+            out.append(
+                {
+                    **c,
+                    "name": name,
+                    "ok": verdict == "ok",
+                    "unseen": verdict == "unseen",
+                    "detail": why,
+                }
+            )
         group.clear()
 
     for c in calls:

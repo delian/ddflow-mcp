@@ -505,3 +505,15 @@ def test_a_surplus_result_of_one_tool_settles_no_other_call():
     assert _verdicts(["show", "memory"], again) == ["ok", "unseen"]
     beat = '{"schema":"heartbeat@1","renewed":true} {"schema":"heartbeat@1","renewed":true}'
     assert _verdicts(["heartbeat", "memory"], beat) == ["ok", "unseen"]
+
+
+def _bare_line(*names):
+    nested = [{"tool": n, "status": "completed", "input": {}} for n in names]
+    state = {"status": "completed", "output": "x", "metadata": {"metadata": {"toolCalls": nested}}}
+    return json.dumps({"type": "tool_use", "part": {"tool": "execute", "state": state}})
+
+
+def test_a_nested_tool_without_the_ddflow_prefix_is_never_ddflows():
+    r = _opencode_grade(_bare_line("claim", "heartbeat", "gate_record", "show", "brief"))
+    assert [statuses(r)[c] for c in ("claim", "heartbeat", "gate_record")] == [cf.FAILED] * 3
+    assert statuses(r)["tool_accuracy"] == cf.UNAVAILABLE

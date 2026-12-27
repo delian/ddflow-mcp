@@ -150,7 +150,7 @@ def _calls(part: dict[str, Any], step: int) -> list[Call]:
     #: one output for all of them: it says whose guard refusal it is only when one call errored
     alone = sum(status != "completed" for _, _, status in keys) == 1
     for (tool, action, _), (verdict, why) in zip(keys, cf.settle(keys, output), strict=True):
-        name = cf.norm_tool(tool)
+        name = cf.nested_name(tool)
         if verdict == "error":
             text = str(output or why)
             out.append(

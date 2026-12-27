@@ -445,3 +445,11 @@ def test_a_refused_heartbeat_beside_an_unreturned_one_is_unknown_not_failed():
         S.Call("heartbeat", "", S.UNSEEN),
     ]
     assert S._heartbeat(calls).status == S.UNAVAILABLE
+
+
+def test_a_bare_nested_heartbeat_is_not_ddflows_heartbeat():
+    line = json.loads(execute([], "x"))
+    line["part"]["state"]["metadata"]["metadata"]["toolCalls"] = [
+        {"tool": "heartbeat", "status": "completed", "input": {}}
+    ]
+    assert S._heartbeat(S.read_stream([json.dumps(line)]).calls).status == S.FAILED
