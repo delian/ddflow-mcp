@@ -19,6 +19,7 @@ in ``Seed.dropped``; what is left out is counted in one closing line with the co
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 from ...config import Config
 from ...core.budget import chars_for
 from ...core.provenance import DATA_RULE, Origin, decision_origin, fence, lesson_origin
+from ...core.textsim import tokens
 from ..guidance.kinds import governing
 from ..guidance.resolve import resolve
 from ..guidance.ruleview import project_rules
@@ -40,6 +42,7 @@ _REST = {
     "decisions": ("decision(s)", "ddflow decision applicable {item}"),
     "rules": ("rule(s)", "ddflow rule list"),
     "lessons": ("lesson(s)", "ddflow recall --item {item}"),
+    "handoff": ("handoff note(s)", "ddflow show {item}"),
 }
 
 
@@ -165,22 +168,26 @@ def build(
         "lessons": (inp.lessons[: knobs.max_lessons], knobs.entry_chars),
     }
     # what each section has in all; one a knob switched off is not advertised
-    total = {n: len(getattr(inp, n)) for n in _REST if pools[n][0]}
+    total = {n: len(getattr(inp, n)) for n in pools if pools[n][0]}
     if inp.handoff:
+        total["handoff"] = 1
         pools["handoff"] = (
             (Rec("handoff", "", inp.handoff, trust="unknown", by=inp.handoff_by),),
             knobs.handoff_chars,
         )
     shown, dropped = _fill(pools, room, red)
     more = _rest_line(inp.item_id, total, shown)
-    if more:  # the line needs room of its own: fill again beside its longest form
-        longest = len(_rest_line(inp.item_id, total, {})) + 1
-        again, dropped_again = _fill(pools, room - longest, red)
-        if longest < room and again:
-            shown, dropped = again, dropped_again
-            more = _rest_line(inp.item_id, total, shown)
-        else:
-            more = ""  # not even one entry would fit beside it
+    reserve = len(more) + 1
+    # the line needs room of its own: fill again beside it, and again while it grows
+    while more and reserve <= room:
+        again, dropped_again = _fill(pools, room - reserve, red)
+        line = _rest_line(inp.item_id, total, again)
+        if len(line) < reserve:
+            shown, dropped, more = again, dropped_again, line
+            break
+        reserve = len(line) + 1
+    else:
+        more = ""  # the line alone does not fit
     sections += [(n, "\n".join(shown[n])) for n in ORDER if n in shown]
     return Seed(DATA_RULE, tuple(sections), tuple(dropped), more)
 
@@ -189,24 +196,36 @@ def _fill(
     pools: Mapping[str, tuple[Sequence[Rec], int]], room: int, red: Callable[[str], str]
 ) -> tuple[dict[str, list[str]], list[str]]:
     """(the lines of each section, the ids that found no room): the first decision, rule and lesson,
-    then the rest in priority order, within ``room`` characters."""
+    each with a fair share of ``room``, then the rest in priority order."""
     lines: dict[str, dict[int, str]] = {}
     dropped: list[str] = []
-    first = [(n, 0) for n in _REST if pools[n][0]]
-    rest = [(n, i) for n in ORDER for i in range(len(pools.get(n, ((), 0))[0]))]
-    for name, i in [*first, *rest]:
+
+    def place(name: str, i: int, limit: int) -> int:
+        """Lay entry ``i`` in at most ``limit`` characters; how many it took, 0 when none."""
         recs, cap = pools[name]
-        have = lines.get(name, {})
-        if i in have:
-            continue
-        cost = 1 if have else _head(name)
-        got = fence_line(_KIND[name], recs[i], red, cap, room - cost)
+        cost = 1 if name in lines else _head(name)
+        got = fence_line(_KIND[name], recs[i], red, cap, limit - cost)
         if got is None:
-            if recs[i].id not in dropped:
-                dropped.append(recs[i].id)
-            continue
+            return 0
         lines.setdefault(name, {})[i] = got
-        room -= cost + len(got)
+        return cost + len(got)
+
+    def whole(name: str) -> int:
+        recs, cap = pools[name]
+        return len(fence_line(_KIND[name], recs[0], red, cap, sys.maxsize) or "") + _head(name)
+
+    # the shortest first, so what it leaves of its share goes to the longer ones
+    first = sorted((n for n in _REST if n != "handoff" and pools[n][0]), key=whole)
+    for left, name in zip(range(len(first), 0, -1), first, strict=True):
+        room -= place(name, 0, room // left)
+    for name in ORDER:
+        for i, rec in enumerate(pools.get(name, ((), 0))[0]):
+            if i in lines.get(name, {}):
+                continue
+            used = place(name, i, room)
+            room -= used
+            if not used and rec.id not in dropped:
+                dropped.append(rec.id)
     ordered = {n: [text for _i, text in sorted(found.items())] for n, found in lines.items()}
     return ordered, dropped
 
@@ -219,7 +238,7 @@ def _rest_line(item: str, total: Mapping[str, int], shown: Mapping[str, Sequence
         for name, n in left.items()
         if n > 0
     ]
-    return "Not shown for want of room: " + "; ".join(said) + "." if said else ""
+    return "Not shown here: " + "; ".join(said) + "." if said else ""
 
 
 def render(seed: Seed) -> str:
@@ -247,20 +266,15 @@ def from_state(
     no author trust, so it is shown as an agent's (never promoted to operator)."""
     item = state.items[item_id]
     scoped, always = governing(state, list(item.globs))
-    text = set(
-        re.findall(
-            r"[a-z0-9]{4,}",
-            f"{item.title} {getattr(item, 'body', '') or ''} {' '.join(item.globs)}".lower(),
-        )
-    )
+    body = f"{getattr(item, 'body', '') or ''} {' '.join(item.globs)}"
+    text = set(tokens(item.title, body))
 
     def says(les) -> str:
         """The rule, or for a lesson recorded without one its why and how."""
         return les.rule or " ".join(x for x in (les.why, les.how) if x)
 
     def shared(les) -> int:
-        words = f"{les.title} {says(les)} {' '.join(les.tags)}".lower()
-        return len(text & set(re.findall(r"[a-z0-9]{4,}", words)))
+        return len(text & set(tokens(les.title, f"{says(les)} {' '.join(les.tags)}")))
 
     lessons = sorted(
         (les for les in state.lessons.values() if les.live and shared(les)),

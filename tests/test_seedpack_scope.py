@@ -3,6 +3,7 @@ the item's files, the newest decisions, a lesson that fits, and a word on what w
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -100,3 +101,58 @@ def test_the_line_about_the_rest_stays_inside_the_budget(tmp_path, tokens):
     log = _log(12, "word " * 100)
     text = S.render(S.build(_input(log, tmp_path), S.Knobs(max_tokens=tokens)))
     assert "more decision(s)" in text and len(text) <= chars_for(tokens)
+
+
+def _pack(decision: str = "word " * 2000, **over):
+    short = {"rules": (S.Rec("r-1", "r", "short"),), "lessons": (S.Rec("L-1", "l", "short"),)}
+    return S.SeedInput(
+        item_id="X-1", decisions=(S.Rec("D-1", "d", decision, trust="operator"),), **short | over
+    )
+
+
+def test_a_long_first_decision_leaves_room_for_the_first_rule_and_lesson():
+    seed = S.build(_pack(), S.Knobs(entry_chars=100_000), redact=str)
+    assert [n for n, _t in seed.sections] == ["item", "decisions", "rules", "lessons"]
+    assert len(S.render(seed)) <= chars_for(S.DEFAULT.max_tokens)
+
+
+@pytest.mark.parametrize("tokens", range(110, 420, 10))
+def test_whatever_is_left_out_is_said_at_every_budget(tokens):
+    knobs = S.Knobs(max_tokens=tokens)
+    seed = S.build(_pack(), knobs, redact=str)
+    text = S.render(seed)
+    assert len(text) <= chars_for(tokens)
+    shown = dict(seed.sections)
+    room = chars_for(tokens) - len(S.render(S.Seed(seed.preamble, seed.sections[:1])))
+    everything = S._rest_line("X-1", {"decisions": 1, "rules": 1, "lessons": 1}, {})
+    if len(shown) < 4 and room > len(everything):
+        assert seed.more
+
+
+def test_only_the_line_that_is_printed_is_reserved():
+    ten = tuple(S.Rec(f"R-{n}", "t", "b") for n in range(10))
+    inp = S.SeedInput(item_id="X-1", decisions=ten, rules=ten[:1], lessons=ten[:1])
+    one = S.Knobs(max_decisions=1)
+    wide = S.build(inp, one, redact=str)
+    exact = -(-len(S.render(wide)) // chars_for(1))
+    tight = S.build(inp, replace(one, max_tokens=exact + 1), redact=str)
+    assert [n for n, _t in tight.sections] == ["item", "decisions", "rules", "lessons"]
+    assert tight.sections == wide.sections
+
+
+def test_a_capped_entry_is_not_said_to_be_left_out_for_want_of_room():
+    ten = tuple(S.Rec(f"R-{n}", "t", "b") for n in range(10))
+    seed = S.build(S.SeedInput(item_id="X-1", lessons=ten), redact=str)
+    assert "4 more lesson(s)" in seed.more and "want of room" not in seed.more
+
+
+def test_a_handoff_note_that_found_no_room_is_said():
+    seed = S.build(_pack(handoff="note " * 300), S.Knobs(max_tokens=200), redact=str)
+    assert "handoff" not in dict(seed.sections) and "handoff" in seed.more
+
+
+def test_a_short_word_the_item_shares_with_a_lesson_is_enough(tmp_path):
+    log = Log()
+    log.add("task.added", "X-1", "lead", T0 - 1, title="Fix CI", body="", globs=[], needs=[])
+    log.add("lesson.recorded", "L-1", "lead", T0, title="CI runners", rule="pin them")
+    assert [x.id for x in _input(log, tmp_path).lessons] == ["L-1"]
