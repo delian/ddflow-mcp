@@ -222,13 +222,14 @@ def _own(schema: str, name: str) -> bool:
 def _match_named(
     out: list[Verdict | None], names: list[str], found: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
-    """Settle the calls a result's schema names; return the results that named none."""
+    """Settle the calls a result's schema names; return the results that name none of them. A
+    surplus result of a tool that is called here is dropped: it says nothing of another call."""
     loose: list[tuple[str, str]] = []
     for schema, why in found:
         mine = [i for i, v in enumerate(out) if v is None and _own(schema, names[i])]
         if mine:
             out[mine[0]] = ("refused", why) if why else ("ok", "")
-        else:
+        elif not any(_own(schema, name) for name in names):
             loose.append((schema, why))
     return loose
 

@@ -494,3 +494,12 @@ def test_expand_whole_must_name_a_declared_field():
     }
     with pytest.raises(EngineError, match="outptu"):
         stream_map.parse_rules([rule])
+
+
+def test_a_surplus_result_of_one_tool_settles_no_other_call():
+    twice = '{"schema":"show@1"} {"schema":"show@1"}'
+    assert _verdicts(["show", "memory"], twice) == ["ok", "unseen"]
+    again = '{"schema":"show@1"} {"schema":"show@1","refusal":{"reason":"no"}}'
+    assert _verdicts(["show", "memory"], again) == ["ok", "unseen"]
+    beat = '{"schema":"heartbeat@1","renewed":true} {"schema":"heartbeat@1","renewed":true}'
+    assert _verdicts(["heartbeat", "memory"], beat) == ["ok", "unseen"]
