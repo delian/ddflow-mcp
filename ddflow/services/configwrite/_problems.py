@@ -206,8 +206,11 @@ def _render_gate_problem(kind: str, gid: str, name: str) -> str:
     return f"[gate.{gid}] has no field {name!r}"
 
 
-def _guarded_human_gates(repo: Path, text: str, *, local: bool = False) -> set[str]:
-    """Human gates that a given config TEXT places in a pipeline. Never raises.
+def _guarded_human_gates(
+    repo: Path, text: str, *, local: bool = False, tree: Path | None = None
+) -> set[str]:
+    """Human gates that a given config TEXT places in a pipeline. Never raises. ``tree``: as for
+    `_workflow_problems`.
 
     Used to refuse an edit that would REMOVE one. Blocking `gate.<id>.human` was not
     enough: `workflow drop plan_approved` took the checkpoint out of the pipeline
@@ -218,7 +221,7 @@ def _guarded_human_gates(repo: Path, text: str, *, local: bool = False) -> set[s
 
     try:
         data, cfg = _effective(repo, text, local)
-        gates = load_gates(repo, cfg)
+        gates = load_gates(repo, cfg, committed=tree)
         WF.apply_gate_table(gates, data.get("gate") or {}, only=("human",))
         # Every `gates.*_pipeline` (gates.pipelined), derived rather than listed: naming
         # task and phase missed `promotion_pipeline` -- where a deploy sign-off belongs.

@@ -129,7 +129,9 @@ def _schema_problem(edit: Edit, text: str, path: Path, *, layer: str = "file") -
     return ""
 
 
-def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> str:
+def _human_removed(
+    repo: Path, edit: Edit, prev: str, text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for an edit that REMOVES a human-approval gate from a pipeline, or "".
 
     Refusing the FLAG was not enough. `workflow drop <human-gate>` took the checkpoint out
@@ -137,11 +139,15 @@ def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> 
     by omission, and the local file is read after the committed `gates.toml`, so an
     appended `[gates] task_pipeline` there could drop it on this machine with nothing in
     any diff to show it. Checked on the RESULT, for every kind of edit, at the choke point.
+    A gate is human when the primary or the ``tree`` being written says so.
     """
-    local = layer == "local"
     removed = sorted(
-        _guarded_human_gates(repo, prev, local=local)
-        - _guarded_human_gates(repo, text, local=local)
+        {
+            gate
+            for where in (None, tree)
+            for gate in _guarded_human_gates(repo, prev, local=local, tree=where)
+            - _guarded_human_gates(repo, text, local=local, tree=where)
+        }
     )
     if not removed:
         return ""
@@ -230,7 +236,7 @@ def _result_problem(
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
-        or _human_removed(repo, edit, prev, text, layer)
+        or _human_removed(repo, edit, prev, text, local=local, tree=tree)
         or KeyRefused(
             AG.problem(
                 _parsed(prev),

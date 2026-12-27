@@ -121,6 +121,30 @@ def test_a_gate_that_checkout_does_not_have_enters_no_pipeline_of_it(proj, tree,
     assert "old_check" in _pipeline(tree)
 
 
+@pytest.mark.parametrize("declared", ["primary", "worktree"])
+def test_a_human_gate_of_either_checkout_leaves_no_pipeline(proj, tree, declared):
+    """Not one that only the branch declares yet, and not the operator's in the primary that a
+    branch (an older one, say) does not declare."""
+    pipeline = 'task_pipeline = ["implement", "signoff", "merge"]\n'
+    seed = f"{SEED}\n[gates]\n{pipeline}"
+    _file(tree).write_text(seed, "utf-8")
+    where = proj if declared == "primary" else tree
+    (where / ".ddflow" / "gates.toml").write_text(
+        '[gate.signoff]\ntitle = "Sign-off"\nhuman = true\n', "utf-8"
+    )
+    for step in (
+        ["workflow", "drop", "signoff"],
+        ["workflow", "pipeline", "task", "implement,merge"],
+        ["config", "--set", "gates.task_pipeline", "implement,merge"],
+    ):
+        code, out, err = run_cli(tree, *step)
+        assert code != OK and "human-approval gate" in out + err, out + err
+        assert _file(tree).read_text("utf-8") == seed
+    if declared == "worktree":
+        code, out, err = run_cli(tree, "workflow", "pipeline", "task", "implement,ci,signoff,merge")
+        assert code == OK, out + err
+
+
 def test_a_dry_run_writes_neither(proj, tree):
     for verb in ("pipeline", "gate", "drop"):
         assert run_cli(tree, *WRITES[verb], "--dry-run")[0] == OK
