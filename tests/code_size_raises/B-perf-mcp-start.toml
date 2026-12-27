@@ -1,2 +1,2 @@
-bytes = 5615
+bytes = 5777
 reason = "The MCP server keeps the folded state between read calls, so a second one on an unchanged log reads and folds nothing."

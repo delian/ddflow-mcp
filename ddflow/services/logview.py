@@ -80,6 +80,8 @@ class _View:
             return True
         grew = {n: seen for n, seen in now.items() if self.cursor.get(n) != seen}
         old = {n: self.cursor[n] for n in grew if n in self.cursor}
+        if any(seen.end < seen.sig[0] for seen in old.values()):
+            return False  # it ended without a newline: that last line was shown, but not hashed
         try:
             if any(self.digests[n] != d for n, d in prefix_digests(log.dir, old).items()):
                 return False

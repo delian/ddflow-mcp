@@ -103,6 +103,19 @@ def test_an_earlier_line_that_changed_before_the_file_grew_is_seen(server, proje
     assert _title(server) == "TASK 1"
 
 
+def test_an_edit_of_a_last_line_that_had_no_newline_yet_is_seen(server, project):
+    """Such a line is shown, but lies past what is hashed: it is not taken as read."""
+    log = EventLog(project, "w1")
+    log.append("task.added", "T9", {"title": "secret"})
+    with log.shard.open("r+b") as f:
+        f.truncate(log.shard.stat().st_size - 1)
+    assert _title(server, "T9") == "secret"
+    raw = log.shard.read_bytes()
+    with log.shard.open("r+b") as f:  # same length and id, then the line is ended
+        f.write(raw.replace(b'"secret"', b'"hidden"') + b"\n")
+    assert _title(server, "T9") == "hidden"
+
+
 def test_a_file_rewritten_between_two_looks_at_it_is_not_taken_for_what_was_read(
     project, monkeypatch
 ):
