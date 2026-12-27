@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import fcntl
 import os
 import secrets
 import socket
@@ -37,6 +36,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .fsio import file_lock
 from .fsio_beneath import open_folder
 from .ports import port
 from .registry import Registry
@@ -132,6 +132,7 @@ def _address(path: Path) -> Iterator[str]:
         os.close(dirfd)
 
 
+_ALONE_S = 5.0  #: how long a listener waits for another one to be made or closed
 #: Which file one is. The inode of a bound socket is not used again while the socket is open.
 FileId = tuple[int, int]
 
@@ -160,9 +161,9 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
     listener at a time (`_alone`)."""
     folder = open_folder(path.parent)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    own = path.with_name(f".{secrets.token_hex(4)}")
+    own, done = path.with_name(f".{secrets.token_hex(4)}"), False
     try:
-        with _alone(folder):
+        with _alone(path.parent):
             _make_room(path, folder)
             old = os.umask(0o177)
             try:
@@ -173,7 +174,8 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
             sock.listen(backlog)
             sock.setblocking(False)
             made = _file_at(own.name, folder)
-            if made is None:
+            if made is None:  # it was bound in the folder that is there now
+                own.unlink(missing_ok=True)
                 raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
             try:
                 os.link(
@@ -181,25 +183,20 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
                 )
             except FileExistsError as exc:
                 raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
-    except OSError:
-        sock.close()
-        os.close(folder)
-        raise
+            done = True
     finally:
         with contextlib.suppress(OSError):
-            own.unlink()
+            os.unlink(own.name, dir_fd=folder)
+        if not done:
+            sock.close()
+            os.close(folder)
     return sock, made, folder
 
 
-@contextlib.contextmanager
-def _alone(folder: int) -> Iterator[None]:
-    """No other listener is made or closed in the open ``folder`` meanwhile: each looks at a name and
-    then removes it."""
-    fcntl.flock(folder, fcntl.LOCK_EX)
-    try:
-        yield
-    finally:
-        fcntl.flock(folder, fcntl.LOCK_UN)
+def _alone(folder: Path) -> contextlib.AbstractContextManager[None]:
+    """No other listener is made or closed in ``folder`` meanwhile: each looks at a name and then
+    removes it. The lock is on the folder itself, so there is no lock file."""
+    return file_lock(folder, _ALONE_S, create=False, read_only=True)
 
 
 def _make_room(path: Path, folder: int) -> None:
@@ -321,7 +318,7 @@ class UnixListener:
         if self._folder < 0:
             return
         # In its own folder, and before the socket: nobody takes the place of one that answers.
-        with contextlib.suppress(OSError), _alone(self._folder):
+        with contextlib.suppress(OSError), _alone(self._path.parent):
             if _file_at(self._path.name, self._folder) == self._made:
                 os.unlink(self._path.name, dir_fd=self._folder)
         os.close(self._folder)

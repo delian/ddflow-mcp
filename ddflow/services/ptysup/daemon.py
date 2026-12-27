@@ -164,7 +164,17 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
         _redirect(work, ports)
     folder = FB.open_folder(SP.folder(work))
     try:
-        return _serve(spec, work, folder, ports)
+        # One that is just ending is waited for, within the time the launcher waits for this start.
+        with fsio.file_lock(work / SP.ALIVE, float(spec.settings.get("start_timeout_s", 2)) / 2):
+            return _serve(spec, work, folder, ports)
+    except fsio.LockTimeout:
+        why = (
+            f"another supervisor of lane {spec.lane} is still running. When its folder was deleted, it "
+            "ends once nobody has been attached to it for [pty_sup].stop_grace_s"
+        )
+        _state(None, spec, work, folder, status="failed", reason=why)
+        sys.stderr.write(f"ddflow pty supervisor: {why}\n")
+        return 1
     except _START_FAILURES as exc:
         why = f"{type(exc).__name__}: {exc}"
         # The launcher reads why in the state file, unless that is a live supervisor's.

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import stat
 import tempfile
@@ -248,7 +249,9 @@ def test_a_place_taken_while_a_socket_is_made_stays_the_others(tmp_path, monkeyp
     path = tmp_path / "home" / "s"
     path.parent.mkdir()
     real, others = D.os.link, []
-    monkeypatch.setattr(D.fcntl, "flock", lambda *_a: None)  # another program, without the lock
+    monkeypatch.setattr(
+        D, "_alone", lambda _f: contextlib.nullcontext()
+    )  # another program, without the lock
 
     def taken(*args, **kw):
         monkeypatch.setattr(D.os, "link", real)
@@ -300,7 +303,9 @@ def test_a_touched_socket_is_the_same_socket(tmp_path):
 def test_nobody_can_take_the_place_of_a_listener_that_closes(tmp_path, monkeypatch):
     path, listener = _listening(tmp_path)
     real, tried = D.os.unlink, []
-    monkeypatch.setattr(D.fcntl, "flock", lambda *_a: None)  # another program, without the lock
+    monkeypatch.setattr(
+        D, "_alone", lambda _f: contextlib.nullcontext()
+    )  # another program, without the lock
 
     def meanwhile(name, *a, **k):
         if name == path.name and not tried:
