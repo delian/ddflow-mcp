@@ -137,6 +137,8 @@ def _sync_item(
     text = _text(r, data)
     if "ci" in data.get("gates_valid", ()) and _unit_tests_need_ci(repo, cfg, st, it, tree):
         text += f" Run `ddflow gate run {it.id} ci` before `unit_tests` to check the synced head."
+    if r.detail and r.status in ("merged", "rebased"):
+        text += f"\nYour uncommitted work is back, but {r.detail}."
     if r.kept_copy:
         text += _kept(r, cfg.worktree.salvage_keep_days)
     if r.status in ("refused", "conflict"):

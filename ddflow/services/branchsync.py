@@ -238,6 +238,7 @@ def _restore(out: SyncResult, tree: Path, aside: SA.Aside | None) -> SyncResult:
     else:
         out.kept_files = SA.back(aside, tree)
         out.merged_files = sorted(aside.merged)
+        out.detail = "\n".join(filter(None, (out.detail, aside.left)))
     if out.kept_files or out.merged_files:
         out.kept_copy = str(aside.folder)
     return out

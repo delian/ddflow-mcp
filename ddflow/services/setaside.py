@@ -77,6 +77,8 @@ class Aside:
     kept: list[str] = field(default_factory=list)
     #: those it merged with the base's change; the folder has them as they were
     merged: list[str] = field(default_factory=list)
+    #: what could not be tidied up afterwards, and the next step; the work itself is back
+    left: str = ""
 
 
 def _name(raw: bytes) -> str:
@@ -91,6 +93,21 @@ def _raw(name: str) -> bytes:
 def _is_there(at: Path) -> bool:
     """Whether anything is at ``at``, a link to nowhere included."""
     return at.is_symlink() or at.exists()
+
+
+def _is_folder(at: Path) -> bool:
+    return at.is_dir() and not at.is_symlink()
+
+
+def _behind_link(top: Path, path: str) -> bool:
+    """Whether a folder between ``top`` and ``path`` is a link: what is there is not in ``top``."""
+    return any((top / p).is_symlink() for p in Path(path).parents if p != Path())
+
+
+def _holds(top: Path, path: str) -> bool:
+    """Whether ``top``, the tree or a part of the folder, has a file or a link of its own there."""
+    at = top / path
+    return _is_there(at) and not _is_folder(at) and not _behind_link(top, path)
 
 
 def _git(tree: Path, *args: str, **kw) -> G.GitResult:
@@ -172,7 +189,7 @@ def _found(tree: Path, base: str) -> list[File]:
             p,
             head.get(p),
             None if p in announced else staged.get(p),
-            _on_disk(tree / p, tree, p),
+            _on_disk(tree / p, tree, p) if _holds(tree, p) else None,
             p in announced,
         )
         for p in sorted(changed)
@@ -206,7 +223,7 @@ def _drop_empty(folder: Path, top: Path) -> None:
 
 def _clear(at: Path) -> None:
     """Remove ``at`` when it is a folder that holds no file, only folders like it."""
-    if at.is_dir() and not at.is_symlink():
+    if _is_folder(at):
         for inner in list(at.iterdir()):
             _clear(inner)
         _drop_empty(at, at.parent)
@@ -237,37 +254,54 @@ def away(tree: Path, base: str, home: Path) -> Aside | None:
         where = (
             f"; {', '.join(left)} could not be put back and stay in {aside.folder}" if left else ""
         )
+        where += f"; {aside.left}" if aside.left else ""
         raise SetAsideError(f"{exc}{where}") from exc
     return aside
 
 
 def _undo(aside: Aside, tree: Path) -> list[str]:
     """Take back an `away` that failed on its way: the files that could not be, which stay."""
-    for f in aside.files:
-        saved = aside.folder / "files" / f.path
+    # as in `back`: what goes away first makes room for what comes
+    for f in sorted(aside.files, key=lambda f: f.here is not None):
+        files, there = aside.folder / "files", _holds(tree, f.path)
         try:
-            if _is_there(saved):
-                _put(
-                    aside.folder, tree, f.path, saved, f.head if _is_there(tree / f.path) else None
-                )
-            elif f.here is None and _is_there(tree / f.path):
+            if _holds(files, f.path):
+                _put(aside.folder, tree, f.path, files / f.path, f.head if there else None)
+            elif f.here is None and there:
                 _put(aside.folder, tree, f.path, None, f.head)
         except (_Conflict, G.GitError, OSError):
             aside.kept.append(f.path)
-    try:
-        _stage(tree, {f.path: f.staged for f in aside.files})
-        _announce(tree, aside.files)
-    except (G.GitError, OSError):
-        aside.kept = [f.path for f in aside.files if f.staged != f.head or f.path in aside.kept]
+    _restage(aside, tree, {f.path: f.staged for f in aside.files})
     return _close(aside, tree)
+
+
+def _restage(aside: Aside, tree: Path, blobs: dict[str, Blob | None]) -> None:
+    """Stage ``blobs`` and announce again what was only announced. When git cannot, every file that
+    had something staged counts as kept: its content is back, what was staged of it is not."""
+    try:
+        _stage(tree, blobs)
+        _announce(tree, [f for f in aside.files if f.path not in aside.kept])
+    except (G.GitError, OSError):
+        lost = {f.path for f in aside.files if f.announced or f.staged != f.head}
+        aside.kept = sorted({*aside.kept, *lost})
 
 
 def _close(aside: Aside, tree: Path) -> list[str]:
     """Remove the folder and its ref when nothing in it is needed; the files that did not go back."""
-    if not aside.kept and not aside.merged:
-        G.delete_ref(tree, REF_PREFIX + aside.folder.name)
-        fsio.rmtree(aside.folder)
-    return aside.kept
+    if aside.kept or aside.merged:
+        return aside.kept
+    ref = REF_PREFIX + aside.folder.name
+    try:
+        fsio.rmtree(aside.folder, ignore_errors=False)
+    except OSError as exc:  # with its ref, so that `cleanup` still knows it
+        aside.left = (
+            f"the folder {aside.folder} is not needed any more but could not be removed ({exc}): "
+            "remove it, or let `ddflow cleanup --apply` do it when it is old enough"
+        )
+        return []
+    if not G.delete_ref(tree, ref):
+        aside.left = f"the ref {ref} could not be deleted: `git update-ref -d {ref}` does it"
+    return []
 
 
 def _describe(aside: Aside, tree: Path) -> None:
@@ -317,8 +351,8 @@ def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
 
 def _announce(tree: Path, files: list[File]) -> None:
     for f in files:
-        if f.announced and _is_there(tree / f.path):
-            _git(tree, "--literal-pathspecs", "add", "--intent-to-add", "--", f.path)
+        if f.announced and _holds(tree, f.path):
+            _git(tree, "--literal-pathspecs", "add", "--force", "--intent-to-add", "--", f.path)
 
 
 def _checkout(tree: Path, files: list[File]) -> None:
@@ -373,19 +407,11 @@ def back(aside: Aside, tree: Path) -> list[str]:
         if staged != now.get(f.path):
             stage[f.path] = staged
     aside.kept.sort()
-    try:
-        _stage(tree, stage)
-        _announce(tree, [f for f in aside.files if f.path not in aside.kept])
-    except (
-        G.GitError,
-        OSError,
-    ):  # every file is back, but not what was staged: say so by keeping it
-        announced = [f.path for f in aside.files if f.announced]
-        aside.kept = sorted({*aside.kept, *stage, *announced})
+    _restage(aside, tree, stage)
     for f in aside.files:
         if f.path not in {*aside.kept, *aside.merged}:  # what is left is what is not in the tree
             for part in ("files", "staged"):
-                _discard(aside.folder / part / f.path)
+                _discard(aside.folder / part, f.path)
     return _close(aside, tree)
 
 
@@ -393,7 +419,10 @@ def _back_one(aside: Aside, tree: Path, f: File, new: Blob | None) -> Blob | Non
     """Put one file back; what is to be staged of it. A `_Conflict` leaves the tree's file alone."""
     folder = aside.folder
     saved = folder / "files" / f.path
-    mine = _on_disk(saved, tree, f.path)  # not the listing's: it may have been written to since
+    has = _holds(folder / "files", f.path)
+    mine = (
+        _on_disk(saved, tree, f.path) if has else None
+    )  # not the listing's: it may have been written to since
     if f.here is not None and mine is None:
         raise _Conflict
     here = _merged(tree, f.path, f.head, mine, new)
@@ -416,8 +445,10 @@ def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blo
     other version there, whenever it was written, stays there and raises `_Conflict`: what is
     replaced is taken out of the tree and looked at first, and nothing is placed over a file."""
     at, met = tree / path, folder / "met" / path
+    if _behind_link(tree, path):
+        raise _Conflict
     _clear(at)
-    if (at.is_dir() and not at.is_symlink()) or _is_there(at) is not (expected is not None):
+    if _is_folder(at) or _is_folder(met) or _is_there(at) is not (expected is not None):
         raise _Conflict
     try:
         if expected is not None:
@@ -431,7 +462,7 @@ def _put(folder: Path, tree: Path, path: str, source: Path | None, expected: Blo
         if _is_there(met) and not _is_there(at):
             _place(met, at)
         raise _Conflict from exc
-    _discard(met)
+    _discard(folder / "met", path)
     _drop_empty(at.parent, tree)
 
 
@@ -458,6 +489,7 @@ def _place(source: Path, at: Path) -> None:
     fsio.unlink(source)
 
 
-def _discard(at: Path) -> None:
-    if at.is_symlink() or at.is_file():  # a folder there holds another file's copy
-        fsio.unlink(at)
+def _discard(top: Path, path: str) -> None:
+    if _holds(top, path):
+        fsio.unlink(top / path)
+        _drop_empty((top / path).parent, top)

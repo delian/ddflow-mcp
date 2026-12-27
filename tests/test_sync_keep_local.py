@@ -193,6 +193,67 @@ def test_a_folder_in_the_place_of_a_file_comes_back(repo):
     assert _status(wt) == before and (wt / "thing/inside.txt").read_text() == "now a folder\n"
 
 
+def test_files_behind_a_link_out_of_the_tree_are_never_touched(repo, tmp_path):
+    """A tracked folder replaced by a link: what is found through it belongs to somebody else."""
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    _committed(wt, "lib/x.txt", "tracked\n")
+    _land(repo, "src/a.py")
+    (outside / "empty").mkdir(parents=True)
+    (outside / "x.txt").write_text("not ours\n")
+    (wt / "lib/x.txt").unlink()
+    (wt / "lib").rmdir()
+    (wt / "lib").symlink_to(outside)
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"], out.reason
+    assert _status(wt) == before and (wt / "lib").readlink() == outside
+    assert (outside / "x.txt").read_text() == "not ours\n" and (outside / "empty").is_dir()
+
+
+def test_work_is_not_put_behind_a_link_main_made(repo, tmp_path):
+    wt, outside = _claimed(repo), tmp_path / "outside"
+    outside.mkdir()
+    (repo / "lib").symlink_to(outside)
+    _git(repo, "add", "lib")
+    _git(repo, "commit", "-qm", "lib is a link")
+    (wt / "lib").mkdir()
+    (wt / "lib/x.txt").write_text("mine\n")
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["lib/x.txt"] and list(outside.iterdir()) == []
+    assert (_folders(repo)[0] / "files/lib/x.txt").read_text() == "mine\n"
+
+
+def test_an_ignored_file_announced_to_git_is_so_afterwards(repo):
+    wt = _claimed(repo)
+    _committed(wt, ".gitignore", "*.log\n")
+    _land(repo, "src/a.py")
+    (wt / "x.log").write_text("mine\n")
+    _git(wt, "add", "-fN", "x.log")
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.ok and not out.data["kept_copy"] and _status(wt) == before, out.reason
+
+
+def test_an_undo_with_a_folder_still_in_a_files_place_puts_everything_back(repo, monkeypatch):
+    wt = _claimed(repo)
+    _committed(wt, "thing", "a file\n")
+    _land(repo, "src/a.py")
+    (wt / "thing").unlink()
+    (wt / "thing").mkdir()
+    (wt / "thing/inside.txt").write_text("mine\n")
+    before, real = _status(wt), SA.fsio.move
+
+    def move(src, dst):
+        if Path(src).name == "inside.txt":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA.fsio, "move", move)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "could not be put back" not in out.reason
+    assert _status(wt) == before and _folders(repo) == []
+
+
 def test_an_empty_folder_in_the_place_of_a_file_is_no_obstacle(repo):
     wt = _claimed(repo)
     _committed(wt, "thing", "a file\n")
@@ -433,6 +494,49 @@ def test_a_staging_that_fails_is_told_and_its_copy_stays(repo, monkeypatch, how)
     assert (wt / "new.txt").read_text() == "mine\n"
     if how != "add":
         assert (_folders(repo)[0] / "staged/new.txt").read_text() == "mine\n"
+
+
+def test_an_undo_that_cannot_announce_a_file_again_says_so(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    (wt / "new.txt").write_text("mine\n")
+    _git(wt, "add", "-N", "new.txt")
+    real = SA.G.run
+
+    def run(tree, *a, **kw):
+        if "checkout-index" in a or "--intent-to-add" in a:
+            raise SA.G.GitError("index.lock exists")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(SA.G, "run", run)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "new.txt" in out.reason
+    assert "README.md" not in out.reason and _folders(repo)
+    assert (wt / "README.md").read_text() == (wt / "new.txt").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("what", ["folder", "ref"])
+def test_a_folder_or_ref_that_cannot_be_removed_is_told_and_the_work_is_back(
+    repo, monkeypatch, what
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    if what == "ref":
+        monkeypatch.setattr(SA.G, "delete_ref", lambda *a, **kw: False)
+    else:
+
+        def rmtree(path, *, ignore_errors=True):
+            if not ignore_errors:
+                raise OSError("busy")
+
+        monkeypatch.setattr(SA.fsio, "rmtree", rmtree)
+    out = _keep(repo)
+    assert out.ok and out.data["kept_files"] == [] and "NOT PUT BACK" not in out.data["text"]
+    assert (wt / "README.md").read_text() == "mine\n"
+    left = SV.REF_PREFIX if what == "ref" else str(_folders(repo)[0])
+    assert left in out.data["text"] and left in out.data["detail"]
 
 
 def test_staged_work_that_was_merged_is_named_and_kept_too(repo):
