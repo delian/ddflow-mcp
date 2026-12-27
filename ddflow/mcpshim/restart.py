@@ -150,6 +150,9 @@ class Restart:
         if now == ST.stamp(self.shim.own):
             self.wanted = False  # the code on disk is the code that runs
             return None
+        if self.shim.lim["hard_restart"] == OFF:  # a worker started meanwhile told so
+            self.refuse("[mcp].shim_hard_restart was turned off")
+            return None
         if self.waits() and not self.willing(now):
             self.wanted = False  # other code than `ddflow upgrade` asked for came meanwhile
             return None
