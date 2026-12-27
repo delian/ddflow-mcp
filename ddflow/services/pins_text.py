@@ -282,7 +282,8 @@ def _filled(text: str, sides: tuple[str, str, str]) -> str:
     for name in names:
         if all(name in bs for bs in blocks):
             said = [(_holed(x), bs[name]) for x, bs in zip(sides, blocks, strict=True)]
-            text = _recounted(text, said, kept[name])
+            # of a conflict in the block, the side that `pins regenerate` starts from
+            text = _recounted(text, said, take_side(kept[name], "ours"))
     for name in names:
         text = text.replace(_hole(name), kept[name])
     return text

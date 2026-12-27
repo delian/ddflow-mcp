@@ -453,6 +453,31 @@ def test_two_heads_of_one_table_are_a_conflict(ours, theirs):
     assert CF.settle("README.md", out.decode()).text == _text(*ours)
 
 
+@pytest.mark.parametrize(
+    ("ours", "theirs", "total"),
+    [
+        (["| My | N |", HEAD[2], "| `a` | 1 |"], ["| Their | N |", HEAD[2], "| `a` | 1 |"], 1),
+        (["| My | N |", HEAD[2], "| `a` | 1 |"], [*HEAD[1:], "| `a` | 1 |", "| `y` | 1 |"], 1),
+        (
+            ["Our.", *HEAD, "| `a` | 1 |", "| `x` | 1 |"],
+            ["Their.", *HEAD, "| `a` | 1 |", "| `y` | 1 |"],
+            3,
+        ),
+    ],
+    ids=["two heads", "and they added a row", "only the text is in conflict"],
+)
+def test_a_total_beside_a_conflict_is_that_of_the_table_that_settling_leaves(ours, theirs, total):
+    base = [*(HEAD[1:] if total == 1 else ["Old.", *HEAD]), "| `a` | 1 |"]
+    three = [
+        f"{sum(x.startswith('| `') for x in side)} knobs in all.\n{_text(*side)}"
+        for side in (ours, base, theirs)
+    ]
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    settled = CF.settle("README.md", out.decode()).text
+    assert conflicted and settled.startswith(f"{total} knobs in all.\n")
+    assert settled.count("\n| `") == total
+
+
 def test_the_head_both_changed_alike_stays_above_the_rows():
     rows = ["| `a` | 1 | - |", "| `b` | 1 | - |"]
     three = (
