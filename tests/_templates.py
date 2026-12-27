@@ -110,11 +110,12 @@ def _point_at(dest: Path, template: Path) -> None:
     old, new = str(template).encode(), str(dest).encode()
     for path in dest.rglob("*"):
         inside = path.relative_to(dest).parts[:2]
-        if path.is_symlink():  # `copytree` keeps the target: repoint one into the template
-            target = Path(os.path.normpath(os.readlink(path)))
-            if target.is_relative_to(template):  # a relative link stays inside the copy
-                path.unlink()
-                path.symlink_to(dest / target.relative_to(template))
+        if path.is_symlink():  # `copytree` keeps the target: see where the filesystem goes
+            if not path.resolve().is_relative_to(dest.resolve()):
+                original = (template / path.relative_to(dest)).resolve()
+                if original.is_relative_to(template.resolve()):
+                    path.unlink()
+                    path.symlink_to(dest / original.relative_to(template.resolve()))
             continue
         if not path.is_file() or inside in _HISTORY:
             continue

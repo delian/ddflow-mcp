@@ -140,3 +140,31 @@ def test_a_link_is_judged_as_a_path_not_as_text(tmp_path):
     finally:
         (template / "outside").unlink()
         (template / "spelled").unlink()
+
+
+def test_a_link_is_followed_as_the_filesystem_follows_it(tmp_path):
+    """`..` after a link goes where the link went, not where the text says."""
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    outside = tmp_path / "outside" / "inner"
+    outside.mkdir(parents=True)
+    (outside.parent / "f").write_text("external")
+    (template / "sub" / "dir").mkdir(parents=True)
+    links = {
+        "jump": template / "sub" / "dir",  # inside: `jump/../..` is the template
+        "escape": f"{template}/jump/../../README.md",
+        "away": outside,  # outside: `away/..` is not the template
+        "victim": f"{template}/away/../f",
+    }
+    for name, target in links.items():
+        (template / name).symlink_to(target)
+    try:
+        b = tmp_path / "b"
+        T.installed_project(b, *STEPS)
+        assert (b / "escape").resolve() == (b / "README.md").resolve()
+        assert (b / "victim").resolve() == outside.parent / "f"
+    finally:
+        for name in links:
+            (template / name).unlink()
+        shutil.rmtree(template / "sub")
