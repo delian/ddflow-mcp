@@ -8,6 +8,7 @@ the subcommands, so it is part of the interface.
 from __future__ import annotations
 
 from . import (
+    agent_settings,
     approvals,
     by_convention,
     chore,
@@ -39,6 +40,7 @@ from . import (
 REGISTER_ORDER = (
     queue.register,
     chore.register,
+    agent_settings.register,
     grants.register,
     approvals.register,
     plan.register,

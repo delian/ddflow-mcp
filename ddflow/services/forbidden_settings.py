@@ -12,12 +12,12 @@ What it cannot read is said in `forbidden_writes`. Ports and adapters: a service
 from __future__ import annotations
 
 import itertools
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.platform import Posix
 from . import agent_settings as AS
 from . import forbidden_writes as FW
 from .forbidden_discard import Refusal
@@ -29,19 +29,20 @@ INSTEAD = (
     "agent-settings FILE --from NEWFILE --approval request`; ddflow's own hooks and servers are "
     "put right by `ddflow adopt` or `ddflow hooks install`, which need no approval"
 )
+HOST = Posix()
 _HOMES = ("~/", "$HOME/", "${HOME}/")
 
 
 def _path(target: str, place: str) -> Path:
     for spelt in _HOMES:
         if target.startswith(spelt):
-            return Path.home() / target[len(spelt) :]
+            return HOST.home_dir() / target[len(spelt) :]
     return Path(place) / target
 
 
 def _holds(path: Path, known: AS.Guarded) -> bool:
     """Whether ``path`` is a directory settings lie in, or a shell pattern naming one or a file."""
-    spelt = Path(os.path.abspath(path))
+    spelt = AS.absolute(path)
     every = [q for at in (*known.files, *known.dirs) for q in (at, *at.parents)]
     if any(c in str(path) for c in "*?["):
         return any(q.match(str(spelt)) for q in every if q.exists())
@@ -56,7 +57,7 @@ def refusal(
     the shell may stand in."""
     if root is None or LIFT in lifted:
         return None
-    known = AS.guarded(Path(root), Path.home())
+    known = AS.guarded(Path(root), HOST.home_dir())
     names = tuple(dict.fromkeys(at.name for at in known.files))
     written, whole = FW.targets(words, names)
     for target, place in itertools.product(dict.fromkeys([*written, *whole]), places):
@@ -76,7 +77,7 @@ def tool_problem(root: Path, args: Mapping[str, Any], paths: list[str], cwd: Pat
     """Why an edit tool's call may not write ``paths``, or ""."""
     if not paths:
         return ""
-    known = AS.guarded(Path(root), Path.home())
+    known = AS.guarded(Path(root), HOST.home_dir())
     for raw in paths:
         path = _path(raw, str(cwd))
         if AS.which(path, known) is None or _unchanged(path, args):

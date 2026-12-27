@@ -11,17 +11,21 @@ Ports and adapters: a service over `harnessreg`; no new port.
 
 from __future__ import annotations
 
-import os
+import posixpath
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from ..adapters import toml as TOML
+from ..infra import paths
 from . import harnessreg as HR
 
-#: Settings no descriptor names: a user-level file kept elsewhere than its project twin.
-_HOME_ONLY = (".claude.json", ".config/opencode/opencode.json", ".config/kilo/kilo.json")
-#: Directories whose project twin is the forge's or an editor's, or ddflow's: not in the home.
-_PROJECT_ONLY = (".github", ".vscode", ".ddflow")
+
+@cache
+def _more() -> dict[str, tuple[str, ...]]:
+    """`templates/agent_settings.toml`: what no descriptor names."""
+    read = TOML.TomlLibIo().read(paths.templates_dir() / "agent_settings.toml")
+    return {k: tuple(read[k]) for k in ("project", "home", "project_only")}
 
 
 @dataclass(frozen=True)
@@ -40,16 +44,20 @@ def _named() -> tuple[str, ...]:
     for h in HR.load():
         out += [h.hooks.file if h.hooks else ""]
         out += [h.mcp.path or "", h.mcp.approve_file or ""] if h.mcp else []
-    local = [f"{p.removesuffix('.json')}.local.json" for p in out if p.endswith("/settings.json")]
-    return tuple(dict.fromkeys(p for p in (*out, *local) if p))
+    return tuple(dict.fromkeys(p for p in (*out, *_more()["project"]) if p))
+
+
+def absolute(path: Path) -> Path:
+    """``path`` as it is spelt, from the root, with `..` folded and no link followed."""
+    return Path(posixpath.normpath(Path(path).absolute()))
 
 
 def guarded(root: Path, home: Path) -> Guarded:
-    root, home = Path(os.path.abspath(root)), Path(os.path.abspath(home))
+    root, home = absolute(root), absolute(home)
     project = [p for p in _named() if not p.startswith("~/")]
     user = [p for p in project if "/" in p and p.startswith(".")]
-    user = [p for p in user if p.split("/", 1)[0] not in _PROJECT_ONLY]
-    user += [p[2:] for p in _named() if p.startswith("~/")] + list(_HOME_ONLY)
+    user = [p for p in user if p.split("/", 1)[0] not in _more()["project_only"]]
+    user += [p[2:] for p in _named() if p.startswith("~/")] + list(_more()["home"])
     every = [(p, root / p) for p in project] + [(p, home / p) for p in user]
     return Guarded(
         tuple(at for p, at in every if not p.endswith("/")),
@@ -64,7 +72,7 @@ def guards(path: Path, root: Path, home: Path) -> bool:
 
 def which(path: Path, known: Guarded) -> Path | None:
     """The guarded file ``path`` is, under any name, or the plugin directory it lies in."""
-    spelt, real = Path(os.path.abspath(path)), path.resolve()
+    spelt, real = absolute(path), path.resolve()
     for at in known.files:
         if spelt == at or real == at.resolve() or _same_file(path, at):
             return at
