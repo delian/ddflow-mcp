@@ -132,7 +132,7 @@ def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> l
     """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
     many more; None without a readable procfs. Names only: a command line can hold a secret."""
     try:
-        ids = sorted(int(n) for n in os.listdir(procfs) if n.isdigit())
+        ids = sorted(int(d.name) for d in procfs.iterdir() if d.name.isdigit())
     except OSError:
         return None
     children: dict[int, list[tuple[int, str]]] = {}
