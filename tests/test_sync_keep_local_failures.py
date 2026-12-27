@@ -208,18 +208,23 @@ def test_an_undo_that_cannot_announce_a_file_again_says_so(repo, monkeypatch):
     _land(repo, "src/a.py")
     (wt / "README.md").write_text("mine\n")
     (wt / "new.txt").write_text("mine\n")
+    (wt / "staged.txt").write_text("mine\n")
+    _git(wt, "add", "staged.txt")
     _git(wt, "add", "-N", "new.txt")
     real = SA.G.run
 
     def run(tree, *a, **kw):
-        if "checkout-index" in a or "--intent-to-add" in a:
+        if "checkout-index" in a or "-N" in a:
             raise SA.G.GitError("index.lock exists")
         return real(tree, *a, **kw)
 
     monkeypatch.setattr(SA.G, "run", run)
     out = _keep(repo)
     assert out.data["status"] == "refused" and "new.txt" in out.reason
-    assert "README.md" not in out.reason and _folders(repo)
+    # only what did not come back is named, and as what it is: its content is in the tree
+    assert "README.md" not in out.reason and "staged.txt" not in out.reason
+    assert "could not be put back" not in out.reason and "git add -N" in out.reason
+    assert _git(wt, "diff", "--cached", "--name-only") == "staged.txt"
     assert (wt / "README.md").read_text() == (wt / "new.txt").read_text() == "mine\n"
 
 

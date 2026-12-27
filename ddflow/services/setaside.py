@@ -79,6 +79,8 @@ class Aside:
     kept: list[str] = field(default_factory=list)
     #: those it merged with the base's change; the folder has them as they were
     merged: list[str] = field(default_factory=list)
+    #: those of ``kept`` that are back in the tree, only not in the index as they were
+    unstaged: list[str] = field(default_factory=list)
     #: what could not be tidied up afterwards, and the next step; the work itself is back
     left: str = ""
 
@@ -278,10 +280,15 @@ def away(tree: Path, base: str, home: Path) -> Aside | None:
             _clear(tree, f.path)
         _checkout(tree, [f for f in files if f.head or f.staged or f.announced])
     except (G.GitError, OSError) as exc:
-        left = _undo(aside, tree) if aside.folder.name else []
-        where = (
-            f"; {', '.join(left)} could not be put back and stay in {aside.folder}" if left else ""
-        )
+        if aside.folder.name:
+            _undo(aside, tree)
+        gone = [p for p in aside.kept if p not in aside.unstaged]
+        where = f"; {', '.join(gone)} could not be put back, see {aside.folder}" if gone else ""
+        if aside.unstaged:
+            where += (
+                f"; {', '.join(aside.unstaged)}: the file is back, but not in the index: `git add` "
+                f"or `git add -N` it again ({aside.folder}/staged/ has what was staged)"
+            )
         where += f"; {aside.left}" if aside.left else ""
         raise SetAsideError(f"{exc}{where}") from exc
     return aside
@@ -304,14 +311,21 @@ def _undo(aside: Aside, tree: Path) -> list[str]:
 
 
 def _restage(aside: Aside, tree: Path, blobs: dict[str, Blob | None]) -> None:
-    """Stage ``blobs`` and announce again what was only announced. When git cannot, every file that
-    had something staged counts as kept: its content is back, what was staged of it is not."""
+    """Stage ``blobs`` and announce again what was only announced. A file for which git cannot
+    counts as kept: its content is back, what was staged of it is not."""
+    lost = set()
     try:
         _stage(tree, blobs)
-        _announce(tree, [f for f in aside.files if f.path not in aside.kept])
     except (G.GitError, OSError):
-        lost = {f.path for f in aside.files if f.announced or f.staged != f.head}
-        aside.kept = sorted({*aside.kept, *lost})
+        lost = {f.path for f in aside.files if f.path in blobs and f.staged != f.head}
+    for f in aside.files:
+        if f.announced and f.path not in aside.kept and _holds(tree, f.path):
+            try:
+                _git(tree, "--literal-pathspecs", "add", "--force", "-N", "--", f.path)
+            except (G.GitError, OSError):
+                lost.add(f.path)
+    aside.unstaged = sorted(lost.difference(aside.kept))
+    aside.kept = sorted(lost.union(aside.kept))
 
 
 def _close(aside: Aside, tree: Path) -> list[str]:
@@ -375,12 +389,6 @@ def _stage(tree: Path, blobs: dict[str, Blob | None]) -> None:
             _raw(f"{b.mode} {b.sha}\t{p}\0" if b else f"{none}\t{p}\0") for p, b in blobs.items()
         )
         _git(tree, "update-index", "-z", "--index-info", input=b"".join(lines))
-
-
-def _announce(tree: Path, files: list[File]) -> None:
-    for f in files:
-        if f.announced and _holds(tree, f.path):
-            _git(tree, "--literal-pathspecs", "add", "--force", "--intent-to-add", "--", f.path)
 
 
 def _checkout(tree: Path, files: list[File]) -> None:
