@@ -45,7 +45,7 @@ def merge_driver(paths: str | list[str]) -> int:
     if to_regenerate(text):
         _say(f"both sides changed {SETTLE}")
     elif "<<<<<<< " not in text:
-        _say("git could not merge a pin file: it holds our side only, merge theirs by hand")
+        _say("a pin file could not be merged: it holds our side only, merge theirs by hand")
     return 1
 
 

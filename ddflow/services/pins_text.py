@@ -177,19 +177,22 @@ def _untold(ours: list[str], base: list[str], theirs: list[str], name: Name) -> 
 
 
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool, heads: set[str]) -> str:
-    """A hunk both sides wrote in a generated block, merged by `_merged_rows`; text that cannot be
-    (`_untold`) is left a conflict. ``heads`` are the lines at the top of a table."""
+    """A hunk both sides wrote in a generated block, merged by `_merged_rows`. A conflict is left of
+    text that cannot be (`_untold`), and of rows and text at one place, whose order cannot be told
+    unless the text below the rows is the same. ``heads`` are the lines at the top of a table."""
     sides = [x.splitlines(keepends=True) for x in m.groups()]
+    rows = [[x for x in side if x.startswith("|")] for side in sides]
     text = [[x for x in side if not x.startswith("|")] for side in sides]
-    lost = ""
-    if _untold(*text, name):
-        lost = f"<<<<<<< ours\n{''.join(text[0])}=======\n{''.join(text[2])}{_LAST}"
-        sides = [[x for x in side if x.startswith("|")] for side in sides]
-    out = _merged_rows(*sides, name)
-    if in_order and all(x.startswith("|") for x in out):
-        top = [x for x in out if x.rstrip("\n") in heads]
-        out = top + sorted((x for x in out if x not in top), key=name)
-    return lost + "".join(out)
+    if not any(rows):
+        if not _untold(*text, name):
+            return "".join(_merged_rows(*text, name))
+    elif all(sides[n] == rows[n] + text[0] for n in (0, 2)):
+        out = _merged_rows(*rows, name)
+        if in_order:
+            top = [x for x in out if x.rstrip("\n") in heads]
+            out = top + sorted((x for x in out if x not in top), key=name)
+        return "".join(out + text[0])
+    return f"<<<<<<< ours\n{m[1]}=======\n{m[3]}{_LAST}"
 
 
 def _stamped(head: str, rest: str, sides: list[str]) -> str:
@@ -210,13 +213,19 @@ def _stamped(head: str, rest: str, sides: list[str]) -> str:
     return head
 
 
+class _Unmergeable(Exception):
+    """A generated block with no place for the marks of a conflict."""
+
+
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says.
     A conflict as a whole: one both sides added, each its own (no base tells what a total was), one
     whose table has another head on each side (the rows of one do not fit the other), and one that
     git could not merge."""
-    if not all(_OWN_LINES.fullmatch(x) for x in (ours, base or ours, theirs)):
-        return ours  # content beside a marker, as no recipe writes it: kept whole, no conflict
+    if not (_OWN_LINES.fullmatch(ours) and _OWN_LINES.fullmatch(theirs)):
+        raise _Unmergeable  # content beside a marker, as no recipe writes it
+    if not _OWN_LINES.fullmatch(base):
+        base = ""
     (head, o), (_, t) = (x.split("\n", 1) for x in (ours, theirs))
     tops = [[x[n] for n in sorted(_heads(x))] for x in (o.split("\n"), t.split("\n"))]
     b = base.partition("\n")[2]
@@ -298,7 +307,7 @@ def to_regenerate(text: str) -> bool:
 def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool]:
     """(result, conflicted): the pin file's three versions merged. ``conflicted`` is true when
     the result holds conflict markers because of prose, or a generated block's text, both sides
-    edited, and when git failed to merge: our side as it was. Binary content keeps our side."""
+    edited, and when it could not be merged: our side as it was. Binary content keeps our side."""
     files = (ours, base, theirs)
     failed = ours, not any(b"\0" in x for x in files)
     try:
@@ -321,7 +330,10 @@ def merge_pin_text(ours: bytes, base: bytes, theirs: bytes) -> tuple[bytes, bool
     if code > 0:
         text = _HUNK.sub(_counts_only, text)
         code = text.count("<<<<<<< ours\n")
-    text = _filled(text, (o, b, t))
+    try:
+        text = _filled(text, (o, b, t))
+    except _Unmergeable:
+        return failed
     conflicted = code > 0 or to_regenerate(text)
     return (text.replace("\n", "\r\n") if windows else text).encode(), conflicted
 
