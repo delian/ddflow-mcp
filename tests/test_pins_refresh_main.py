@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 
 import ddflow
@@ -59,7 +60,7 @@ def git(repo: Path, *args: str) -> str:
 
 def cli(repo: Path, *args: str, agent: str = "") -> subprocess.CompletedProcess:
     """ddflow as a person (no harness marker, no agent id), or as the lane ``agent``."""
-    env = {**os.environ, "PYTHONPATH": SRC}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(SRC)}
     env.pop("DDFLOW_AGENT", None)
     env.pop("PYTEST_XDIST_WORKER", None)  # a regeneration refuses to run under xdist
     if not agent:

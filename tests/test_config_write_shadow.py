@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import marked_ancestors_seam as seam
 from conftest import run_cli
 
 KEY = "cadence.max_missed"
@@ -48,7 +49,7 @@ def test_an_environment_winner_is_named_with_its_variable(repo):
     from pathlib import Path
 
     env = {**os.environ, "DDFLOW_CADENCE_MAX_MISSED": "6"}
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = seam.pythonpath(str(Path(__file__).resolve().parents[1]))
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), "config", KEY, "7"],
         capture_output=True,
