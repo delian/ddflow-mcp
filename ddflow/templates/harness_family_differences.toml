@@ -129,6 +129,14 @@ probe = "list the tools the first supervised opencode lane is offered (its run s
 [[difference]]
 family = "opencode-process"
 kind = "descriptor"
+field = "hooks.shell_tools"
+verdict = "intended"
+values = { kilo = "[\"background_process\"]", opencode = "" }
+why = "Kilo 7.8.40 runs a shell line through background_process too; opencode 2.4.1 runs background commands through `shell` (background=true), which is a built-in shell tool name."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
 field = "instructions.claude_md"
 verdict = "intended"
 values = { kilo = "yes", opencode = "fallback" }
