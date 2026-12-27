@@ -27,7 +27,7 @@ INDEX_NAME = re.compile(r"^index\.db-[0-9a-f]{6,}$")
 #: The index schemas whose tables and state columns are read right here (`infra.store.SCHEMA`; a
 #: test holds this version's among them). The newest index may be another version's, whose columns
 #: can mean something else: a wrong state is worse than no candidate.
-SCHEMAS = ("11", "12")
+SCHEMAS = ("11", "12", "13")
 DEFAULT_LIMIT = 200
 #: Columns that hold a record's state, in the order they are preferred.
 STATE_COLUMNS = ("state", "status")
