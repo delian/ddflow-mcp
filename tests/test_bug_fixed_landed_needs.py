@@ -18,6 +18,7 @@ from test_bug_regression_verified import FAILS_FIRST, _commit
 
 from ddflow import api
 from ddflow.api.knowledge import bug_close as BC
+from ddflow.api.knowledge import bug_landed as BL
 from ddflow.infra.log import EventLog
 
 TEST = "tests/test_f.py::test_f"
@@ -36,11 +37,17 @@ def _task(repo, tid: str, *needs: str, parent: str = "") -> None:
     )
 
 
-def _landed_by(repo: Path, item: str, sha: str, *, before: str = "") -> None:
-    """The log says that ``item`` landed as ``sha`` on a base that was at ``before``, and is done."""
+def _landed_by(repo: Path, item: str, sha: str, *, before: str | None = "") -> None:
+    """The log says that ``item`` landed as ``sha`` on a base that was at ``before`` (None: it does
+    not say, as for a merged pull request), and is done."""
     log = EventLog(repo, "lander")
-    before = before or _git(repo, "rev-parse", f"{sha}^1")
-    log.append("worktree.merged", item, {"sha": sha, "landed_before": before, "landed_after": sha})
+    data = {"sha": sha}
+    if before is not None:
+        data |= {
+            "landed_before": before or _git(repo, "rev-parse", f"{sha}^1"),
+            "landed_after": sha,
+        }
+    log.append("worktree.merged", item, data)
     log.append("item.completed", item, {"sha": sha})
 
 
@@ -95,8 +102,8 @@ def test_other_needs_stay_and_none_is_named_twice(repo, stuck):
     assert _item(repo, "BOTH").needs == ["OTHER", "LANDER"]
 
 
-def test_a_commit_inside_the_items_merge_names_the_item(repo):
-    """The fix is one commit of the item's branch; what the log holds is the merge."""
+def _inner_commit_of_a_merge(repo: Path) -> str:
+    """The fix is one commit of a branch that is merged; HEAD is the merge."""
     run_cli(repo, "init")
     (repo / "src.py").write_text("def f():\n    return 1\n")
     run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
@@ -111,11 +118,56 @@ def test_a_commit_inside_the_items_merge_names_the_item(repo):
     inner = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "main")
     _git(repo, "merge", "-q", "--no-ff", "--no-verify", "-m", "merge LANDER", "topic")
+    return inner
+
+
+@pytest.mark.parametrize("before", ["", None])
+def test_a_commit_inside_the_items_merge_names_the_item(repo, before):
+    """What the log holds is the merge; a merged pull request's record does not say what was before."""
+    inner = _inner_commit_of_a_merge(repo)
     _task(repo, "LANDER")
-    _landed_by(repo, "LANDER", _git(repo, "rev-parse", "HEAD"))
+    _landed_by(repo, "LANDER", _git(repo, "rev-parse", "HEAD"), before=before)
     _task(repo, "WAITER", "fix-B1")
     _close(repo, inner)
     assert _item(repo, "WAITER").needs == ["LANDER"]
+
+
+def test_a_lint_bug_that_needs_no_test_hands_its_task_over_too(repo):
+    inner = _inner_commit_of_a_merge(repo)
+    lint = "Bci-ruff-format-1"
+    told = "merge CI check failed: ruff format --check (CI: Lint)"
+    code, out, err = run_cli(repo, "bug", "found", "--id", lint, "--summary", told, "--new")
+    assert code == 0, out + err
+    _task(repo, "LANDER")
+    _landed_by(repo, "LANDER", _git(repo, "rev-parse", "HEAD"))
+    _task(repo, "WAITER", f"fix-{lint}")
+    res = api.bug_fixed(repo, lint, lint_exempt="ruff format is green", landed=inner)
+    assert res.exit == 0, res.reason
+    assert _item(repo, "WAITER").needs == ["LANDER"]
+
+
+def test_a_merge_of_no_known_item_is_not_the_next_items(repo):
+    inner = _inner_commit_of_a_merge(repo)
+    (repo / "later.txt").write_text("x\n")
+    _commit(repo, "NEXT lands")
+    _task(repo, "NEXT")
+    _landed_by(repo, "NEXT", _git(repo, "rev-parse", "HEAD"))
+    _task(repo, "WAITER", "fix-B1")
+    assert _close(repo, inner).data["fix_task_kept"] == "needed"
+
+
+def test_nothing_is_closed_when_git_cannot_say_how_the_fix_came_in(repo, stuck, monkeypatch):
+    real = BL.W.git
+
+    def broken(where, *args, **kw):
+        if args[0] == "rev-list" and "--ancestry-path" in args:
+            return real(where, "rev-list", "--no-such-option")
+        return real(where, *args, **kw)
+
+    monkeypatch.setattr(BL.W, "git", broken)
+    with pytest.raises(BL.W.GitError, match="how"):
+        api.bug_fixed(repo, "B1", regression_test=TEST, landed=stuck)
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 
 def test_a_commit_of_a_fast_forwarded_branch_names_the_item(repo):
@@ -134,14 +186,14 @@ def test_a_landing_that_is_recorded_while_the_bug_closes_is_seen(repo, monkeypat
     sha = _landed_elsewhere(repo)
     _task(repo, "LANDER")
     _task(repo, "WAITER", "fix-B1")
-    real = BC._after
+    real = BC._way_in
 
     def meanwhile(*args):
         got = real(*args)
         _landed_by(repo, "LANDER", sha)
         return got
 
-    monkeypatch.setattr(BC, "_after", meanwhile)
+    monkeypatch.setattr(BC, "_way_in", meanwhile)
     _close(repo, sha)
     assert _item(repo, "WAITER").needs == ["LANDER"]
 

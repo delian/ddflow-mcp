@@ -264,25 +264,42 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
     return (sha, parent), ""
 
 
-def _after(repo: Path, cfg, sha: str) -> list[str]:
-    """The base's own commits (first parents) that came after ``sha``, the oldest first: the one that
-    brought it leads, when it is not one of them itself."""
+@dataclass(frozen=True)
+class _Path:
+    """How ``sha`` came to the base, by git: ``after`` are the base's own commits (first parents) since,
+    the oldest first; ``brought``: the first of them brought it (a merge), it is none of them itself."""
+
+    sha: str
+    after: tuple[str, ...] = ()
+    brought: bool = False
+
+
+def _way_in(repo: Path, cfg, sha: str) -> _Path:
+    """`_Path` of a commit on the base. `GitError` when git cannot say: a close that went on would leave
+    whoever needs the fix task waiting, and nothing would look again."""
     base = cfg.worktree.base_ref or W.default_branch(repo)
     got = W.git(
         repo, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{sha}..{base}"
     )
-    return got.out.split() if got.ok else []
+    if not got.ok:
+        raise W.GitError(f"git could not say how {sha[:12]} came to {base}: {got.err or got.code}")
+    after = tuple(got.out.split())
+    had = W.git(repo, "merge-base", "--is-ancestor", sha, f"{after[0]}^1") if after else None
+    if had is not None and had.code not in (0, 1):
+        raise W.GitError(f"git could not say how {sha[:12]} came to {base}: {had.err or had.code}")
+    return _Path(sha, after, had is not None and had.code == 1)
 
 
-def _landing_item(st, sha: str, after: list[str]) -> str:
-    """The item whose landing brought ``sha`` to the base, by the log: it landed as ``sha``, or as the
-    first landing after it, when the base it landed on did not have ``sha`` yet (a merge, or a branch
-    of several commits that was fast-forwarded). "" for a commit made on the base, or landed by no
-    item the log knows. ``after`` is `_after`, so that git is asked before the events lock."""
+def _landing_item(st, way: _Path) -> str:
+    """The item whose landing brought ``way.sha`` to the base, by the log: it landed as that commit, as
+    the merge that brought it, or as a branch of several commits that was fast-forwarded (the first
+    landing after it, on a base that did not have it yet). "" for a commit made on the base, or landed
+    by no item the log knows. Git is asked before the events lock, the log under it."""
     landed = {it.merged_sha: it for it in st.live_items() if it.merged_sha}
-    if sha in landed:
-        return landed[sha].id
-    first = next((landed[c] for c in after if c in landed), None)
-    if first is None or not first.landed_before or first.landed_before in (sha, *after):
+    for own in (way.sha, *(way.after[:1] if way.brought else ())):
+        if own in landed:
+            return landed[own].id
+    first = next((landed[c] for c in way.after if c in landed), None)
+    if way.brought or first is None or not first.landed_before:
         return ""
-    return first.id
+    return "" if first.landed_before in (way.sha, *way.after) else first.id
