@@ -321,6 +321,13 @@ def throttled_share(
     return min(1.0, max(0.0, *shares)) if shares else None
 
 
+def usable_cores() -> float:
+    """The cores this process may use, as `cpu_pct` counts them: the tightest cgroup quota, else the
+    scheduler affinity, else the machine's count. The one figure for the pressure level and the
+    parallelism governor (operator, Q298af1e21f: "both use the usable cores"; B7f61ec637e)."""
+    return HostProbe()._effective_cores()
+
+
 def default_probe(repo: Path | str, worktrees: Path | str | None = None) -> HostProbe:
     """The probe for this host: the repo, its worktree root and the temp dir are measured."""
     paths: dict[str, Path | str] = {"repo": repo, "tmp": str(system_temp_root())}
