@@ -499,8 +499,22 @@ def test_a_refused_start_leaves_a_live_supervisors_state(tmp_path, monkeypatch, 
     SP.folder(tmp_path).mkdir()
     SP.write_json(SP.folder(tmp_path) / SP.STATE, {"status": "running", "supervisor_pid": 1})
     monkeypatch.setattr(SP, "supervisor_alive", lambda st: live and bool(st))
-    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, "taken")
+    ports = SimpleNamespace(endpoint=FakeEndpoint())
+    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, ports, "taken")
     assert SP.read_state(tmp_path)["status"] == ("running" if live else "failed")
+
+
+def test_a_refused_start_writes_no_state_while_another_one_has_the_socket(tmp_path):
+    """One from before there was a lock has its socket first and writes its state after it."""
+    SP.folder(tmp_path).mkdir()
+    ports = SimpleNamespace(endpoint=FakeEndpoint())
+    other = ports.endpoint.listen(str(SP.socket_path(tmp_path)))
+    spec = SP.Spec(lane="l", repo=str(tmp_path), argv=["x"])
+    daemon._failed(spec, tmp_path, ports, "taken")
+    assert SP.read_state(tmp_path) is None
+    other.close()
+    daemon._failed(spec, tmp_path, ports, "no such command")
+    assert SP.read_state(tmp_path)["status"] == "failed"
 
 
 def test_who_does_not_get_the_lanes_lock_writes_no_state(tmp_path, capsys):
@@ -519,6 +533,6 @@ def test_a_lock_that_cannot_be_opened_is_said_at_once(tmp_path):
     SP.ensure_folder(tmp_path)
     path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
     (tmp_path / SP.ALIVE).mkdir()
-    assert daemon.serve(path, ports=SimpleNamespace()) == 1
+    assert daemon.serve(path, ports=SimpleNamespace(endpoint=FakeEndpoint())) == 1
     state = SP.read_state(tmp_path)
     assert state["status"] == "failed" and "IsADirectoryError" in state["reason"]

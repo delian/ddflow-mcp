@@ -173,7 +173,7 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
             "[pty_sup].stop_grace_s\n"
         )
     except _START_FAILURES as exc:  # the lock cannot be had by anybody
-        _failed(spec, work, f"{type(exc).__name__}: {exc}")
+        _failed(spec, work, ports, f"{type(exc).__name__}: {exc}")
     return 1
 
 
@@ -183,15 +183,15 @@ def _serve_or_say(spec: SP.Spec, work: Path, ports: Ports) -> int:
     try:
         return _serve(spec, work, ports)
     except _START_FAILURES as exc:
-        _failed(spec, work, f"{type(exc).__name__}: {exc}")
+        _failed(spec, work, ports, f"{type(exc).__name__}: {exc}")
         return 1
 
 
-def _failed(spec: SP.Spec, work: Path, why: str) -> None:
+def _failed(spec: SP.Spec, work: Path, ports: Ports, why: str) -> None:
     """Say why the start failed: on stderr, and in the state file, unless that is a live supervisor's
-    (one from before there was a lock)."""
+    (one from before there was a lock, which has its socket before it writes its state)."""
     sys.stderr.write(f"ddflow pty supervisor: {why}\n")
-    if SP.supervisor_alive(SP.read_state(work)):
+    if _served(work, ports) or SP.supervisor_alive(SP.read_state(work)):
         return
     with contextlib.suppress(OSError):
         folder = FB.open_folder(SP.folder(work))
@@ -199,6 +199,15 @@ def _failed(spec: SP.Spec, work: Path, why: str) -> None:
             _state(None, spec, work, folder, status="failed", reason=why[:500])
         finally:
             FB.close_fd(folder)
+
+
+def _served(work: Path, ports: Ports) -> bool:
+    """Whether somebody answers on the lane's socket."""
+    try:
+        ports.endpoint.connect(str(SP.socket_path(work)), 0.5).close()
+    except OSError:
+        return False
+    return True
 
 
 def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
