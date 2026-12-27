@@ -7,12 +7,22 @@ from __future__ import annotations
 
 from types import SimpleNamespace as NS
 
+import pytest
+
+from ddflow.adapters.fakes.host_resources import FakeHostResources
 from ddflow.api import cirun as AR
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import workers as WK
 from ddflow.services.ci import runner
 from ddflow.services.ci_scope import Plan
+
+
+@pytest.fixture(autouse=True)
+def _no_host_quota(monkeypatch):
+    """Sizing reads this host's CPU quota; these tests fake the machine, so it has none."""
+    monkeypatch.setattr(WK, "HostProbe", FakeHostResources)
+
 
 HOOKS = "SKIP=tests pre-commit run --hook-stage pre-push --all-files"
 GUARDS = 22  #: the always-run files of this repository when the bug was found
