@@ -1,2 +1,2 @@
-bytes = 977
-reason = "a shell tool call the guard cannot read is refused, not allowed"
+bytes = 1557
+reason = "a shell tool call the guard cannot read is refused, and call parsing moved to its own module"
