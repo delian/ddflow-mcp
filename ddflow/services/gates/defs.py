@@ -406,7 +406,7 @@ def _required_in_gate_table(
         print(f"ddflow: warning: {why}; skipped.", file=sys.stderr)
 
 
-def load_gates(root: Path, cfg: Config) -> dict[str, GateDef]:
+def load_gates(root: Path, cfg: Config, *, committed: Path | None = None) -> dict[str, GateDef]:
     """Defaults, overlaid by ``[gate.*]`` from the config.
 
     Read from ``.ddflow/config.toml`` first, then ``.ddflow/gates.toml`` if it
@@ -427,14 +427,16 @@ def load_gates(root: Path, cfg: Config) -> dict[str, GateDef]:
     ``unit_tests.command`` writes three lines and still inherits every prompt and
     policy. A file that had to restate all thirteen gates to change one would be copied
     once and then drift.
+
+    ``committed``: the linked worktree whose committed files are read under ``root``'s
+    machine-local ones (`tomlcfg.config_paths`), instead of ``root``'s own.
     """
 
+    paths = tomlcfg.config_paths(root, "gates.toml", committed=committed)
     # A newer checkout's gate field warns and is skipped by older code (B0016a65167).
     lenient = not _is_code_tree(root)
     gates = {k: GateDef(**{**v.__dict__}) for k, v in DEFAULT_GATES.items()}
-    for gid, spec in tomlcfg.overlay_table(
-        tomlcfg.config_paths(root, "gates.toml"), "gate", GateDef, lenient=lenient
-    ).items():
+    for gid, spec in tomlcfg.overlay_table(paths, "gate", GateDef, lenient=lenient).items():
         if "required" in spec:
             _required_in_gate_table(root, cfg, gid, spec.pop("required"), lenient)
         base = gates.get(gid) or GateDef(id=gid)
@@ -445,8 +447,7 @@ def load_gates(root: Path, cfg: Config) -> dict[str, GateDef]:
     # A human checkpoint the COMMITTED files declare cannot be switched off by the
     # git-ignored local layer: a `human = false` there never appears in a diff or a
     # review, so it would quietly hand the operator's gate to any agent on this machine.
-    committed = tomlcfg.config_paths(root, "gates.toml")[:2]
-    for gid, spec in tomlcfg.overlay_table(committed, "gate", GateDef, lenient=lenient).items():
+    for gid, spec in tomlcfg.overlay_table(paths[:2], "gate", GateDef, lenient=lenient).items():
         if spec.get("human") and gid in gates:
             gates[gid].human = True
     # `[gates].required` decides (B4d206ede45); a definition's own flag is derived from
