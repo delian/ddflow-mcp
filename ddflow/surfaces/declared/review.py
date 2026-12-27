@@ -38,9 +38,14 @@ COMMANDS: tuple[Command, ...] = (
         description="Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp, sglang) and report what serves, with each model's pretraining family: how to find a reviewer from a DIFFERENT family than yourself, which the critic gate requires. write=true records it in the git-ignored .ddflow/local/reviewers.toml (this machine's, never committed).",
         kind="reviewers.detect",
         prose=True,
-        call=lambda repo, a, agent: _api().reviewers_detect(
-            repo, write=bool(a.get("write")), shared=bool(a.get("shared")), agent=agent
+        call=lambda repo, a, agent, called_from=None: _api().reviewers_detect(
+            repo,
+            write=bool(a.get("write")),
+            shared=bool(a.get("shared")),
+            agent=agent,
+            where=called_from,
         ),
+        wants_called_from=True,
         payload="text",
         params=(
             Param(
