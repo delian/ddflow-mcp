@@ -63,6 +63,19 @@ On any doubt the old shim keeps serving and says why, with "restart your agent",
 
 **Ports and adapters.** None new. The shim is stdlib-only and may import nothing of ddflow but `ddflow.mcpshim` (enforced by `tests/test_mcp_soft_shim.py`), so its operating-system calls are direct, each in its home inside the package: `shim.py` has the exec, the environment and the clock and hands them to `restart.py` (`Host`), which has no such call itself; `child.py` starts and ends processes; `wire.py` reads the client's descriptor and frames JSON-RPC; `early.py` notes the files before anything else is imported. The setting (`config_sections`), its way into the snapshot (`surfaces/ifacesnap.py`) and the doctor text (`api/reporting/mcpfresh.py`) sit in their usual layers.
 
+### What an upgrade means to each client (SU-upgrade-class)
+
+`ddflow upgrade --status` and `--apply` say of each running server whether its agent must be restarted. A server that takes the new code by itself can still need one, when its client holds a tool list that the new code breaks and does not ask for another. The shim keeps the list its client was last given in `.ddflow/local/mcp-servers/<pid>.tools` (`mcpshim/held.py`), beside its record and with the same connection id, so a list is never taken for another connection's; a restart in place keeps it, a new `initialize` or the end of the shim drops it. `surfaces/ifacelive.py` builds the list the code on disk gives the same client with the same settings, and `ifacedigest.classify` compares the two. The report names the client, the rung and what changed:
+
+| Rung | Class | When |
+|---|---|---|
+| 1 | as before | the client's tools are unchanged |
+| 2 | `soft` | the client lists its tools again when told (table, subscription or observed) |
+| 3 | `soft` | it does not, or nothing is known of it, and tools were only added or extended: they appear after its agent is restarted |
+| 5 | `hard` | it does not, and a tool was removed or its schema changed incompatibly; or it lists again but keeps the old schema of a tool it has (Claude Code, verified: `Entry.adopts_schema`) |
+
+Rung 4 (one version of schema grace) is not offered. With `[mcp].announce_list_changed` off no client is told, so all count as not listing again. "Were not compared" is said where nothing is known: the client has not listed its tools yet, the shim is of an older ddflow, or it runs another copy of ddflow. Prompts are not compared. The comparison only reads.
+
 ## 6. Announcing a changed interface (SU-announce)
 
 `ddflow/mcpshim/announce.py`. Once a worker says hello with another interface than the client was told of (by a worker before, or by the snapshot), `tools/list` and `prompts/list` are answered by the worker for the rest of the connection, no longer from the interface snapshot (B491003f1d3). After a hot swap whose new worker reports another interface digest (`digest_changed`), the shim decides, from the client's capability (`mcpshim.clients.capability`: a `subscriptions/listen` opt-in, then observation, then the table), what to say; the decision is stored in the swap result as `announce` (`announced`, `capability`, `verdict`, `restart_notice`, `reason`).
