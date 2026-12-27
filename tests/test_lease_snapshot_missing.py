@@ -10,6 +10,7 @@ from _cli_helpers import run_cli
 from _templates import installed_project
 
 from ddflow.core import leasesnap as H
+from ddflow.infra.log import EventLog
 from ddflow.services.swarm import lanehooks_check as CK
 
 
@@ -60,8 +61,26 @@ def test_a_directory_with_no_ddflow_log_is_left_alone(tmp_path):
 
 
 def test_a_torn_snapshot_is_not_rebuilt_by_the_guard(repo):
-    """Only a MISSING one (the answer's words): a torn or stale file keeps the old notice."""
+    """Only a MISSING one (the answer's words): a torn file keeps the said, unchecked allow."""
     H.path_of(repo).parent.mkdir(parents=True, exist_ok=True)
     H.path_of(repo).write_text("{torn")
     code, why = _write(repo, "a.txt")
     assert code == 0 and "not checked" in why, why
+
+
+def test_a_project_whose_log_is_still_empty_refuses_too(tmp_path):
+    (tmp_path / ".ddflow").mkdir()
+    code, why = _write(tmp_path, "a.txt")
+    assert code == CK.REFUSE and "holds no live lease" in why, why
+
+
+def test_a_busy_log_lock_refuses_and_says_to_try_again(repo, monkeypatch):
+    """Another hook is folding: waiting out its lock must not turn into an unchecked write."""
+
+    def busy(self):
+        raise TimeoutError("the events lock is held")
+
+    _drop_snapshot(repo)
+    monkeypatch.setattr(EventLog, "transaction", busy)
+    code, why = _write(repo, "a.txt")
+    assert code == CK.REFUSE and "try the call again" in why, why

@@ -348,7 +348,8 @@ def verdict(
         return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
-    build_if_missing(repo)
+    if busy := build_if_missing(repo):
+        return REFUSE, busy
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
     if by_tree.refused:
         return REFUSE, f"{by_tree.refused}; {OPTIONS}"

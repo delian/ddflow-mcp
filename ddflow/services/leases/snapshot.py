@@ -284,22 +284,36 @@ def _discard(store: LocalStore) -> None:
             )
 
 
-def build_if_missing(repo: Path) -> None:
-    """Write the snapshot from the log when there is NONE (a repository that never had a lease, a
-    fresh clone or container), so the per-edit guard judges from the first edit (Bf128a2319a;
+#: What the guard answers while another process holds the log lock and there is no snapshot yet.
+BUILDING = "ddflow: the lease snapshot is being built (the event log is locked): try the call again"
+
+
+def build_if_missing(repo: Path) -> str:
+    """Write the snapshot from the log when there is NONE: never a lease, a fresh clone or
+    container. So the per-edit guard judges from the first edit (Bf128a2319a;
     operator, Q39f9e551ec). Under the log lock, and looked at again there: of many hooks arriving
-    at once one folds. A torn or stale file is left to the next lease event. Never raises: when it
-    cannot be written (no log here, the knob off, the lock busy) the guard says what it said."""
-    with contextlib.suppress(Exception):
-        if H.read(repo).status != H.MISSING or not (repo / ".ddflow" / "events").is_dir():
-            return
+    at once one folds. Returns `BUILDING` when the lock stayed busy, so the caller refuses rather
+    than allows unchecked; "" otherwise, also when it could not be written (not a ddflow project,
+    the knob off, a store that cannot be written): the guard then says it did not check. A torn,
+    stale or newer file is left as it is. Never raises.
+
+    Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold) and the
+    snapshot store `apply` writes; this function is in the service layer beside `apply`."""
+    try:
         cfg = Config.load(repo)
-        if not cfg.locks.snapshot:
-            return
+        if H.read(repo).status != H.MISSING or not cfg.locks.snapshot:
+            return ""
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
+        if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
+            return ""
         with log.transaction():
             if H.read(repo).status == H.MISSING:
                 apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
+    except TimeoutError:
+        return BUILDING
+    except Exception:
+        return ""
+    return ""
 
 
 def appended(log: Any, event: Any, before: int, after: int) -> None:
