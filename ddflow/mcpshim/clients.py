@@ -188,7 +188,7 @@ ENTRIES: tuple[Entry, ...] = (
         "",
         None,
         "2026-10-21",
-        f"{_M}: QwenLM/qwen-code a0e4149: no inbound tools/list_changed handler; version is a constant",
+        f"{_M}: QwenLM/qwen-code v0.30.0: no handler under this name; newer ones send another: unknown",
         names=("qwen-code-mcp-client",),
         reconnect="respawn+relist",
         http_404="reinit+retry",
