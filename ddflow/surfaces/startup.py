@@ -6,10 +6,19 @@ import importlib
 import sys
 
 
+#: The global options that take a value; no parser can be loaded when they matter.
+WITH_VALUE = ("--repo", "--agent", "--reason")
+
+
 def _is_hook(typed: list[str]) -> bool:
-    """Is the command `hooks`, behind global options and their values? Nothing can parse it now."""
-    before = typed[: typed.index("hooks")] if "hooks" in typed else ["other"]
-    return all(w[:1] == "-" or p[:1] == "-" for p, w in zip(["", *before], before, strict=False))
+    """Is the command `hooks`? It is the first word that is no global option or the value of one."""
+    words = iter(typed)
+    for word in words:
+        if not word.startswith("-"):
+            return word == "hooks"
+        if any(name.startswith(word) for name in WITH_VALUE):  # argparse takes a prefix too
+            next(words, "")
+    return False
 
 
 def _two_versions(exc: BaseException, typed: list[str], started: int, begun: bool) -> int | None:

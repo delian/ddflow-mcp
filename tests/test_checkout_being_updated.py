@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.surfaces import being_updated
+from ddflow.surfaces import being_updated, startup
+from ddflow.surfaces.cli import build_parser
 
 CODE = Path(__file__).resolve().parents[1] / "ddflow"
 LONG_AGO = time.time() - 3600
@@ -131,6 +132,31 @@ def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
     assert not being_updated._ours(broken)
     broken.filename = f"{root}/surfaces/cli.py"
     assert being_updated._ours(broken)
+
+
+@pytest.mark.parametrize(
+    ("line", "hook"),
+    [
+        ("hooks prompt", True),
+        ("--json hooks prompt", True),
+        ("--repo hooks hooks prompt", True),
+        ("--rep hooks hooks prompt", True),
+        ("--repo=hooks hooks prompt", True),
+        ("--repo hooks status", False),
+        ("--json --agent hooks status", False),
+        ("--repo=x status hooks", False),
+        ("recall hooks", False),
+        ("--repo", False),
+        ("", False),
+    ],
+)
+def test_the_command_is_found_behind_the_global_options(line, hook):
+    assert startup._is_hook(line.split()) is hook
+
+
+def test_the_global_options_with_a_value_are_the_parsers():
+    takes = [a for a in build_parser()._actions if a.option_strings and a.nargs is None]
+    assert {name for a in takes for name in a.option_strings} == set(startup.WITH_VALUE)
 
 
 def test_so_does_one_that_asked_for_json(package, torn, repo):

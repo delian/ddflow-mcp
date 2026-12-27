@@ -1,2 +1,2 @@
-bytes = 5262
+bytes = 5476
 reason = "a command that meets half a merge must say so instead of a traceback"
