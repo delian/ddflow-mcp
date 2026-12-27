@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 
 import ddflow
@@ -65,7 +66,7 @@ def git(repo: Path, *args: str) -> str:
 
 
 def ddflow_cli(repo: Path, *args: str, person: bool = False) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": SRC}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(SRC)}
     env.pop("DDFLOW_AGENT", None)
     env.pop("PYTEST_XDIST_WORKER", None)  # a regeneration refuses to run under xdist
     if person:
@@ -207,7 +208,7 @@ def test_two_branches_that_each_add_a_knob_merge_into_green_pins(repo: Path):
         (repo / ".gitattributes").read_text() + "knobs.txt merge=union\n"
     )
     git(repo, "commit", "-qam", "union knobs")
-    env = {**os.environ, "PYTHONPATH": SRC}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(SRC)}
     env.pop("PYTEST_XDIST_WORKER", None)
     done = subprocess.run(
         ["git", "-C", str(repo), "merge", "--no-edit", "two"],
@@ -284,7 +285,7 @@ def edit_branch(repo: Path, name: str, *, prose: dict[str, str], knob: str = "")
 
 
 def merge(repo: Path, other: str) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PYTHONPATH": SRC}
+    env = {**os.environ, "PYTHONPATH": seam.pythonpath(SRC)}
     env.pop("PYTEST_XDIST_WORKER", None)
     return subprocess.run(
         ["git", "-C", str(repo), "merge", "--no-edit", other],

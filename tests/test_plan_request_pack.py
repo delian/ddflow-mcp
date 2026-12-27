@@ -26,6 +26,7 @@ REQUEST = "refund a card payment partially through the gateway"
 SECTIONS = (
     "done",
     "open",
+    "feature",
     "guidance",
     "direction",
     "bugs",
@@ -386,7 +387,8 @@ def test_a_ten_item_project_gets_a_short_pack(repo):
         )
     out = _pack(repo, "export the monthly report as a spreadsheet")
     assert out.ok
-    assert len(out.data["text"]) < 1500, (len(out.data["text"]), out.data["text"])
+    # 1500 before the feature section, which names each of the phase's nine tasks once.
+    assert len(out.data["text"]) < 2100, (len(out.data["text"]), out.data["text"])
     assert [s["name"] for s in out.data["sections"]] == list(SECTIONS)
 
 

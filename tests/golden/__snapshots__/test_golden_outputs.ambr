@@ -3559,9 +3559,9 @@
           strictest (the smallest pack); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      intake.sections = ['done', 'open', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
+      intake.sections = ['done', 'open', 'feature', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
           The sections `plan request` returns, in its own fixed order: done, open,
-          guidance, direction, bugs, code, gaps, placement, milestone, ids,
+          feature, guidance, direction, bugs, code, gaps, placement, milestone, ids,
           agent_part. A project drops the ones it has no use for; `--section` narrows
           one call.
       intake.max_chars = 6000   [default]
@@ -3572,6 +3572,16 @@
       intake.section_rows = 5   [default]
           The most rows one section of the pack shows; the rest are counted in its
           `left out` line. `--rows` sets it for one call.
+      intake.feature_rows = 60   [default]
+          The most tasks of the matched phase the pack's feature section lists; the
+          rest are counted in its `left out` line. Tasks that are left come first.
+      intake.feature_share = 8   [default]
+          How many lines the feature section keeps for one of another section's when
+          the pack is over its budget: it is the one that says what is left. 1 treats
+          it like the others.
+      intake.landing_items = 200   [default]
+          The most finished tasks whose recorded commit the feature section looks up
+          in git, in one batch; the rest read 'not checked' and say why.
       intake.line_chars = 72   [default]
           The most characters of a record's title a pack row quotes; `ddflow show
           <id>` has the whole record.
