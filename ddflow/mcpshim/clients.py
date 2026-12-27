@@ -19,8 +19,8 @@ follows:
   (`MAX_AGE_DAYS` after `checked`) to unknown, because a client can drop support; an `ignores`
   row does not (the safe reading outlives the evidence).
 
-Consumers: `ddflow harness show` (api/harness.py) today; the shim (SU-shim) and the announcement
-(SU-announce) next.
+Consumers: `ddflow harness show` (api/harness.py), the announcement (`mcpshim.announce`) and the
+report of what was observed (`mcpshim.observe`).
 Prompts' `list_changed` is never relied on. The harness link (`harness`) names the descriptor in
 `ddflow/harnesses/` of the same agent, so the two can be joined without a second copy of the data.
 """
@@ -55,6 +55,8 @@ class Entry:
     reconnect: str = "unknown"
     http_404: str = "unknown"
     harness: str = ""  # the ddflow/harnesses/<id>.toml of the same agent
+    prefix: str = ""  # how a name that ends with the server's begins: whose it is, not what it does
+    of: str = ""  # the key of its agent's main row, when it is not that one
     debounce: tuple[float, float] | None = None  # (quiet s, longest hold s) for list_changed
 
 
@@ -190,6 +192,7 @@ ENTRIES: tuple[Entry, ...] = (
         "2026-12-27",
         f"{_M}: QwenLM/qwen-code: v0.31.0 and later honour it, older ones do not",
         harness="qwen",
+        prefix="qwen-cli-mcp-client-",
     ),
     _e(
         "qwen-code-mcp-client",
@@ -200,6 +203,7 @@ ENTRIES: tuple[Entry, ...] = (
         "2026-12-27",
         f"{_M}: QwenLM/qwen-code v0.30.0: no handler under this name; newer ones send another: unknown",
         names=("qwen-code-mcp-client",),
+        of="qwen-code",
         reconnect="respawn+relist",
         http_404="reinit+retry",
     ),
@@ -352,6 +356,17 @@ def by_harness(harness_id: str) -> Entry | None:
     return next((e for e in ENTRIES if e.harness == harness_id), None)
 
 
+def harness_of(name: str) -> str:
+    """The descriptor id of the agent a client of this name belongs to, "" when none is known."""
+    sent = _name({"name": name})
+    entry = lookup({"name": name}) or next(
+        (e for e in ENTRIES if e.prefix and sent.startswith(e.prefix)), None
+    )
+    if entry is not None and entry.of:
+        entry = _BY_NAME[entry.of]
+    return entry.harness if entry else ""
+
+
 def version_tuple(text: object) -> tuple[int, ...] | None:
     """`v2.1.296-beta.1` -> (2, 1, 296); None when there is no numeric version."""
     m = re.match(r"v?(\d+(?:\.\d+)*)", str(text or "").strip())
@@ -403,6 +418,16 @@ def effective(entry: Entry, version: object, today: date) -> str:
             return UNKNOWN
         return entry.list_changed if age <= MAX_AGE_DAYS else UNKNOWN
     return entry.list_changed
+
+
+def vouched(client_info: object, today: date | None = None) -> bool:
+    """Whether evidence of the code (probed, or read in the source) says that this version of the
+    client honours the notice. Silence alone does not overrule that."""
+    entry = lookup(client_info)
+    if entry is None or entry.source not in ("verified", "source"):
+        return False
+    version = client_info.get("version") if isinstance(client_info, dict) else None
+    return effective(entry, version, today or date.today()) == HONOURS
 
 
 def capability(
