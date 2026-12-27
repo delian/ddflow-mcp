@@ -400,11 +400,11 @@ class _GuardWatch:
             self._timer.join()
 
 
-def _heard(wd: WD.Watchdog, guard: _GuardWatch, handle: Any = None) -> Any:
+def _heard(wd: WD.Watchdog, guard: _GuardWatch) -> Any:
     """What every event of the lane's stream is shown to."""
 
     def event(ev: Any) -> None:
-        wd.touch(CLOCK.monotonic(), WD.label(ev), getattr(handle, "skipped", 0))
+        wd.touch(CLOCK.monotonic(), WD.label(ev))
         guard.event(ev)
 
     return event
@@ -525,7 +525,7 @@ def supervise(repo: Path, lane: str) -> int:
         repo,
         lane,
         cfg.spawn.event_log_bytes,
-        _heard(wd, guard, handle),
+        _heard(wd, guard),
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
     seen = functools.partial(WD.evidence, wd, CLOCK.monotonic, handle, pid)

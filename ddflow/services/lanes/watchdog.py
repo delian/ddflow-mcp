@@ -34,18 +34,17 @@ class Watchdog:
     last: float = field(default=-1.0)
     heard: str = ""  #: the newest stream event (`label`), "" before the first
     heard_at: float = 0.0
-    unread: int = 0  #: stdout lines no stream rule had read, as counted at that event
 
     def __post_init__(self) -> None:
         if self.last < 0:
             self.last = self.start
 
-    def touch(self, now: float, what: str = "", unread: int = 0) -> None:
+    def touch(self, now: float, what: str = "") -> None:
         """An event arrived at ``now``: the lane is not silent. ``what`` names a stream event; a
         touch without one (a busy probe) is not remembered as the last thing heard."""
         self.last = now
         if what:
-            self.heard, self.heard_at, self.unread = what, now, unread
+            self.heard, self.heard_at = what, now
 
     def verdict(self, now: float) -> str:
         """ "" while the lane is inside its bounds, ``wall`` past the total time (events do not help),
@@ -86,8 +85,8 @@ def pending(wd: Watchdog, now: float, unread: int, processes: list[str] | None) 
         said = f"last stream event: {wd.heard}, {now - wd.heard_at:.0f} s before the stop"
     else:
         said = "no stream event since the start"
-    if unread > wd.unread:
-        said += f"; {unread - wd.unread} stdout line(s) since that no stream rule read"
+    if unread:
+        said += f"; {unread} stdout line(s) since that no stream rule read"
     names = "not readable here" if processes is None else ", ".join(processes) or "none"
     return f"; {said}; processes under the lane: {names}"
 
@@ -95,7 +94,7 @@ def pending(wd: Watchdog, now: float, unread: int, processes: list[str] | None) 
 def evidence(wd: Watchdog, clock: Callable[[], float], handle: Any, pid: int) -> str:
     """``pending`` for a running lane: read BEFORE the stop, which ends its processes."""
     names = P.descendant_names(pid, limit=_PROCESSES) if pid > 0 else None
-    return pending(wd, clock(), getattr(handle, "skipped", 0), names)
+    return pending(wd, clock(), getattr(handle, "unread", 0), names)
 
 
 def item_busy(repo: Path, item: str, wall: Callable[[], float]) -> Callable[[], bool]:
