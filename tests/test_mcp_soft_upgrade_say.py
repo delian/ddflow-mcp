@@ -139,6 +139,31 @@ def test_the_footer_is_said_once_though_each_request_has_a_server_of_its_own(pro
     assert MU.footer(again, 0)
 
 
+def test_a_call_run_in_a_process_of_its_own_leaves_the_footer_to_the_next_one(proj):  # noqa: F811
+    """A long tool runs in a new process, which cannot know what this connection was told."""
+    broken_list(proj)
+    msg = {"id": 7, "method": "tools/call", "params": {"name": "ddflow_help", "arguments": {}}}
+    job = {"repo": str(proj), "called_from": str(proj), "agent": "", "connection": "c-1"}
+    job |= {"controller_client": IGNORES, "msg": msg}
+    got = subprocess.run(
+        [sys.executable, "-c", "from ddflow.surfaces.mcp import _worker_main as m; m()"],
+        input=json.dumps(job), capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    assert '"id": 7' in got.stdout or '"id":7' in got.stdout, got.stderr[-500:]
+    assert "ddflow_gone" not in got.stdout
+    assert "ddflow_gone" in footer(proj)
+
+
+def test_the_session_start_tells_of_servers_nobody_looked_at():
+    fine = {"pid": 1, "class": UL.CURRENT, "why": "it runs the code on disk"}
+    rest = {"pid": 0, "class": UL.UNKNOWN, "why": "3 more running server(s) were not looked at"}
+    assert UL.start_line([fine]) == ""
+    assert "3 more running server(s) were not looked at" in UL.start_line([fine, rest])
+    hard = {"pid": 2, "class": UL.HARD, "why": "old"}
+    got = UL.start_line([fine, hard, rest])
+    assert "1 of 2" in got and "3 more" in got
+
+
 def test_the_footer_looks_at_most_every_so_often(proj, monkeypatch):  # noqa: F811
     broken_list(proj)
     looks = []

@@ -210,17 +210,17 @@ def _line(kind: str, why: str, pids: list[int]) -> str:
 
 
 def start_line(rows: list[dict[str, Any]]) -> str:
-    """One line for a session's start, "" when no agent has to be restarted."""
+    """One line for a session's start, "" when no agent has to be restarted and every server was
+    judged. A row without a pid stands for servers that nobody looked at."""
     known = [r for r in rows if r["pid"]]
-    if rows and not known:
-        return f"{rows[0]['why']}: {TODO[UNKNOWN]}"
-    bad = sum(r["class"] in (HARD, UNKNOWN) for r in known)
-    if not bad:
-        return ""
-    return (
-        f"{bad} of {len(known)} running MCP server(s) of this project need their agent restarted, or "
-        "could not be judged: `ddflow upgrade --status` says which and why"
-    )
+    said = [f"{r['why']}: {TODO[UNKNOWN]}" for r in rows if not r["pid"]]
+    if bad := sum(r["class"] in (HARD, UNKNOWN) for r in known):
+        said.insert(
+            0,
+            f"{bad} of {len(known)} running MCP server(s) of this project need their agent "
+            "restarted, or could not be judged: `ddflow upgrade --status` says which and why",
+        )
+    return "; ".join(said)
 
 
 def own_line(row: dict[str, Any]) -> str:

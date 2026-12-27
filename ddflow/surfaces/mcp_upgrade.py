@@ -133,8 +133,8 @@ def _server_note(srv, fallback_every_s: float) -> str:
     """Behind the shim: what `ddflow upgrade` says of this connection's server, when the agent has to
     be restarted for it (or for new tools). Each reason once; looked for at most every
     `[mcp].stale_check_every_s`, never with `on_upgrade` off."""
-    if not srv.connection:
-        return ""
+    if not srv.connection or srv.controller_client:
+        return ""  # no shim; or a call in a process of its own, which cannot know what was said
     now = time.monotonic()
     at, said = _SAID.get(srv.connection, (None, ""))
     mode, every = settings(srv.repo, fallback_every_s)
