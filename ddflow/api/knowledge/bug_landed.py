@@ -267,7 +267,7 @@ def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
 def _landing_item(repo: Path, cfg, st, sha: str) -> str:
     """The item whose merge brought ``sha`` to the base: the merge itself, or a commit of the branch it
     merged. "" for a commit made on the base, or merged by no item the log knows."""
-    merged = {it.merged_sha: it.id for it in st.items.values() if it.merged_sha and not it.removed}
+    merged = {it.merged_sha: it.id for it in st.live_items() if it.merged_sha}
     if sha in merged:
         return merged[sha]
     base = cfg.worktree.base_ref or W.default_branch(repo)

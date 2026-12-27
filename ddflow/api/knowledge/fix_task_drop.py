@@ -60,7 +60,7 @@ def _needs_moved(st, task: str, lander: str) -> dict[str, list[str]]:
             if n in st.items and n not in seen:
                 seen.add(n)
                 ahead.append(n)
-    waiting = [o for o in st.items.values() if not o.removed and not o.terminal and task in o.needs]
+    waiting = [o for o in st.live_items() if task in o.needs and not o.terminal]
     if any(o.id in seen for o in waiting):
         return {}
     return {o.id: list(dict.fromkeys(lander if n == task else n for n in o.needs)) for o in waiting}
@@ -115,8 +115,8 @@ def _still_needed(st, task: str, moves: dict[str, list[str]]) -> bool:
     needs it and is not in ``moves``. With ``moves`` every live one is, and an ended one waits for
     nothing."""
     return bool(st.open_descendants(task)) or any(
-        task in o.needs and not o.removed and o.id not in moves and not (moves and o.terminal)
-        for o in st.items.values()
+        task in o.needs and o.id not in moves and not (moves and o.terminal)
+        for o in st.live_items()
     )
 
 
