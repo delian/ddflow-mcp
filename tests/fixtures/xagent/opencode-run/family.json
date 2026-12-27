@@ -43,6 +43,9 @@
         "usage",
         {
           "tokens": 1234,
+          "input_tokens": 1000,
+          "output_tokens": 234,
+          "reasoning_tokens": 0,
           "cost": 0.0042
         }
       ]
