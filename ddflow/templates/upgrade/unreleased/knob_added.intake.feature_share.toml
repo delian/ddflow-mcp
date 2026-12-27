@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.feature_share"
+new = "8"
+why = "How many lines the feature section of `ddflow plan request` keeps for one of another section's when the text is over its budget."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

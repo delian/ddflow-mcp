@@ -496,6 +496,11 @@ knob with its value, source and documentation.
 | Agent MCP config (`.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, …) | shared | How the agent launches ddflow; see [Wiring it into your agent](adoption.md#wiring-it-into-your-agent) | `ddflow adopt --agents …` |
 | `.ddflow/events/` | shared | The source-of-truth log. **Append-only: do not edit.** | the CLI/MCP only |
 
+A value that its setting cannot take (`ttl_s = -5`, `enabled = "maybe"`) stops every command, and the
+refusal names the file's layer and the way out. `ddflow config` runs all the same: it says that the value
+is not in effect, and `ddflow config KEY VALUE` (with `--local` for the machine-local file) replaces it,
+under the guards of every write. A value from the environment is unset or corrected where it is set.
+
 ### Configuration sections (`.ddflow/config.toml`)
 
 | Section | Controls |

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import _cli_helpers
 import pytest
+from _cli_helpers import count_starts, run_cli_each
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
@@ -24,7 +25,8 @@ from ddflow.surfaces.cli import build_parser
 #: Commands that serve or wait forever, or run an external tool for minutes: not a refusal path.
 LONG_RUNNING = {("mcp",), ("wait",), ("ci",), ("tests",), ("gate", "run")}
 BOGUS = "NOPE-bogus"
-TIMEOUT = 60
+#: The commands are asked in this many tests, so that none comes near the time limit of one test.
+PARTS = 4
 
 
 def _leaves(p, path=()):
@@ -58,37 +60,48 @@ def _argv(path, p):
 LEAVES = [(path, _argv(path, p)) for path, p in _leaves(build_parser()) if path not in LONG_RUNNING]
 
 
-def _run(repo, argv):
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-    cmd = [sys.executable, "-m", "ddflow", "--repo", str(repo), "--json", *argv]
-    try:
-        p = subprocess.run(
-            cmd, capture_output=True, text=True, env=env, timeout=TIMEOUT, stdin=subprocess.DEVNULL
-        )
-    except subprocess.TimeoutExpired:
-        return None
-    return p
-
-
-def test_every_command_prints_a_json_body_when_refused(repo):
+@pytest.mark.parametrize("part", range(PARTS))
+def test_every_command_prints_a_json_body_when_refused(repo, monkeypatch, part):
     run_cli(repo, "init")
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda la: _run(repo, la[1]), LEAVES))
+    leaves = LEAVES[part::PARTS]
+    # One process for all of them: a start each, eight at a time in every xdist worker, passed its
+    # 60 s on a busy host and read as a missing body (Bc6f3d0779d).
+    # A command that blocks or kills the process is the last one named in the failure.
+    starts = count_starts(monkeypatch)
+    results = run_cli_each(repo, [["--json", *argv] for _path, argv in leaves])
+    assert len(starts) == 1
     bad = []
-    for (_path, argv), p in zip(LEAVES, results, strict=True):
-        if p is None:
-            bad.append(f"{' '.join(argv)}: timed out")
-            continue
-        if p.returncode in (0,) and not p.stdout.strip():
+    for (_path, argv), (code, out, err) in zip(leaves, results, strict=True):
+        if code == 0 and not out.strip():
             continue  # a command with nothing to say on success
-        if p.stderr.lstrip().startswith("usage:"):
+        if err.lstrip().startswith("usage:"):
             continue  # the parser refused the line, before any command ran
         try:
-            json.loads(p.stdout)
+            json.loads(out)
         except ValueError:
-            if p.returncode != 0 or p.stdout.strip():
-                bad.append(f"{' '.join(argv)}: rc={p.returncode} stdout={p.stdout[:60]!r}")
+            if code != 0 or out.strip():
+                bad.append(f"{' '.join(argv)}: rc={code} stdout={out[:60]!r}")
     assert not bad, "no JSON body on:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("blocks", [False, True], ids=("ends the process", "blocks"))
+def test_a_command_that_never_answers_is_named(repo, monkeypatch, blocks):
+    """The commands share a process, so the one that kills or blocks it must be told apart."""
+    real = "from ddflow.surfaces.startup import main"
+    child = "import os\ndef main(argv):\n    if argv[-1] == 'second': os._exit(7)"
+    assert real in _cli_helpers._EACH
+    monkeypatch.setattr(_cli_helpers, "_EACH", _cli_helpers._EACH.replace(real, child))
+    run = subprocess.run
+
+    def cut_off(cmd, **kw):  # what `run` raises at its limit, without waiting for one
+        p = run(cmd, **kw)
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"], p.stdout, p.stderr)
+
+    if blocks:
+        monkeypatch.setattr(subprocess, "run", cut_off)
+    with pytest.raises(AssertionError, match="did not finish" if blocks else "exit 7") as told:
+        run_cli_each(repo, [["first"], ["second"], ["third"]])
+    assert re.findall(r"started: --repo \S+ (\w+)", str(told.value)) == ["first", "second"]
 
 
 @pytest.mark.parametrize(

@@ -1,2 +1,0 @@
-[exempt]
-"ddflow/api/setup/upgrade_live.py:REASON_CHARS" = 'a structural bound on text taken from a record file into one line of output (r-bounded-everything), not a workload setting'
