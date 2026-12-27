@@ -176,17 +176,25 @@ def _untold(ours: list[str], base: list[str], theirs: list[str], name: Name) -> 
     return lost or any(map(repeated, (ours, base, theirs)))
 
 
+def _clash(ours: list[str], base: list[str], theirs: list[str], name: Name) -> bool:
+    """Whether each side added its own row and only a value makes them one. Two rows of one `marked`
+    name are one row, which stays ours."""
+    mine, was, now = (_keyed(x, name) for x in (ours, base, theirs))
+    both = [k for k in mine if k in now and k not in was and not k[0].startswith("| `")]
+    return any(mine[k] != now[k] for k in both)
+
+
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool, heads: set[str]) -> str:
     """A hunk both sides wrote in a generated block, merged by `_merged_rows`. A conflict is left of
     text that cannot be (`_untold`), and of rows and text at one place, whose order cannot be told
-    unless the text below the rows is the same. ``heads`` are the lines at the top of a table."""
+    unless the text below the rows is the same, and of two new rows that `_clash`. ``heads`` are the lines at the top of a table."""
     sides = [x.splitlines(keepends=True) for x in m.groups()]
     rows = [[x for x in side if x.startswith("|")] for side in sides]
     text = [[x for x in side if not x.startswith("|")] for side in sides]
     if not any(rows):
         if not _untold(*text, name):
             return "".join(_merged_rows(*text, name))
-    elif all(sides[n] == rows[n] + text[0] for n in (0, 2)):
+    elif all(sides[n] == rows[n] + text[0] for n in (0, 2)) and not _clash(*rows, name):
         out = _merged_rows(*rows, name)
         if in_order:
             top = [x for x in out if x.rstrip("\n") in heads]
@@ -233,9 +241,12 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
     if base and tops[0] == tops[1]:
         flags = ("--diff3", "-L", "ours", "-L", "base", "-L", "theirs")
         code, out = _merge_file((o.encode(), b.encode(), t.encode()), *flags)
+    if code < 0 and o == t:
+        return ours
     if code < 0:
-        (mine, end), their = o.rsplit("\n", 1), t.rsplit("\n", 1)[0]
-        return f"{head}\n<<<<<<< ours\n{mine}\n=======\n{their}\n{_LAST}{end}"
+        end = o.rsplit("\n", 1)[-1]
+        mine, their = (x[: x.rfind("\n") + 1] for x in (o, t))  # "" of an empty block
+        return f"{head}\n<<<<<<< ours\n{mine}=======\n{their}{_LAST}{end}"
     name = _identity((o, b, t))
     rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
     hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=set(tops[0]))

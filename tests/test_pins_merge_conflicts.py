@@ -219,3 +219,26 @@ def test_the_merge_says_it_too(tmp_path, capsys):
         files.append(str(tmp_path / name))
     assert PM.merge_driver(files) == 1
     assert "`ddflow pins regenerate`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "base", ["", "<!-- ddflow:begin T sha=0 -->\nOld.\n<!-- ddflow:end T -->\n"]
+)
+def test_an_empty_block_breaks_nothing(base):
+    empty = [f"<!-- ddflow:begin T ddflow={v} -->\n<!-- ddflow:end T -->\n" for v in (1, 2)]
+    out, conflicted = T.merge_pin_text(empty[0].encode(), base.encode(), empty[1].encode())
+    assert (out.decode(), conflicted) == (empty[0], False)  # both say the same: nothing
+    full = _text("Words.")
+    for ours, theirs in ((empty[0], full), (full, empty[0])):
+        out, conflicted = T.merge_pin_text(ours.encode(), b"", theirs.encode())
+        assert conflicted and b"Words." in out
+        assert CF.settle("README.md", out.decode()).text == ours
+
+
+def test_two_new_rows_that_only_a_number_makes_one_are_a_conflict():
+    """`a` is there twice, so its number names a row: 9 is not one row for that."""
+    base = [*HEAD, "| `a` | 1 |", "| `f` | 2 |"]
+    ours, theirs = ["| `y` | 9 |", "| `a` | 7 |"], ["| `h` | 9 |"]
+    three = (_text(*base, *more) for more in (ours, [], theirs))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert conflicted and all(x in out.decode() for x in ours + theirs)
