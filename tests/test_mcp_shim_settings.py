@@ -237,6 +237,23 @@ def test_a_connection_is_not_told_of_what_it_was_not_offered(tmp_path):
     assert a.enabled, "a server that does not say: the setting decides"
 
 
+@pytest.mark.parametrize("why", ["setting", "initialize"])
+def test_a_notice_that_waits_is_dropped_when_announcing_ends(tmp_path, why):
+    """A notice is held a moment, to send one for a burst. What changed by then counts."""
+    shim, a = initialized(tmp_path, True)
+    a.modern = False
+    a.request()
+    assert a.quiet is not None
+    if why == "setting":
+        greet(shim, {"announce": 0})
+    else:
+        a.offered = False
+    shim.out.truncate(0)
+    a.flush()
+    assert "list_changed" not in shim.out.getvalue()
+    assert a.quiet is None and a.cap is None and a.wait is None and not a.watching
+
+
 @pytest.mark.parametrize("offered", [True, False, None])
 def test_a_restart_in_place_carries_what_was_offered(tmp_path, offered):
     old, _a = initialized(tmp_path, offered)

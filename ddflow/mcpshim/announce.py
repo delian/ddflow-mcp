@@ -312,7 +312,7 @@ class Announcer:
             if self.quiet is None and self.cap is None:
                 return  # the other timer already flushed this burst
             self.quiet = self.cap = None
-            if self.send():
+            if self.enabled and self.send():  # (it may have ended since it was asked for)
                 if self.wait is not None:
                     self.wait.cancel()  # a window left by the previous notification
                 self.watching, self.unacknowledged = True, False

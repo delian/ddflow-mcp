@@ -1,2 +1,2 @@
-bytes = 3957
+bytes = 4020
 reason = "A changed shim setting reaches the next connection, and turning the automatic restart off reaches a running one"
