@@ -98,6 +98,11 @@ def prefix_digests(directory: Path, cursor: Cursor) -> dict[str, str]:
     return {n: _prefix(directory / n, seen.end) for n, seen in cursor.items()}
 
 
+def unchanged(directory: Path, cursor: Cursor) -> bool:
+    """Whether every shard of ``cursor`` is still the file that was read for it."""
+    return all(_sig((directory / n).lstat()) == seen.sig for n, seen in cursor.items())
+
+
 def _prefix(path: Path, end: int) -> str:
     with path.open("rb") as fh:
         return hasher(fh.read(end)).hexdigest()

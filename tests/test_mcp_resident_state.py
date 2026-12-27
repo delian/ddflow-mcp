@@ -93,6 +93,32 @@ def test_an_earlier_line_that_changed_before_the_file_grew_is_seen(server, proje
     assert _title(server) == "TASK 1"
 
 
+def test_a_file_rewritten_between_two_looks_at_it_is_not_taken_for_what_was_read(
+    project, monkeypatch
+):
+    """An append was read; before its hash was taken the file was rewritten, and then it grew."""
+    log = EventLog(project, "w1")
+    log.append("task.added", "T8", {"title": "filler " * 60})
+    view = logview._View(log, kept=True)
+    log.append("task.added", "T9", {"title": "filler " * 60})
+    real, asked = logview.prefix_digests, []
+
+    def rewritten(directory, cursor):
+        asked.append(cursor)
+        if len(asked) == 2:  # the old beginning was compared; now the new one is hashed
+            raw = log.shard.read_bytes()
+            with log.shard.open("r+b") as f:
+                f.write(raw.replace(b'"task 1"', b'"TASK 1"'))
+        return real(directory, cursor)
+
+    monkeypatch.setattr(logview, "prefix_digests", rewritten)
+    held = view.catch_up(log)
+    monkeypatch.setattr(logview, "prefix_digests", real)
+    log.append("task.added", "T10", {"title": "after"})
+    assert len(asked) == 2
+    assert not (held and view.catch_up(log)), "it holds a line the file no longer has"
+
+
 def test_a_call_leaves_nothing_behind_for_the_next_one(server, project):
     """Every read tool that uses the held State, twice: the State is still what a fold gives."""
     from ddflow.surfaces.mcp import _resident

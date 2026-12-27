@@ -28,7 +28,7 @@ from ..core.events import Event
 from ..core.ids import taken
 from ..core.model import State, adopted_ids, extend, fold, strict_refuses
 from ..infra.log import EventLog
-from ..infra.log._catchup import Cursor, appended, capture, prefix_digests
+from ..infra.log._catchup import Cursor, appended, capture, prefix_digests, unchanged
 
 T = TypeVar("T")
 
@@ -84,6 +84,8 @@ class _View:
             if any(self.digests[n] != d for n, d in prefix_digests(log.dir, old).items()):
                 return False
             self.digests |= prefix_digests(log.dir, grew)
+            if not unchanged(log.dir, grew):
+                return False  # written to since it was read: the hash may be of other bytes
         except OSError:
             return False
         return True
