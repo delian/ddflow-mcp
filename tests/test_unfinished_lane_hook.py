@@ -9,18 +9,23 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
 
 from ddflow.api import setup as API
+from ddflow.config import Config
 from ddflow.core import continuation as C
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
 from ddflow.services import claudehooks as CH
 from ddflow.services import harnessreg as HR
 from ddflow.services import hook_callers as HC
 from ddflow.services import hookwriters as HW
 from ddflow.services import upgrade_plan as UP
+from ddflow.services import waiting as WG
 
 GOVERNS = ("ddflow/api/setup/hooks_continuation.py",)
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,8 +77,6 @@ def test_an_unfinished_lane_is_asked_once(proj):
 def test_off_is_the_default_and_asks_nobody(proj):
     run_cli(proj, "config", KEY, "off", "--local")
     assert ends(proj)[0] == {}
-    from ddflow.config import Config
-
     assert Config().continuation.unfinished_lane == "off"
 
 
@@ -117,6 +120,19 @@ def test_a_lane_whose_gate_runs_is_let_go(proj, monkeypatch):
     assert run().data["stdout"] == ""
     monkeypatch.setattr("ddflow.services.gates.running.running_since", lambda _r: lambda _i: 0.0)
     assert "block" in run().data["stdout"]
+
+
+def test_a_lane_queued_for_another_lanes_files_is_let_go(proj):
+    """It holds L-1 and asked for one file more, which lane-b holds: that wait is on record."""
+    run_cli(proj, "task", "add", "B-1", "--title", "other", "--globs", "src/z/*.py")
+    assert run_cli(proj, "claim", "B-1", "--no-worktree", agent="lane-b")[0] == 0
+    out = run_cli(proj, "update", "L-1", "--add-globs", "src/z/a.py", agent=LANE)
+    st = fold(EventLog(proj).read_all(), strict=False)
+    waits = [(w.item, w.holder) for w in WG.waiters(st, Config.load(proj), time.time())]
+    assert waits == [("L-1", LANE)], out
+    assert ends(proj)[0] == {}
+    assert run_cli(proj, "release", "B-1", agent="lane-b")[0] == 0
+    assert ends(proj)[0]["decision"] == "block", "the wait is over"
 
 
 def test_the_other_lanes_item_is_not_its_own(proj):
