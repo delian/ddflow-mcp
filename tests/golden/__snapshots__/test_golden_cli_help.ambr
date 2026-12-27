@@ -1924,7 +1924,7 @@
   
   positional arguments:
     event              the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact,
-                       stop, session_end
+                       stop, subagent_stop, session_end
   
   options:
     -h, --help         show this help message and exit
