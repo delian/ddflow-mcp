@@ -20,6 +20,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -65,11 +66,14 @@ class Profile:
         self.config, self.began = config, time.monotonic()
         self.starts = self.repos = 0
         self.tests: dict[str, dict] = {}
-        popen, profile = subprocess.Popen.__init__, self
+        popen, profile, lock = subprocess.Popen.__init__, self, threading.Lock()
 
         def counted(proc, args, *rest, **kwargs):
             popen(proc, args, *rest, **kwargs)
-            profile.starts += _starts_ddflow(args)  # only a process that did start
+            # Only a process that did start, and only when `args` says what it runs.
+            if _starts_ddflow(args) and not (kwargs.get("executable") or kwargs.get("shell")):
+                with lock:  # tests start processes from threads
+                    profile.starts += 1
 
         self._popen, subprocess.Popen.__init__ = popen, counted
 

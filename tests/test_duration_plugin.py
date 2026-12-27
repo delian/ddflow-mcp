@@ -91,9 +91,11 @@ def test_a_budget_over_its_limit_is_said_and_fails_only_when_asked(tmp_path):
     assert done.returncode == 1, done.stdout
 
 
-def test_without_the_option_the_plugin_does_nothing(tmp_path):
+def test_without_the_option_the_plugin_does_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--duration-report")  # the outer run's, not ours
     (tmp_path / "test_other.py").write_text(OTHER)
-    env = {**os.environ, "PYTHONPATH": str(HERE)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env["PYTHONPATH"] = str(HERE)
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "_duration_plugin", str(tmp_path)],
         capture_output=True,
@@ -199,3 +201,32 @@ def test_a_fixture_served_from_the_cache_is_not_counted_as_built(tmp_path):
     (tmp_path / "test_shared.py").write_text(SHARED)
     _, data = _session(tmp_path, "-k", "test_one or test_two")
     assert data["repo_fixtures"] == 1, data
+
+
+ODD = """
+import subprocess, sys, threading
+
+def test_another_program_under_that_name():
+    subprocess.run(["ddflow"], executable=sys.executable, input=b"", check=False)
+    subprocess.run("true", shell=True, check=True)
+
+def test_starts_from_threads():
+    def go():
+        for _ in range(3):
+            subprocess.run([sys.executable, "-m", "ddflow"], check=True)
+
+    threads = [threading.Thread(target=go) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+"""
+
+
+def test_another_executable_is_not_a_start_and_threads_lose_none(tmp_path):
+    (tmp_path / "test_odd.py").write_text(ODD)
+    done, data = _session(tmp_path, "-k", "under_that_name or from_threads")
+    by_id = {t["id"].rsplit("::", 1)[1]: t["ddflow_starts"] for t in data["tests"]}
+    assert by_id == {"test_another_program_under_that_name": 0, "test_starts_from_threads": 18}, (
+        by_id
+    )
