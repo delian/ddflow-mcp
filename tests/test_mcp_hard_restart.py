@@ -213,7 +213,8 @@ def test_a_call_on_the_current_worker_is_finished_first(client, tmp_path):
     c.call()
     c.new_code()
     go = tmp_path / "go"
-    held = c.send("tools/call", hold=str(go), note=RS.METHOD)
+    c.asks()
+    held = c.send("tools/call", hold=str(go))
     time.sleep(LONG_ENOUGH)
     ping = c.send("ping")
     assert c.recv(timeout=5)["id"] == ping, "the shim must not stand still while it waits"
@@ -269,7 +270,7 @@ def test_files_written_during_the_replacement_are_waited_for(client, tmp_path):
 
 
 def test_code_that_changed_after_its_check_is_not_started(client, tmp_path):
-    c, go = draining(client, tmp_path)
+    c, go = draining(client, tmp_path, RS.AUTO)
     c.new_code("import json\n", "import json\n)\n")  # broken, after the check passed
     go.write_text("")
     c.said("the old shim keeps serving")
@@ -313,8 +314,10 @@ def test_off_leaves_the_reading_and_the_shim_alone(client):
     time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}
     assert DONE not in c.err.read_text()
-    c.call(note=RS.METHOD)
-    c.said("hard restart is off")
+    c.asks()
+    c.call()
+    time.sleep(LONG_ENOUGH)
+    assert c.call("ping") == {} and "hard restart" not in c.err.read_text()
     assert SH.DEFAULTS["hard_restart"] == RS.OFF
 
 
@@ -325,7 +328,8 @@ def test_on_upgrade_restarts_only_when_asked(client):
     c.call()
     time.sleep(LONG_ENOUGH)
     assert c.call("ping") == {}, "a change alone restarts nothing"
-    c.call(note=RS.METHOD)
+    c.asks()
+    c.call()
     c.said(DONE)
     assert c.call("ping") == {"new": True}
 
@@ -344,10 +348,26 @@ def test_auto_works_with_the_worker_swap_off(client):
 def test_asking_with_nothing_new_changes_nothing(client):
     c = client(RS.ON_UPGRADE)
     pid = c.call()["pid"]
-    c.call(note=RS.METHOD)
+    c.asks()
+    c.call()
     time.sleep(LONG_ENOUGH)
     assert c.call()["pid"] == pid
     assert "hard restart" not in c.err.read_text()
+
+
+def test_a_change_that_was_taken_back_restarts_nothing(client, tmp_path):
+    """It was wanted, a running call held it back, and then there was no reason left."""
+    c, go = client(stale_swap=0), tmp_path / "go"
+    c.call()
+    c.new_code()
+    held = c.send("tools/call", hold=str(go))
+    time.sleep(LONG_ENOUGH)
+    c.new_code(NEW_PING, OLD_PING)
+    time.sleep(LONG_ENOUGH)
+    go.write_text("")
+    assert c.recv()["id"] == held
+    time.sleep(LONG_ENOUGH)
+    assert c.call("ping") == {} and DONE not in c.err.read_text()
 
 
 def test_restarts_are_bounded(client):
