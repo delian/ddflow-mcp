@@ -28,7 +28,7 @@ from ...core import leasesnap as H
 from ...core.admission import new_file_globs, shared_globs
 from ...core.model import DEFAULT_LEASE_TTL_S, fold
 from ...infra.localstore import LocalStore, StoreUnreadable
-from ...infra.log import APPEND_HOOKS
+from ...infra.log import APPEND_HOOKS, EventLog
 from ...infra.log._catchup import since
 
 #: Event kinds that can change who holds what.
@@ -282,6 +282,24 @@ def _discard(store: LocalStore) -> None:
                 schema=H.DOC_SCHEMA,
                 derived=True,
             )
+
+
+def build_if_missing(repo: Path) -> None:
+    """Write the snapshot from the log when there is NONE (a repository that never had a lease, a
+    fresh clone or container), so the per-edit guard judges from the first edit (Bf128a2319a;
+    operator, Q39f9e551ec). Under the log lock, and looked at again there: of many hooks arriving
+    at once one folds. A torn or stale file is left to the next lease event. Never raises: when it
+    cannot be written (no log here, the knob off, the lock busy) the guard says what it said."""
+    with contextlib.suppress(Exception):
+        if H.read(repo).status != H.MISSING or not (repo / ".ddflow" / "events").is_dir():
+            return
+        cfg = Config.load(repo)
+        if not cfg.locks.snapshot:
+            return
+        log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
+        with log.transaction():
+            if H.read(repo).status == H.MISSING:
+                apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
 
 
 def appended(log: Any, event: Any, before: int, after: int) -> None:

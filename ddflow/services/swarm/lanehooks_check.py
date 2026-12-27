@@ -49,6 +49,7 @@ from ...services import question_route as QR
 from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
+from ...services.leases.snapshot import build_if_missing
 from . import write_place as WP
 from .tool_calls import (
     SHELL_TOOLS,  # noqa: F401 -- re-exported too
@@ -347,6 +348,7 @@ def verdict(
         return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
+    build_if_missing(repo)
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
     if by_tree.refused:
         return REFUSE, f"{by_tree.refused}; {OPTIONS}"
