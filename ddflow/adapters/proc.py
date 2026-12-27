@@ -135,7 +135,7 @@ def marked_ancestor(
     ``(pid, name)``; None when none does. ``top`` ends the walk before it. A process of another user
     cannot be read and is walked past; without a procfs there is nothing to walk."""
     for _ in range(64):  # no real tree is deeper; a loop in a broken procfs ends here
-        st = process_stat(pid, procfs) if pid > 1 and pid != top else None
+        st = process_stat(pid, procfs) if pid > 0 and pid != top else None
         if st is None:
             break
         try:

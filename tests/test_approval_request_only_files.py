@@ -129,6 +129,16 @@ def test_a_child_of_an_unmarked_parent_is_still_a_person(repo):
     assert len(_events(repo, "approval.granted")) == 1
 
 
+@needs_procfs
+def test_a_bound_the_caller_names_in_its_environment_is_not_honoured(repo):
+    """The stripped child is handed ``DDFLOW_ANCESTRY_TOP`` = its marked parent's pid (`_STRIPPED`):
+    a walk that obeyed it would end below the marker and grant."""
+    assert "env['DDFLOW_ANCESTRY_TOP'] = str(os.getpid())" in _STRIPPED
+    got = _below(repo, CLAUDECODE="1")
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert _events(repo, "approval.granted") == []
+
+
 def test_the_walk_over_a_procfs(tmp_path):
     def proc(pid, parent, *env):
         (tmp_path / str(pid)).mkdir()
@@ -145,3 +155,9 @@ def test_the_walk_over_a_procfs(tmp_path):
     (tmp_path / "20" / "environ").unlink()  # unreadable: walked past, not an answer
     assert AP.marked_ancestor(30, names, procfs=tmp_path) == (10, "CLAUDECODE")
     assert AP.marked_ancestor(30, names, procfs=tmp_path / "none") is None
+    # a harness can be pid 1 (a container): it is read, and nothing above it is
+    proc(1, 0, "CLAUDECODE=1")
+    proc(40, 1)
+    assert AP.marked_ancestor(40, names, procfs=tmp_path) == (1, "CLAUDECODE")
+    assert AP.marked_ancestor(1, names, procfs=tmp_path) == (1, "CLAUDECODE")
+    assert AP.marked_ancestor(40, names, top=1, procfs=tmp_path) is None
