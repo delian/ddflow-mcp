@@ -55,6 +55,8 @@ class Entry:
     reconnect: str = "unknown"
     http_404: str = "unknown"
     harness: str = ""  # the ddflow/harnesses/<id>.toml of the same agent
+    prefix: str = ""  # how a name that ends with the server's begins: whose it is, not what it does
+    of: str = ""  # the key of its agent's main row, when it is not that one
     debounce: tuple[float, float] | None = None  # (quiet s, longest hold s) for list_changed
 
 
@@ -190,6 +192,7 @@ ENTRIES: tuple[Entry, ...] = (
         "2026-12-27",
         f"{_M}: QwenLM/qwen-code: v0.31.0 and later honour it, older ones do not",
         harness="qwen",
+        prefix="qwen-cli-mcp-client-",
     ),
     _e(
         "qwen-code-mcp-client",
@@ -200,6 +203,7 @@ ENTRIES: tuple[Entry, ...] = (
         "2026-12-27",
         f"{_M}: QwenLM/qwen-code v0.30.0: no handler under this name; newer ones send another: unknown",
         names=("qwen-code-mcp-client",),
+        of="qwen-code",
         reconnect="respawn+relist",
         http_404="reinit+retry",
     ),
@@ -343,10 +347,6 @@ ENTRIES: tuple[Entry, ...] = (
     ),
 )
 
-#: The client of a Qwen Code session: its name ends with the server's, so no row can hold it.
-QWEN_SESSION = "qwen-cli-mcp-client-"
-#: A row that is not its agent's own, as the agent's other versions behave differently.
-_SAME_AGENT = {"qwen-code-mcp-client": "qwen"}
 _BY_NAME = {n: e for e in ENTRIES for n in (e.key, *e.names)}
 
 
@@ -358,10 +358,13 @@ def by_harness(harness_id: str) -> Entry | None:
 
 def harness_of(name: str) -> str:
     """The descriptor id of the agent a client of this name belongs to, "" when none is known."""
-    if _name({"name": name}).startswith(QWEN_SESSION):
-        return "qwen"
-    entry = lookup({"name": name})
-    return entry.harness or _SAME_AGENT.get(entry.key, "") if entry else ""
+    sent = _name({"name": name})
+    entry = lookup({"name": name}) or next(
+        (e for e in ENTRIES if e.prefix and sent.startswith(e.prefix)), None
+    )
+    if entry is not None and entry.of:
+        entry = _BY_NAME[entry.of]
+    return entry.harness if entry else ""
 
 
 def version_tuple(text: object) -> tuple[int, ...] | None:
