@@ -64,7 +64,7 @@ def test_a_conflict_in_a_file_with_windows_line_ends_is_one(tmp_path):
     assert conflicted and T.to_regenerate(out.decode().replace("\r\n", "\n"))
     (tmp_path / "README.md").write_bytes(out)
     (settled,) = CF.settle_files(tmp_path, ["README.md"])  # as `pins regenerate` reads it
-    assert settled.refused == [] and settled.text == three[0]
+    assert settled.refused == [] and settled.text.encode() == _crlf(three[0])
 
 
 @pytest.mark.parametrize("failing", [1, 2], ids=["the prose", "the block"])

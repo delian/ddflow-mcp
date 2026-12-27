@@ -78,7 +78,8 @@ _SNAKE = re.compile(r"_*[A-Za-z][A-Za-z0-9]*(?:_+[A-Za-z0-9]+)+")
 _CAMEL = re.compile(r"[a-z]+(?:[A-Z][a-z0-9]*)+")
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_CORPUS_FLAG = re.compile(r"(?<![\w-])--[a-z](?:[a-z0-9-]*[a-z0-9])?")
+#: The look behind stands after the dashes, so that the search can jump to them.
+_CORPUS_FLAG = re.compile(r"--(?<![\w-]--)[a-z](?:[a-z0-9-]*[a-z0-9])?")
 _QUOTED = re.compile(r"""["']([a-z][a-z0-9-]*)["']""")
 #: A file that registers command-line verbs (argparse, click, typer, cobra, commander). Only
 #: the quoted strings and function names of such files can be a verb: `"setup"` is quoted all
