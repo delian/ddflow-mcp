@@ -121,8 +121,8 @@ family = "opencode-process"
 kind = "descriptor"
 field = "hooks.lane_denied_tools"
 verdict = "intended"
-values = { kilo = "[\"schedule_wakeup\", \"question\"]", opencode = "[\"question\", \"automation_create\", \"automation_resume\"]" }
-why = "Each product's own tools that wait or schedule: Kilo's schedule_wakeup, opencode 2.4.1's tools.automation (create, resume). The question tool is denied for both."
+values = { kilo = "[\"schedule_wakeup\", \"cron_create\", \"question\"]", opencode = "[\"question\", \"automation_create\", \"automation_resume\"]" }
+why = "Each product's own tools that wait or schedule: Kilo's schedule_wakeup and cron_create, opencode 2.4.1's tools.automation (create, resume). The question tool is denied for both."
 
 [[difference]]
 family = "opencode-process"

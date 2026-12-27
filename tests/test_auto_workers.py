@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from types import SimpleNamespace as NS
 
+import pytest
+
+from ddflow.adapters.fakes.host_resources import FakeHostResources
 from ddflow.infra.signals import FakeSource
 from ddflow.services import workers as WK
+
+
+@pytest.fixture(autouse=True)
+def _no_host_quota(monkeypatch):
+    """Sizing reads this host's CPU quota; these tests fake the machine, so it has none."""
+    monkeypatch.setattr(WK, "HostProbe", FakeHostResources)
 
 
 def cfg(workers="auto", lo=1, hi=48, marks=None):
