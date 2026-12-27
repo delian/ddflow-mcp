@@ -186,13 +186,13 @@ def test_the_answer_needs_no_other_module_of_the_package(package, torn, repo):
         ("status --json", True),
         ("--j status", True),
         ("status --", False),
-        ("job run -- tool --json", False),
-        ("--json job run -- tool", True),
+        ("-- status --json", True),
+        ("task -- list --json", True),
+        ("job run -- tool --json", True),  # not ours, but nothing can tell: rather one too many
         ("status --job x", False),
-        ("status -- --j", False),
     ],
 )
-def test_json_is_asked_for_before_the_end_of_the_options(line, asked):
+def test_a_json_flag_anywhere_asks_for_a_body(line, asked):
     assert startup._wants_json(line.split()) is asked
 
 

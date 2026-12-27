@@ -42,9 +42,10 @@ def _is_hook(typed: list[str]) -> bool:
 
 
 def _wants_json(typed: list[str]) -> bool:
-    """Is `--json`, or a prefix argparse takes for it, among the words before a bare `--`?"""
-    own = typed[: typed.index("--")] if "--" in typed else typed
-    return any(word.startswith("--j") and "--json".startswith(word) for word in own)
+    """Is `--json`, or a prefix argparse takes for it, among the words? Anywhere, as `cli._parsed` has
+    it: a `--` may stand before our own words (`ddflow -- status --json`) or before a command to run,
+    and no parser can tell now. A body nobody asked for harms less than one that is missing."""
+    return any(word.startswith("--j") and "--json".startswith(word) for word in typed)
 
 
 def _ours(exc: BaseException, root) -> bool:
