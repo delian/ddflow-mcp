@@ -11,7 +11,9 @@ Ports and adapters: composes the approval service and `sessions.session_redact`;
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from ...core import outcome as O
 from ...services import identity as ID
@@ -38,19 +40,22 @@ def redact_recorded(
     agent: str = "",
 ) -> O.Outcome:
     """Redact ``field`` of an event that is not committed yet; an agent spends an approval."""
+    spend = None
     if ID.agent_marker(agent):
-        refused = _asked(Path(repo), event_id, field, reason, approval, agent)
-        if refused is not None:
-            return refused
-    out = session_redact(repo, event_id, field=field, reason=reason, agent=agent)
+        got = _asked(Path(repo), event_id, field, reason, approval, agent)
+        if isinstance(got, O.Outcome):
+            return got
+        spend = got
+    out = session_redact(repo, event_id, field=field, reason=reason, agent=agent, spend=spend)
     return O.ok(VERB, **out.data, remains=REMAINS) if out.exit == O.OK else out
 
 
 def _asked(
     repo: Path, event_id: str, field: str, reason: str, approval: str, agent: str
-) -> O.Outcome | None:
-    """The refusal of an agent without the operator's approval of exactly this redaction, or None.
-    What could never be redacted is refused first, so that nobody is asked for it."""
+) -> O.Outcome | Callable[[Any], O.Outcome | None] | None:
+    """The refusal of an agent that brings no approval, else what spends the one it brings: called
+    once nothing stands in the way of the rewrite any more, it answers a refusal or None. What
+    could never be redacted is refused first, so that nobody is asked for it."""
     log, cfg, _st = _load(repo, agent)
     event = log._find_event(event_id)
     if event is None or field not in event.data:
@@ -67,5 +72,9 @@ def _asked(
         args={"kind": event.kind, "session": event.subject},
         state=content_digest(f"{event_id}:{field}"),
     )
-    decided = CN.operator_gate(log, cfg, canon, approval_id=approval, reason=reason, auto=False)
-    return None if decided.ok else O.refused(VERB, decided.message, id=event_id)
+
+    def decide(where: Any) -> O.Outcome | None:
+        got = CN.operator_gate(where, cfg, canon, approval_id=approval, reason=reason, auto=False)
+        return None if got.ok else O.refused(VERB, got.message, id=event_id)
+
+    return decide if approval and approval != CN.REQUEST else decide(log)

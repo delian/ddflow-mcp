@@ -1,2 +1,2 @@
-bytes = 5226
+bytes = 5961
 reason = "the command that redacts a recorded session event; the redaction code existed but no command reached it"

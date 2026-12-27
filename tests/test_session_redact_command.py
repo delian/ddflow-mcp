@@ -14,6 +14,10 @@ import pytest
 from conftest import run_cli
 from test_config_guard_operator import _answer
 
+from ddflow.api.knowledge import sessions
+from ddflow.api.knowledge.event_redact import redact_recorded
+from ddflow.core import outcome as O
+
 SECRET = "zanzibar-long-example"
 OK, FAIL, REFUSED = 0, 1, 3
 
@@ -79,6 +83,30 @@ def test_an_agent_needs_the_operators_approval(proj):
     _answer(proj, asked[1])
     code, said = _redact(proj, event, "--approval", asked[1], agent="lane-a")
     assert code == OK and _holds_it(proj) == [], said
+
+
+def test_a_redaction_that_fails_leaves_the_approval_unspent(proj, monkeypatch):
+    """git may commit the event between the first check and the rewrite: the operator is not to
+    be asked twice for what they allowed once."""
+    event = _prompt(proj)
+    _code, said = _redact(proj, event, "--reason", "x", "--approval", "request", agent="lane-a")
+    asked = re.search(r"approval (Q[0-9a-f]+) requested", said)[1]
+    _answer(proj, asked)
+    real = sessions._check_uncommitted_shards
+
+    def committed_meanwhile(root, shards, event_id, *, with_history):
+        if with_history:
+            return real(root, shards, event_id, with_history=True)
+        return O.refused("session.redacted", "committed meanwhile", id=event_id)
+
+    with monkeypatch.context() as m:
+        m.setattr(sessions, "_check_uncommitted_shards", committed_meanwhile)
+        out = redact_recorded(proj, event, approval=asked, agent="lane-a")
+    assert out.exit == REFUSED and "committed meanwhile" in out.reason and _holds_it(proj)
+    code, said = _redact(proj, event, "--approval", asked, agent="lane-a")
+    assert code == OK and _holds_it(proj) == [], said
+    code, said = _redact(proj, _prompt(proj), "--approval", asked, agent="lane-a")
+    assert code == REFUSED, "one approval, one redaction"
 
 
 def test_an_approval_is_for_one_event(proj):
