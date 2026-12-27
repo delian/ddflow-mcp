@@ -159,6 +159,8 @@ def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
     live one, or one that comes meanwhile, is not (OSError). It is bound under a name of its own and linked to
     its place, which replaces nothing; all of it in ONE folder, whatever is at that path by then, and one
     listener at a time (`_alone`)."""
+    if not path.name:
+        raise OSError(errno.EINVAL, f"{str(path)!r} names no socket file")
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         folder = open_folder(path.parent)

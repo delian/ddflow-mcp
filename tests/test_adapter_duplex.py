@@ -295,6 +295,14 @@ def test_a_live_listener_too_busy_to_answer_keeps_its_place(tmp_path):
     busy.close()
 
 
+@pytest.mark.parametrize("address", ["", ".", "/"])
+def test_an_address_without_a_file_name_is_refused_and_opens_nothing(monkeypatch, address):
+    monkeypatch.setattr(D, "open_folder", lambda p: pytest.fail("a folder was opened"))
+    monkeypatch.setattr(D.socket, "socket", lambda *a: pytest.fail("a socket was made"))
+    with pytest.raises(StreamError, match="no socket file"):
+        UnixEndpoint().listen(address)
+
+
 def test_a_file_that_has_the_private_name_already_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(D.secrets, "token_hex", lambda n: "taken")
     other = tmp_path / ".taken"
