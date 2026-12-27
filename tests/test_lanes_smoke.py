@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 
 from ddflow.core.events import Event
+from ddflow.services.engines import stream_map
 from ddflow.services.engines.safety import Limits
+from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import smoke as S
 from ddflow.services.swarm import lanehooks_check as CK
 
@@ -425,3 +427,13 @@ def test_a_guard_message_shared_by_two_errors_does_not_excuse_both():
     line = execute(calls, "ddflow lane hook: outside the item's lease globs; also: bad arguments")
     assert [c[2] for c in named(line)] == [S.BAD, S.BAD]
     assert [c[2] for c in named(execute(calls[:1], "ddflow lane hook: no"))] == [S.GUARDED]
+
+
+def test_entries_that_are_not_calls_do_not_use_up_the_nested_cap():
+    line = json.loads(execute([CLAIM], result("claim")))
+    calls = line["part"]["state"]["metadata"]["metadata"]["toolCalls"]
+    calls[:0] = ["noise"] * Limits().max_expand
+    assert named(json.dumps(line)) == [("claim", "", S.OK)]
+    rules = stream_map.parse_rules(list(OC.STREAM_RULES))
+    events = list(stream_map.map_stream([json.dumps(line)], rules))
+    assert [e.fields["name"] for e in events] == ["execute", "ddflow.ddflow_claim"]

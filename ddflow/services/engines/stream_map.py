@@ -190,10 +190,10 @@ def _nested(rule: Rule, raw: dict, limits: Limits) -> list[Event]:
     items = _dig(raw, rule.expand) if rule.expand else None
     if not isinstance(items, list):
         return []
+    calls = [item for item in items if isinstance(item, dict)]  # then capped: noise costs none
     return [
         Event("tool", {**_pick(item, rule.expand_fields, limits), "nested": True})
-        for item in items[: limits.max_expand]
-        if isinstance(item, dict)
+        for item in calls[: limits.max_expand]
     ]
 
 

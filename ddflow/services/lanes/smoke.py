@@ -135,8 +135,8 @@ def _calls(part: dict[str, Any], step: int) -> list[Call]:
     """The calls of one ``tool_use`` line: those an ``execute`` made from code, by their real
     names, in place of the ``execute`` that completed; else the line's own tool."""
     nested = _dig({"part": part}, cf.NESTED_CALLS)
-    nested = nested[: SAFE.max_expand] if isinstance(nested, list) else []  # as the stream rule
-    nested = [n for n in nested if isinstance(n, dict)]
+    nested = [n for n in nested if isinstance(n, dict)] if isinstance(nested, list) else []
+    nested = nested[: SAFE.max_expand]  # as the stream rule: what is not a call costs none
     if not nested:
         return [_call(part, step)]
     state = part["state"]
