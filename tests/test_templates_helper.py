@@ -168,3 +168,19 @@ def test_a_link_is_followed_as_the_filesystem_follows_it(tmp_path):
         for name in links:
             (template / name).unlink()
         shutil.rmtree(template / "sub")
+
+
+def test_a_link_loop_is_left_as_it_is_and_a_relative_destination_works(tmp_path, monkeypatch):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    (template / "loop").symlink_to("loop")
+    (template / "link").symlink_to(template / "README.md")
+    try:
+        monkeypatch.chdir(tmp_path)
+        T.installed_project(Path("b"), *STEPS)
+        assert os.readlink(tmp_path / "b" / "loop") == "loop"
+        assert (tmp_path / "b" / "link").resolve() == (tmp_path / "b" / "README.md").resolve()
+    finally:
+        (template / "loop").unlink()
+        (template / "link").unlink()
