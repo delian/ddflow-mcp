@@ -104,3 +104,17 @@ def test_success_fixture_keeps_distinct_ids_per_part_and_step():
     assert len({r["part"]["id"] for r in rows}) == len(rows)  # one id per part
     assert len({r["part"]["messageID"] for r in rows}) == 3  # one message per step
     assert len({r["sessionID"] for r in rows}) == 1
+
+
+def test_an_opencode_2_error_line_keeps_its_message():
+    """B-opencode-stream-error-shape: opencode 2.4.1 puts the message at ``error.message``,
+    Kilo at ``error.data.message``. The line's shape is the one a 401 printed."""
+    line = json.dumps(
+        {
+            "type": "error",
+            "sessionID": "ses_REDACTED",
+            "error": {"type": "provider.auth", "message": "invalid api key", "status": 401},
+        }
+    )
+    (ev,) = stream_map.map_stream([line], stream_map.parse_rules(list(OC.STREAM_RULES)))
+    assert (ev.event, ev.fields) == ("error", {"message": "invalid api key"})

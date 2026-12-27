@@ -126,8 +126,11 @@ STREAM_RULES = (
     # is still running gets its latest prose, with the result's `over` false until the lane ends
     {"when": {"path": "type", "equals": "text"}, "emit": "settled",
      "fields": {"text": "part.text"}},
-    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+    # Kilo (and 1.x) nest the message under `data`; opencode 2.x has it on `error` itself
+    {"when": {"path": "error.data.message", "exists": True}, "emit": "error",
      "fields": {"message": "error.data.message"}},
+    {"when": {"path": "type", "equals": "error"}, "emit": "error",
+     "fields": {"message": "error.message"}},
 )  # fmt: skip
 
 
