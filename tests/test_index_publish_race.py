@@ -84,6 +84,8 @@ def test_a_search_in_progress_during_the_swap_leaves_the_new_index_whole(
 ):
     """A search wrote to the index it read. One that was not finished when the new file came had
     its write in a `-wal` that then belonged to the new file: "malformed", for every reader."""
+    if not store.fts:
+        pytest.skip("the search is held at its full-text query, which this SQLite has not")
     monkeypatch.setenv("DDFLOW_STORE_INCREMENTAL", incremental)
     reading, swapped = threading.Event(), threading.Event()
     real_query, real_replace, found = _search._fts_query, _projection.replace_path, []
