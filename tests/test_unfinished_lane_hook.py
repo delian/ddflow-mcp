@@ -135,6 +135,25 @@ def test_a_lane_queued_for_another_lanes_files_is_let_go(proj):
     assert ends(proj)[0]["decision"] == "block", "the wait is over"
 
 
+def test_a_lane_whose_own_job_runs_is_let_go(proj, monkeypatch):
+    """`ddflow job run`: the supervisor resumes the lane when the job ends."""
+    monkeypatch.setattr(
+        "ddflow.services.lanes.jobwait.own_live_jobs",
+        lambda _jobs, item, lane: ["job"] if (item, lane) == ("L-1", LANE) else [],
+    )
+    raw = json.dumps({**json.loads(STOPPED.read_text())["stdin"], "agent_id": "sub-1"})
+
+    def reply():
+        out = API.hooks(
+            proj, action="run", event="subagent_stop", harness="claude", stdin=raw, dry_run=True
+        )
+        return out.data["stdout"]
+
+    assert reply() == ""
+    monkeypatch.setattr("ddflow.services.lanes.jobwait.own_live_jobs", lambda *_a: [])
+    assert "block" in reply()
+
+
 def test_the_other_lanes_item_is_not_its_own(proj):
     HC.learn(proj, "sub-2", "ddflow --agent lane-b claim L-9")
     assert ends(proj, "sub-2")[0] == {}
@@ -161,7 +180,9 @@ def test_a_damaged_state_asks_nothing(proj):
     assert ends(proj)[0]
     (kept,) = (proj / ".ddflow" / "local" / "continuation").glob("*sub-1*.json")
     kept.write_text("{")
-    assert ends(proj)[0] == {}
+    got, err = ends(proj)
+    assert got == {} and "unfinished" in err and "could not be read" in err
+    assert kept.read_text() == "{", "it is left for a person to look at"
 
 
 def test_a_dry_run_shows_the_reply_and_forgets_it(proj):
@@ -225,6 +246,15 @@ def test_with_the_setting_off_nobody_is_told_of_a_missing_hook(proj, monkeypatch
     run_cli(proj, "config", KEY, "once", "--local")
     assert planned() == ["hooks:missing:claude:subagent-stop"]
     assert "1 harness hook(s)" in CH.hook_drift_lines(proj, {"claude"})[0]
+
+
+@pytest.mark.parametrize("act", ["flag", "harness"])
+def test_uninstall_does_not_speak_of_a_row_that_was_never_wanted(proj, act):
+    run_cli(proj, "config", KEY, "off", "--local")
+    how = {"claude": True} if act == "flag" else {"harness": "claude"}
+    for action in ("install", "uninstall", "uninstall"):
+        out = API.hooks(proj, action=action, **how)
+        assert "SubagentStop" not in out.data["message"], action
 
 
 def test_uninstall_removes_it_whatever_the_setting_says(proj):

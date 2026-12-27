@@ -66,13 +66,11 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
     msgs: list[str] = []
     # The descriptor decides which rows are this agent's and where they live, as for --harness.
     for h in (s for agent, on in want.items() if on for s in HW.specs(HR.get(agent))):
-        if action != "install":
-            msgs.append(CH.uninstall_spec(repo, h))
-            continue
-        if msg := CH.install_spec(repo, h):
+        add = action == "install"
+        if msg := (CH.install_spec if add else CH.uninstall_spec)(repo, h):
             msgs.append(msg)
         # Said once, after the first hook: every line points where this one does.
-        if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
+        if add and h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
             msgs.append(note)
     return msgs
 

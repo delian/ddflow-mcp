@@ -32,7 +32,7 @@ from . import meters_base as B
 from . import quota_eval as QE
 from .approvals import view as AV
 from .gates import running
-from .lanes import reuse
+from .lanes import jobwait, reuse
 
 STATE_DIR = Path(".ddflow") / "local" / "continuation"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -494,7 +494,7 @@ def unfinished(
 ) -> tuple[C.Inputs, SessionState]:  # fmt: skip
     """What `core.continuation.ask_unfinished` needs of the lane ``agent``, which is the subagent
     ``sub``: the items it holds, without those it was asked about before (`SessionState.offers` of
-    the subagent's own state), those a live gate run or job works on and those whose claim is
+    the subagent's own state), those a live gate run or a job of its own works on and those whose claim is
     queued behind another's files."""
     session = load_state(repo, sub_state(sub))
     since = running.running_since(repo)
@@ -502,7 +502,10 @@ def unfinished(
     held = tuple(
         i
         for i in _held(st, cfg, agent)
-        if i not in session.offers and i not in queued and not since(i)
+        if i not in session.offers
+        and i not in queued
+        and not since(i)
+        and not jobwait.own_live_jobs(st.jobs, i, agent)
     )
     inp = C.Inputs(
         mode=mode_for(cfg, harness, session),

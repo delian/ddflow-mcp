@@ -1,2 +1,2 @@
-bytes = 6940
+bytes = 7289
 reason = "A lane that ends its turn with its item unfinished is asked once what it waits for: a hook event, a setting and the decision, off by default"

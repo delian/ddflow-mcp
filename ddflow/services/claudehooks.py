@@ -244,7 +244,7 @@ def install_spec(repo: Path, h: HookSpec) -> str:
     (`hook_matcher.widen` is the person's). One whose setting is off is taken out; "" when it was
     not there."""
     if not wanted(repo, h):
-        return uninstall_spec(repo, h) if state_spec(repo, h)[0] else ""
+        return uninstall_spec(repo, h)
     matcher = matcher_of(repo, h)
     return install(
         repo,
@@ -263,6 +263,9 @@ def install_spec(repo: Path, h: HookSpec) -> str:
 
 
 def uninstall_spec(repo: Path, h: HookSpec) -> str:
+    """Take `h` out of its settings file; "" for one that is neither there nor wanted."""
+    if not wanted(repo, h) and state_spec(repo, h)[0] is False:
+        return ""
     return uninstall(repo, event=h.event, marker=h.marker, rel=h.file)
 
 

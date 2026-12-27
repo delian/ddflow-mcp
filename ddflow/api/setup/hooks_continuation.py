@@ -202,6 +202,8 @@ def _ask_unfinished(repo: Path, p, plan, *, dry_run: bool) -> str:
         repo, cfg, fold(events, strict=False), agent=lane, sub=sub, harness=plan.harness,
         guard=guard, events=events,
     )  # fmt: skip
+    if session.broken:  # it may hold that this lane was asked
+        raise ValueError(f"what subagent {sub} was asked before could not be read")
     d = CC.ask_unfinished(inp)
     if d.forced and not dry_run:
         CS.record(repo, CS.sub_state(sub), session, d)
