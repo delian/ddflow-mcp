@@ -47,7 +47,7 @@ def _path(target: str, place: str) -> Path:
     here = f"/{place}/"
     for spelt in _HOMES:  # `cd ~/x` before: the place is kept as it was spelt
         if (at := here.rfind(f"/{spelt}")) >= 0 and not _is_there(Path(place)):
-            return HOST.home_dir() / here[at + 1 + len(spelt) :] / target
+            return HOST.home_dir() / here[at + 1 + len(spelt) :].strip("/") / target
     return Path(place) / target
 
 

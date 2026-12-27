@@ -159,6 +159,9 @@ def test_a_pattern_with_too_many_sources_to_look_into_is_not_taken_for_harmless(
 def test_the_place_a_cd_left_is_read_as_the_shell_reads_it(proj, home):
     for place in ("~/.claude", "$HOME/.claude", f"{proj}/~/.claude"):
         assert forbidden_settings.refusal(["rm", "settings.json"], proj, (place,), set()), place
+    for place in ("~", "~/", "$HOME", "$HOME/", "${HOME}//", f"{proj}/~", f"{proj}/~/"):
+        words = ["rm", ".claude/settings.json"]
+        assert forbidden_settings.refusal(words, proj / "x", (place,), set()), place
     odd = proj / "~" / ".claude"  # a directory that is really called that
     odd.mkdir(parents=True)
     assert not forbidden_settings.refusal(["rm", "settings.json"], proj, (str(odd),), set())
