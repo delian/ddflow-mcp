@@ -58,8 +58,14 @@ PATCH_HEADER = re.compile(r"\*\*\* (?:Add File|Update File|Delete File|Move to):
 JS_SPACE = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(
     map(chr, range(0x2000, 0x200B))
 )
-#: In place of the paths of a patch call that names none: refused, never "writes nothing".
-UNREADABLE_PATCH = "<unreadable patch>"
+
+
+class Unreadable(str):
+    """In place of the paths of a patch call that names none: refused, never "writes nothing".
+    Told apart by its type, so no file name a call carries can be taken for it."""
+
+
+UNREADABLE_PATCH = Unreadable("<unreadable patch>")
 
 
 def tool_args(payload: Any) -> dict[str, Any]:

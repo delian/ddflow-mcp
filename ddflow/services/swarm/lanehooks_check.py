@@ -52,7 +52,8 @@ from ...services.leases.model import LeaseError
 from . import write_place as WP
 from .tool_calls import (
     SHELL_TOOLS,  # noqa: F401 -- re-exported too
-    UNREADABLE_PATCH,
+    UNREADABLE_PATCH,  # noqa: F401 -- re-exported too
+    Unreadable,
     known_read_tools,  # noqa: F401 -- re-exported for the callers of this module
     paths_of,
     shell_tools,
@@ -342,7 +343,7 @@ def verdict(
     ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
-    if UNREADABLE_PATCH in paths:
+    if any(isinstance(p, Unreadable) for p in paths):
         return REFUSE, (
             "ddflow: the patch call is refused: no file it writes can be read from it, so it "
             "cannot be checked. Name each file in a `*** Add File: <path>` (or Update File, "

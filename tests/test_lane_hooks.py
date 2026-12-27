@@ -455,3 +455,14 @@ def test_a_patch_that_names_no_file_is_refused_at_both_doors(
     code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
     assert code == CK.REFUSE and "cannot" in err
     assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_file_named_like_the_unreadable_marker_is_judged_as_a_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
+    name = str(CK.UNREADABLE_PATCH)
+    for tool, args in (
+        ("write", {"file_path": name}),
+        ("patch", {"patchText": _patch(f"*** Add File: {name}")}),
+    ):
+        assert _lane_check(tmp_path, monkeypatch, capsys, tool, args)[0] == 0
