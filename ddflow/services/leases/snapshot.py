@@ -299,6 +299,7 @@ def build_if_missing(repo: Path) -> str:
 
     Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold) and the
     snapshot store `apply` writes; this function is in the service layer beside `apply`."""
+    locking = False
     try:
         cfg = Config.load(repo)
         if H.read(repo).status != H.MISSING or not cfg.locks.snapshot:
@@ -306,11 +307,13 @@ def build_if_missing(repo: Path) -> str:
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
             return ""
+        locking = True
         with log.transaction():
+            locking = False  # held: a later timeout is not the lock's
             if H.read(repo).status == H.MISSING:
                 apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
     except TimeoutError:
-        return BUILDING
+        return BUILDING if locking else ""
     except Exception:
         return ""
     return ""

@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import pytest
 from _cli_helpers import run_cli
-from _templates import installed_project
+from _templates import installed_project, new_git_repo
 
 from ddflow.core import leasesnap as H
 from ddflow.infra.log import EventLog
+from ddflow.services.leases import snapshot as SNAP
 from ddflow.services.swarm import lanehooks_check as CK
 
 
@@ -69,8 +70,9 @@ def test_a_torn_snapshot_is_not_rebuilt_by_the_guard(repo):
 
 
 def test_a_project_whose_log_is_still_empty_refuses_too(tmp_path):
-    (tmp_path / ".ddflow").mkdir()
-    code, why = _write(tmp_path, "a.txt")
+    root = new_git_repo(tmp_path / "empty")  # a tracked file, `.ddflow` and no event yet
+    (root / ".ddflow").mkdir()
+    code, why = _write(root, "README.md")
     assert code == CK.REFUSE and "holds no live lease" in why, why
 
 
@@ -84,3 +86,19 @@ def test_a_busy_log_lock_refuses_and_says_to_try_again(repo, monkeypatch):
     monkeypatch.setattr(EventLog, "transaction", busy)
     code, why = _write(repo, "a.txt")
     assert code == CK.REFUSE and "try the call again" in why, why
+
+    # a write outside the project is not judged, lock or no lock
+    outside = str(repo.parent / "elsewhere.txt")
+    assert CK.verdict(repo, "bot", [outside], repo, root=repo, project_only=True)[0] == 0
+
+
+def test_a_timeout_that_is_not_the_lock_is_not_called_the_lock(repo, monkeypatch):
+    """A store that times out while writing is a check that could not run: allowed and said."""
+
+    def slow(*_args, **_kwargs):
+        raise TimeoutError("the store timed out")
+
+    _drop_snapshot(repo)
+    monkeypatch.setattr(SNAP, "apply", slow)
+    code, why = _write(repo, "a.txt")
+    assert code == 0 and "not checked" in why, why
