@@ -53,7 +53,6 @@ class _SearchMixin:
         if not terms:  # nothing to rank on, on every machine
             return []
         with closing(self.connect()) as con:
-            self.init(con)
             scan: tuple[list[str], list[dict[str, Any]], list[str]] | None = None
 
             def scanned() -> tuple[list[str], list[dict[str, Any]], list[str]]:
@@ -149,7 +148,6 @@ class _SearchMixin:
 
     def query(self, sql: str, args: tuple = ()) -> list[dict[str, Any]]:
         with closing(self.connect()) as con:
-            self.init(con)
             return [dict(r) for r in con.execute(sql, args)]
 
 
