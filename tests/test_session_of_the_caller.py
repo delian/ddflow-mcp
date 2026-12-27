@@ -103,6 +103,27 @@ def test_a_conversation_that_is_not_open_is_opened(lane, repo, monkeypatch, ende
     assert len(_started(lane, "h-coord-2")) == (2 if ended else 1)
 
 
+@pytest.mark.parametrize("ended", [False, True], ids=["open", "ended"])
+def test_it_does_not_take_an_open_session_of_the_lane_for_that(lane, repo, monkeypatch, ended):
+    _says(monkeypatch, "coord-1")
+    lane.append("session.ended", LANE, {})
+    if ended:
+        EventLog(repo, "coordinator").append("session.ended", COORD, {})
+    assert S.resolve(lane) == (COORD, "harness")
+    assert len(_started(lane, COORD)) == (2 if ended else 1)
+
+
+def test_a_hook_that_fires_twice_does_not_reopen_an_ended_conversation(lane, repo, monkeypatch):
+    _says(monkeypatch, "coord-1")
+    cfg = SR._cfg_of(lane)
+    assert S.capture_prompt(lane, cfg, "", "ship it") == "recorded"
+    EventLog(repo, "coordinator").append("session.ended", COORD, {})
+    assert S.capture_prompt(lane, cfg, "", "ship it") == "duplicate"
+    assert SR._is_ended(lane.read_all(), COORD)
+    assert S.capture_prompt(lane, cfg, "", "and one more thing") == "recorded"
+    assert not SR._is_ended(lane.read_all(), COORD)
+
+
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):
     _says(monkeypatch, "coord-1")
     assert S.resolve(lane, "S-1") == ("S-1", "explicit")

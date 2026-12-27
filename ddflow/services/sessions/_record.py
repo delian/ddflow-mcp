@@ -221,7 +221,7 @@ def _ids(names: Iterable[str]) -> list[str]:
 
 
 def _of_the_caller(
-    log: EventLog, events: list, live: list[str], *, model: str, tool: str
+    log: EventLog, events: list, live: list[str], *, model: str, tool: str, opens: bool
 ) -> tuple[str, str]:
     """The session of ``live``, this agent's open ones, that a write without an id belongs to, or
     ``("", "")``. A command run in another lane's worktree has that lane's identity, so ``live``
@@ -239,7 +239,8 @@ def _of_the_caller(
     # leaves its variable in the environment of the lanes it starts
     own = _ids(here.env.session_id if here is not None and here.env else ())
     if own and here and (not live or live[0].startswith(_HARNESS)):
-        _open(log, events, own[0], model=model, tool=tool or here.id)
+        if opens:
+            _open(log, events, own[0], model=model, tool=tool or here.id)
         return own[0], "harness"
     return (live[0], "latest") if live else ("", "")
 
@@ -258,14 +259,15 @@ _HARNESS = "h-"
 
 
 def resolve(
-    log: EventLog, session_id: str = "", *, model: str = "", tool: str = ""
+    log: EventLog, session_id: str = "", *, model: str = "", tool: str = "", opens: bool = True
 ) -> tuple[str, str]:
     """The session a prompt or note belongs to, and how it was found.
 
     explicit (the caller's id) / harness (the session the prompt hook keys on, named by
     the environment) / latest (this agent's most recently active open session, never the
     conversation of another harness than the caller's) / implicit (nothing open: a new session,
-    marked implicit in its start event). Never empty.
+    marked implicit in its start event). Never empty. ``opens`` False leaves a harness session
+    that is not open to the caller, who opens it once it has something to write.
     """
     if session_id.strip():
         return session_id.strip(), "explicit"
@@ -274,10 +276,9 @@ def resolve(
     literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
     if literal and literal in live:
         return literal, "harness"
-    if live:
-        found = _of_the_caller(log, events, live, model=model, tool=tool)
-        if found[0]:
-            return found
+    found = _of_the_caller(log, events, live, model=model, tool=tool, opens=opens)
+    if found[0]:
+        return found
     sid = new_session_id(_cfg_of(log), events)
     log.append(
         "session.started",
@@ -422,7 +423,7 @@ def capture_prompt(
     clean, n = redact(text, cfg)
     if not clean.strip():  # nothing but a <private> span: no record, no session
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
+    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool, opens=False)[0]
     events = log.read_all()
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
