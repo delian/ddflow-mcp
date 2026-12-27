@@ -26,8 +26,13 @@ def _span(seconds: float) -> str:
 def _state(ln: Lane) -> str:
     """The state; a stopped lane whose run left a `lane.ended` record names its class, not
     "reason unknown"."""
-    if ln.blocked and ln.state in S.ACTIVE:
-        return "waiting"
+    if ln.blocked:
+        # a stopped lane keeps saying it stopped (it needs a resume), and that it waits
+        return "waiting" if ln.state in S.ACTIVE else f"{_stopped_state(ln)}; waiting"
+    return _stopped_state(ln)
+
+
+def _stopped_state(ln: Lane) -> str:
     if ln.end_class and ln.state == S.STOPPED_UNKNOWN:
         return f"stopped ({ln.end_class})"
     if ln.end_class and ln.state == S.STOPPED_ENDED:

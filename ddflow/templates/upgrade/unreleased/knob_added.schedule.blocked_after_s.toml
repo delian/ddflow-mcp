@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "schedule.blocked_after_s"
 new = '600'
-why = "How long an ask or a recorded wait is open before lanes, status and brief show its lane as waiting."
+why = "How long an ask is pending before lanes, status and brief show its lane as waiting."
 impact = "additive"

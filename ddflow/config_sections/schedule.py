@@ -329,7 +329,7 @@ class ScheduleConfig:
     )
     blocked_after_s: int = knob(
         600,
-        doc="Seconds an approval or question, or a recorded wait on another item or locked file, must be open before its lane counts as BLOCKED (default 600; 0: at once). `lanes`, `status` and `brief` show a blocked lane as waiting. A silent lane, a lane running a gate or a job, a quota pause and a parked item are never blocked.",
+        doc="Seconds an approval or question must wait for a person before its lane counts as BLOCKED (default 600; 0: at once); a recorded wait on another item or locked file blocks at once. `lanes`, `status` and `brief` show a blocked lane as waiting. A silent lane, a lane running a gate or a job, a quota pause and a parked item are never blocked.",
         check=int_at_least(0),
     )
     #: `name=capacity` for each physical resource items may declare.

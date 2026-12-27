@@ -4,7 +4,7 @@ A live lease is blocked only when ddflow's records show it:
 
 * an approval or question its holder asked about the item (or a pin re-record it asked for),
   still pending for a person after `[schedule].blocked_after_s`; or
-* a recorded wait on another item or a locked file, as old: a refused widening of the lease
+* a recorded wait on another item or a locked file: a refused widening of the lease
   that still has a holder in its way, or a live `ddflow wait` of the holder.
 
 Nothing else is evidence. A silent or stale lane, a lane running a gate (tests, a review) or a
@@ -100,15 +100,17 @@ def blocked(repo: Path, state, cfg, now: float) -> dict[str, Blocked]:
         it = state.items.get(item)
         if it is None or it.removed or it.terminal or it.paused:
             continue
-        found = [
-            *_asked(state, item, lease.holder, now),
-            *_waited(state, cfg, item, lease.holder, lease, waits, now),
-        ]
-        old = sorted(f for f in found if now - f[0] >= delay)
-        if not old or _working(repo, state, item):
+        asks = _asked(state, item, lease.holder, now)
+        found = sorted(
+            [  # only an ask is given time for its answer: a recorded wait blocks at once
+                *(a for a in asks if now - a[0] >= delay),
+                *_waited(state, cfg, item, lease.holder, lease, waits, now),
+            ]
+        )
+        if not found or _working(repo, state, item):
             continue
-        since, kind, _ = old[0]
-        on = tuple(dict.fromkeys(f[2] for f in old if f[1] == kind))
+        since, kind, _ = found[0]
+        on = tuple(dict.fromkeys(f[2] for f in found if f[1] == kind))
         out[item] = Blocked(item, lease.holder, kind, on, since)
     return out
 

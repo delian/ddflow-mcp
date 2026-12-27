@@ -18,6 +18,9 @@ from ddflow.services import lane_blocked as LBL
 from ddflow.services import waiting as WG
 from ddflow.services import waits as WT
 from ddflow.services.gates import running as RUN
+from ddflow.services.lanes import states as S
+from ddflow.services.lanes.ledger import Lane
+from ddflow.services.lanes.render import render_ledger
 
 LATER = 3600.0
 
@@ -128,6 +131,27 @@ def test_a_ddflow_wait_for_another_item_blocks(log, cfg, repo):
     )
     got = _blocked(log, cfg, repo)
     assert got["A"].kind == "wait" and got["A"].on == ("B",)
+
+
+def test_a_recorded_wait_blocks_at_once_only_an_ask_is_delayed(log, cfg, repo):
+    _lease(log, "A")
+    _lease(log, "B", "someone-else")
+    WT.register(
+        repo,
+        WT.Waiter(
+            agent=log.agent_id,
+            item="B",
+            waiting_on=["B"],
+            since=time.time(),
+            until=time.time() + 100_000,
+        ),
+    )
+    assert list(_blocked(log, cfg, repo, later=1.0)) == ["A"]
+
+
+def test_a_stopped_blocked_lane_keeps_its_stop_and_says_it_waits():
+    lane = Lane(name="x", item="A", state=S.STOPPED_ENDED, blocked="waiting on approval Q for 1m")
+    assert f"{S.STOPPED_ENDED}; waiting" in render_ledger([lane], time.time())
 
 
 def test_a_lane_running_a_gate_is_not_blocked(log, cfg, repo):
