@@ -6,6 +6,7 @@ of the package were written just now."""
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import shutil
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.surfaces import being_updated, startup
+from ddflow.surfaces import startup
 from ddflow.surfaces.cli import build_parser
 
 CODE = Path(__file__).resolve().parents[1] / "ddflow"
@@ -91,13 +92,6 @@ def test_one_that_was_at_work_already_says_that_too(package, torn, repo):
     assert "being updated" in got.stderr and "part of its work" in got.stderr
 
 
-def test_the_modules_the_start_itself_needs_may_be_torn_too(package, torn, repo):
-    torn("adapters/clock.py", "wall_ns")  # a method that one of our classes lacks
-    got = _run(package, repo, "status")
-    assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
-    assert "being updated" in got.stderr
-
-
 @pytest.mark.parametrize("now", [True, False])
 def test_an_older_function_that_lacks_a_new_argument_is_two_versions_too(package, torn, repo, now):
     assert _run(package, repo, "init").returncode == 0
@@ -111,37 +105,6 @@ def test_an_older_function_that_lacks_a_new_argument_is_two_versions_too(package
     assert ("Traceback" in got.stderr) == (not now), got.stderr
     assert got.returncode == (2 if now else 1)
     assert "surface_contests()" in got.stderr
-
-
-@pytest.mark.parametrize("words", [["status", "--json"], ["--repo", ".", "hooks", "prompt"]])
-@pytest.mark.parametrize("part", ["surfaces/being_updated.py", "mcpshim/stale.py"])
-def test_the_answer_itself_may_be_torn(package, torn, repo, part, words):
-    torn(*AT_START)
-    torn(part, "def reason" if "being" in part else "def written_since")
-    got = _run(package, repo, *words)
-    assert "Traceback" not in got.stderr, got.stderr
-    assert got.returncode == (1 if "hooks" in words else 2)
-    assert "being updated" in got.stderr and "refusal_body" in got.stderr
-    if "--json" in words:
-        assert "being updated" in json.loads(got.stdout)["refusal"]["reason"]
-
-
-@pytest.mark.parametrize("part", ["surfaces/being_updated.py", "mcpshim/stale.py"])
-def test_a_lasting_fault_in_the_answer_hides_no_error(package, torn, repo, part):
-    torn(*AT_START, now=False)
-    torn(part, "def reason" if "being" in part else "def written_since", now=False)
-    got = _run(package, repo, "status")
-    assert got.returncode == 1 and "being updated" not in got.stderr
-    last = got.stderr.strip().splitlines()[-1]
-    assert last.startswith("ImportError") and "refusal_body" in last, "the command's own error"
-
-
-def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
-    root = being_updated.stale.package_root()
-    broken = SyntaxError("invalid syntax", (f"{root}-plugins/broken.py", 1, 1, "x x"))
-    assert not being_updated._ours(broken)
-    broken.filename = f"{root}/surfaces/cli.py"
-    assert being_updated._ours(broken)
 
 
 @pytest.mark.parametrize(
@@ -171,9 +134,38 @@ def test_the_global_options_with_a_value_are_the_parsers():
     assert {name for a in takes for name in a.option_strings} == set(startup.WITH_VALUE)
 
 
-def test_so_does_one_that_asked_for_json(package, torn, repo):
+@pytest.mark.parametrize(
+    ("exc", "ours"),
+    [
+        (SyntaxError("invalid syntax", ("/x/ddflow/surfaces/cli.py", 1, 1, "x x")), True),
+        (SyntaxError("invalid syntax", ("/x/ddflow-plugins/broken.py", 1, 1, "x x")), False),
+        (SyntaxError("invalid syntax"), False),
+        (ImportError("no", name="ddflow.api"), True),
+        (ImportError("no", name="ddflow_plugins"), False),
+        (AttributeError("no", obj=startup), True),
+        (AttributeError("no", obj=startup.CLOCK), True),
+        (AttributeError("no", obj=type(startup.CLOCK)), True),
+        (AttributeError("no", obj=json), False),
+        (AttributeError("no", obj=[]), False),
+        (AttributeError("no"), False),
+        (TypeError("f() takes 0 positional arguments but 1 was given"), False),  # raised nowhere
+    ],
+)
+def test_only_an_error_about_this_package_counts(exc, ours):
+    assert startup._ours(exc, Path("/x/ddflow")) is ours
+
+
+def test_the_answer_needs_no_other_module_of_the_package():
+    """Any of them may be the torn one."""
+    tree = ast.parse(Path(startup.__file__).read_text(encoding="utf-8"))
+    imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level]
+    assert [(n.module, n.level) for n in imports] == [("adapters.clock", 2)]
+
+
+@pytest.mark.parametrize("flag", ["--json", "--j"])
+def test_so_does_one_that_asked_for_json(package, torn, repo, flag):
     torn(*AT_START)
-    got = _run(package, repo, "status", "--json")
+    got = _run(package, repo, flag, "status")
     said = json.loads(got.stdout)["refusal"]
     assert (got.returncode, said["exit"], said["outcome"]) == (2, 2, "nothing")
     assert "being updated" in said["reason"]

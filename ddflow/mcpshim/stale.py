@@ -40,8 +40,6 @@ SHOWN = 4
 #: reading it: within one tick of the filesystem's clock (up to 2 s on some) a second write leaves
 #: the times alone.
 SETTLE_NS = 2_000_000_000
-#: What was written up to this long before a command began belongs to the update it met.
-BEFORE_NS = 10_000_000_000
 #: The shim's own code below the package root: this directory and this file, nothing else.
 OWN_DIR, OWN_FILE = "mcpshim", "__init__.py"
 
@@ -144,15 +142,6 @@ class Source:
 def scan(root: Path | str, limit: int = MAX_FILES) -> Scan:
     """What the python files under `root` hold now."""
     return Source(root, limit).files
-
-
-def written_since(root: Path | str, began_ns: int) -> list[str]:
-    """The python files under `root` written since `BEFORE_NS` before `began_ns` (0: before now),
-    sorted."""
-    since_ns = (began_ns or time.time_ns()) - BEFORE_NS
-    sigs = ((path, _seen(path)) for path in Path(root).rglob("*.py"))
-    late = (path for path, sig in sigs if sig is not None and sig[0] >= since_ns)
-    return sorted(path.relative_to(root).as_posix() for path in late)
 
 
 def own_scan(root: Path | str) -> Scan:

@@ -365,7 +365,8 @@ Where the installed ddflow runs from that checkout, a command that starts while 
 load modules of two versions. It then says that ddflow's own code is being updated and exits 2 ("could
 not run"): run it again a few seconds later. The same error with no file of ddflow written in the last
 seconds is a fault in the code and shows its traceback; a hook keeps its exit code 1. Two versions that
-happen to fit together are not noticed.
+happen to fit together are not noticed, nor is an error in the few modules loaded before the command
+itself starts.
 
 A second agent is refused, and told what to take instead:
 
