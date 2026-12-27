@@ -10,7 +10,7 @@ import json
 import threading
 
 import pytest
-from conftest import run_cli
+from _templates import installed_project
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -21,7 +21,7 @@ from ddflow.surfaces.mcp import Server
 @pytest.fixture
 def project(repo, monkeypatch):
     monkeypatch.setenv("DDFLOW_AGENT", "w1")
-    run_cli(repo, "init")
+    installed_project(repo)
     log = EventLog(repo, "w1")
     log.append("phase.added", "P1", {"title": "One"})
     for i in (1, 2, 3):
