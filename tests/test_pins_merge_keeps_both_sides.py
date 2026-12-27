@@ -427,6 +427,41 @@ def test_a_total_is_one_that_every_side_states():
     assert out.decode().count("3 knobs") == 3 and not conflicted
 
 
+WIDE = ["", "| Knob | N | Set |", "|---|---|---|"]
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs"),
+    [
+        (
+            ["", "| My knob | N |", HEAD[2], "| `a` | 1 |"],
+            ["", "| Their | N |", HEAD[2], "| `a` | 1 |"],
+        ),
+        ([*HEAD, "| `a` | 1 |", "| `x` | 1 |"], [*WIDE, "| `a` | 1 | - |"]),  # they added a column
+        ([*WIDE, "| `a` | 1 | - |"], [*HEAD, "| `a` | 1 |", "| `x` | 1 |"]),
+    ],
+    ids=["both renamed it", "they widened it", "we widened it"],
+)
+def test_two_heads_of_one_table_are_a_conflict(ours, theirs):
+    """A row of one width under the head of the other is no table."""
+    three = (_text(*x) for x in (ours, [*HEAD, "| `a` | 1 |"], theirs))
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    assert conflicted and "`ddflow pins regenerate`" in out.decode()
+    assert CF.settle("README.md", out.decode()).text == _text(*ours)
+
+
+def test_the_head_both_changed_alike_stays_above_the_rows():
+    rows = ["| `a` | 1 | - |", "| `b` | 1 | - |"]
+    three = (
+        _text(*WIDE, *rows, "| `x` | 1 | - |"),
+        _text(*HEAD, "| `a` | 1 |", "| `b` | 1 |"),
+        _text(*WIDE, *rows, "| `m` | 1 | - |"),
+    )
+    out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
+    want = _text(*WIDE, *rows, "| `m` | 1 | - |", "| `x` | 1 | - |")
+    assert (out.decode(), conflicted) == (want, False)
+
+
 def test_two_totals_of_one_form_do_not_take_each_others_numbers():
     """Which of the two a line is cannot be told by its form, so both stay as they were."""
     said = ["3 knobs (see 1)", "3 knobs (see 2)"]

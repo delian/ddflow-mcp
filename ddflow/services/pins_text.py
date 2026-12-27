@@ -75,12 +75,17 @@ def _identity(blocks: Iterable[str]) -> Name:
     return name
 
 
-def _rows(block: str) -> list[list[str]]:
-    """The cells of each row of a block's tables, less the header and the line under it."""
-    lines = block.split("\n")
+def _heads(lines: list[str]) -> set[int]:
+    """Where the heads of the tables in ``lines`` are: the header and the line under it."""
     rule = {n for n, x in enumerate(lines) if re.fullmatch(r"\|[-:| ]+", x)}
-    head = {n - 1 for n in rule}
-    return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in rule | head]
+    return rule | {n - 1 for n in rule}
+
+
+def _rows(block: str) -> list[list[str]]:
+    """The cells of each row of a block's tables, less their heads."""
+    lines = block.split("\n")
+    heads = _heads(lines)
+    return [_cells(x) for n, x in enumerate(lines) if x.startswith("|") and n not in heads]
 
 
 def _tallies(before: str, about: str, tables: list[list[list[str]]]) -> list[tuple[int, ...]]:
@@ -155,32 +160,39 @@ def _merged_rows(ours: list[str], base: list[str], theirs: list[str], name: Name
     return out + [x for key, x in now.items() if key not in mine and key not in was]
 
 
-def _rows_of_both(m: re.Match[str], name: Name, in_order: bool) -> str:
-    """A hunk both sides wrote in a generated block, merged by `_merged_rows`. Text both reworded is
-    left a conflict: which of their lines replaced ours cannot be told. So is a line one side
-    reworded and the other gave a new count (the new words were written of the old one), and so are
-    several lines that differ only in a number: which of them was changed cannot be told either."""
-    sides = [x.splitlines(keepends=True) for x in m.groups()]
-    names = [{name(x) for x in side} for side in sides]
-
-    def settled(line: str) -> bool:
-        """One side left it alone, or both still have it, perhaps with another count."""
-        return line in sides[0] or line in sides[2] or name(line) in names[0] & names[2]
+def _untold(ours: list[str], base: list[str], theirs: list[str], name: Name) -> bool:
+    """Whether what became of the ``base`` text cannot be told from two sides that both changed it:
+    a line both reworded; one that a side reworded and the other gave a new count (the new words
+    were written of the old one); several that differ only in a number."""
+    if ours == theirs or base in (ours, theirs):
+        return False
+    both = {name(x) for x in ours} & {name(x) for x in theirs}
 
     def repeated(side: list[str]) -> bool:
-        """Whether lines of it differ only in a number, so that none can be told by its name."""
-        numbered = [y for x in side if x[:1] != "|" and (y := _NUMBER.sub("#", x)) != x]
+        numbered = [y for x in side if (y := _NUMBER.sub("#", x)) != x]
         return len(set(numbered)) < len(numbered)
 
+    lost = any(x not in ours and x not in theirs and name(x) not in both for x in base)
+    return lost or any(map(repeated, (ours, base, theirs)))
+
+
+def _rows_of_both(m: re.Match[str], name: Name, in_order: bool, heads: set[str]) -> str:
+    """A hunk both sides wrote in a generated block, merged by `_merged_rows`; text that cannot be
+    (`_untold`) is left a conflict. So are two ``heads`` for one table, with all that stands under
+    them: the rows of one do not fit the other."""
+    sides = [x.splitlines(keepends=True) for x in m.groups()]
+    top, _, their_top = ([x for x in side if x.rstrip("\n") in heads] for side in sides)
+    if top != their_top:
+        return f"<<<<<<< ours\n{m[1]}=======\n{m[3]}{_LAST}"
+    text = [[x for x in side if not x.startswith("|")] for side in sides]
     lost = ""
-    mine, old, their = ("".join(x for x in side if not x.startswith("|")) for side in sides)
-    clear = all(x.startswith("|") or settled(x) for x in sides[1])
-    if old != mine != their != old and (not clear or any(map(repeated, sides))):
-        lost = f"<<<<<<< ours\n{mine}=======\n{their}{_LAST}"
+    if _untold(*text, name):
+        lost = f"<<<<<<< ours\n{''.join(text[0])}=======\n{''.join(text[2])}{_LAST}"
         sides = [[x for x in side if x.startswith("|")] for side in sides]
     out = _merged_rows(*sides, name)
-    rows_only = all(x.startswith("|") for x in out)
-    return lost + "".join(sorted(out, key=name) if in_order and rows_only else out)
+    if in_order and all(x.startswith("|") for x in out):
+        out = top + sorted((x for x in out if x not in top), key=name)
+    return lost + "".join(out)
 
 
 def _stamped(head: str, rest: str, sides: list[str]) -> str:
@@ -217,7 +229,8 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
         return ours
     name = _identity((o, b, t))
     rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
-    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows))
+    heads = {x[n] for x in (o.split("\n"), b.split("\n"), t.split("\n")) for n in _heads(x)}
+    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=heads)
     rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
     rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
     # stamped as what `pins regenerate` starts from: our side of a conflict left in it
