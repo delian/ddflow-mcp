@@ -16,21 +16,19 @@ from __future__ import annotations
 import json
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 
 from ddflow.api.knowledge import bugs as KB
 from ddflow.api.viewers import view_list as api_view_list
 
-
-def _seed_fix_edges(repo):
-    """A fix task with a dependency edge: hand-file `fix-B1` needing `T1`, then bind one
-    bug to it (`bug found --item fix-B1`): an open bug-fix task fixing no other bug IS
-    the fix, so the bug records `fix_task=fix-B1` and nothing new is filed."""
-    run_cli(repo, "init")
-    run_cli(repo, "task", "add", "T1", "--title", "dep one")
-    run_cli(repo, "task", "add", "fix-B1", "--title", "fix edge carrier", "--needs", "T1")
-    code, out, err = run_cli(
-        repo,
+#: A fix task with a dependency edge: hand-file `fix-B1` needing `T1`, then bind one bug to it
+#: (`bug found --item fix-B1`): an open bug-fix task fixing no other bug IS the fix, so the bug
+#: records `fix_task=fix-B1` and nothing new is filed.
+_FIX_EDGES = (
+    ["task", "add", "T1", "--title", "dep one"],
+    ["task", "add", "fix-B1", "--title", "fix edge carrier", "--needs", "T1"],
+    [
         "bug",
         "found",
         "--id",
@@ -41,27 +39,29 @@ def _seed_fix_edges(repo):
         "high",
         "--item",
         "fix-B1",
-    )
-    assert code == 0, (out, err)
-    run_cli(repo, "bug", "found", "--summary", "loose broken", "--no-task")
-
-
-def _seed_mix(repo):
-    """Bugs in a filing order severity would not ask for: newest-first differs from
-    critical-first, so the two orders are distinguishable whatever ids the mints give."""
-    run_cli(repo, "init")
+    ],
+    ["bug", "found", "--summary", "loose broken", "--no-task"],
+)
+#: Bugs in a filing order severity would not ask for: newest-first differs from critical-first,
+#: so the two orders are distinguishable whatever ids the mints give.
+_MIX = tuple(
+    ["bug", "found", "--summary", summary, "--no-task", *(["--severity", sev] if sev else [])]
     for sev, summary in (
         ("critical", "boom crit"),
         ("high", "boom high one"),
         ("medium", "boom med"),
         ("high", "boom high two"),
         ("", "boom none"),
-    ):
-        args = ["bug", "found", "--summary", summary, "--no-task"]
-        if sev:
-            args += ["--severity", sev]
-        code, out, err = run_cli(repo, *args)
-        assert code == 0, (out, err)
+    )
+)
+
+
+def _seed_fix_edges(repo):
+    installed_project(repo, *_FIX_EDGES)
+
+
+def _seed_mix(repo):
+    installed_project(repo, *_MIX)
 
 
 def test_bug_rows_carry_severity_fix_task_and_dependency_edges(repo):

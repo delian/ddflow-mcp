@@ -1,0 +1,89 @@
+"""`_templates.installed_project`: a project with ddflow installed is built once per worker and
+copied per test (TS-prepared-project). A copy is the test's own and reads like a fresh build.
+
+GOVERNS: tests/_templates.py
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import _templates as T
+import pytest
+from _cli_helpers import count_starts, run_cli, run_setup
+
+STEPS = (
+    ["task", "add", "T1", "--title", "one"],
+    ["bug", "found", "--summary", "broken", "--no-task"],
+)
+
+
+def _facts(repo: Path) -> dict:
+    """What a project says about itself, without ids, times and paths."""
+    code, out, err = run_cli(repo, "list", "task", "--all", "--json")
+    assert code == 0, out + err
+    tasks = [(r["id"], r["title"], r["state"]) for r in json.loads(out)["rows"]]
+    code, out, err = run_cli(repo, "doctor", "--json")
+    events = []
+    for shard in sorted((repo / ".ddflow" / "events").glob("*.jsonl")):
+        events += [json.loads(line)["kind"] for line in shard.read_text().splitlines()]
+    status = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    dirty = sorted(line.split()[-1] for line in status.splitlines() if "events" not in line)
+    return {"tasks": tasks, "doctor": code, "events": sorted(events), "dirty": dirty}
+
+
+def test_a_copy_reads_like_a_fresh_build(tmp_path, repo):
+    T.installed_project(repo, *STEPS)
+    fresh = tmp_path / "fresh"
+    T.new_git_repo(fresh)
+    run_setup(fresh, ["init"], *STEPS)
+    T.commit_all(fresh, "installed")
+    assert _facts(repo) == _facts(fresh)
+
+
+def test_one_build_serves_every_copy_and_each_copy_is_its_own(tmp_path, monkeypatch):
+    said = count_starts(monkeypatch)
+    T.forget()
+    a, b = tmp_path / "a", tmp_path / "b"
+    T.installed_project(a, *STEPS)
+    T.installed_project(b, *STEPS)
+    assert len(said) == 1, said  # one setup process, not one a copy
+    run_setup(a, ["task", "add", "T2", "--title", "only in a"])
+    T.installed_project(tmp_path / "c", *STEPS)
+    for other in (b, tmp_path / "c"):
+        assert "only in a" not in run_cli(other, "list", "task", "--all")[1]
+    assert str(T.built(*STEPS)) not in (a / ".git" / "config").read_text()
+
+
+def test_a_different_environment_gets_its_own_build(tmp_path, monkeypatch):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    said = count_starts(monkeypatch)
+    monkeypatch.setenv("DDFLOW_BRIEF_MAX_TOKENS", "999")
+    T.installed_project(tmp_path / "b", *STEPS)
+    assert len(said) == 1, said
+
+
+def test_a_path_of_the_template_left_in_a_copy_fails_it(tmp_path):
+    T.forget()
+    T.installed_project(tmp_path / "a", *STEPS)
+    template = T.built(*STEPS)
+    (template / "planted.bin").write_bytes(b"\0here: " + str(template).encode() + b"\0")
+    try:
+        with pytest.raises(AssertionError, match=r"planted\.bin"):
+            T.installed_project(tmp_path / "b", *STEPS)
+    finally:
+        (template / "planted.bin").unlink()
+        shutil.rmtree(tmp_path / "b", ignore_errors=True)
+
+
+def test_a_failing_step_is_a_failing_build(tmp_path):
+    T.forget()
+    with pytest.raises(AssertionError, match="no-such-verb"):
+        T.installed_project(tmp_path / "a", ["no-such-verb"])
+    assert not (tmp_path / "a").exists()
