@@ -17,6 +17,7 @@ import json
 import re
 import sys
 import traceback
+from pathlib import Path
 from types import ModuleType
 
 from ..mcpshim import stale
@@ -27,14 +28,17 @@ _SIGNATURE = re.compile(r"[\w.<>]+\(\) (got (an unexpected|multiple values)|miss
 _NOTHING, _FAIL = 2, 1
 
 
+def _inside(filename: str | None) -> bool:
+    return Path(filename or "").is_relative_to(stale.package_root())
+
+
 def _ours(exc: BaseException) -> bool:
     """Did a module of this package lack something, not parse, or call what takes other arguments?"""
-    root = str(stale.package_root())
     if isinstance(exc, SyntaxError):
-        return str(exc.filename or "").startswith(root)
+        return _inside(exc.filename)
     if isinstance(exc, TypeError):
         raised = traceback.extract_tb(exc.__traceback__)[-1:]
-        return bool(_SIGNATURE.match(str(exc))) and any(f.filename.startswith(root) for f in raised)
+        return bool(_SIGNATURE.match(str(exc))) and any(_inside(f.filename) for f in raised)
     if isinstance(exc, ImportError):
         name = exc.name
     else:  # AttributeError: a module, or a class or object of one, lacks what the other version has

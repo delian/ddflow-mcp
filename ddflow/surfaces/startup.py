@@ -6,6 +6,19 @@ import importlib
 import sys
 
 
+def _two_versions(exc: BaseException, typed: list[str], started: int, begun: bool) -> int | None:
+    """What `being_updated.answer` says; when that cannot be loaded either, the code is torn."""
+    try:
+        torn = importlib.import_module("ddflow.surfaces.being_updated")
+        return torn.answer(exc, typed, started, begun)
+    except (ImportError, SyntaxError, AttributeError, TypeError) as also:
+        sys.stderr.write(
+            f"ddflow: its own code does not load, as while it is being updated ({exc}; {also}). "
+            "Run it again in a few seconds; part of its work may be done.\n"
+        )
+        return 1 if typed[:1] == ["hooks"] else 2  # 2 would tell a harness to block
+
+
 def main(argv: list[str] | None = None) -> int:
     typed = list(sys.argv[1:] if argv is None else argv)
     if typed == ["--version"]:
@@ -23,9 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         begun = True
         code = cli.main(typed)
     except (ImportError, SyntaxError, AttributeError, TypeError) as exc:
-        torn = importlib.import_module("ddflow.surfaces.being_updated")
-        if (code := torn.answer(exc, typed, started, begun)) is None:
+        if (told := _two_versions(exc, typed, started, begun)) is None:
             raise
-        return code
+        return told
     oneshot.leave(code)  # returns when the interpreter is to shut down as usual
     return code

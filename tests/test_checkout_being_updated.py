@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.surfaces import being_updated
+
 CODE = Path(__file__).resolve().parents[1] / "ddflow"
 LONG_AGO = time.time() - 3600
 
@@ -108,6 +110,25 @@ def test_an_older_function_that_lacks_a_new_argument_is_two_versions_too(package
     assert ("Traceback" in got.stderr) == (not now), got.stderr
     assert got.returncode == (2 if now else 1)
     assert "surface_contests()" in got.stderr
+
+
+@pytest.mark.parametrize("words", [["status"], ["hooks", "prompt"]])
+@pytest.mark.parametrize("part", ["surfaces/being_updated.py", "mcpshim/stale.py"])
+def test_the_answer_itself_may_be_torn(package, torn, repo, part, words):
+    torn(*AT_START)
+    torn(part, "def answer" if "being" in part else "def written_since")
+    got = _run(package, repo, *words)
+    assert "Traceback" not in got.stderr, got.stderr
+    assert got.returncode == (1 if words[0] == "hooks" else 2)
+    assert "being updated" in got.stderr and "refusal_body" in got.stderr
+
+
+def test_an_error_in_a_neighbour_of_the_package_is_not_ours(tmp_path):
+    root = being_updated.stale.package_root()
+    broken = SyntaxError("invalid syntax", (f"{root}-plugins/broken.py", 1, 1, "x x"))
+    assert not being_updated._ours(broken)
+    broken.filename = f"{root}/surfaces/cli.py"
+    assert being_updated._ours(broken)
 
 
 def test_so_does_one_that_asked_for_json(package, torn, repo):
