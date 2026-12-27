@@ -247,6 +247,7 @@ def test_a_socket_taken_over_while_it_is_made_is_not_the_others(tmp_path, monkey
         monkeypatch.setattr(Path, "rename", real)
         shutil.rmtree(path.parent)
         path.parent.mkdir()
+        path.parent.chmod(0o700)  # a listener narrows the umask while it binds
         others.append(D.UnixEndpoint().listen(str(path)))
         real(src, dst)
 
