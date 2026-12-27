@@ -203,6 +203,13 @@ turn every rule off.
   transcripts are writable by the agent's own user. They suit a solo operator who accepts that.
 - **T3 is rated L1 on a single-uid host** until a signer is pinned outside the repository; doctor
   says "no approval signer pinned". Signing is deferred; no key work is done in this phase.
+- **Who is a person.** A call is an agent's when it carries a marker (`--agent`, `DDFLOW_AGENT`,
+  `CLAUDECODE`), comes over MCP, gives `--approval`, or runs below a process whose environment has
+  `DDFLOW_AGENT` or `CLAUDECODE` (so `env -i` or `unset` does not make an agent a person). The limit:
+  this reads `/proc` (no check without it), a process detached from the agent's tree is not seen,
+  and a harness that sets neither variable is not seen. A terminal whose own parents carry a marker
+  (a `tmux` server an agent started, say) is refused too: the refusal names the variable and the
+  pid. `[agent].require_operator_token` closes what is left.
 - **An agent that relays "the operator agreed" is not an approval.** Only a recorded answer is.
 - Nothing here leaves the machine: no approval is sent to a service unless you configure a sink.
 
