@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.surfaces import startup
 from ddflow.surfaces.cli import build_parser
 
@@ -146,8 +147,8 @@ def test_the_global_options_with_a_value_are_the_parsers():
         (ImportError("no", name="ddflow.api"), True),
         (ImportError("no", name="ddflow_plugins"), False),
         (AttributeError("no", obj=startup), True),
-        (AttributeError("no", obj=startup.CLOCK), True),
-        (AttributeError("no", obj=type(startup.CLOCK)), True),
+        (AttributeError("no", obj=CLOCK), True),
+        (AttributeError("no", obj=type(CLOCK)), True),
         (AttributeError("no", obj=json), False),
         (AttributeError("no", obj=[]), False),
         (AttributeError("no"), False),
@@ -168,8 +169,9 @@ def test_the_answer_needs_no_other_module_of_the_package(package, torn, repo):
         "    def find_spec(self, name, *_):\n"
         "        if name.split('.')[0] == 'ddflow':\n"
         "            raise ImportError(f'torn: {name}', name=name)\n"
+        "import ddflow.adapters.clock\n"
         "loaded = [m for m in sys.modules if m.startswith('ddflow.')]\n"
-        "keep = {'ddflow.surfaces', 'ddflow.surfaces.startup'}\n"
+        "keep = {'ddflow.surfaces', 'ddflow.surfaces.startup', 'ddflow.adapters', 'ddflow.adapters.clock'}\n"
         "for name in set(loaded) - keep: del sys.modules[name]\n"
         "sys.meta_path.insert(0, Torn())\n"
         "sys.argv = ['ddflow', 'status', '--json']\n"

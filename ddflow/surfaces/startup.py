@@ -17,8 +17,6 @@ from __future__ import annotations
 import importlib
 import sys
 
-from ..adapters.clock import DEFAULT as CLOCK
-
 #: What was written up to this long before the command began belongs to the update it met.
 BEFORE_S = 10
 #: How python says that a function was called as another version of it wants to be.
@@ -110,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv is not None:  # a caller inside a longer process
         return importlib.import_module("ddflow.surfaces.cli").main(typed)
-    began, begun = CLOCK.wall(), False
+    # Before the `try`: without the time nothing can be told. Not at the top: `--version` needs none.
+    began, begun = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall(), False
     try:
         cli = importlib.import_module("ddflow.surfaces.cli")
         oneshot = importlib.import_module("ddflow.surfaces.oneshot")
