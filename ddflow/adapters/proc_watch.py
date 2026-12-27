@@ -22,7 +22,8 @@ _OWN_SCOPE = re.compile(r"/(ddflow-(?:job|lane|ci)-[A-Za-z0-9_.-]+\.scope)$", re
 
 def bound_to_own_scope() -> list[str]:
     """The `systemd-run` words that end a new scope with the ddflow scope this process runs in, none
-    outside one. A stop of that scope ends its watcher too, so systemd has to do it (B786036da6a)."""
+    outside one. A stop of that scope ends its watcher too, so systemd has to do it (B786036da6a);
+    it also refuses to start the new scope when that one is gone or stopping."""
     try:
         own = _OWN_SCOPE.search(_CGROUP.read_text(encoding="utf-8", errors="replace"))
     except OSError:

@@ -153,7 +153,8 @@ def test_a_suite_scope_ends_with_the_scope_its_owner_runs_in(tmp_path, end, kind
     try:
         wait_until(up.exists, 30, what="the suite's start")
         assert _active(inner) and _active(outer)
-        if end.startswith("owner"):
+        if end.startswith("owner"):  # `systemd-run --scope` became the command: p IS the owner
+            assert b"run_shell" in Path(f"/proc/{p.pid}/cmdline").read_bytes()
             p.kill()
         subprocess.run(
             [*ctl, *(["kill", "-s", "KILL"] if end == "kill" else ["stop"]), f"{outer}.scope"]
@@ -162,6 +163,19 @@ def test_a_suite_scope_ends_with_the_scope_its_owner_runs_in(tmp_path, end, kind
     finally:
         subprocess.run([*ctl, "stop", f"{outer}.scope", f"{inner}.scope"], capture_output=True)
         p.wait(timeout=30)
+
+
+@pytest.mark.skipif(not SS.systemd_available(), reason="no systemd user manager here")
+def test_a_suite_does_not_start_once_the_scope_of_its_owner_is_gone(tmp_path, monkeypatch):
+    """`BindsTo` requires that scope as well, so systemd refuses the start: no ownerless suite."""
+    token = f"{os.getpid()}-{os.urandom(3).hex()}"
+    listed = tmp_path / "cgroup"
+    listed.write_text(f"0::/u/ddflow-job-test-gone-{token}.scope\n")
+    monkeypatch.setattr(PW, "_CGROUP", listed)
+    line = PS._spawn(f"echo > {tmp_path / 'ran'}", f"ddflow-ci-test-late-{token}", 60)
+    got = subprocess.run(line, shell=True, capture_output=True, text=True, timeout=60)
+    assert got.returncode != 0 and "not found" in got.stderr, got.stderr
+    assert not (tmp_path / "ran").exists()
 
 
 @pytest.mark.parametrize(

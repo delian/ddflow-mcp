@@ -1,2 +1,2 @@
-bytes = 820
+bytes = 898
 reason = "a suite scope must be bound to the job or lane scope its owner runs in"
