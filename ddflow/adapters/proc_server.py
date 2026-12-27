@@ -24,7 +24,7 @@ from typing import Any, NoReturn
 from . import proc as _proc
 from . import resources as R
 from .proc_stdin import feed_stdin as _feed_stdin
-from .proc_watch import _WATCHER, _start_watcher  # noqa: F401 -- the watcher's home
+from .proc_watch import _WATCHER, _start_watcher, bound_to_own_scope  # noqa: F401 -- its home
 
 
 def spawn_stdio(
@@ -225,6 +225,7 @@ def run_shell(
     set, the line runs inside `systemd-run --user --scope` with a hard `RuntimeMaxSec=timeout_s`,
     so the cgroup's every member is bounded by the wall clock and `kill-on-owner-exit` reaches
     children outside the process group. The watcher still watches the group as the inner fallback.
+    Started inside a scope of ddflow's own (a job, a lane), the new scope ends with that one.
     """
     if on_tick is not None and tick_s <= 0:
         raise ValueError("run_shell: on_tick needs tick_s > 0, or it would never be called")
@@ -396,6 +397,7 @@ def _spawn(command: str, scope: str | None, timeout: float | None) -> str:
                 f"--unit={scope}",
                 f"--property=RuntimeMaxSec={'infinity' if timeout is None else max(1, math.ceil(timeout))}",
                 "--property=KillMode=control-group",
+                *bound_to_own_scope(),
                 "--",
                 "sh",
                 "-c",
