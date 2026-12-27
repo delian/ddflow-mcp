@@ -9,7 +9,9 @@ import json
 import pytest
 from conftest import run_cli
 
+from ddflow import api
 from ddflow.config import Config, InvalidValue, repairing
+from ddflow.config import _core as CORE
 from ddflow.services import approval as AP
 from ddflow.surfaces import mcp
 
@@ -61,6 +63,16 @@ def test_every_other_command_still_refuses_and_names_the_way_out(repo, broken, l
     assert code == FAILED and "lease.ttl_s = -5" in err
     way = "ddflow config lease.ttl_s VALUE" + (" --local" if layer == "local" else "")
     assert f"`{way}`" in err
+
+
+@pytest.mark.parametrize("own_code", [False, True])
+def test_a_table_of_the_export_settings_is_repaired_too(repo, broken, monkeypatch, own_code):
+    """The checkout ddflow itself runs from reads its file strictly; others skip such a table."""
+    monkeypatch.setattr(CORE, "_is_code_tree", lambda _root: own_code)
+    path = broken('[export.roadmap]\nmode = "sideways"\n')
+    out = api.configure(repo, api.ConfigEdit(set="export.roadmap.mode", value="whole"))
+    assert out.exit == OK, out.reason
+    assert 'mode = "whole"' in path.read_text("utf-8")
 
 
 def test_a_setting_the_committed_file_may_not_hold_is_refused_as_before(repo, broken):

@@ -530,7 +530,9 @@ class Config(_SectionFields):
                     self._bad_values.append(len(self.unknown_knobs))
                     self.unknown_knobs.append(f"export.{k} ({why})")
                     continue
-                raise ValueError(f"invalid [export.{k}]: {why}")
+                bad = InvalidValue(f"invalid [export.{k}]: {why}")
+                leave_out(bad, f"export.{k}.KEY", source, False)
+                continue
             self.export.tables[k] = {**self.export.tables.get(k, {}), **clean}
             self.sources["export.tables"] = source
         return plain
