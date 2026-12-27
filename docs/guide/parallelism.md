@@ -455,10 +455,10 @@ starts, stops or resumes an agent and runs no daemon (D-sched-no-daemon). Acting
 
 ```console
 $ ddflow lanes
-LANE     HARNESS      MODEL    ITEM  HEARTBEAT  STATE                 FOR
-holder   claude-code   opus     X     2m ago     working               14m
-waiter   -            -        Q     8m ago     waiting-on-glob       8m
-  waiter: blocked by holder
+LANE     HARNESS      MODEL    ITEM  STEP   WORK    HEARTBEAT  STATE    FOR
+holder   claude-code  opus     X     rules  2m ago  2m ago     working  14m
+waiter   -            -        Q     -      8m ago  8m ago     idle     8m
+Not visible to ddflow: a harness permission prompt, and whether a quiet lane is stuck or busy.
 $ ddflow lanes advise
 1. [stall] Y is blocked by lane holder (X: globs overlap X held by holder (f.py vs f.py)); idle: waiter. Ask holder to finish, narrow its globs, or release
    run: ddflow wait --item Y

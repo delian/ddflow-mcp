@@ -261,3 +261,37 @@ def test_a_repeated_request_of_one_ask_is_named_once(log, cfg, repo):
     _release(log, "A")
     cfg.schedule.blocked_after_s = 0
     assert LBL.shown(repo, fold(log.read_all()), cfg, time.time() + 1)["A"].on == ("Q1",)
+
+
+def test_a_lane_that_only_ever_heartbeats_is_said_to(log, cfg):
+    _task(log, "A")
+    _claim(log, "A")
+    later = 2 * cfg.lanes.idle_s
+    events = log.read_all()
+    events.append(_shifted(_renewal(log, "A"), later))
+    st = fold(events)
+    now = time.time() + later + 1
+    st.items["A"].lease.renewed_at = now - 1
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert lane.quiet.startswith("heartbeats only for 1h"), lane
+
+
+def test_a_pause_leaves_no_lease_so_a_paused_ask_is_still_shown(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X", "--title", "X fixture", "--globs", "f.py")
+    assert run_cli(repo, "claim", "X", "--no-worktree", agent="holder")[0] == 0
+    assert run_cli(repo, "pause", "X", "--note", "waiting", agent="holder")[0] == 0
+    code, out, _ = run_cli(repo, "show", "X", "--json")
+    assert code == 0 and not json.loads(out).get("lease"), out
+
+
+def test_a_heartbeat_before_stop_does_not_unstop_a_lane(log, cfg, repo):
+    _task(log, "Mine")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Mine")
+    _renewal(log, "Mine")
+    log.append("item.completed", "Mine", {})
+    _release(log, "Mine")
+    run_cli(repo, "stop", agent=log.agent_id)
+    assert _lanes(log, cfg)[log.agent_id].state == S.STOPPED_DONE
