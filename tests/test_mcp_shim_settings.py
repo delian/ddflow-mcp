@@ -252,7 +252,8 @@ def test_a_modern_client_is_offered_it_by_discover(tmp_path):
     assert list((tmp_path / ST.REGISTRY).glob("*.tools")), "asking again keeps the tools it has"
 
 
-def test_a_restart_turned_off_at_the_last_moment_is_not_done(tmp_path, monkeypatch):
+@pytest.mark.parametrize("told", [L.RESTART_OFF, L.RESTART_AUTO])
+def test_a_restart_turned_off_at_the_last_moment_is_not_done(tmp_path, monkeypatch, told):
     """The setting arrives after the shim decided, while the old worker is drained."""
     shim = a_shim(tmp_path, hard_restart=L.RESTART_AUTO)
     shim.out = io.StringIO()
@@ -260,10 +261,15 @@ def test_a_restart_turned_off_at_the_last_moment_is_not_done(tmp_path, monkeypat
     shim.restart.host = shim.restart.host._replace(replace=lambda *a: done.append(a))
     monkeypatch.setattr(ST, "own_settled", lambda _root: True)
     now = ST.stamp(ST.own_scan(shim.src_root))
-    monkeypatch.setattr(RS.RT, "retire", lambda *_a: greet(shim, {"hard_restart": 0}))
+
+    def drained(_shim, old):
+        shim.retiring.remove(old)
+        greet(shim, {"hard_restart": told})
+
+    monkeypatch.setattr(RS.RT, "retire", drained)
     shim.worker = type("W", (), {"dead": True})()
     shim.restart.replace(now)
-    assert done == [], "it was turned off meanwhile"
+    assert bool(done) == (told != L.RESTART_OFF), "only when it was turned off meanwhile"
 
 
 @pytest.mark.parametrize("why", ["setting", "initialize"])
