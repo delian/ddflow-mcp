@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _consent import grant
 from api_layer_support import (
     FAIL,
     NOTHING,
@@ -283,6 +284,7 @@ def test_setup_returns_its_checklist_as_PROSE(repo):
     from ddflow.surfaces.mcp import Server
 
     assert TOOLS["ddflow_setup"].get("text") is True
+    grant(repo)  # an agent asks: without the operator's consent the body is the refusal
     reply = Server(repo).handle(
         {
             "jsonrpc": "2.0",
