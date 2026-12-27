@@ -395,3 +395,11 @@ def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
     lane = next(ln for ln in rows if ln.name == log.agent_id)
     # no beat for longer than idle_s: not "heartbeats only", and the last beat's age is said
     assert lane.quiet.startswith("no work or live gate run for 3h, last heartbeat 1h ago"), lane
+
+
+def test_a_stopped_lane_with_other_leases_still_names_its_stop():
+    lane = LN.Lane(
+        name="x", item="A", state=S.STOPPED_ENDED, blocked="A: waiting", also_working=True
+    )
+    text = LN.render_ledger([lane], time.time())
+    assert f"{S.STOPPED_ENDED}; waiting" in text and "partly waiting" not in text
