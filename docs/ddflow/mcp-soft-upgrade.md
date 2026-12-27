@@ -76,6 +76,8 @@ On any doubt the old shim keeps serving and says why, with "restart your agent",
 
 Rung 4 (one version of schema grace) is not offered. With `[mcp].announce_list_changed` off no client is told, so all count as not listing again. "Were not compared" is said where nothing is known: the client has not listed its tools yet, the shim is of an older ddflow, or it runs another copy of ddflow. Prompts are not compared. The comparison only reads.
 
+**One judgement on every surface (SU-upgrade-say).** `api/upgrade_live.py` judges, and four places say what it found, in its words: `ddflow upgrade --status` and `--apply` (every server), `ddflow doctor` (every one that is not `current`), the session start (one line, only when an agent must be restarted or a server could not be judged) and the tool results (the server of that connection only: that its agent must be restarted, or that new tools wait for a restart; each reason once, looked for at most every `[mcp].stale_check_every_s`, never with `[mcp].on_upgrade` off). There is no setting of its own: `on_upgrade` already says whether a server speaks of upgrades. The surfaces register the comparison of tool lists where they load the api (`surfaces/ifaceview.py`). `mcpshim/notice.py`, written before for this text, still has no caller.
+
 ## 6. Announcing a changed interface (SU-announce)
 
 `ddflow/mcpshim/announce.py`. Once a worker says hello with another interface than the client was told of (by a worker before, or by the snapshot), `tools/list` and `prompts/list` are answered by the worker for the rest of the connection, no longer from the interface snapshot (B491003f1d3). After a hot swap whose new worker reports another interface digest (`digest_changed`), the shim decides, from the client's capability (`mcpshim.clients.capability`: a `subscriptions/listen` opt-in, then observation, then the table), what to say; the decision is stored in the swap result as `announce` (`announced`, `capability`, `verdict`, `restart_notice`, `reason`).
@@ -89,4 +91,4 @@ Rung 4 (one version of schema grace) is not offered. With `[mcp].announce_list_c
 
 Knobs (`[mcp]`; file, `ddflow config`, and the config action of the existing MCP setup family): `announce_list_changed` (true), `tools_list_ttl_ms` (30000), `observe_timeout_s` (10), `observe_silent_sessions` (2), `observe_cache_rows` (64), `observe_cache_days` (90). `announce_list_changed = false` is the off switch.
 
-Not done here: the restart-notice footer on tool results is not wired (SU-upgrade-integration reads `swap result["announce"]` and `Announcer.unacknowledged`); listen streams are not closed with a `SubscriptionsListenResult` on shutdown (the transport closes).
+Not done here: `swap result["announce"]` and `Announcer.unacknowledged` have no reader (the tool results say what `upgrade_live` judges, section 5); listen streams are not closed with a `SubscriptionsListenResult` on shutdown (the transport closes).

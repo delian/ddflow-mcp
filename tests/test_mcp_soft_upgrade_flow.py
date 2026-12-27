@@ -15,7 +15,7 @@ import pytest
 from hard_restart_support import DONE, LONG_ENOUGH, NEW_PING, OLD_PING
 
 from ddflow import api
-from ddflow.api.setup import upgrade_live as UL
+from ddflow.api import upgrade_live as UL
 from ddflow.mcpshim import restart as RS
 from ddflow.mcpshim import stale as ST
 

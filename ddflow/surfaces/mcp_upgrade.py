@@ -115,7 +115,41 @@ def refusal(srv, exc: Exception) -> dict[str, Any] | None:
     return {"content": [{"type": "text", "text": body}], "isError": False, "_meta": meta}
 
 
+#: connection -> (when its server was last looked at, what was said of it). Of the process, not of a
+#: `Server`: behind the shim each request has a `Server` of its own.
+_SAID: dict[str, tuple[float, str]] = {}
+
+
 def footer(srv, fallback_every_s: float = 60.0) -> str:
+    """What a tool result adds about an upgrade: a newer version, else this server's own state."""
+    return _version_note(srv, fallback_every_s) or _server_note(srv, fallback_every_s)
+
+
+def _server_row(srv) -> dict[str, Any] | None:
+    return _api().upgrade_live.server_of(srv.repo, srv.connection)
+
+
+def _server_note(srv, fallback_every_s: float) -> str:
+    """Behind the shim: what `ddflow upgrade` says of this connection's server, when the agent has to
+    be restarted for it (or for new tools). Each reason once; looked for at most every
+    `[mcp].stale_check_every_s`, never with `on_upgrade` off."""
+    if not srv.connection:
+        return ""
+    now = time.monotonic()
+    at, said = _SAID.get(srv.connection, (None, ""))
+    mode, every = settings(srv.repo, fallback_every_s)
+    if mode == "off" or (at is not None and now - at < every):
+        return ""
+    try:
+        row = _server_row(srv)
+        text = _api().upgrade_live.own_line(row) if row else ""
+    except Exception:  # a courtesy never costs the answer
+        text = ""
+    _SAID[srv.connection] = (now, text or said)
+    return f"note: {text}" if text and text != said else ""
+
+
+def _version_note(srv, fallback_every_s: float) -> str:
     """The periodic check (`[mcp].stale_check_every_s`) after a successful call, only when a
     newer package is installed: ``notify`` returns the note (once), ``reexec`` flags the server
     to replace itself (and says nothing), ``off`` does nothing."""

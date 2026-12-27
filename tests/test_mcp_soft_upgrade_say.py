@@ -1,0 +1,190 @@
+"""SU-upgrade-say: doctor, the session start and the tool results say what `ddflow upgrade` says of a
+running MCP server. One judgement (`upgrade_live.servers`), so two surfaces cannot disagree."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+from _cli_helpers import run_cli
+from test_mcp_soft_upgrade_class import (
+    HONOURS,
+    IGNORES,
+    added,
+    kept,
+    narrowed,
+    proj,  # noqa: F401 -- a fixture
+    removed,
+    running,
+)
+
+from ddflow import api
+from ddflow.api import upgrade_live as UL
+from ddflow.api.setup import session as SE
+from ddflow.mcpshim import stale as ST
+from ddflow.surfaces import mcp_upgrade as MU
+from ddflow.surfaces.mcp import Server
+
+GOVERNS = ("ddflow/api/upgrade_live.py", "ddflow/surfaces/mcp_upgrade.py")
+
+
+def record_of(repo):
+    return repo / ST.REGISTRY / f"{os.getpid()}.json"
+
+
+def patch(repo, **change):
+    f = record_of(repo)
+    f.write_text(json.dumps({**json.loads(f.read_text()), **change}))
+
+
+def current(repo):
+    running(repo, kept(repo, IGNORES))
+
+
+def told(repo):
+    running(repo, kept(repo, HONOURS, added))
+
+
+def pending(repo):
+    running(repo, kept(repo, IGNORES, added))
+
+
+def broken_list(repo):
+    running(repo, kept(repo, IGNORES, removed))
+
+
+def swapping(repo):
+    running(repo, kept(repo, IGNORES))
+    patch(repo, stamp="older")
+
+
+def swap_off(repo):
+    running(repo, kept(repo, IGNORES))
+    patch(repo, stamp="older", swap=False)
+
+
+def old_shim(repo):
+    running(repo, kept(repo, HONOURS))
+    patch(repo, shim="older")
+
+
+def damaged(repo):
+    running(repo, None)
+    patch(repo, stamp=7)
+
+
+CASES = [current, told, pending, broken_list, swapping, swap_off, old_shim, damaged]
+
+
+def footer(repo, connection="c-1"):
+    MU._SAID.clear()
+    srv = Server(repo)
+    srv.connection = connection
+    return MU.footer(srv, 0)
+
+
+def start(repo):
+    return SE._session_start(repo, "", "{}", dry_run=True).data["message"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.__name__)
+def test_every_surface_gives_the_same_class_and_reason(proj, case):  # noqa: F811
+    """The falsifier of the task."""
+    case(proj)
+    out = api.upgrade(proj, status=True)
+    [row] = out.data["servers"]
+    line = next(ln for ln in out.data["text"].splitlines() if ln.startswith("  [")).strip()
+    notes = [n.strip() for n in api.doctor(proj).data["notes"]]
+    begin, foot = start(proj), footer(proj)
+    if row["class"] == UL.CURRENT:
+        assert not any("running MCP server" in n for n in notes) and foot == ""
+    else:
+        assert line in notes, "doctor says the line of `ddflow upgrade`"
+    restart = row["class"] == UL.HARD
+    assert ("1 of 1 running MCP server" in begin) == (row["class"] in (UL.HARD, UL.UNKNOWN))
+    assert (UL.TODO[UL.HARD] in foot) == restart
+    if restart:
+        assert row["why"] in foot and row["why"] in line
+
+
+def test_the_footer_tells_of_tools_that_wait_for_a_restart(proj):  # noqa: F811
+    pending(proj)
+    got = footer(proj)
+    assert "1 new" in got and "after its agent is restarted" in got
+
+
+@pytest.mark.parametrize("case", [current, told, swapping, damaged])
+def test_the_footer_is_silent_when_nothing_is_asked_of_the_agent(proj, case):  # noqa: F811
+    case(proj)
+    assert footer(proj) == ""
+
+
+def test_the_footer_speaks_of_its_own_server_only(proj):  # noqa: F811
+    broken_list(proj)
+    assert footer(proj, "c-2") == "" and footer(proj, "") == ""
+    assert footer(proj)
+
+
+def test_the_footer_is_said_once_though_each_request_has_a_server_of_its_own(proj):  # noqa: F811
+    run_cli(proj, "config", "mcp.stale_check_every_s", "0", "--local")
+    broken_list(proj)
+    assert footer(proj)
+    again = Server(proj)
+    again.connection = "c-1"
+    assert MU.footer(again, 0) == ""
+    running(proj, kept(proj, IGNORES, narrowed))  # another reason is news
+    assert MU.footer(again, 0)
+
+
+def test_the_footer_looks_at_most_every_so_often(proj, monkeypatch):  # noqa: F811
+    broken_list(proj)
+    looks = []
+    monkeypatch.setattr(MU, "_server_row", lambda srv: looks.append(1))
+    MU._SAID.clear()
+    for _ in range(5):
+        srv = Server(proj)
+        srv.connection = "c-1"
+        MU.footer(srv, 3600)
+    assert len(looks) == 1
+
+
+def test_with_on_upgrade_off_the_tool_results_say_nothing(proj):  # noqa: F811
+    broken_list(proj)
+    run_cli(proj, "config", "mcp.on_upgrade", "off", "--local")
+    assert footer(proj) == ""
+
+
+def test_a_real_tool_call_carries_it(proj):  # noqa: F811
+    broken_list(proj)
+    run_cli(proj, "config", "mcp.stale_check_every_s", "0", "--local")
+    MU._SAID.clear()
+    srv = Server(proj)
+    srv.connection = "c-1"
+    out = srv.handle(
+        {"id": 1, "method": "tools/call", "params": {"name": "ddflow_help", "arguments": {}}}
+    )
+    texts = [c["text"] for c in out["result"]["content"]]
+    assert sum("ddflow_gone" in t for t in texts) == 1 and "ddflow_gone" in texts[-1]
+
+
+def test_the_session_start_line_is_one_short_line(proj):  # noqa: F811
+    broken_list(proj)
+    [line] = [ln for ln in start(proj).splitlines() if "running MCP server" in ln]
+    assert len(line) < 220 and "ddflow upgrade --status" in line
+
+
+def test_a_registry_that_cannot_be_read_fails_no_surface(proj):  # noqa: F811
+    (proj / ST.REGISTRY).parent.mkdir(parents=True, exist_ok=True)
+    (proj / ST.REGISTRY).write_text("a file where the directory goes")
+    assert "could not be read" in "\n".join(api.doctor(proj).data["notes"])
+    assert "running MCP server" in start(proj) and footer(proj) == ""
+
+
+def test_both_doors_hand_the_comparison_in(proj):  # noqa: F811
+    broken_list(proj)
+    _code, out, _err = run_cli(proj, "doctor")
+    assert "ddflow_gone" in out
+    call = {"name": "ddflow_doctor", "arguments": {}}
+    got = Server(proj).handle({"id": 1, "method": "tools/call", "params": call})
+    assert "ddflow_gone" in json.dumps(got)
