@@ -15,13 +15,14 @@ it); the clock is the `Clock` port; the environment is the gate's own mapping, h
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
-from .defs import GateDef
+from .defs import GateDef, load_gates
 
 _SHELL_QUOTING = str.maketrans("", "", "'\"\\")
 
@@ -64,3 +65,27 @@ def _warm_for_gate(
     if got.error:
         ev["error"] = got.error
     return {"pycache_warm": ev}
+
+
+def _warm_for_ci_tree(
+    cfg: Config,
+    tree: Path,
+    env: Mapping[str, str],
+    command: str = "",
+    compiler: PyCompiler = DEFAULT,
+) -> dict[str, Any]:
+    """`ddflow ci run`, started by the ci gate, tests `command` in a scratch `tree`: pycs are
+    keyed by source path, so the gate's own warm-up is not found there. `gate.ci.pycache_python`
+    is resolved from the folder the run was started in, the only one with its virtualenv yet.
+    `{}` for a run no warming gate started: a cache prefix of the user's own is left alone."""
+    prefix = env.get("PYTHONPYCACHEPREFIX", "")
+    if env.get("DDFLOW_RUNNING_GATE") != "ci" or not prefix:
+        return {}
+    gdef = load_gates(tree, cfg).get("ci")
+    if gdef is None or not gdef.pycache_python:
+        return {}
+    python = gdef.pycache_python
+    if Path(python).name != python:
+        python = str(Path.cwd() / python)
+    gdef = replace(gdef, pycache_python=python, command=command)
+    return _warm_for_gate(cfg, gdef, tree, env, prefix, compiler)

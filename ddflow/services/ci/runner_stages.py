@@ -20,6 +20,7 @@ from .. import workers as WK
 from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
+from ..gates.pycache_warm import _warm_for_ci_tree
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
@@ -152,12 +153,13 @@ def _execute(
             "",
             0.0,
         )
+    warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # said in the run's output
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite
         else nullcontext(cmd) as cmd
     ):
-        return _run_stages(
+        p, before, spent = _run_stages(
             cfg,
             tree,
             cmd,
@@ -170,6 +172,7 @@ def _execute(
             env_extra,
             suite,
         )
+    return p, (f"ci: {warmed}\n" if warmed else "") + before, spent
 
 
 def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite is the scope decision
