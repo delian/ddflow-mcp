@@ -33,7 +33,7 @@ Then, from the agent, with no shell at all:
 **ddflow keeps your agents' settings right by itself.** `ddflow adopt` and `ddflow upgrade` write
 `AGENTS.md`, `.mcp.json`, `.claude/settings.json` and the other agents' own files without asking,
 whether you or an agent runs them, and leave everything in them that is not ddflow's alone.
-`ddflow hooks install`, `ddflow onboard --stage harness` and `ddflow companions add` ask before
+`ddflow hooks install`, `ddflow onboard harness` and `ddflow companions add` ask before
 their first entry in such a file, once per kind of file: running one yourself is the consent,
 recorded in `[adapters].managed_files_consent`; an agent is told how to ask you.
 
