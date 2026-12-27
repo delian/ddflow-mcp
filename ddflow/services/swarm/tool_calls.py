@@ -38,13 +38,19 @@ def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
     )
 
 
+def _declared(key: str) -> frozenset[str]:
+    """The tool names every descriptor's `[hooks]` ``key`` lists, lower-cased."""
+    return frozenset(t.lower() for h in harnessreg.load() if h.hooks for t in getattr(h.hooks, key))
+
+
 def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
     """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
     return frozenset(
         (
             *SHELL_TOOLS,
             *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
+            *_declared("shell_tools"),
+            *_declared("schedule_tools"),  # a scheduled shell line is a shell line
         )
     )
 
@@ -72,6 +78,10 @@ UNREADABLE_PATCH = Unreadable(
 )
 
 
+def _tool_of(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+
+
 def tool_args(payload: Any) -> dict[str, Any]:
     """A tool call's arguments, under the first of ``ARG_KEYS`` present. They may be an object
     or a JSON string (Copilot's docs show both); {} when neither reads as an object."""
@@ -86,9 +96,10 @@ def tool_args(payload: Any) -> dict[str, Any]:
     if not isinstance(inp, dict):
         return {}
     action = inp.get("action")
-    if isinstance(action, dict) and "command" in action:
-        # opencode `automation_create`: the line that will run; it wins over any other `command`
-        return {**inp, "command": action["command"]}
+    if isinstance(action, dict) and action.get("type") == "shell":
+        if _tool_of(payload).lower() in _declared("schedule_tools"):
+            # the line that will run: it wins over any other `command` of the call
+            return {**inp, "command": action.get("command")}
     return inp
 
 
@@ -115,11 +126,11 @@ def _copilot_paths(
 
 
 def _unreadable_schedule(tool: str, inp: Mapping[str, Any]) -> str:
-    """Why an opencode automation call would run something no guard can read, or "": a shell
-    line is judged as a command, and a prompt's own tool calls are judged when it runs."""
-    if tool == "automation_resume":
+    """Why a scheduling call would run something no guard can read, or "": a shell line is
+    judged as a command, and a prompt's own tool calls are judged when it runs."""
+    if tool in _declared("unseen_tools"):
         return "it runs a stored action the call does not carry, so it cannot be judged"
-    if tool != "automation_create":
+    if tool not in _declared("schedule_tools"):
         return ""
     action = inp.get("action")
     kind = action.get("type") if isinstance(action, dict) else None

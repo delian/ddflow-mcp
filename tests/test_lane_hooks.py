@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from ddflow.api import setup as AS
+from ddflow.services import harnessreg as HR
 from ddflow.services.swarm import conformance as C
 from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
@@ -518,3 +519,15 @@ def test_an_opencode_lane_may_not_schedule(tmp_path, monkeypatch, capsys, tool):
     args = _automation("prompt", prompt="look again")
     code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=opencode")
     assert code == CK.REFUSE and "not available to a lane" in err
+
+
+def test_an_action_object_does_not_replace_the_command_of_an_ordinary_shell_call(tmp_path):
+    # `shell` runs its own `command`; a stray `action` must not be what gets judged
+    args = {"command": PUSH, "action": {"type": "shell", "command": "ls"}}
+    assert _project_hook(tmp_path, "shell", args, "opencode") == "denied"
+
+
+def test_the_scheduling_tools_are_descriptor_data():
+    hooks = HR.get("opencode").hooks
+    assert hooks.schedule_tools == ("automation_create",)
+    assert hooks.unseen_tools == ("automation_resume",)

@@ -127,10 +127,26 @@ why = "Each product's own tools that wait or schedule: Kilo's schedule_wakeup, o
 [[difference]]
 family = "opencode-process"
 kind = "descriptor"
+field = "hooks.schedule_tools"
+verdict = "intended"
+values = { kilo = "", opencode = "[\"automation_create\"]" }
+why = "opencode 2.4.1 schedules shell, prompt or code through tools.automation.create; Kilo's cron tools take only a prompt and are lane-denied."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
 field = "hooks.shell_tools"
 verdict = "intended"
-values = { kilo = "[\"background_process\"]", opencode = "[\"automation_create\"]" }
-why = "Each product's own second way to run a shell line: Kilo 7.8.40 through background_process, opencode 2.4.1 by scheduling it with tools.automation.create (its background commands go through `shell`, a built-in shell tool name)."
+values = { kilo = "[\"background_process\"]", opencode = "" }
+why = "Kilo 7.8.40 runs a shell line through background_process too; opencode 2.4.1 runs background commands through `shell` (background=true), which is a built-in shell tool name."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.unseen_tools"
+verdict = "intended"
+values = { kilo = "", opencode = "[\"automation_resume\"]" }
+why = "opencode 2.4.1 can resume a stored automation, whose action the call does not carry."
 
 [[difference]]
 family = "opencode-process"
