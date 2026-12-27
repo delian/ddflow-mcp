@@ -10,6 +10,7 @@ from ddflow.api.knowledge.sessions import session_prompt
 from ddflow.infra.log import EventLog
 from ddflow.services import agentdetect
 from ddflow.services import compaction as CP
+from ddflow.services import forbidden as FB
 from ddflow.services import sessions as S
 from ddflow.services.sessions import _record as SR
 
@@ -197,6 +198,14 @@ def test_a_compaction_note_names_the_harness_of_the_conversation_it_opens(lane, 
     cfg = SR._cfg_of(lane)
     assert CP.record(lane, cfg, {"session_id": "compacted"}, ["T1"]) == "recorded"
     assert _started(lane, "h-compacted")[-1]["harness"] == "claude"
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+def test_a_refusal_note_names_the_harness_of_the_conversation_it_opens(lane, monkeypatch):
+    refusal = FB.Refusal("git push", "git push", "do not push")
+    FB.record(lane, SR._cfg_of(lane), refusal, "refused", "claude")
+    assert _started(lane, "h-refused")[-1]["harness"] == "claude"
     _under(monkeypatch, KILO_UNDER_CLAUDE)
     assert S.resolve(lane) == (LANE, "latest")
 
