@@ -342,6 +342,22 @@ def test_a_list_given_while_the_client_subscribes_is_not_lost(proj, monkeypatch)
     assert kept["tools"] == [tool("new")] and kept["listening"]
 
 
+def test_a_client_that_does_not_read_can_still_end_its_subscription(proj):
+    """The thread that reads the client must never wait for the client to read."""
+    shim = fake_shim(proj, NOBODY)
+    a = A.of(shim)
+    a.modern = True
+    a.subs[2] = {"tools": True, "prompts": False}
+    shim.write({"id": 1, "result": {"tools": [tool("a")]}})
+    msg = {"method": "notifications/cancelled", "params": {"requestId": 2}}
+    reader = threading.Thread(target=a.intercept, args=(msg,), daemon=True)
+    with shim.out_lock:  # another thread writes to a full pipe
+        reader.start()
+        reader.join(5)
+        assert not reader.is_alive()
+    assert not own(shim)["listening"]
+
+
 def test_the_two_wrong_answers(proj):
     """The falsifier of the task."""
     view = IL.view(proj)

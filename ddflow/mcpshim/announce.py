@@ -206,8 +206,9 @@ class Announcer:
             return True
         elif "id" not in msg and method == "notifications/cancelled" and isinstance(params, dict):
             with self.lock:
-                self.subs.pop(params.get("requestId"), None)
-            H.listening(self.shim)
+                ended = self.subs.pop(params.get("requestId"), None)
+            if ended is not None:
+                H.listening(self.shim)
         return False
 
     def listen(self, cid: Any, params: Any, modern: bool) -> None:

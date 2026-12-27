@@ -15,6 +15,7 @@ client's problem: that server's tools are then said to be not compared.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from . import clients as C
@@ -24,15 +25,20 @@ from .writing import write_json
 #: The settings of the environment that the tool list depends on; no other is written down.
 ENV = ("DDFLOW_MCP_", "DDFLOW_SESSION_CONTEXT_BUDGET")
 
+#: One reader or writer of the kept list at a time. Not the output lock: that one is held while the
+#: client does not read, and `listening` runs in the thread that reads the client. This one is held
+#: for the file alone, and is taken after the output lock where both are.
+_KEEPING = threading.Lock()
+
 
 def send(shim: Any, msg: dict[str, Any]) -> None:
-    """Write `msg` to the client, then note what it means to the list the client holds: in one step
-    under the output lock, so lists are kept in the order they were given. (Nothing here takes the
-    announcer's lock, which others take first.)"""
+    """Write `msg` to the client, then note what it means to the list the client holds: under the
+    output lock, so lists are kept in the order they were given."""
     with shim.out_lock:
         write_json(shim, msg)
         if isinstance(result := msg.get("result"), dict):
-            _told(shim, result)
+            with _KEEPING:
+                _told(shim, result)
 
 
 def _told(shim: Any, result: dict[str, Any]) -> None:
@@ -71,7 +77,7 @@ def _told(shim: Any, result: dict[str, Any]) -> None:
 
 def listening(shim: Any) -> None:
     """The client subscribed to changes of the tools, or ended that: note which."""
-    with shim.out_lock:  # a list given meanwhile is not to be lost
+    with _KEEPING:  # a list given meanwhile is not to be lost
         on = vars(shim)["announcer"].listening_tools()
         if (data := ST.own_held(shim.repo, shim.connection)) and data["listening"] != on:
             ST.hold(shim.repo, {**data, "listening": on})
