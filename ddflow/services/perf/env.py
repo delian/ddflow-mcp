@@ -104,10 +104,12 @@ def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMIT
         v1mem = read(f"{level}/memory.limit_in_bytes")
         if v1mem is not None and v1mem.strip().isdigit():
             seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
-    for level in levels("/sys/fs/cgroup/cpu", v1.get("cpu", "")):
-        quota = read(f"{level}/cpu.cfs_quota_us")
-        if quota is not None and quota.strip():
-            seen.append(quota.strip() != "-1")
+    # Co-mounted controllers have their own folder name; `cpu` is usually only an alias to it.
+    for mount in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct"):
+        for level in levels(mount, v1.get("cpu", "")):
+            quota = read(f"{level}/cpu.cfs_quota_us")
+            if quota is not None and quota.strip():
+                seen.append(quota.strip() != "-1")
     if not seen:
         return UNAVAILABLE
     return "limited" if any(seen) else "unlimited"

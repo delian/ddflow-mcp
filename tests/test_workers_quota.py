@@ -125,3 +125,22 @@ def test_a_cgroup_v1_limit_below_the_root_is_a_limit(line, path, value):
     }
     assert E.cgroup_state(_reader(files)) == "unlimited"
     assert E.cgroup_state(_reader({**files, f"/sys/fs/cgroup/{path}": value})) == "limited"
+
+
+def test_without_a_quota_a_load_mark_above_one_still_oversubscribes():
+    """`load_per_core.high = 2`: twice the cores, as before this change."""
+    cfg = _cfg()
+    cfg.schedule.signals = {"load_per_core": {"high": 2.0}}
+    none = WK.compute(cfg, source=Load(0.0), cores=8, host=FakeHostResources(Resources()))
+    assert none.n == 16, none.inputs
+    host = FakeHostResources(Resources(cpu_cores=8.0))
+    assert WK.compute(cfg, source=Load(0.0), cores=8, host=host).n == 8
+
+
+def test_a_co_mounted_v1_cpu_hierarchy_without_an_alias_is_read():
+    files = {
+        "/proc/self/cgroup": "2:cpu,cpuacct:/user.slice/job\n",
+        "/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us": "-1",
+        "/sys/fs/cgroup/cpu,cpuacct/user.slice/cpu.cfs_quota_us": "200000",
+    }
+    assert E.cgroup_state(_reader(files)) == "limited"

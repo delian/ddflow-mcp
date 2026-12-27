@@ -93,7 +93,7 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
         loadavg = load * cores
         inputs["loadavg"] = round(loadavg, 2)
         # The quota caps what may be busy; the load stays the host's raw load, over all cores.
-        budget = min(cores * high, quota or cores)
+        budget = cores * high if quota is None else min(cores * high, quota)
         n = max(held, min(hi, math.floor(budget - loadavg)))
         inputs["rule"] = "floor(min(cores * load_high, quota) - loadavg), clamped"
         inputs["quota_cores"] = quota
