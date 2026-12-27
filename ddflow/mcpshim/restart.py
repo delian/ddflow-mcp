@@ -45,7 +45,7 @@ from . import announce as AN
 from . import retire as RT
 from . import stale as ST
 from .child import Check
-from .limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
+from .limits import DEFAULTS, RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE, clamp
 from .wire import LineInput, answer, in_place, log, request
 
 if TYPE_CHECKING:
@@ -433,6 +433,8 @@ def said_hello(shim: Shim, w: Worker, frame: dict[str, Any]) -> None:
     the client was told of, the snapshot is of the past: from here on the worker answers the lists
     (B491003f1d3)."""
     w.worker_proto, w.digest = frame.get("worker_proto"), str(frame.get("digest", ""))
+    if known := clamp(frame.get("limits")):  # the settings of now; ours may be from an old snapshot
+        shim.lim = {**DEFAULTS, **known}
     if shim.restart.told not in (None, w.digest):
         shim.snapshot = None
     w.ready.set()

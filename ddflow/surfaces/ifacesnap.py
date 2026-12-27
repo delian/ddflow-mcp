@@ -17,43 +17,15 @@ import time
 from typing import Any
 
 from ..api import mcp_snapshot
-from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
-from ..mcpshim.limits import RESTART_AUTO, RESTART_OFF, RESTART_ON_UPGRADE
 from . import ifacedigest as D
 from . import mcp_protocol as proto
 
-#: `[mcp].shim_hard_restart` as the number the shim reads.
-_HARD_RESTART = {"off": RESTART_OFF, "on_upgrade": RESTART_ON_UPGRADE, "auto": RESTART_AUTO}
-
 
 def limits(server: Any) -> dict[str, Any]:
-    """The shim's limits as the `[mcp]` knobs give them (the shim clamps what it reads)."""
-    try:
-        cfg = Config.load(server.repo)
-        mcp = cfg.mcp
-        return {
-            "restart_max": mcp.shim_restart_max,
-            "restart_window_s": mcp.shim_restart_window_s,
-            "hello_timeout_s": mcp.shim_hello_timeout_s,
-            "drain_timeout_s": mcp.shim_drain_timeout_s,
-            "retiring_max": mcp.shim_retiring_max,
-            "retire_max_s": mcp.shim_retire_max_s,
-            "max_line_bytes": mcp.shim_max_line_bytes,
-            "init_max_age_s": mcp.init_snapshot_max_age_s,
-            "announce": int(mcp.announce_list_changed),
-            "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
-            "hard_restart": _HARD_RESTART[mcp.shim_hard_restart],
-            "stale_check_every_s": mcp.shim_stale_check_every_s,
-            "observe_timeout_s": mcp.observe_timeout_s,
-            "observe_silent_sessions": mcp.observe_silent_sessions,
-            "observe_cache_rows": mcp.observe_cache_rows,
-            "observe_cache_days": mcp.observe_cache_days,
-            "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
-        }
-    except (OSError, ValueError, LookupError, AttributeError, TypeError):
-        return {}  # an unreadable config: the shim falls back to its defaults
+    """The shim's limits as the `[mcp]` knobs give them (`mcp_snapshot.limits`)."""
+    return mcp_snapshot.limits(server.repo)
 
 
 def build(server: Any, *, instructions: str) -> dict[str, Any]:

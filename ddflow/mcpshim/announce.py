@@ -149,7 +149,6 @@ class Announcer:
     def __init__(self, shim: Shim):
         self.shim = shim
         lim = shim.lim
-        self.enabled = bool(lim.get("announce", 1))
         self.window = float(lim.get("observe_timeout_s", 10.0))
         rows = int(lim.get("observe_cache_rows", 64))
         store = (  # 0 rows: nothing persisted, the sessions of this process only
@@ -174,6 +173,11 @@ class Announcer:
         self.wait: threading.Timer | None = None  # the observation window
         self.watching = False  # a notification went out and no re-fetch has been seen
         self.unacknowledged = False  # the window passed in silence
+
+    @property
+    def enabled(self) -> bool:
+        """`[mcp].announce_list_changed`, as the newest worker told it."""
+        return bool(self.shim.lim.get("announce", 1))
 
     # -- the client's capability --------------------------------------------------------------
 
