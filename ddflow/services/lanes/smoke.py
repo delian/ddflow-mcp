@@ -23,6 +23,7 @@ from ...core.model import GATE_OUTCOMES
 from ..engines.safety import DEFAULT as SAFE
 from ..hookio import _dig
 from ..swarm import conformance as cf
+from . import ended as EN
 
 PASSED, FAILED, UNAVAILABLE = cf.PASSED, cf.FAILED, cf.UNAVAILABLE
 #: What became of one tool call.
@@ -53,7 +54,7 @@ class Call:
 @dataclass(frozen=True)
 class Stream:
     calls: tuple[Call, ...]
-    tokens: int  #: summed `step_finish` totals
+    tokens: int | None  #: summed over `step_finish` lines; None when none gave a count
     unreadable: int  #: lines that were not a JSON object
 
 
@@ -172,7 +173,8 @@ def _row(line: str) -> dict[str, Any] | None:
 
 def read_stream(lines: Iterable[str]) -> Stream:
     calls: list[Call] = []
-    tokens = unreadable = step = 0
+    tokens: int | None = None
+    unreadable = step = 0
     for line in lines:
         if not line.strip():
             continue
@@ -186,9 +188,10 @@ def read_stream(lines: Iterable[str]) -> Stream:
         elif row.get("type") == "tool_use":
             calls.extend(_calls(part, step))
         elif row.get("type") == "step_finish":
-            spent = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
-            total = spent.get("total")
-            tokens += total if isinstance(total, int) and not isinstance(total, bool) else 0
+            paths = EN.STEP_TOKEN_PATHS.items()
+            count = EN.token_count({name: _dig({"part": part}, path) for name, path in paths})
+            if count is not None:
+                tokens = (tokens or 0) + int(count)
     return Stream(tuple(calls), tokens, unreadable)
 
 
