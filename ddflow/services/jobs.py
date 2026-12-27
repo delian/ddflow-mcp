@@ -67,25 +67,29 @@ _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
 #: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
-#: lanes, or a nested job without a scope of its own: a process one of whose arguments is exactly
-#: `WRAPPER`, as `_LAUNCH` starts every job, and that was exec'd so (the kernel's "forked, never
-#: exec'd" flag, 0x40, is not set: a loop some wrapper left behind shares its arguments, but has the
-#: flag). Whatever else is in the scope is what the stop is for. A scope that this process is not in
-#: is stopped as before; one whose processes cannot be listed, or searched, stays: nobody looked.
+#: lanes, or a nested job without a scope of its own: a process with the arguments `_LAUNCH` gives
+#: every job (`/bin/sh -c <script> WRAPPER`, or `setsid`/`nohup` about to become that), and that was
+#: exec'd so (the kernel's "forked, never exec'd" flag, 0x40, is not set: a loop some wrapper left
+#: behind shares its arguments, but has the flag). Whatever else is in the scope is what the stop is
+#: for. A scope that this process is not in is stopped as before; one where the list, or a process
+#: still there, cannot be read stays: nobody looked.
 _HELD = f"""held() {{
   in=
   while IFS=: read -r _ _ g; do [ "${{g##*/}}" = "$1" ] && in=$g; done < /proc/self/cgroup
   [ -n "$in" ] || return 1
-  printf 'a\\0b\\0' | grep -qzxF b || return 0
+  [ "$(printf 'a\\0b\\0' | grep -nzxF -e a -e b)" = 1:a2:b ] || return 0
   for at in "" /systemd /unified; do
     [ -r "/sys/fs/cgroup$at$in/cgroup.procs" ] || continue
     while read -r p; do
       [ "$p" = "$$" ] && continue
-      n=; read -r n < "/proc/$p/comm" || continue
+      n=; read -r n < "/proc/$p/comm" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
       [ "$n" = "tmux: server" ] && return 0
-      s=; read -r s < "/proc/$p/stat" || continue
+      s=; read -r s < "/proc/$p/stat" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
       set -- ${{s##*) }}
-      [ $(($7 & 64)) = 0 ] && grep -qszxF {WRAPPER} "/proc/$p/cmdline" && return 0
+      [ $(($7 & 64)) = 0 ] || continue
+      a=$(LC_ALL=C grep -nzxF -e /bin/sh -e -c -e {WRAPPER} "/proc/$p/cmdline")
+      [ $? -le 1 ] || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      case $a in 1:/bin/sh2:-c4:{WRAPPER} | 2:/bin/sh3:-c5:{WRAPPER}) return 0 ;; esac
     done < "/sys/fs/cgroup$at$in/cgroup.procs"
     return 1
   done

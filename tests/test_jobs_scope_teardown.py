@@ -185,6 +185,20 @@ def test_a_scope_nobody_could_look_into_is_left_alone(tmp_path):
 
 
 @real
+def test_a_process_that_could_not_be_examined_keeps_the_scope(tmp_path):
+    """A grep that works on a pipe and fails on that process's arguments (roborev 8385)."""
+    path = _path_with(tmp_path, "sleep", "systemctl", "setsid", "sh")
+    grep = tmp_path / "bin" / "grep"
+    grep.write_text(
+        f'#!/bin/sh\ncase "$*" in */proc/*) exit 2;; esac\nexec {shutil.which("grep")} "$@"\n'
+    )
+    grep.chmod(0o755)
+    name, _log = _scope_job(tmp_path, "setsid sleep 4 &", True, env_path=path)
+    assert _loaded(name)
+    wait_until(lambda: not _loaded(name), scaled(30))
+
+
+@real
 @pytest.mark.skipif(not shutil.which("tmux"), reason="no tmux here")
 def test_a_tmux_server_started_in_the_scope_keeps_it(tmp_path):
     sock = f"ddflow-test-{os.getpid()}"
@@ -204,6 +218,8 @@ def test_a_tmux_server_started_in_the_scope_keeps_it(tmp_path):
     [
         f"sh -c 'echo {J.EXIT_MARK}; sleep 300; :' &",
         f"setsid sh -c ': {J.WRAPPER} x; sleep 300; :' &",
+        f"setsid sh -c 'sleep 300; :' sh {J.WRAPPER} &",
+        f"setsid /bin/sh -c 'sleep 300; :' sh {J.WRAPPER} &",
         "setsid sleep 300 &",
         "(while :; do sleep 1; done) &",
         "setsid sh -c 'sleep 300; :' &",
@@ -211,4 +227,7 @@ def test_a_tmux_server_started_in_the_scope_keeps_it(tmp_path):
 )
 def test_what_a_command_leaves_behind_still_goes_with_its_scope(tmp_path, left):
     name, _log = _scope_job(tmp_path, f"{left}\ntrue", True)
-    wait_until(lambda: not _loaded(name), scaled(30))
+    try:  # stopped, not ended by itself: 200 s in all (`wait_until` scales), of the sleep's 300
+        wait_until(lambda: not _loaded(name), 200 / scaled(1))
+    finally:
+        subprocess.run(["systemctl", "--user", "stop", f"{name}.scope"], check=False)

@@ -12,7 +12,8 @@ that started it: a recovery pass or a status report, a job whose own scope could
 server that carries lanes. While such a nested job or any tmux server is alive in the scope, the wrapper
 does not stop it: nothing that ddflow runs is killed because the job around it ended. The scope then goes
 when its last process does, so a daemon left behind beside such work keeps it loaded until that daemon
-ends or you stop the scope (`systemctl --user stop <unit>.scope`).
+ends or you stop the scope (`systemctl --user stop <unit>.scope`). A scope also stays when the
+wrapper cannot read what is in it: the process list, or a process that is still there.
 
 The wrapper looks once, when the job's command has ended. A helper the command left behind is what the
 stop is for: anything it starts after that look goes with it.
