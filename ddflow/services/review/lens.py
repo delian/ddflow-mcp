@@ -85,9 +85,9 @@ def _not_its_own(res: ReviewResult, it, gate: str) -> str:
         if isinstance(kept, B.Unavailable):
             return f"whether the {other} gate already got this answer cannot be told: {kept}"
         if same := _all(kept, "replies") & set(res.origin.get("replies") or ()):
-            return f"{len(same)} reply(ies) are the ones the {other} gate already got" + REMEDY
+            return f"{len(same)} of its replies went to the {other} gate already" + REMEDY
         if same := _all(kept, "questions") & set(res.origin.get("questions") or ()):
-            return f"{len(same)} question(s) are the ones the {other} gate asked" + REMEDY
+            return f"{len(same)} of its questions were asked for the {other} gate already" + REMEDY
     return ""
 
 

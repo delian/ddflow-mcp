@@ -82,8 +82,10 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget and no high-risk file in the change (`_risky_files`): `--chunk`, `--commit` and `--base` work on one
-    gate's record, as does `--delta` without a real multi-gate force approval. An approved
+    reviewers, with every gate in budget and no high-risk file in the change (`_risky_files`:
+    two reviews then, so two approvals when both gates are out of rounds; each names its gate):
+    `--chunk`, `--commit` and `--base` work on one gate's record, as does `--delta` without a
+    real multi-gate force approval. An approved
     forced round (including its delta form) stays combined even over the line threshold:
     separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
     The delta form upgrades to a full review of the same tree. An agent's unapproved forced
