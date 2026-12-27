@@ -128,6 +128,29 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
         return None
 
 
+def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
+    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
+    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+    try:
+        ids = sorted(int(n) for n in os.listdir(procfs) if n.isdigit())
+    except OSError:
+        return None
+    children: dict[int, list[tuple[int, str]]] = {}
+    for child in ids:
+        if st := process_stat(child):
+            children.setdefault(st[1], []).append((child, st[0]))
+    names: list[str] = []
+    todo, seen = [int(pid)], {int(pid)}
+    while todo:
+        for child, name in children.get(todo.pop(0), []):
+            if child not in seen:
+                seen.add(child)
+                todo.append(child)
+                names.append(name)
+    more = len(names) - limit
+    return names[:limit] + ([f"+{more} more"] if more > 0 else [])
+
+
 def home_and_cwd(pid: int, timeout_s: float, *, procfs: Path = Path("/proc")) -> tuple[str, str]:
     """(``HOME`` in the environment ``pid`` was started with, its working directory), each ""
     when it cannot be read (another user's process, or the process is gone): where a process

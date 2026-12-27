@@ -1,0 +1,2 @@
+bytes = 3531
+reason = "an idle or wall stop records what was pending: the last stream event and the processes under the lane"

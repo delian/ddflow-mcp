@@ -14,6 +14,7 @@ or stored names one. Bounded: one pass, one warn, one interrupt, one end record.
 from __future__ import annotations
 
 import copy
+import functools
 import signal
 import sys
 import threading
@@ -302,13 +303,15 @@ def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cfg: Any) 
     _reoffer(repo, lane, e, data, events, cfg.continuation.max_reoffers)
 
 
-def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
+def _start_watchdog(
+    wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any, evidence: Any
+) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
     def fired(kind: str) -> None:
         bound = wd.wall_s if kind == "wall" else wd.idle_s
-        stop(f"watchdog-{kind}", "idle_timeout", WD.detail(kind, bound))
+        stop(f"watchdog-{kind}", "idle_timeout", WD.detail(kind, bound) + evidence())
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
@@ -397,11 +400,11 @@ class _GuardWatch:
             self._timer.join()
 
 
-def _heard(wd: WD.Watchdog, guard: _GuardWatch) -> Any:
+def _heard(wd: WD.Watchdog, guard: _GuardWatch, handle: Any = None) -> Any:
     """What every event of the lane's stream is shown to."""
 
     def event(ev: Any) -> None:
-        wd.touch(CLOCK.monotonic())
+        wd.touch(CLOCK.monotonic(), WD.label(ev), getattr(handle, "skipped", 0))
         guard.event(ev)
 
     return event
@@ -464,11 +467,12 @@ def supervise(repo: Path, lane: str) -> int:
     if isinstance(r, LN.Refused):
         return _fail(repo, e, log, cfg, "refused", "; ".join(r.reasons)[:500])
     handle, driver = r.handle, r.driver
+    pid = int(driver.status(handle).pid or 0)
     REG.update(
         repo,
         lane,
         state=REG.RUNNING,
-        lane_pid=int(driver.status(handle).pid or 0),
+        lane_pid=pid,
         guard="",
         **_self(),
     )  # a stop signals THIS pid (the job's shell wrapper that ``run`` recorded is not the signal's target)
@@ -521,10 +525,11 @@ def supervise(repo: Path, lane: str) -> int:
         repo,
         lane,
         cfg.spawn.event_log_bytes,
-        _heard(wd, guard),
+        _heard(wd, guard, handle),
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
-    _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
+    seen = functools.partial(WD.evidence, wd, CLOCK.monotonic, handle, pid)
+    _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall), seen)
     escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, guard)
     if escalate is not None:
         escalate.cancel()
