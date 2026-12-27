@@ -19,6 +19,7 @@ from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import durations as DU
 from .. import hostline as HL
 from .. import inflight as INF
 from .. import logblobs as LB
@@ -410,10 +411,9 @@ def _run_command_gate_uncached(
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
         }
-        full_env |= {**gdef.env, **(env or {})}
-        # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
-        # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
-        # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
+        full_env |= {**gdef.env, **(env or {}), **DU.offer(no_cache)}
+        # `ddflow ...` in a gate command is THIS tree's code, not the primary checkout's on PATH:
+        # a branch's gate runs exercise its own gate logic (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
             isolate_regression_code_roots(full_env, cwd)
@@ -438,6 +438,7 @@ def _run_command_gate_uncached(
                 "command": gdef.command,
                 "waited_s": round(busy.waited_s, 6),
             }
+        warmed |= DU.taken(no_cache, cwd, conf, p.elapsed_s)
     if not p.ran:
         ev = {**_unavailable_evidence(gdef, p, conf), **warmed}
         if p.kind == cmdrunner.TIMEOUT:

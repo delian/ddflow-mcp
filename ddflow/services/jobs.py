@@ -46,9 +46,11 @@ _EXIT_RE = re.compile(rf"^{re.escape(EXIT_MARK)}\s*(-?\d+)\s*$", re.M)
 #: job in a scope of its own (`systemd-run --user --scope ...`, empty for the plain launch).
 #: `setsid` where it exists (a new session: no terminal hang-up and no process-group kill reaches
 #: it), `nohup` where not. Neither leaves the CGROUP: only the prefix does (see the module docs).
+#: The wrapper carries `WRAPPER` as an argument of its own (its `$0`), so that `_HELD` can tell it.
+WRAPPER = "ddflow-job-wrapper"
 _LAUNCH = (
     "if command -v setsid >/dev/null 2>&1; then S=setsid; else S=nohup; fi; "
-    'log=$1; shift; $S "$@" /bin/sh -c "$0" > "$log" 2>&1 < /dev/null & echo $!'
+    f'log=$1; shift; $S "$@" /bin/sh -c "$0" {WRAPPER} > "$log" 2>&1 < /dev/null & echo $!'
 )
 
 #: The first line a planned launch writes: the unit that holds the job, or `none` and why.
@@ -64,18 +66,56 @@ _PARK_WINDOW = 32768
 _OWN_UNIT = re.compile(r"ddflow-job-[A-Za-z0-9_.-]+")
 
 
+#: Does the scope still hold live work ddflow started (B6825373161)? A tmux server, which carries
+#: lanes, or a nested job without a scope of its own, by the arguments a process has. They end as
+#: `_LAUNCH` starts every job, `/bin/sh -c <script> WRAPPER` (in front may stand what is about to
+#: become that: `setsid`, `systemd-run`), and it was exec'd so: the kernel's "forked, never exec'd"
+#: flag, 0x40, is not set (a loop some wrapper left behind shares its arguments, but has the flag).
+#: Or they are the launcher's own: a job forked and not exec'd yet. Whatever else is in the scope is what the stop is
+#: for. A scope that this process is not in is stopped as before; one where the list, or a process
+#: still there, cannot be read stays: nobody looked.
+_HELD = f"""held() {{
+  in=; L={shlex.quote(_LAUNCH)}
+  while IFS=: read -r _ _ g; do [ "${{g##*/}}" = "$1" ] && in=$g; done < /proc/self/cgroup
+  [ -n "$in" ] || return 1
+  [ "$(printf 'a\\0b\\0' | grep -nzxF -e a -e b)" = 1:a2:b ] || return 0
+  for at in "" /systemd /unified; do
+    [ -r "/sys/fs/cgroup$at$in/cgroup.procs" ] || continue
+    while read -r p; do
+      [ "$p" = "$$" ] && continue
+      n=; read -r n < "/proc/$p/comm" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      [ "$n" = "tmux: server" ] && return 0
+      s=; read -r s < "/proc/$p/stat" || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      a=$(LC_ALL=C grep -nzxF -e /bin/sh -e -c -e {WRAPPER} -e "$L" "/proc/$p/cmdline")
+      [ $? -le 1 ] || {{ [ -d "/proc/$p" ] && return 0; continue; }}
+      case $a in "1:/bin/sh2:-c3:$L"*) return 0 ;; esac
+      set -- ${{s##*) }}
+      [ $(($7 & 64)) = 0 ] || continue
+      n=${{a##*-c}}; n=${{n%%:*}}
+      case $a in *"$((n - 3)):/bin/sh$((n - 2)):-c$n:{WRAPPER}") return 0 ;; esac
+    done < "/sys/fs/cgroup$at$in/cgroup.procs"
+    return 1
+  done
+  return 0
+}}
+"""
+
+
 def _teardown(plan: UnitPlan) -> str:
     """The last lines of a planned launch's script: end the job's OWN scope (PC-shared-daemon-unit).
     The exit line is already written, so what stops with the cgroup (a companion daemon the command
     started, a `setsid` helper) cannot cost the record: the LOG's exit line is the job's exit
     status, not the wrapper's own (the stop is queued without blocking, and the wrapper may be
     ended by it before its own `exit`). Nothing for the plain launch, and nothing
-    for a name that is not a ddflow job scope: the name is the plan's, never a pattern."""
+    for a name that is not a ddflow job scope: the name is the plan's, never a pattern. A scope that
+    still holds a nested job or a lane's tmux server is left alone (`_HELD`): it goes when they do."""
     if not plan.unit or not _OWN_UNIT.fullmatch(plan.unit) or ".." in plan.unit:
         return ""
+    scope = shlex.quote(plan.unit + ".scope")
     return (
-        "trap - TERM HUP\n"
-        f"systemctl --user stop --no-block {shlex.quote(plan.unit + '.scope')} >/dev/null 2>&1\n"
+        f"trap - TERM HUP\n{_HELD}"
+        f"held {scope} 2>/dev/null || "
+        f"systemctl --user stop --no-block {scope} >/dev/null 2>&1\n"
     )
 
 

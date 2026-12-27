@@ -198,3 +198,45 @@ def test_without_load_marks_the_cpu_default_follows_the_governors_shipped_marks(
     got = RP.marks_from({}, DEFAULTS).cpu
     gov = SHIPPED_MARKS["load_per_core"]
     assert got == (gov["low"] * 100.0, gov["high"] * 100.0)
+
+
+@pytest.mark.parametrize("quota,want", [("12800000 100000", 78.12), ("max 100000", 52.08)])
+def test_the_level_and_the_governor_read_one_load_alike(tmp_path, monkeypatch, quota, want):
+    """Bug B7f61ec637e (operator, Q298af1e21f: both use the usable cores): a load of 100 on 192 cpus of
+    which the quota allows 128 was 78% to the one and 0.52 to the other, against the same marks."""
+    from types import SimpleNamespace
+
+    from ddflow.infra import hostprobe as H
+    from ddflow.infra import signals as S
+    from ddflow.services import flowstate, ticks
+
+    proc, cgroup = tmp_path / "proc", tmp_path / "cgroup"
+    (proc / "self").mkdir(parents=True)
+    (proc / "self" / "cgroup").write_text("0::/unit\n")
+    (cgroup / "unit").mkdir(parents=True)
+    (cgroup / "unit" / "cpu.max").write_text(quota)
+    monkeypatch.setattr(S, "load_raw", lambda: 100.0)
+    monkeypatch.setattr(S.os, "cpu_count", lambda: 192)
+    monkeypatch.setattr(S, "usable_cpus", lambda: 192)
+    probe = H.HostProbe(proc=proc, cgroup=cgroup, loadavg=S.load_raw, platform="linux")
+    monkeypatch.setattr(H, "HostProbe", lambda: probe)
+    seen = {}
+
+    def sample(_ctx, source):
+        seen["load"] = source.sample()["load"]
+        return SimpleNamespace(unavailable=False, written=True, reason="")
+
+    monkeypatch.setattr(flowstate, "sample_if_due", sample)
+    ctx = SimpleNamespace(repo=tmp_path, cfg=None, state=None, events=[], expired=lambda: False)
+    ticks.flow_sample(ctx)
+    assert probe.read().cpu_pct == want
+    assert round(seen["load"] * 100, 2) == want
+
+
+def test_the_suite_limit_and_the_worker_count_keep_the_machines_cores(monkeypatch):
+    """They turn the figure back into a load average with the machine's count, so it must be over that."""
+    from ddflow.infra import signals as S
+
+    monkeypatch.setattr(S, "load_raw", lambda: 96.0)
+    monkeypatch.setattr(S.os, "cpu_count", lambda: 192)
+    assert S.HostSignals().sample()["load"] == 0.5

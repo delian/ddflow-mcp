@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from ddflow.api import setup as AS
+from ddflow.services import harnessreg as HR
 from ddflow.services.swarm import conformance as C
 from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
@@ -336,3 +338,203 @@ def test_paths_are_judged_against_the_worktree_root(tmp_path, monkeypatch):
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
     assert CK.verdict(tmp_path, "l", ["link/passwd"], root, root)[0] == CK.REFUSE  # via a symlink
     assert "--worktree" in LH.check_argv(Path("/r"), "l", Path("/w"))
+
+
+# --- fix-B-kilo-background-process-unjudged: Kilo's second way to run a shell command ----------
+
+PUSH = "git push --force origin main"
+
+
+def _lane_check(repo, monkeypatch, capsys, tool, args, *extra):
+    payload = {"tool_name": tool, "tool_input": args, "cwd": str(repo)}
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(read=lambda: json.dumps(payload)))
+    code = CK.main(["--repo", str(repo), "--agent", "lane-x", *extra])
+    return code, capsys.readouterr().err
+
+
+def _project_hook(repo, tool, args, harness="kilo"):
+    stdin = {"cwd": str(repo), "tool_name": tool, "tool_input": args}
+    return AS.hooks(
+        repo,
+        action="run",
+        event="pre_tool",
+        harness=harness,
+        agent="lane-x",
+        stdin=json.dumps(stdin),
+    ).data["result"]
+
+
+@pytest.mark.parametrize("action", ["start", "monitor"])
+def test_kilo_background_process_command_is_judged_at_both_doors(
+    tmp_path, monkeypatch, capsys, action
+):
+    args = {"action": action, "command": PUSH}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)
+    assert code == CK.REFUSE and "git push" in err
+    assert _project_hook(tmp_path, "background_process", args) == "denied"
+
+
+@pytest.mark.parametrize("action", ["list", "status", "logs", "stop"])
+def test_kilo_background_process_calls_that_run_nothing_pass(tmp_path, monkeypatch, capsys, action):
+    args = {"action": action, "id": "p1"}
+    assert _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)[0] == 0
+    assert _project_hook(tmp_path, "background_process", args) == "allowed"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"action": "restart", "id": "p1"},  # runs the original command, which is not in the call
+        {"action": "restart", "id": "p1", "command": "ls"},  # and ignores this one
+        {"action": "start", "command": ["git", "push"]},  # not a line that can be judged
+    ],
+)
+def test_a_shell_call_that_cannot_be_judged_is_refused(tmp_path, monkeypatch, capsys, args):
+    # the lane door; the project door (`hooks run pre_tool`) is B-project-hook-restart-unjudged
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)
+    assert code == CK.REFUSE and "cannot" in err
+
+
+def test_with_nothing_forbidden_a_restart_is_not_refused(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("[hooks]\nforbidden_commands = []\n")
+    args = {"action": "restart", "id": "p1"}
+    assert _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)[0] == 0
+
+
+# --- fix-B-opencode-patch-tool-unjudged: every patch the clients apply is lease-checked -------
+
+
+def _patch(header, begin="*** Begin Patch"):
+    return f"{begin}\n{header}\n+x\n*** End Patch"
+
+
+#: Headers opencode 2.4.1 `patch` or Kilo 7.8.40 `apply_patch` were seen to write a file for.
+ACCEPTED = {
+    "plain": _patch("*** Add File: v.txt"),
+    "no_space": _patch("*** Add File:v.txt"),
+    "tab": _patch("*** Add File:\tv.txt"),
+    "indented": _patch("  *** Add File: v.txt"),
+    "bom": _patch("\ufeff*** Add File: v.txt"),
+    "nbsp_path": _patch("*** Add File:\xa0v.txt\u3000"),
+    "line_separator": _patch("\u2028*** Add File: v.txt"),
+    "crlf": _patch("*** Add File: v.txt").replace("\n", "\r\n"),
+    "heredoc": "cat <<'EOF'\n" + _patch("*** Add File: v.txt") + "\nEOF",
+}
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+@pytest.mark.parametrize("text", ACCEPTED.values(), ids=ACCEPTED)
+def test_every_patch_header_a_client_accepts_names_its_file(tool, text):
+    payload = {"tool_name": tool, "tool_input": {"patchText": text}}
+    assert CK.paths_of(payload) == ["v.txt"]
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+def test_a_patch_outside_the_lease_is_refused(tmp_path, monkeypatch, capsys, tool):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["src/**"], []))
+    args = {"patchText": _patch("*** Add File: ../outside.txt")}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "outside.txt" in err
+    inside = {"patchText": _patch("*** Add File: src/a.txt")}
+    assert _lane_check(tmp_path, monkeypatch, capsys, tool, inside)[0] == 0
+
+
+@pytest.mark.parametrize("tool", ["patch", "apply_patch"])
+@pytest.mark.parametrize(
+    "args",
+    [{}, {"patchText": "nonsense"}, {"patchText": ["*** Add File: v.txt"]}, {"patchText": ""}],
+    ids=["no_args", "no_header", "not_a_string", "empty"],
+)
+def test_a_patch_that_names_no_file_is_refused_at_both_doors(
+    tmp_path, monkeypatch, capsys, tool, args
+):
+    # even a lease over everything cannot allow what was not read
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "cannot" in err
+    assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_file_named_like_the_unreadable_marker_is_judged_as_a_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(CK, "_lazy", lambda repo, agent: None)
+    monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
+    name = str(CK.UNREADABLE_PATCH)
+    for tool, args in (
+        ("write", {"file_path": name}),
+        ("patch", {"patchText": _patch(f"*** Add File: {name}")}),
+    ):
+        assert _lane_check(tmp_path, monkeypatch, capsys, tool, args)[0] == 0
+
+
+# --- fix-B-opencode-automation-tool-unjudged: opencode schedules work that runs unseen --------
+
+
+def _automation(kind, **action):
+    return {
+        "name": "a",
+        "trigger": {"type": "at", "at": "in 10 minutes"},
+        "action": {"type": kind, **action},
+    }
+
+
+def test_a_scheduled_shell_command_is_judged_at_both_doors(tmp_path, monkeypatch, capsys):
+    args = _automation("shell", command=PUSH)
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "automation_create", args)
+    assert code == CK.REFUSE and "git push" in err
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "denied"
+    top = {**args, "command": "ls"}  # a second `command` must not hide the one that runs
+    assert _project_hook(tmp_path, "automation_create", top, "opencode") == "denied"
+    ok = _automation("shell", command="ls")
+    assert _project_hook(tmp_path, "automation_create", ok, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("automation_create", _automation("code", code="await tools.shell({command: 'x'})")),
+        ("automation_create", _automation("later-kind")),
+        ("automation_create", {}),
+        ("automation_resume", {"id": "aut_1"}),
+    ],
+    ids=["code", "unknown_type", "no_action", "resume"],
+)
+def test_a_schedule_that_cannot_be_judged_is_refused_at_both_doors(
+    tmp_path, monkeypatch, capsys, tool, args
+):
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args)
+    assert code == CK.REFUSE and "cannot" in err
+    assert _project_hook(tmp_path, tool, args, "opencode") == "denied"
+
+
+def test_a_scheduled_prompt_is_left_to_the_guard_of_its_own_calls(tmp_path):
+    args = _automation("prompt", prompt="look again")
+    assert _project_hook(tmp_path, "automation_create", args, "opencode") == "allowed"
+
+
+@pytest.mark.parametrize("tool", ["automation_create", "automation_resume"])
+def test_an_opencode_lane_may_not_schedule(tmp_path, monkeypatch, capsys, tool):
+    args = _automation("prompt", prompt="look again")
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=opencode")
+    assert code == CK.REFUSE and "not available to a lane" in err
+
+
+def test_an_action_object_does_not_replace_the_command_of_an_ordinary_shell_call(tmp_path):
+    # `shell` runs its own `command`; a stray `action` must not be what gets judged
+    args = {"command": PUSH, "action": {"type": "shell", "command": "ls"}}
+    assert _project_hook(tmp_path, "shell", args, "opencode") == "denied"
+
+
+def test_the_scheduling_tools_are_descriptor_data():
+    hooks = HR.get("opencode").hooks
+    assert hooks.schedule_tools == ("automation_create",)
+    assert hooks.unseen_tools == ("automation_resume",)
+
+
+@pytest.mark.parametrize("tool", ["cron_create", "schedule_wakeup"])
+def test_a_kilo_lane_may_not_schedule_a_later_prompt(tmp_path, monkeypatch, capsys, tool):
+    args = {"prompt": "carry on", "delay": "5m"}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, tool, args, "--harness=kilo")
+    assert code == CK.REFUSE and "not available to a lane" in err

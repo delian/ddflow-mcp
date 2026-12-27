@@ -747,6 +747,9 @@ and no environment variable widens it or turns it off.
   recorded (Q30940d07f6). Until that is built (`B273-one-write-exception`) every write is refused,
   which is stricter than the answer.
 - **A test uses a project of its own.** One that opens the real project's data fails.
+- **A gate still records test times.** The branch's `ci` run leaves them in the gate's scratch folder;
+  the installed ddflow checks them and adds those of test files the project has. A `ddflow ci run`
+  you start yourself in a branch records none, and says so.
 
 It guards against accidents, not intent. It does not see what a program other than git does that
 the code starts, nor code in C, and a branch made before this check has it only after a sync.
