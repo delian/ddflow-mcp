@@ -85,9 +85,11 @@ def write_agent_settings(
         if not decided.ok:
             return O.refused(KIND, decided.message, file=file)
     try:
+        if target.exists() and fsio.read_text(target, encoding="utf-8") != old:
+            return O.refused(KIND, f"{file} changed just now: nothing was written", file=file)
         target.parent.mkdir(parents=True, exist_ok=True)
         fsio.replace_text(target, new)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return O.failed(KIND, f"cannot write {file}: {exc}", file=file)
     return O.ok(KIND, file=file, path=str(target))
 

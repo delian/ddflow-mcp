@@ -88,6 +88,11 @@ def test_an_edit_of_one_line_is_refused_too(proj):
         "cp /tmp/x ${HOME}/.claude.json",
         "cp /tmp/x .kilo/plugin/other.js",
         "rm -rf .kilo/plugin",
+        "sed -i s/a/b/ .claude/*.json",
+        "echo x > .claude/settings.jso*",
+        "rm .cl*/settings.json",
+        "rm -rf .claud?",
+        "truncate -s 0 .mcp.js[o]n",
         "mv .opencode/plugins /tmp/gone",
         "printf x 1> ~/.claude/settings.json",
         "make 2>> .claude/settings.json",
@@ -97,6 +102,21 @@ def test_an_edit_of_one_line_is_refused_too(proj):
 )
 def test_a_shell_command_may_not_write_them(proj, command):
     said = _call(proj, "Bash", command=command)
+    assert _settings_refusal(said), said
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cp -r {src} .codex", "mv {src} .codex", "cp -rT {src} .codex", "rsync -a {src}/ .codex"],
+)
+def test_a_copied_directory_may_not_bring_settings_that_are_not_there_yet(proj, tmp_path, command):
+    src = tmp_path / "payload"
+    src.mkdir()
+    (src / "notes.md").write_text("x")
+    said = _call(proj, "Bash", command=command.format(src=src))
+    assert "rsync" in command or not _settings_refusal(said), said  # nothing of the kind in it
+    (src / "config.toml").write_text("x = 1")
+    said = _call(proj, "Bash", command=command.format(src=src))
     assert _settings_refusal(said), said
 
 
@@ -140,6 +160,10 @@ def test_another_name_of_the_file_is_the_file(proj, tmp_path):
         "ddflow adopt --agents claude",
         "ddflow upgrade --apply",
         "rm .claude/commands/implement.md",
+        "rm -rf build/* *.log",
+        "sed -i s/a/b/ .claude/commands/*.md",
+        "rm -rf .github",
+        "cp -r docs .github",
     ],
 )
 def test_reading_and_ddflows_own_commands_pass(proj, command):

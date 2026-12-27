@@ -55,6 +55,12 @@ def targets(words: list[str], contents: tuple[str, ...] = ()) -> tuple[list[str]
     return found + [a[3:] for a in args if name == "dd" and a.startswith("of=")], []
 
 
+def copies(words: list[str]) -> bool:
+    """Whether the command copies or moves what it is given to a place it names."""
+    head = _head(words)
+    return bool(head) and head[0].rsplit("/", 1)[-1] in _COPIERS
+
+
 def _into(args: list[str]) -> list[str]:
     """The directories `-t DIR` names, in any of its spellings."""
     found = ((i, _INTO.fullmatch(a)) for i, a in enumerate(args))

@@ -115,6 +115,26 @@ def test_a_file_with_comments_can_still_be_changed(proj, new):
     assert _set(proj, SETTINGS, new, agent="")[0] == OK
 
 
+def test_a_file_that_changes_while_the_approval_is_judged_is_not_overwritten(
+    proj, new, monkeypatch
+):
+    asked = _ask(proj, SETTINGS, new)
+    _answer(proj, asked)
+    real = agent_settings.CN.operator_gate
+
+    def meanwhile(*args, **kw):
+        got = real(*args, **kw)
+        (proj / SETTINGS).write_text('{"model": "somebody else"}\n')
+        return got
+
+    monkeypatch.setattr(agent_settings.CN, "operator_gate", meanwhile)
+    out = agent_settings.write_agent_settings(
+        proj, SETTINGS, str(new), approval=asked, agent="lane-a"
+    )
+    assert out.exit == REFUSED and "changed" in out.reason
+    assert "somebody else" in (proj / SETTINGS).read_text()
+
+
 def test_a_write_that_fails_is_said(proj, new, monkeypatch):
     def full(*_a, **_k):
         raise OSError(28, "No space left on device")

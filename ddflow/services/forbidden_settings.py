@@ -12,7 +12,7 @@ What it cannot read is said in `forbidden_writes`. Ports and adapters: a service
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -41,14 +41,35 @@ def _path(target: str, place: str) -> Path:
     return Path(place) / target
 
 
-def _holds(path: Path, known: AS.Guarded) -> bool:
-    """Whether ``path`` is a directory settings lie in, or a shell pattern naming one or a file."""
+def _named(path: Path, those: Iterable[Path]) -> bool:
+    """Whether ``path`` is a shell pattern that names one of ``those`` that is there. As the shell
+    has it, a pattern takes a name with a leading dot only when it is spelt with one."""
+    if not any(c in str(path) for c in "*?["):
+        return False
     spelt = AS.absolute(path)
-    every = [q for at in (*known.files, *known.dirs) for q in (at, *at.parents)]
-    if any(c in str(path) for c in "*?[") and any(q.match(str(spelt)) for q in every if q.exists()):
+    return any(
+        at.match(str(spelt)) and (spelt.name.startswith(".") or not at.name.startswith("."))
+        for at in those
+        if at.exists()
+    )
+
+
+def _holds(path: Path, known: AS.Guarded) -> bool:
+    """Whether ``path`` is a directory settings lie in, or a shell pattern naming one."""
+    spelt, every = AS.absolute(path), (*known.files, *known.dirs)
+    if _named(path, [q for at in every for q in (at, *at.parents)]):
         return True
-    there = [at for at in (*known.files, *known.dirs) if at.exists()]
+    there = [at for at in every if at.exists()]
     return any(spelt in at.parents or path.resolve() in at.resolve().parents for at in there)
+
+
+def _brings(path: Path, words: list[str], place: str, known: AS.Guarded) -> bool:
+    """Whether a directory the command copies or moves to ``path`` holds, on disk, what would be a
+    settings file there, one that need not be there yet."""
+    spelt = AS.absolute(path)
+    below = [at.relative_to(spelt) for at in (*known.files, *known.dirs) if spelt in at.parents]
+    sources = [_path(w, place) for w in words if not w.startswith("-")]
+    return any((src / rel).exists() for src in sources if src != path for rel in below)
 
 
 def refusal(
@@ -61,12 +82,15 @@ def refusal(
     known = AS.guarded(root and Path(root), HOST.home_dir())
     names = tuple(dict.fromkeys(at.name for at in known.files))
     written, whole = FW.targets(words, names)
+    copies = FW.copies(words)
     for target, place in itertools.product(dict.fromkeys([*written, *whole]), places):
         path = _path(target, place)
-        if AS.which(path, known) is not None:
+        if AS.which(path, known) is not None or _named(path, known.files):
             what = "a file with agent settings"
         elif target in whole and _holds(path, known):
             what = "which holds agent settings"
+        elif copies and _brings(path, words, place, known):
+            what = "and brings agent settings with it"
         else:
             continue
         because = f"it writes {target}, {what}, and an agent changes those only with consent"
