@@ -12,10 +12,13 @@ import stat
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
+from _wait import wait_until
 
 from ddflow.adapters import proc_server as PS
+from ddflow.adapters import proc_watch as PW
 from ddflow.adapters.fakes.scopecontrol import FakeScopeControl
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.ci import suite_scope as SS
@@ -117,3 +120,67 @@ def test_the_watcher_refuses_a_foreign_unit_name(tmp_path):
 def test_the_watcher_with_no_unit_behaves_as_before(tmp_path):
     log, code = _run_watcher(tmp_path, "", "4194000\n")
     assert code == 0 and not log.exists()
+
+
+# -- the owner's own scope is stopped, and the watcher with it (B786036da6a): real scopes ---------
+
+
+def _active(unit: str) -> bool:
+    got = subprocess.run(
+        ["systemctl", "--user", "is-active", f"{unit}.scope"], capture_output=True, text=True
+    )
+    assert got.stdout.strip() in ("active", "inactive", "deactivating", "failed"), got.stderr
+    return got.stdout.strip() == "active"
+
+
+@pytest.mark.skipif(not SS.systemd_available(), reason="no systemd user manager here")
+@pytest.mark.parametrize("kind", ["job", "lane", "ci"])
+@pytest.mark.parametrize("end", ["stop", "owner killed, then stop", "kill"])
+def test_a_suite_scope_ends_with_the_scope_its_owner_runs_in(tmp_path, end, kind):
+    token = f"{os.getpid()}-{os.urandom(3).hex()}"
+    outer, inner = f"ddflow-{kind}-test-outer-{token}", f"ddflow-ci-test-inner-{token}"
+    up = tmp_path / "up"
+    owner = (
+        "from ddflow.infra import proc as P; "
+        f"P.run_shell('setsid sleep 300 & echo > {up}; sleep 300', scope={inner!r}, timeout_s=300)"
+    )
+    code = str(Path(__file__).resolve().parents[1])
+    run = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={outer}", "--"]
+    p = subprocess.Popen(
+        [*run, sys.executable, "-P", "-c", owner], env={**os.environ, "PYTHONPATH": code}
+    )
+    ctl = ["systemctl", "--user"]
+    try:
+        wait_until(up.exists, 30, what="the suite's start")
+        assert _active(inner) and _active(outer)
+        if end.startswith("owner"):
+            p.kill()
+        subprocess.run(
+            [*ctl, *(["kill", "-s", "KILL"] if end == "kill" else ["stop"]), f"{outer}.scope"]
+        )
+        wait_until(lambda: not _active(inner), 15, what="the end of the suite scope")
+    finally:
+        subprocess.run([*ctl, "stop", f"{outer}.scope", f"{inner}.scope"], capture_output=True)
+        p.wait(timeout=30)
+
+
+@pytest.mark.parametrize(
+    ("text", "bound"),
+    [
+        ("0::/user.slice/user@1.service/app.slice/ddflow-job-a-1.scope\n", "ddflow-job-a-1"),
+        ("1:name=systemd:/u/ddflow-lane-b.scope\n0::/\n", "ddflow-lane-b"),
+        ("0::/u/ddflow-ci-c.scope/below\n", ""),
+        ("0::/u/session-3.scope\n", ""),
+        ("0::/u/ddflow-other-c.scope\n", ""),
+        ("0::/u/ddflow-job-a b.scope\n", ""),
+        (None, ""),
+    ],
+)
+def test_only_a_scope_ddflow_made_is_bound_to(tmp_path, monkeypatch, text, bound):
+    listed = tmp_path / "cgroup"
+    if text is not None:
+        listed.write_text(text)
+    monkeypatch.setattr(PW, "_CGROUP", listed)
+    line = PS._spawn("true", "ddflow-ci-x", 60)
+    assert ("--property=BindsTo=" + bound + ".scope" in line.split()) == bool(bound)
+    assert bound or "BindsTo" not in line

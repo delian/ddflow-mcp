@@ -8,10 +8,27 @@ ddflow-named scope unit.
 
 from __future__ import annotations
 
+import re
 import sys
 import threading
+from pathlib import Path
 
 from . import proc as _proc
+
+_CGROUP = Path("/proc/self/cgroup")
+#: The scopes ddflow starts itself: a job or lane, a headless lane's run, a suite.
+_OWN_SCOPE = re.compile(r"/(ddflow-(?:job|lane|ci)-[A-Za-z0-9_.-]+\.scope)$", re.M)
+
+
+def bound_to_own_scope() -> list[str]:
+    """The `systemd-run` words that end a new scope with the ddflow scope this process runs in, none
+    outside one. A stop of that scope ends its watcher too, so systemd has to do it (B786036da6a)."""
+    try:
+        own = _OWN_SCOPE.search(_CGROUP.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return []
+    return [f"--property=BindsTo={own[1]}"] if own else []
+
 
 #: The watcher: started BY the owner BEFORE the command and told the command's process group on
 #: its stdin once that exists, so the only moment the command runs unwatched is the pipe write
