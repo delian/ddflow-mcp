@@ -85,15 +85,15 @@ def test_a_busy_log_lock_refuses_and_says_to_try_again(repo, monkeypatch):
     _drop_snapshot(repo)
     monkeypatch.setattr(EventLog, "transaction", busy)
     code, why = _write(repo, "a.txt")
-    assert code == CK.REFUSE and "try the call again" in why, why
+    assert code == CK.REFUSE and "try the call again" in why and "in time" in why, why
 
     # a write outside the project is not judged, lock or no lock
     outside = str(repo.parent / "elsewhere.txt")
     assert CK.verdict(repo, "bot", [outside], repo, root=repo, project_only=True)[0] == 0
 
 
-def test_a_timeout_that_is_not_the_lock_is_not_called_the_lock(repo, monkeypatch):
-    """A store that times out while writing is a check that could not run: allowed and said."""
+def test_a_store_that_times_out_refuses_too_and_says_to_try_again(repo, monkeypatch):
+    """A transient timeout must not end in the unchecked write, lock or store."""
 
     def slow(*_args, **_kwargs):
         raise TimeoutError("the store timed out")
@@ -101,4 +101,4 @@ def test_a_timeout_that_is_not_the_lock_is_not_called_the_lock(repo, monkeypatch
     _drop_snapshot(repo)
     monkeypatch.setattr(SNAP, "apply", slow)
     code, why = _write(repo, "a.txt")
-    assert code == 0 and "not checked" in why, why
+    assert code == CK.REFUSE and "could not be built in time" in why, why

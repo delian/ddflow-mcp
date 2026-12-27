@@ -284,22 +284,22 @@ def _discard(store: LocalStore) -> None:
             )
 
 
-#: What the guard answers while another process holds the log lock and there is no snapshot yet.
-BUILDING = "ddflow: the lease snapshot is being built (the event log is locked): try the call again"
+#: What the guard answers when building a missing snapshot ran out of time (a busy log lock or
+#: store): the next call finds it built, or builds it.
+BUILDING = "ddflow: the lease snapshot could not be built in time: try the call again"
 
 
 def build_if_missing(repo: Path) -> str:
     """Write the snapshot from the log when there is NONE: never a lease, a fresh clone or
     container. So the per-edit guard judges from the first edit (Bf128a2319a;
     operator, Q39f9e551ec). Under the log lock, and looked at again there: of many hooks arriving
-    at once one folds. Returns `BUILDING` when the lock stayed busy, so the caller refuses rather
-    than allows unchecked; "" otherwise, also when it could not be written (not a ddflow project,
+    at once one folds. Returns `BUILDING` when it timed out, so the caller refuses rather than
+    allows unchecked; "" otherwise, also when it could not be written (not a ddflow project,
     the knob off, a store that cannot be written): the guard then says it did not check. A torn,
     stale or newer file is left as it is. Never raises.
 
     Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold) and the
     snapshot store `apply` writes; this function is in the service layer beside `apply`."""
-    locking = False
     try:
         cfg = Config.load(repo)
         if H.read(repo).status != H.MISSING or not cfg.locks.snapshot:
@@ -307,13 +307,11 @@ def build_if_missing(repo: Path) -> str:
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
             return ""
-        locking = True
         with log.transaction():
-            locking = False  # held: a later timeout is not the lock's
             if H.read(repo).status == H.MISSING:
                 apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
     except TimeoutError:
-        return BUILDING if locking else ""
+        return BUILDING
     except Exception:
         return ""
     return ""
