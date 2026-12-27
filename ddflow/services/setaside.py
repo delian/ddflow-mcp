@@ -32,6 +32,8 @@ from ..infra import fsio
 from .cleanup.salvage import MANIFEST, REF_PREFIX
 from .pins_text import _merge_file, merge_pin_text
 
+#: How many names are tried for the folder of one second.
+_NAMES = 100
 LINK, EXECUTABLE, PLAIN, SUBMODULE = "120000", "100755", "100644", "160000"
 
 
@@ -176,14 +178,15 @@ def _found(tree: Path, base: str) -> list[File]:
 
 def _new_folder(home: Path, tree: Path) -> Path:
     fsio.ensure_ignored_dir(home, comment="work set aside or moved here by ddflow")
-    name, serial = f"sync-{safe_name(tree.name)}-{CK.compact_at()[:15]}Z", 1
-    while True:
+    name = f"sync-{safe_name(tree.name)}-{CK.compact_at()[:15]}Z"
+    for serial in range(1, _NAMES + 1):
         folder = home / (name if serial == 1 else f"{name}-{serial}")
         try:
             folder.mkdir()
             return folder
         except FileExistsError:
-            serial += 1
+            continue
+    raise OSError(f"{home} holds {_NAMES} folders named {name} already")
 
 
 def _move(src: Path, dst: Path) -> None:
@@ -436,9 +439,15 @@ def _place(source: Path, at: Path) -> None:
         except FileExistsError:
             raise
         except OSError:  # another filesystem, or one without hard links
-            with at.open("xb") as fh:
-                fh.write(source.read_bytes())
-            at.chmod(source.stat().st_mode)
+            data = source.read_bytes()
+            with at.open("xb") as fh:  # from here on the file at `at` is this one
+                try:
+                    fh.write(data)
+                    fh.flush()
+                    at.chmod(source.stat().st_mode)
+                except OSError:
+                    fsio.unlink(at)
+                    raise
     fsio.unlink(source)
 
 

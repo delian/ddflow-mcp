@@ -363,6 +363,56 @@ def test_a_file_that_cannot_be_put_back_leaves_mains_version_in_the_tree(repo, m
     assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
 
 
+@pytest.mark.parametrize("full", [False, True], ids=["enough room", "disk full"])
+def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo, monkeypatch, full):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was, target = (wt / "README.md").read_text(), wt / "README.md"
+    target.write_text("mine\n")
+    target.chmod(0o755)
+    real = Path.chmod
+
+    def no_link(self, other):
+        if self.exists():
+            raise FileExistsError(self)
+        raise OSError("another filesystem")
+
+    def chmod(self, *a, **kw):
+        if full and self == target and self.read_text() == "mine\n":
+            raise OSError("disk full")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "hardlink_to", no_link)
+    monkeypatch.setattr(Path, "chmod", chmod)
+    monkeypatch.setattr(SA.fsio, "move", lambda a, b: os.replace(a, b))
+    out = _keep(repo)
+    assert out.data["kept_files"] == (["README.md"] if full else [])
+    assert target.read_text() == (was if full else "mine\n")
+    assert os.access(target, os.X_OK) is not full
+    if full:
+        assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+def test_a_name_for_the_folder_is_not_looked_for_without_end(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real, tries = Path.mkdir, []
+
+    def mkdir(self, *a, **kw):
+        if self.name.startswith("sync-"):
+            tries.append(self)
+            if len(tries) > 1000:
+                raise AssertionError("no end")
+            raise FileExistsError(self)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and str(tries[0].parent) in out.reason
+    assert (wt / "README.md").read_text() == "mine\n"
+
+
 def test_a_crash_after_the_work_was_set_aside_leaves_it_whole_and_listed(repo, monkeypatch):
     from ddflow.services import branchsync as BS
 
