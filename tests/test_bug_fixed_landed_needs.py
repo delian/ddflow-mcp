@@ -209,6 +209,15 @@ def test_a_later_commit_on_the_base_is_not_the_next_items(repo):
     assert _close(repo, sha).data["fix_task_kept"] == "needed"
 
 
+def test_an_ended_item_needs_the_lander_too_and_may_be_reopened(repo, stuck):
+    _task(repo, "ENDED", "fix-B1")
+    EventLog(repo, "planner").append("item.abandoned", "ENDED", {"reason": "not now"})
+    _close(repo, stuck)
+    assert _item(repo, "ENDED").needs == ["LANDER"]
+    EventLog(repo, "planner").append("item.reopened", "ENDED", {"reason": "now"})
+    assert "ENDED" in _ready(repo)
+
+
 def test_a_fix_that_no_item_landed_keeps_the_task(repo):
     """Nothing to point the dependent at: as before, and said."""
     sha = _landed_elsewhere(repo)

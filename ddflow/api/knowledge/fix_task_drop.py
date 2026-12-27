@@ -48,7 +48,7 @@ def _drop_fix_task(
 
 
 def _needs_moved(st, task: str, lander: str) -> dict[str, list[str]]:
-    """The needs of every live item that needs ``task``, with ``lander`` in its place (operator,
+    """The needs of every item that needs ``task`` (an ended one too: it may be reopened), with ``lander`` in its place (operator,
     Q23aee86904); {} when that cannot be said for all of them: no such item, or one of them is what
     the lander itself waits for."""
     to = st.items.get(lander) if lander else None
@@ -60,7 +60,7 @@ def _needs_moved(st, task: str, lander: str) -> dict[str, list[str]]:
             if n in st.items and n not in seen:
                 seen.add(n)
                 ahead.append(n)
-    waiting = [o for o in st.live_items() if task in o.needs and not o.terminal]
+    waiting = [o for o in st.live_items() if task in o.needs]
     if any(o.id in seen for o in waiting):
         return {}
     return {o.id: list(dict.fromkeys(lander if n == task else n for n in o.needs)) for o in waiting}
@@ -112,11 +112,9 @@ def _finished(t, mine: bool) -> bool:
 
 def _still_needed(st, task: str, moves: dict[str, list[str]]) -> bool:
     """Whether something would be stranded without ``task``: open work filed under it, or an item that
-    needs it and is not in ``moves``. With ``moves`` every live one is, and an ended one waits for
-    nothing."""
+    needs it and is not in ``moves``."""
     return bool(st.open_descendants(task)) or any(
-        task in o.needs and o.id not in moves and not (moves and o.terminal)
-        for o in st.live_items()
+        task in o.needs and o.id not in moves for o in st.live_items()
     )
 
 
