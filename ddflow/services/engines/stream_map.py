@@ -6,7 +6,12 @@ then yields each, in order, with the same fields (an agent that reports a turn's
 on one line, such as claude's ``result``, gives ``usage`` and ``settled`` from it). A rule that
 yields ``settled`` may ``carry = {field = event}``: an agent that says its final answer on an earlier
 line than the one that ends the turn (codex) has the newest ``field`` of that ``event`` since the
-last turn end put on ``settled`` (a ``Mapper`` holds it; one per stream). Lines that are not objects, are too long or
+last turn end put on ``settled`` (a ``Mapper`` holds it; one per stream). A rule that yields
+``tool`` may ``expand = {path, fields}``: a line whose tool ran other tools lists them at
+``path``, and each then follows as a ``tool`` event of its own, its ``fields`` read from that
+list item, marked ``nested`` (at most ``Limits.max_expand`` of them). ``expand.whole`` names the
+rule's own fields that are not cut on such a line (``max_line_chars`` still bounds them): the
+nested calls' results are read from them. Lines that are not objects, are too long or
 too deep are counted as skipped, never an error: an agent's stream is untrusted input.
 """
 
@@ -48,6 +53,9 @@ class Rule:
     fields: dict[str, str] = field(default_factory=dict)
     emits: tuple[str, ...] = ()  #: every event the rule yields; ``emit`` is the first
     carry: dict[str, str] = field(default_factory=dict)  #: settled field -> earlier event
+    expand: str = ""  #: the path of the list of nested calls
+    expand_fields: dict[str, str] = field(default_factory=dict)  #: field -> path inside one
+    expand_whole: tuple[str, ...] = ()  #: the rule's fields kept uncut beside nested calls
 
     def __post_init__(self) -> None:
         if not self.emits:
@@ -117,11 +125,33 @@ def _check_carry(carry: object, emits: tuple[str, ...], w: str) -> dict[str, str
     return dict(carry)
 
 
+def _check_expand(
+    expand: object, emits: tuple[str, ...], rule_fields: object, w: str, limits: Limits
+) -> tuple[str, dict[str, str], tuple[str, ...]]:
+    """``{path, fields, whole?}``: only a rule that yields ``tool`` has nested calls."""
+    if expand is None:
+        return "", {}, ()
+    e = expect_keys(expand, {"path", "fields", "whole"}, f"{w}.expand")
+    if "tool" not in emits:
+        raise EngineError(f"{w}.expand: only a rule that emits tool can expand")
+    fields = _check_fields(e.get("fields"), f"{w}.expand", limits)
+    if not fields:
+        raise EngineError(f"{w}.expand.fields: at least one field")
+    whole = e.get("whole", [])
+    if not isinstance(whole, list) or not all(isinstance(n, str) for n in whole):
+        raise EngineError(f"{w}.expand.whole: a list of field names")
+    declared = rule_fields if isinstance(rule_fields, dict) else {}
+    if unknown := [n for n in whole if n not in declared]:
+        raise EngineError(f"{w}.expand.whole: no such field of the rule: {unknown}")
+    return check_path(e.get("path"), f"{w}.expand.path", limits), fields, tuple(whole)
+
+
 def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
-    r = expect_keys(raw_rule, {"when", "emit", "fields", "carry"}, w)
+    r = expect_keys(raw_rule, {"when", "emit", "fields", "carry", "expand"}, w)
     when = expect_keys(r.get("when"), {"path", "equals", "regex", "exists"}, f"{w}.when")
     emits = _check_emit(r.get("emit"), w)
     _check_when(when, w)
+    expand, expand_fields, whole = _check_expand(r.get("expand"), emits, r.get("fields"), w, limits)
     return Rule(
         path=check_path(when.get("path"), f"{w}.when.path", limits),
         emit=emits[0],
@@ -131,6 +161,9 @@ def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
         exists=bool(when.get("exists")),
         fields=_check_fields(r.get("fields", {}), w, limits),
         carry=_check_carry(r.get("carry", {}), emits, w),
+        expand=expand,
+        expand_fields=expand_fields,
+        expand_whole=whole,
     )
 
 
@@ -151,6 +184,22 @@ def _matches(rule: Rule, raw: dict, limits: Limits) -> bool:
     return v is not None and type(v) is type(rule.equals) and v == rule.equals
 
 
+def _pick(raw: Any, fields: dict[str, str], limits: Limits) -> dict[str, Any]:
+    vals = {n: clip(_dig(raw, p), limits) for n, p in fields.items()}
+    return {n: v for n, v in vals.items() if v is not None}
+
+
+def _nested(rule: Rule, raw: dict, limits: Limits) -> list[Event]:
+    items = _dig(raw, rule.expand) if rule.expand else None
+    if not isinstance(items, list):
+        return []
+    calls = [item for item in items if isinstance(item, dict)]  # then capped: noise costs none
+    return [
+        Event("tool", {**_pick(item, rule.expand_fields, limits), "nested": True})
+        for item in calls[: limits.max_expand]
+    ]
+
+
 def _match_line(line: str, rules: tuple[Rule, ...], limits: Limits) -> tuple[Rule, tuple] | None:
     """(the first matching rule, its events) of one line; None for no rule or hostile input."""
     if len(line) > limits.max_line_chars or not line.strip():
@@ -163,9 +212,17 @@ def _match_line(line: str, rules: tuple[Rule, ...], limits: Limits) -> tuple[Rul
         return None
     for rule in rules:
         if _matches(rule, raw, limits):
-            vals = {n: clip(_dig(raw, p), limits) for n, p in rule.fields.items()}
-            kept = {n: v for n, v in vals.items() if v is not None}
-            return rule, tuple(Event(e, dict(kept)) for e in rule.emits)
+            kept = _pick(raw, rule.fields, limits)
+            if nested := _nested(rule, raw, limits):
+                for name in rule.expand_whole:  # the line's own length still bounds it
+                    value = _dig(raw, rule.fields.get(name, ""))
+                    if isinstance(value, str):
+                        kept[name] = value
+            events = [Event(e, dict(kept)) for e in rule.emits]
+            if nested:  # a terminal event stays last
+                at = rule.emits.index("tool") + 1
+                events[at:at] = nested
+            return rule, tuple(events)
     return None
 
 
