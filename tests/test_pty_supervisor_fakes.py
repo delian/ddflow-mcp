@@ -498,27 +498,28 @@ def test_a_start_whose_folder_is_replaced_under_it_fails(tmp_path, here, why):
     assert all(x.closed for x in endpoint.listeners.values())
 
 
-@pytest.mark.parametrize("live", [True, False])
-def test_a_refused_start_leaves_a_live_supervisors_state(tmp_path, monkeypatch, live):
-    SP.folder(tmp_path).mkdir()
-    SP.write_json(SP.folder(tmp_path) / SP.STATE, {"status": "running", "supervisor_pid": 1})
-    monkeypatch.setattr(SP, "supervisor_alive", lambda st: live and bool(st))
-    ports = SimpleNamespace(endpoint=FakeEndpoint())
-    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, ports, "taken")
-    assert SP.read_state(tmp_path)["status"] == ("running" if live else "failed")
-
-
-def test_a_refused_start_writes_no_state_while_another_one_has_the_socket(tmp_path):
-    """One from before there was a lock has its socket first and writes its state after it."""
-    SP.folder(tmp_path).mkdir()
-    ports = SimpleNamespace(endpoint=FakeEndpoint())
-    other = ports.endpoint.listen(str(SP.socket_path(tmp_path)))
+def test_a_refused_start_leaves_the_state_that_is_there(tmp_path, monkeypatch):
+    """A supervisor from before there was a lock may write its state at any moment, also at the very
+    last one before this start would: whoever writes first is not replaced."""
+    SP.ensure_folder(tmp_path)
     spec = SP.Spec(lane="l", repo=str(tmp_path), argv=["x"])
-    daemon._failed(spec, tmp_path, ports, "taken")
-    assert SP.read_state(tmp_path) is None
-    other.close()
-    daemon._failed(spec, tmp_path, ports, "no such command")
-    assert SP.read_state(tmp_path)["status"] == "failed"
+    real = FB.os.link
+
+    def link(*a, **k):
+        SP.write_json(SP.folder(tmp_path) / SP.STATE, {"status": "running"})
+        return real(*a, **k)
+
+    monkeypatch.setattr(FB.os, "link", link)
+    daemon._failed(spec, tmp_path, "taken")
+    assert SP.read_state(tmp_path) == {"status": "running"}
+    assert [p.name for p in SP.folder(tmp_path).iterdir()] == [SP.STATE]  # and nothing is left over
+
+
+def test_a_start_that_fails_says_why_in_a_new_state(tmp_path):
+    SP.ensure_folder(tmp_path)
+    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, "no such command")
+    state = SP.read_state(tmp_path)
+    assert (state["status"], state["reason"]) == ("failed", "no such command")
 
 
 class _Full(FakePoller):
@@ -570,6 +571,6 @@ def test_a_lock_that_cannot_be_opened_is_said_at_once(tmp_path):
     SP.ensure_folder(tmp_path)
     path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
     (tmp_path / SP.ALIVE).mkdir()
-    assert daemon.serve(path, ports=SimpleNamespace(endpoint=FakeEndpoint())) == 1
+    assert daemon.serve(path, ports=SimpleNamespace()) == 1
     state = SP.read_state(tmp_path)
     assert state["status"] == "failed" and "IsADirectoryError" in state["reason"]

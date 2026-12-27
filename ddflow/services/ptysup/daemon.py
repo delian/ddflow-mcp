@@ -21,7 +21,7 @@ from typing import Any
 from ...adapters import fsio
 from ...adapters import fsio_beneath as FB
 from ...adapters.clock import DEFAULT as CLOCK
-from ...adapters.duplex import NOBODY, Listener
+from ...adapters.duplex import Listener
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
 from ...config import Config
@@ -67,10 +67,18 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, folder: int, **extra: Any) -> None:
+def _state(
+    sup: Supervisor | None,
+    spec: SP.Spec,
+    work: Path,
+    folder: int,
+    *,
+    new: bool = False,
+    **extra: Any,
+) -> None:
     """Write ``state.json``: what a reader needs when the supervisor is not answering. ``folder`` is
     the ``pty`` folder that its socket was put in (`_place`): one that was deleted is not made again, and one
-    that is at its path since is another supervisor's."""
+    that is at its path since is another supervisor's. ``new``: only when there is no state yet."""
     if sup is not None and sup.lost():
         return
     pid = current_pid()
@@ -98,7 +106,7 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, folder: int, **ext
     data.update(extra)
     with contextlib.suppress(OSError):
         raw = json.dumps(data, indent=1, sort_keys=True) + "\n"
-        FB.write_beneath(folder, SP.STATE, raw.encode())
+        FB.write_beneath(folder, SP.STATE, raw.encode(), new=new)
 
 
 def _redirect(work: Path, ports: Ports) -> None:
@@ -173,7 +181,7 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
             "[pty_sup].stop_grace_s\n"
         )
     except _START_FAILURES as exc:  # the lock cannot be had by anybody
-        _failed(spec, work, ports, f"{type(exc).__name__}: {exc}")
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
     return 1
 
 
@@ -183,36 +191,21 @@ def _serve_or_say(spec: SP.Spec, work: Path, ports: Ports) -> int:
     try:
         return _serve(spec, work, ports)
     except _START_FAILURES as exc:
-        _failed(spec, work, ports, f"{type(exc).__name__}: {exc}")
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
         return 1
 
 
-def _failed(spec: SP.Spec, work: Path, ports: Ports, why: str) -> None:
-    """Say why the start failed: on stderr, and in the state file, unless that is a live supervisor's
-    (one from before there was a lock, which has its socket before it writes its state)."""
+def _failed(spec: SP.Spec, work: Path, why: str) -> None:
+    """Say why the start failed: on stderr, and in the state file when there is none. The launcher
+    removes the last one before it starts a supervisor, so one that is there is this start's own
+    (`_serve`) or a live supervisor's, from before there was a lock."""
     sys.stderr.write(f"ddflow pty supervisor: {why}\n")
-    if _served(work, ports) or _others(SP.read_state(work)):
-        return
     with contextlib.suppress(OSError):
         folder = FB.open_folder(SP.folder(work))
         try:
-            _state(None, spec, work, folder, status="failed", reason=why[:500])
+            _state(None, spec, work, folder, new=True, status="failed", reason=why[:500])
         finally:
             FB.close_fd(folder)
-
-
-def _served(work: Path, ports: Ports) -> bool:
-    """Whether somebody may be at the lane's socket: False only when it is known that nobody is."""
-    try:
-        ports.endpoint.connect(str(SP.socket_path(work)), 0.5).close()
-    except OSError as exc:
-        return exc.errno not in NOBODY
-    return True
-
-
-def _others(state: dict[str, Any] | None) -> bool:
-    """Whether a state is a live supervisor's other than this one's."""
-    return SP.supervisor_alive(state) and (state or {}).get("supervisor_pid") != current_pid()
 
 
 def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
@@ -260,7 +253,10 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
             sup.note_stop(asked[0])
         _state(sup, spec, work, folder, io_note=note)
         code = sup.run()
-    except _START_FAILURES:  # nobody looks after the lane from here on, and its place is free
+    except _START_FAILURES as exc:  # nobody looks after the lane from here on
+        if listener.reachable():  # while the place is held: no other supervisor's state is there
+            why = f"{type(exc).__name__}: {exc}"
+            _state(None, spec, work, folder, status="failed", reason=why[:500])
         _abandon(session, float(cfg.pty_sup.stop_grace_s))
         raise
     finally:

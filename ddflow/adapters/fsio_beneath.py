@@ -100,6 +100,7 @@ def write_beneath(
     *,
     mode: int = 0o600,
     refuse_same: Any = None,
+    new: bool = False,
 ) -> None:
     """Write ``data`` as ``root``/``rel`` without following any symlink below ``root``: every
     directory is opened relative to its parent's fd (O_NOFOLLOW), the file is created beside its
@@ -107,7 +108,8 @@ def write_beneath(
     symlink mid-write is refused (ELOOP), never written through. An existing symlink or file in
     the final place is replaced as an entry (rename never follows it); a directory there is
     IsADirectoryError. ``refuse_same`` (an ``os.stat_result``): refuse when the final entry IS
-    that file (same device and inode), so a hard link to the source is never replaced in place."""
+    that file (same device and inode), so a hard link to the source is never replaced in place. ``new``: replace
+    nothing at all (FileExistsError), whoever came first."""
     parts = Path(rel).parts
     if not parts or Path(rel).is_absolute():
         raise OSError(errno.EINVAL, f"not a relative path: {rel}")
@@ -135,7 +137,11 @@ def write_beneath(
             os.fsync(fd)
         finally:
             os.close(fd)
-        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        if new:
+            os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+            os.unlink(tmp, dir_fd=dfd)
+        else:
+            os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp, dir_fd=dfd)

@@ -221,7 +221,7 @@ def _make_room(path: Path, folder: int) -> None:
 
 #: What a connection to a place nobody listens at ends with. Any other error is not known to be that: a
 #: live listener whose queue is full answers EAGAIN.
-NOBODY = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTDIR)
+_NOBODY = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTDIR)
 
 
 def _answers(path: Path) -> bool:
@@ -229,7 +229,7 @@ def _answers(path: Path) -> bool:
     try:
         probe = connect_unix(path, 0.5)
     except OSError as exc:
-        return exc.errno not in NOBODY
+        return exc.errno not in _NOBODY
     probe.close()
     return True
 
