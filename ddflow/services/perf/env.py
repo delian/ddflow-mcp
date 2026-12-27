@@ -78,10 +78,16 @@ def in_container(exists: Callable[[str], bool] | None = None) -> bool:
     return ex("/.dockerenv") or ex("/run/.containerenv")
 
 
+def _at_ancestors(read: Reader, base: str, path: str, name: str) -> list[str]:
+    """What `name` says at `base` and at every level of `path` below it, where it says anything."""
+    parts = [p for p in path.split("/") if p]
+    levels = ("/".join([base, *parts[:i]]) for i in range(len(parts) + 1))
+    return [t.strip() for level in levels if (t := read(f"{level}/{name}")) and t.strip()]
+
+
 def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMITED_BYTES) -> str:
-    """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits."""
-    seen: list[bool] = []
-    # The root and every ancestor of this process: a systemd slice carries the quota there.
+    """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits, at the
+    root and every ancestor of this process (a systemd slice carries the quota there)."""
     # A cgroup line is "id:controllers:/path"; v2 has no controllers and one tree.
     records = (read("/proc/self/cgroup") or "").splitlines()
     own = {
@@ -90,26 +96,23 @@ def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMIT
         if sep
     }
     v1 = {c: path for key, path in own.items() for c in key.split(",") if c}
-
-    def levels(base: str, path: str) -> list[str]:
-        parts = [p for p in path.split("/") if p]
-        return ["/".join([base, *parts[:i]]) for i in range(len(parts) + 1)]
-
-    for level in levels("/sys/fs/cgroup", own.get("", "")):
-        for name in ("cpu.max", "memory.max"):
-            text = read(f"{level}/{name}")
-            if text is not None and text.split():
-                seen.append(text.split()[0] != "max")
-    for level in levels("/sys/fs/cgroup/memory", v1.get("memory", "")):
-        v1mem = read(f"{level}/memory.limit_in_bytes")
-        if v1mem is not None and v1mem.strip().isdigit():
-            seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
+    seen = [
+        text.split()[0] != "max"
+        for name in ("cpu.max", "memory.max")
+        for text in _at_ancestors(read, "/sys/fs/cgroup", own.get("", ""), name)
+    ]
+    memory = "/sys/fs/cgroup/memory"
+    seen += [
+        int(text) < v1_unlimited_bytes
+        for text in _at_ancestors(read, memory, v1.get("memory", ""), "memory.limit_in_bytes")
+        if text.isdigit()
+    ]
     # Co-mounted controllers have their own folder name; `cpu` is usually only an alias to it.
-    for mount in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct"):
-        for level in levels(mount, v1.get("cpu", "")):
-            quota = read(f"{level}/cpu.cfs_quota_us")
-            if quota is not None and quota.strip():
-                seen.append(quota.strip() != "-1")
+    seen += [
+        text != "-1"
+        for mount in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct")
+        for text in _at_ancestors(read, mount, v1.get("cpu", ""), "cpu.cfs_quota_us")
+    ]
     if not seen:
         return UNAVAILABLE
     return "limited" if any(seen) else "unlimited"
