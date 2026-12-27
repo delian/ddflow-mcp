@@ -384,7 +384,7 @@ def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo,
 
     monkeypatch.setattr(Path, "hardlink_to", no_link)
     monkeypatch.setattr(Path, "chmod", chmod)
-    monkeypatch.setattr(SA.fsio, "move", lambda a, b: os.replace(a, b))
+    monkeypatch.setattr(SA.fsio, "move", os.replace)
     out = _keep(repo)
     assert out.data["kept_files"] == (["README.md"] if full else [])
     assert target.read_text() == (was if full else "mine\n")
