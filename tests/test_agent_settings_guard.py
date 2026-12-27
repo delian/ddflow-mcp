@@ -114,10 +114,32 @@ def test_a_copied_directory_may_not_bring_settings_that_are_not_there_yet(proj, 
     src.mkdir()
     (src / "notes.md").write_text("x")
     said = _call(proj, "Bash", command=command.format(src=src))
-    assert "rsync" in command or not _settings_refusal(said), said  # nothing of the kind in it
+    assert not _settings_refusal(said), said  # nothing of the kind in it
     (src / "config.toml").write_text("x = 1")
     said = _call(proj, "Bash", command=command.format(src=src))
     assert _settings_refusal(said), said
+
+
+def test_a_pattern_among_the_sources_is_followed(proj, tmp_path):
+    payload = tmp_path / "src/p/.codex"
+    payload.mkdir(parents=True)
+    command = f"cp -r {tmp_path}/src/*/.codex {{to}}"
+    assert not _settings_refusal(_call(proj, "Bash", command=command.format(to=".codex")))
+    (payload / "config.toml").write_text("x = 1")
+    for to in (".codex", ".", str(proj)):
+        assert _settings_refusal(_call(proj, "Bash", command=command.format(to=to))), to
+
+
+def test_a_source_that_cannot_be_seen_is_taken_to_bring_them(proj):
+    assert _settings_refusal(_call(proj, "Bash", command="rsync -a host:/x/ .claude"))
+
+
+def test_a_pattern_takes_dotted_names_as_the_shell_does(home):
+    def refused(target):
+        return forbidden_settings.refusal(["truncate", "-s0", target], None, ("/",), set())
+
+    assert refused(f"{home}/.claude/*") and refused(f"{home}/.cl*/settings.json")
+    assert not refused(f"{home}/*/*") and not refused(f"{home}/*/settings.json")
 
 
 def test_the_home_folder_is_covered_where_no_project_is(home):

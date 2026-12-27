@@ -20,6 +20,7 @@ from ..adapters.platform import Posix
 from ..adapters.toml import DEFAULT as TOML
 from ..core import outcome as O
 from ..core.digest import content_digest
+from ..infra.fsio import file_lock
 from ..services import agent_settings as AS
 from ..services import identity as ID
 from ..services.approvals import consume as CN
@@ -85,10 +86,12 @@ def write_agent_settings(
         if not decided.ok:
             return O.refused(KIND, decided.message, file=file)
     try:
-        if target.exists() and fsio.read_text(target, encoding="utf-8") != old:
-            return O.refused(KIND, f"{file} changed just now: nothing was written", file=file)
         target.parent.mkdir(parents=True, exist_ok=True)
-        fsio.replace_text(target, new)
+        with file_lock(target):  # the lock ddflow's own hook writers take
+            now = fsio.read_text(target, encoding="utf-8") if target.exists() else ""
+            if now != old:
+                return O.refused(KIND, f"{file} changed just now: nothing was written", file=file)
+            fsio.replace_text(target, new)
     except (OSError, ValueError) as exc:
         return O.failed(KIND, f"cannot write {file}: {exc}", file=file)
     return O.ok(KIND, file=file, path=str(target))

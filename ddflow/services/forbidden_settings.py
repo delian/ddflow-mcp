@@ -12,7 +12,9 @@ What it cannot read is said in `forbidden_writes`. Ports and adapters: a service
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from fnmatch import fnmatchcase
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,7 @@ from ..adapters import fsio
 from ..adapters.platform import Posix
 from . import agent_settings as AS
 from . import forbidden_writes as FW
-from .forbidden_discard import Refusal
+from .forbidden_discard import Refusal, _head
 
 #: The lift name.
 LIFT = "agent-settings"
@@ -31,6 +33,8 @@ INSTEAD = (
     "put right by `ddflow adopt` or `ddflow hooks install`, which need no approval"
 )
 HOST = Posix()
+#: The most files one pattern among a copy's sources is followed to: the hook answers at once.
+SEEN = 1000
 _HOMES = ("~/", "$HOME/", "${HOME}/")
 
 
@@ -41,17 +45,26 @@ def _path(target: str, place: str) -> Path:
     return Path(place) / target
 
 
+def _is_pattern(path: Path) -> bool:
+    return any(c in str(path) for c in "*?[")
+
+
 def _named(path: Path, those: Iterable[Path]) -> bool:
     """Whether ``path`` is a shell pattern that names one of ``those`` that is there. As the shell
     has it, a pattern takes a name with a leading dot only when it is spelt with one."""
-    if not any(c in str(path) for c in "*?["):
+    if not _is_pattern(path):
         return False
-    spelt = AS.absolute(path)
+    spelt = AS.absolute(path).parts
     return any(
-        at.match(str(spelt)) and (spelt.name.startswith(".") or not at.name.startswith("."))
+        len(at.parts) == len(spelt) and all(map(_takes, spelt, at.parts))
         for at in those
         if at.exists()
     )
+
+
+def _takes(pattern: str, name: str) -> bool:
+    dotted = name.startswith(".") and not pattern.startswith(".")
+    return pattern == name or (fnmatchcase(name, pattern) and not dotted)
 
 
 def _holds(path: Path, known: AS.Guarded) -> bool:
@@ -63,13 +76,29 @@ def _holds(path: Path, known: AS.Guarded) -> bool:
     return any(spelt in at.parents or path.resolve() in at.resolve().parents for at in there)
 
 
-def _brings(path: Path, words: list[str], place: str, known: AS.Guarded) -> bool:
+def _followed(pattern: Path) -> Iterator[Path]:
+    """The files a shell pattern stands for."""
+    every = Path(pattern.anchor).glob(str(pattern.relative_to(pattern.anchor)))
+    return (p for p in every if all(map(_takes, pattern.parts, p.parts)))
+
+
+def _sources(words: list[str], place: str) -> list[list[Path]]:
+    """What each operand of a copy is on disk, a pattern followed; empty for one that is not there."""
+    out = []
+    for word in (w for w in _head(words)[1:] if not w.startswith("-")):
+        path = _path(word, place)
+        found = islice(_followed(AS.absolute(path)), SEEN) if _is_pattern(path) else [path]
+        out.append([p for p in found if p.exists()])
+    return out
+
+
+def _brings(path: Path, sources: list[list[Path]], known: AS.Guarded) -> bool:
     """Whether a directory the command copies or moves to ``path`` holds, on disk, what would be a
     settings file there, one that need not be there yet."""
     spelt = AS.absolute(path)
     below = [at.relative_to(spelt) for at in (*known.files, *known.dirs) if spelt in at.parents]
-    sources = [_path(w, place) for w in words if not w.startswith("-")]
-    return any((src / rel).exists() for src in sources if src != path for rel in below)
+    every = [src for found in sources for src in found if AS.absolute(src) != spelt]
+    return any((src / rel).exists() for src in every for rel in below)
 
 
 def refusal(
@@ -80,16 +109,18 @@ def refusal(
     if LIFT in lifted:
         return None
     known = AS.guarded(root and Path(root), HOST.home_dir())
-    names = tuple(dict.fromkeys(at.name for at in known.files))
+    brought = {p: _sources(words, p) for p in places} if FW.copies(words) else {}
+    # a source that cannot be seen (another host's, one made on this same line) may hold anything
+    unseen = any(not found for each in brought.values() for found in each[:-1])
+    names = tuple(dict.fromkeys(at.name for at in known.files)) if unseen else ()
     written, whole = FW.targets(words, names)
-    copies = FW.copies(words)
     for target, place in itertools.product(dict.fromkeys([*written, *whole]), places):
         path = _path(target, place)
         if AS.which(path, known) is not None or _named(path, known.files):
             what = "a file with agent settings"
         elif target in whole and _holds(path, known):
             what = "which holds agent settings"
-        elif copies and _brings(path, words, place, known):
+        elif place in brought and _brings(path, brought[place], known):
             what = "and brings agent settings with it"
         else:
             continue
