@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1274 knobs across 110 sections, every one documented in place and listed, with its default
+1278 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -183,6 +183,21 @@ false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the 
 open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
 `recover.trigger_budget_s` bound it.
 
+### A warm bytecode cache for a gate
+
+A command gate runs with an empty, private `PYTHONPYCACHEPREFIX`, so it can never run a stale
+pyc; the price is that every Python process of the command compiles every import again.
+`[gate.<id>] pycache_python = ".venv/bin/python"` names the interpreter the command uses (a
+path relative to where the gate runs, or a name on `PATH`). The gate then first compiles
+`[gates].pycache_warm` into its private cache with hash-checked pycs. Nothing is guessed from
+the command, and unset (the default) means no warm-up. Project modules are compiled, never
+imported; installed modules are imported, so their top-level code runs before the command. A
+command that mentions `check-hash-based-pycs` is left cold, and a warm-up that fails or times
+out is recorded in the evidence and changes no outcome.
+
+A `-O` on the command line is not read. For an optimized gate set `env = { PYTHONOPTIMIZE = "1" }`
+on the gate: the warm-up and the command then use the same cache files.
+
 ### All knobs
 
 The table is generated from the knob declarations themselves (`uv run python -m
@@ -191,8 +206,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=ae778a6c5752 -->
-<details><summary>All 1274 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=472f04f535b6 -->
+<details><summary>All 1278 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -330,6 +345,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `ci.tree_guards` | `["auto"]` |  |
@@ -518,6 +534,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.baseline_red_notify_to` | `"coordinator"` |  |
 | `gates.scrub_env` | (long: see `ddflow config --explain`) |  |
 | `gates.keep_env` | `[]` |  |
+| `gates.pycache_warm` | `["pytest"]` |  |
+| `gates.pycache_warm_timeout_s` | `180` |  |
 | `gates.scrub_secret_names` | `"warn"` | `off` \| `warn` \| `on` |
 | `gates.secret_name_patterns` | (long: see `ddflow config --explain`) |  |
 | `gates.standards_wait_s` | `900` |  |
@@ -670,6 +688,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.brief_notes` | `3` |  |
 | `lanes.brief_text_chars` | `1200` |  |
 | `lanes.stop_grace_s` | `10` |  |
+| `lanes.guard_grace_s` | `60` |  |
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
@@ -827,7 +846,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.shim_retiring_max` | `3` |  |
 | `mcp.shim_retire_max_s` | `21600.0` |  |
 | `mcp.shim_stale_check_every_s` | `2.0` |  |
-| `mcp.shim_hard_restart` | `"off"` | `off` \| `auto` |
+| `mcp.shim_hard_restart` | `"off"` | `off` \| `on_upgrade` \| `auto` |
 | `mcp.shim_max_line_bytes` | `16777216` |  |
 | `mcp.announce_list_changed` | `true` |  |
 | `mcp.tools_list_ttl_ms` | `30000` |  |

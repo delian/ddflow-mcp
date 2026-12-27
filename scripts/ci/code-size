@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Measure the source to make it smaller. Cheap: one process, no model, no network.
+
+    scripts/ci/code-size total              # bytes of ddflow/**/*.py, and the change's own delta
+    scripts/ci/code-size check              # the ratchet; exit 1 when the change may not land
+    scripts/ci/code-size clones [--top N]   # near-clone functions
+    scripts/ci/code-size unused [--top N]   # unreachable modules, functions and settings
+
+The ratchet and how to raise it on purpose: ddflow/services/codesize/size.py.
+Exit 2: it could not be measured.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from ddflow.adapters import git as G  # noqa: E402
+from ddflow.adapters import toml as TOML  # noqa: E402
+from ddflow.services.codesize import clones, size, unused  # noqa: E402
+
+
+def read(*pathspec: str) -> dict[str, str]:
+    """{path: text} of the tracked and new files under ``pathspec``; binary ones are left out."""
+    listed = G.files(ROOT, pathspec=pathspec)
+    if listed is None:
+        raise RuntimeError("git could not list the files")
+    out = {}
+    for rel in listed:
+        try:
+            out[rel] = (ROOT / rel).read_text("utf-8")
+        except (FileNotFoundError, UnicodeDecodeError, IsADirectoryError):
+            continue
+    return out
+
+
+def show_total(base: str) -> int:
+    before, now = size.base_total(ROOT, base), size.tree_total(ROOT)
+    print(f"{size.SOURCE}/**/*.py: {now} bytes; on the base {before} ({now - before:+d})")
+    return 0
+
+
+def show_check(base: str) -> int:
+    found = size.problems(ROOT, base)
+    for line in found:
+        print(line)
+    return 1 if found else show_total(base)
+
+
+def show_clones(args: argparse.Namespace) -> int:
+    sources = {p: t for p, t in read(size.SOURCE).items() if p.endswith(".py")}
+    found = clones.groups(sources, args.min_tokens, args.similarity)
+    for kind in ("renamed", "near"):
+        mine = [g for g in found if g.kind == kind]
+        print(
+            f"{kind}: {len(mine)} groups, {sum(len(g.members) for g in mine)} functions, "
+            f"at most {sum(g.extra for g in mine)} bytes to remove"
+        )
+    for group in found[: args.top]:
+        print(f"\n{group.kind} x{len(group.members)} (up to {group.extra} bytes)")
+        for f in group.members:
+            print(f"    {f.path}:{f.line} {f.name}")
+    return 0
+
+
+def show_unused(args: argparse.Namespace) -> int:
+    package = read(size.SOURCE)
+    sources = {p: t for p, t in package.items() if p.endswith(".py")}
+    # The generated knob catalog and the upgrade notes name everything; they use nothing.
+    data = {
+        p: t
+        for p, t in package.items()
+        if p.endswith((".toml", ".json", ".sh", ".yaml", ".yml"))
+        and "templates/default.toml" not in p
+        and "templates/upgrade/" not in p
+    }
+    outside = {
+        p: t
+        for p, t in read("scripts").items()
+        if p.endswith(".py") or t.startswith("#!/usr/bin/env python")
+    }
+    tests = {p: t for p, t in read("tests").items() if p.endswith(".py")}
+    project = TOML.DEFAULT.read(ROOT / "pyproject.toml")["project"]
+    found = unused.report(sources, outside, data, tests, list(project["scripts"].values()))
+    for kind in ("module", "function", "setting"):
+        mine = [f for f in found if f.kind == kind]
+        only = [f for f in mine if f.tested]
+        print(
+            f"{kind}: {len(mine)} unreached ({sum(f.size for f in mine)} bytes), of which "
+            f"{len(only)} are mentioned by tests ({sum(f.size for f in only)} bytes)"
+        )
+    for f in found[: args.top]:
+        note = " [tests]" if f.tested else ""
+        print(f"{f.kind:8} {f.size:6} {f.path}:{f.line} {f.name}{note}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=("total", "check", "clones", "unused"))
+    parser.add_argument("--base", help="commit to compare with (default: the fork from main)")
+    parser.add_argument("--top", type=int, default=40, help="findings to list")
+    parser.add_argument("--min-tokens", type=int, default=50)
+    parser.add_argument("--similarity", type=float, default=0.8)
+    args = parser.parse_args()
+    try:
+        if args.command == "clones":
+            return show_clones(args)
+        if args.command == "unused":
+            return show_unused(args)
+        base = args.base or size.base_commit(ROOT)
+        return show_check(base) if args.command == "check" else show_total(base)
+    except (RuntimeError, SyntaxError) as exc:
+        print(f"code-size: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

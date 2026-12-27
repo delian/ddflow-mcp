@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ddflow.infra import store as S
+from ddflow.infra.store import _fingerprint
 
 
 @pytest.fixture(autouse=True)
@@ -78,10 +79,10 @@ def test_a_total_size_cap_removes_oldest_first(log, repo, cfg, monkeypatch):
     assert [p.name[9:] for p in _mains(repo)] == [f"{3:016x}"]
 
 
-def test_the_key_ignores_source_edits_but_follows_fold_rev(monkeypatch):
+def test_the_key_follows_fold_rev(monkeypatch):
     before = S.code_fingerprint()
     S.code_fingerprint.cache_clear()
-    monkeypatch.setattr(S, "FOLD_REV", S.FOLD_REV + 1)
+    monkeypatch.setattr(S, "FOLD_REV", S.FOLD_REV + "x")
     try:
         assert S.code_fingerprint() != before
     finally:
@@ -90,9 +91,12 @@ def test_the_key_ignores_source_edits_but_follows_fold_rev(monkeypatch):
     assert S.code_fingerprint() == before
 
 
-def test_a_source_edit_does_not_change_the_explicit_key(monkeypatch):
+def test_a_recorded_source_edit_does_not_change_the_explicit_key(monkeypatch):
+    """Recorded: `scripts/ci/fold-rev accept` said that the index would hold the same. What an
+    unrecorded one does is in test_fold_rev_guard.py."""
     before = S.code_fingerprint()
     S.code_fingerprint.cache_clear()
+    monkeypatch.setattr(_fingerprint, "changed_sources", dict)
     monkeypatch.setattr(Path, "read_bytes", lambda self: b"edited core source")
     try:
         assert S.code_fingerprint() == before

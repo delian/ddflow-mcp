@@ -186,8 +186,20 @@ would change and `ddflow upgrade --apply` does it after a backup (undo: `ddflow 
 rebuild it. At most `DDFLOW_INDEX_MAX_FILES` (3) files and `DDFLOW_INDEX_MAX_MB` (1024) MB are
 kept, oldest first; older ones from earlier releases are deleted on the next rebuild, never
 trusted. `DDFLOW_INDEX_GC=0` turns the cap off; `DDFLOW_INDEX_KEY=source` restores the
-source-hash key (use it while editing `ddflow/core/` fold code without bumping `FOLD_REV`).
+source-hash key. Code whose fold is not the one `FOLD_REV` was declared for (an edit under
+`ddflow/core/` that is not recorded yet) uses that key by itself: it neither reads nor publishes
+the index others use. Record the edit with `scripts/ci/fold-rev accept` when an index would hold
+the same, or `scripts/ci/fold-rev new` when it would not.
 Rollback: delete `.ddflow/index.db*`.
+
+**Leftover temporary files.** A write that was killed half-way leaves a file such as
+`.ddflow/local/.read-snapshot-<key>.bin.<12 hex digits>.tmp`. ddflow deletes such a file by itself
+when all three hold: its name is one of four that ddflow alone uses there (`read-snapshot`,
+`shard-marks`, `lease-live`, `lease-seen`), it is more than 7 days old (more, if
+`[log].snapshot_stale_days` is), and the Linux kernel confirms that no program has it open. All of
+it can be rebuilt from the log. Elsewhere than on Linux the files stay; deleting one by hand is safe
+once no ddflow is running. The operator approved exactly this rule (Qd37f301c7a); a wider one needs
+a new answer.
 
 ---
 

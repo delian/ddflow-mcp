@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.12 fmt=1 sha=e9955f344295 -->
+<!-- ddflow:begin drivers/deltas/claude-code ddflow=0.2.16 fmt=1 sha=cae92fb5cef7 -->
 # Delta: Claude Code
 
 The driver is `templates/drivers/implement-phase.md`. **Read it and follow it in full.**
@@ -14,9 +14,10 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    (or park, in the PR flow) re-read `next` for the next wave. The loop ends only two
    ways: the objective COMPLETES (everything landed) or it BLOCKS in a way only the
    operator can clear. `next` empty while work is in flight is neither — a wait, not an
-   end (see 2). Mid-mission it stops ONLY where the question or approval flow needs an
-   operator answer: `AskUserQuestion`, an operator approval
-   (`ddflow ... --approval request`), a policy decision, an un-settleable review finding.
+   end (see 2). Mid-mission it stops ONLY where the question or approval flow leaves nothing
+   else to do: every item left needs an operator approval (`ddflow ... --approval
+   request`), a policy decision or an un-settleable review finding. One open question
+   parks its own item, never the loop (see 4).
    Waits are never stops: see 2. The wave position goes
    nowhere extra: ddflow's own committed event log and the leases recompute the true wave
    state on every `ddflow next`, so a compaction or restart resumes the wave, never before
@@ -46,7 +47,20 @@ canonical driver here, don't — fix the canonical driver instead; every harness
    `subagentPromptCacheTtl` in `.claude/settings.json`) so a subagent that waits past the
    5-minute default reuses its prompt cache instead of re-writing it (TE-subagent-ttl);
    `ddflow doctor` warns while it is still 5m.
-4. **Asking the operator.** `AskUserQuestion`.
+4. **Asking the operator.** Never stop the loop at a question; ddflow reads typed answers here.
+   Post the request at once in a plain message that ends with the line the operator types
+   (`approve ID DIGEST` or `deny ID DIGEST`; for a question that is not an approval
+   `answer ID DIGEST CHOICE`). Say when it expires and what waits for it, and keep working. Wait
+   in the background with `ddflow wait --approval ID`; with no background jobs, look at
+   `ddflow approvals show ID` between steps, and wait in the foreground only when nothing else
+   is left to do. While it is open, repeat it at the end of your turn. A turn that ends with it
+   open leaves the way to resume: `ddflow pause ITEM --note 'waits for the operator' --next
+   'ddflow wait --approval ID'` (ITEM is the task that waits). (`run_in_background: true` is
+   Bash's background job.) When they have typed it, run `ddflow approvals attest ID`: that
+   records the answer and ends the wait. `AskUserQuestion` blocks the whole turn and every other
+   lane's events with it, so open it only when nothing else is left to do. Attest an answer
+   given in it the same way. A subagent has no question tool: it hands the request to its
+   parent, which does all this.
 5. **File references.** `@path`.
 6. **Rules files.** Keep `CLAUDE.md` pointing at the canonical driver rather than
    restating it. `ddflow brief` supplies the per-task lesson retrieval that

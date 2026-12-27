@@ -12,7 +12,17 @@ Only the items below differ.
    to the next request.
 3. **Subagents.** None with worktree isolation. Open a second window or run another agent
    in a terminal; ddflow's leases coordinate processes.
-4. **Asking the operator.** Ask in Cascade and stop.
+4. **Asking the operator.** ddflow reads no chat answer from this harness. Post the request at
+   once in a plain message with the command the operator runs in their own terminal,
+   `ddflow approvals approve ID --digest DIGEST` (or `deny`; for a question
+   `ddflow approvals answer ID --text ...`). A tier-3 act cannot be approved this way: the
+   operator runs the refused act there themselves (`ddflow approvals show ID` names it). Say
+   when it expires and what waits for it, and keep working. Wait in the background with
+   `ddflow wait --approval ID`; with no background jobs, look at `ddflow approvals show ID`
+   between steps, and wait in the foreground only when nothing else is left to do. While it is
+   open, repeat it at the end of your turn. A turn that ends with it open leaves the way to
+   resume: `ddflow pause ITEM --note 'waits for the operator' --next 'ddflow wait --approval
+   ID'` (ITEM is the task that waits).
 5. **Where the rules live.** `AGENTS.md` (or `agents.md`, matched case-insensitively) is
    discovered automatically and fed into the same rules engine as `.devin/rules/` and the
    legacy `.windsurf/rules/` / `.windsurfrules`. So ddflow's `AGENTS.md` binds directly —

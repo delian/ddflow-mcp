@@ -12,6 +12,7 @@ which treats a directory destination as copy-into, like `shutil.copy2`.
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 
 from ddflow.adapters.fs import Error, SameFileError
@@ -36,10 +37,32 @@ def _exists(fs: FakeFs, p: str) -> bool:
 class FakeFs:
     """An `Fs` holding `files` (path -> bytes) and `dirs` in memory."""
 
-    def __init__(self, files: dict[str, bytes] | None = None) -> None:
+    def __init__(
+        self,
+        files: dict[str, bytes] | None = None,
+        *,
+        cwd: Path | str = "/",
+        cwd_error: OSError | None = None,
+    ) -> None:
         self.files: dict[str, bytes] = {_p(k): v for k, v in (files or {}).items()}
         self.dirs: set[str] = set()
         self.calls: list[tuple[str, ...]] = []
+        self._cwd = Path(cwd)
+        self._cwd_error = cwd_error
+
+    def cwd(self) -> Path:
+        if self._cwd_error is not None:
+            raise self._cwd_error
+        return self._cwd
+
+    def chdir(self, path: Path | str) -> None:
+        d = _p(path)
+        self.calls.append(("chdir", d))
+        if d in self.files:
+            raise NotADirectoryError(errno.ENOTDIR, "Not a directory", d)
+        if d != "/" and not self.is_dir(d):
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", d)
+        self._cwd, self._cwd_error = Path(d), None
 
     def mkdir(self, path: Path | str) -> None:
         d = _p(path)

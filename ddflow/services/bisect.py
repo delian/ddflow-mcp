@@ -114,7 +114,7 @@ def command_probe(
                 p = P.capture(
                     argv_for(tests),
                     cwd=cwd,
-                    env=without_git_identity(),
+                    env=without_git_identity(cwd),
                     encoding="utf-8",
                     errors="replace",  # a stray byte in a test's output is not a failed run
                     timeout=timeout_s,

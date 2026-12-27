@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from ...core.schedule import plan
 from ...services import flowstate as FL
 from .._base import events_or_read
-from .reservations import _reservation_hold
+from .reservations import _reservation_hold, _with_running
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -73,7 +73,7 @@ def plan_for(  # noqa: PLR0913 -- each keyword is one planner facet `next`/`brie
     if purpose == "structure":
         return plan(st, cfg, kind=kind, phase=phase, now=now, agent=me)
     return plan(
-        st,
+        _with_running(repo, st, cfg, now),
         cfg,
         kind=kind,
         phase=phase,

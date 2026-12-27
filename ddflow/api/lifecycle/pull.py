@@ -36,6 +36,7 @@ from .._base import _load
 from ..model_cmds import LOCAL
 from .planning import limit_now, plan_for_offer
 from .ready import _clean_tags, _unknown_phase, _unknown_tag
+from .reservations import _with_running
 
 
 def _declares_trust(path: Path, name: str) -> bool:
@@ -211,6 +212,7 @@ def next_lane(
     if bad_tag := _unknown_tag(st, tags):
         return O.failed("next", bad_tag, tags=list(tags))
     now = CLOCK.wall()
+    st = _with_running(repo, st, cfg, now)
     me = cfg.agent.id or log.agent_id
     p = plan_for_offer(
         repo,
@@ -305,6 +307,7 @@ def _launch_due(ctx: TickCtx) -> str | None:
     templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
     if not templates:
         return None
+    st = _with_running(repo, st, cfg, now)
     live = st.active_leases(now, cfg.lease.grace_s)
     me = cfg.agent.id or log.agent_id
     p = plan_for_offer(repo, log, cfg, st, kind=DEFAULT_NEXT_KIND, phase="", agent=me, now=now)

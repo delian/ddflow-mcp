@@ -81,7 +81,7 @@ shard (two clones wrote as one agent id). `ddflow doctor` reports them as PROBLE
 accepts them. No shell is needed: the agent runs `ddflow doctor --accept-history --history-reason
 "why" [--history-note "scrub commit abc123"] [--history-only ID,SHARD:N] --approval request` (MCP:
 `ddflow_doctor` with `accept_history`, `history_reason`, `approval=request`), the person answers
-the request in chat (AskUserQuestion, then attest), and the agent re-runs it with `--approval ID`.
+the request in chat (`ddflow approvals attest ID` records it), and the agent re-runs it with `--approval ID`.
 The approval binds the findings accepted; the agent can never approve its own request, and a
 missing reason is refused. A person may also run the command directly in a terminal, without
 `--approval`. The acceptance is recorded in the log (a `repair.applied` of `accepted-history`: who,

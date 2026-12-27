@@ -237,7 +237,7 @@ APPROVE = Command(
         "needs its own approval. The gate stays `partial`; completion only stops counting it.\n"
         "agent route: re-run with `--approval request` to file the request, a person answers it,\n"
         "then re-run with `--approval ID`. Pending requests: `ddflow approvals list`; a person\n"
-        "answers with `ddflow approvals approve ID` (see `ddflow approvals --help`)."
+        "answers with `ddflow approvals approve ID --digest DIGEST` (see `ddflow approvals --help`)."
     ),
     params=(
         Param("id", positional=True),

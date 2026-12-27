@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ddflow.api import setup as AS
 from ddflow.services.swarm import conformance as C
 from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
@@ -336,3 +337,65 @@ def test_paths_are_judged_against_the_worktree_root(tmp_path, monkeypatch):
     monkeypatch.setattr(CK, "_mine", lambda repo, agent: (["**"], []))
     assert CK.verdict(tmp_path, "l", ["link/passwd"], root, root)[0] == CK.REFUSE  # via a symlink
     assert "--worktree" in LH.check_argv(Path("/r"), "l", Path("/w"))
+
+
+# --- fix-B-kilo-background-process-unjudged: Kilo's second way to run a shell command ----------
+
+PUSH = "git push --force origin main"
+
+
+def _lane_check(repo, monkeypatch, capsys, tool, args, *extra):
+    payload = {"tool_name": tool, "tool_input": args, "cwd": str(repo)}
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(read=lambda: json.dumps(payload)))
+    code = CK.main(["--repo", str(repo), "--agent", "lane-x", *extra])
+    return code, capsys.readouterr().err
+
+
+def _project_hook(repo, tool, args, harness="kilo"):
+    stdin = {"cwd": str(repo), "tool_name": tool, "tool_input": args}
+    return AS.hooks(
+        repo,
+        action="run",
+        event="pre_tool",
+        harness=harness,
+        agent="lane-x",
+        stdin=json.dumps(stdin),
+    ).data["result"]
+
+
+@pytest.mark.parametrize("action", ["start", "monitor"])
+def test_kilo_background_process_command_is_judged_at_both_doors(
+    tmp_path, monkeypatch, capsys, action
+):
+    args = {"action": action, "command": PUSH}
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)
+    assert code == CK.REFUSE and "git push" in err
+    assert _project_hook(tmp_path, "background_process", args) == "denied"
+
+
+@pytest.mark.parametrize("action", ["list", "status", "logs", "stop"])
+def test_kilo_background_process_calls_that_run_nothing_pass(tmp_path, monkeypatch, capsys, action):
+    args = {"action": action, "id": "p1"}
+    assert _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)[0] == 0
+    assert _project_hook(tmp_path, "background_process", args) == "allowed"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"action": "restart", "id": "p1"},  # runs the original command, which is not in the call
+        {"action": "restart", "id": "p1", "command": "ls"},  # and ignores this one
+        {"action": "start", "command": ["git", "push"]},  # not a line that can be judged
+    ],
+)
+def test_a_shell_call_that_cannot_be_judged_is_refused(tmp_path, monkeypatch, capsys, args):
+    # the lane door; the project door (`hooks run pre_tool`) is B-project-hook-restart-unjudged
+    code, err = _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)
+    assert code == CK.REFUSE and "cannot" in err
+
+
+def test_with_nothing_forbidden_a_restart_is_not_refused(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text("[hooks]\nforbidden_commands = []\n")
+    args = {"action": "restart", "id": "p1"}
+    assert _lane_check(tmp_path, monkeypatch, capsys, "background_process", args)[0] == 0
