@@ -123,6 +123,25 @@ def test_a_file_that_is_too_large_is_not_read(project, tmp_path):
     assert not D.path(project).exists()
 
 
+def test_a_file_that_grows_after_it_was_judged_is_not_read_whole(project, tmp_path, monkeypatch):
+    """The cap holds for the bytes that are read, not for a size seen before."""
+    cfg = Config()
+    cfg.suites.durations_max_mb = 0.0005
+    left = tmp_path / "left.json"
+    left.write_text(json.dumps(GOOD))
+    asked = []
+    real = DH.read_regular_file_nofollow
+
+    def grown(path, *, limit):
+        path.write_text(json.dumps(GOOD) + " " * 5000)
+        asked.append(len(got := real(path, limit=limit)))
+        return got
+
+    monkeypatch.setattr(DH, "read_regular_file_nofollow", grown)
+    said = DH.collect(left, project, cfg, elapsed_s=60.0, record=D.record_cases)
+    assert "larger" in said and asked == [int(0.0005 * 1024 * 1024) + 1]
+
+
 def test_only_a_plain_file_is_read(project, tmp_path):
     real, link, pipe = tmp_path / "real.json", tmp_path / "link.json", tmp_path / "pipe.json"
     real.write_text(json.dumps(GOOD))
@@ -151,6 +170,23 @@ def test_the_gate_folds_in_what_its_command_left(project):
     assert outcome == "passed", ev
     assert ev["durations"].startswith("recorded")
     assert D.load(project)["files"]["tests/test_a.py"]["s"] == [1.5]
+
+
+def test_nothing_is_recorded_where_recording_is_off(project):
+    """The project's own setting counts, not the branch's."""
+    cfg = Config()
+    cfg.suites.record_durations = False
+    code = f"import os; open(os.environ[{DH.ENV_VAR!r}], 'w').write({json.dumps(GOOD)!r})"
+    gate = GateDef(id="ci", command=f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}")
+    outcome, ev = GR.run_command_gate(gate, project, cfg=cfg)
+    assert outcome == "passed" and "durations" not in ev
+    assert not D.path(project).exists()
+
+
+def test_what_was_there_and_is_gone_is_not_nothing(project, tmp_path, monkeypatch):
+    real = DH._read
+    monkeypatch.setattr(DH, "_read", lambda left, *a: (left.unlink(), real(left, *a))[1])
+    assert _collect(project, tmp_path, GOOD).startswith("not recorded")
 
 
 def test_a_gate_that_leaves_nothing_says_nothing(project):

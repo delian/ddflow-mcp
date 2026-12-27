@@ -15,7 +15,6 @@ processor count, atomic files) and the guard's own `active`; it adds none.
 from __future__ import annotations
 
 import json
-import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ from typing import Any
 from ..adapters import git as G
 from ..adapters import unreviewed
 from ..adapters.env import DEFAULT as ENV
+from ..adapters.fs import read_regular_file_nofollow
 from ..adapters.proc import cpu_count
 from ..infra import fsio
 from ..infra import worktree as W
@@ -69,12 +69,13 @@ def _number(value: Any, most: float) -> float:
 
 
 def _read(left: Path, most_bytes: int) -> Any:
-    info = left.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise _Refused("it is not a plain file")
-    if info.st_size > most_bytes:
+    """The document, from one open file: what is judged is what is read."""
+    raw = read_regular_file_nofollow(left, limit=most_bytes + 1)
+    if raw is None:
+        raise _Refused("it is not a plain file that stayed in its place")
+    if len(raw) > most_bytes:
         raise _Refused("it is larger than [suites].durations_max_mb")
-    return json.loads(left.read_text(encoding="utf-8"))
+    return json.loads(raw)
 
 
 def _checked(doc: Any, most_s: float) -> tuple[list[TestCase], float | None]:
@@ -103,8 +104,10 @@ def collect(
 ) -> str:
     """Fold in, with ``record`` (`durations.record_cases`), what a gate's command left at ``left``
     within ``elapsed_s`` seconds, for the project of the worktree ``cwd``: what was recorded, or why
-    nothing was; "" when it left nothing. Files the project does not have (a
-    branch's new tests) are left out: their times come with the first run after they landed."""
+    nothing was; "" when it left nothing or `[suites].record_durations` is off. Files the project
+    does not have (a branch's new tests) are left out: their times come once they landed."""
+    if not cfg.suites.record_durations or not (left.exists() or left.is_symlink()):
+        return ""
     try:
         doc = _read(left, int(float(cfg.suites.durations_max_mb) * _MB))
         # All tests together take no longer than all processors together had.
@@ -116,8 +119,6 @@ def collect(
         mine = set(known)
         kept = [c for c in cases if c.file in mine and is_test_file(c.file)]
         got = record(repo, kept, cfg=cfg, throttled=share)
-    except FileNotFoundError:
-        return ""
     except (OSError, ValueError, RecursionError, G.GitError, fsio.LockTimeout) as exc:
         return f"not recorded: {exc}"[:200]
     if got["status"] != "recorded":
