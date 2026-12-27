@@ -128,11 +128,26 @@ def test_the_opencode_delta_promises_no_chat_answer():
     assert "approvals attest" not in asking
 
 
-def test_the_typed_line_is_for_an_approval_never_for_a_question():
-    """`scan_typed` yields Approve or Deny only: no option and no free text."""
-    guide = (Path(P.__file__).parents[2] / "docs" / "ddflow" / "approvals.md").read_text()
-    for text in (_asking("claude-code"), " ".join(guide.split())):
-        assert "a question that is not an approval has no typed form" in text
+def test_a_question_has_its_own_typed_line():
+    """`answer`, never `approve`: each settles its own kind of request (`_typed`)."""
+    asking = _asking("claude-code")
+    assert "`answer ID DIGEST CHOICE`" in asking and "no typed form" not in asking
+    relay = " ".join((DOCS / "question-relay.md").read_text().split())
+    put = relay[relay.index("**Put it to the operator:**") :][:1100]
+    assert "`answer ID DIGEST CHOICE`" in put
+
+
+@pytest.mark.parametrize("options", [(), ("sqlite", "postgres")], ids=["free text", "options"])
+def test_the_ask_command_gives_a_question_its_typed_line(log, cfg, repo, options):
+    """With the digest in it: the person copies one line, and it fits this wording only."""
+    now = time.time()
+    filed = QUESTION.file(log, cfg, agent="bot", text="which store?", options=options, now=now)
+    row = asks_of(fold(log.read_all(), strict=False))[filed.id]
+    text = AH.approvals_ask(repo, filed.id, agent="lead").data["text"]
+    want = "one of the options" if options else "their answer in their own words"
+    assert f"`answer {filed.id} {row['digest'][:8]} CHOICE`" in text and want in text
+    assert text.index("driver delta says ddflow reads typed answers") < text.index("`answer ")
+    assert f"`approve {filed.id}" not in text
 
 
 @pytest.mark.parametrize("kind", ["approval", "question"])
