@@ -214,6 +214,11 @@ class Hooks:
     deny: str = ""
     #: tool names that run a shell command, besides the common ones (the guard judges their command)
     shell_tools: tuple[str, ...] = ()
+    #: tools that schedule work, described by an `action` object `{type, command}`: a `shell`
+    #: action's command is judged, a `prompt` one runs under the guard, any other is refused
+    schedule_tools: tuple[str, ...] = ()
+    #: tools that run something the call does not carry (resume a stored schedule): refused
+    unseen_tools: tuple[str, ...] = ()
     #: file-write tool name -> the argument keys that name the path it writes, where those are
     #: outside the common keys (read from a recorded payload, never guessed)
     write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)

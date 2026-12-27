@@ -343,12 +343,8 @@ def verdict(
     ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
-    if any(isinstance(p, Unreadable) for p in paths):
-        return REFUSE, (
-            "ddflow: the patch call is refused: no file it writes can be read from it, so it "
-            "cannot be checked. Name each file in a `*** Add File: <path>` (or Update File, "
-            "Delete File, Move to) line."
-        )
+    if unread := next((p for p in paths if isinstance(p, Unreadable)), None):
+        return REFUSE, f"ddflow: the call is refused: {unread}."
     if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
         return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
     by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
