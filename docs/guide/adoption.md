@@ -24,11 +24,20 @@ Then, from the agent, with no shell at all:
 
 | Call | What it does |
 |---|---|
-| `ddflow_setup` | creates `.ddflow/`, writes the driver and the `AGENTS.md` section |
+| `ddflow_setup` | creates `.ddflow/`, writes the driver and the `AGENTS.md` section; the first time it is refused until you consent (below) |
 | `ddflow_configure` with `toml: '[gate.unit_tests]\ncommand = "pytest -q"'` | sets your test command |
 | `ddflow_reviewers_detect` with `write: true` | finds a local model server and registers it as a cross-family reviewer |
 | `ddflow_phase_add`, `ddflow_task_add` | fill the queue |
 | `ddflow_brief` | start every session here |
+
+**Shared files are written with your consent, asked for once per kind of file.** `AGENTS.md`,
+`.mcp.json`, `.claude/settings.json` and the other agents' own files belong to your project, so
+before ddflow puts its first entry in one it needs your word. Running `ddflow adopt` or
+`ddflow hooks install` yourself is that word, and it is recorded in
+`[adapters].managed_files_consent`. An agent that runs them is refused with nothing written, and
+the refusal names the `config --set ... --approval request` it asks you with. A file that already
+holds ddflow's entries is accepted as it is, so upgrades and repeated adoptions ask nothing.
+A kind set to `false` there is refused to everybody.
 
 That is the whole adoption. **The per-project instruction text is 232 words** — a
 managed block in `AGENTS.md`, because the MCP tool descriptions already carry the

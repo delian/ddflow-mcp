@@ -613,9 +613,9 @@ def cmd_adopt(a, c: Ctx) -> int:
         agent=c.requested_agent,
         called_from=c.called_from,
     )
-    if out.exit == FAIL and not out.data.get("actions"):
+    if out.exit != OK and not out.data.get("actions"):  # nothing was written
         print(out.reason, file=sys.stderr)
-        return FAIL
+        return out.exit
     # A REFUSAL with actions is a partial adoption: everything else WAS written, so init
     # and the report still happen -- and then the exit code says it is not done.
     # `setup` already wrote the init files -- the same call `ddflow_setup` makes -- so
