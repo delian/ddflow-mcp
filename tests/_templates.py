@@ -53,7 +53,7 @@ def _key(steps: tuple[list[str], ...]) -> str:
     env = sorted(
         (k, v)
         for k, v in os.environ.items()
-        if k in ("PATH", "HOME", "XDG_CONFIG_HOME") or k.startswith(("DDFLOW_", "GIT_"))
+        if k in ("PATH", "HOME", "XDG_CONFIG_HOME", "TZ") or k.startswith(("DDFLOW_", "GIT_"))
     )
     return repr((steps, POLICY, env))
 
@@ -77,7 +77,7 @@ def _build(where: Path, steps: tuple[list[str], ...]) -> None:
 def installed_project(dest: Path, *steps: list[str]) -> Path:
     """Make `dest` (absent, or a fresh repository this replaces) a copy of the project built by
     `ddflow init` and `steps`. A path of the template left anywhere in the copy fails."""
-    dest = dest.absolute()  # a repointed link must not be read from its own folder
+    dest = dest.absolute()
     key = _key(steps)
     template = _BUILT.get(key)
     if template is None or not template.is_dir():
@@ -105,30 +105,13 @@ def installed_project(dest: Path, *steps: list[str]) -> Path:
 _HISTORY = ((".ddflow", "blobs"), (".ddflow", "events"), (".git", "objects"))
 
 
-def _repoint(link: Path, dest: Path, template: Path) -> None:
-    """Point a copied link that still reaches into the template at the copy. A link that cannot
-    be followed (a loop) reaches nowhere and is left as it is."""
-    try:
-        if link.resolve().is_relative_to(dest.resolve()):
-            return
-        original = (template / link.relative_to(dest)).resolve()
-    except (OSError, RuntimeError):
-        assert str(template) not in os.readlink(link), f"{link.name}: a link into the template"
-        return
-    if original.is_relative_to(template.resolve()):
-        link.unlink()
-        link.symlink_to(dest / original.relative_to(template.resolve()))
-
-
 def _point_at(dest: Path, template: Path) -> None:
     """Rewrite the template's path in the live files of the copy (remote URLs, hooks, config),
     and fail on any left: a copy that reaches back into the template is not the test's own."""
     old, new = str(template).encode(), str(dest).encode()
     for path in dest.rglob("*"):
         inside = path.relative_to(dest).parts[:2]
-        if path.is_symlink():  # `copytree` keeps the target: see where the filesystem goes
-            _repoint(path, dest, template)
-            continue
+        assert not path.is_symlink(), f"{path.name}: a link in a template is not supported"
         if not path.is_file() or inside in _HISTORY:
             continue
         data = path.read_bytes()

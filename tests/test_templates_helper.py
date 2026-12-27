@@ -7,7 +7,6 @@ GOVERNS: tests/_templates.py
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -90,7 +89,7 @@ def test_a_failing_step_is_a_failing_build(tmp_path):
     assert not (tmp_path / "a").exists()
 
 
-@pytest.mark.parametrize("name", ["GIT_AUTHOR_NAME", "GIT_TEMPLATE_DIR", "HOME"])
+@pytest.mark.parametrize("name", ["GIT_AUTHOR_NAME", "GIT_TEMPLATE_DIR", "HOME", "TZ"])
 def test_a_setting_git_reads_gets_its_own_build(tmp_path, monkeypatch, name):
     T.forget()
     T.installed_project(tmp_path / "a", *STEPS)
@@ -101,16 +100,19 @@ def test_a_setting_git_reads_gets_its_own_build(tmp_path, monkeypatch, name):
     assert len(said) == 1, f"{name} was served another environment's build: {said}"
 
 
-def test_a_link_into_the_template_points_into_the_copy(tmp_path):
+@pytest.mark.parametrize("target", ["README.md", "loop", "/etc/hostname"])
+def test_a_link_in_a_template_is_refused(tmp_path, target):
+    """A copy keeps a link's target, which may reach back into the template; `init` and CLI
+    steps make none, so none is followed or rewritten."""
     T.forget()
     T.installed_project(tmp_path / "a", *STEPS)
     template = T.built(*STEPS)
-    (template / "link").symlink_to(template / "README.md")
+    (template / "loop").symlink_to(target if target != "README.md" else template / target)
     try:
-        T.installed_project(tmp_path / "b", *STEPS)
-        assert (tmp_path / "b" / "link").resolve() == (tmp_path / "b" / "README.md").resolve()
+        with pytest.raises(AssertionError, match="loop: a link"):
+            T.installed_project(tmp_path / "b", *STEPS)
     finally:
-        (template / "link").unlink()
+        (template / "loop").unlink()
 
 
 def test_a_forgotten_build_is_never_built_over(tmp_path):
@@ -121,78 +123,3 @@ def test_a_forgotten_build_is_never_built_over(tmp_path):
     T.forget()
     T.installed_project(tmp_path / "b", *STEPS)
     assert T.built(*STEPS) != first and not (tmp_path / "b" / "left-over").exists()
-
-
-def test_a_link_is_judged_as_a_path_not_as_text(tmp_path):
-    """A sibling that merely starts with the template's name is left alone; a `./` spelling of a
-    path inside it is repointed."""
-    T.forget()
-    T.installed_project(tmp_path / "a", *STEPS)
-    template = T.built(*STEPS)
-    sibling = template.parent / f"{template.name}-backup"
-    sibling.mkdir()
-    (template / "outside").symlink_to(sibling / "f")
-    (template / "spelled").symlink_to(f"{template.parent}/./{template.name}/README.md")
-    try:
-        T.installed_project(tmp_path / "b", *STEPS)
-        assert os.readlink(tmp_path / "b" / "outside") == str(sibling / "f")
-        assert os.readlink(tmp_path / "b" / "spelled") == str(tmp_path / "b" / "README.md")
-    finally:
-        (template / "outside").unlink()
-        (template / "spelled").unlink()
-
-
-def test_a_link_is_followed_as_the_filesystem_follows_it(tmp_path):
-    """`..` after a link goes where the link went, not where the text says."""
-    T.forget()
-    T.installed_project(tmp_path / "a", *STEPS)
-    template = T.built(*STEPS)
-    outside = tmp_path / "outside" / "inner"
-    outside.mkdir(parents=True)
-    (outside.parent / "f").write_text("external")
-    (template / "sub" / "dir").mkdir(parents=True)
-    links = {
-        "jump": template / "sub" / "dir",  # inside: `jump/../..` is the template
-        "escape": f"{template}/jump/../../README.md",
-        "away": outside,  # outside: `away/..` is not the template
-        "victim": f"{template}/away/../f",
-    }
-    for name, target in links.items():
-        (template / name).symlink_to(target)
-    try:
-        b = tmp_path / "b"
-        T.installed_project(b, *STEPS)
-        assert (b / "escape").resolve() == (b / "README.md").resolve()
-        assert (b / "victim").resolve() == outside.parent / "f"
-    finally:
-        for name in links:
-            (template / name).unlink()
-        shutil.rmtree(template / "sub")
-
-
-def test_a_link_loop_is_left_as_it_is_and_a_relative_destination_works(tmp_path, monkeypatch):
-    T.forget()
-    T.installed_project(tmp_path / "a", *STEPS)
-    template = T.built(*STEPS)
-    (template / "loop").symlink_to("loop")
-    (template / "link").symlink_to(template / "README.md")
-    try:
-        monkeypatch.chdir(tmp_path)
-        T.installed_project(Path("b"), *STEPS)
-        assert os.readlink(tmp_path / "b" / "loop") == "loop"
-        assert (tmp_path / "b" / "link").resolve() == (tmp_path / "b" / "README.md").resolve()
-    finally:
-        (template / "loop").unlink()
-        (template / "link").unlink()
-
-
-def test_a_loop_that_names_the_template_fails_the_copy(tmp_path):
-    T.forget()
-    T.installed_project(tmp_path / "a", *STEPS)
-    template = T.built(*STEPS)
-    (template / "loop").symlink_to(template / "loop")
-    try:
-        with pytest.raises(AssertionError, match="loop"):
-            T.installed_project(tmp_path / "b", *STEPS)
-    finally:
-        (template / "loop").unlink()
