@@ -422,3 +422,41 @@ def test_no_variable_sends_git_to_the_projects_files(lane):
     index, objects = ("GIT_INDEX_FILE", ".git/index"), ("GIT_OBJECT_DIRECTORY", ".git/objects")
     assert _run(lane, make + add % index).startswith("UnreviewedWrite")
     assert _run(lane, "pass; " + add % objects).startswith("UnreviewedWrite")
+
+
+_PIN = """[[pin]]
+name = "p"
+files = ["pin.txt"]
+check = ["grep", "-q", "new", "pin.txt"]
+regen = ["cp", "source.txt", "pin.txt"]
+"""
+
+
+def test_the_pins_of_the_lanes_scratch_merge_are_recorded_again(lane):
+    """The after-merge pin check of a ci run (Bfe8d5ff2a2): it takes no lock in the project's git
+    folder, because the temporary worktree is that run's own."""
+    primary, _tree, mine = lane
+    before = _files(primary)
+    files = {".ddflow/pins.toml": _PIN, "source.txt": "new\n", "pin.txt": "old\n"}
+    write = f"[((L/'ci'/n).parent.mkdir(exist_ok=True), (L/'ci'/n).write_text(t)) for n, t in {files!r}.items()]"
+    git = "subprocess.run(['git', '-C', {}, *{!r}], check=True, capture_output=True)"
+    code = "; ".join(
+        [
+            "os.environ.pop('PYTEST_XDIST_WORKER', None)",  # under which pins are never recorded
+            git.format("str(P)", ["worktree", "add", "-q", "--detach", str(mine / "ci"), "main"]),
+            write,
+            git.format("str(L/'ci')", ["add", "-f", *files]),
+            git.format("str(L/'ci')", ["commit", "-qm", "pins"]),
+            "from ddflow.services.ci import scratch as S",
+            "S._regen_after_merge(L/'ci')",
+            "print((L/'ci/pin.txt').read_text().strip())",
+        ]
+    )
+    try:
+        assert _run(lane, code).splitlines() == ["new", "done"]
+        assert not list((primary / ".git").rglob("ddflow-pins.lock"))
+        assert {k: v for k, v in _files(primary).items() if not k.startswith(".git/")} == {
+            k: v for k, v in before.items() if not k.startswith(".git/")
+        }
+    finally:
+        _git(primary, "worktree", "remove", "--force", str(mine / "ci"))

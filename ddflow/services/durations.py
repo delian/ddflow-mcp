@@ -15,7 +15,8 @@ others, they are the first to go when a row is full, and ``out`` counts the ones
 unreadable records ``unavailable`` and leaves the store untouched: a missing time is never a zero.
 
 The ``ci`` run wraps itself in :func:`capturing`; each test stage asks :func:`stage_env` for the
-environment that makes its pytest write a junit report, and leaving the block folds them all.
+environment that makes its pytest write a junit report, and leaving the block folds them all. A
+branch's own ddflow, which may not write the project, hands them on (`durations_handoff`).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
+import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from contextvars import ContextVar
@@ -32,6 +34,7 @@ from typing import Any
 
 from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.infra import fsio, hostprobe
+from ddflow.services import durations_handoff as HO
 from ddflow.services.perf import testtimes
 
 NAME = "durations.json"
@@ -187,6 +190,11 @@ def record_cases(
     timed = [c for c in cases if c.duration_s is not None]
     if not timed:
         return {"status": "unavailable", "reason": "the report carried no test times"}
+    if HO.needed(repo):
+        by_test: dict[tuple[str, str], float] = defaultdict(float)
+        for c in timed:
+            by_test[c.file, c.test_id] += c.duration_s
+        return HO.leave(by_test, throttled)
     per_test: dict[str, float] = defaultdict(float)
     per_file: dict[str, float] = defaultdict(float)
     for c in timed:
@@ -242,6 +250,17 @@ def _throttle_counts() -> dict[str, tuple[int, int]]:
     return hostprobe.HostProbe().throttle_counts()
 
 
+def offer(folder: Path) -> dict[str, str]:
+    """The environment that tells a branch's `ci` run, in a gate, where to leave its times."""
+    return {HO.ENV_VAR: str(folder / HO.ENV_VAR)}
+
+
+def taken(folder: Path, cwd: Path, cfg: Any, elapsed_s: float) -> dict[str, str]:
+    """Evidence of what the gate's command left there and :func:`offer` named, once folded in."""
+    said = HO.collect(folder / HO.ENV_VAR, cwd, cfg, elapsed_s=elapsed_s, record=record_cases)
+    return {"durations": said} if said else {}
+
+
 class Capture:
     """One run's junit reports: a directory, one report path per test stage, and how often the CPU
     quota had run out when the first stage asked for one."""
@@ -287,6 +306,8 @@ def capturing(repo: Path | str, cfg: Any, *, gate: str) -> Iterator[Capture | No
         finally:
             _CURRENT.reset(token)
             cap.status = _fold_reports(repo, cap, gate, cfg)
+            if cap.reports and str(cap.status.get("reason", "")).startswith("not recorded"):
+                sys.stderr.write(f"{gate}: test times {cap.status['reason']}\n")
 
 
 def _fold_reports(repo: Path | str, cap: Capture, gate: str, cfg: Any) -> dict[str, Any]:

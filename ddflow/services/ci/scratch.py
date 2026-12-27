@@ -149,7 +149,7 @@ def _regen_after_merge(tree: Path) -> None:
         # The merged tree's own config and recipes decide what to re-record (a pin the base added
         # is only in the merged tree), and a config that cannot load or a re-record that fails
         # must not be what stops the checks it was there to help (reviewer finding #1,#2).
-        rep = regenerate_pins(tree, Config.load(tree), after_merge=True, bounded=True)
+        rep = regenerate_pins(tree, Config.load(tree), after_merge=True, bounded=True, alone=True)
     except Exception as exc:
         print(
             f"ci: after-merge pin regen could not run ({type(exc).__name__}: {exc})",
