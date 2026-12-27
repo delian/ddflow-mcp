@@ -174,7 +174,7 @@ def test_a_renamed_event_shard_still_counts_as_a_change(repo):
     T.installed_project(repo, *STEPS)
     shard = next((repo / ".ddflow" / "events").glob("*.jsonl")).relative_to(repo)
     subprocess.run(["git", "-C", str(repo), "mv", str(shard), "moved.txt"], check=True)
-    assert "moved.txt" in _dirty(repo)
+    assert _dirty(repo) == ["moved.txt"]
 
 
 def test_history_inside_a_worktree_is_not_rewritten_either(tmp_path):
