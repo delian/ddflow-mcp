@@ -110,6 +110,16 @@ def _finished(t, mine: bool) -> bool:
     return t.terminal or (t.state != OPEN and not mine) or bool(t.merged_sha)
 
 
+def _append_as_one(log, rows: list[tuple[str, str, dict[str, Any]]], ledger) -> None:
+    """All of ``rows`` or none: needs that moved and a task that did not end would not fit."""
+    if ledger is None:
+        log.append_many(rows)
+    else:
+        append_prepared_terminals(
+            log, rows, ledger
+        )  # one `append_many`, with the ledger's own rows
+
+
 def _still_needed(st, task: str, moves: dict[str, list[str]]) -> bool:
     """Whether something would be stranded without ``task``: open work filed under it, or an item that
     needs it and is not in ``moves``."""
@@ -151,14 +161,15 @@ def _drop_fix_task_unchecked(
     if _still_needed(st, t.id, moves or {}):
         return "", "needed"
     why = f"bug {rec.id} closed {closed}" + (f": {reason}" if reason else "")
-    for iid, needs in (moves or {}).items():
-        told = {"needs": needs, "reason": f"{t.id} ends: {why}"}
-        log.append(f"{st.items[iid].family}.updated", iid, told)
+    rows = [
+        (f"{st.items[i].family}.updated", i, {"needs": needs, "reason": f"{t.id} ends: {why}"})
+        for i, needs in (moves or {}).items()
+    ]
     if mine:  # the caller's own lease: end the task and release it, as `abandon` does
-        append_prepared_terminals(
-            log, [("item.abandoned", t.id, {"reason": why, "kind": t.kind})], ledger
+        _append_as_one(
+            log, [*rows, ("item.abandoned", t.id, {"reason": why, "kind": t.kind})], ledger
         )
         L.release(log, t.id, note=f"abandoned: {why}")
         return t.id, ""
-    append_prepared_terminals(log, [("task.removed", t.id, {"reason": why})], ledger)
+    _append_as_one(log, [*rows, ("task.removed", t.id, {"reason": why})], ledger)
     return t.id, ""

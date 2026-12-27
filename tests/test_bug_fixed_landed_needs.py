@@ -218,6 +218,28 @@ def test_an_ended_item_needs_the_lander_too_and_may_be_reopened(repo, stuck):
     assert "ENDED" in _ready(repo)
 
 
+@pytest.mark.parametrize("ledger", [False, True])
+def test_the_needs_move_and_the_task_ends_in_one_write_or_not_at_all(
+    repo, stuck, monkeypatch, ledger
+):
+    if ledger:
+        run_cli(repo, "config", "--set", "lanes.chain_ledger", "true")
+    _task(repo, "SECOND", "fix-B1")
+    real, sizes = EventLog.append_many, []
+
+    def full_disk(self, items):
+        rows = list(items)
+        sizes.append([r[0] for r in rows])
+        raise OSError(28, "no space left")
+
+    monkeypatch.setattr(EventLog, "append_many", full_disk)
+    with pytest.raises(OSError, match="no space"):
+        _close(repo, stuck)
+    assert sizes[0].count("task.updated") == 2 and "task.removed" in sizes[0]
+    monkeypatch.setattr(EventLog, "append_many", real)
+    assert _item(repo, "WAITER").needs == _item(repo, "SECOND").needs == ["fix-B1"]
+
+
 def test_a_fix_that_no_item_landed_keeps_the_task(repo):
     """Nothing to point the dependent at: as before, and said."""
     sha = _landed_elsewhere(repo)
