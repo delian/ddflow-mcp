@@ -60,7 +60,7 @@ def test_a_hung_check_is_given_up_on_and_said(tmp_path, check):
     out = json.loads(got.stdout)
     assert out["error"] == ""
     assert len(out["said"]) == 1
-    assert "did not answer within 1 s" in out["said"][0]
+    assert "no answer from the check within 1 s" in out["said"][0]
     assert "not checked" in out["said"][0]
 
 

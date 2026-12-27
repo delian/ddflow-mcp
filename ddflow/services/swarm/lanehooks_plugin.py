@@ -41,8 +41,8 @@ function check(tool, args, cwd) {
     killSignal: "SIGKILL", // a check that ignores SIGTERM would hold the call all the same
   });
   if (r.error && r.error.code === "ETIMEDOUT") {
-    const s = TIMEOUT_MS / 1000;
-    console.error(`ddflow lane hook: the check did not answer within ${s} s; the call is allowed (not checked).`);
+    const waited = TIMEOUT_MS / 1000 + " s";
+    console.error("ddflow lane hook: no answer from the check within " + waited + "; the call is allowed (not checked).");
     return;
   }
   if (r.error || r.status === null) {
