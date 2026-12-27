@@ -1,0 +1,108 @@
+"""B770d2579cb: `ddflow session prompt` run inside another lane's worktree took that lane's identity,
+found the caller's own session not among the lane's, and put the operator's words into the lane's
+latest conversation, of another harness."""
+
+from __future__ import annotations
+
+import pytest
+
+from ddflow.api.knowledge.sessions import session_prompt
+from ddflow.infra.log import EventLog
+from ddflow.services import sessions as S
+from ddflow.services.sessions import _record as SR
+
+LANE, COORD = "h-ses_lane", "h-coord-1"
+CLAUDE = ["zsh", "2.1.346", "claude", "systemd"]
+KILO_UNDER_CLAUDE = ["sh", "node", "kilo", "ddflow", "2.1.346", "claude"]
+
+
+@pytest.fixture
+def lane(repo, monkeypatch) -> EventLog:
+    """The log as the lane whose worktree the caller stands in; both conversations are open."""
+    for var in SR.HR.session_env_vars():
+        monkeypatch.delenv(var, raising=False)
+    _under(monkeypatch, CLAUDE)
+    EventLog(repo, "coordinator").append("session.started", COORD, {"tool": "claude"})
+    log = EventLog(repo, "lane-tick")
+    log.append("session.started", LANE, {"tool": "kilo"})
+    return log
+
+
+def _under(monkeypatch, names: list[str]) -> None:
+    monkeypatch.setattr(SR.AD, "ancestry_names", lambda pid, depth: names if depth else [])
+
+
+def _says(monkeypatch, session: str) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+
+
+def _started(log, sid: str) -> list[dict]:
+    return [e.data for e in log.read_all() if e.kind == "session.started" and e.subject == sid]
+
+
+def test_the_operators_words_go_to_the_callers_own_conversation(lane, repo, monkeypatch):
+    _says(monkeypatch, "coord-1")
+    out = session_prompt(repo, "", "ship it", agent="lane-tick")
+    assert (out.data["session"], out.data["how"]) == (COORD, "harness")
+    said = [e.subject for e in lane.read_all() if e.kind == "session.prompt"]
+    assert said == [COORD] and len(_started(lane, COORD)) == 1  # it was open: not opened again
+
+
+def test_an_id_inherited_from_the_harness_that_started_the_lane_is_not_the_lanes(lane, monkeypatch):
+    """The other way round: a Kilo lane a Claude session started has that session's variable too."""
+    _says(monkeypatch, "coord-1")
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+@pytest.mark.parametrize("names", [[], ["zsh", "systemd"]], ids=["no /proc", "no harness"])
+def test_a_caller_nobody_can_name_changes_nothing(lane, monkeypatch, names):
+    _says(monkeypatch, "coord-1")
+    _under(monkeypatch, names)
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+def test_without_an_id_another_harnesss_conversation_is_still_not_the_callers(lane):
+    sid, how = S.resolve(lane)
+    assert how == "implicit" and sid != LANE
+
+
+def test_a_conversation_opened_from_outside_does_not_become_the_lanes_latest(lane, monkeypatch):
+    """It was opened under the lane's identity, later than the lane's own."""
+    _says(monkeypatch, "coord-2")
+    assert S.resolve(lane) == ("h-coord-2", "harness")
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+def test_two_conversations_of_one_harness_are_told_apart_by_the_id(lane, repo, monkeypatch):
+    other = EventLog(repo, "lane-two")
+    other.append("session.started", "h-second", {"tool": "claude"})
+    _says(monkeypatch, "coord-1")
+    assert S.resolve(other) == (COORD, "harness")
+
+
+def test_a_session_the_agent_started_itself_stays_its_own(lane, monkeypatch):
+    """A subagent runs in its parent's process and has the parent's id; its session is not that."""
+    _says(monkeypatch, "coord-1")
+    mine = S.start(lane, SR._cfg_of(lane))
+    assert S.resolve(lane) == (mine, "latest")
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["never opened", "ended"])
+def test_a_conversation_that_is_not_open_is_opened(lane, repo, monkeypatch, ended):
+    _says(monkeypatch, "coord-2")
+    if ended:
+        other = EventLog(repo, "coordinator")
+        other.append("session.started", "h-coord-2", {"tool": "claude"})
+        other.append("session.ended", "h-coord-2", {})
+    assert S.resolve(lane) == ("h-coord-2", "harness")
+    last = _started(lane, "h-coord-2")[-1]
+    assert last["tool"] == "claude" and bool(last.get("resumed")) is ended
+    assert S.resolve(lane) == ("h-coord-2", "harness")
+    assert len(_started(lane, "h-coord-2")) == (2 if ended else 1)
+
+
+def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):
+    _says(monkeypatch, "coord-1")
+    assert S.resolve(lane, "S-1") == ("S-1", "explicit")

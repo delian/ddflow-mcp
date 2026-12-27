@@ -14,6 +14,7 @@ import time
 from collections.abc import Iterable
 
 from ...adapters import fs as FS
+from ...adapters.proc import parent_pid
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
@@ -22,6 +23,7 @@ from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
 from ...core.slug import safe_filename
 from ...infra.log import EventLog
+from .. import agentdetect as AD
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
@@ -202,14 +204,68 @@ def open_sessions(events: list, agent: str) -> list[str]:
     return sorted(live, key=lambda sid: last.get(sid, (0, "")), reverse=True)
 
 
+def _harness_here(log: EventLog) -> HR.Harness | None:
+    """The harness this command runs in: the nearest process above it that one names as its own.
+    A harness further up only started that one, and the session id it left in the environment is
+    not this conversation's. None when no process says (no /proc, or a person's shell)."""
+    depth = _cfg_of(log).agents.detect_process_depth
+    named = {p.lower(): h for h in HR.load() if h.detect for p in h.detect.process_names}
+    above = AD.ancestry_names(parent_pid(), depth)
+    return next((named[n.lower()] for n in above if n.lower() in named), None)
+
+
+def _ids(names: Iterable[str]) -> list[str]:
+    """The conversations these environment variables name, as session ids."""
+    ids = (harness_session_id(os.environ.get(var, "")) for var in names)
+    return [i for i in dict.fromkeys(ids) if i]
+
+
+def _of_the_caller(
+    log: EventLog, events: list, live: list[str], *, model: str, tool: str
+) -> tuple[str, str]:
+    """The session of ``live``, this agent's open ones, that a write without an id belongs to, or
+    ``("", "")``. A command run in another lane's worktree has that lane's identity, so ``live``
+    can hold the lane's conversation and not the caller's (B770d2579cb): then the caller's own is
+    taken, and one recorded as of another harness never is. A session the agent started itself (no
+    `h-` id) is its own wherever it runs: a subagent has its parent's process and environment."""
+    here = _harness_here(log)
+    if here is not None:
+        tools = {e.subject: e.data.get("tool") for e in events if e.kind == "session.started"}
+        others = {h.id for h in HR.load()} - {here.id}
+        live = [s for s in live if not (s.startswith(_HARNESS) and tools.get(s) in others)]
+    if found := next((i for i in _ids(HR.session_env_vars()) if i in live), ""):
+        return found, "harness"
+    # not one of this agent's: only the harness it runs in is believed, for a harness further up
+    # leaves its variable in the environment of the lanes it starts
+    own = _ids(here.env.session_id if here is not None and here.env else ())
+    if own and here and (not live or live[0].startswith(_HARNESS)):
+        _open(log, events, own[0], model=model, tool=tool or here.id)
+        return own[0], "harness"
+    return (live[0], "latest") if live else ("", "")
+
+
+def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> None:
+    """Start session ``sid`` unless it is open; an ended one is resumed."""
+    data = {"model": model, "tool": tool, "cwd": _cwd()}
+    if not is_started(events, sid):
+        log.append("session.started", sid, data)
+    elif _is_ended(events, sid):
+        log.append("session.started", sid, {**data, "resumed": True})
+
+
+#: What the id of a harness's own conversation starts with (`harness_session_id`).
+_HARNESS = "h-"
+
+
 def resolve(
     log: EventLog, session_id: str = "", *, model: str = "", tool: str = ""
 ) -> tuple[str, str]:
     """The session a prompt or note belongs to, and how it was found.
 
     explicit (the caller's id) / harness (the session the prompt hook keys on, named by
-    the environment) / latest (this agent's most recently active open session) / implicit
-    (nothing open: a new session, marked implicit in its start event). Never empty.
+    the environment) / latest (this agent's most recently active open session, never the
+    conversation of another harness than the caller's) / implicit (nothing open: a new session,
+    marked implicit in its start event). Never empty.
     """
     if session_id.strip():
         return session_id.strip(), "explicit"
@@ -218,12 +274,10 @@ def resolve(
     literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
     if literal and literal in live:
         return literal, "harness"
-    for var in HR.session_env_vars():
-        hid = harness_session_id(os.environ.get(var, ""))
-        if hid and hid in live:
-            return hid, "harness"
     if live:
-        return live[0], "latest"
+        found = _of_the_caller(log, events, live, model=model, tool=tool)
+        if found[0]:
+            return found
     sid = new_session_id(_cfg_of(log), events)
     log.append(
         "session.started",
@@ -375,14 +429,7 @@ def capture_prompt(
     if _recorded_recently(log, clean, window=DOUBLE_FIRE_S, subject=sid, now=fired):
         return "duplicate"
     # Only a prompt that is accepted opens or reopens its session: a duplicate firing must not.
-    if not is_started(events, sid):
-        log.append("session.started", sid, {"model": model, "tool": tool, "cwd": _cwd()})
-    elif _is_ended(events, sid):  # a prompt on an ended session reopens it
-        log.append(
-            "session.started",
-            sid,
-            {"model": model, "tool": tool, "cwd": _cwd(), "resumed": True},
-        )
+    _open(log, events, sid, model=model, tool=tool)
     log.append("session.prompt", sid, {"text": clean, "item": "", "redactions": n, "auto": True})
     return "recorded"
 
