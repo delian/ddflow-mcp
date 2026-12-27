@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli
+from _templates import installed_project
 
 from ddflow.api import setup as API
 from ddflow.config import Config
@@ -38,8 +39,7 @@ LANE = "lane-a"
 def proj(repo, monkeypatch, tmp_path):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    run_cli(repo, "init")
-    run_cli(repo, "task", "add", "L-1", "--title", "work", "--globs", "src/x/*.py")
+    installed_project(repo, ["task", "add", "L-1", "--title", "work", "--globs", "src/x/*.py"])
     run_cli(repo, "config", KEY, "once", "--local")
     code, out, err = run_cli(repo, "claim", "L-1", "--no-worktree", agent=LANE)
     assert code == 0, out + err
