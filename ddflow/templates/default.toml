@@ -1071,6 +1071,7 @@ delta_default = false
 fix_round_free = true
 require_new_work = true
 combined_under_lines = 150
+risk_globs = ["*guard*", "*enforce*", "*approv*", "**/enforce/**", "**/approvals/**", "**/gates/**", "*hook*", "**/hooks/**", "lease*", "*_lease*", "*merge*"]
 triage_ignore_globs = ["tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
 doc_globs = ["docs/**", "README*", "CHANGELOG*"]
 exclude_globs = ["tests/golden/**", "*transcript*.json", "uv.lock", "*.ambr"]

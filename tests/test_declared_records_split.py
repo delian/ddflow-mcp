@@ -41,6 +41,7 @@ PATHS = [
     ("session", "note"),
     ("session", "assign"),
     ("session", "decline"),
+    ("session", "redact"),
     ("session", "adopt-orphans"),
     ("session", "end"),
 ]

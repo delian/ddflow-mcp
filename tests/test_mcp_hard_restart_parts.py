@@ -601,7 +601,7 @@ def test_the_record_is_written_by_one_thread_at_a_time(tmp_path, monkeypatch):
     worker = type("W", (), {"src": ST.Source(tmp_path)})()
     inside, most, last = [], [], []
 
-    def record(_repo, _root, _files, _swap, _own, refused, _may):
+    def record(_repo, _root, _files, _swap, _own, refused, _may, _connection):
         inside.append(1)
         most.append(len(inside))
         time.sleep(0.05)

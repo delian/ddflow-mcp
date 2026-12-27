@@ -13,8 +13,13 @@ One judgement per running `ddflow-mcp` shim of the project, from the record each
   from a ddflow that did not record what it runs, so nothing says that it is soft;
 * `unknown`: its record, or all of them, could not be read. Never shown as "none".
 
+With the comparison the surfaces hand in (`ClientView`), a server that takes the new code by itself
+is still `hard` when its client holds a tool list that the new code breaks and will not replace it;
+the row then names the client and the rung of `surfaces.ifacedigest.classify` that decided. Where
+the client's list is not known the row says that it was not compared.
+
 What it cannot see: a shim that has not started a worker yet (it has no record), a server started
-without the shim, and what a changed tool list means to the client (SU-upgrade-integration).
+without the shim, and a changed prompt.
 It starts and signals nothing. `ask` leaves the running shims a note, which one that may restart
 itself reads (SU-upgrade-integration); everything else only reads.
 
@@ -39,6 +44,11 @@ CURRENT, SOFT, HARD, UNKNOWN = "current", "soft", "hard", "unknown"
 SHOWN = 8
 #: Characters of a reason a record gives: it is a file's text, not ours.
 REASON_CHARS = 160
+
+#: Characters of a client's name and version.
+CLIENT_CHARS = 60
+#: What a kept tool list means to its client now: -> {kind, rung, why} (`surfaces.ifacelive.view`).
+ClientView = Callable[[dict[str, Any]], dict[str, Any]]
 
 _FIRST = (UNKNOWN, HARD, SOFT, CURRENT)
 _TODO = {
@@ -79,8 +89,39 @@ def _judge(
     return HARD, "its worker swap is off ([mcp].on_upgrade = off)"
 
 
-def servers(repo: Path) -> list[dict[str, Any]]:
-    """`{pid, class, why}` of each running shim of the project. Never raises."""
+def _for_client(
+    repo: Path, rec: dict[str, Any], kind: str, why: str, view: ClientView | None
+) -> dict[str, Any]:
+    """The judgement with what the code on disk means to the server's client. Only the list the
+    client holds can make a server that takes the code by itself a hard one."""
+    if view is None or kind not in (CURRENT, SOFT):
+        return {"class": kind, "why": why}
+    not_known = {"class": kind, "why": f"{why}; the tools its client holds were not compared"}
+    if Path(rec["src_root"]) != Path(ST.package_root()):
+        return not_known  # it runs another copy of ddflow: this one's tools say nothing of it
+    if (held := ST.held(repo, rec)) is None:
+        return not_known
+    try:
+        got = view(held)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
+        return not_known
+    row = {"client": _client(held["client"]), "rung": got["rung"]}
+    if got["rung"] == 1:
+        return {"class": kind, "why": why, **row}
+    if got["kind"] == HARD:
+        return {"class": HARD, "why": got["why"], **row}
+    return {"class": SOFT, "why": f"{why}; {got['why']}", **row}
+
+
+def _client(info: dict[str, str]) -> str:
+    """The client's own words for itself, cut and printable."""
+    said = " ".join(f"{info.get('name', '')} {info.get('version', '')}".split())
+    return "".join(c for c in said if c.isprintable())[:CLIENT_CHARS]
+
+
+def servers(repo: Path, view: ClientView | None = None) -> list[dict[str, Any]]:
+    """`{pid, class, why}` of each running shim of the project, with `client` and `rung` where the
+    tools its client holds could be compared (`view`: `surfaces.ifacelive`). Never raises."""
 
     @cache  # many servers run from one source: it is read once
     def stamps(root: str) -> tuple[str, str]:
@@ -97,7 +138,7 @@ def servers(repo: Path) -> list[dict[str, Any]]:
             kind, why = _judge(rec, stamps, partial(ST.asked, repo))
         except (OSError, ValueError) as exc:  # this one's source; the others are still judged
             kind, why = UNKNOWN, f"its source could not be read ({type(exc).__name__})"
-        out.append({"pid": rec["pid"], "class": kind, "why": why})
+        out.append({"pid": rec["pid"], **_for_client(repo, rec, kind, why, view)})
     out += [{"pid": p, "class": UNKNOWN, "why": "its record could not be read"} for p in unread]
     if cut:
         why = f"{cut} more running server(s) were not looked at (at most {ST.MAX_RECORDS} are)"
@@ -143,6 +184,7 @@ def render(rows: list[dict[str, Any]]) -> list[str]:
     if not rows:
         return []
     groups: dict[tuple[str, str], list[int]] = {}
+    rows = [{**r, "why": f"{r['client']}: {r['why']}"} if r.get("client") else r for r in rows]
     for r in sorted(rows, key=lambda r: _FIRST.index(r["class"])):
         groups.setdefault((r["class"], r["why"]), []).append(r["pid"])
     lines = [_headline(rows)]
