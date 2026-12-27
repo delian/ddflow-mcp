@@ -4,7 +4,8 @@ ddflow often runs from a checkout that other lanes merge into. git writes a merg
 command that starts meanwhile can load one module from before it and one from after, and stops where
 the two do not fit. That is no fault of the command, and its exit must not read as a failed gate: it
 says what happened and exits `NOTHING`, "could not run". The same error with nothing written lately
-is a fault in the code and stays the traceback it was. Two versions that do fit are not seen here.
+is a fault in the code and stays the traceback it was. Not seen here: two versions that do fit, and
+the few modules python loads before `startup.main` runs (`surfaces/__init__.py` and its imports).
 
 Ports and adapters: a surface module; the look at the files is `mcpshim.stale`'s. It is loaded only
 after such an error, and imports little, since what it imports may be the module that is torn.
@@ -13,26 +14,33 @@ after such an error, and imports little, since what it imports may be the module
 from __future__ import annotations
 
 import json
+import re
 import sys
+import traceback
 from types import ModuleType
 
 from ..mcpshim import stale
 
-#: Files written up to this long before the command started belong to the same update.
-BEFORE_NS = 10_000_000_000
+#: How python says that a function was called as another version of it wants to be.
+_SIGNATURE = re.compile(r"[\w.<>]+\(\) (got (an unexpected|multiple values)|missing \d|takes )")
 #: `core.outcome.NOTHING` and `FAIL`, not imported: see above.
 _NOTHING, _FAIL = 2, 1
 
 
 def _ours(exc: BaseException) -> bool:
-    """Did a module of this package lack something, or not parse?"""
+    """Did a module of this package lack something, not parse, or call what takes other arguments?"""
+    root = str(stale.package_root())
     if isinstance(exc, SyntaxError):
-        return str(exc.filename or "").startswith(str(stale.package_root()))
+        return str(exc.filename or "").startswith(root)
+    if isinstance(exc, TypeError):
+        raised = traceback.extract_tb(exc.__traceback__)[-1:]
+        return bool(_SIGNATURE.match(str(exc))) and any(f.filename.startswith(root) for f in raised)
     if isinstance(exc, ImportError):
         name = exc.name
-    else:  # AttributeError: a module asked for something the other version has
-        name = exc.obj.__name__ if isinstance(getattr(exc, "obj", None), ModuleType) else ""
-    return (name or "").split(".")[0] == __name__.split(".")[0]
+    else:  # AttributeError: a module, or a class or object of one, lacks what the other version has
+        obj = getattr(exc, "obj", None)
+        name = obj.__name__ if isinstance(obj, ModuleType) else getattr(obj, "__module__", "")
+    return str(name or "").split(".")[0] == __name__.split(".")[0]
 
 
 def answer(exc: BaseException, typed: list[str], started_ns: int, begun: bool) -> int | None:
@@ -41,7 +49,7 @@ def answer(exc: BaseException, typed: list[str], started_ns: int, begun: bool) -
     if not _ours(exc):
         return None
     root = stale.package_root()
-    written = stale.written_since(root, started_ns - BEFORE_NS)
+    written = stale.written_since(root, started_ns)
     if not written:
         return None
     why = (

@@ -14,15 +14,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if argv is not None:  # a caller inside a longer process
         return importlib.import_module("ddflow.surfaces.cli").main(typed)
-    started = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall_ns()
-    begun = False
+    started, begun = 0, False
     try:
+        started = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall_ns()
         cli = importlib.import_module("ddflow.surfaces.cli")
         oneshot = importlib.import_module("ddflow.surfaces.oneshot")
         oneshot.own_process()
         begun = True
         code = cli.main(typed)
-    except (ImportError, SyntaxError, AttributeError) as exc:
+    except (ImportError, SyntaxError, AttributeError, TypeError) as exc:
         torn = importlib.import_module("ddflow.surfaces.being_updated")
         if (code := torn.answer(exc, typed, started, begun)) is None:
             raise

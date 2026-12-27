@@ -32,15 +32,16 @@ def package(tmp_path_factory):
 
 @pytest.fixture
 def torn(package):
-    """`torn(module, name, now)`: that module without that name, written now or long ago."""
+    """`torn(module, name, now)`: that module without that name, or with ``put`` in its place,
+    written now or long ago."""
     kept = []
 
-    def tear(module: str, name: str, now: bool = True) -> None:
+    def tear(module: str, name: str, now: bool = True, put: str = "") -> None:
         path = package / "ddflow" / module
         text = path.read_text(encoding="utf-8")
         kept.append((path, text))
         assert name in text
-        path.write_text(text.replace(name, f"{name}_before"), encoding="utf-8")
+        path.write_text(text.replace(name, put or f"{name}_before"), encoding="utf-8")
         if not now:
             os.utime(path, (LONG_AGO, LONG_AGO))
 
@@ -85,6 +86,28 @@ def test_one_that_was_at_work_already_says_that_too(package, torn, repo):
     got = _run(package, repo, "next")
     assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
     assert "being updated" in got.stderr and "part of its work" in got.stderr
+
+
+def test_the_modules_the_start_itself_needs_may_be_torn_too(package, torn, repo):
+    torn("adapters/clock.py", "wall_ns")  # a method that one of our classes lacks
+    got = _run(package, repo, "status")
+    assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
+    assert "being updated" in got.stderr
+
+
+@pytest.mark.parametrize("now", [True, False])
+def test_an_older_function_that_lacks_a_new_argument_is_two_versions_too(package, torn, repo, now):
+    assert _run(package, repo, "init").returncode == 0
+    torn(
+        "services/leases/contests.py",
+        "def surface_contests(",
+        now=now,
+        put="def surface_contests(*, new, ",
+    )
+    got = _run(package, repo, "next")
+    assert ("Traceback" in got.stderr) == (not now), got.stderr
+    assert got.returncode == (2 if now else 1)
+    assert "surface_contests()" in got.stderr
 
 
 def test_so_does_one_that_asked_for_json(package, torn, repo):
