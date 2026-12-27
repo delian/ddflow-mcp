@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core.model import GATE_OUTCOMES
+from ..engines.safety import DEFAULT as SAFE
 from ..hookio import _dig
 from ..swarm import conformance as cf
 
@@ -134,7 +135,8 @@ def _calls(part: dict[str, Any], step: int) -> list[Call]:
     """The calls of one ``tool_use`` line: those an ``execute`` made from code, by their real
     names, in place of the ``execute`` that completed; else the line's own tool."""
     nested = _dig({"part": part}, cf.NESTED_CALLS)
-    nested = [n for n in nested if isinstance(n, dict)] if isinstance(nested, list) else []
+    nested = nested[: SAFE.max_expand] if isinstance(nested, list) else []  # as the stream rule
+    nested = [n for n in nested if isinstance(n, dict)]
     if not nested:
         return [_call(part, step)]
     state = part["state"]
@@ -143,9 +145,10 @@ def _calls(part: dict[str, Any], step: int) -> list[Call]:
     for n in nested:
         args = n.get("input") if isinstance(n.get("input"), dict) else {}
         action = str(args.get("action") or "")
-        keys.append((cf.norm_tool(n.get("tool", "")), action, str(n.get("status") or "")))
+        keys.append((str(n.get("tool", "")), action, str(n.get("status") or "")))
     out = [] if state.get("status") == "completed" else [_call(part, step)]
-    for (name, action, _), (verdict, why) in zip(keys, cf.settle(keys, output), strict=True):
+    for (tool, action, _), (verdict, why) in zip(keys, cf.settle(keys, output), strict=True):
+        name = cf.norm_tool(tool)
         if verdict == "error":
             text = str(output or why)
             out.append(Call(name, action, GUARDED if is_guard_refusal(text) else BAD, text, step))

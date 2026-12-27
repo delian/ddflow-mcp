@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from ddflow.core.events import Event
+from ddflow.services.engines.safety import Limits
 from ddflow.services.lanes import smoke as S
 from ddflow.services.swarm import lanehooks_check as CK
 
@@ -392,3 +393,28 @@ def test_a_nested_call_that_errored_is_bad_and_the_others_are_judged():
 def test_an_execute_that_did_not_complete_stays_a_call_of_its_own():
     line = execute([], "", status="error")
     assert [c[0] for c in named(line)] == ["execute"]
+
+
+def test_the_smoke_reader_bounds_nested_calls_too():
+    line = execute([("show", "completed", {})] * 500, "done")
+    assert len(S.read_stream([line]).calls) == Limits().max_expand
+
+
+def test_a_heartbeat_answer_without_a_schema_is_still_the_heartbeats():
+    assert named(execute([CLAIM, BEAT], json.dumps({"renewed": True}))) == [
+        ("claim", "", S.UNSEEN),
+        ("heartbeat", "", S.OK),
+    ]
+    gone = execute([CLAIM, BEAT], json.dumps({"renewed": False}))
+    assert [c[2] for c in named(gone)] == [S.UNSEEN, S.REFUSED]
+
+
+def test_a_ddflow_result_never_settles_another_servers_tool():
+    other = {"tool": "opencode.models", "status": "completed", "input": {}}
+    line = json.loads(execute([("show", "completed", {})], ""))
+    line["part"]["state"]["metadata"]["metadata"]["toolCalls"].insert(0, other)
+    line["part"]["state"]["output"] = result("show", refusal=REFUSAL)
+    assert [(c[0], c[2]) for c in named(json.dumps(line))] == [
+        ("opencode.models", S.OK),
+        ("show", S.REFUSED),
+    ]

@@ -171,7 +171,10 @@ def _walk(value: Any, found: list[tuple[str, str]], depth: int = 0) -> None:
             why = str(refusal.get("reason") or "refused") if isinstance(refusal, dict) else ""
             if value.get("renewed") is False:
                 why = NOT_RENEWED
-            found.append((str(value.get("schema") or "").partition("@")[0], why))
+            schema = str(value.get("schema") or "").partition("@")[0]
+            if not schema and isinstance(value.get("renewed"), bool):
+                schema = "heartbeat"  # only a heartbeat answers `renewed`
+            found.append((schema, why))
             return
         value = list(value.values())
     if isinstance(value, list):
@@ -239,13 +242,18 @@ def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
     """What became of the calls one ``execute`` made, for each ``(tool, action, status)``. A call
     has no output of its own, so a result in the execute's output is matched by its schema. A
     call whose result the code did not return is ``unseen``: it ran, but whether ddflow accepted
-    it is unknown."""
+    it is unknown. A tool that is not ddflow's has no such result: its status is its outcome."""
     found = _results(output)
-    out: list[Verdict | None] = [
-        None if status == "completed" else ("error", status or "no status")
-        for _, _, status in calls
+    names = [norm_tool(tool) for tool, _, _ in calls]
+    out: list[Verdict | None] = [None] * len(calls)
+    for i, (tool, _, status) in enumerate(calls):
+        if status != "completed":
+            out[i] = ("error", status or "no status")
+        elif names[i] == tool.strip().lower():  # no ddflow prefix: another tool
+            out[i] = ("ok", "")
+    proof = [
+        None if out[i] else PROOF.get((names[i], action)) for i, (_, action, _) in enumerate(calls)
     ]
-    proof = [PROOF.get((tool, action)) for tool, action, _ in calls]
     _match_proofs(out, proof, found)
     _match_refusals(out, proof, found)
     _match_rest(out, found)
@@ -261,7 +269,7 @@ def _settled(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     def flush() -> None:
         keys = [
-            (norm_tool(c.get("name", "")), str(c.get("action") or ""), str(c.get("status") or ""))
+            (str(c.get("name", "")), str(c.get("action") or ""), str(c.get("status") or ""))
             for c in group
         ]
         for c, (verdict, why) in zip(group, settle(keys, output), strict=True):
