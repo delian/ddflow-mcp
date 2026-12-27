@@ -170,12 +170,13 @@ def test_a_suite_does_not_start_once_the_scope_of_its_owner_is_gone(tmp_path, mo
     """`BindsTo` requires that scope as well, so systemd refuses the start: no ownerless suite."""
     token = f"{os.getpid()}-{os.urandom(3).hex()}"
     listed = tmp_path / "cgroup"
-    listed.write_text(f"0::/u/ddflow-job-test-gone-{token}.scope\n")
     monkeypatch.setattr(PW, "_CGROUP", listed)
-    line = PS._spawn(f"echo > {tmp_path / 'ran'}", f"ddflow-ci-test-late-{token}", 60)
-    got = subprocess.run(line, shell=True, capture_output=True, text=True, timeout=60)
-    assert got.returncode != 0 and "not found" in got.stderr, got.stderr
-    assert not (tmp_path / "ran").exists()
+    for own, starts in (("", True), (f"ddflow-job-test-gone-{token}.scope", False)):
+        listed.write_text(f"0::/u/{own}\n")
+        ran = tmp_path / f"ran-{starts}"
+        line = PS._spawn(f"echo > {ran}", f"ddflow-ci-test-late-{token}-{starts}", 60)
+        got = subprocess.run(line, shell=True, capture_output=True, text=True, timeout=60)
+        assert ((got.returncode == 0), ran.exists()) == (starts, starts), got.stderr
 
 
 @pytest.mark.parametrize(
