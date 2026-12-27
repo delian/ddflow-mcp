@@ -85,12 +85,18 @@ class _SchemaMixin:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def connect(self) -> sqlite3.Connection:
-        self._ensure_dir()
-        con = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
+        """Open the published index to read it; `sqlite3.OperationalError` when there is none.
+
+        ``immutable``: no lock, no `-wal` and no `-shm`, neither made nor looked at, so a reader
+        leaves no trace, works in a folder it may not write, and cannot meet the side files of
+        another generation. That is right because a published index is never changed: every
+        writer builds a file of its own and renames it over this one (`_publish`), and an open
+        connection keeps the file it opened. (Up to schema 12 every search wrote to it, and one
+        that did so during the swap left the new file "malformed" for everybody.)"""
+        con = sqlite3.connect(
+            f"{self.path.absolute().as_uri()}?immutable=1", uri=True, isolation_level=None
+        )
         con.row_factory = sqlite3.Row
-        con.execute("pragma journal_mode=WAL")
-        con.execute("pragma synchronous=NORMAL")
-        con.execute("pragma busy_timeout=30000")
         return con
 
     # -- schema ---------------------------------------------------------------------

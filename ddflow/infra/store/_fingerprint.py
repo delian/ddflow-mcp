@@ -26,7 +26,7 @@ from ...core import digest as D
 from ...core import textsim
 from ._fold_sources import changed as changed_sources
 
-SCHEMA = 12
+SCHEMA = 13
 #: A new value when the FOLD (how events become state) or the projection changes what an index
 #: holds without a SCHEMA change: `scripts/ci/fold-rev new` makes one. It is opaque, not a
 #: counter: two branches would both count to the same number. The index is keyed on this, not on
