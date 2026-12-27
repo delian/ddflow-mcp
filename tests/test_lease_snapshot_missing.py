@@ -102,3 +102,14 @@ def test_a_store_that_times_out_refuses_too_and_says_to_try_again(repo, monkeypa
     monkeypatch.setattr(SNAP, "apply", slow)
     code, why = _write(repo, "a.txt")
     assert code == CK.REFUSE and "could not be built in time" in why, why
+
+
+def test_a_timeout_before_anything_is_built_is_not_a_refusal(repo, monkeypatch):
+    """Reading the settings is not building: with the snapshot switched off, nothing may refuse."""
+
+    def slow(*_args, **_kwargs):
+        raise TimeoutError("the config read timed out")
+
+    _drop_snapshot(repo)
+    monkeypatch.setattr(SNAP.Config, "load", slow)
+    assert SNAP.build_if_missing(repo) == ""

@@ -307,6 +307,9 @@ def build_if_missing(repo: Path) -> str:
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
             return ""
+    except Exception:  # nothing was being built yet: a check that could not run
+        return ""
+    try:
         with log.transaction():
             if H.read(repo).status == H.MISSING:
                 apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
