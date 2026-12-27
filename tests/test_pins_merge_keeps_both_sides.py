@@ -428,6 +428,7 @@ def test_a_total_is_one_that_every_side_states():
 
 
 WIDE = ["", "| Knob | N | Set |", "|---|---|---|"]
+LONG = [f"| `k{n}` | 1 |" for n in range(9)]
 
 
 @pytest.mark.parametrize(
@@ -439,12 +440,14 @@ WIDE = ["", "| Knob | N | Set |", "|---|---|---|"]
         ),
         ([*HEAD, "| `a` | 1 |", "| `x` | 1 |"], [*WIDE, "| `a` | 1 | - |"]),  # they added a column
         ([*WIDE, "| `a` | 1 | - |"], [*HEAD, "| `a` | 1 |", "| `x` | 1 |"]),
+        ([*HEAD, *LONG, "| `z` | 1 |"], [*WIDE, *LONG]),
     ],
-    ids=["both renamed it", "they widened it", "we widened it"],
+    ids=["both renamed it", "they widened it", "we widened it", "far from the new row"],
 )
 def test_two_heads_of_one_table_are_a_conflict(ours, theirs):
     """A row of one width under the head of the other is no table."""
-    three = (_text(*x) for x in (ours, [*HEAD, "| `a` | 1 |"], theirs))
+    base = [*HEAD, *LONG] if LONG[0] in ours else [*HEAD, "| `a` | 1 |"]
+    three = (_text(*x) for x in (ours, base, theirs))
     out, conflicted = T.merge_pin_text(*(x.encode() for x in three))
     assert conflicted and "`ddflow pins regenerate`" in out.decode()
     assert CF.settle("README.md", out.decode()).text == _text(*ours)

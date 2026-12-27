@@ -178,12 +178,8 @@ def _untold(ours: list[str], base: list[str], theirs: list[str], name: Name) -> 
 
 def _rows_of_both(m: re.Match[str], name: Name, in_order: bool, heads: set[str]) -> str:
     """A hunk both sides wrote in a generated block, merged by `_merged_rows`; text that cannot be
-    (`_untold`) is left a conflict. So are two ``heads`` for one table, with all that stands under
-    them: the rows of one do not fit the other."""
+    (`_untold`) is left a conflict. ``heads`` are the lines at the top of a table."""
     sides = [x.splitlines(keepends=True) for x in m.groups()]
-    top, _, their_top = ([x for x in side if x.rstrip("\n") in heads] for side in sides)
-    if top != their_top:
-        return f"<<<<<<< ours\n{m[1]}=======\n{m[3]}{_LAST}"
     text = [[x for x in side if not x.startswith("|")] for side in sides]
     lost = ""
     if _untold(*text, name):
@@ -191,6 +187,7 @@ def _rows_of_both(m: re.Match[str], name: Name, in_order: bool, heads: set[str])
         sides = [[x for x in side if x.startswith("|")] for side in sides]
     out = _merged_rows(*sides, name)
     if in_order and all(x.startswith("|") for x in out):
+        top = [x for x in out if x.rstrip("\n") in heads]
         out = top + sorted((x for x in out if x not in top), key=name)
     return lost + "".join(out)
 
@@ -215,11 +212,13 @@ def _stamped(head: str, rest: str, sides: list[str]) -> str:
 
 def _merge_block(ours: str, base: str, theirs: str) -> str:
     """A generated block both sides changed, merged row by row under a stamp of what it now says.
-    One both sides added, each its own, has no base that tells what a total was: a conflict."""
+    A conflict as a whole: one both sides added, each its own (no base tells what a total was), and
+    one whose table has another head on each side (the rows of one do not fit the other)."""
     if not all(_OWN_LINES.fullmatch(x) for x in (ours, base or ours, theirs)):
         return ours  # content beside a marker, as no recipe writes it: kept whole, no conflict
     (head, o), (_, t) = (x.split("\n", 1) for x in (ours, theirs))
-    if not base:
+    tops = [[x[n] for n in sorted(_heads(x))] for x in (o.split("\n"), t.split("\n"))]
+    if not base or tops[0] != tops[1]:
         (mine, end), their = o.rsplit("\n", 1), t.rsplit("\n", 1)[0]
         return f"{head}\n<<<<<<< ours\n{mine}\n=======\n{their}\n{_LAST}{end}"
     b = base.split("\n", 1)[1]
@@ -229,8 +228,7 @@ def _merge_block(ours: str, base: str, theirs: str) -> str:
         return ours
     name = _identity((o, b, t))
     rows = [name(x) for x in o.split("\n") if x.startswith("|")][2:]  # less the head
-    heads = {x[n] for x in (o.split("\n"), b.split("\n"), t.split("\n")) for n in _heads(x)}
-    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=heads)
+    hunk = partial(_rows_of_both, name=name, in_order=rows == sorted(rows), heads=set(tops[0]))
     rest = _HUNK3.sub(hunk, out.decode("utf-8", errors="replace") + "\n")[:-1]
     rest = _recounted(rest, [(x, x) for x in (o, b, t)], rest)
     # stamped as what `pins regenerate` starts from: our side of a conflict left in it
