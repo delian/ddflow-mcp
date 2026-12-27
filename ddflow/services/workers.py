@@ -14,7 +14,9 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..adapters.host_resources import HostResources
 from ..infra import signals as S
+from ..infra.hostprobe import HostProbe
 
 PLACEHOLDER = "{workers}"
 #: `shlex.join` quotes the braces, so a joined command carries the quoted form.
@@ -56,10 +58,12 @@ def _under_memory_pressure(
 
 
 def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None = None,
-            cores: int | None = None, holding_suite: bool = False) -> Workers:  # fmt: skip
+            cores: int | None = None, holding_suite: bool = False,
+            host: HostResources | None = None) -> Workers:  # fmt: skip
     """The worker count for ``files`` test files on this host, now, with its inputs.
     ``holding_suite``: the run holds the host-wide full-suite lock, so load never cuts it
-    below ``[ci].suite_min_workers`` -- every other suite queues for as long as it runs."""
+    below ``[ci].suite_min_workers`` -- every other suite queues for as long as it runs.
+    ``host``: where the CPU quota is read; probed when neither it nor ``cores`` is given."""
     ci = cfg.ci
     lo, hi = max(1, int(ci.min_workers)), max(1, int(ci.max_workers))
     hi = max(lo, hi)
@@ -71,7 +75,10 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
         if files is not None:
             n = min(n, files)
         return Workers(max(1, n), {**inputs, "rule": "fixed by [ci].workers"})
+    if host is None and cores is None:
+        host = HostProbe()
     cores = cores or os.cpu_count() or 1
+    quota = host.read().cpu_cores if host else None  # tightest cpu.max, else the affinity
     values = (source or S.HostSignals()).sample()
     load, free = values.get("load"), values.get("memory_free_frac")
     high = _mark(cfg, "load_per_core", "high", 0.75) or 0.75
@@ -82,8 +89,11 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
     else:
         loadavg = load * cores
         inputs["loadavg"] = round(loadavg, 2)
-        n = max(held, min(hi, math.floor(cores * high - loadavg)))
-        inputs["rule"] = "floor(cores * load_high - loadavg), clamped"
+        # The quota caps what may be busy; the load stays the host's raw load, over all cores.
+        budget = min(cores * high, quota or cores)
+        n = max(held, min(hi, math.floor(budget - loadavg)))
+        inputs["rule"] = "floor(min(cores * load_high, quota) - loadavg), clamped"
+        inputs["quota_cores"] = quota
         if held > lo:
             inputs["suite_floor"] = held
     n = _under_memory_pressure(cfg, n, lo, held, free, inputs)

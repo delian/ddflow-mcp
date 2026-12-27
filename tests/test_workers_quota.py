@@ -1,0 +1,109 @@
+"""Worker sizing stays within the CPU quota without changing the load reading
+(TS-quota-workers), and the perf fingerprint sees a quota set on an ancestor cgroup.
+
+GOVERNS: ddflow/services/workers.py ddflow/services/perf/env.py
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ddflow.adapters.fakes.host_resources import FakeHostResources
+from ddflow.adapters.host_resources import Resources
+from ddflow.config import Config
+from ddflow.services import workers as WK
+from ddflow.services.perf import env as E
+
+
+class Load:
+    """A signal source with a given load per core and free memory."""
+
+    def __init__(self, per_core: float) -> None:
+        self.per_core = per_core
+
+    def sample(self):
+        return {"load": self.per_core, "memory_free_frac": 0.5}
+
+
+def _cfg() -> Config:
+    cfg = Config()
+    cfg.ci.min_workers, cfg.ci.max_workers, cfg.ci.workers = 2, 200, "auto"
+    cfg.schedule.signals = {"load_per_core": {"high": 0.8}}
+    return cfg
+
+
+def _n(per_core: float, quota: float | None, cores: int = 192, **kw) -> WK.Workers:
+    host = FakeHostResources(Resources(cpu_cores=quota))
+    return WK.compute(_cfg(), source=Load(per_core), cores=cores, host=host, **kw)
+
+
+def test_an_idle_host_gets_no_more_workers_than_the_quota_runs():
+    got = _n(0.0, 128.0)
+    assert got.n == 128, got.inputs
+    assert got.inputs["quota_cores"] == 128.0
+
+
+def test_the_load_reading_is_not_rescaled_by_the_quota():
+    """load 0.5 of 192 cores is 96 busy: 128 - 96 = 32. Using the quota AS the core count would
+    read 64 busy and start 38."""
+    got = _n(0.5, 128.0)
+    assert got.n == 32, got.inputs
+    assert got.inputs["loadavg"] == 96.0
+
+
+@pytest.mark.parametrize("per_core", [0.0, 0.2, 0.5, 0.7, 0.79, 1.5])
+@pytest.mark.parametrize("quota", [1.0, 64.0, 128.0, 192.0, 500.0, None])
+def test_a_host_never_gets_more_workers_than_without_a_quota(per_core, quota):
+    assert _n(per_core, quota).n <= _n(per_core, None).n
+
+
+def test_the_minimum_and_the_suite_floor_still_hold_below_the_quota():
+    assert _n(0.9, 1.0).n == 2
+    cfg = _cfg()
+    cfg.ci.suite_min_workers = 8
+    host = FakeHostResources(Resources(cpu_cores=4.0))
+    got = WK.compute(cfg, source=Load(0.9), cores=192, host=host, holding_suite=True)
+    assert got.n == 8, got.inputs
+
+
+def test_without_an_injected_core_count_the_hosts_quota_is_read(monkeypatch):
+    monkeypatch.setattr(WK.os, "cpu_count", lambda: 192)
+    monkeypatch.setattr(WK.HostProbe, "read", lambda self: Resources(cpu_cores=3.0))
+    got = WK.compute(_cfg(), source=Load(0.0))
+    assert got.n == 3, got.inputs
+
+
+def test_an_injected_core_count_probes_nothing(monkeypatch):
+    def boom(self):
+        raise AssertionError("the real host was probed")
+
+    monkeypatch.setattr(WK.HostProbe, "read", boom)
+    assert WK.compute(_cfg(), source=Load(0.0), cores=8).n == 6
+
+
+def _reader(files):
+    return files.get
+
+
+def test_a_quota_on_an_ancestor_cgroup_is_a_limit():
+    """A systemd host: no root cpu.max, the quota sits on the user slice."""
+    read = _reader(
+        {
+            "/proc/self/cgroup": "0::/user.slice/user-1001.slice/lane.service\n",
+            "/sys/fs/cgroup/user.slice/cpu.max": "max 100000\n",
+            "/sys/fs/cgroup/user.slice/user-1001.slice/cpu.max": "12800000 100000\n",
+            "/sys/fs/cgroup/user.slice/user-1001.slice/lane.service/cpu.max": "max 100000\n",
+        }
+    )
+    assert E.cgroup_state(read) == "limited"
+
+
+def test_levels_without_a_limit_read_as_unlimited():
+    read = _reader(
+        {
+            "/proc/self/cgroup": "0::/user.slice/lane.service\n",
+            "/sys/fs/cgroup/user.slice/cpu.max": "max 100000\n",
+            "/sys/fs/cgroup/user.slice/lane.service/memory.max": "max\n",
+        }
+    )
+    assert E.cgroup_state(read) == "unlimited"

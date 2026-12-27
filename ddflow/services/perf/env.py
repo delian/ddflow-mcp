@@ -78,12 +78,14 @@ def in_container(exists: Callable[[str], bool] | None = None) -> bool:
 def cgroup_state(read: Reader = _read_file, v1_unlimited_bytes: int = V1_UNLIMITED_BYTES) -> str:
     """limited | unlimited | unavailable, from cgroup v2 then v1 cpu and memory limits."""
     seen: list[bool] = []
-    cpu = read("/sys/fs/cgroup/cpu.max")
-    if cpu is not None and cpu.split():
-        seen.append(cpu.split()[0] != "max")
-    mem = read("/sys/fs/cgroup/memory.max")
-    if mem is not None and mem.strip():
-        seen.append(mem.strip() != "max")
+    # The root and every ancestor of this process: a systemd slice carries the quota there.
+    own = (read("/proc/self/cgroup") or "").partition("0::")[2].partition("\n")[0]
+    parts = [p for p in own.split("/") if p]
+    for level in ("/".join(["/sys/fs/cgroup", *parts[:i]]) for i in range(len(parts) + 1)):
+        for name in ("cpu.max", "memory.max"):
+            text = read(f"{level}/{name}")
+            if text is not None and text.split():
+                seen.append(text.split()[0] != "max")
     v1mem = read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
     if v1mem is not None and v1mem.strip().isdigit():
         seen.append(int(v1mem.strip()) < v1_unlimited_bytes)
