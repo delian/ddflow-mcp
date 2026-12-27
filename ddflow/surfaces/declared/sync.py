@@ -46,6 +46,7 @@ COMMANDS: tuple[Command, ...] = (
             "kept_copy",
             "kept_files",
             "merged_files",
+            "left_over",
             "gates_valid",
             "gates_stale",
             "gates_unverified",

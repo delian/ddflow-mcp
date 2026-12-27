@@ -51,6 +51,8 @@ class SyncResult:
     kept_files: list[str] = field(default_factory=list)
     #: the files merged with a change of the base; ``kept_copy`` has them as they were before.
     merged_files: list[str] = field(default_factory=list)
+    #: a folder or ref that could not be tidied up after the work was put back, and the next step.
+    left_over: str = ""
     #: The resume-vs-restart verdict of `branchsync.merge_back` -- ``up_to_date`` |
     #: ``superseded`` | ``clean`` | ``conflicts:<n>`` | ``unavailable`` -- filled for the
     #: `--check` path, where no merge runs; "" elsewhere (the real merge names its outcome).
@@ -238,7 +240,7 @@ def _restore(out: SyncResult, tree: Path, aside: SA.Aside | None) -> SyncResult:
     else:
         out.kept_files = SA.back(aside, tree)
         out.merged_files = sorted(aside.merged)
-        out.detail = "\n".join(filter(None, (out.detail, aside.left)))
+        out.left_over = aside.left
     if out.kept_files or out.merged_files:
         out.kept_copy = str(aside.folder)
     return out

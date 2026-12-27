@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import errno
 import json
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -239,10 +240,12 @@ def _move(src: Path, dst: Path) -> None:
 
 
 def _drop_empty(folder: Path, top: Path) -> None:
-    """Remove ``folder`` and the folders above it, below ``top``, that hold nothing any more."""
-    while folder != top and folder.is_dir() and not any(folder.iterdir()):
-        folder.rmdir()
-        folder = folder.parent
+    """Remove ``folder`` and the folders above it, below ``top``, that hold nothing any more. What
+    cannot be removed stays: this only tidies up."""
+    with suppress(OSError):
+        while folder != top and folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
 
 
 def _clear(tree: Path, path: str) -> None:
@@ -523,6 +526,9 @@ def _copy(source: Path, at: Path) -> None:
 
 
 def _discard(top: Path, path: str) -> None:
+    """Remove a copy that is not needed any more. One that stays is told by `_close`, which cannot
+    remove the folder then."""
     if _holds(top, path):
-        fsio.unlink(top / path)
+        with suppress(OSError):
+            fsio.unlink(top / path)
         _drop_empty((top / path).parent, top)

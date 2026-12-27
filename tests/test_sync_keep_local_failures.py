@@ -1,0 +1,343 @@
+"""`ddflow sync --keep-local` when something fails midway: the work is in the tree or in the folder,
+whole, and the reader is told which (B-sync-keep-local-uses-git-stash)."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+from pathlib import Path
+
+import pytest
+from test_sync_command import ME, _claimed, _git, _land
+from test_sync_keep_local import (  # noqa: F401 -- git_calls is a fixture every test here has too
+    _committed,
+    _folders,
+    _keep,
+    _status,
+    git_calls,
+)
+
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
+from ddflow.services import setaside as SA
+from ddflow.services.cleanup import salvage as SV
+
+
+def test_an_undo_with_a_folder_still_in_a_files_place_puts_everything_back(repo, monkeypatch):
+    wt = _claimed(repo)
+    _committed(wt, "thing", "a file\n")
+    _land(repo, "src/a.py")
+    (wt / "thing").unlink()
+    (wt / "thing").mkdir()
+    (wt / "thing/inside.txt").write_text("mine\n")
+    before, real = _status(wt), SA._move
+
+    def move(src, dst):
+        if Path(src).name == "inside.txt":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_move", move)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "could not be put back" not in out.reason
+    assert _status(wt) == before and _folders(repo) == []
+
+
+def test_a_file_that_cannot_be_moved_refuses_and_puts_the_others_back(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    _committed(wt, "z.txt", "z\n")
+    (wt / "README.md").write_text("mine\n")
+    (wt / "z.txt").write_text("mine too\n")
+    head, real = _git(wt, "rev-parse", "HEAD"), SA._move
+
+    def move(src, dst):
+        if Path(src) == wt / "z.txt":
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_move", move)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "disk full" in out.reason
+    assert _git(wt, "rev-parse", "HEAD") == head
+    assert (wt / "README.md").read_text() == "mine\n" and (wt / "z.txt").read_text() == "mine too\n"
+    assert _folders(repo) == []
+
+
+def test_a_file_that_cannot_be_put_back_leaves_mains_version_in_the_tree(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was = (wt / "README.md").read_text()
+    (wt / "README.md").write_text("mine\n")
+    real = SA._place
+
+    def place(src, dst):
+        if "files" in src.parts:
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(SA, "_place", place)
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["README.md"]
+    assert (wt / "README.md").read_text() == was and _status(wt) == []
+    assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["enough room", "disk full"])
+def test_a_folder_on_another_filesystem_works_and_never_leaves_half_a_file(repo, monkeypatch, full):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was, target = (wt / "README.md").read_text(), wt / "README.md"
+    target.write_text("mine\n")
+    target.chmod(0o755)
+    real = Path.chmod
+
+    def no_link(self, other):
+        if self.exists():
+            raise FileExistsError(self)
+        raise OSError("another filesystem")
+
+    def chmod(self, *a, **kw):
+        if full and self == target and self.read_text() == "mine\n":
+            raise OSError("disk full")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "hardlink_to", no_link)
+    monkeypatch.setattr(Path, "chmod", chmod)
+
+    def replace(src, dst):
+        raise OSError(errno.EXDEV, "another filesystem")
+
+    monkeypatch.setattr(SA.fsio, "replace_path", replace)
+    out = _keep(repo)
+    assert out.data["kept_files"] == (["README.md"] if full else [])
+    assert target.read_text() == (was if full else "mine\n")
+    assert os.access(target, os.X_OK) is not full
+    if full:
+        assert (_folders(repo)[0] / "files/README.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("staged_only", [False, True], ids=["edited", "staged only"])
+def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
+    repo, monkeypatch, staged_only
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was = (wt / "README.md").read_text()
+    (wt / "README.md").write_text("mine, and long\n")
+    if staged_only:
+        _git(wt, "add", "README.md")
+        (wt / "README.md").write_text(was)
+    here, real = (wt / "README.md").read_text(), Path.open
+
+    def replace(src, dst):
+        raise OSError(errno.EXDEV, "another filesystem")
+
+    class Full:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fh.close()
+
+        def write(self, data):
+            self.fh.write(data[:2])
+            self.fh.flush()
+            raise OSError(errno.ENOSPC, "disk full")
+
+    def half(self, mode="r", *a, **kw):
+        fh = real(self, mode, *a, **kw)
+        return Full(fh) if mode == "xb" and "files" in self.parts else fh
+
+    monkeypatch.setattr(SA.fsio, "replace_path", replace)
+    monkeypatch.setattr(Path, "open", half)
+    before = _status(wt)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and _status(wt) == before
+    assert (wt / "README.md").read_text() == here and _folders(repo) == []
+
+
+def test_a_name_for_the_folder_is_not_looked_for_without_end(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real, tries = Path.mkdir, []
+
+    def mkdir(self, *a, **kw):
+        if self.name.startswith("sync-"):
+            tries.append(self)
+            if len(tries) > 1000:
+                raise AssertionError("no end")
+            raise FileExistsError(self)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and str(tries[0].parent) in out.reason
+    assert (wt / "README.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("how", ["update-index", "add"], ids=["staged", "announced"])
+def test_a_staging_that_fails_is_told_and_its_copy_stays(repo, monkeypatch, how):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "new.txt").write_text("mine\n")
+    _git(wt, "add", *(["-N"] if how == "add" else []), "new.txt")
+    real, back, armed = SA.G.run, SA.back, []
+
+    def run(tree, *a, **kw):
+        if armed and how in a:
+            raise SA.G.GitError("index.lock exists")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(SA.G, "run", run)
+    monkeypatch.setattr(SA, "back", lambda *a: armed.append(1) or back(*a))
+    out = _keep(repo)
+    assert out.data["kept_files"] == ["new.txt"] and "staged" in out.data["text"]
+    assert (wt / "new.txt").read_text() == "mine\n"
+    if how != "add":
+        assert (_folders(repo)[0] / "staged/new.txt").read_text() == "mine\n"
+
+
+def test_an_undo_that_cannot_announce_a_file_again_says_so(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    (wt / "new.txt").write_text("mine\n")
+    _git(wt, "add", "-N", "new.txt")
+    real = SA.G.run
+
+    def run(tree, *a, **kw):
+        if "checkout-index" in a or "--intent-to-add" in a:
+            raise SA.G.GitError("index.lock exists")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(SA.G, "run", run)
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "new.txt" in out.reason
+    assert "README.md" not in out.reason and _folders(repo)
+    assert (wt / "README.md").read_text() == (wt / "new.txt").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("what", ["folder", "ref"])
+def test_a_folder_or_ref_that_cannot_be_removed_is_told_and_the_work_is_back(
+    repo, monkeypatch, what
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    if what == "ref":
+        monkeypatch.setattr(SA.G, "delete_ref", lambda *a, **kw: False)
+    else:
+
+        def rmtree(path, *, ignore_errors=True):
+            if not ignore_errors:
+                raise OSError("busy")
+
+        monkeypatch.setattr(SA.fsio, "rmtree", rmtree)
+    out = _keep(repo)
+    assert out.ok and out.data["kept_files"] == [] and "NOT PUT BACK" not in out.data["text"]
+    assert (wt / "README.md").read_text() == "mine\n"
+    left = SV.REF_PREFIX if what == "ref" else str(_folders(repo)[0])
+    assert left in out.data["text"] and left in out.data["left_over"]
+
+
+def test_a_left_over_folder_is_told_after_a_conflict_too(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/c.py", "main\n")
+    _committed(wt, "src/c.py", "branch\n")
+    (wt / "README.md").write_text("mine\n")
+    monkeypatch.setattr(SA.G, "delete_ref", lambda *a, **kw: False)
+    out = _keep(repo)
+    assert out.data["status"] == "conflict" and (wt / "README.md").read_text() == "mine\n"
+    assert SV.REF_PREFIX in out.reason and "src/c.py" in out.reason
+
+
+@pytest.mark.parametrize("staged_only", [False, True], ids=["edited", "staged only"])
+def test_copies_that_cannot_be_removed_do_not_undo_a_merge_that_happened(
+    repo, monkeypatch, staged_only
+):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    was = (wt / "README.md").read_text()
+    (wt / "README.md").write_text("mine\n")
+    _git(wt, "add", "README.md")
+    if staged_only:
+        (wt / "README.md").write_text(was)
+    before, real, home = _status(wt), SA.fsio.unlink, SV.home(repo, Config().worktree.salvage_dir)
+
+    def unlink(path, **kw):
+        if home in Path(path).parents and SA._is_there(Path(path)) and merged:
+            raise OSError("read-only")
+        return real(path, **kw)
+
+    def rmtree(path, *, ignore_errors=True):
+        raise OSError("read-only")
+
+    merged: list[int] = []
+    monkeypatch.setattr(SA.fsio, "unlink", unlink)
+    monkeypatch.setattr(SA.fsio, "rmtree", rmtree)
+    monkeypatch.setattr(SA, "_restage", _after(SA._restage, lambda: merged.append(1)))
+    out = _keep(repo)
+    assert out.ok and out.data["status"] == "merged" and out.data["kept_files"] == []
+    assert _status(wt) == before and str(_folders(repo)[0]) in out.data["left_over"]
+    synced = [e for e in EventLog(repo, ME).read_all() if e.kind == "branch.synced"]
+    assert len(synced) == 1
+
+
+def _after(real, then):
+    def run(*a):
+        got = real(*a)
+        then()
+        return got
+
+    return run
+
+
+def test_a_crash_after_the_work_was_set_aside_leaves_it_whole_and_listed(repo, monkeypatch):
+    from ddflow.services import branchsync as BS
+
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("staged\n")
+    _git(wt, "add", "README.md")
+    (wt / "README.md").write_text("mine\n")
+
+    def crash(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(BS, "_bring_base", crash)
+    with pytest.raises(KeyboardInterrupt):
+        _keep(repo)
+    (folder,) = _folders(repo)
+    assert (folder / "files/README.md").read_text() == "mine\n"
+    assert (folder / "staged/README.md").read_text() == "staged\n"
+    body = json.loads((folder / SV.MANIFEST).read_text())
+    assert body["tree"] == str(wt) and [f["path"] for f in body["files"]] == ["README.md"]
+    (entry,) = SV.entries(folder.parent, 30)
+    assert entry.age_days == 0
+
+
+def test_an_abort_that_failed_leaves_the_work_in_the_folder(repo, monkeypatch):
+    from ddflow.services import branchsync as BS
+
+    wt = _claimed(repo)
+    _land(repo, "src/c.py", "main\n")
+    _committed(wt, "src/c.py", "branch\n")
+    (wt / "README.md").write_text("mine\n")
+    real = BS.W.git
+
+    def git(tree, *a, **kw):
+        if a[:2] == ("merge", "--abort"):
+            return BS.W.GitResult(1, "", "simulated git failure")
+        return real(tree, *a, **kw)
+
+    monkeypatch.setattr(BS.W, "git", git)
+    out = _keep(repo)
+    (folder,) = _folders(repo)
+    assert out.data["status"] == "conflict" and str(folder) in out.reason
+    assert (folder / "files/README.md").read_text() == "mine\n"

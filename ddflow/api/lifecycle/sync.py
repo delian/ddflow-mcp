@@ -108,6 +108,7 @@ def _sync_item(
         "kept_copy": r.kept_copy,
         "kept_files": r.kept_files,
         "merged_files": r.merged_files,
+        "left_over": r.left_over,
         "merge_back": r.merge_back,
     }
     if r.status in ("merged", "rebased"):
@@ -137,8 +138,8 @@ def _sync_item(
     text = _text(r, data)
     if "ci" in data.get("gates_valid", ()) and _unit_tests_need_ci(repo, cfg, st, it, tree):
         text += f" Run `ddflow gate run {it.id} ci` before `unit_tests` to check the synced head."
-    if r.detail and r.status in ("merged", "rebased"):
-        text += f"\nYour uncommitted work is back, but {r.detail}."
+    if r.left_over:
+        text += f"\nYour uncommitted work is back, but {r.left_over}."
     if r.kept_copy:
         text += _kept(r, cfg.worktree.salvage_keep_days)
     if r.status in ("refused", "conflict"):
