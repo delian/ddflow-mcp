@@ -83,9 +83,10 @@ class _View:
         try:
             if any(self.digests[n] != d for n, d in prefix_digests(log.dir, old).items()):
                 return False
-            self.digests |= prefix_digests(log.dir, grew)
+            digests = prefix_digests(log.dir, grew)
             if not unchanged(log.dir, grew):
                 return False  # written to since it was read: the hash may be of other bytes
+            self.digests |= digests
         except OSError:
             return False
         return True

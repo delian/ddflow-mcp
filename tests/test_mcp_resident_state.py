@@ -75,6 +75,16 @@ def test_another_show_on_an_unchanged_log_reads_and_folds_nothing(server, cost):
     assert cost == {"reads": 0, "folds": 0}
 
 
+def test_neither_does_one_of_a_caller_ddflow_must_name_itself(project, monkeypatch, cost):
+    monkeypatch.delenv("DDFLOW_AGENT")
+    server = Server(project)
+    _title(server)
+    _title(server)
+    cost.update(reads=0, folds=0)
+    assert _title(server, "T2") == "task 2"
+    assert cost == {"reads": 0, "folds": 0}
+
+
 def test_what_another_process_appends_is_in_the_next_answer(server, project, cost):
     EventLog(project, "someone-else").append("task.updated", "T1", {"title": "renamed"})
     assert _title(server) == "renamed"
@@ -99,7 +109,10 @@ def test_a_file_rewritten_between_two_looks_at_it_is_not_taken_for_what_was_read
     """An append was read; before its hash was taken the file was rewritten, and then it grew."""
     log = EventLog(project, "w1")
     log.append("task.added", "T8", {"title": "filler " * 60})
-    view = logview._View(log, kept=True)
+    resident = logview.Resident()
+    with resident.scope():
+        assert logview.view_state(log).items["T1"].title == "task 1"
+    view = resident._views[log.root]
     log.append("task.added", "T9", {"title": "filler " * 60})
     real, asked = logview.prefix_digests, []
 
@@ -112,11 +125,12 @@ def test_a_file_rewritten_between_two_looks_at_it_is_not_taken_for_what_was_read
         return real(directory, cursor)
 
     monkeypatch.setattr(logview, "prefix_digests", rewritten)
-    held = view.catch_up(log)
+    assert not view.catch_up(log) and len(asked) == 2
     monkeypatch.setattr(logview, "prefix_digests", real)
     log.append("task.added", "T10", {"title": "after"})
-    assert len(asked) == 2
-    assert not (held and view.catch_up(log)), "it holds a line the file no longer has"
+    with resident.scope():  # so the log is read whole, and is right again
+        items = logview.view_state(log).items
+        assert (items["T1"].title, items["T10"].title) == ("TASK 1", "after")
 
 
 def test_a_call_leaves_nothing_behind_for_the_next_one(server, project):

@@ -51,7 +51,7 @@ from typing import Any, NamedTuple
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config, env_judged_by, settle_env
-from ..core.model import Lease, State, fold
+from ..core.model import Lease, State
 from ..infra import paths as PATHS
 from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
@@ -59,7 +59,7 @@ from . import leases as L
 from . import shardmarks  # noqa: F401  (registers the shard-mark append hook, Ba24a8d32ee)
 from .approvals.env_guard import loosened
 from .identity_alias import mapped as alias_of
-from .logview import transaction_state
+from .logview import transaction_state, view_state
 
 
 class AgentId(NamedTuple):
@@ -210,10 +210,9 @@ def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
     read. That is the command's own finding to report (a hook says "could not run", exit 2):
     naming the caller must not crash before it can."""
     try:
-        events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+        return view_state(EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)))
     except OSError:
         return None
-    return fold(events, strict=False)
 
 
 def _aliased(
