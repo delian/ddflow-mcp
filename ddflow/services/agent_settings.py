@@ -6,7 +6,8 @@ ddflow writes them on its own, and a person edits them as they like. The list co
 harness descriptors: a new agent is guarded once it is described. Instructions, commands and
 skills are not settings.
 
-Ports and adapters: a service over `harnessreg`; no new port.
+Ports and adapters: a service over `harnessreg`; its data file is read through `adapters.toml`,
+and no new port is introduced.
 """
 
 from __future__ import annotations
@@ -52,13 +53,15 @@ def absolute(path: Path) -> Path:
     return Path(posixpath.normpath(Path(path).absolute()))
 
 
-def guarded(root: Path, home: Path) -> Guarded:
-    root, home = absolute(root), absolute(home)
+def guarded(root: Path | None, home: Path) -> Guarded:
+    """The settings of the project at ``root`` (None: outside any) and of ``home``."""
+    root, home = root and absolute(root), absolute(home)
     project = [p for p in _named() if not p.startswith("~/")]
     user = [p for p in project if "/" in p and p.startswith(".")]
     user = [p for p in user if p.split("/", 1)[0] not in _more()["project_only"]]
     user += [p[2:] for p in _named() if p.startswith("~/")] + list(_more()["home"])
-    every = [(p, root / p) for p in project] + [(p, home / p) for p in user]
+    every = [(p, root / p) for p in project] if root else []
+    every += [(p, home / p) for p in user]
     return Guarded(
         tuple(at for p, at in every if not p.endswith("/")),
         tuple(at for p, at in every if p.endswith("/")),
@@ -71,13 +74,13 @@ def guards(path: Path, root: Path, home: Path) -> bool:
 
 
 def which(path: Path, known: Guarded) -> Path | None:
-    """The guarded file ``path`` is, under any name, or the plugin directory it lies in."""
+    """The guarded file ``path`` is, under any name, or the plugin directory it is or lies in."""
     spelt, real = absolute(path), path.resolve()
     for at in known.files:
         if spelt == at or real == at.resolve() or _same_file(path, at):
             return at
     for at in known.dirs:
-        if at in spelt.parents or at.resolve() in real.parents:
+        if at in (spelt, *spelt.parents) or at.resolve() in (real, *real.parents):
             return at
     return None
 

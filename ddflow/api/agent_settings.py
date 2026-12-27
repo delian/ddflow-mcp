@@ -60,7 +60,7 @@ def write_agent_settings(
         return O.failed(KIND, f"cannot read {file}: {exc}", file=file)
     if new == old:
         return O.nothing(KIND, f"{file} already holds exactly that", file=file)
-    if _parses(target, old) and not _parses(target, new):
+    if (not old.strip() or _parses(target, old)) and not _parses(target, new):
         why = f"{source} is not valid {target.suffix[1:].upper()}: every agent would lose its settings"
         return O.refused(KIND, why, file=file)
     log, cfg, _st = _load(repo, agent)
@@ -84,8 +84,11 @@ def write_agent_settings(
         )
         if not decided.ok:
             return O.refused(KIND, decided.message, file=file)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fsio.replace_text(target, new)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fsio.replace_text(target, new)
+    except OSError as exc:
+        return O.failed(KIND, f"cannot write {file}: {exc}", file=file)
     return O.ok(KIND, file=file, path=str(target))
 
 

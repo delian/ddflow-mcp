@@ -12,6 +12,7 @@ from helpers import git
 import ddflow.api as A
 from ddflow.api.setup import setup
 from ddflow.services import agent_settings as AS
+from ddflow.services import forbidden_settings
 from ddflow.services import harnessreg as HR
 
 SETTINGS = ".claude/settings.json"
@@ -81,11 +82,31 @@ def test_an_edit_of_one_line_is_refused_too(proj):
         "cp /tmp/x $HOME/.claude/settings.json",
         "cp /tmp/x ${HOME}/.claude.json",
         "cp /tmp/x .kilo/plugin/other.js",
+        "rm -rf .kilo/plugin",
+        "mv .opencode/plugins /tmp/gone",
+        "printf x 1> ~/.claude/settings.json",
+        "make 2>> .claude/settings.json",
+        "echo x >~/.claude/settings.json",
+        "echo x &>.mcp.json",
     ],
 )
 def test_a_shell_command_may_not_write_them(proj, command):
     said = _call(proj, "Bash", command=command)
     assert _settings_refusal(said), said
+
+
+def test_the_home_folder_is_covered_where_no_project_is(home):
+    words = ["cp", "/tmp/x", "~/.claude/settings.json"]
+    assert forbidden_settings.refusal(words, None, ("/tmp",), set())
+    assert not forbidden_settings.refusal(["cp", "/tmp/x", "/tmp/y"], None, ("/tmp",), set())
+
+
+def test_a_directory_with_brackets_in_its_name_is_a_directory(tmp_path, home):
+    root = tmp_path / "project[v1]"
+    (root / ".claude").mkdir(parents=True)
+    (root / SETTINGS).write_text("{}")
+    for words in (["rm", "-rf", str(root)], ["rm", "-rf", "project[v1]/.claude"]):
+        assert forbidden_settings.refusal(words, root, (str(tmp_path),), set()), words
 
 
 def test_the_home_folders_settings_are_covered(proj, home):

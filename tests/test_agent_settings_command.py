@@ -11,6 +11,7 @@ import pytest
 from conftest import run_cli
 from test_config_guard_operator import _answer
 
+from ddflow.api import agent_settings
 from ddflow.core.outcome import FAIL, NOTHING, OK, REFUSED
 
 SETTINGS = ".claude/settings.json"
@@ -97,6 +98,30 @@ def test_what_would_break_every_agent_is_refused_and_not_asked(proj, new):
     new.write_text("{ not json")
     code, said = _set(proj, SETTINGS, new, "--approval", "request")
     assert code == REFUSED and "not valid JSON" in said and "requested" not in said, said
+
+
+@pytest.mark.parametrize("before", [None, "", "  \n"])
+def test_a_first_content_has_to_be_valid_too(proj, new, before):
+    path = proj / SETTINGS
+    path.unlink() if before is None else path.write_text(before)
+    new.write_text("{ not json")
+    code, said = _set(proj, SETTINGS, new, agent="")
+    assert code == REFUSED and "not valid JSON" in said, said
+
+
+def test_a_file_with_comments_can_still_be_changed(proj, new):
+    (proj / SETTINGS).write_text('{"a": 1} // mine\n')
+    new.write_text('{"a": 2} // mine\n')
+    assert _set(proj, SETTINGS, new, agent="")[0] == OK
+
+
+def test_a_write_that_fails_is_said(proj, new, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(agent_settings.fsio, "replace_text", full)
+    out = agent_settings.write_agent_settings(proj, SETTINGS, str(new))
+    assert out.exit == FAIL and "No space left" in out.reason
 
 
 def test_other_files_are_not_this_commands(proj, new):

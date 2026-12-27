@@ -1,5 +1,7 @@
 """The `agent-settings` command, declared once: a change of agent settings with the operator's
-consent. CLI-only: an agent asks for it rarely, and tools/list has no room for it."""
+consent. CLI-only: an agent asks for it rarely, and tools/list has no room for it. The hook that
+refuses an agent's edit is this same local ddflow, so wherever it refuses, this command can be run;
+a session over a remote server alone has no such hook and no local settings to change."""
 
 from __future__ import annotations
 

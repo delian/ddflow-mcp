@@ -44,8 +44,8 @@ def _holds(path: Path, known: AS.Guarded) -> bool:
     """Whether ``path`` is a directory settings lie in, or a shell pattern naming one or a file."""
     spelt = AS.absolute(path)
     every = [q for at in (*known.files, *known.dirs) for q in (at, *at.parents)]
-    if any(c in str(path) for c in "*?["):
-        return any(q.match(str(spelt)) for q in every if q.exists())
+    if any(c in str(path) for c in "*?[") and any(q.match(str(spelt)) for q in every if q.exists()):
+        return True
     there = [at for at in (*known.files, *known.dirs) if at.exists()]
     return any(spelt in at.parents or path.resolve() in at.resolve().parents for at in there)
 
@@ -55,9 +55,9 @@ def refusal(
 ) -> Refusal | None:
     """The refusal of a shell command that writes agent settings. ``places`` are the directories
     the shell may stand in."""
-    if root is None or LIFT in lifted:
+    if LIFT in lifted:
         return None
-    known = AS.guarded(Path(root), HOST.home_dir())
+    known = AS.guarded(root and Path(root), HOST.home_dir())
     names = tuple(dict.fromkeys(at.name for at in known.files))
     written, whole = FW.targets(words, names)
     for target, place in itertools.product(dict.fromkeys([*written, *whole]), places):
