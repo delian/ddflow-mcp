@@ -105,10 +105,10 @@ def current_pid() -> int:
     return os.getpid()
 
 
-def _process_stat_parts(pid: int) -> tuple[str, list[str]] | None:
+def _process_stat_parts(pid: int, procfs: Path = Path("/proc")) -> tuple[str, list[str]] | None:
     """A process name and the fields after it, or None when `/proc` cannot supply them."""
     try:
-        raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
+        raw = (procfs / str(pid) / "stat").read_bytes().decode("utf-8", "replace")
     except OSError:
         return None
     # The name may itself contain spaces or closing parentheses.
@@ -116,9 +116,9 @@ def _process_stat_parts(pid: int) -> tuple[str, list[str]] | None:
     return comm, rest.split()
 
 
-def process_stat(pid: int) -> tuple[str, int, str] | None:
+def process_stat(pid: int, procfs: Path = Path("/proc")) -> tuple[str, int, str] | None:
     """Linux process name, parent PID and start clock ticks, or None if unavailable."""
-    parts = _process_stat_parts(pid)
+    parts = _process_stat_parts(pid, procfs)
     if parts is None:
         return None
     comm, fields = parts
@@ -137,7 +137,7 @@ def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> l
         return None
     children: dict[int, list[tuple[int, str]]] = {}
     for child in ids:
-        if st := process_stat(child):
+        if st := process_stat(child, procfs):
             children.setdefault(st[1], []).append((child, st[0]))
     names: list[str] = []
     todo, seen = [int(pid)], {int(pid)}

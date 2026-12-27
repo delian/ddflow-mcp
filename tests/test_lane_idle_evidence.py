@@ -79,3 +79,11 @@ def test_an_idle_stop_records_the_evidence(proj, tmp_path):  # noqa: F811
     assert len(details) == 1
     assert "silent" in details[0] and "last stream event: " in details[0]
     assert "processes under the lane: " in details[0]
+
+
+def test_descendants_are_read_from_the_procfs_given(tmp_path):
+    for pid, name, parent in ((100, "agent", 1), (200, "child", 100), (300, "other", 1)):
+        (tmp_path / str(pid)).mkdir()
+        fields = " ".join(["S", str(parent), *["0"] * 20])
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} ({name}) {fields}")
+    assert AP.descendant_names(100, limit=8, procfs=tmp_path) == ["child"]
