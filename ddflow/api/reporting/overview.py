@@ -15,6 +15,7 @@ from ...core.plain import plain
 from ...infra.log import EventLog, reads_once
 from ...services import gates as G
 from ...services import hostline as HL
+from ...services import lane_blocked as LBL
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import mainwatch as MW
@@ -112,6 +113,13 @@ def _health(log, st, cfg, repo, cycles, rec, p, events=None) -> list[str]:
     lines = health_lines(log, st, cfg, repo, cycles, recoveries=rec, events=events)
     resumable = RL.status_line(repo, log, cfg, st, p, rec, events=events)
     return [*lines, resumable] if resumable else lines
+
+
+def _blocked_rows(repo, st, cfg) -> dict[str, list[str]]:
+    """`status`'s ``blocked_lanes`` key, only when there are any (`services.lane_blocked`)."""
+    at = time.time()
+    found = LBL.lines(LBL.blocked(repo, st, cfg, at), at)
+    return {"blocked_lanes": found} if found else {}
 
 
 @reads_once  # the log is read from disk once per call (B7d27cdbbcf)
@@ -229,6 +237,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
             }
             for v in yield_vs
         ]
+    data.update(_blocked_rows(repo, st, cfg))
     cycles, alarms = wait_report(log, st, cfg, events)
     data.update(wait_rows(cycles, alarms))  # the structured form of the lines under Health
     health = _health(log, st, cfg, repo, cycles, rec, p, events=events)
@@ -297,6 +306,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         "taken_over": {i: by for i, (_holder, by) in taken.items()},
         "contested": contested,
         "waiting": [WG.line(w) for w in waits],
+        "blocked_lanes": data.get("blocked_lanes", []),
         "yields": [LBR.yield_text(v) for v in yield_vs],
         "stranded": [x["text"] for x in stranded],
         "health": [*wait_findings(cycles, cfg, alarms), *health],
@@ -489,7 +499,7 @@ def _bound(data: dict[str, Any]) -> None:
     # The by-tag view is a list too: a namespace with thousands of distinct values (an
     # `assignee:` label space) is exactly the unbounded answer Bd6aa9ffde9 is about, so
     # the bounded MCP path cuts it the same way (the first values, lowest tag first).
-    for key in ("wait_cycles", "wait_alarms"):  # present only when there are any
+    for key in ("wait_cycles", "wait_alarms", "blocked_lanes"):  # present only when there are any
         if len(data.get(key, ())) > STATUS_LIST_LIMIT:
             cut[key] = len(data[key])
             data[key] = data[key][:STATUS_LIST_LIMIT]

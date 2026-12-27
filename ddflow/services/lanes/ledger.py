@@ -106,6 +106,8 @@ class Lane:
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
     assignment: Assignment | None = None
+    #: "waiting on ...": why ddflow's records show this lane blocked (`lane_blocked`), else "".
+    blocked: str = ""
     #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
     foreign_ids: tuple[FI.ForeignId, ...] = ()
 
@@ -113,6 +115,8 @@ class Lane:
         """``stalls_max``: at most so many stalls (0: all); ``stalls_total`` counts them all."""
         d = asdict(self)
         d.pop("assignment")
+        if not self.blocked:  # only a blocked lane carries the key
+            d.pop("blocked")
         d["foreign_ids"] = [f.display() for f in self.foreign_ids]
         if self.assignment is not None:
             d.update(self.assignment.display())
