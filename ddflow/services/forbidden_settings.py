@@ -14,6 +14,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import Path
@@ -43,9 +44,10 @@ def _path(target: str, place: str) -> Path:
     for spelt in _HOMES:
         if target.startswith(spelt):
             return HOST.home_dir() / target[len(spelt) :]
+    here = f"/{place}/"
     for spelt in _HOMES:  # `cd ~/x` before: the place is kept as it was spelt
-        if (at := f"{place}/".rfind(f"/{spelt}")) >= 0:
-            return HOST.home_dir() / f"{place}/"[at + 1 + len(spelt) :] / target
+        if (at := here.rfind(f"/{spelt}")) >= 0 and not _is_there(Path(place)):
+            return HOST.home_dir() / here[at + 1 + len(spelt) :] / target
     return Path(place) / target
 
 
@@ -95,22 +97,38 @@ def _followed(pattern: Path) -> Iterator[Path]:
     return (p for p in every if all(map(_takes, parts, p.parts)))
 
 
-def _sources(words: list[str], place: str) -> list[list[Path]]:
-    """What each operand of a copy is on disk, a pattern followed; empty for one that is not there."""
+@dataclass
+class _Source:
+    """One operand of a copy, as it lies on disk."""
+
+    found: list[Path]
+    #: There is more of it than a hook looks into.
+    more: bool = False
+
+
+def _sources(words: list[str], place: str) -> list[_Source]:
+    """The operands of a copy, a pattern followed. After `--` every word is one."""
+    args = _head(words)[1:]
+    end = args.index("--") if "--" in args else len(args)
     out = []
-    for word in (w for w in _head(words)[1:] if not w.startswith("-")):
+    for word in (*(w for w in args[:end] if not w.startswith("-")), *args[end + 1 :]):
         path = _path(word, place)
-        found = islice(_followed(AS.absolute(path)), SEEN) if _is_pattern(path) else [path]
-        out.append([p for p in found if _is_there(p)])
+        if not _is_pattern(path):
+            out.append(_Source([path] if _is_there(path) else []))
+            continue
+        found = list(islice(_followed(AS.absolute(path)), SEEN + 1))
+        out.append(_Source([p for p in found[:SEEN] if _is_there(p)], len(found) > SEEN))
     return out
 
 
-def _brings(path: Path, sources: list[list[Path]], known: AS.Guarded) -> bool:
+def _brings(path: Path, sources: list[_Source], known: AS.Guarded) -> bool:
     """Whether a directory the command copies or moves to ``path`` holds, on disk, what would be a
-    settings file there, one that need not be there yet."""
+    settings file there, one that need not be there yet; or may, with too many to look into."""
     spelt = AS.absolute(path)
     below = [at.relative_to(spelt) for at in (*known.files, *known.dirs) if spelt in at.parents]
-    every = [src for found in sources for src in found if AS.absolute(src) != spelt]
+    if below and any(source.more for source in sources):
+        return True
+    every = [src for source in sources for src in source.found if AS.absolute(src) != spelt]
     return any(_is_there(src / rel) for src in every for rel in below)
 
 
@@ -124,7 +142,7 @@ def refusal(
     known = AS.guarded(root and Path(root), HOST.home_dir())
     brought = {p: _sources(words, p) for p in places} if FW.copies(words) else {}
     # a source that cannot be seen (another host's, one made on this same line) may hold anything
-    unseen = any(not found for each in brought.values() for found in each[:-1])
+    unseen = any(not source.found for each in brought.values() for source in each[:-1])
     names = tuple(dict.fromkeys(at.name for at in known.files)) if unseen else ()
     written, whole = FW.targets(words, names)
     for target, place in itertools.product(dict.fromkeys([*written, *whole]), places):

@@ -133,6 +133,37 @@ def test_a_pattern_among_the_sources_is_followed(proj, tmp_path):
         assert _settings_refusal(_call(proj, "Bash", command=command.format(to=to))), to
 
 
+def _refused(root, *words):
+    return forbidden_settings.refusal(list(words), root, (str(root),), set())
+
+
+def test_a_source_spelt_like_an_option_is_a_source_after_two_dashes(proj):
+    (proj / "-src").mkdir()
+    (proj / "-src/config.toml").write_text("x = 1")
+    assert _refused(proj, "cp", "-r", "--", "-src", ".codex")
+    assert not _refused(proj, "cp", "-r", "--", "-other", "notes")
+
+
+def test_a_pattern_with_too_many_sources_to_look_into_is_not_taken_for_harmless(
+    proj, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(forbidden_settings, "SEEN", 3)
+    for i in range(3):
+        (tmp_path / f"pad{i}").mkdir()
+    assert not _refused(proj, "cp", "-r", f"{tmp_path}/pad*", ".codex")  # all seen, all harmless
+    (tmp_path / "pad3").mkdir()
+    assert _refused(proj, "cp", "-r", f"{tmp_path}/pad*", ".codex")
+    assert not _refused(proj, "cp", "-r", f"{tmp_path}/pad*", "notes"), "no settings lie there"
+
+
+def test_the_place_a_cd_left_is_read_as_the_shell_reads_it(proj, home):
+    for place in ("~/.claude", "$HOME/.claude", f"{proj}/~/.claude"):
+        assert forbidden_settings.refusal(["rm", "settings.json"], proj, (place,), set()), place
+    odd = proj / "~" / ".claude"  # a directory that is really called that
+    odd.mkdir(parents=True)
+    assert not forbidden_settings.refusal(["rm", "settings.json"], proj, (str(odd),), set())
+
+
 def test_a_source_that_may_not_be_read_is_no_crash(proj, monkeypatch):
     def denied(self, **_kw):
         raise PermissionError(13, "Permission denied", str(self))
