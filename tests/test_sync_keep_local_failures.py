@@ -168,6 +168,29 @@ def test_a_move_to_another_filesystem_that_breaks_off_leaves_the_file_whole(
     assert (wt / "README.md").read_text() == here and _folders(repo) == []
 
 
+def test_a_file_that_cannot_leave_the_tree_for_another_filesystem_leaves_no_copy(repo, monkeypatch):
+    wt = _claimed(repo)
+    _land(repo, "src/a.py")
+    (wt / "README.md").write_text("mine\n")
+    real, copies = SA.fsio.unlink, []
+
+    def replace(src, dst):
+        copies.append(Path(dst))
+        raise OSError(errno.EXDEV, "another filesystem")
+
+    def unlink(path, **kw):
+        if Path(path) == wt / "README.md":
+            raise OSError("read-only")
+        return real(path, **kw)
+
+    monkeypatch.setattr(SA.fsio, "replace_path", replace)
+    monkeypatch.setattr(SA.fsio, "unlink", unlink)
+    monkeypatch.setattr(SA, "_undo", lambda *a: None)  # what the move itself leaves behind
+    out = _keep(repo)
+    assert out.data["status"] == "refused" and "read-only" in out.reason
+    assert (wt / "README.md").read_text() == "mine\n" and copies and not copies[0].exists()
+
+
 def test_a_name_for_the_folder_is_not_looked_for_without_end(repo, monkeypatch):
     wt = _claimed(repo)
     _land(repo, "src/a.py")

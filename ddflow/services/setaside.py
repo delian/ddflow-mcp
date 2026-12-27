@@ -238,7 +238,11 @@ def _move(src: Path, dst: Path) -> None:
         if exc.errno != errno.EXDEV:
             raise
         _copy(src, dst)
-        fsio.unlink(src)
+        try:
+            fsio.unlink(src)
+        except OSError:
+            fsio.unlink(dst)
+            raise
 
 
 def _drop_empty(folder: Path, top: Path) -> None:
@@ -514,7 +518,10 @@ def _place(source: Path, at: Path) -> None:
             raise
         except OSError:  # another filesystem, or one without hard links
             _copy(source, at)
-    fsio.unlink(source)
+    with suppress(
+        OSError
+    ):  # it is in its place: a copy that stays in the folder is told by `_close`
+        fsio.unlink(source)
 
 
 def _copy(source: Path, at: Path) -> None:
