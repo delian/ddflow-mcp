@@ -19,6 +19,7 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S
 from ...core.textcut import clip_lines
 from ...services.adopt import AGENT_TARGETS
+from ..ifaceview import client_view
 from ..vocabulary import sources
 
 
@@ -275,6 +276,7 @@ def _api():
         # The MCP server's side of what the CLI registers at import: the tool table, which
         # `ddflow_upgrade` judges names by. Here, not at import, to keep the table api-free.
         api.refs.provide_upgrade_vocabulary(None, sources()[1])
+        api.upgrade_live.provide_client_view(client_view)
         _upgrade_vocabulary["provided"] = True  # only once it has happened
     return api
 
