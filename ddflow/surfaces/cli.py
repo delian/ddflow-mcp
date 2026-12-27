@@ -34,6 +34,7 @@ from ..api import surf_setup as SS
 from ..api.cmdlog import cmdlog, repo_root
 from ..api.controllers import scope_of as controller_scope_of
 from ..api.guard_launch import guard_foreign_launch
+from ..api.identity import note_approval_route
 from ..api.refs import provide_upgrade_vocabulary
 from ..api.tmp_scope import scope_of as tmp_scope_of
 from ..api.waves_auto import scope_of
@@ -225,7 +226,10 @@ def main(argv: list[str] | None = None) -> int:
     """Run the CLI. A reader that stops reading (`ddflow list task | head -1`) is normal
     shell use: it ends quietly with `PIPE_CLOSED`, not with a traceback (B9834dabc40)."""
     cap_blas_threads()
-    return run_quietly(_main, argv)
+    try:
+        return run_quietly(_main, argv)
+    finally:
+        note_approval_route("")  # `--approval` marks its own command only
 
 
 def _guard_foreign_launch() -> int:

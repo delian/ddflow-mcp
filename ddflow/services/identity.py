@@ -364,14 +364,34 @@ def _marker(requested_agent: str) -> str:
     return "the MCP surface" if _MCP_CALL.get() else ""
 
 
+#: The `--approval` value this CLI invocation was given, "" for none (`note_approval_route`).
+_APPROVAL_ROUTE: ContextVar[str] = ContextVar("ddflow_approval_route", default="")
+
+
+def note_approval_route(value: str) -> None:
+    """The CLI context says whether this invocation gave ``--approval``. That is an agent's route
+    (ask a person, or spend their answer), never a person's own act: a call that gives it is judged
+    as an agent's, so ``--approval request`` only ever files a request. Without this a process with
+    no marker (``env -i``) was taken for a person, the flag was dropped and the act was GRANTED
+    (B-approve-request-grants-without-marker)."""
+    _APPROVAL_ROUTE.set(value)
+
+
+def _route_marker() -> str:
+    return "--approval was given (an agent's route)" if _APPROVAL_ROUTE.get() else ""
+
+
 def agent_marker(requested_agent: str = "") -> str:
-    """Why this invocation is not the operator's, or ``""`` when nothing says so.
+    """Why this invocation is not the operator's, or ``""`` when nothing says so. Giving
+    ``--approval`` outweighs all below (`note_approval_route`).
 
     A verified token decides first, whatever else is set: its role is the operator's or it is
     not. Without one: an explicit `--agent`, `DDFLOW_AGENT`, or a harness's own marker. A person
     at their own terminal sets none of them; an agent that unsets all three is the shell edit
     the decision accepts it cannot stop, unless `[agent].require_operator_token` asks for proof.
     """
+    if route := _route_marker():
+        return route
     if (proof := _CREDENTIAL.get()) is not None:
         return "" if proof.operator else f"token {proof.name}, role {proof.role}"
     if why := _marker(requested_agent):
@@ -382,7 +402,11 @@ def agent_marker(requested_agent: str = "") -> str:
 def lacks_only_proof(requested_agent: str = "") -> bool:
     """`agent_marker` refuses this call for the missing operator token alone: no marker says
     it is an agent's, so it may mint the first operator token."""
-    return _CREDENTIAL.get() is None and _PROOF_REQUIRED.get() and not _marker(requested_agent)
+    return (
+        _CREDENTIAL.get() is None
+        and _PROOF_REQUIRED.get()
+        and not (_route_marker() or _marker(requested_agent))
+    )
 
 
 def is_agent(requested_agent: str = "", via_mcp: bool = False) -> str:
