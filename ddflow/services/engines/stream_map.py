@@ -126,7 +126,7 @@ def _check_carry(carry: object, emits: tuple[str, ...], w: str) -> dict[str, str
 
 
 def _check_expand(
-    expand: object, emits: tuple[str, ...], w: str, limits: Limits
+    expand: object, emits: tuple[str, ...], rule_fields: object, w: str, limits: Limits
 ) -> tuple[str, dict[str, str], tuple[str, ...]]:
     """``{path, fields, whole?}``: only a rule that yields ``tool`` has nested calls."""
     if expand is None:
@@ -140,6 +140,9 @@ def _check_expand(
     whole = e.get("whole", [])
     if not isinstance(whole, list) or not all(isinstance(n, str) for n in whole):
         raise EngineError(f"{w}.expand.whole: a list of field names")
+    declared = rule_fields if isinstance(rule_fields, dict) else {}
+    if unknown := [n for n in whole if n not in declared]:
+        raise EngineError(f"{w}.expand.whole: no such field of the rule: {unknown}")
     return check_path(e.get("path"), f"{w}.expand.path", limits), fields, tuple(whole)
 
 
@@ -148,7 +151,7 @@ def _parse_rule(raw_rule: object, w: str, limits: Limits) -> Rule:
     when = expect_keys(r.get("when"), {"path", "equals", "regex", "exists"}, f"{w}.when")
     emits = _check_emit(r.get("emit"), w)
     _check_when(when, w)
-    expand, expand_fields, whole = _check_expand(r.get("expand"), emits, w, limits)
+    expand, expand_fields, whole = _check_expand(r.get("expand"), emits, r.get("fields"), w, limits)
     return Rule(
         path=check_path(when.get("path"), f"{w}.when.path", limits),
         emit=emits[0],

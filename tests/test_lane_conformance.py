@@ -467,3 +467,30 @@ def test_one_refused_and_one_unreturned_heartbeat_is_unavailable():
         {"name": "ddflow.ddflow_heartbeat", "nested": True, "status": "completed"},
     ]
     assert cf._called(got, "heartbeat", "heartbeat").status == cf.UNAVAILABLE
+
+
+def _verdicts(tools, output):
+    return [
+        v for v, _ in cf.settle([(f"ddflow.ddflow_{t}", "", "completed") for t in tools], output)
+    ]
+
+
+def test_a_returned_result_settles_the_call_of_its_own_tool():
+    assert _verdicts(["show", "release"], '{"schema":"release@1"}') == ["unseen", "ok"]
+    assert _verdicts(["show", "bug"], '{"schema":"bug_search@1"}') == ["unseen", "ok"]
+
+
+def test_a_result_that_names_no_tool_settles_nobody_while_it_is_ambiguous():
+    assert _verdicts(["show", "memory"], '{"schema":"recall@1"}') == ["unseen", "unseen"]
+    assert _verdicts(["memory"], '{"schema":"recall@1"}') == ["ok"]
+
+
+def test_expand_whole_must_name_a_declared_field():
+    rule = {
+        "when": {"path": "type", "equals": "t"},
+        "emit": "tool",
+        "fields": {"output": "o"},
+        "expand": {"path": "a", "fields": {"name": "t"}, "whole": ["outptu"]},
+    }
+    with pytest.raises(EngineError, match="outptu"):
+        stream_map.parse_rules([rule])
