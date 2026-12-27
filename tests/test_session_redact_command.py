@@ -14,9 +14,11 @@ import pytest
 from conftest import run_cli
 from test_config_guard_operator import _answer
 
-from ddflow.api.knowledge import sessions
+from ddflow.api._base import _load
+from ddflow.api.knowledge import event_redact, sessions
 from ddflow.api.knowledge.event_redact import redact_recorded
 from ddflow.core import outcome as O
+from ddflow.core.handlers.asks import asks_of
 
 SECRET = "zanzibar-long-example"
 OK, FAIL, REFUSED = 0, 1, 3
@@ -107,6 +109,32 @@ def test_a_redaction_that_fails_leaves_the_approval_unspent(proj, monkeypatch):
     assert code == OK and _holds_it(proj) == [], said
     code, said = _redact(proj, _prompt(proj), "--approval", asked, agent="lane-a")
     assert code == REFUSED, "one approval, one redaction"
+
+
+def test_an_event_that_vanished_meanwhile_leaves_the_approval_unspent(proj, monkeypatch):
+    """The event is looked up again under the log's lock, before the approval is spent."""
+    event = _prompt(proj)
+    _code, said = _redact(proj, event, "--reason", "x", "--approval", "request", agent="lane-a")
+    asked = re.search(r"approval (Q[0-9a-f]+) requested", said)[1]
+    _answer(proj, asked)
+    judged = event_redact._asked
+
+    def then_gone(*args):
+        spend = judged(*args)
+        assert callable(spend), "the approval was brought and is not spent yet"
+        gone = 0
+        for shard in (proj / ".ddflow" / "events").glob("*.jsonl"):
+            lines = shard.read_text("utf-8").splitlines(keepends=True)
+            kept = [x for x in lines if json.loads(x)["id"] != event]
+            gone += len(lines) - len(kept)
+            shard.write_text("".join(kept), "utf-8")
+        assert gone == 1
+        return spend
+
+    monkeypatch.setattr(event_redact, "_asked", then_gone)
+    out = redact_recorded(proj, event, approval=asked, agent="lane-a")
+    assert out.exit == FAIL and "no event" in out.reason
+    assert asks_of(_load(proj, "")[2])[asked]["used"] == 0
 
 
 def test_an_approval_is_for_one_event(proj):
