@@ -21,7 +21,8 @@ DIR = "pty"
 SOCKET = "pty.sock"
 SPEC = "spec.json"
 #: In the lane's work directory, not in ``pty``: held by its supervisor as long as it runs, so that a
-#: lane has one, also after ``pty`` was deleted. Two would write one io log, each its own chain.
+#: work directory has one, also after ``pty`` was deleted. Two would write its one io log, each its own
+#: chain. When the whole directory was deleted, the new one has its own lock and its own log.
 ALIVE = "supervisor.lock"
 STATE = "state.json"
 LOG = "supervisor.log"

@@ -60,8 +60,9 @@ tests in `tests/test_pty_supervisor*.py` stay as the integration check.
 - **It ends with its socket.** When the lane's `pty` folder has been deleted, its socket went with it and
   nobody can attach or stop the lane, also not when the folder is made again. After `stop_grace_s`
   without the socket and with nobody attached, the supervisor stops the lane as `--stop` does. The death
-  of the lane's owner alone stops nothing. Until it has ended, a new start of the lane is refused and
-  says so: a lane has one supervisor.
+  of the lane's owner alone stops nothing. Until it has ended, a new start of the lane in the same
+  work directory is refused and says so: two would write one io log. A work directory that was deleted as
+  a whole and made again shares nothing with the old one, and its lane starts at once.
 - **One writer.** The first `rw` attach holds the writer lease (the lane's terminal size follows it); a
   second `rw` is refused with the holder's name; any number of `ro` clients up to `max_clients` read.
   A `ctl` connection (signal, redraw) takes no lease. The lease is freed when the holder disconnects.
