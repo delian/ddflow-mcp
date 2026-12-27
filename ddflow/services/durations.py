@@ -250,6 +250,17 @@ def _throttle_counts() -> dict[str, tuple[int, int]]:
     return hostprobe.HostProbe().throttle_counts()
 
 
+def offer(folder: Path) -> dict[str, str]:
+    """The environment that tells a branch's `ci` run, in a gate, where to leave its times."""
+    return {HO.ENV_VAR: str(folder / HO.ENV_VAR)}
+
+
+def taken(folder: Path, cwd: Path, cfg: Any, elapsed_s: float) -> dict[str, str]:
+    """Evidence of what the gate's command left there and :func:`offer` named, once folded in."""
+    said = HO.collect(folder / HO.ENV_VAR, cwd, cfg, elapsed_s=elapsed_s, record=record_cases)
+    return {"durations": said} if said else {}
+
+
 class Capture:
     """One run's junit reports: a directory, one report path per test stage, and how often the CPU
     quota had run out when the first stage asked for one."""
