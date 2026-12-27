@@ -427,7 +427,17 @@ asked about the item (or a pin re-record it asked for) still waits for a person 
 locked file (a refused widening of its own lease, or a live `ddflow wait`). A silent or stale
 lane, a lane running a gate or a job, a quota pause, a parked item and a lapsed lease are not
 blocked. `lanes` shows such a lane as `waiting` with the reason under the table, and `status`
-and `brief` list them under "Blocked lanes"; nothing else changes.
+and `brief` list them under "Blocked lanes". A lane that paused on such an ask
+holds no slot, but is shown waiting too.
+
+What a `lanes` row says is that lane's own. A free lane waits only for what it asked for or for
+its own item, never for the queue's other blocked items. A lane that ran `ddflow stop` is shown
+stopped until it starts something again. Harness and model are those of the session writing
+now, and a free lane drops an item or heartbeat older than `[lanes].window_s`. STEP is the gate
+of the item the row shows, with how long its live process has run, or `no live run`; WORK is the
+age of the lane's last event, which a lease renewal is not. A working lane that only renewed its
+lease for `[lanes].idle_s` is said to be sending heartbeats only. ddflow cannot see a harness's
+permission prompt, nor tell a stuck lane from a busy quiet one, and `lanes` says so.
 
 What `next` offers is conflict-aware: the free slots are filled in priority order, but an item whose globs overlap one already offered in the same answer is held back as a `conflict` naming that item ("globs overlap X ... offered in this plan"), and the next independent item takes its slot; `status` counts these apart from the cap-held ones ("N overlap an offered item" vs "N held by the parallelism cap"). `ddflow wait` sleeps until something is ready, but when every blocker needs a An item tagged `no-worktree` (a review, a research task) is not held by `worktree.max_parallel` and is claimed without a tree. With `[flow].claims = "remote"` a claim also takes `refs/ddflow/claims/<id>` on the remote by compare-and-swap, so two clones that cannot see each other cannot both claim an item while online: the second is refused naming the holder, release and completion delete the ref, a heartbeat extends it, a lapsed one is replaced, and an unreachable remote refuses the claim rather than claiming locally.
 person — a dependency cycle, an expired lease under `reclaim_policy = "report"` — it

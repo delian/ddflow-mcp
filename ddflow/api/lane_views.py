@@ -65,6 +65,10 @@ VIEWS = (
     "brief",
     "state",
 )
+#: What no event can tell: said under the table, so its absence is not read as "all well".
+NOT_VISIBLE = (
+    "Not visible to ddflow: a harness permission prompt, and whether a quiet lane is stuck or busy."
+)
 #: The agent the plan is computed for: nobody, so every live lease is another lane's.
 NOBODY = "\0lanes"
 
@@ -471,7 +475,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     limit = limit_now(Path(repo), log, cfg, st)
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
     ledger = LN.build(events, st, cfg, at, offer, probe=running.running_since(Path(repo)))
-    ledger = LBL.mark(ledger, LBL.blocked(Path(repo), st, cfg, at), at)
+    ledger = LBL.mark(ledger, LBL.shown(Path(repo), st, cfg, at), at)
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
     data: dict = {
@@ -537,7 +541,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
-    data["text"] += HL.text_suffix(Path(repo), cfg)
+    data["not_visible"] = NOT_VISIBLE
+    data["text"] += f"\n{NOT_VISIBLE}" + HL.text_suffix(Path(repo), cfg)
     has_external = _add_external(data, Path(repo), cfg, st, at)
     if not roster.shown:  # exit 2 is about lanes; the external sessions ride along in the data
         more = f"; {len(data['external'])} user-run session(s) listed as external" * has_external

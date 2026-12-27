@@ -28,7 +28,9 @@ def _state(ln: Lane) -> str:
     "reason unknown"."""
     if ln.blocked:
         # a stopped lane keeps saying it stopped (it needs a resume), and that it waits
-        return "waiting" if ln.state in S.ACTIVE else f"{_stopped_state(ln)}; waiting"
+        if ln.state in (*S.ACTIVE, *S.FREE):
+            return "waiting"
+        return f"{_stopped_state(ln)}; waiting"
     return _stopped_state(ln)
 
 
@@ -46,15 +48,24 @@ def _stopped_state(ln: Lane) -> str:
     return ln.state
 
 
+def _step_text(ln: Lane) -> str:
+    step = safe(ln.step) or "-"
+    if ln.run_s:
+        return f"{step} (running {_span(ln.run_s)})"
+    return f"{step} (no live run)" if ln.run_lost else step
+
+
 def _row(ln: Lane, now: float) -> tuple[str, ...]:
     beat = _span(now - ln.heartbeat) + " ago" if ln.heartbeat else "-"
+    work = _span(now - ln.last_work) + " ago" if ln.last_work else "-"
     held = _span(now - ln.since) if ln.since else "-"
     return (
         safe(ln.name),
         safe(ln.harness) or "-",
         safe(ln.model) or "-",
         safe(ln.item) or "-",
-        safe(ln.step) or "-",
+        _step_text(ln),
+        work,
         beat,
         _state(ln),
         held,
@@ -74,11 +85,12 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
 
     ``footer`` (from `roster.select_roster`) says which lanes the table leaves out; it ends the
     text, also when no lane is left to list."""
-    head = ("LANE", "HARNESS", "MODEL", "ITEM", "STEP", "HEARTBEAT", "STATE", "FOR")
+    head = ("LANE", "HARNESS", "MODEL", "ITEM", "STEP", "WORK", "HEARTBEAT", "STATE", "FOR")
     rows = [head, *(_row(ln, now) for ln in lanes)]
     widths = [max(len(r[i]) for r in rows) for i in range(len(head))]
     lines = ["  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows]
     lines += [f"  {safe(ln.name)}: {safe(ln.blocked)}" for ln in lanes if ln.blocked]
+    lines += [f"  {safe(ln.name)}: {safe(ln.quiet)}" for ln in lanes if ln.quiet]
     for ln in lanes:
         if ln.state in S.STOPPED:
             if ln.remedy:

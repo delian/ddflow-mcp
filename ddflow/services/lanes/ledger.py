@@ -16,7 +16,7 @@ import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
 
 from ...config import Config
-from ...core.clock import epoch
+from ...core.clock import epoch, fmt_age
 from ...core.events import Event
 from ...core.records import Item, State
 from ...core.schedule import Plan
@@ -108,6 +108,14 @@ class Lane:
     assignment: Assignment | None = None
     #: "waiting on ...": why ddflow's records show this lane blocked (`lane_blocked`), else "".
     blocked: str = ""
+    #: Epoch seconds of its newest work (lease renewals are not work; 0: none recorded).
+    last_work: float = 0.0
+    #: Seconds the live process of its item has run (0: none, or not asked).
+    run_s: int = 0
+    #: The step is a gate that started and has no outcome, and no live process is seen here.
+    run_lost: bool = False
+    #: A working lane that only renews its lease: what ddflow can say of it (else "").
+    quiet: str = ""
     #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
     foreign_ids: tuple[FI.ForeignId, ...] = ()
 
@@ -126,6 +134,7 @@ class Lane:
         d["waits"] = list(self.waits)
         d["for_s"] = max(0, int(now - self.since)) if self.since else 0
         d["heartbeat_age_s"] = max(0, int(now - self.heartbeat)) if self.heartbeat else None
+        d["last_work_age_s"] = max(0, int(now - self.last_work)) if self.last_work else None
         return d
 
 
@@ -138,8 +147,8 @@ class _Facts:
     lane: bool = False
     session: str = ""
     session_ts: str = ""
-    harness: str = ""
-    model: str = ""
+    #: session id -> the harness and model its `session.started` named
+    tools: dict[str, tuple[str, str]] = field(default_factory=dict)
     item: str = ""
     item_ts: str = ""
     claims: dict[str, int] = field(default_factory=dict)  #: acquisition count for each item
@@ -184,10 +193,8 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
         if not e.kind.startswith(_LANE_KINDS):
             continue
         f.lane = True
-        if e.kind == "session.started" and e.ts >= f.session_ts:
-            f.session, f.session_ts = e.subject, e.ts
-            f.harness = str(e.data.get("tool", "") or f.harness)
-            f.model = str(e.data.get("model", "") or f.model)
+        if e.kind.startswith("session."):
+            _note_session(f, e)
         elif e.kind == "lease.acquired":
             holder = str(e.data.get("holder") or who)
             h = facts.setdefault(holder, _Facts())
@@ -215,28 +222,42 @@ def _scan(events: Iterable[Event]) -> dict[str, _Facts]:
     return facts
 
 
-def _mid_gates(events: Iterable[Event]) -> dict[str, str]:
-    """agent -> the gate that was mid-run at its last ``gate.started`` (no later outcome for
-    that gate), else "". The one step a stopped lane names as the thing that killed it.
+def _note_session(f: _Facts, e: Event) -> None:
+    """The lane's session is the one that wrote last, not the one started last: an identity
+    shared by several harnesses keeps the harness and model of whoever writes now."""
+    if e.kind == "session.started":
+        tool, model = f.tools.get(e.subject, ("", ""))
+        f.tools[e.subject] = (
+            str(e.data.get("tool") or tool),
+            str(e.data.get("model") or model),
+        )
+    if e.ts >= f.session_ts:
+        f.session, f.session_ts = e.subject, e.ts
+
+
+def _mid_gates(events: Iterable[Event]) -> dict[tuple[str, str], str]:
+    """(agent, item) -> the gate that was mid-run at the last ``gate.started`` (no later outcome
+    for that gate), else "". The one step a stopped lane names as the thing that killed it.
 
     Keyed by the agent (the lane), not the item: a corpse lane A that started gate G1 on
     item I, whose item recover_auto then re-leases to lane B (which starts G2), must each
     keep the gate THEY started -- an item key would map I->G2 and attribute B's gate to
     A's corpse."""
-    started: dict[str, tuple[str, str]] = {}
-    ended: dict[tuple[str, str], str] = {}
+    started: dict[tuple[str, str], tuple[str, str]] = {}
+    ended: dict[tuple[str, str, str], str] = {}
     for e in events:
         gate = str(e.data.get("gate") or "")
+        key = (e.agent, e.subject)
         if e.kind == "gate.started":
-            if e.ts >= started.get(e.agent, ("", ""))[0]:
-                started[e.agent] = (e.ts, gate)
+            if e.ts >= started.get(key, ("", ""))[0]:
+                started[key] = (e.ts, gate)
         elif e.kind in _GATE_OUTCOMES:
-            key = (e.agent, gate)
-            ended[key] = max(ended.get(key, ""), e.ts)
+            done = (*key, gate)
+            ended[done] = max(ended.get(done, ""), e.ts)
     return {
-        agent: gate
-        for agent, (ts, gate) in started.items()
-        if gate and ts > ended.get((agent, gate), "")
+        key: gate
+        for key, (ts, gate) in started.items()
+        if gate and ts > ended.get((*key, gate), "")
     }
 
 
@@ -437,14 +458,16 @@ def _free(
     if ready and _heard_from(cfg, quiet):
         return Lane(state=S.IDLE_READY, ready=ready, **base)
     stalls = _stalls(st, plan)
-    if stalls:
-        who = ", ".join(sorted({s.holder for s in stalls if s.holder}))
-        return Lane(state=S.WAIT_GLOB, stalls=stalls, detail=f"blocked by {who}", **base)
-    deps = [b for b in plan.blocked if b.reason == "deps"]
+    own = tuple(s for s in stalls if s.item == f.item)
+    if own:  # the queue's other blocked items are not this lane's wait
+        who = ", ".join(sorted({s.holder for s in own if s.holder}))
+        return Lane(state=S.WAIT_GLOB, stalls=own, detail=f"blocked by {who}", **base)
+    deps = [b for b in plan.blocked if b.reason == "deps" and b.item == f.item]
     if deps:
         d = deps[0]
         return Lane(state=S.WAIT_DEP, detail=f"{d.item}: {d.detail}", **base)
-    return Lane(state=S.IDLE, **base)
+    # `stalls` stays as a queue fact for the advisor; the state and detail claim nothing
+    return Lane(state=S.IDLE, stalls=stalls, **base)
 
 
 def _free_lane(
@@ -527,7 +550,7 @@ def _lane(
     cfg: Config,
     now: float,
     plan: Plan,
-    mid_gates: dict[str, str],
+    mid_gates: dict[tuple[str, str], str],
     run_end: tuple[str, dict[str, Any]] | None,
 ) -> Lane:
     sess = st.sessions.get(f.session)
@@ -553,7 +576,8 @@ def _lane(
         # delayed predecessor end remains ambiguous after a repeated claim of the same item.
         run_ended = epoch(run_end[0]) if proven_end and run_end else 0.0
         lane = _held_lane(name, held, cfg, now, last, ended_at, run_ended, proven_end, works)
-    return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""), now)
+    mid = mid_gates.get((lane.name, lane.item), "")
+    return _with_session(lane, f, st, cfg, held_live, mid, now)
 
 
 def _with_end(lane: Lane, end: tuple[str, dict[str, Any]] | None, proven_end: bool) -> Lane:
@@ -582,8 +606,8 @@ def _with_session(
     lane = Lane(
         **{
             **lane.__dict__,
-            "harness": f.harness,
-            "model": f.model,
+            "harness": f.tools.get(f.session, ("", ""))[0],
+            "model": f.tools.get(f.session, ("", ""))[1],
             "session": f.session,
             "worktree": worktree,
             "last_event_kind": f.last_kind,
@@ -606,7 +630,66 @@ def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
         for w in wait_rows
         if w["agent"] == lane.name
     )
-    return replace(lane, waits=mine) if mine else lane
+    if not mine:
+        return lane
+    if lane.state in (S.IDLE, S.IDLE_READY):
+        return replace(lane, waits=mine, state=S.WAIT_GLOB, ready=(), detail="; ".join(mine))
+    return replace(lane, waits=mine)
+
+
+def _ended_by_report(f: _Facts, report: tuple[str, dict[str, Any]] | None) -> bool:
+    """Whether the lane said it stopped (`ddflow stop`, not an automatic one) and has started
+    nothing since: a prompt, a gate, a claim or a renewal is another run."""
+    if report is None or report[1].get("auto"):
+        return False
+    since = max(
+        (ts for ts in (f.item_ts, f.beat_ts, f.work.begun_ts, f.session_ts) if ts), default=""
+    )
+    return report[0] >= since
+
+
+def _with_stop(lane: Lane, f: _Facts, st: State, report: tuple[str, dict[str, Any]] | None) -> Lane:
+    """A free lane that said it stopped is stopped: done, or with its item unfinished."""
+    if lane.state not in S.FREE or lane.state == S.GONE or not _ended_by_report(f, report):
+        return lane
+    state = S.STOPPED_DONE if _finished(st, f.item) else S.STOPPED_ENDED
+    return replace(lane, state=state, ready=(), stalls=(), detail="it ran `ddflow stop`")
+
+
+def _current(lane: Lane, f: _Facts, cfg: Config, now: float) -> Lane:
+    """A free lane without what it last had to do with longer ago than the lanes window:
+    history is not shown as its present item or heartbeat."""
+    if lane.state not in S.FREE:
+        return lane
+    horizon = now - cfg.lanes.window_s
+    seen = max(epoch(f.item_ts), epoch(f.work.touched.get(f.item, "")))
+    if f.item and seen < horizon:
+        lane = replace(lane, item="", worktree="", why="")
+    if lane.heartbeat and lane.heartbeat < horizon:
+        lane = replace(lane, heartbeat=0.0)
+    return lane
+
+
+def _with_activity(
+    lane: Lane, f: _Facts, cfg: Config, now: float, probe: Callable[[str], float] | None
+) -> Lane:
+    """``lane`` with its last work, its item's live run, and what only heartbeats say."""
+    lane = replace(lane, last_work=epoch(f.work.any_ts) if f.work.any_ts else 0.0)
+    if lane.state not in S.ACTIVE or not lane.item:
+        return lane
+    since = float(probe(lane.item)) if probe is not None else 0.0
+    if since:
+        return replace(lane, run_s=max(0, int(now - since)))
+    lane = replace(lane, run_lost=probe is not None and bool(lane.mid_gate))
+    limit = cfg.lanes.idle_s
+    silent = now - lane.last_work
+    if limit and lane.last_work and silent >= limit and now - lane.heartbeat < limit:
+        said = fmt_age(silent, "h")
+        return replace(
+            lane,
+            quiet=f"heartbeats only for {said}; stuck or busy cannot be told",
+        )
+    return lane
 
 
 def _claims_background(st: State, lane: Lane, phrases: Sequence[str]) -> str:
@@ -694,6 +777,8 @@ def build(
                 lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())
             )
             lane = _with_waits(_with_end(lane, end, matches), wait_rows)
+            lane = _with_stop(lane, f, st, exits.get(name))
+            lane = _with_activity(_current(lane, f, cfg, now), f, cfg, now, probe)
             lanes.append(_with_exit(lane, exits.get(name), st, cfg, now))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 

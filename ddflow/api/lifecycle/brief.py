@@ -121,7 +121,7 @@ def _waits_block(log, st, cfg) -> str:
 def _blocked_block(repo: Path, st, cfg) -> str:
     """The lanes ddflow's records show blocked (`services.lane_blocked`), "" when none."""
     now = time.time()
-    lines = LBL.lines(LBL.blocked(repo, st, cfg, now), now)
+    lines = LBL.lines(LBL.shown(repo, st, cfg, now), now)
     if not lines:
         return ""
     cap = cfg.output.max_rows

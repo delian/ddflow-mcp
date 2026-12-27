@@ -118,7 +118,7 @@ def _health(log, st, cfg, repo, cycles, rec, p, events=None) -> list[str]:
 def _blocked_rows(repo, st, cfg) -> dict[str, list[str]]:
     """`status`'s ``blocked_lanes`` key, only when there are any (`services.lane_blocked`)."""
     at = time.time()
-    found = LBL.lines(LBL.blocked(repo, st, cfg, at), at)
+    found = LBL.lines(LBL.shown(repo, st, cfg, at), at)
     return {"blocked_lanes": found} if found else {}
 
 

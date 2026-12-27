@@ -1,0 +1,245 @@
+"""LR-lane-reporting: `ddflow lanes` says of each lane only what is true of that lane.
+
+One test (or more) for each fault reproduced from this project's own log on 2026-12-27.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+
+from conftest import run_cli
+
+from ddflow.core.model import fold
+from ddflow.core.schedule import plan
+from ddflow.services import lane_blocked as LBL
+from ddflow.services import lanes as LN
+from ddflow.services import waiting as WG
+from ddflow.services.gates import running as RUN
+from ddflow.services.lanes import states as S
+
+
+def _task(log, item: str, **data) -> None:
+    log.append("task.added", item, {"globs": [f"{item}.py"], **data})
+
+
+def _claim(log, item: str, holder: str = "", ttl: float = 100_000.0) -> None:
+    log.append(
+        "lease.acquired",
+        item,
+        {
+            "holder": holder or log.agent_id,
+            "at": time.time(),
+            "ttl_s": ttl,
+            "globs": [f"{item}.py"],
+        },
+    )
+    log.append("item.started", item, {})
+
+
+def _release(log, item: str) -> None:
+    log.append("lease.released", item, {"holder": log.agent_id})
+
+
+def _lanes(log, cfg, later: float = 1.0, probe=None) -> dict:
+    events = log.read_all()
+    st = fold(events)
+    now = time.time() + later
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now), probe=probe)
+    return {ln.name: ln for ln in rows}
+
+
+def _ask(log, ask_id: str, item: str) -> None:
+    log.append(
+        "ask.requested",
+        ask_id,
+        {
+            "id": ask_id,
+            "type": "approval",
+            "subject": item,
+            "verb": "review.force",
+            "canon": json.dumps({"item": item}),
+            "expires_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+        },
+    )
+
+
+# 1: a free lane waits only for what is its own
+
+
+def test_a_finished_lane_does_not_wait_for_other_lanes_blocked_items(log, cfg):
+    _task(log, "Mine")
+    _task(log, "Held")
+    log.append("task.added", "Stuck", {"globs": ["Held.py"]})
+    _claim(log, "Held", "other")
+    _claim(log, "Mine")
+    log.append("item.completed", "Mine", {})
+    _release(log, "Mine")
+    lane = _lanes(log, cfg)[log.agent_id]
+    assert lane.state not in (S.WAIT_GLOB, S.WAIT_DEP), lane
+    assert "blocked by" not in lane.detail
+
+
+def test_a_lane_with_its_own_recorded_wait_is_shown_waiting(log, cfg):
+    _task(log, "Held")
+    _task(log, "Wanted", needs=[])
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Held", "other")
+    WG.register(log, cfg, fold(log.read_all()), "Wanted", log.agent_id, ["Held.py"], time.time())
+    lane = _lanes(log, cfg)[log.agent_id]
+    assert lane.state == S.WAIT_GLOB and "Held" in lane.detail, lane
+
+
+# 2: a lane that stopped is not idle with work waiting for it
+
+
+def test_stop_with_nothing_held_marks_the_lane_stopped(log, cfg, repo):
+    _task(log, "Mine")
+    _task(log, "Next")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Mine")
+    log.append("item.completed", "Mine", {})
+    _release(log, "Mine")
+    assert _lanes(log, cfg)[log.agent_id].state == S.IDLE_READY
+    run_cli(repo, "stop", agent=log.agent_id)
+    assert _lanes(log, cfg)[log.agent_id].state == S.STOPPED_DONE
+
+
+def test_a_stopped_lane_that_speaks_again_is_a_lane_again(log, cfg, repo):
+    _task(log, "Next")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    run_cli(repo, "stop", agent=log.agent_id)
+    log.append("session.prompt", "s1", {"text": "go on"})
+    assert _lanes(log, cfg)[log.agent_id].state not in S.STOPPED
+
+
+# 3: the harness, model, item and heartbeat of a lane are current
+
+
+def test_harness_and_model_come_from_the_session_that_writes_now(log, cfg):
+    log.append("session.started", "mine", {"tool": "hook", "model": ""})
+    log.append("session.started", "other", {"tool": "cursor", "model": "grok"})
+    log.append("session.prompt", "mine", {"text": "hello"})
+    lane = _lanes(log, cfg)[log.agent_id]
+    assert (lane.harness, lane.model, lane.session) == ("hook", "", "mine")
+
+
+def test_a_free_lane_shows_no_item_or_heartbeat_older_than_the_window(log, cfg):
+    _task(log, "Old")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "Old", ttl=1.0)
+    log.append("lease.renewed", "Old", {"holder": log.agent_id, "at": time.time()})
+    _release(log, "Old")
+    log.append("session.prompt", "s1", {"text": "hello"})
+    cfg.lanes.window_s = 100
+    cfg.lanes.ghost_after_s = 0
+    events = log.read_all()
+    st = fold(events)
+    now = time.time() + 1000
+    # the lane spoke just now, long after it last had to do with the item
+    late = [e if e.kind != "session.prompt" else _shifted(e, 999) for e in events]
+    rows = LN.build(late, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert (lane.item, lane.heartbeat) == ("", 0.0), lane
+
+
+def _shifted(event, seconds: float):
+    from dataclasses import replace
+
+    ts = datetime.fromtimestamp(time.time() + seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return replace(event, ts=ts)
+
+
+# 4 and 5: work, a live run, and heartbeats alone
+
+
+def test_a_live_run_is_shown(log, cfg, repo):
+    _task(log, "A")
+    _claim(log, "A")
+    log.append("gate.started", "A", {"gate": "ci"})
+    RUN.mark_started(repo, "A", "ci")
+    lane = _lanes(log, cfg, later=600, probe=RUN.running_since(repo))[log.agent_id]
+    assert lane.run_s >= 599 and not lane.run_lost
+    assert "ci (running 10m)" in LN.render_ledger([lane], time.time() + 600)
+    assert lane.quiet == ""
+
+
+def test_heartbeats_without_work_are_said_to_be_only_heartbeats(log, cfg):
+    _task(log, "A")
+    _claim(log, "A")
+    log.append("gate.passed", "A", {"gate": "rules"})
+    later = 2 * cfg.lanes.idle_s
+    events = log.read_all()
+    events.append(_shifted(_renewal(log, "A"), later))
+    st = fold(events)
+    now = time.time() + later + 1
+    st.items["A"].lease.renewed_at = now - 1
+    rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
+    lane = next(ln for ln in rows if ln.name == log.agent_id)
+    assert lane.quiet.startswith("heartbeats only for 1h"), lane
+    assert lane.quiet in LN.render_ledger([lane], now)
+    assert lane.as_dict(now)["last_work_age_s"] >= later - 1
+
+
+def _renewal(log, item: str):
+    log.append("lease.renewed", item, {"holder": log.agent_id, "at": time.time()})
+    return log.read_all()[-1]
+
+
+# 6: the step is the item's own
+
+
+def test_the_step_is_of_the_item_the_row_shows(log, cfg):
+    _task(log, "A")
+    _task(log, "B")
+    _claim(log, "B")
+    log.append("gate.started", "B", {"gate": "ci"})
+    _claim(log, "A")
+    lane = _lanes(log, cfg)[log.agent_id]
+    assert lane.item in {"A", "B"}
+    if lane.item == "A":
+        assert lane.mid_gate == "" and lane.step != "ci"
+
+
+def test_a_run_with_no_live_process_says_so(log, cfg, repo):
+    _task(log, "A")
+    _claim(log, "A")
+    log.append("gate.started", "A", {"gate": "ci"})
+    lane = _lanes(log, cfg, probe=RUN.running_since(repo))[log.agent_id]
+    assert lane.run_lost
+    assert "ci (no live run)" in LN.render_ledger([lane], time.time())
+
+
+# 7: a lane that paused on its ask waits
+
+
+def test_a_lane_that_paused_on_its_ask_is_shown_waiting(log, cfg, repo):
+    _task(log, "A")
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    _claim(log, "A")
+    _ask(log, "Q1", "A")
+    log.append("item.paused", "A", {"note": "waiting", "by": log.agent_id})
+    _release(log, "A")
+    cfg.schedule.blocked_after_s = 0
+    now = time.time() + 1
+    st = fold(log.read_all())
+    assert LBL.blocked(repo, st, cfg, now) == {}  # it holds no slot
+    found = LBL.shown(repo, st, cfg, now)
+    assert found["A"].on == ("Q1",)
+    lanes = LBL.mark(list(_lanes(log, cfg).values()), found, now)
+    lane = next(ln for ln in lanes if ln.name == log.agent_id)
+    assert lane.blocked.startswith("waiting on approval Q1")
+    assert "waiting" in LN.render_ledger([lane], now)
+
+
+# what cannot be known is said
+
+
+def test_lanes_says_what_it_cannot_see(log, repo):
+    log.append("session.started", "s1", {"tool": "t", "model": "m"})
+    code, out, err = run_cli(repo, "lanes")
+    assert code == 0, err
+    assert "harness permission prompt" in out and "stuck or busy" in out
+    code, out, _ = run_cli(repo, "lanes", "--json")
+    assert "permission prompt" in json.loads(out)["not_visible"]

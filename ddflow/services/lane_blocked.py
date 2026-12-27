@@ -115,15 +115,44 @@ def blocked(repo: Path, state, cfg, now: float) -> dict[str, Blocked]:
     return out
 
 
+def paused_waits(state, cfg, now: float) -> dict[str, Blocked]:
+    """Item id -> the ask a PAUSED lane waits on. It holds no lease, so it is not `blocked`
+    (it takes no slot), but it waits, and a view that left it out would call it idle."""
+    live = state.active_leases(now, cfg.lease.grace_s)
+    out: dict[str, Blocked] = {}
+    for item, it in state.items.items():
+        who = str(it.paused.get("by") or "") if it.paused else ""
+        if not who or it.removed or it.terminal or item in live:
+            continue
+        old = sorted(
+            a for a in _asked(state, item, who, now) if now - a[0] >= cfg.schedule.blocked_after_s
+        )
+        if old:
+            since, kind, _ = old[0]
+            on = tuple(a[2] for a in old if a[1] == kind)
+            out[item] = Blocked(item, who, kind, on, since)
+    return out
+
+
+def shown(repo: Path, state, cfg, now: float) -> dict[str, Blocked]:
+    """Every lane a view shows as waiting: the blocked ones and the paused ones."""
+    return {**paused_waits(state, cfg, now), **blocked(repo, state, cfg, now)}
+
+
 def mark(lanes: Sequence[Lane], found: dict[str, Blocked], now: float) -> list[Lane]:
-    """The ledger with the blocked lanes saying so; every other lane is the same object."""
-    return [_marked(ln, found.get(ln.item), now) for ln in lanes]
+    """The ledger with the waiting lanes saying so; every other lane is the same object."""
+    by_holder = {b.holder: b for b in sorted(found.values(), key=lambda b: -b.since)}
+    return [_marked(ln, found.get(ln.item), by_holder.get(ln.name), now) for ln in lanes]
 
 
-def _marked(ln: Lane, b: Blocked | None, now: float) -> Lane:
-    if b is None or b.holder != ln.name or ln.state not in (*S.ACTIVE, *S.UNFINISHED):
+def _marked(ln: Lane, held: Blocked | None, asked: Blocked | None, now: float) -> Lane:
+    if held is not None and held.holder == ln.name and ln.state in (*S.ACTIVE, *S.UNFINISHED):
+        return replace(ln, blocked=held.text(now))
+    if asked is None or ln.state in S.ACTIVE:
         return ln
-    return replace(ln, blocked=b.text(now))
+    # a lane holding nothing is listed even when long silent: its ask still waits for a person
+    state = S.IDLE if ln.state in (S.GONE, S.IDLE_READY) else ln.state
+    return replace(ln, state=state, item=asked.item, ready=(), blocked=asked.text(now))
 
 
 def lines(found: dict[str, Blocked], now: float) -> list[str]:
