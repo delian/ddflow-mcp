@@ -37,12 +37,14 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
 
 
 #: Runs each argv of the JSON list on stdin through the CLI's own `main`, and writes the list of
-#: [exit code, stdout, stderr].
+#: [exit code, stdout, stderr]. Its own stderr names each one first, so that a command which
+#: blocks or ends the process is the last one named in what `_python` or `run_cli_each` raises.
 _EACH = """
 import contextlib, io, json, sys
 from ddflow.surfaces.startup import main
 got = []
 for argv in json.load(sys.stdin):
+    print('started:', *argv, file=sys.stderr, flush=True)
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:

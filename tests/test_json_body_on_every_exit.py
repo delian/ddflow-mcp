@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
+import _cli_helpers
 import pytest
 from _cli_helpers import count_starts, run_cli_each
 
@@ -63,6 +66,7 @@ def test_every_command_prints_a_json_body_when_refused(repo, monkeypatch, part):
     leaves = LEAVES[part::PARTS]
     # One process for all of them: a start each, eight at a time in every xdist worker, passed its
     # 60 s on a busy host and read as a missing body (Bc6f3d0779d).
+    # A command that blocks or kills the process is the last one named in the failure.
     starts = count_starts(monkeypatch)
     results = run_cli_each(repo, [["--json", *argv] for _path, argv in leaves])
     assert len(starts) == 1
@@ -78,6 +82,26 @@ def test_every_command_prints_a_json_body_when_refused(repo, monkeypatch, part):
             if code != 0 or out.strip():
                 bad.append(f"{' '.join(argv)}: rc={code} stdout={out[:60]!r}")
     assert not bad, "no JSON body on:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("blocks", [False, True], ids=("ends the process", "blocks"))
+def test_a_command_that_never_answers_is_named(repo, monkeypatch, blocks):
+    """The commands share a process, so the one that kills or blocks it must be told apart."""
+    real = "from ddflow.surfaces.startup import main"
+    child = "import os\ndef main(argv):\n    if argv[-1] == 'second': os._exit(7)"
+    assert real in _cli_helpers._EACH
+    monkeypatch.setattr(_cli_helpers, "_EACH", _cli_helpers._EACH.replace(real, child))
+    run = subprocess.run
+
+    def cut_off(cmd, **kw):  # what `run` raises at its limit, without waiting for one
+        p = run(cmd, **kw)
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"], p.stdout, p.stderr)
+
+    if blocks:
+        monkeypatch.setattr(subprocess, "run", cut_off)
+    with pytest.raises(AssertionError, match="did not finish" if blocks else "exit 7") as told:
+        run_cli_each(repo, [["first"], ["second"], ["third"]])
+    assert re.findall(r"started: --repo \S+ (\w+)", str(told.value)) == ["first", "second"]
 
 
 @pytest.mark.parametrize(
