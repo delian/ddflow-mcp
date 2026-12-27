@@ -38,7 +38,9 @@ FOLD_REV = "1"
 #: At most this many index files are kept (this one included); `DDFLOW_INDEX_MAX_FILES`.
 INDEX_MAX_FILES = 3
 #: And at most this many MB of index files in total; `DDFLOW_INDEX_MAX_MB`. 0 = no size cap.
-INDEX_MAX_MB = 1024.0
+#: Room for two of a large project's: while two versions of ddflow run side by side, each keeps its
+#: own, and a cap for one makes them delete each other's (operator Q394d22c97b).
+INDEX_MAX_MB = 2048.0
 
 #: Fewer source files than this found under `ddflow/core/` means there is no source tree.
 MIN_FINGERPRINT_SOURCES = 3
