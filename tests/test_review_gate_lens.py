@@ -355,3 +355,69 @@ def test_an_ordinary_file_and_an_emptied_list_still_combine(repo, endpoint):
     api.review(repo, gate=PAIR, item="T1", branch="feat")
     assert len(endpoint.prompts) == 2
     assert _gates(repo)["critic"].evidence["combined_gates"] == PAIR.split(",")
+
+
+def test_a_gates_own_record_that_cannot_be_read_back_stops_nothing(repo, endpoint):
+    """Only the remark that a reply came again needs it; the new answer stands without it."""
+    _setup(repo)
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(
+        config.read_text() + "[log]\nevidence_blobs = true\nevidence_blob_min_bytes = 1\n"
+        'evidence_blob_keys = ["review_sources"]\n'
+    )
+    api.review(repo, gate="critic", item="T1", branch="feat")
+    blobs = [p for p in (repo / ".ddflow" / "blobs").rglob("*") if p.is_file()]
+    assert blobs, "not the case this test is about"
+    for blob in blobs:
+        blob.unlink()
+    (repo / "x.py").write_text("x = 2\n")
+    _git(repo, "commit", "-qam", "more")
+    out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
+    assert out.exit == 0 and _gates(repo)["critic"].outcome == "passed", out.reason
+
+
+def test_a_question_that_was_never_sent_is_not_noted_as_asked(monkeypatch):
+    """The total budget is spent before the first request: another gate may still ask the same."""
+    from ddflow.services.review import runner_race
+    from ddflow.services.review.model import Reviewer
+
+    monkeypatch.setattr(runner_race, "_bounded", lambda *_a: pytest.fail("a request was sent"))
+    rev = Reviewer(name="fake", kind="command", command="true", model="m", total_budget_s=1)
+    origin = {"questions": [], "replies": []}
+    got = runner_race._race(rev, "sys", ["one", "two"], 0.0, origin=origin)
+    assert all("exhausted" in error for _text, error in got), got
+    assert origin == {"questions": [], "replies": []}
+
+
+def test_a_retry_answered_with_the_other_gates_reply_recovers_nothing(repo, endpoint, monkeypatch):
+    """A retry's answer is judged by itself before it is folded into the first reviewer's round."""
+    first = _reviewer("fake", '"critic"') + "max_chunk_chars = 1200\n"
+    second = first.replace('"fake"', '"other"').replace("gemini-2.5-pro", "gemini-3")
+    second = second.replace('gates = ["critic"]', 'gates = ["critic", "rubber_duck"]')
+    _setup(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[worktree]\nenabled = false\n[review]\npriority_default = ["fake", "other"]\n'
+        + first
+        + second
+    )
+    for name in ("y.py", "z.py"):
+        (repo / name).write_text("".join(f"v{n} = {n}  # a line of {name}\n" for n in range(40)))
+    _git(repo, "add", "y.py", "z.py")
+    _git(repo, "commit", "-qm", "more work")
+
+    def one_id(url, payload, headers, timeout_s):
+        diff = payload["messages"][-1]["content"].partition("## Diff")[2]
+        if payload["model"] == "gemini-2.5-pro" and "a line of z.py" in diff:
+            return None, "HTTP 500: lost"
+        body, err = endpoint(url, payload, headers, timeout_s)
+        return (
+            {**body, "id": "same", "created": 1} if payload["model"] == "gemini-3" else body
+        ), err
+
+    monkeypatch.setattr(RV, "_post_json", one_id)
+    api.review(repo, gate="rubber_duck", item="T1", branch="feat")
+    assert _gates(repo)["rubber_duck"].outcome == "passed"
+    api.review(repo, gate="critic", item="T1", branch="feat")
+    critic = _gates(repo)["critic"]
+    assert critic.outcome != "passed", critic.evidence
+    assert "no second review for critic" in json.dumps(critic.evidence), critic.evidence

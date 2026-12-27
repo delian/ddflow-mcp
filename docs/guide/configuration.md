@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1271 knobs across 110 sections, every one documented in place and listed, with its default
+1279 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -206,8 +206,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=03db44cc590d -->
-<details><summary>All 1271 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=92569be553c0 -->
+<details><summary>All 1279 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -274,6 +274,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `bugs.file_task` | `true` |  |
 | `bugs.phase` | `"bugs"` |  |
 | `bugs.lint_checks` | (long: see `ddflow config --explain`) |  |
+| `bugs.close_after_passes` | `3` |  |
 | `bugs.named_scope_at` | `20` |  |
 | `bugs.repro_capture` | `"full"` | `off` \| `basic` \| `full` |
 | `bugs.repro_max_bytes` | `65536` |  |
@@ -340,9 +341,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.full_suite_max_wait_s` | `86400` |  |
 | `ci.full_suite_backoff_s` | `0` |  |
 | `ci.full_suite_probe_max` | `40` |  |
+| `ci.full_suite_flaky_max` | `5` |  |
 | `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
 | `ci.guard_budget_s` | `1200` |  |
+| `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
 | `ci.tree_guards` | `["auto"]` |  |
@@ -531,6 +534,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.baseline_red_notify_to` | `"coordinator"` |  |
 | `gates.scrub_env` | (long: see `ddflow config --explain`) |  |
 | `gates.keep_env` | `[]` |  |
+| `gates.pycache_warm` | `["pytest"]` |  |
+| `gates.pycache_warm_timeout_s` | `180` |  |
 | `gates.scrub_secret_names` | `"warn"` | `off` \| `warn` \| `on` |
 | `gates.secret_name_patterns` | (long: see `ddflow config --explain`) |  |
 | `gates.standards_wait_s` | `900` |  |
@@ -683,6 +688,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.brief_notes` | `3` |  |
 | `lanes.brief_text_chars` | `1200` |  |
 | `lanes.stop_grace_s` | `10` |  |
+| `lanes.guard_grace_s` | `60` |  |
 | `lanes.event_buffer` | `1000` |  |
 | `lanes.scope` | `"none"` | `none` \| `systemd` |
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
@@ -840,6 +846,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.shim_retiring_max` | `3` |  |
 | `mcp.shim_retire_max_s` | `21600.0` |  |
 | `mcp.shim_stale_check_every_s` | `2.0` |  |
+| `mcp.shim_hard_restart` | `"off"` | `off` \| `auto` |
 | `mcp.shim_max_line_bytes` | `16777216` |  |
 | `mcp.announce_list_changed` | `true` |  |
 | `mcp.tools_list_ttl_ms` | `30000` |  |
@@ -1473,6 +1480,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `worktree.sweep_interval_s` | `900` |  |
 | `worktree.stash_retries` | `4` |  |
 | `worktree.stash_retry_pause_s` | `0.25` |  |
+| `worktree.merge_wait_s` | `600.0` |  |
 | `worktree.max_parallel` | `0` |  |
 | `worktree.sync_before_start` | `true` |  |
 | `worktree.auto_sync` | `true` |  |

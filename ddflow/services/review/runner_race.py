@@ -90,14 +90,12 @@ def _race(
     event log's parse cache is not safe to touch from a worker (roborev 827). A review
     used to say nothing between its first line and its last for half an hour, and an
     agent watching a silent tool kills it (bug B9d8bd466c3); meanwhile the lease it
-    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1). ``origin`` collects each request's
-    digest and each reply's id (`lens.question`).
+    held expired (bugs Bc6ec4fd40d, Bf0cccb8fb1). ``origin`` collects the digest
+    of each request that was sent and each reply's id (`lens.question`).
     """
 
     if not users:  # `review` refuses an empty diff first; this is for any other caller
         return []
-    if origin is not None:
-        origin["questions"].extend(LENS.question(rev.model, system, u) for u in users)
     hedge = max(1, int(rev.hedge))
     n = len(users)
     cap = _concurrency(rev, n)
@@ -105,6 +103,7 @@ def _race(
     settled: dict[int, tuple[str, str]] = {}
     first_failure: dict[int, tuple[str, str]] = {}
     left = dict.fromkeys(range(n), hedge)
+    sent: set[int] = set()  # a chunk whose request never went out asked nobody anything
 
     def attempt(i: int, c: int) -> tuple[str, str] | None:
         if i in settled or tokens[(i, c)].cancelled:
@@ -115,6 +114,7 @@ def _race(
         _running.replies = (
             origin["replies"] if origin else None
         )  # where this thread's reply ids go (`note_reply`)
+        sent.add(i)
         content, error = _bounded(
             rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
         )
@@ -145,6 +145,8 @@ def _race(
                 if on_settled:
                     on_settled(i, settled[i])
             next_tick = _ticked(on_tick, tick_s, next_tick, n, settled)
+    if origin is not None:
+        origin["questions"].extend(LENS.question(rev.model, system, users[i]) for i in sorted(sent))
     return [settled[i] for i in range(n)]
 
 

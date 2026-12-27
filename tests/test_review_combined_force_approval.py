@@ -262,6 +262,25 @@ def test_approved_forced_delta_spends_one_approval_for_all_gates(repo, tmp_path,
     assert _calls(seen) == calls_before + 1
 
 
+@pytest.mark.parametrize("delta", [False, True])
+@pytest.mark.parametrize("under", [0, 1])
+def test_an_approved_round_over_a_high_risk_file_is_not_combined(repo, tmp_path, under, delta):
+    """Q168f14431a: high-risk files always get a review for each gate, whatever the size of the change
+    and whoever approved the round (Bf9a9fe4848)."""
+    _setup(repo, tmp_path, under=under)
+    first = api.review(repo, gate=GATES, item="T1", branch="feat")
+    assert first.exit == 0, first.reason
+    (repo / "write_guard.py").write_text("".join(f"g{n} = {n}\n" for n in range(50)))
+    _git(repo, "add", "write_guard.py")
+    _git(repo, "commit", "-qm", "a guard")
+    extra = {"delta": True} if delta else {}
+    approval = _approval(repo, **extra)
+    rounds = len(_item(repo).gate_history)
+    _forced_review(repo, "an approved round", approval, **extra)
+    new = [r.evidence for r in _item(repo).gate_history[rounds:] if r.outcome != "started"]
+    assert new and not any("combined_gates" in (e or {}) for e in new), new
+
+
 def test_forced_delta_stays_gate_by_gate(repo, tmp_path):
     """A person's forced round never turns an explicit delta into a combined full round."""
     seen = _setup(repo, tmp_path)
