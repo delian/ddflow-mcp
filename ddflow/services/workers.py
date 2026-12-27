@@ -86,7 +86,8 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
     high = _mark(cfg, "load_per_core", "high", 0.75) or 0.75
     inputs.update(cores=cores, load_high=high, load_per_core=load, memory_free_frac=free)
     if load is None:
-        n = max(lo, min(hi, UNKNOWN_LOAD_WORKERS))
+        n = max(lo, min(hi, UNKNOWN_LOAD_WORKERS, math.floor(quota or hi)))
+        inputs["quota_cores"] = quota
         inputs["rule"] = f"load unavailable: at most {UNKNOWN_LOAD_WORKERS}"
     else:
         loadavg = load * cores

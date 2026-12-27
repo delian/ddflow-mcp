@@ -100,3 +100,10 @@ def test_levels_without_a_limit_read_as_unlimited():
         }
     )
     assert E.cgroup_state(read) == "unlimited"
+
+
+@pytest.mark.parametrize("quota,want", [(2.0, 2), (6.0, 6), (500.0, 16), (None, 16)])
+def test_the_quota_caps_the_fallback_when_the_load_cannot_be_read(quota, want):
+    got = _n(None, quota)
+    assert got.n == want, got.inputs
+    assert got.inputs["quota_cores"] == quota
