@@ -41,6 +41,12 @@ def _is_hook(typed: list[str]) -> bool:
     return False
 
 
+def _wants_json(typed: list[str]) -> bool:
+    """Is `--json`, or a prefix argparse takes for it, among the words before a bare `--`?"""
+    own = typed[: typed.index("--")] if "--" in typed else typed
+    return any(word.startswith("--j") and "--json".startswith(word) for word in own)
+
+
 def _ours(exc: BaseException, root) -> bool:
     """Did a module of this package lack something, not parse, or call what takes other arguments?"""
 
@@ -89,7 +95,7 @@ def _two_versions(exc: BaseException, typed: list[str], began: float, begun: boo
     sys.stderr.write(f"ddflow: {why}\n")
     # `core.outcome` NOTHING, "could not run"; a hook keeps FAIL, since 2 tells a harness to block.
     code, outcome = (1, "failed") if _is_hook(typed) else (2, "nothing")
-    if any(w.startswith("--j") and "--json".startswith(w) for w in typed):
+    if _wants_json(typed):
         body = {"refusal": {"reason": why, "outcome": outcome, "exit": code}}
         sys.stdout.write(importlib.import_module("json").dumps(body) + "\n")
     return code

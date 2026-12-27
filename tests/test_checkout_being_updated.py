@@ -6,7 +6,6 @@ of the package were written just now."""
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import shutil
@@ -155,11 +154,46 @@ def test_only_an_error_about_this_package_counts(exc, ours):
     assert startup._ours(exc, Path("/x/ddflow")) is ours
 
 
-def test_the_answer_needs_no_other_module_of_the_package():
-    """Any of them may be the torn one."""
-    tree = ast.parse(Path(startup.__file__).read_text(encoding="utf-8"))
-    imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level]
-    assert [(n.module, n.level) for n in imports] == [("adapters.clock", 2)]
+def test_the_answer_needs_no_other_module_of_the_package(package, torn, repo):
+    """Any of them may be the torn one: no import of the package works once `main` may run."""
+    torn(*AT_START)
+    code = (
+        "import sys\n"
+        "from ddflow.surfaces import startup\n"
+        "class Torn:\n"
+        "    def find_spec(self, name, *_):\n"
+        "        if name.split('.')[0] == 'ddflow':\n"
+        "            raise ImportError(f'torn: {name}', name=name)\n"
+        "loaded = [m for m in sys.modules if m.startswith('ddflow.')]\n"
+        "keep = {'ddflow.surfaces', 'ddflow.surfaces.startup'}\n"
+        "for name in set(loaded) - keep: del sys.modules[name]\n"
+        "sys.meta_path.insert(0, Torn())\n"
+        "sys.argv = ['ddflow', 'status', '--json']\n"
+        "sys.exit(startup.main())\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(package), "PYTHONDONTWRITEBYTECODE": "1"}
+    got = subprocess.run(
+        [sys.executable, "-P", "-c", code],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+    assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
+    assert "torn: ddflow.surfaces.cli" in json.loads(got.stdout)["refusal"]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("line", "asked"),
+    [
+        ("status --json", True),
+        ("--j status", True),
+        ("status --", False),
+        ("job run -- tool --json", False),
+        ("--json job run -- tool", True),
+        ("status --job x", False),
+        ("status -- --j", False),
+    ],
+)
+def test_json_is_asked_for_before_the_end_of_the_options(line, asked):
+    assert startup._wants_json(line.split()) is asked
 
 
 @pytest.mark.parametrize("flag", ["--json", "--j"])
