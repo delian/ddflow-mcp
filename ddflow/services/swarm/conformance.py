@@ -52,6 +52,7 @@ PROOF = {
     ("claim", ""): "claim",
     ("heartbeat", ""): "heartbeat",
     ("gate", "record"): "gate_record",
+    ("gate", ""): "gate_record",
     ("gate_record", ""): "gate_record",
 }
 NOT_RENEWED = "the heartbeat renewed nothing"
@@ -225,11 +226,20 @@ def _match_refusals(
             out[free[0]] = ("refused", why)
 
 
+def _match_rest(out: list[Verdict | None], found: list[tuple[str, str]]) -> None:
+    """A call graded by no result of its own is ``ok`` only for a result that was returned."""
+    returned = sum(1 for schema, why in found if not why and schema not in PROOF.values())
+    for i, verdict in enumerate(out):
+        if verdict is None:
+            out[i] = ("ok", "") if returned > 0 else ("unseen", "its result was not returned")
+            returned -= 1
+
+
 def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
     """What became of the calls one ``execute`` made, for each ``(tool, action, status)``. A call
     has no output of its own, so a result in the execute's output is matched by its schema. A
-    claim, heartbeat or gate record whose result the code did not return is ``unseen``: it ran,
-    but whether ddflow accepted it is unknown."""
+    call whose result the code did not return is ``unseen``: it ran, but whether ddflow accepted
+    it is unknown."""
     found = _results(output)
     out: list[Verdict | None] = [
         None if status == "completed" else ("error", status or "no status")
@@ -238,7 +248,8 @@ def settle(calls: list[tuple[str, str, str]], output: Any) -> list[Verdict]:
     proof = [PROOF.get((tool, action)) for tool, action, _ in calls]
     _match_proofs(out, proof, found)
     _match_refusals(out, proof, found)
-    return [v or ("ok", "") for v in out]
+    _match_rest(out, found)
+    return [v or ("unseen", "") for v in out]
 
 
 def _settled(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -295,10 +306,13 @@ def _refused(call: dict[str, Any]) -> str:
 
 
 def _named(calls: list[dict[str, Any]], tool: str, actions: tuple[str, ...] = ("",)) -> list:
+    wanted = {(tool, a) for a in actions}
+    if ("gate", "record") in wanted:  # the standalone tool is the same record
+        wanted.add(("gate_record", ""))
     return [
         c
         for c in _settled(calls)
-        if norm_tool(c.get("name", "")) == tool and str(c.get("action") or "") in actions
+        if (norm_tool(c.get("name", "")), str(c.get("action") or "")) in wanted
     ]
 
 

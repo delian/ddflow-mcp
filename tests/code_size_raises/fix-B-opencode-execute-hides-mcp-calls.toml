@@ -1,2 +1,2 @@
-bytes = 9626
+bytes = 10272
 reason = "Read and grade the ddflow calls opencode 2.x makes inside its execute tool: a nested-call stream rule and result matching by schema"

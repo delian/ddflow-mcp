@@ -380,7 +380,7 @@ def test_a_lease_call_whose_result_the_code_did_not_return_is_unseen_not_ok():
 def test_a_result_cut_short_still_shows_the_results_before_the_cut():
     out = json.dumps({"a": result("claim"), "b": result("show", body="x" * 200)})[:-60]
     show = ("show", "completed", {"id": ITEM})
-    assert [c[2] for c in named(execute([CLAIM, show], out))] == [S.OK, S.OK]
+    assert [c[2] for c in named(execute([CLAIM, show], out))] == [S.OK, S.UNSEEN]
 
 
 def test_a_nested_call_that_errored_is_bad_and_the_others_are_judged():

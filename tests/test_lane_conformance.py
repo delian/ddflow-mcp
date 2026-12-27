@@ -400,3 +400,20 @@ def test_a_malformed_expand_rule_is_refused(expand):
     rule = {"when": {"path": "type", "equals": "t"}, "emit": "tool", "expand": expand}
     with pytest.raises(EngineError):
         stream_map.parse_rules([rule])
+
+
+def test_an_actionless_gate_with_no_result_is_unavailable():
+    r = _opencode_grade(_execute_line([("gate", {})], "done"))
+    assert statuses(r)["gate_record"] == cf.UNAVAILABLE
+
+
+def test_refusals_the_code_dropped_do_not_count_as_accurate_calls():
+    calls = [*LEASE, ("show", {}), ("show", {})]
+    r = _opencode_grade(_execute_line(calls, _results()))
+    assert statuses(r)["tool_accuracy"] == cf.UNAVAILABLE
+
+
+def test_the_standalone_gate_record_tool_is_a_gate_record():
+    out = json.dumps({"schema": "gate_record@1"})
+    r = _opencode_grade(_execute_line([("gate_record", {})], out))
+    assert statuses(r)["gate_record"] == cf.PASSED
