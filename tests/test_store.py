@@ -40,8 +40,9 @@ BASE_TABLES = (
     "cadences",
     "similar_docs",
 )
-#: Meta rows that are provenance, not projection: `built_at` legitimately differs.
-_SKIP_META = {"built_at"}
+#: Meta rows that are provenance, not projection: `built_at` legitimately differs, and so does
+#: whether a shard had settled when it was read (`shard_signatures`).
+_SKIP_META = {"built_at", "shard_signatures"}
 
 
 @pytest.fixture
