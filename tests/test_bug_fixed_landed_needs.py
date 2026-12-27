@@ -136,7 +136,9 @@ def test_a_lint_bug_that_needs_no_test_hands_its_task_over_too(repo):
     inner = _inner_commit_of_a_merge(repo)
     lint = "Bci-ruff-format-1"
     told = "merge CI check failed: ruff format --check (CI: Lint)"
-    code, out, err = run_cli(repo, "bug", "found", "--id", lint, "--summary", told, "--new")
+    code, out, err = run_cli(
+        repo, "bug", "found", "--id", lint, "--summary", "red", "--title", told, "--new"
+    )
     assert code == 0, out + err
     _task(repo, "LANDER")
     _landed_by(repo, "LANDER", _git(repo, "rev-parse", "HEAD"))
