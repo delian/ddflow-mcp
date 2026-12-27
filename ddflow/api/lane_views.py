@@ -21,6 +21,7 @@ from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import harnessreg as HR
 from ..services import hostline as HL
+from ..services import lane_blocked as LBL
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
@@ -470,6 +471,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     limit = limit_now(Path(repo), log, cfg, st)
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
     ledger = LN.build(events, st, cfg, at, offer, probe=running.running_since(Path(repo)))
+    ledger = LBL.mark(ledger, LBL.blocked(Path(repo), st, cfg, at), at)
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
     data: dict = {
