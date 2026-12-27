@@ -4,6 +4,9 @@ latest conversation, of another harness."""
 
 from __future__ import annotations
 
+import importlib
+from types import SimpleNamespace
+
 import pytest
 
 from ddflow.api.knowledge.sessions import session_prompt
@@ -14,6 +17,8 @@ from ddflow.services import forbidden as FB
 from ddflow.services import sessions as S
 from ddflow.services.sessions import _record as SR
 
+#: the module; the package exports a function by that name
+HK = importlib.import_module("ddflow.api.setup.hooks")
 LANE, COORD = "h-ses_lane", "h-coord-1"
 CLAUDE = ["zsh", "2.1.346", "claude", "systemd"]
 KILO_UNDER_CLAUDE = ["sh", "node", "kilo", "ddflow", "2.1.346", "claude"]
@@ -206,6 +211,17 @@ def test_a_refusal_note_names_the_harness_of_the_conversation_it_opens(lane, mon
     refusal = FB.Refusal("git push", "git push", "do not push")
     FB.record(lane, SR._cfg_of(lane), refusal, "refused", "claude")
     assert _started(lane, "h-refused")[-1]["harness"] == "claude"
+    _under(monkeypatch, KILO_UNDER_CLAUDE)
+    assert S.resolve(lane) == (LANE, "latest")
+
+
+def test_the_note_after_a_turn_names_the_harness_of_the_conversation_it_opens(
+    lane, repo, monkeypatch
+):
+    """The case standards traced: the stop hook opens it, the variable that named it is gone."""
+    fired = SimpleNamespace(malformed=False, session_id="turned", raw={})
+    HK._on_lifecycle(repo, "lane-tick", fired, None, ending=False)
+    assert _started(lane, "h-turned")[-1]["harness"] == "claude"
     _under(monkeypatch, KILO_UNDER_CLAUDE)
     assert S.resolve(lane) == (LANE, "latest")
 
