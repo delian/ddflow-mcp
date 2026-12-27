@@ -97,10 +97,10 @@ def _for_client(
 ) -> dict[str, Any]:
     """The judgement with what the code on disk means to the server's client. Only the list the
     client holds can make a server that takes the code by itself a hard one."""
-    if view is None or kind not in (CURRENT, SOFT):
+    if kind not in (CURRENT, SOFT):
         return {"class": kind, "why": why}
     not_known = {"class": kind, "why": f"{why}; the tools its client holds were not compared"}
-    if Path(rec["src_root"]) != Path(ST.package_root()):
+    if view is None or Path(rec["src_root"]) != Path(ST.package_root()):
         return not_known  # it runs another copy of ddflow: this one's tools say nothing of it
     if (held := ST.held(repo, rec)) is None:
         return not_known
@@ -135,7 +135,9 @@ def provide_client_view(factory: Callable[[Path], ClientView]) -> None:
 def _look(repo: Path) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """record -> its row, for one look at the servers of ``repo``: the source each runs from and the
     comparison are read once, however many there are."""
-    view = _FACTORY[0](repo) if _FACTORY else None
+    view = None
+    with suppress(OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
+        view = _FACTORY[0](repo) if _FACTORY else None  # without it: judged by their code alone
 
     @cache
     def stamps(root: str) -> tuple[str, str]:
@@ -213,7 +215,7 @@ def start_line(rows: list[dict[str, Any]]) -> str:
     """One line for a session's start, "" when no agent has to be restarted and every server was
     judged. A row without a pid stands for servers that nobody looked at."""
     known = [r for r in rows if r["pid"]]
-    said = [f"{r['why']}: {TODO[UNKNOWN]}" for r in rows if not r["pid"]]
+    said = [f"{r['why']}: {TODO[UNKNOWN]}" for r in rows if not r["pid"]][:1]
     if bad := sum(r["class"] in (HARD, UNKNOWN) for r in known):
         said.insert(
             0,

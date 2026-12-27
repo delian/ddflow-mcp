@@ -193,6 +193,32 @@ def test_the_session_start_tells_of_servers_nobody_looked_at():
     assert "1 of 2" in got and "3 more" in got
 
 
+def test_a_comparison_that_cannot_be_loaded_breaks_no_surface(proj, monkeypatch):  # noqa: F811
+    swapping(proj)
+
+    def broken(_repo):
+        raise OSError("no")
+
+    monkeypatch.setattr(UL, "_FACTORY", [broken])
+    [row] = UL.servers(proj)
+    assert row["class"] == UL.SOFT and "not compared" in row["why"]
+
+
+def test_what_was_said_is_kept_for_the_connection_served_now_only(proj):  # noqa: F811
+    broken_list(proj)
+    assert footer(proj)
+    other = Server(proj)
+    other.connection = "c-2"
+    MU.footer(other, 0)
+    assert list(MU._SAID) == ["c-2"]
+
+
+def test_the_session_start_line_has_a_bound_whatever_the_rows():
+    rest = [{"pid": 0, "class": UL.UNKNOWN, "why": f"reason {n} " + "x" * 90} for n in range(300)]
+    hard = [{"pid": n, "class": UL.HARD, "why": "old"} for n in range(1, 300)]
+    assert len(UL.start_line(hard + rest)) < 400
+
+
 def test_the_footer_looks_at_most_every_so_often(proj, monkeypatch):  # noqa: F811
     broken_list(proj)
     looks = []

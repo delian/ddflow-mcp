@@ -142,6 +142,8 @@ def _server_note(srv, fallback_every_s: float) -> str:
         at, said = _SAID.get(srv.connection, (None, ""))
         if mode == "off" or (at is not None and now - at < every):
             return ""
+        if at is None:
+            _SAID.clear()  # a process serves one connection: nothing of another is kept
         _SAID[srv.connection] = (now, said)
     try:
         row = _server_row(srv)
@@ -149,7 +151,7 @@ def _server_note(srv, fallback_every_s: float) -> str:
     except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
         return ""
     with _SAYING:  # ... and the first to find a reason says it
-        if not text or text == _SAID[srv.connection][1]:
+        if not text or text == _SAID.get(srv.connection, (now, ""))[1]:
             return ""
         _SAID[srv.connection] = (now, text)
     return f"note: {text}"
