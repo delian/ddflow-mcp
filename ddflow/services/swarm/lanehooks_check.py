@@ -27,7 +27,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -50,33 +50,17 @@ from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 from . import write_place as WP
+from .tool_calls import (
+    SHELL_TOOLS,  # noqa: F401 -- re-exported too
+    known_read_tools,  # noqa: F401 -- re-exported for the callers of this module
+    paths_of,
+    shell_tools,
+    tool_args,
+    unjudged_shell_call,
+)
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
-#: Keys a tool call's input may carry a file path under (Claude, opencode/kilo, Gemini).
-PATH_KEYS = ("file_path", "filePath", "path", "notebook_path", "filepath")
-#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's, ``toolInput`` is Grok's).
-ARG_KEYS = ("tool_input", "toolArgs", "toolInput", "args")
-#: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
-#: one would refuse it, and under a lazy lease would lock the file it only read.
-COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
-#: Tool names that only read are descriptor data (`[hooks] read_tools` of each harness): see
-#: `known_read_tools`. A read names a path too, and judged like a write it would be refused now
-#: that the deny reply is printed; hooks that send every call (no matcher) deliver reads.
-#: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
-#: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
-#: and every `[hooks] shell_tools` a harness descriptor declares, and the project's `[hooks].shell_tools`, so a new agent's shell tool is data.
-SHELL_TOOLS = ("bash", "run_shell_command", "shell")
-
-
-def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
-    """The read-only tool names, lower-cased: every descriptor's `[hooks] read_tools` and ``extra``."""
-    return frozenset(
-        (
-            *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.read_tools),
-        )
-    )
 
 
 def lane_denied_tools(harness: str = "") -> frozenset[str]:
@@ -112,21 +96,6 @@ def denied_tool_verdict(
     )
 
 
-def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
-    """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
-    return frozenset(
-        (
-            *SHELL_TOOLS,
-            *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
-        )
-    )
-
-
-#: The lines of an ``apply_patch`` patch text that name a file it writes.
-PATCH_HEADER = re.compile(
-    r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
-)
 REFUSE = 2
 NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allowed (not checked)."
 
@@ -138,73 +107,10 @@ _DATA_ERRORS = (OSError, LookupError, AttributeError, TypeError, ValueError)
 _FAIL_OPEN = (*_DATA_ERRORS, RuntimeError, ArithmeticError, ImportError)
 
 
-def tool_args(payload: Any) -> dict[str, Any]:
-    """A tool call's arguments, under the first of ``ARG_KEYS`` present. They may be an object
-    or a JSON string (Copilot's docs show both); {} when neither reads as an object."""
-    if not isinstance(payload, dict):
-        return {}
-    inp = next((payload[k] for k in ARG_KEYS if k in payload), None)
-    if isinstance(inp, str):
-        try:
-            inp = json.loads(inp)
-        except (ValueError, RecursionError):
-            return {}
-    return inp if isinstance(inp, dict) else {}
-
-
 def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
     """Extend a harness matcher with the exact names configured by the project."""
     configured = [f"^{re.escape(name)}$" for name in write_tools if name]
     return "|".join((built_in, *configured))
-
-
-def _patch_files(texts: Collection[Any]) -> list[str]:
-    """The files the ``apply_patch`` patch texts among ``texts`` write."""
-    return [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
-
-
-def _copilot_paths(
-    payload: dict[str, Any], inp: dict[str, Any], tool_name: str, write_tools: Collection[str]
-) -> list[str] | None:
-    """The paths of a Copilot call: [] for a tool that does not write, the patch's headers for
-    ``apply_patch``; None to read the paths from the arguments like any other dialect."""
-    is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
-    is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
-    if not is_writer or is_editor_view:
-        return []
-    if tool_name == "apply_patch":
-        if named := _patch_files(inp.values() if inp else (payload["toolArgs"],)):
-            return named
-    return None
-
-
-def paths_of(
-    payload: Any,
-    write_tools: Collection[str] = (),
-    args: dict[str, Any] | None = None,
-    tool: str = "",
-    write_paths: Mapping[str, Collection[str]] | None = None,
-    read_tools: Collection[str] = (),
-) -> list[str]:
-    """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
-    ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
-    inp = tool_args(payload) if args is None else args
-    tool_name = (
-        str(payload.get("tool_name") or payload.get("toolName") or "")
-        if isinstance(payload, dict)
-        else ""
-    ) or tool
-    if tool_name.lower() in known_read_tools(read_tools):
-        return []
-    if isinstance(payload, dict) and "toolArgs" in payload:
-        named = _copilot_paths(payload, inp, tool_name, write_tools)
-        if named is not None:
-            return named
-    if tool_name == "apply_patch" and (named := _patch_files(inp.values())):
-        return named  # codex: the patch text is in `command`, and names its files in headers
-    by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
-    keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
-    return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
 
 
 def _relative(path: str, cwd: Path, root: Path | None = None) -> str | None:
@@ -557,8 +463,13 @@ def command_verdict(
     if not isinstance(payload, dict):
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
-    command = tool_args(payload).get("command")
-    if tool.lower() not in shell_tools(cfg.hooks.shell_tools) or not isinstance(command, str):
+    args = tool_args(payload)
+    command = args.get("command")
+    if tool.lower() not in shell_tools(cfg.hooks.shell_tools):
+        return 0, ""
+    if why := unjudged_shell_call(tool, args, cfg):
+        return REFUSE, why
+    if not isinstance(command, str):
         return 0, ""
 
     def listed() -> tuple[int, str] | None:
