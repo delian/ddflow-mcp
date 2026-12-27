@@ -68,6 +68,18 @@ def test_kill_switch_keeps_every_file(log, repo, cfg, monkeypatch):
     assert len(_mains(repo)) == 6
 
 
+def test_two_versions_side_by_side_keep_an_index_each(tmp_path, monkeypatch):
+    """At the default cap, for a project whose index is 700 MB (sparse files)."""
+    monkeypatch.delenv("DDFLOW_INDEX_MAX_MB", raising=False)
+    files = [tmp_path / f"index.db-{c * 16}" for c in "ab"]
+    for age, f in enumerate(files):
+        with f.open("wb") as h:
+            h.truncate(700 * 1048576)
+        os.utime(f, (time.time() - age, time.time() - age))
+    assert S.collect_over_cap(tmp_path, files[0].name) == []
+    assert S.collect_over_cap(tmp_path, files[1].name) == []
+
+
 def test_a_total_size_cap_removes_oldest_first(log, repo, cfg, monkeypatch):
     log.append("lesson.recorded", "L1", {"title": "Alpha", "rule": "alpha"})
     monkeypatch.setenv("DDFLOW_INDEX_GC", "0")
