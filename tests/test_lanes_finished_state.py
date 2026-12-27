@@ -128,7 +128,8 @@ def test_b6416ba95fb_later_lane_activity_invalidates_an_older_run_end():
     g = _ended_run()
     g.add("lane.blocked", "G", "rec-a", T0 + 10, detail="waiting for a live holder")
     lane = next(ln for ln in _lanes(g) if ln.name == "rec-a")
-    assert lane.state == S.WAIT_GLOB and lane.end_class == ""
+    # L is done, so the queue's stall is not this lane's wait (LR-lane-reporting)
+    assert lane.state == S.IDLE and lane.end_class == ""
     assert lane.stalls
 
 

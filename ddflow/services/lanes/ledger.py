@@ -457,12 +457,19 @@ def _free(
     ready = tuple(i.id for i in plan.ready)
     if ready and _heard_from(cfg, quiet):
         return Lane(state=S.IDLE_READY, ready=ready, **base)
+    return _blocked_free(f.item, st, plan, base)
+
+
+def _blocked_free(item: str, st: State, plan: Plan, base: dict[str, Any]) -> Lane:
+    """A free lane with nothing offered: what of the queue's blocked items is ITS wait."""
     stalls = _stalls(st, plan)
-    own = tuple(s for s in stalls if s.item == f.item)
-    if own:  # the queue's other blocked items are not this lane's wait
+    # A lane that never held an item looks for work, so the queue's blocked items are why it
+    # has none; one that did waits only for its own, never for somebody else's.
+    own = tuple(s for s in stalls if not item or s.item == item)
+    if own:
         who = ", ".join(sorted({s.holder for s in own if s.holder}))
         return Lane(state=S.WAIT_GLOB, stalls=own, detail=f"blocked by {who}", **base)
-    deps = [b for b in plan.blocked if b.reason == "deps" and b.item == f.item]
+    deps = [b for b in plan.blocked if b.reason == "deps" and (not item or b.item == item)]
     if deps:
         d = deps[0]
         return Lane(state=S.WAIT_DEP, detail=f"{d.item}: {d.detail}", **base)

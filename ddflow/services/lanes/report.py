@@ -75,7 +75,7 @@ def _lane_steps(own: _Own, lanes: dict[str, Any], limit: int) -> int:
             it = ctx.st.items.get(r["item"])
             derived = (
                 it is not None
-                and not in_flight.get(r["name"])
+                and not in_flight.get((r["name"], r["item"]))
                 and r["step"] == next_gate(it, ctx.cfg)
             )
             if derived and it.id not in own.read and len(own.read) >= limit:
