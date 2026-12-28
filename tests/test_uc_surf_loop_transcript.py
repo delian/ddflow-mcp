@@ -14,6 +14,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from _cli_helpers import one_parser
 from conftest import append_config, run_cli, write_config
 
 from ddflow.infra.log import EventLog
@@ -309,6 +310,7 @@ def test_the_loop_cli_transcript_is_unchanged(repo, monkeypatch):
     # this process and the children alike, whatever terminal runs pytest.
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
+    one_parser(monkeypatch)
     got = [[list(w), c, o, e] for (w, c, o, e) in transcript(repo)]
     _agree(repo)
     want = json.loads(EXPECTED.read_text("utf-8"))
