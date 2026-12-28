@@ -8,6 +8,10 @@ lists the knobs in `Config`'s field order, not in the order these modules are im
 
 from __future__ import annotations
 
+# First: it stamps the code on disk, before any of it is imported here.
+from . import _loaded  # noqa: F401
+
+# isort: split
 import importlib
 import sys
 from types import ModuleType
