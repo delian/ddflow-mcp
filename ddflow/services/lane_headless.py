@@ -271,9 +271,7 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
     if isinstance(identity, Result):
         return identity
     env.update(identity)
-    # the lane's HOME is private, so the operator's is named apart: what a `~` transcript root means
-    if operator := operator_home():
-        env[OPERATOR_HOME_ENV] = operator
+    _name_operator_home(env)
     try:  # host-wide locks stay the host's (`hoststate`)
         env[HOST_STATE_ENV] = str(state_home())
     except RuntimeError as e:  # a lane would lock under its private HOME, seen by nobody
@@ -294,6 +292,13 @@ def _given_env(
     return env
 
 
+def _name_operator_home(env: dict[str, str]) -> None:
+    """The lane's HOME is private, so the operator's is named apart: what a `~` means in a transcript
+    root and in a reviewer's key file."""
+    if operator := operator_home():
+        env[OPERATOR_HOME_ENV] = operator
+
+
 def _private_home(env: dict[str, str], spec: LaunchSpec, home: Path) -> None:
     """Point ``env`` at the lane's private home. Called last: nothing in the spec may point the
     lane back at the real home."""
@@ -305,12 +310,13 @@ def _private_home(env: dict[str, str], spec: LaunchSpec, home: Path) -> None:
 def preview_env(spec: LaunchSpec, environ: Mapping[str, str]) -> dict[str, str]:
     """The environment a lane started from ``spec`` by a launcher whose environment is
     ``environ`` would hand its children, without starting it and without writing a file: what a
-    check made BEFORE the launch must judge (a tool's route, a key variable). The same two steps
-    as the start itself; left out are the git identity and the host-state variables, which no
-    gate route reads. It holds the lane's secrets, so it is passed to a child process and never
+    check made BEFORE the launch must judge (a tool's route, a key variable, a key file). The same
+    steps as the start itself; left out are the git identity and the host-state directory, which
+    no gate route reads. It holds the lane's secrets, so it is passed to a child process and never
     printed or stored."""
     keys = {child: environ[src] for child, src in spec.env.items() if src in environ}
     env = _given_env(spec, keys, {n: environ[n] for n in spec.pass_env if n in environ})
+    _name_operator_home(env)
     if spec.home is not None:
         _private_home(env, spec, spec.home)
     return env
