@@ -18,6 +18,9 @@ _TIME = re.compile(
 #: A test's id or name, a file: it may hold any word.
 _ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b|\b\w*_\w+")
 
+#: What a failure quotes is a value it compared, not what happened to the test.
+_QUOTED = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`\n]*`""")
+
 
 def _of_time(text: str) -> bool:
     return bool(_TIME.search(_ID.sub(" ", text)))
@@ -25,4 +28,4 @@ def _of_time(text: str) -> bool:
 
 def another_kind(bug_text: str, failure: str) -> bool:
     """Is exactly one of the two about running out of time? An unknown ``failure`` ("") is no other kind."""
-    return bool(failure) and _of_time(bug_text) != _of_time(failure)
+    return bool(failure) and _of_time(bug_text) != _of_time(_QUOTED.sub(" ", failure))

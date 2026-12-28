@@ -37,6 +37,7 @@ def named(repo):
         (SLOW_BUG, TIMEOUT, True),
         (f"{ID} fails on main: a wrong assertion", TIMEOUT, False),
         (f"{ID} fails on main: a wrong assertion", ASSERTION, True),
+        (SLOW_BUG, "AssertionError: assert 'request timed out' == 'ok'", False),
         (SLOW_BUG, "", True),  # what failed is not known: naming the test has to do
     ],
 )
