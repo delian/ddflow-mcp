@@ -87,9 +87,14 @@ def test_a_failure_after_the_ci_run_is_run_again_not_covered(tree, monkeypatch):
 
 @pytest.mark.parametrize(
     ("then", "scope"),
-    [("unavailable", "selected"), ("passed", "covered"), ("partial", "covered")],
+    [
+        ("unavailable", "selected"),
+        ("skipped", "selected"),
+        ("passed", "covered"),
+        ("partial", "covered"),
+    ],
 )
-def test_a_retry_that_could_not_run_does_not_settle_the_failure(tree, monkeypatch, then, scope):
+def test_a_retry_that_ran_nothing_does_not_settle_the_failure(tree, monkeypatch, then, scope):
     failed, retry = _unit(failed_tests=[BAD]), _unit(then, at="2026-12-24T07:40:00Z")
     sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=retry, before=[failed, retry])
     assert sc.scope == scope, sc
@@ -110,7 +115,8 @@ def test_a_failure_runs_again_beside_the_tests_ci_left_out(tree, monkeypatch):
 @pytest.mark.parametrize(
     "ev",
     [{}, {"failed_tests": [BAD], "failed_tests_more": 7}, {"failed_tests": GONE},
-     {"failed_tests": [BAD], "failed_tests_more": GONE}],
+     {"failed_tests": [BAD], "failed_tests_more": GONE},
+     {"failed_tests": [BAD], "command": "pytest -x tests"}],
 )  # fmt: skip
 def test_a_failure_nobody_can_name_in_full_asks_for_a_new_ci(tree, monkeypatch, ev):
     sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=_unit(**ev))
@@ -140,6 +146,7 @@ PRE_PUSH = "pre-commit run --hook-stage pre-push --all-files"
     [
         ({"lint": True, "unit tests (CI)": True}, PRE_PUSH, "full", True),
         ({"lint": True}, PRE_PUSH, "full", False),  # skipped: it is not in the list
+        ({"attest dependencies": True, "latest schema": True}, PRE_PUSH, "full", False),
         ({"lint": True, "unit tests (CI)": False}, PRE_PUSH, "full", False),
         ({"unit tests (CI)": True}, "make check", "full", False),
         ({"unit tests (CI)": True}, PRE_PUSH, "selected", False),

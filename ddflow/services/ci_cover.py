@@ -6,11 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..core.blobref import Unavailable
 from ..core.bookkeeping import is_state
 from ..infra import worktree as W
 from . import gates as G
 from . import logblobs as LB
-from .testselect import Selected, run_command
+from .testselect import Selected, fail_fast, run_command
 from .unit_scope import Scope
 
 GATE = "unit_tests"
@@ -20,7 +21,7 @@ def _known(evidence: Any, key: str, kind: type) -> Any:
     """``evidence[key]`` read back, or an empty ``kind`` when it is absent, unreadable (its blob is
     gone: `Unavailable` is a text saying so, never a value) or anything else than ``kind``."""
     got = LB.value(evidence, key)
-    return got if isinstance(got, kind) else kind()
+    return got if isinstance(got, kind) and not isinstance(got, Unavailable) else kind()
 
 
 def ran_here(it: Any, tree: Path, *, clean: bool = True) -> bool:
@@ -58,22 +59,28 @@ def suite_ran(it: Any) -> bool:
 
 
 def _unsettled(it: Any) -> Any:
-    """The gate's last failure that no later run has answered, or None. A run that could not finish
-    (`unavailable`) answers nothing, so the failure before it stands."""
+    """The gate's last failure with no pass after it, or None: a run that could not finish, a skip and a
+    partial one do not say that what failed passes now."""
     runs = [r for r in getattr(it, "gate_history", None) or () if r.gate == GATE]
     now = (getattr(it, "gates", None) or {}).get(GATE)
     for run in reversed([*runs, *([now] if now is not None else [])]):
         if run.outcome == "failed":
             return run
-        if run.outcome in ("passed", "partial", "skipped"):
+        if run.outcome == "passed":
             return None
     return None
 
 
-def _failed_ids(evidence: dict[str, Any]) -> list[str]:
-    """The failing tests a run recorded; none when it left some out, or the list cannot be read."""
+def _failed_ids(evidence: dict[str, Any], command: str, tree: Path) -> list[str]:
+    """The failing tests a run recorded; none when it stopped at the first ones or left some out, or
+    the list cannot be read."""
     more = LB.value(evidence, "failed_tests_more")
-    return [] if more else [str(t) for t in _known(evidence, "failed_tests", list)]
+    ran = _known(evidence, "command", str) or command
+    return (
+        []
+        if more or fail_fast(ran, root=tree)
+        else [str(t) for t in _known(evidence, "failed_tests", list)]
+    )
 
 
 def _newer_failure(scope: Scope, it: Any) -> tuple[str, Any]:
@@ -98,7 +105,7 @@ def failed_since(scope: Scope, it: Any, command: str, tree: Path) -> Scope:
     rests_on, unit = _newer_failure(scope, it)
     if unit is None:
         return scope
-    ids = _failed_ids(unit.evidence or {})
+    ids = _failed_ids(unit.evidence or {}, command, tree)
     why = f"this gate failed after the run that would cover it ({rests_on})"
     held = {t.path for t in scope.tests}
     again = [t for t in ids if t not in held and t.split("::")[0] not in held]
