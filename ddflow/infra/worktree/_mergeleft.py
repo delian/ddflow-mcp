@@ -489,7 +489,7 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    behind, unknown = (found - set(same) for found in MB.fell_behind(tree))
+    behind, unknown = (found - set(same) for found in MB.fell_behind(tree, staged))
     known = staged - {*same, *behind, *unknown}
     edited = [p for p in mine if p in known]
     other = sorted(known - set(mine))

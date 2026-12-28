@@ -42,25 +42,26 @@ def _raw(tree: Path, verb: str, *args: str) -> list[Entry] | None:
 
 def _on_disk(tree: Path, paths: list[str]) -> dict[str, str]:
     """path -> the blob git would store for it now; "" for no file. One git cannot hash is left out."""
-    there = [p for p in paths if (tree / p).exists() or (tree / p).is_symlink()]
-    plain = [p for p in there if "\n" not in p and (tree / p).is_file() and not (tree / p).is_symlink()]  # fmt: skip
-    found = {p: "" for p in paths if p not in set(there)}
+    there = {p for p in paths if (tree / p).exists() or (tree / p).is_symlink()}
+    plain = {p for p in there if "\n" not in p and (tree / p).is_file() and not (tree / p).is_symlink()}  # fmt: skip
+    found = {p: "" for p in paths if p not in there}
     if plain:
-        names = "\n".join(plain).encode("utf-8", "surrogateescape")
+        asked = sorted(plain)
+        names = "\n".join(asked).encode("utf-8", "surrogateescape")
         said = _W.git(tree, "hash-object", "--stdin-paths", input=names)
         if said.ok:
-            found |= dict(zip(plain, said.out.split(), strict=True))
-    odd = {p: _disk_blob(tree, p) for p in there if p not in set(plain)}  # a link, a line break
+            found |= dict(zip(asked, said.out.split(), strict=True))
+    odd = {p: _disk_blob(tree, p) for p in there - plain}  # a link, a line break
     return found | {p: blob for p, blob in odd.items() if blob}
 
 
-def _staged(tree: Path) -> dict[str, tuple[str, str]]:
+def _staged(tree: Path) -> dict[str, tuple[str, str]] | None:
     """path -> the blobs (HEAD's, the index's; "" for none) of what is staged, but for a changed mode
-    and an open conflict: those are somebody's."""
+    and an open conflict: those are somebody's. None when git could not say."""
     listed = _raw(tree, "diff", "--cached")
     unmerged = _W.git(tree, "diff", "--name-only", "--diff-filter=U", z=True).paths()
     if listed is None or unmerged is None:
-        return {}  # the caller's own listing says what is staged
+        return None
     return {
         path: (old if old_mode != _NONE else "", new if new_mode != _NONE else "")
         for old_mode, new_mode, old, new, path in listed
@@ -68,10 +69,12 @@ def _staged(tree: Path) -> dict[str, tuple[str, str]]:
     }  # fmt: skip
 
 
-def fell_behind(tree: Path) -> tuple[set[str], set[str]]:
-    """The staged paths that nobody staged (something moved HEAD and the file and left the index),
+def fell_behind(tree: Path, listed: set[str]) -> tuple[set[str], set[str]]:
+    """Those of the staged paths ``listed`` that nobody staged (something moved HEAD and the file and left the index),
     and those of which that is not known. A version that was never committed is somebody's."""
     staged = _staged(tree)
+    if staged is None:
+        return set(), set(listed)
     disk = _on_disk(tree, sorted(staged))
     unknown = set(staged) - set(disk)
     same = {p for p, blob in disk.items() if blob == staged[p][0]}
