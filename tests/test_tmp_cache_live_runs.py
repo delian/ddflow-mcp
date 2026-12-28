@@ -1,0 +1,96 @@
+"""The shared package caches are not emptied under a run (B-cache-trim-removes-running-ci-hook-envs): a ci run
+of another lane has its pre-commit environments there, and failed after a whole suite without them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import proc
+from ddflow.config import Config
+from ddflow.services import tmproot as TR
+from ddflow.services.ci import scratch
+
+
+@pytest.fixture
+def full(tmp_path):
+    """A project whose cache is past its cap: (repo, cfg, a tool in the cache)."""
+    repo, cfg = tmp_path / "proj", Config()
+    cfg.tmp.cache_max_bytes = 10
+    tool = TR.shared_root(repo, cfg) / "cache" / "xdg" / "pre-commit" / "tool"
+    tool.parent.mkdir(parents=True)
+    tool.write_bytes(b"x" * 100)
+    return repo, cfg, tool
+
+
+def _ci_run(repo: Path, cfg: Config, owner: str) -> Path:
+    tree = TR.lane_dir(repo, cfg, "other", create=True) / f"{scratch.SCRATCH_PREFIX}abc"
+    tree.mkdir()
+    marker = scratch.owner_marker(tree)
+    marker.write_text(owner + "\n", encoding="utf-8")
+    return marker
+
+
+def test_a_live_ci_run_of_another_lane_keeps_its_tools(full):
+    repo, cfg, tool = full
+    marker = _ci_run(repo, cfg, scratch.owner_line())
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
+    assert "other/ddflow-ci.abc" in warnings[0] and "kept" in warnings[0], warnings
+    marker.unlink()
+    assert TR.trim_cache(repo, cfg, []) == 100 and not tool.exists(), "emptied once it ended"
+
+
+def test_so_does_a_live_test_run(full):
+    repo, cfg, tool = full
+    run = TR.lane_dir(repo, cfg, "other", create=True) / "pytest-of-me" / "pytest-0"
+    run.mkdir(parents=True)
+    mark = run / f"{TR.RUN_MARK}{proc.current_pid()}"
+    mark.write_text("", encoding="utf-8")
+    assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
+    mark.unlink()
+    assert TR.trim_cache(repo, cfg) == 100 and not tool.exists()
+
+
+@pytest.mark.parametrize(
+    ("owner", "kept"),
+    [
+        ("999999999 1", False),  # nobody has that pid
+        (f"{proc.current_pid()} 1", False),  # its pid went to another process
+        ("not a pid", True),  # unjudgeable: nothing is taken from a run that may be alive
+    ],
+    ids=["no such process", "another process", "unjudgeable"],
+)
+def test_a_run_that_is_gone_keeps_nothing(full, owner, kept):
+    repo, cfg, tool = full
+    _ci_run(repo, cfg, owner)
+    TR.trim_cache(repo, cfg)
+    assert tool.exists() is kept
+
+
+def test_a_run_that_starts_while_the_old_cache_is_removed_keeps_what_it_makes(full, monkeypatch):
+    """Removing can take long; the names are free before it begins."""
+    repo, cfg, tool = full
+    real, new = TR.IFS.rmtree_owned, []
+
+    def slow(child):
+        tool.parent.mkdir(parents=True)
+        tool.write_bytes(b"new")
+        new.append(tool)
+        real(child)
+
+    monkeypatch.setattr(TR.IFS, "rmtree_owned", slow)
+    TR.trim_cache(repo, cfg)
+    assert new and tool.read_bytes() == b"new"
+    assert [p.name for p in (TR.shared_root(repo, cfg) / "cache").iterdir()] == ["xdg"]
+
+
+def test_what_a_cut_short_trim_left_aside_goes_with_the_next(full):
+    from ddflow.services import tmpcache as TC  # new with the fix: the others run without it
+
+    repo, cfg, tool = full
+    cache = TR.shared_root(repo, cfg) / "cache"
+    TC.move_aside(cache)
+    assert not tool.exists() and TC.set_aside(cache), "moved, not removed yet"
+    assert TR.trim_cache(repo, cfg) == 100 and not list(cache.iterdir())

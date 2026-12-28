@@ -34,6 +34,7 @@ from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
+from . import tmpcache as TC
 from . import tmpspill as TS
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
     _RUN_DIR,
@@ -602,7 +603,9 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
-    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp.
+    emptied, never a reason to refuse work -- but not under a ci or test run of any lane, which has its
+    tools in it (`tmpcache`): it is then kept, said in ``warnings``, and emptied by the next call that
+    finds none. Nothing with the caches off or on the system temp.
 
     Other lanes write the cache while it is measured, so the measurement is best effort: entries
     that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
@@ -617,12 +620,18 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    try:
-        children = sorted(cache.iterdir())
-    except FileNotFoundError:
-        return got.bytes
+    if user := TC.user_of(
+        cache.parent, lambda lane: [d for d in _pytest_runs(lane)[0] if run_in_progress(d)]
+    ):
+        if warnings is not None:
+            warnings.append(
+                f"the temporary cache holds {got.bytes} bytes, past [tmp].cache_max_bytes, and is kept "
+                f"while a run uses it ({user})"
+            )
+        return 0
+    TC.move_aside(cache)
     hard: OSError | None = None
-    for child in children:
+    for child in TC.set_aside(cache):
         try:
             IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
                 missing_ok=True
@@ -636,6 +645,7 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
                 warnings is not None
             ):  # a writer refilled it while it was emptied: trimmed next run
                 warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
+    TC.sweep(cache)
     if hard is not None:  # after every child was tried, so one bad child never spares the rest
         raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
     return got.bytes
