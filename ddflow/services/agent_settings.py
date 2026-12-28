@@ -13,6 +13,7 @@ and no new port is introduced.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -53,19 +54,35 @@ def absolute(path: Path) -> Path:
     return Path(posixpath.normpath(Path(path).absolute()))
 
 
-def guarded(root: Path | None, home: Path) -> Guarded:
-    """The settings of the project at ``root`` (None: outside any) and of ``home``."""
-    root, home = root and absolute(root), absolute(home)
-    project = [p for p in _named() if not p.startswith("~/")]
-    user = [p for p in project if "/" in p and p.startswith(".")]
-    user = [p for p in user if p.split("/", 1)[0] not in _more()["project_only"]]
-    user += [p[2:] for p in _named() if p.startswith("~/")] + list(_more()["home"])
-    every = [(p, root / p) for p in project] if root else []
-    every += [(p, home / p) for p in user]
+def record_of(root: Path) -> Path:
+    """Where `agent_settings_record` keeps what is settled: not settings, and guarded with them."""
+    return absolute(root) / ".ddflow" / "local" / "agent-settings-record.json"
+
+
+def guarded(root: Path | None, home: Path | None) -> Guarded:
+    """The settings of the project at ``root`` (None: outside any) and of ``home`` (None: only the
+    project's)."""
+    every = [*_below(root, _project()), *_below(home, _user())]
+    own = (record_of(root),) if root else ()
     return Guarded(
-        tuple(at for p, at in every if not p.endswith("/")),
+        tuple(at for p, at in every if not p.endswith("/")) + own,
         tuple(at for p, at in every if p.endswith("/")),
     )
+
+
+def _below(base: Path | None, names: Iterable[str]) -> list[tuple[str, Path]]:
+    return [(p, absolute(base) / p) for p in names] if base else []
+
+
+def _project() -> list[str]:
+    return [p for p in _named() if not p.startswith("~/")]
+
+
+def _user() -> list[str]:
+    """What the home folder holds of it: the twins of the project's, and what lies only there."""
+    twins = [p for p in _project() if "/" in p and p.startswith(".")]
+    twins = [p for p in twins if p.split("/", 1)[0] not in _more()["project_only"]]
+    return [*twins, *(p[2:] for p in _named() if p.startswith("~/")), *_more()["home"]]
 
 
 def guards(path: Path, root: Path, home: Path) -> bool:

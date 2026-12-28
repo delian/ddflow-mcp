@@ -4,14 +4,11 @@ An agent is **data**: one descriptor file, `ddflow/harnesses/<id>.toml`. No Pyth
 for an agent whose hooks fit an existing style. The README's table of supported agents
 (`README/agents`) is rendered from the descriptors, so a new file adds its row.
 
-You finish with four things. `tests/test_harness_conformance.py` checks the descriptor, the
-fixtures and the hooks with no new test, and `tests/test_harness_registry.py` checks that the
-delta file exists:
-
-1. a descriptor, with every fact either stated, or marked absent, or left out (not verified);
-2. payload fixtures for each hook event the agent sends;
-3. a delta note: the file the descriptor's `delta` names (it already ends in `.md`), under `ddflow/templates/drivers/deltas/`;
-4. one passing conformance run for the new id.
+You finish with the [checklist](#checklist) below: a descriptor with every fact stated, marked
+absent or left out (not verified), a payload fixture for each hook event the agent sends, the delta
+note its `delta` names, and one passing conformance run. `tests/test_harness_conformance.py` checks
+the descriptor, the fixtures and the hooks with no new test, `tests/test_harness_registry.py` that
+the delta file exists.
 
 ## The three-valued rule
 
@@ -107,7 +104,10 @@ What each section is for:
 
 Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) produces one final stop-and-report, then nothing; an ended item stops without a final message. User-run sessions keep plain behaviour; all continuation mechanisms share `core.continuation`.
 
-Holder-less blockers latch for every writer (B-continuation-latch-authorship-unchecked): they are queue state, not authorization; hiding one would let the lane continue blocked work indefinitely. Other holders are ignored unless the lane wrote the event. The final report hands resumption to the launching controller, and an unblock/resume re-arms the latch; no controller stamp is needed.
+A blocker with no holder counts for every writer (B-continuation-latch-authorship-unchecked): it is
+queue state, not authorization, and hiding one would let the lane go on with blocked work. Other
+holders are ignored unless the lane wrote the event. The final report hands resumption to the
+launching controller; an unblock or resume re-arms the latch.
 
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and
