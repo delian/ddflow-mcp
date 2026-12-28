@@ -284,7 +284,6 @@ def test_a_lane_that_only_ever_heartbeats_is_said_to(log, cfg):
 
 
 def test_a_pause_leaves_no_lease_so_a_paused_ask_is_still_shown(repo):
-    run_cli(repo, "init")
     run_cli(repo, "task", "add", "X", "--title", "X fixture", "--globs", "f.py")
     assert run_cli(repo, "claim", "X", "--no-worktree", agent="holder")[0] == 0
     assert run_cli(repo, "pause", "X", "--note", "waiting", agent="holder")[0] == 0

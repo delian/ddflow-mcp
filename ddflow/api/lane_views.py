@@ -108,7 +108,9 @@ def _lead_outcome(
 ) -> O.Outcome:
     """`view=lead`: the summary text (the lanes are in ``data``), exit 2 with no lanes, else ok."""
     data.update(roster.counts())
-    data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    data["not_visible"] = NOT_VISIBLE
+    lead = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    data["text"] = f"{lead}\n{NOT_VISIBLE}"
     if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
@@ -542,10 +544,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     roster = LN.select_roster(ledger, cfg, show_all=show_all)
     data["lanes"] = lane_rows(roster.shown, cfg, at, show_all)
     if view == "lead":
-        lead = _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
-        lead.data["not_visible"] = NOT_VISIBLE
-        lead.data["text"] += f"\n{NOT_VISIBLE}"
-        return lead
+        return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
     data["not_visible"] = NOT_VISIBLE
