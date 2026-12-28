@@ -14,6 +14,7 @@ from ...core.model import OUTCOME_MARK, Item, State
 from .. import gate_accept as GA
 from .. import logblobs as LB
 from ..docsonly import pipeline_by_diff
+from .deferred_outcome import settled_by_run
 from .defs import GateDef, pipeline_for, required_gates
 from .evidence import (
     TreeEntries,
@@ -400,8 +401,7 @@ def status(
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
     unavail = _with_outcome(rows, "unavailable", "partial")
     partial = _with_outcome(rows, "partial")
-    skipped = _with_outcome(rows, "skipped")
-    current = next((g for g in gates if not settled[g]), "")
+    current = next((g for g in gates if not settled[g] and not settled_by_run(cfg, it, g)), "")
     complete = all(settled.values())
     return GateStatus(
         item=item_id,
@@ -411,7 +411,7 @@ def status(
         blocked_by=blocked,
         unavailable=unavail,
         partial=partial,
-        skipped=skipped,
+        skipped=_with_outcome(rows, "skipped"),
         complete=complete,
         rows=rows,
         silent=[g for g, o in rows if not o and g not in na],
