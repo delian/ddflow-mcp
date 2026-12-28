@@ -238,7 +238,7 @@ def test_a_ticket_removed_between_the_stat_and_the_lock_is_not_brought_back(tmp_
 
 def _race_once(queue: Path) -> list[str]:
     queue.mkdir()
-    (queue / "00000000000000000001-agent_a.parked").write_text("")
+    (queue / f"00000000000000000001-{TK.key('agent-a')}.parked").write_text("")
     barrier = threading.Barrier(2)
     names: list[str] = []
 
@@ -257,7 +257,7 @@ def _race_once(queue: Path) -> list[str]:
 def test_two_retries_racing_in_threads_take_a_parked_ticket_once(tmp_path):
     for round_ in range(40):
         names = _race_once(tmp_path / f"q{round_}")
-        kept = [n for n in names if n == "00000000000000000001-agent_a.ticket"]
+        kept = [n for n in names if n == f"00000000000000000001-{TK.key('agent-a')}.ticket"]
         assert len(names) == 2 and len(kept) == 1, names  # one wins the place, one queues anew
 
 
@@ -363,3 +363,16 @@ def test_an_expired_held_parked_ticket_unlinked_after_the_open_is_not_counted(
         os.utime(parked, (old, old))
         monkeypatch.setattr(SL.fsio, "file_lock", unlink_after_the_open)
         assert TK.live(queue, 120, 120) == []
+
+
+@pytest.mark.parametrize(
+    "one, other", [("a b", "a-b"), ("x" * 90 + "1", "x" * 90 + "2")], ids=["characters", "length"]
+)
+def test_a_parked_place_goes_back_to_its_own_holder_only(tmp_path, one, other):
+    queue = tmp_path / "queue"
+    with TK.Ticket(queue, one, 120) as first:
+        first.park = True
+    with TK.Ticket(queue, other, 120) as stranger:
+        assert stranger.name != first.name
+        with TK.Ticket(queue, f"{one} (pid 7)", 120) as again:  # a retry, another process
+            assert again.name == first.name

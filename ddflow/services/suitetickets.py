@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core.digest import content_digest
 from ..infra import fsio
 from . import suitequeue as SQ
 
@@ -79,7 +80,8 @@ def live(queue: Path, stale_s: float, grace_s: float, mine: str = "") -> list[st
 
 def key(holder: str) -> str:
     holder = re.sub(r"\s*\(pid \d+\)", "", holder)  # a retry is another process: same place
-    return "".join(c if c.isalnum() else "_" for c in holder)[:80]
+    shown = "".join(c if c.isalnum() else "_" for c in holder)[:80]
+    return f"{shown}_{content_digest(holder, length=8)}"  # two holders may read alike when cut
 
 
 def _parked_for(queue: Path, key: str, grace_s: float) -> Path | None:

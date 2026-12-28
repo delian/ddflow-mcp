@@ -130,7 +130,9 @@ def test_the_give_up_after_the_extended_wait_parks_the_ticket(tmp_path, monkeypa
         with pytest.raises(SL.SuiteBusy):
             with SL.hold(cfg, "second", tmp_path, wait_s=0.6, say=lambda _t: None):
                 raise AssertionError("the holder never freed the slot")
-        assert list(queue.glob("*-second.parked")), "the give-up did not park the ticket"
+        assert list(queue.glob(f"*-{TK.key('second')}.parked")), (
+            "the give-up did not park the ticket"
+        )
 
 
 def test_a_waiter_that_reaches_the_head_restarts_its_wait_budget(tmp_path, monkeypatch):
