@@ -9,10 +9,13 @@ from types import SimpleNamespace as NS
 import pytest
 from helpers import git as _git
 
+from ddflow.api.gates import _run as RUN
+from ddflow.api.gates import _suite_left as LEFT
 from ddflow.config import Config
 from ddflow.core import blobref as BR
 from ddflow.core.model import GateRecord, GateRun, Item
 from ddflow.services import ci_scope as CS
+from ddflow.services import gate_accept as GA
 from ddflow.services import testscope as TSC
 from ddflow.services.ci import runner as CR
 from ddflow.services.gates import tree_identity
@@ -171,6 +174,69 @@ def test_a_summary_that_cannot_be_read_shows_no_suite_run(tree, monkeypatch):
     assert _scope(tree, monkeypatch, ci=ci).scope != "covered"
     ci.evidence["summary"] = ["3 passed in 1s"]
     assert _scope(tree, monkeypatch, ci=ci).scope == "covered"
+
+
+# --- a whole suite that failed only where the base fails -----------------------------------------
+
+
+def _red_ci(repo, *, scope="full", red=True, **more) -> GateRecord:
+    ci = _ci(repo, "partial", scope=scope, **more)
+    ci.reason = f"baseline-red: {BAD}, bug B1"
+    auto = {"accepted": True, "ids": [BAD]}
+    ci.evidence |= {"summary": ["1 failed, 9 passed in 2s"], "failed_tests": [BAD],
+                    "baseline": {"red": red, "ids": [BAD], "bug": "B1", "auto": auto}}  # fmt: skip
+    return ci
+
+
+def test_a_whole_suite_red_only_as_the_base_is_not_run_again(tree, monkeypatch):
+    sc = _scope(tree, monkeypatch, ci=_red_ci(tree))
+    assert sc.scope == "covered" and sc.covered_by.startswith("ci full run") and not sc.command, sc
+    assert sc.red.startswith("baseline-red") and sc.evidence()["baseline"]["red"] is True, sc
+
+
+@pytest.mark.parametrize("ci", [{"scope": "selected"}, {"red": False}, {"summary": GONE}])
+def test_any_other_partial_ci_still_leaves_tests_to_run(tree, monkeypatch, ci):
+    gone = ci.pop("summary", None)
+    record = _red_ci(tree, **ci)
+    if gone:
+        record.evidence["summary"] = gone
+    sc = _scope(tree, monkeypatch, ci=record)
+    assert sc.scope != "covered" and not getattr(sc, "red", ""), sc
+
+
+def test_a_failure_newer_than_it_is_run_again_all_the_same(tree, monkeypatch):
+    other = "tests/test_z.py::test_z"
+    sc = _scope(tree, monkeypatch, ci=_red_ci(tree), unit=_unit(failed_tests=[other]))
+    assert sc.scope == "selected" and other in sc.command and not sc.red, sc
+
+
+def test_nor_does_it_cover_a_tree_that_changed_since(tree, monkeypatch):
+    ci = _red_ci(tree)
+    (tree / "code.py").write_text("A = 3\n")
+    _git(tree, "commit", "-qam", "more work")
+    assert _scope(tree, monkeypatch, ci=ci).scope != "covered"
+
+
+def test_the_gate_is_then_partial_as_ci_is_and_never_passed(tree, monkeypatch):
+    """It is accepted, or not, on the measurement ci made."""
+    kept = []
+    monkeypatch.setattr(LEFT.R, "record_measured", lambda *a, **k: kept.append((a[5], k)))
+    told = []
+    monkeypatch.setattr(LEFT, "notify_auto", lambda *a: told.append((len(kept), *a[1:])))
+    sc = _scope(tree, monkeypatch, ci=_red_ci(tree))
+    out = RUN._covered_by_ci(
+        NS(agent_id="me"), Config(), tree, NS(id="T1"), "unit_tests", tree, sc, [], False
+    )
+    assert [o for o, _ in kept] == ["partial"] and out.data["outcome"] == "partial", out
+    assert told == [(1, "me", "T1", "unit_tests")], (
+        "its automatic acceptance is told, once recorded"
+    )
+    assert out.exit == 2 and kept[0][1]["reason"].startswith("baseline-red"), kept
+    it = Item(id="T1", kind="task", title="t", fixes=[], base="main")
+    it.gates["unit_tests"] = GateRecord(
+        "unit_tests", outcome="partial", evidence=kept[0][1]["evidence"]
+    )
+    assert GA.auto_ids(it, "unit_tests", Config()) == [BAD]
 
 
 # --- the tree ci tested ------------------------------------------------------------------------

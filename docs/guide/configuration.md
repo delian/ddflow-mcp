@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1285 knobs across 110 sections, every one documented in place and listed, with its default
+1286 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -36,7 +36,8 @@ request or writes claim refs -- that happens only when someone sets it correctly
 rule outranks strictness: a typo in a deliberately set `pr` or `remote` loosens approval
 or claim exclusivity until it is fixed, and `doctor` names it (`KNOB_OUTWARD` lists each
 knob's outward values). From the environment it is refused, and so
-is a typo in ddflow's own source tree, where the config and the code are one commit. `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
+is a typo in ddflow's own source tree, where the config and the code are one commit (a process already
+running when either changed, as under a merge, warns and goes on; the next one refuses it). `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
 value of a known one (exit 3, naming the key) outright, before writing. A map or list knob (`list[str]`, `dict[str, str]`) given by environment as JSON
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.
@@ -208,8 +209,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=fa729b4d2050 -->
-<details><summary>All 1285 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=7610c1526e5d -->
+<details><summary>All 1286 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1203,6 +1204,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `schedule.bug_priority` | `10` |  |
 | `schedule.dx_tags` | `["dx"]` |  |
 | `schedule.dx_id_prefix` | `"DX-"` |  |
+| `schedule.blocked_after_s` | `600` |  |
 | `schedule.resources` | `[]` |  |
 | `schedule.repos` | `[]` |  |
 | `scheduler.tick` | `"lazy"` | `lazy` \| `off` |

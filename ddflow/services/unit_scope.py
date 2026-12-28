@@ -27,6 +27,8 @@ class Scope:
     #: The whole suite is what this would run only because the item's ci gate has not passed
     #: on this tree: the gate refuses and says to rerun ci (B9de2a7dc3e).
     needs_ci: bool = False
+    #: Why the covering ci run is partial (red only where the base is): the gate it covers is, too.
+    red: str = ""
     #: extra evidence keys of a covered scope (the run that covered it)
     via: dict[str, object] = field(default_factory=dict)
     #: The tests here stand in for a whole suite nobody asked for: a pass is PARTIAL, the whole

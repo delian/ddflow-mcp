@@ -13,6 +13,7 @@ from ..services import baseline_summary as BSUM
 from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
+from ..services.baseline_owner import another_kind
 from ..services.bug_globs import exercised_scope
 from ..services.ci import tree_guards as TG
 from ..services.gates import baseline as BL
@@ -20,6 +21,7 @@ from ..services.gates import baseline_red as BR
 from ..services.gates.defs import load_gates
 from . import gate_passed_failures as PF
 from ._base import _load
+from ._dedupe import Answer
 from .knowledge.bugs import bug_found
 
 
@@ -71,10 +73,11 @@ def apply(  # noqa: PLR0913, PLR0917
     if unran := _guards_unran(gate, ev):
         ev["reason"] = unran
         return result, unran
-    bug = _linked(repo, agent, ids)
+    sigs = BR._failure_sigs(seen)
+    bug = _linked(repo, agent, ids, sigs)
     if not bug:
-        new_ids = _unowned(repo, agent, ids)
-        bug = _file(repo, agent, it.id, gate, new_ids, found)
+        new_ids = _unowned(repo, agent, ids, sigs)
+        bug = _file(repo, agent, it.id, gate, new_ids, found, _mentions(repo, agent, new_ids))
     found["bug"] = bug
     found["auto"] = BL.auto_decision(cfg, cwd or repo, base, ids, found, TSC.limits(cfg))
     reason = BR.reason_text(ids, bug)
@@ -225,8 +228,11 @@ def _always_unran(scope: dict[str, Any]) -> str:
 
 
 def _file(
-    repo: Path, agent: str, item: str, gate: str, ids: list[str], found: dict[str, Any]
-) -> str:
+    repo: Path, agent: str, item: str, gate: str, ids: list[str], found: dict[str, Any],
+    mentioned: str = "",
+) -> str:  # fmt: skip
+    """File the bug of ``ids``; its id, or "" with why in ``found``. ``mentioned``: the open bug that names
+    one of them about another failure, linked so that the shared name is not read as a duplicate."""
     if not ids:
         return ""
     sha = found["base_sha"]
@@ -241,6 +247,7 @@ def _file(
         summary=BSUM.summary_text(found["base"], sha, ids, item, gate),
         test_ids=list(ids),
         test_base=str(found["base"]),
+        **({"answer": Answer("related", mentioned)} if mentioned else {}),
     )
     if out.exit == 0:
         return str(out.data.get("id", ""))
@@ -258,37 +265,48 @@ def _fix_globs(repo: Path, ids: list[str]) -> list[str]:
     return sorted(set(exercised_scope(repo, ids)) | {t for t in tests if t})
 
 
-def _unowned(repo: Path, agent: str, ids: list[str]) -> list[str]:
-    """Only failing ids no open bug already names."""
+def _unowned(
+    repo: Path, agent: str, ids: list[str], sigs: dict[str, str] | None = None
+) -> list[str]:
+    """Only failing ids no open bug owns (``sigs``: how each failed)."""
+    why = sigs or {}
     _log, _cfg, st = _load(repo, agent)
     open_bugs = [b for b in st.bugs.values() if b.open]
-    return [test_id for test_id in ids if not any(_owns(b, test_id) for b in open_bugs)]
+    return [i for i in ids if not any(_owns(b, i, why.get(i, "")) for b in open_bugs)]
 
 
-def _linked(repo: Path, agent: str, ids: list[str]) -> str:
+def _mentions(repo: Path, agent: str, ids: list[str]) -> str:
+    """An open bug whose text names one of ``ids``, "" for none."""
+    _log, _cfg, st = _load(repo, agent)
+    return next((b.id for b in st.bugs.values() if b.open and any(_owns(b, i) for i in ids)), "")
+
+
+def _linked(repo: Path, agent: str, ids: list[str], sigs: dict[str, str] | None = None) -> str:
     """The open bug to link the whole failing set to, or "" when some id no open bug names.
 
     Dedup is per id, not per set (B-baseline-red-filer-piles-up): an id already named by ANY
     open bug is that bug's, so a run whose ids are each owned by (possibly different) open
     bugs files nothing new. A bug naming the whole set is returned when there is one, else
-    the open bug owning the first id; each id was already linked when its own bug was filed."""
+    the open bug owning the first id; each id was already linked when its own bug was filed.
+    ``sigs`` says how each failed: a bug about another kind of failure owns none."""
+    why = sigs or {}
     _log, _cfg, st = _load(repo, agent)
-    open_bugs = [b for b in st.bugs.values() if b.open]
-    for i in ids:
-        if not any(_owns(b, i) for b in open_bugs):
-            return ""
-    for b in open_bugs:
-        if all(_owns(b, i) for i in ids):
-            return b.id
-    return next(b.id for b in open_bugs if _owns(b, ids[0]))
+    # a bug filed for the measured tests before one that only names them
+    open_bugs = sorted((b for b in st.bugs.values() if b.open), key=lambda b: not b.test_ids)
+    owners = [[b for b in open_bugs if _owns(b, i, why.get(i, ""))] for i in ids]
+    if not all(owners):
+        return ""
+    whole = [b for b in owners[0] if all(b in own for own in owners)]
+    return (whole or owners[0])[0].id
 
 
-def _owns(bug, test_id: str) -> bool:
-    """Does ``bug`` own ``test_id``: its recorded `test_ids` (B1e7a0c907f), else its summary
-    naming the id (a bug filed before the field existed)."""
+def _owns(bug, test_id: str, failure: str = "") -> bool:
+    """Does ``bug`` own ``test_id``: its recorded `test_ids` (B1e7a0c907f), else its summary naming the
+    id, unless its text is about another kind of failure than ``failure`` (Bf3ccd61521)."""
     if bug.test_ids:
         return test_id in bug.test_ids
-    return _names(bug.summary, test_id)
+    text = f"{getattr(bug, 'title', '')} {bug.summary}"
+    return _names(bug.summary, test_id) and not another_kind(text, failure)
 
 
 def _names(text: str, test_id: str) -> bool:

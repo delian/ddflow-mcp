@@ -7193,6 +7193,12 @@
           `DX-`, the convention for ddflow defects and developer-experience tasks); ""
           turns the id rule off and leaves dx_tags alone. A task that is both a DX
           task and a bug fix takes dx_priority.
+      schedule.blocked_after_s = 600   [default]
+          Seconds an approval or question must wait for a person before its lane
+          counts as BLOCKED (default 600; 0: at once); a recorded wait on another item
+          or locked file blocks at once. `lanes`, `status` and `brief` show a blocked
+          lane as waiting. A silent lane, a lane running a gate or a job, a quota
+          pause and a parked item are never blocked.
       schedule.resources = []   [default]
           Capacities of the physical resources work may declare with `--resources`, as
           `name=capacity`: ["gpu=8", "vllm-fleet=1"]. A claim is refused (exit 3) when
