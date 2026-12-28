@@ -171,7 +171,8 @@ roadmap = ["body_max_chars", "check_max_bytes", "domain_by", "domain_tasks",
 roles = ["budget_tokens", "fixer_rules", "phase_closer_rules", "researcher_rules"]
 rules = ["max_rules", "max_size_bytes", "scopes_allowed", "tags_allowed"]
 safeguards = ["default_trigger", "door_max_chars", "max_text_chars"]
-schedule = ["adapt_cooldown_s", "adapt_up_after_s", "auto_order", "bug_priority", "bugs_first",
+schedule = ["adapt_cooldown_s", "adapt_up_after_s", "auto_order", "blocked_after_s",
+    "bug_priority", "bugs_first",
     "docs_ignore_phase_needs", "dx_id_prefix", "dx_priority", "dx_tags", "empty_phase",
     "max_parallel_max", "max_parallel_min", "max_parallel_tasks", "optimizer", "order",
     "order_pin", "parallel", "ready_policy", "repos", "reserved_slots", "reserved_tags",

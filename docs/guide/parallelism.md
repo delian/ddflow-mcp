@@ -419,7 +419,28 @@ the reserved share first and may overflow into an ordinary slot; an idle reserve
 free rather than go to a feature. `worktree.max_parallel` keeps the same share of its trees.
 The offer does this, as with the cap: `claim` of a named item applies neither. `next`, `status`
 and `brief` say it (`parallel: 3 (fixed); 1 of 3 slot(s) reserved for bug fixes and tags
-ddflow-gap`). What `next` offers is conflict-aware: the free slots are filled in priority order, but an item whose globs overlap one already offered in the same answer is held back as a `conflict` naming that item ("globs overlap X ... offered in this plan"), and the next independent item takes its slot; `status` counts these apart from the cap-held ones ("N overlap an offered item" vs "N held by the parallelism cap"). `ddflow wait` sleeps until something is ready, but when every blocker needs a An item tagged `no-worktree` (a review, a research task) is not held by `worktree.max_parallel` and is claimed without a tree. With `[flow].claims = "remote"` a claim also takes `refs/ddflow/claims/<id>` on the remote by compare-and-swap, so two clones that cannot see each other cannot both claim an item while online: the second is refused naming the holder, release and completion delete the ref, a heartbeat extends it, a lapsed one is replaced, and an unreachable remote refuses the claim rather than claiming locally.
+ddflow-gap`).
+
+A lane is **blocked** only when ddflow's records show it: an approval or question its holder
+asked about the item (or a pin re-record it asked for) still waits for a person after
+`[schedule].blocked_after_s` (default 600), or there is a recorded wait on another item or a
+locked file (a refused widening of its own lease, or a live `ddflow wait`). A silent or stale
+lane, a lane running a gate or a job, a quota pause, a parked item and a lapsed lease are not
+blocked. `lanes` shows such a lane as `waiting` with the reason under the table, and `status`
+and `brief` list them under "Blocked lanes". A lane that paused on such an ask
+holds no slot, but is shown waiting too.
+
+What a `lanes` row says is that lane's own. A free lane that has held an item waits only for
+what it asked for or for that item, never for the queue's other blocked items; a lane that never
+held one is looking for work, and is shown waiting on what blocks the queue. A lane that ran `ddflow stop` is shown
+stopped until it starts something again. Harness and model are those of the session writing
+now, and a free lane drops an item or heartbeat older than `[lanes].window_s`. STEP is the gate
+of the item the row shows, with how long its live process has run, or `no live run`; WORK is the
+age of the lane's last event, which a lease renewal is not. A working lane that only renewed its
+lease for `[lanes].idle_s` is said to be sending heartbeats only. ddflow cannot see a harness's
+permission prompt, nor tell a stuck lane from a busy quiet one, and `lanes` says so.
+
+What `next` offers is conflict-aware: the free slots are filled in priority order, but an item whose globs overlap one already offered in the same answer is held back as a `conflict` naming that item ("globs overlap X ... offered in this plan"), and the next independent item takes its slot; `status` counts these apart from the cap-held ones ("N overlap an offered item" vs "N held by the parallelism cap"). `ddflow wait` sleeps until something is ready, but when every blocker needs a An item tagged `no-worktree` (a review, a research task) is not held by `worktree.max_parallel` and is claimed without a tree. With `[flow].claims = "remote"` a claim also takes `refs/ddflow/claims/<id>` on the remote by compare-and-swap, so two clones that cannot see each other cannot both claim an item while online: the second is refused naming the holder, release and completion delete the ref, a heartbeat extends it, a lapsed one is replaced, and an unreachable remote refuses the claim rather than claiming locally.
 person — a dependency cycle, an expired lease under `reclaim_policy = "report"` — it
 refuses at once rather than sleeping to its timeout.
 
@@ -434,10 +455,10 @@ starts, stops or resumes an agent and runs no daemon (D-sched-no-daemon). Acting
 
 ```console
 $ ddflow lanes
-LANE     HARNESS      MODEL    ITEM  HEARTBEAT  STATE                 FOR
-holder   claude-code   opus     X     2m ago     working               14m
-waiter   -            -        Q     8m ago     waiting-on-glob       8m
-  waiter: blocked by holder
+LANE     HARNESS      MODEL    ITEM  STEP   WORK    HEARTBEAT  STATE    FOR
+holder   claude-code  opus     X     rules  2m ago  2m ago     working  14m
+waiter   -            -        Q     -      8m ago  8m ago     idle     8m
+Not visible to ddflow: a harness permission prompt, and whether a quiet lane is stuck or busy.
 $ ddflow lanes advise
 1. [stall] Y is blocked by lane holder (X: globs overlap X held by holder (f.py vs f.py)); idle: waiter. Ask holder to finish, narrow its globs, or release
    run: ddflow wait --item Y
@@ -567,6 +588,7 @@ How many items may be in flight adapts by default (decision D-adaptive-flow-acce
 | `adapt_up_after_s` | `600` | healthy seconds, with the limit binding, before +1; no increase for twice this after a decrease |
 | `adapt_cooldown_s` | `300` | minimum seconds between two decreases |
 | `signal_interval_s` | `60` | seconds between two samples (taken by next, brief, claim and heartbeat; no daemon) |
+| `blocked_after_s` | `600` | seconds an approval or question is pending before its lane counts as blocked and `lanes`, `status` and `brief` show it as waiting |
 | `reserved_slots` | `0` | slots of the limit only bug fixes and `reserved_tags` work may take; ordinary work holds at most limit minus this, an idle reserved slot stays free, and one slot of a cap always stays ordinary |
 | `reserved_tags` | `["ddflow-gap"]` | tags that make a task reserved work, beside bug fixes |
 | `order` | `["recover_first", "bugs_first", "unphased_first", "priority", "id"]` | the ordering keys ready work is ranked by, left to right; also selectable: `critical_path`, `waited`, `phase_priority`, `wave`. `id` is always last (appended when omitted, refused elsewhere); an unknown or repeated key is refused naming the known ones. `bugs_first = false` makes the `bugs_first` key neutral. `ddflow config --set schedule.order '["bugs_first","wave","priority","id"]'` (or `ddflow_configure` action set); `ddflow config` lists the effective value and its layer. Asking an agent "offer the critical path first" means setting it to `["critical_path","priority","id"]` |
