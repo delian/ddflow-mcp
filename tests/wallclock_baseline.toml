@@ -6,6 +6,7 @@
 "tests/test_adapter_notify.py" = 1
 "tests/test_adapter_progress_io.py" = 2
 "tests/test_append_lock_fairness.py" = 1
+"tests/test_auto_heartbeat.py" = 1
 "tests/test_ci_gate.py" = 1
 "tests/test_cli_latency.py" = 1
 "tests/test_cmdrunner.py" = 1
@@ -35,6 +36,7 @@
 "tests/test_mcp_hard_restart.py" = 2
 "tests/test_mcp_hard_restart_parts.py" = 1
 "tests/test_mcp_init_snapshot_hook.py" = 1
+"tests/test_mcp_progress_real_entry.py" = 1
 "tests/test_mcp_soft_clientstore.py" = 1
 "tests/test_mcp_soft_probe.py" = 1
 "tests/test_mcp_soft_shim.py" = 1
