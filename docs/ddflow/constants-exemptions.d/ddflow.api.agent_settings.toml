@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/api/agent_settings.py:LINE_CHARS" = 'the cut of one line of the change a request shows, a presentation width: the approval binds the whole content by digest, not what is shown'
+"ddflow/api/agent_settings.py:SHOWN_LINES" = 'how many lines of the change a request shows before it says how many more there are, a presentation bound: the approval binds the whole content by digest'
