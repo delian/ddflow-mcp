@@ -77,6 +77,8 @@ class Tier:
     unmarked: int = 0
     #: guards with throttled samples only: those count, and the cost may be too high
     only_throttled: list[str] = field(default_factory=list)
+    #: guards with no usable run of the file as it is now, judged by its other versions
+    older: list[str] = field(default_factory=list)
     #: the scanners the change woke, run beside the guards and charged to no budget
     scans: list[Guard] = field(default_factory=list)
     #: ``(path, why)`` of the scanners the change would have woken that do not run
@@ -105,6 +107,8 @@ class Tier:
             ev["unmarked_left_out"] = self.unmarked
         if self.only_throttled:
             ev["only_throttled"] = self.only_throttled[:LEFT_OUT_SHOWN]
+        if self.older:
+            ev["other_versions"] = len(self.older)
         if self.left_out:
             ev["left_out_tests"] = [list(entry) for entry in self.left_out[:LEFT_OUT_SHOWN]]
         if self.scans:
@@ -121,13 +125,16 @@ def _cut(cfg) -> float:
     return float(cfg.ci.guard_throttled_from)
 
 
-def _seconds(data: dict, path: str, cut: float) -> float | None:
-    """The file's cost: the median of its recorded runs (``None`` when no run measured it), the
-    throttled ones left out while there are others (`durations.usable`). Not the newest run (a
-    loaded host inflates one) and not the least (that would hide a persistent slowdown): the median
-    shrugs off a spike and still follows a real change."""
-    samples = DU.usable((data.get("files") or {}).get(path), cut).seconds
-    return statistics.median(samples) if samples else None
+def _cost(cfg, tree: Path, data: dict, path: str) -> DU.Cost:
+    """The file's cost (no ``seconds`` when no run measured it): the median of the recorded runs of
+    the file as it is in ``tree``, the throttled ones left out while there are others
+    (`durations.cost`). Not the newest run (a loaded host inflates one) and not the least (that
+    would hide a persistent slowdown): the median shrugs off a spike and still follows a real
+    change."""
+    row = (data.get("files") or {}).get(path)
+    if row is None:
+        return DU.Cost(None, DU.Usable([]))
+    return DU.cost(row, DU.version_at(tree, path), _cut(cfg), int(cfg.suites.durations_keep))
 
 
 def _worst_test(data: dict, path: str, cut: float) -> float | None:
@@ -169,7 +176,7 @@ def _declared(
     for path in CS.always_tests(cfg, tree):
         if path in whole:
             continue  # a tree guard has its own stage: not run twice, not charged to this budget
-        sec = _seconds(data, path, _cut(cfg))
+        sec = _cost(cfg, tree, data, path).seconds
         if budget > 0 and sec is not None and sec > budget:
             out.append(
                 (
@@ -184,14 +191,20 @@ def _declared(
 
 
 def _automatic(
-    cfg, data: dict, index: dict[str, READS.TestReads], taken: set[str], budget: int, spent: float
+    cfg,
+    tree: Path,
+    data: dict,
+    index: dict[str, READS.TestReads],
+    taken: set[str],
+    budget: int,
+    spent: float,
 ) -> tuple[list[Guard], list[tuple[str, str]]]:
     cap = float(cfg.ci.guard_test_max_s)
     candidates: list[tuple[float, str, str]] = []
     out: list[tuple[str, str]] = []
     for path in sorted(set(index) - taken):
         why = _shared_read(index[path])
-        sec, worst = _seconds(data, path, _cut(cfg)), _worst_test(data, path, _cut(cfg))
+        sec, worst = _cost(cfg, tree, data, path).seconds, _worst_test(data, path, _cut(cfg))
         if not why or sec is None or worst is None:
             continue  # reads nothing shared, or never measured: not a candidate
         if worst > cap:
@@ -242,7 +255,7 @@ def _scanning(cfg, tree: Path, data: dict, got: Tier, changed: list[str]) -> Non
                 (path, f"[gates].unit_tests_reads_index is off (scans {hit})")
             )
         else:
-            got.scans.append(Guard(path, f"scans {hit}", _seconds(data, path, _cut(cfg))))
+            got.scans.append(Guard(path, f"scans {hit}", _cost(cfg, tree, data, path).seconds))
 
 
 def tier(
@@ -275,7 +288,7 @@ def tier(
     elif budget > 0:
         # a tree guard runs in its own stage, outside this budget and the per-test cap
         taken = {g.path for g in declared} | {p for p, _ in out} | set(whole)
-        auto, more = _automatic(cfg, data, index, taken, budget, spent)
+        auto, more = _automatic(cfg, tree, data, index, taken, budget, spent)
         out += more
     guards = [*declared, *auto]
     held = {g.path for g in guards} | set(whole)
@@ -288,15 +301,19 @@ def tier(
         unmeasured=[g.path for g in guards if g.seconds is None],
         scanners=SC.scanners(tree, sorted(set(index) - held), index),
     )
-    _note_throttled(got, data, _cut(cfg))
+    _note_samples(cfg, tree, data, got)
     _scanning(cfg, tree, data, got, changed or [])
     return got
 
 
-def _note_throttled(got: Tier, data: dict, cut: float) -> None:
-    """Which guards had samples left out as throttled, and which have no others."""
+def _note_samples(cfg, tree: Path, data: dict, got: Tier) -> None:
+    """Which guards had samples left out as throttled, which have no others, and which were judged
+    by other versions of the file."""
     for g in got.guards:
-        said = DU.usable((data.get("files") or {}).get(g.path), cut)
+        cost = _cost(cfg, tree, data, g.path)
+        said = cost.by
+        if cost.older:
+            got.older.append(g.path)
         got.unmarked += said.unmarked
         if said.only_throttled:
             got.only_throttled.append(g.path)
@@ -304,8 +321,8 @@ def _note_throttled(got: Tier, data: dict, cut: float) -> None:
             got.throttled[g.path] = said.left_out
 
 
-def _busy_host(got: Tier) -> list[str]:
-    """What the host's CPU quota did to the measurements: nothing is left out unsaid."""
+def _samples_said(got: Tier) -> list[str]:
+    """Which measurements were set aside, and what stood in: nothing is left out unsaid."""
     lines = []
     if got.throttled:
         lines.append(
@@ -323,6 +340,13 @@ def _busy_host(got: Tier) -> list[str]:
         lines.append(
             f"only throttled samples ({len(got.only_throttled)}), counted as they are: "
             f"{', '.join(shown)}{more}"
+        )
+    if got.older:
+        shown = got.older[:MOVE_SHOWN]
+        more = " ..." if len(got.older) > len(shown) else ""
+        lines.append(
+            f"judged by other versions of the file ({len(got.older)}), no usable run of this one "
+            f"yet: {', '.join(shown)}{more}"
         )
     return lines
 
@@ -367,7 +391,7 @@ def listing(got: Tier) -> list[str]:
             f"unmeasured ({len(got.unmeasured)}): no run has timed these, so the budget cannot "
             f"vouch for them: {', '.join(shown)}{more}"
         )
-    lines += _busy_host(got)
+    lines += _samples_said(got)
     if got.budget_s > 0 and got.serial_s > got.budget_s:
         lines.append(move_advice(got))
     if got.left_out:

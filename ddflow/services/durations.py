@@ -11,8 +11,10 @@ its cases add up within a run); ``at`` is the run counter of the last measuremen
 ``[suites].durations_max_mb`` drops the longest unmeasured first. ``t`` holds, beside each sample,
 the share of the run in which the lanes together were out of their CPU quota (null, or no ``t``: not
 known): a throttled run takes several times as long (B769cac51b6), so :func:`usable` judges by the
-others, they are the first to go when a row is full, and ``out`` counts the ones that went. A report that is missing or
-unreadable records ``unavailable`` and leaves the store untouched: a missing time is never a zero.
+others, they are the first to go when a row is full, and ``out`` counts the ones that went. A
+file's row also has ``v``: the same samples kept apart by the version of the file they timed
+(:func:`version_of`), which :func:`cost` judges by. A report that is missing or unreadable
+records ``unavailable`` and leaves the store untouched: a missing time is never a zero.
 
 The ``ci`` run wraps itself in :func:`capturing`; each test stage asks :func:`stage_env` for the
 environment that makes its pytest write a junit report, and leaving the block folds them all. A
@@ -24,23 +26,77 @@ from __future__ import annotations
 import contextlib
 import json
 import shlex
+import statistics
 import sys
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ddflow.adapters import git as G
+from ddflow.adapters.digest import content_digest
 from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.infra import fsio, hostprobe
 from ddflow.services import durations_handoff as HO
 from ddflow.services.perf import testtimes
+from ddflow.services.testrunner.testfiles import is_test_file
 
 NAME = "durations.json"
 SCHEMA = "durations@1"
 _MB = 1024 * 1024
 _ERRORS = (OSError, ValueError, SyntaxError)  # ElementTree.ParseError is a SyntaxError
+
+
+@dataclass(frozen=True)
+class Cost:
+    """What a test file costs, by which samples."""
+
+    seconds: float | None
+    by: Usable
+    #: no usable run of the file as it is now: other versions of it decided
+    older: bool = False
+
+
+def cost(row: Any, version: str, cut: float, keep: int) -> Cost:
+    """The cost of the file whose content is ``version`` (Bfin0durmix): the median of that version's
+    unthrottled samples, or the slowest while they are fewer than most of ``keep``, so that one
+    lucky run after an edit sets nothing. Without any, the figure of all versions together stands:
+    an edit never clears a cost. A throttled run took at least what the file costs, so it may bring
+    that figure down, never up."""
+    everyone = usable(row, cut)
+    old = statistics.median(everyone.seconds) if everyone.seconds else None
+    mine = usable((row.get("v") or {}).get(version) if isinstance(row, dict) else None, cut)
+    if mine.seconds and not mine.only_throttled:
+        enough = len(mine.seconds) > keep // 2
+        return Cost(statistics.median(mine.seconds) if enough else max(mine.seconds), mine)
+    if mine.seconds and (old is None or min(mine.seconds) <= old):
+        return Cost(min(mine.seconds), mine)
+    return Cost(old, everyone, older=old is not None)
+
+
+def version_of(content: bytes) -> str:
+    """The name of a test file's content."""
+    return content_digest(content, length=16)
+
+
+def version_at(tree: Path | str, file: str) -> str:
+    """The version of ``file`` in ``tree``; "" when it cannot be read."""
+    try:
+        return version_of((Path(tree) / file).read_bytes())
+    except OSError:
+        return ""
+
+
+def _versions(tree: Path) -> dict[str, str]:
+    """Each test file of ``tree`` and its version; {} when git cannot list them."""
+    try:
+        files = G.files(tree, "tracked", pathspec=("*.py",)) or []
+    except (OSError, G.GitError):
+        return {}
+    named = {f: version_at(tree, f) for f in files if is_test_file(f)}
+    return {f: v for f, v in named.items() if v}
 
 
 def path(repo: Path | str) -> Path:
@@ -52,7 +108,8 @@ def _empty() -> dict[str, Any]:
 
 
 def _clean_rows(rows: dict[str, Any]) -> dict[str, Any]:
-    """Only the well-formed rows: a list of numbers and a counter. A bad row is dropped."""
+    """Only the well-formed rows: a list of numbers and a counter. A bad row is dropped, and so is
+    a bad version of a row."""
     out: dict[str, Any] = {}
     for key, row in rows.items():
         samples = row.get("s") if isinstance(row, dict) else None
@@ -65,6 +122,8 @@ def _clean_rows(rows: dict[str, Any]) -> dict[str, Any]:
                 "at": at if isinstance(at, int) and not isinstance(at, bool) else 0,
                 **_clean_marks(row, len(samples)),
             }
+            if isinstance(row.get("v"), dict) and (versions := _clean_rows(row["v"])):
+                out[str(key)]["v"] = {k: v for k, v in versions.items() if v["s"]}
     return out
 
 
@@ -156,27 +215,28 @@ def _trim(data: dict[str, Any], max_bytes: int) -> None:
             return
 
 
-def _fold_in(
-    data: dict[str, Any],
-    kind: str,
-    key: str,
-    seconds: float,
-    keep: int,
-    share: float | None,
-    cut: float,
-) -> None:
-    """Add a sample. Over ``keep`` the oldest that is not known to be unthrottled goes first, so a
-    busy day cannot push out the good ones; with only good ones, the oldest."""
-    row = data[kind].setdefault(key, {"s": [], "at": 0})
+def _with_sample(
+    row: dict[str, Any], run: int, seconds: float, keep: int, share: float | None, cut: float
+) -> dict[str, Any]:
+    """``row`` with one more sample. Over ``keep`` the oldest that is not known to be unthrottled
+    goes first, so a busy day cannot push out the good ones; with only good ones, the oldest."""
     marks = [*(row.get("t") or [None] * len(row["s"])), None if share is None else round(share, 4)]
     kept = list(zip([*map(float, row["s"]), round(seconds, 4)], marks, strict=True))
     gone = row.get("out", 0)
     while len(kept) > keep:
         doubtful = [i for i, (_, m) in enumerate(kept) if m is None or _throttled(m, cut)]
         gone += _throttled(kept.pop(doubtful[0] if doubtful else 0)[1], cut)
-    data[kind][key] = {"s": [s for s, _ in kept], "at": data["run"]}
+    got: dict[str, Any] = {"s": [s for s, _ in kept], "at": run}
     if any(m is not None for _, m in kept) or gone:
-        data[kind][key] |= {"t": [m for _, m in kept], **({"out": gone} if gone else {})}
+        got |= {"t": [m for _, m in kept], **({"out": gone} if gone else {})}
+    return got
+
+
+def _newest(versions: dict[str, Any], keep: int, projects: str) -> dict[str, Any]:
+    """The ``keep`` versions timed last, and the project's own: other branches never push it out."""
+    last = sorted(versions, key=lambda v: versions[v]["at"], reverse=True)
+    kept = {*[v for v in last if v != projects][:keep], projects}
+    return {v: row for v, row in versions.items() if v in kept}
 
 
 def record_cases(
@@ -185,8 +245,11 @@ def record_cases(
     *,
     cfg: Any,
     throttled: float | None = None,
+    versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Fold one run's cases in; ``throttled`` is the run's throttled share (None: not known)."""
+    """Fold one run's cases in; ``throttled`` is the run's throttled share (None: not known) and
+    ``versions`` names the version of each test file it timed, as far as that is known."""
+    versions = versions or {}
     timed = [c for c in cases if c.duration_s is not None]
     if not timed:
         return {"status": "unavailable", "reason": "the report carried no test times"}
@@ -194,7 +257,7 @@ def record_cases(
         by_test: dict[tuple[str, str], float] = defaultdict(float)
         for c in timed:
             by_test[c.file, c.test_id] += c.duration_s
-        return HO.leave(by_test, throttled)
+        return HO.leave(by_test, throttled, versions)
     per_test: dict[str, float] = defaultdict(float)
     per_file: dict[str, float] = defaultdict(float)
     for c in timed:
@@ -207,10 +270,20 @@ def record_cases(
     with fsio.file_lock(target.with_suffix(".lock"), 10.0):
         data = load(repo)
         data["run"] = int(data.get("run", 0)) + 1
+        new: dict[str, Any] = {"s": []}
+        sample = (keep, throttled, cut)
         for key, seconds in per_test.items():
-            _fold_in(data, "tests", key, seconds, keep, throttled, cut)
+            row = data["tests"].get(key, new)
+            data["tests"][key] = _with_sample(row, data["run"], seconds, *sample)
         for key, seconds in per_file.items():
-            _fold_in(data, "files", key, seconds, keep, throttled, cut)
+            row = data["files"].get(key, new)
+            apart = dict(row.get("v") or {})
+            if named := versions.get(key):
+                apart[named] = _with_sample(apart.get(named, new), data["run"], seconds, *sample)
+                apart = _newest(apart, keep, version_at(repo, key))
+            data["files"][key] = _with_sample(row, data["run"], seconds, *sample)
+            if apart:
+                data["files"][key]["v"] = apart
         _trim(data, max_bytes)
         fsio.replace_text(target, json.dumps(data, separators=(",", ":")), fsync=False)
     return {"status": "recorded", "tests": len(per_test), "files": len(per_file)}
@@ -223,6 +296,7 @@ def record_junit(
     gate: str,
     cfg: Any,
     throttled: float | None = None,
+    versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Fold junit reports (one text, or one per test stage) in. ``gate`` names the series for the
     caller's evidence. A report that does not parse counts in ``reports_missing``; with none
@@ -240,7 +314,7 @@ def record_junit(
     if not cases:
         return {"status": "unavailable", "reason": "no readable junit report", "gate": gate}
     try:
-        got = record_cases(repo, cases, cfg=cfg, throttled=throttled)
+        got = record_cases(repo, cases, cfg=cfg, throttled=throttled, versions=versions)
     except (*_ERRORS, fsio.LockTimeout) as exc:
         return {"status": "unavailable", "reason": f"not recorded: {exc}", "gate": gate}
     return {**got, "gate": gate, "reports_missing": missing}
@@ -257,22 +331,27 @@ def offer(folder: Path) -> dict[str, str]:
 
 def taken(folder: Path, cwd: Path, cfg: Any, elapsed_s: float) -> dict[str, str]:
     """Evidence of what the gate's command left there and :func:`offer` named, once folded in."""
-    said = HO.collect(folder / HO.ENV_VAR, cwd, cfg, elapsed_s=elapsed_s, record=record_cases)
+    said = HO.collect(
+        folder / HO.ENV_VAR, cwd, cfg, elapsed_s=elapsed_s, record=record_cases, version=version_at
+    )
     return {"durations": said} if said else {}
 
 
 class Capture:
-    """One run's junit reports: a directory, one report path per test stage, and how often the CPU
-    quota had run out when the first stage asked for one."""
+    """One run's junit reports: a directory, one report path per test stage, and, from when the
+    first stage asked for one, how often the CPU quota had run out and the versions of the files."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.reports: list[Path] = []
         self.quota_before: dict[str, tuple[int, int]] = {}
+        self.versions: dict[str, str] = {}
         self.status: dict[str, Any] = {"status": "unavailable", "reason": "no test stage ran"}
 
-    def next_report(self) -> Path:
+    def next_report(self, tree: Path | None = None) -> Path:
         if not self.reports:
+            # now: the scratch tree is gone when the reports are folded in
+            self.versions = _versions(tree) if tree is not None else {}
             self.quota_before = _throttle_counts()
         report = self.directory / f"junit-{len(self.reports)}.xml"
         self.reports.append(report)
@@ -282,14 +361,17 @@ class Capture:
 _CURRENT: ContextVar[Capture | None] = ContextVar("ddflow_durations_capture", default=None)
 
 
-def stage_env() -> dict[str, str]:
-    """The environment that makes one test stage's pytest write a junit report: its own
-    ``PYTEST_ADDOPTS`` plus ``--junitxml``. Empty outside :func:`capturing` or with recording off."""
+def stage_env(tree: Path | None = None) -> dict[str, str]:
+    """The environment that makes the pytest of one test stage in ``tree`` write a junit report: its
+    own ``PYTEST_ADDOPTS`` plus ``--junitxml``. Empty outside :func:`capturing` or with recording
+    off."""
     cap = _CURRENT.get()
     if cap is None:
         return {}
     have = ENV.get("PYTEST_ADDOPTS", "") or ""
-    return {"PYTEST_ADDOPTS": f"{have} --junitxml={shlex.quote(str(cap.next_report()))}".lstrip()}
+    return {
+        "PYTEST_ADDOPTS": f"{have} --junitxml={shlex.quote(str(cap.next_report(tree)))}".lstrip()
+    }
 
 
 @contextlib.contextmanager
@@ -316,7 +398,7 @@ def _fold_reports(repo: Path | str, cap: Capture, gate: str, cfg: Any) -> dict[s
         with contextlib.suppress(OSError, ValueError):  # not written, or not text
             texts.append(report.read_text(encoding="utf-8"))
     share = hostprobe.throttled_share(cap.quota_before, _throttle_counts()) if cap.reports else None
-    got = record_junit(repo, texts, gate=gate, cfg=cfg, throttled=share)
+    got = record_junit(repo, texts, gate=gate, cfg=cfg, throttled=share, versions=cap.versions)
     if share is not None:
         got["throttled_share"] = round(share, 4)
     got["reports_missing"] = len(cap.reports) - len(texts) + got.get("reports_missing", 0)
