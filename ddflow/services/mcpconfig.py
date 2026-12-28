@@ -24,6 +24,7 @@ from typing import Any
 
 from ..infra.fsio import Unreadable, read_json, replace_text
 from ..infra.tomlcfg import value as toml_value
+from .settings_recording import recording
 
 #: How a server entry nests inside an agent's config file. A VOCABULARY rather than a
 #: chain of `if key == ...`: the writer used to special-case Copilot inline, which worked
@@ -179,7 +180,8 @@ def _register_cordis(
     if dry_run:
         return "written", f"WOULD write {rel}:\n{out}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, out)
+    with recording(path, out):
+        replace_text(path, out)
     return "written", f"{'refreshed' if replaced else 'registered'} {name} in {rel}"
 
 
@@ -427,7 +429,9 @@ def register(
         # the one way that matters.
         return "written", f"WOULD add to {rel}:\n{json.dumps(data, indent=2)}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, json.dumps(data, indent=2) + "\n")
+    text = json.dumps(data, indent=2) + "\n"
+    with recording(path, text):
+        replace_text(path, text)
     return "written", f"registered {name} in {rel}"
 
 
@@ -531,5 +535,6 @@ def _register_toml(
         # separates it from what is above; the write puts this text in the file verbatim.
         return "written", f"WOULD add to {rel}:\n{block.lstrip()}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, new_text)
+    with recording(path, new_text):
+        replace_text(path, new_text)
     return "written", f"{'refreshed' if replaced else 'registered'} {name} in {rel}"

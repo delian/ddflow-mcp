@@ -18,8 +18,8 @@ surfaces, and a service must not import them (``surfaces.vocabulary`` builds it)
 
 A reference is **managed** when it sits inside a region ddflow wrote and a person has not
 edited (`infra.fsio.Managed`): `rewrite` replaces the deprecated ones there, re-stamps the
-region and backs the file up first. Anywhere else it is the project's own text, which is
-never edited silently: `Finding.proposal` says what the change would be.
+region and backs the file up first. Anywhere else it is the project's own text, never
+edited: `Finding.proposal` says what would change.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from ..infra.fsio import Managed, NewerContent, RegionError, replace_text
 from . import harnessreg
 from .backups import make_backup
 from .enforce import HOOK_MARKER, UnreadableYaml, hooks_dir, read_precommit_yaml
+from .settings_recording import recording
 
 OK, DEPRECATED, UNKNOWN, UNCHECKED = "ok", "deprecated", "unknown", "unchecked"
 #: The longest command path: `group command`.
@@ -673,7 +674,8 @@ def rewrite(
             except OSError as exc:
                 done.append(f"kept {rel}: could not back it up ({exc})")
                 continue
-        replace_text(path, new)
+        with recording(path, new):
+            replace_text(path, new)
         done.append(f"rewrote {len(wanted)} reference(s) in {rel}")
     return done
 

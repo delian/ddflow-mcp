@@ -13,6 +13,7 @@ from ...config import csv_list
 from ...core import outcome as O
 from ...core.events import SkewRefused
 from ...infra import worktree as W
+from ...services import agent_settings_record as ASR
 from ...services import harness_suspend as HS
 from ...services import help as H
 from ...services import pins_merge as PM
@@ -178,14 +179,15 @@ def setup(
     if asked and not agents:
         return _nothing_to_adopt(tree, paused)
     try:
-        actions = adopt(
-            tree,
-            agents,
-            docs_dir=plan.docs,
-            install_hooks=cfg.enforce.install_hooks_on_setup,
-            launch=plan.launch,
-            image=plan.image,
-        )
+        with ASR.ddflow_writes(repo, tree):
+            actions = adopt(
+                tree,
+                agents,
+                docs_dir=plan.docs,
+                install_hooks=cfg.enforce.install_hooks_on_setup,
+                launch=plan.launch,
+                image=plan.image,
+            )
     except ValueError as exc:
         return O.failed("setup", str(exc), actions=[], agents=agents, text="")
     actions = paused + actions

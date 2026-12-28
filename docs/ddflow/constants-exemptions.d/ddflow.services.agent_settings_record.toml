@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/agent_settings_record.py:LOCK_WAIT_S" = 'how long a small local file may be held by another ddflow before the record is said to be unreadable, as config_record has it: an internal bound, not a preference'
