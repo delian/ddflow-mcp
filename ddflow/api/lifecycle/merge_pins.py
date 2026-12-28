@@ -98,13 +98,13 @@ def landable(  # noqa: PLR0913, PLR0917 -- the landing's own facts, passed throu
     return stranded, refusal
 
 
-def before_landing(repo, cfg, log, st, it, item, wt, head, refreshed, say) -> tuple[Any, Any]:
+def before_landing(repo, cfg, log, st, it, item, wt, head, refreshed, say) -> tuple[Any, Any, str]:
     """`_before_landing` of the commit ``head`` that will land, once its pins were judged again:
     a document the merge itself refreshed may be one."""
     # `warn` said what the branch holds already; a refresh may have added to it
     refusal = unapproved_pins(repo, cfg, log, wt, item, say if refreshed else None, head)
     if refusal is not None:
-        return None, refusal
+        return None, refusal, ""
     return _before_landing(repo, cfg, log, st, it, item, wt.base, head, say)
 
 
