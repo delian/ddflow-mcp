@@ -401,8 +401,6 @@ def status(
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]
     unavail = _with_outcome(rows, "unavailable", "partial")
     partial = _with_outcome(rows, "partial")
-    skipped = _with_outcome(rows, "skipped")
-    # What the scheduled whole-suite run settles is owed, but nobody's next step (Bccb3adbd24).
     current = next((g for g in gates if not settled[g] and not settled_by_run(cfg, it, g)), "")
     complete = all(settled.values())
     return GateStatus(
@@ -413,7 +411,7 @@ def status(
         blocked_by=blocked,
         unavailable=unavail,
         partial=partial,
-        skipped=skipped,
+        skipped=_with_outcome(rows, "skipped"),
         complete=complete,
         rows=rows,
         silent=[g for g, o in rows if not o and g not in na],
