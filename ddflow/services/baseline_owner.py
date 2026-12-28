@@ -1,0 +1,24 @@
+"""Can an open bug be about this failure of the test it names (Bf3ccd61521)?
+
+A bug `api.gate_baseline` files names the tests it was measured on and owns them. One somebody wrote may
+name a test for another reason: linked all the same, it hid what turned the base red. The one difference
+told here is time: a test that ran out of it, and a test that gave a wrong answer. PURE: text in, bool out.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: Text about a test that ran out of time, in the words of the common runners and of people.
+_TIME = re.compile(r"\btime[ds]?[ -]?out|\btime limit\b|\bdeadline exceeded\b|\btoo slow\b", re.I)
+#: A test's id or a file: its name may hold any word.
+_ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b")
+
+
+def _of_time(text: str) -> bool:
+    return bool(_TIME.search(_ID.sub(" ", text)))
+
+
+def another_kind(bug_text: str, failure: str) -> bool:
+    """Is exactly one of the two about running out of time? An unknown ``failure`` ("") is no other kind."""
+    return bool(failure) and _of_time(bug_text) != _of_time(failure)
