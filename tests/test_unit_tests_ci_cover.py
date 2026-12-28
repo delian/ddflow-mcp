@@ -204,6 +204,12 @@ def test_any_other_partial_ci_still_leaves_tests_to_run(tree, monkeypatch, ci):
     assert sc.scope != "covered" and not getattr(sc, "red", ""), sc
 
 
+def test_a_failure_newer_than_it_is_run_again_all_the_same(tree, monkeypatch):
+    other = "tests/test_z.py::test_z"
+    sc = _scope(tree, monkeypatch, ci=_red_ci(tree), unit=_unit(failed_tests=[other]))
+    assert sc.scope == "selected" and other in sc.command and not sc.red, sc
+
+
 def test_nor_does_it_cover_a_tree_that_changed_since(tree, monkeypatch):
     ci = _red_ci(tree)
     (tree / "code.py").write_text("A = 3\n")
