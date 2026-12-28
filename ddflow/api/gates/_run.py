@@ -63,7 +63,7 @@ from ._run_refuse import (  # noqa: F401 -- re-exported: callers keep importing 
     _resolve_tree,
     _twin_refusal,
 )
-from ._suite_left import _announce_whole_suite, _left_to_the_run
+from ._suite_left import _announce_whole_suite, _left_to_the_run, _red_as_ci
 from ._tree import _where_to_run, item_tree
 from ._vet import (
     Evidence,
@@ -514,13 +514,14 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
 
 
 def _covered_by_ci(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
-    """Record ``gate`` passed without a run: the item's ci gate took every test it would, on
-    this tree (D-test-economy-r2). The evidence names the ci run and the scope."""
+    """Record ``gate`` without a run: ci ran its tests here (D-test-economy-r2)."""
     ev: dict[str, Any] = {
         **scope.evidence(),
         "note": f"covered by {scope.covered_by}",
         "tree_sha": G.tree_identity(cwd),
     }
+    if scope.red:
+        return _red_as_ci(log, cfg, repo, it, gate, scope.red, ev, gates, forced)
     R.record_measured(log, cfg, repo, it, gate, "passed", evidence=ev, gates=gates, forced=forced)
     return O.ok("gate.run", gate=gate, outcome="passed", evidence=ev, id=it.id)
 

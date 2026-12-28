@@ -29,6 +29,15 @@ def _announce_whole_suite(gdef, scope, say: Callable[[str], None]) -> None:
         say(f"ddflow gate run {gdef.id}: starting the WHOLE suite ({why}): {gdef.command}")
 
 
+def _red_as_ci(log, cfg, repo, it, gate, reason, ev, gates, forced) -> O.Outcome:
+    """Record ``gate`` partial without a run, for ci's own ``reason`` and measurement (``ev``): the
+    whole suite failed there only where the base does."""
+    R.record_measured(
+        log, cfg, repo, it, gate, "partial", reason=reason, evidence=ev, gates=gates, forced=forced
+    )
+    return O.nothing("gate.run", reason, gate=gate, outcome="partial", evidence=ev, id=it.id)
+
+
 def _left_to_the_run(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
     """Record ``gate`` partial without a run: its whole suite is left to the scheduled run, the
     ci gate having left it there on this very tree (D-deferred-full-suite-2026-12-01)."""
