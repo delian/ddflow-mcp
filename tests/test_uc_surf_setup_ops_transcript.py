@@ -24,10 +24,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from _cli_helpers import one_parser
 
 import ddflow
 from ddflow.infra import hostinfo
-from ddflow.surfaces.cli import main
+from ddflow.surfaces import cli
 from tests.pin_norm import rerecord, stable
 from tests.sandbox import assert_sandboxed, scrub_git_env
 
@@ -178,6 +179,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     _pin_the_machine(tmp_path, monkeypatch)
+    one_parser(monkeypatch)
     got = []
     for argv in SCRIPT:
         out, err = io.StringIO(), io.StringIO()
@@ -185,7 +187,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 assert_sandboxed(repo, tmp_path)
-                code = main(["--repo", str(repo), "--agent", "tx", *argv])
+                code = cli.main(["--repo", str(repo), "--agent", "tx", *argv])
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
         got.append(

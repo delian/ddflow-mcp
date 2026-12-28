@@ -14,7 +14,7 @@ import shlex
 from pathlib import Path
 
 import pytest
-from conftest import run_cli
+from _cli_helpers import run_cli_here as run_cli
 
 from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli

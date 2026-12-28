@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import run_cli
+from _cli_helpers import run_cli_here as run_cli
 
 from ddflow.api import knowledge as K
 from ddflow.config import Config

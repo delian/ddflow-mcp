@@ -14,7 +14,7 @@ from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial, tests_reading, trivial_kind, unit_tests_runs
-from .gates.deferred_outcome import awaits_deferred_run
+from .gates.deferred_outcome import GO_ON, awaits_deferred_run
 from .gates.defs import GateDef
 from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
@@ -103,7 +103,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
         return Scope(
             "deferred",
             f"{why}: the whole suite is left to the scheduled run "
-            "([ci].full_suite_interval_s), as the ci gate left it",
+            f"([ci].full_suite_interval_s), as the ci gate left it; {GO_ON}",
             changed_lines=scope.changed_lines,
         )
     if (whole or over) and _unasked(cfg, it, command):
@@ -132,10 +132,7 @@ def _named_only(cfg, st, it, command: str, tree: Path, scope: Scope) -> Scope:
     """``scope``'s whole suite replaced by the tests ddflow can name: what the change reaches
     within the budget and the item's regression tests. ``deferred``: a pass of them is partial. With
     none to name, or a command that cannot be narrowed to them, nothing runs."""
-    left = (
-        "the whole suite is left to the scheduled run ([ci].full_suite_interval_s); to run it "
-        'here, ask for it: [gates].unit_tests_scope = "full"'
-    )
+    left = f"the whole suite is left to the scheduled run ([ci].full_suite_interval_s); {GO_ON}"
     if scope.scope == "selected":  # a selection over the budget: its cut tests await the run
         return replace(scope, why=f"{scope.why}; {left}", deferred=True)
     try:
