@@ -7,9 +7,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.export import cmd_export
-from ..commands.operations import cmd_cadence, cmd_pins, cmd_precommit
-from ..commands.setup import cmd_config, cmd_upgrade
+from ..commands import cmd_cadence, cmd_config, cmd_export, cmd_pins, cmd_precommit, cmd_upgrade
 from ..declared.cadence import COMMANDS as COMMANDS_CADENCE
 from ..declared.export import BY_TOOL as EXPORT_BY_TOOL
 from ..declared.mergequeue import COMMANDS as COMMANDS_MERGEQUEUE

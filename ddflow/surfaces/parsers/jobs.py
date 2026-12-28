@@ -8,8 +8,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.knowledge import cmd_job, cmd_memory
-from ..commands.operations import cmd_external
+from ..commands import cmd_external, cmd_job, cmd_memory
 from ..declared.lifecycle import BY_TOOL
 from ..declared.memory import COMMANDS, GROUPS
 from ..registry import add_commands
