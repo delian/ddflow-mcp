@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...core import outcome as O
+from ...core.cli_words import BUG_SEVERITIES
 from ...core.records import BLOCKED, SIGHTINGS_THAT_CONFIRM
 from .._base import _load
 from ..viewers import view_list
 
-BUG_SEVERITIES = ("low", "medium", "high", "critical")
 #: Where each declared severity ranks (0 first); anything else -- "" for a bug filed
 #: without one -- ranks after every declared severity (`severity_rank`).
 SEVERITY_RANK = {sev: i for i, sev in enumerate(reversed(BUG_SEVERITIES))}

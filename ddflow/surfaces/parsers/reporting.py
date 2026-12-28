@@ -8,18 +8,18 @@ import argparse
 import dataclasses
 
 from .. import cliexec
-from ..commands.operations import cmd_cleanup
-from ..commands.reporting import (
+from ..commands import (
     cmd_board,
+    cmd_cleanup,
     cmd_doctor,
+    cmd_loops,
+    cmd_progress,
     cmd_render,
     cmd_replay,
     cmd_show,
     render_rebuild,
 )
-from ..commands.reporting import (
-    render_recover as _render_recover,
-)
+from ..commands import render_recover as _render_recover
 from ..declared.reporting import COMMANDS
 from ..declared.setup import BY_TOOL as SETUP_BY_TOOL
 from ..registry import add_commands
@@ -78,9 +78,6 @@ def _render_plan(out) -> str:
 
 def register(s: argparse._SubParsersAction) -> None:
     """Add the reporting subcommands to `s`, the root `ddflow` subparsers."""
-    # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli_commands import cmd_loops, cmd_progress
-
     HANDLERS = {
         ("replay",): cmd_replay,
         ("progress",): cmd_progress,

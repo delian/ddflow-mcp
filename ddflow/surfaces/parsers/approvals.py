@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands import approvals as H
+from .. import commands as H
 from ..declared import approvals as declared
 from ..registry import add_commands
 

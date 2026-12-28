@@ -15,7 +15,6 @@ from ...core.events import SkewRefused
 from ...infra import worktree as W
 from ...services import agent_settings_record as ASR
 from ...services import harness_suspend as HS
-from ...services import help as H
 from ...services import pins_merge as PM
 from ...services.adopt import (
     AGENT_TARGETS,
@@ -25,28 +24,11 @@ from ...services.adopt import (
     init_files,
     refresh_docs,
 )
-from ...services.prompts import TemplateError
 from ...views import human
 from ...views import human as _human
 from .._base import _load
+from ..helptext import help_topic  # noqa: F401  (`api.setup.help_topic`, as before)
 from .companions import _scan
-
-
-def help_topic(
-    repo: Path, *, topic: str = "", tools: dict | None = None, agent: str = ""
-) -> O.Outcome:
-    """What this is, what it can do, and what the workflow is.
-
-    `tools` is handed IN by the surface: `services/` sits below `surfaces/`, so the help
-    renderer may not reach up for the tool registry, and the generated capability inventory
-    must come from the LIVE table rather than a hand-kept second copy.
-    """
-
-    try:
-        text = H.render_topic(topic, repo) if topic else H.render_index(repo, tools=tools or {})
-    except TemplateError as exc:
-        return O.failed("help", str(exc), topic=topic or "index", text="", topics=list(H.TOPICS))
-    return O.ok("help", topic=topic or "index", text=text, topics=list(H.TOPICS))
 
 
 def init_project(repo: Path, *, agent: str = "", called_from: Path | None = None) -> O.Outcome:

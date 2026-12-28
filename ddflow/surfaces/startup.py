@@ -1,4 +1,5 @@
-"""Fast CLI entry point for commands that need no workflow imports.
+"""Fast CLI entry point: `--version` with no import at all, then `cli_parser.read`, which ends `--help`,
+a usage error and `help` before anything a command needs is imported (`core.light_start`).
 
 It also answers for a command that met two versions of ddflow's own code (B4094c8040f). ddflow often
 runs from a checkout that other lanes merge into. git writes a merge file by file, so a command that
@@ -111,11 +112,17 @@ def main(argv: list[str] | None = None) -> int:
     # Before the `try`: without the time nothing can be told. Not at the top: `--version` needs none.
     began, begun = importlib.import_module("ddflow.adapters.clock").DEFAULT.wall(), False
     try:
+        light_start = importlib.import_module("ddflow.core.light_start")
+        light_start.begin()  # before `cli_parser`: it imports `ddflow.api`
+        read = importlib.import_module("ddflow.surfaces.cli_parser").read(typed)
+        if isinstance(read, int):
+            return read
+        light_start.full()
         cli = importlib.import_module("ddflow.surfaces.cli")
         oneshot = importlib.import_module("ddflow.surfaces.oneshot")
         oneshot.own_process()
         begun = True
-        code = cli.main(typed)
+        code = cli.main(typed, parser=read)
     except (ImportError, SyntaxError, AttributeError, TypeError) as exc:
         if (told := _two_versions(exc, typed, began, begun)) is None:
             raise

@@ -183,7 +183,8 @@ def test_the_answer_needs_no_other_module_of_the_package(package, torn, repo):
         cwd=repo, env=env, capture_output=True, text=True, timeout=120,
     )  # fmt: skip
     assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
-    assert "torn: ddflow.surfaces.cli" in json.loads(got.stdout)["refusal"]["reason"]
+    why = json.loads(got.stdout)["refusal"]["reason"]
+    assert "(ImportError: torn: ddflow.core)" in why, why
 
 
 @pytest.mark.parametrize(
