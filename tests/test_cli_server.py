@@ -45,9 +45,11 @@ SMOKE = (
     ["claim"],
 )
 
-#: What a child sees of its own start.
+#: What a child sees of its own start, with the CLI loaded: the server loads it before the fork,
+#: and what an import holds (a descriptor of /dev/urandom on 3.14) a process of its own holds too.
 PROBE = """
 import json, os, signal, sys, tempfile, warnings
+import ddflow.surfaces.cli, ddflow.surfaces.oneshot, ddflow.surfaces.startup
 mask = os.umask(0); os.umask(mask)
 streams = [sys.stdin, sys.stdout, sys.stderr]
 print(json.dumps({
