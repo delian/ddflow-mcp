@@ -5,8 +5,11 @@ Read as TEXT, never imported: the question is what the PROJECT's environment wil
 
 from __future__ import annotations
 
+import configparser
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from ...adapters import toml as TOML
 
 #: Where a Python project declares what it installs. Read as TEXT, never imported: the
 #: question is what the PROJECT's environment will have, and ddflow's own interpreter is
@@ -59,6 +62,40 @@ def uses_pytest(root: Path) -> bool:
     if (root / "conftest.py").is_file() or (root / "pytest.ini").is_file():
         return True
     return any(_PYTEST_NAME.search(t) for t in _manifest_texts(root))
+
+
+#: pytest's settings files in the order it takes them; the first that has its section wins, and
+#: a `pytest.ini` wins even without one.
+_INI = (("pytest.ini", "pytest"), (".pytest.ini", "pytest"), ("pyproject.toml", ""),
+        ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest"))  # fmt: skip
+
+
+def _settings(path: Path, section: str) -> dict | None:
+    """pytest's settings in ``path``; None when it has none, or cannot be read."""
+    try:
+        if not section:
+            tool = TOML.DEFAULT.read(path).get("tool", {})
+            return tool.get("pytest", {}).get("ini_options")
+        ini = configparser.ConfigParser(interpolation=None)
+        ini.read_string(path.read_text(encoding="utf-8"))
+        if ini.has_section(section):
+            return dict(ini[section])
+        return {} if path.name.endswith("pytest.ini") else None
+    except (OSError, ValueError, AttributeError, configparser.Error):
+        return None
+
+
+def testpaths(root: Path) -> tuple[str, ...]:
+    """The places the `testpaths` of pytest's settings name in ``root``, their globs expanded as
+    pytest does. () when none is declared, when they name the root or a path outside it, and when
+    nothing they name exists: pytest searches everywhere then, so no place can be ruled out."""
+    found = next((s for f, name in _INI if (s := _settings(root / f, name)) is not None), {})
+    said = found.get("testpaths") or ()
+    said = said.split() if isinstance(said, str) else said
+    paths = tuple(str(PurePosixPath(str(p))) for p in said)
+    if any(p == "." or p.startswith("/") or ".." in PurePosixPath(p).parts for p in paths):
+        return ()
+    return tuple(sorted({f.relative_to(root).as_posix() for p in paths for f in root.glob(p)}))
 
 
 def runs_pytest_serially(command: str) -> bool:
