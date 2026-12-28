@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import run_cli
+from _cli_helpers import run_cli_here as run_cli
 from test_docs_only_round13 import _cfg, _project_kind
 from test_docs_only_skip_by_default import _add_commit, _state, _tree
 from test_trivial_tier import _commit

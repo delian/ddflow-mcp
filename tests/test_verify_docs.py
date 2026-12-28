@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from conftest import run_cli
+from _cli_helpers import run_cli_here as run_cli
 
 from ddflow.services import adopt as AD
 
@@ -17,18 +17,18 @@ ROOT = Path(__file__).resolve().parents[1]
 HELP = (ROOT / "ddflow/templates/prompts/help/verify.md").read_text("utf-8")
 
 
-def test_the_help_topic_is_listed_and_resolves():
-    code, out, _ = run_cli(ROOT, "help")
+def test_the_help_topic_is_listed_and_resolves(repo):  # not ROOT: its event log is long to read
+    code, out, _ = run_cli(repo, "help")
     assert "verify" in out
-    code, page, _ = run_cli(ROOT, "help", "verify")
+    code, page, _ = run_cli(repo, "help", "verify")
     assert code == 0 and "A `done` mark is a claim" in page
 
 
-def test_every_flag_the_topic_names_is_a_real_verify_flag():
+def test_every_flag_the_topic_names_is_a_real_verify_flag(repo):
     # `--sha` is `complete`'s flag, named in the topic; `--locked` is cargo's, in the topic's
     # example of a project's own build command; every other flag is verify's own.
     named = set(re.findall(r"(?<![\w-])--[a-z][a-z_-]*", HELP)) - {"--sha", "--locked"}
-    _code, out, _ = run_cli(ROOT, "verify", "--help")
+    _code, out, _ = run_cli(repo, "verify", "--help")
     real = set(re.findall(r"(?<![\w-])--[a-z][a-z_-]*", out))
     assert named <= real, f"help verify names flags verify does not have: {sorted(named - real)}"
     assert {"--all", "--phase", "--file-bugs", "--reopen", "--pack", "--judge", "--force"} <= named

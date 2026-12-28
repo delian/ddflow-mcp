@@ -356,9 +356,18 @@ def rows(state, cfg, now: float) -> list[dict[str, Any]]:
     ]
 
 
+def _on(r: dict[str, Any]) -> str:
+    return ", ".join(f"{o['item']} ({o['holder']})" for o in r["waiting_on"])
+
+
+def short(r: dict[str, Any]) -> str:
+    """One wait under the lane that waits: which item, and for whom."""
+    return f"{r['item']} waits for {_on(r)}"
+
+
 def line(r: dict[str, Any]) -> str:
     """One wait as a sentence: who waits for whom, how long, and for which files."""
-    on = ", ".join(f"{o['item']} ({o['holder']})" for o in r["waiting_on"])
+    on = _on(r)
     q = " [queued]" if r["queue"] else ""
     return (
         f"{r['agent']} on {r['item']} waits {r['waited_s']}s for {on}: {', '.join(r['globs'])}{q}"

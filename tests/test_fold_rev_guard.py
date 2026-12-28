@@ -24,16 +24,28 @@ SourceFileLoader("fold_rev_tool", str(ROOT / "scripts/ci/fold-rev")).exec_module
 HANDLER = "ddflow/core/model_handlers.py"
 
 
+#: What of the package these tests edit: `_edit` writes nowhere else.
+EDITED = ("core", "infra", "templates")
+
+
 @pytest.fixture
 def tree(tmp_path):
-    """A copy of the package's source, recorded."""
-    shutil.copytree(ROOT / "ddflow", tmp_path / "ddflow", ignore=shutil.ignore_patterns("*.pyc"))
+    """The package's source, recorded: the directories these tests edit are copies, the others are
+    links to the real ones (copying all 3400 files was nearly all this module cost)."""
+    (tmp_path / "ddflow").mkdir()
+    for real in sorted((ROOT / "ddflow").iterdir()):
+        here = tmp_path / "ddflow" / real.name
+        if real.name in EDITED:
+            shutil.copytree(real, here, ignore=shutil.ignore_patterns("__pycache__"))
+        elif real.name != "__pycache__":
+            here.symlink_to(real)
     TOOL.write(tmp_path)
     return tmp_path
 
 
 def _edit(tree: Path, rel: str, text: str) -> None:
     path = tree / rel
+    assert Path(rel).parts[1] in EDITED, f"{rel} is a link to the real file here"
     path.write_text(path.read_text("utf-8") + text, "utf-8")
 
 
@@ -153,7 +165,7 @@ def test_two_branches_that_change_the_result_get_different_keys(
     tree, tmp_path_factory, monkeypatch
 ):
     other = tmp_path_factory.mktemp("other")
-    shutil.copytree(tree / "ddflow", other / "ddflow")
+    shutil.copytree(tree / "ddflow", other / "ddflow", symlinks=True)
     mine, theirs = TOOL.write(tree, new=True), TOOL.write(other, new=True)
     assert mine != theirs and FP.FOLD_REV not in (mine, theirs)
     keys = set()
