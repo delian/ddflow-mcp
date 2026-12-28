@@ -1582,6 +1582,20 @@
           ddflow goes on and offers the ready work again; the count resets when the
           operator speaks and when none is reported. Bounds the wait so a hung
           subagent never silences the queue.
+      continuation.unfinished_lane = 'off'   [default]
+          What a subagent lane is told when it ends its turn while it still holds an
+          open item and has recorded nothing it waits for (no question to the
+          operator, no queued claim, no running gate, no `session decline`): `off`
+          (default) nothing; `once` asks it, once per item, to finish or to record
+          what it waits for. Needs a harness whose subagent-stop hook reaches the
+          subagent (Claude Code), and its hook: run `ddflow hooks install --claude`
+          after turning it on. A subagent is matched by the `--agent` name it claimed
+          or renewed its lease with; one that cannot be matched is never asked. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (a lane is never pushed past its own
+          stop); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when

@@ -68,6 +68,12 @@ class ContinuationConfig:
         doc="Most stops a session spends waiting on background subagents its harness reports running (the descriptor's `[continuation] background_field`) before ddflow goes on and offers the ready work again; the count resets when the operator speaks and when none is reported. Bounds the wait so a hung subagent never silences the queue.",
         check=int_at_least(1),
     )
+    unfinished_lane: str = knob(
+        "off",
+        doc="What a subagent lane is told when it ends its turn while it still holds an open item and has recorded nothing it waits for (no question to the operator, no queued claim, no running gate, no `session decline`): `off` (default) nothing; `once` asks it, once per item, to finish or to record what it waits for. Needs a harness whose subagent-stop hook reaches the subagent (Claude Code), and its hook: run `ddflow hooks install --claude` after turning it on. A subagent is matched by the `--agent` name it claimed or renewed its lease with; one that cannot be matched is never asked.",
+        choices=("off", "once"),
+        strictest=("off", "a lane is never pushed past its own stop"),
+    )
     loop_guard: str = knob(
         "honor",
         doc="How the harness's own loop flag (the descriptor's `[continuation] loop_guard`, a flag in the stop event's payload) is read: `honor` stops when it is set, so at most one forced continuation follows each stop the agent made itself; `count` counts it against `max_consecutive` instead (with `max_consecutive = 0` the guard is honored anyway: it is then the only bound).",

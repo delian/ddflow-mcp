@@ -29,6 +29,7 @@ def _old_line(repo: Path, spec: CH.HookSpec) -> None:
 
 
 def test_the_installed_lines_use_the_shared_entry_point(repo):
+    run_cli(repo, "config", "continuation.unfinished_lane", "once", "--local")  # every row
     assert run_cli(repo, "hooks", "install", "--claude")[0] == 0
     for h in CH.HOOKS:
         assert any(h.subcommand in c for c in _commands(repo, h.file)), h.name
@@ -36,6 +37,7 @@ def test_the_installed_lines_use_the_shared_entry_point(repo):
 
 
 def test_an_old_line_is_stale_and_install_rewrites_it_in_place(repo):
+    run_cli(repo, "config", "continuation.unfinished_lane", "once", "--local")  # every row
     run_cli(repo, "hooks", "install", "--claude")
     for h in CH.HOOKS:
         _old_line(repo, h)

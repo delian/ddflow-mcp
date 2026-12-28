@@ -492,7 +492,7 @@ def hook_items(repo: Path, cfg: Config | None = None) -> list[dict[str, Any]]:
                     "fix": f"ddflow hooks install {h.flag}",
                 }
             )
-        elif on is False:
+        elif on is False and CH.wanted(repo, h):
             out.append(
                 {
                     "category": "hooks",
