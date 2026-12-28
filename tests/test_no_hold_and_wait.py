@@ -8,13 +8,19 @@ which of the waiter's OWN globs others are waiting for once the wait outlasts
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -57,16 +63,74 @@ def test_two_crossed_widenings_register_two_waits_and_the_graph_shows_the_cycle(
     assert graph == {"T1": ["T2"], "T2": ["T1"]}  # the cycle, as data
 
 
-def test_a_refusal_returns_at_once_and_keeps_the_old_globs(repo, monkeypatch, capsys):
+def _naps(monkeypatch) -> list[float]:
+    """Every `time.sleep` from now on, but for the one inside Python's own wait for a child process
+    that is about to end (`subprocess.Popen._wait`, from 1 ms on): on a busy host git takes that
+    long to exit, and it is no polling of ddflow's (Ba801521c3c). That one sleeps for real."""
+    naps: list[float] = []
+    real = time.sleep
+
+    def sleep(seconds: float) -> None:
+        caller = sys._getframe(1)
+        if (caller.f_globals["__name__"], caller.f_code.co_name) == ("subprocess", "_wait"):
+            real(seconds)
+        else:
+            naps.append(seconds)
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    return naps
+
+
+def _children(monkeypatch) -> list[str]:
+    """The program of every child process from now on: a wait must not hide in one."""
+    started: list[str] = []
+    real = subprocess.Popen.__init__
+
+    def init(self, args, *rest, **kw):
+        started.append(Path(args if isinstance(args, str) else args[0]).name)
+        real(self, args, *rest, **kw)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+    return started
+
+
+@pytest.fixture
+def git_that_ends_late(tmp_path, monkeypatch):
+    """git closes its output and exits a moment later, as it does on a busy host."""
+    slow = tmp_path / "late" / "git"
+    slow.parent.mkdir()
+    slow.write_text(
+        f'#!/bin/sh\n"{shutil.which("git")}" "$@"\ncode=$?\nexec >&- 2>&-\nsleep 0.02\nexit $code\n'
+    )
+    slow.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{slow.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize("host", ["idle", "busy"])
+def test_a_refusal_returns_at_once_and_keeps_the_old_globs(
+    repo, monkeypatch, capsys, request, host
+):
     _two_holders(repo)
-    naps: list[float] = []  # what it slept, not how long it took: a busy host took 43 s for this
-    monkeypatch.setattr(time, "sleep", naps.append)
+    if host == "busy":
+        request.getfixturevalue("git_that_ends_late")
+    # what it slept, not how long it took: a busy host took 43 s for this
+    naps, children = _naps(monkeypatch), _children(monkeypatch)
     code = cli.main(
         ["--repo", str(repo), "--agent", A, "update", "T1", "--globs", "src/a.py,src/b.py"]
     )
     assert code == 3 and "waiting" in capsys.readouterr().err
     assert naps == [], "no private polling"
+    assert set(children) <= {"git"}, "nor a wait in a child process"
     assert _state(repo).items["T1"].lease.globs == ["src/a.py"]  # nothing taken, nothing lost
+
+
+def test_a_sleep_of_ddflows_own_is_counted(monkeypatch):
+    """What the test above relies on: only the wait for a child is let through."""
+    naps = _naps(monkeypatch)
+    CLOCK.sleep(0.25)
+    time.sleep(0.5)
+    subprocess.run(["git", "--version"], capture_output=True, timeout=30, check=True)
+    assert naps == [0.25, 0.5]
 
 
 def test_asking_again_does_not_grow_the_log_and_keeps_since(repo):
