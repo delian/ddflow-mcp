@@ -36,6 +36,7 @@ from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
 from ..sessions import new_session_id
+from ..sessions._caller import LAUNCHER
 from ..swarm import conformance_io as CIO
 from ..swarm import dispatch as D
 from ..swarm import lanehooks as LH
@@ -364,7 +365,8 @@ def _write_author(req: Request, t: T.Template, prep: Any) -> None:
         {
             "model": declared_model(t, prep),
             "family": t.family,
-            "tool": "launcher",
+            "tool": LAUNCHER,
+            "harness": t.harness,  # the lane's, not the one this launcher runs in
             "cwd": str(req.worktree),
         },
     )
