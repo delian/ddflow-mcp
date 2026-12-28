@@ -294,12 +294,13 @@ def test_the_selector_replay_reads_a_sample_of_the_tests():
 
 
 def test_the_real_selector_picks_the_three_incident_tests_for_a_docs_template_or_readme_change():
-    for changed, expected in (
-        (
+    for changed, expected, said in (
+        (  # data inside the package: the nearer route, by the path a test spells, is the reason kept
             "ddflow/templates/drivers/implement-phase.md",
             ["tests/test_verify_docs.py", "tests/test_tier_hint.py"],
+            "names data file",
         ),
-        ("README.md", ["tests/test_readme_split.py"]),
+        ("README.md", ["tests/test_readme_split.py"], "reads"),
     ):
         # the readers among a sample of the others: the graph of every test, four times over, took
         # 150 s and passed 420 s on a busy host (B62467afd47)
@@ -316,7 +317,10 @@ def test_the_real_selector_picks_the_three_incident_tests_for_a_docs_template_or
         )
         picked = {t.path: t.reason for t in sel.tests}
         for test in expected:
-            assert picked.get(test) == f"reads {changed}", (changed, test)
+            assert picked.get(test) == f"{said} {changed}", (changed, test)
+        # the reads index finds each of them by itself, whichever reason the selection keeps
+        found, cut = TR.readers(TR.build(ROOT, expected), [changed], cap=0)
+        assert found == dict.fromkeys(expected, f"reads {changed}") and not cut, changed
         without = TS.select(
             ROOT, "main", changed=[changed], listed=listed,
             idents={}, membership=[], phrases={},
