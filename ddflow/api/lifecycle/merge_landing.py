@@ -39,7 +39,6 @@ from ...services.gates import stale_head as SH
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 from ...services.pins import load_recipes, pin_files
 from ...services.pins import regenerate as regenerate_pins
-from ...services.pipeline_diff import effective_pipeline
 from .merge_refresh import _refresh_documents
 
 
@@ -237,10 +236,9 @@ def _pending_asks(repo: Path, cfg, st, item: str) -> str:
 
 def _wide_change_blocker(repo: Path, cfg, st, item: str, wt: W.Worktree) -> str:
     """Why a wide change (`services.ci.wide_change`) cannot land yet: its ci gate has not
-    judged the whole suite. Only for an item whose pipeline holds a ci gate; that the pass is
-    about this head is `[merge].fresh_gates`' check."""
-    it = st.items[item]
-    if "ci" not in effective_pipeline(repo, cfg, it) or WC.judged_whole(it.gates.get("ci")):
+    judged the whole suite, whatever the item's pipeline holds (the project opted in). That the
+    pass is about this head is `[merge].fresh_gates`' check."""
+    if WC.judged_whole(st.items[item].gates.get("ci")):
         return ""
     wide = WC.why_wide(cfg, wt.path, wt.base)
     if not wide:

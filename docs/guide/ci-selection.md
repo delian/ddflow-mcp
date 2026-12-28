@@ -67,8 +67,8 @@ them, and only a person may change them.
 
 For such a change `ddflow ci run` takes the whole suite, through the host's suite slot, and
 `ddflow merge` refuses the item until its `ci` gate has passed on the whole suite (or is partial
-there only because the base is red too). The refusal applies to items whose pipeline has a `ci`
-gate. Every other change is deferred as before.
+there only because the base is red too). The refusal applies to every item, whether or not
+its pipeline has a `ci` gate. Every other change is deferred as before.
 
 ## The guard tier: the contract tests every selected ci takes
 

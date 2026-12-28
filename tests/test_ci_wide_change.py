@@ -59,10 +59,10 @@ def test_a_wide_path_takes_the_whole_suite_and_is_never_deferred(project, stubs,
 
 @pytest.mark.parametrize(("from_cut", "whole"), [(1, True), (2, False)])
 def test_that_many_reached_tests_past_the_budget_take_the_whole_suite(
-    project,
-    stubs,
+    project,  # noqa: F811
+    stubs,  # noqa: F811
     from_cut,
-    whole,  # noqa: F811
+    whole,
 ):
     scope = _scope(project, f"{ONE_BUDGET}\n[ci]\nwide_change_cut = {from_cut}\n", BOTH)
     assert (scope["scope"] == "full") is whole, scope
@@ -72,10 +72,10 @@ def test_that_many_reached_tests_past_the_budget_take_the_whole_suite(
 
 @pytest.mark.parametrize(("from_cut", "whole"), [(500, True), (0, False)])
 def test_a_hub_reaches_every_test_so_it_is_wide_once_the_measure_is_on(
-    project,
-    stubs,
+    project,  # noqa: F811
+    stubs,  # noqa: F811
     from_cut,
-    whole,  # noqa: F811
+    whole,
 ):
     config = f"[gates]\nunit_tests_hub_importers = 1\n\n{GUARD}wide_change_cut = {from_cut}\n"
     scope = _scope(project, config, {"pkg/mod.py": "A = 2\n"})
@@ -90,8 +90,8 @@ MERGING = (
 )
 
 
-def _item(repo: Path, files: dict[str, str]) -> None:
-    _config(repo, MERGING)
+def _item(repo: Path, files: dict[str, str], config: str = MERGING) -> None:
+    _config(repo, config)
     run_cli(repo, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "pkg/**")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--phase", "P1",
             "--globs", "pkg/**")  # fmt: skip
@@ -111,6 +111,20 @@ def test_merge_waits_for_the_whole_suite_of_a_wide_change(project, stubs):  # no
     _item(project, {"pkg/mod.py": "A = 2\n"})
     code, said = _merge(project)
     assert code == 3 and "wide change" in said and "ddflow gate run T1 ci" in said, said
+    A.run(project, ref="T1")
+    code, said = _merge(project)
+    assert code == 0, said
+
+
+def test_a_pipeline_without_a_ci_gate_waits_for_the_whole_suite_too(project, stubs):  # noqa: F811
+    """The project opted in; a kind of item with no ci gate is no way round it."""
+    _item(
+        project,
+        {"pkg/mod.py": "A = 2\n"},
+        MERGING.replace('"implement", "ci", "merge"', '"implement", "merge"'),
+    )
+    code, said = _merge(project)
+    assert code == 3 and "ddflow gate run T1 ci" in said, said
     A.run(project, ref="T1")
     code, said = _merge(project)
     assert code == 0, said

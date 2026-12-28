@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1282 knobs across 110 sections, every one documented in place and listed, with its default
+1284 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -208,8 +208,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=a34f5ac478b4 -->
-<details><summary>All 1282 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=449f03394837 -->
+<details><summary>All 1284 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -337,6 +337,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.wide_change_paths` | `[]` |  |
+| `ci.wide_change_cut` | `0` |  |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.suite_scope_gates` | `["unit_tests", "ci", "regression_check"]` |  |
 | `ci.full_suite_interval_s` | `14400` |  |
