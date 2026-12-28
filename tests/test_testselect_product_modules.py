@@ -62,6 +62,20 @@ def test_a_package_data_file_is_routed_without_any_module_named_like_a_test(tmp_
     assert _picked(tmp_path, files, "pkg/templates/note.md") == {"tests/test_says_note.py"}
 
 
+def test_so_is_it_when_the_repository_root_holds_an_init(tmp_path):
+    files = _project(tmp_path, **{"__init__.py": ""})
+    assert _picked(tmp_path, files, "pkg/templates/note.md") == {"tests/test_says_note.py"}
+
+
+def test_a_glob_reaches_no_deeper_than_pytest_takes_it(tmp_path):
+    declared = '[tool.pytest.ini_options]\ntestpaths = ["tests/*.py"]\n'
+    files = _project(tmp_path, declared, **{"tests/helpers/test_fake.py": "X = 1\n"})
+    assert "tests/helpers/test_fake.py" not in _picked(
+        tmp_path, files, "tests/helpers/test_fake.py"
+    )
+    assert _picked(tmp_path, files, "tests/test_of_runner.py") >= {"tests/test_of_runner.py"}
+
+
 def test_without_declared_testpaths_a_colocated_python_test_is_still_a_test(tmp_path):
     files = _project(tmp_path, "", **{"pkg/test_near.py": "from pkg import plain\n"})
     assert "pkg/test_near.py" in _picked(tmp_path, files, "pkg/plain.py")
@@ -77,10 +91,10 @@ def test_colocated_tests_of_other_languages_stay_tests(tmp_path, name):
     ("name", "text", "want"),
     [
         ("pyproject.toml", DECLARED, ("tests",)),
-        ("pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = "./tests/ pkg"\n', ("tests", "pkg")),
+        ("pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = "./tests/ pkg"\n', ("pkg", "tests")),
         ("pytest.ini", "[pytest]\ntestpaths = tests\n", ("tests",)),
-        ("tox.ini", "[pytest]\ntestpaths =\n    tests\n    pkg\n", ("tests", "pkg")),
-        ("setup.cfg", "[tool:pytest]\ntestpaths = te*\n", ("te*",)),
+        ("tox.ini", "[pytest]\ntestpaths =\n    tests\n    pkg\n", ("pkg", "tests")),
+        ("setup.cfg", "[tool:pytest]\ntestpaths = te*\n", ("tests",)),
         # nothing declared, or nothing that narrows
         ("pyproject.toml", "[tool.other]\nx = 1\n", ()),
         ("pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = [".", "tests"]\n', ()),

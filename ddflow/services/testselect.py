@@ -511,7 +511,8 @@ def _data_dirs(tree: Path, path: str, homes: set[str]) -> list[str] | None:
     dirs = _dirs_below(path, homes)
     if dirs is not None or path.endswith(".py"):
         return dirs
-    above = [str(d) for d in PurePosixPath(path).parents if (tree / d / "__init__.py").is_file()]
+    inside = PurePosixPath(path).parents[:-1]  # the root is no package, whatever it holds
+    above = [str(d) for d in inside if (tree / d / "__init__.py").is_file()]
     return _dirs_below(path, set(above[-1:]))
 
 

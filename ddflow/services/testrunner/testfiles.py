@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from fnmatch import fnmatchcase
-from pathlib import PurePosixPath
 
 _TEST_FILE = re.compile(
     r"(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|[^/]*_test\.go)$"
@@ -21,5 +19,4 @@ def is_test_file(path: str, testpaths: Sequence[str] = ()) -> bool:
         return False
     if not testpaths or not path.endswith(".py"):
         return True
-    at = [path, *(str(d) for d in PurePosixPath(path).parents)]
-    return any(fnmatchcase(p, pattern) for pattern in testpaths for p in at)
+    return any(path == at or path.startswith(at + "/") for at in testpaths)

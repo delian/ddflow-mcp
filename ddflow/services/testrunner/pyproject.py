@@ -86,16 +86,16 @@ def _settings(path: Path, section: str) -> dict | None:
 
 
 def testpaths(root: Path) -> tuple[str, ...]:
-    """The `testpaths` pytest's settings declare in ``root``, as pytest reads them. () when none
-    is declared, when they name the root or a path outside it, and when nothing they name exists:
-    pytest searches everywhere then, so no place can be ruled out."""
+    """The places the `testpaths` of pytest's settings name in ``root``, their globs expanded as
+    pytest does. () when none is declared, when they name the root or a path outside it, and when
+    nothing they name exists: pytest searches everywhere then, so no place can be ruled out."""
     found = next((s for f, name in _INI if (s := _settings(root / f, name)) is not None), {})
     said = found.get("testpaths") or ()
     said = said.split() if isinstance(said, str) else said
     paths = tuple(str(PurePosixPath(str(p))) for p in said)
     if any(p == "." or p.startswith("/") or ".." in PurePosixPath(p).parts for p in paths):
         return ()
-    return paths if any(next(root.glob(p), None) for p in paths) else ()
+    return tuple(sorted({f.relative_to(root).as_posix() for p in paths for f in root.glob(p)}))
 
 
 def runs_pytest_serially(command: str) -> bool:
