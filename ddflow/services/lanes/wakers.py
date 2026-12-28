@@ -37,7 +37,7 @@ from ..approvals.wake import REASON as APPROVAL
 from . import registry as REG
 from .ended import NO_RESULT, UNFINISHED
 from .jobwait import SUPERVISOR_ROLE
-from .ledger import Lane, wait_text
+from .ledger import Lane
 from .safe import safe
 
 #: Things one lane's line names of each kind; the rest is a count.
@@ -218,7 +218,7 @@ def _file_waits(st: State, cfg: Config, now: float) -> dict[str, _Files]:
             continue
         mine = out.setdefault(wait["holder"], _Files())
         if item in held:
-            mine.held.append(safe(wait_text(held[item])))
+            mine.held.append(safe(WG.short(held[item])))
         else:
             mine.free.append(f"the files {safe(item)} waited for are free")
     return out

@@ -105,9 +105,8 @@ class Lane:
     #: "no claim made: ..." for a stopped lane whose last words say work is still running
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
-    #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`,
-    #: which the ledger view calls); "" otherwise. No command when the way its run ended decides
-    #: (``end_class``, `remedy`), or when ``waker_unknown``: a waker could not be ruled out.
+    #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`).
+    #: No command when ``end_class`` decides, or when a waker could not be ruled out.
     no_waker: str = ""
     resume_step: str = ""
     waker_unknown: bool = False
@@ -597,18 +596,12 @@ def _with_session(
     return replace(lane, remedy=remedy_for(lane))
 
 
-def wait_text(row: dict[str, Any]) -> str:
-    """One `WG.rows` row in a lane's words: what waits, and for whom."""
-    on = ", ".join(f"{o['item']} ({o['holder']})" for o in row["waiting_on"])
-    return f"{row['item']} waits for {on}"
-
-
 def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
     """``lane`` with the files it waits for (`services.waiting`), if it does.
 
     ``wait_rows`` is the ledger-wide `WG.rows` result, computed once in ``build`` and
     shared by every lane: the scan is O(waits), not O(lanes x waits)."""
-    mine = tuple(wait_text(w) for w in wait_rows if w["agent"] == lane.name)
+    mine = tuple(WG.short(w) for w in wait_rows if w["agent"] == lane.name)
     return replace(lane, waits=mine) if mine else lane
 
 
