@@ -254,6 +254,16 @@ def test_the_lane_itself_still_uses_the_session_its_launcher_wrote(lane, monkeyp
     assert S.resolve(lane) == (launched, "latest")
 
 
+@pytest.mark.parametrize("names", [CLAUDE, KILO_UNDER_CLAUDE], ids=["claude", "kilo"])
+def test_the_older_name_of_a_harnesss_variable_is_its_own_too(lane, monkeypatch, names):
+    """Its conversation was opened before the harness was recorded: only the variable names it."""
+    lane.append("session.started", "h-c-1", {"tool": "hook"})
+    lane.append("session.started", LANE, {"tool": "kilo", "resumed": True})
+    monkeypatch.setenv("CLAUDE_SESSION_ID", "c-1")
+    _under(monkeypatch, names)
+    assert S.resolve(lane) == (("h-c-1", "harness") if names is CLAUDE else (LANE, "latest"))
+
+
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):
     _says(monkeypatch, "coord-1")
     assert S.resolve(lane, "S-1") == ("S-1", "explicit")

@@ -59,18 +59,20 @@ def _ids(names: Iterable[str], environ: Mapping[str, str]) -> list[str]:
     return [i for i in dict.fromkeys(ids) if i]
 
 
+def _variables(h: HR.Harness) -> tuple[str, ...]:
+    """The variables that name a conversation of ``h``: its descriptor's, and the older names of
+    one of those."""
+    declared = h.env.session_id if h.env else ()
+    older = HR.LEGACY_SESSION_ENV[1:]  # the first is ddflow's own, of no harness
+    return tuple(dict.fromkeys((*declared, *(older if set(declared) & set(older) else ()))))
+
+
 def _foreign_ids(here: HR.Harness, environ: Mapping[str, str]) -> set[str]:
     """The conversations named by the variables of other harnesses than ``here``. A harness further
     up leaves its own in the environment of the lanes it starts, where it is no proof of whose a
     write is, but it is one of whose that conversation is not."""
-    names = {v for h in HR.load() if h.id != here.id and h.env for v in h.env.session_id}
-    if names.intersection(HR.LEGACY_SESSION_ENV):  # the older names of the same variable
-        names.update(HR.LEGACY_SESSION_ENV[1:])
+    names = {v for h in HR.load() if h.id != here.id for v in _variables(h)}
     return {*_ids(names.difference(_variables(here)), environ)}
-
-
-def _variables(here: HR.Harness) -> tuple[str, ...]:
-    return here.env.session_id if here.env else ()
 
 
 def _can_be_of(
