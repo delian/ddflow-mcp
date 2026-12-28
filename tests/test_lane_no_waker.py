@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -407,7 +408,17 @@ def test_a_registry_that_cannot_be_read_is_not_proof_that_nothing_wakes_it(waiti
     assert "no waker is registered" not in row["no_waker"] and row["resume_step"] == ""
     assert f"{ME}: cannot tell what wakes it: " in got.data["text"]
     moves = _row(repo, view="advise")[0].data["moves"]
-    assert not [m for m in moves if ask in m["text"]]
+    assert not [m for m in moves if m["kind"] == "resume"]
+    assert [m["command"] for m in moves if ask in m["text"]] == ["ddflow spawn status"]
+
+
+@pytest.mark.parametrize("end_class", ["", "crash"])
+def test_a_stopped_lane_whose_supervisor_may_run_gets_a_check_not_a_resume(end_class):
+    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(known=False))
+    lane = replace(lane, end_class=end_class)
+    assert lane.state in S.UNFINISHED
+    (move,) = LN.advise([lane], None, max_moves=5)  # still listed: its work is not lost sight of
+    assert (move.kind, move.lanes) == ("check", (ME,)) and "resume" not in move.command
 
 
 def test_an_unreadable_registry_does_not_hide_that_a_live_wait_is_there(waiting):

@@ -14,7 +14,7 @@ from .ledger import Lane
 from .safe import safe
 
 #: Urgency order of the kinds: lost work first, then stalls, then spare capacity.
-KINDS = ("resume", "stall", "idle", "over-limit")
+KINDS = ("resume", "check", "stall", "idle", "over-limit")
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,22 @@ def _resume(lane: Lane) -> Move:
         (name,),
         f"ddflow lanes brief {name}",
     )
+
+
+def _checks(lanes: Sequence[Lane]) -> list[Move]:
+    """A lane that waits while it cannot be told whether a supervisor wakes it: look first, a
+    resume could start a second session on the same work."""
+    return [
+        Move(
+            "check",
+            f"lane {safe(ln.name)}: cannot tell what wakes it: {ln.no_waker}; make sure that no "
+            "supervisor runs it before you resume it",
+            (safe(ln.name),),
+            "ddflow spawn status",
+        )
+        for ln in lanes
+        if ln.no_waker and not ln.resume_step
+    ]
 
 
 def _stalls(lanes: Sequence[Lane]) -> list[Move]:
@@ -130,6 +146,10 @@ def _over(lanes: Sequence[Lane], limit: Decision | None) -> list[Move]:
 
 def advise(lanes: Sequence[Lane], limit: Decision | None, *, max_moves: int) -> list[Move]:
     """The moves, most urgent first, at most ``max_moves``."""
-    moves = [_resume(ln) for ln in lanes if ln.resume_step or ln.state in S.UNFINISHED]
-    moves += _stalls(lanes) + _idle(lanes) + _over(lanes, limit)
+    moves = [
+        _resume(ln)
+        for ln in lanes
+        if ln.resume_step or (ln.state in S.UNFINISHED and not ln.no_waker)
+    ]
+    moves += _checks(lanes) + _stalls(lanes) + _idle(lanes) + _over(lanes, limit)
     return moves[: max(0, max_moves)]
