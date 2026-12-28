@@ -14,6 +14,7 @@ from ...core.model import OUTCOME_MARK, Item, State
 from .. import gate_accept as GA
 from .. import logblobs as LB
 from ..docsonly import pipeline_by_diff
+from .deferred_outcome import awaits_deferred_run
 from .defs import GateDef, pipeline_for, required_gates
 from .evidence import (
     TreeEntries,
@@ -357,6 +358,11 @@ def _settled(
     }
 
 
+def _awaited(it, gate: str, cfg: Config) -> bool:
+    """Whether the scheduled whole-suite run, and nobody else, settles this partial `gate`."""
+    return cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(it, gate)
+
+
 def status(
     state: State,
     cfg: Config,
@@ -401,7 +407,8 @@ def status(
     unavail = _with_outcome(rows, "unavailable", "partial")
     partial = _with_outcome(rows, "partial")
     skipped = _with_outcome(rows, "skipped")
-    current = next((g for g in gates if not settled[g]), "")
+    # What the scheduled whole-suite run settles is owed, but nobody's next step (Bccb3adbd24).
+    current = next((g for g in gates if not settled[g] and not _awaited(it, g, cfg)), "")
     complete = all(settled.values())
     return GateStatus(
         item=item_id,

@@ -15,9 +15,12 @@ from typing import Any
 from ...core.clock import parse_ts
 from .. import logblobs as LB
 
+#: What the one who reads a deferred result does: a lane took it for a request to run the suite
+#: (Bccb3adbd24).
+GO_ON = "nothing more to run here: go on with the next gate"
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
-    "passed the guards and the tests it could name, and awaits that run"
+    f"passed the guards and the tests it could name, and awaits that run; {GO_ON}"
 )
 
 
@@ -35,7 +38,7 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     return (
         f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
         "tests it ran passed, the cut ones await the scheduled whole-suite run "
-        "([ci].full_suite_interval_s)"
+        f"([ci].full_suite_interval_s); {GO_ON}"
     )
 
 

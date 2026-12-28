@@ -255,7 +255,12 @@ def _header(item: str, it, s) -> str:
     """The first line: the item's state when it is finished, else COMPLETE or the next gate."""
     if it.terminal:
         return f"{item}: {it.state.upper()} -- finished; no gate is due"
-    return f"{item}: {'COMPLETE' if s.complete else 'next = ' + (s.current or '—')}"
+    if s.complete:
+        return f"{item}: COMPLETE"
+    left = ", ".join(g for g in s.partial if not s.current)
+    return f"{item}: next = {s.current or '—'}" + (
+        f" ({left} left to the scheduled whole-suite run)" if left else ""
+    )
 
 
 def _glob_notes(cfg, st, item: str, repo: Path, s) -> list[str]:

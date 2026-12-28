@@ -1,0 +1,2 @@
+bytes = 775
+reason = "gate status moves on past a partial that the scheduled run settles"
