@@ -50,6 +50,10 @@ def _log(*, ended: float = 0.0) -> Log:
     return g
 
 
+def _spawned(state: str = "ended") -> REG.Entry:
+    return REG.Entry(lane="worker", repo="r", item="X", holder=ME, state=state)
+
+
 def _lane(g: Log, now: float, wakers: WK.Wakers | None = None, name: str = ME, probe=None):
     st, cfg, plan = build_inputs(g.events, now)
     built = LN.build(g.events, st, cfg, now, plan, probe=probe)
@@ -404,11 +408,33 @@ def test_a_supervised_lane_is_woken_by_its_supervisor(waiting):
     assert _row(repo)[1]["no_waker"] == ""
 
 
-def test_a_supervised_lane_whose_supervisor_is_gone_is_resumed_by_name(waiting):
+def test_a_lane_whose_supervisor_died_is_settled_before_it_is_resumed(waiting):
+    """`ddflow spawn resume` refuses a run nobody settled, so it is not what is advised."""
     repo, ask = waiting
     _entry(repo, state=REG.RUNNING, supervisor_pid=2**22 + 1, supervisor_start="1")
     row = _row(repo)[1]
-    assert ask in row["no_waker"] and row["resume_step"] == "ddflow spawn resume worker"
+    assert ask in row["no_waker"] and "ddflow spawn stop worker" in row["no_waker"]
+    assert row["resume_step"] == "ddflow spawn status worker"
+    from ddflow.api.spawn_run import resume
+
+    assert "ddflow spawn status worker" in str(resume(repo, "worker", agent="watcher").data)
+
+
+def test_a_lane_that_ended_is_resumed_by_its_own_name(waiting):
+    repo, _ask_id = waiting
+    _entry(repo, state=REG.ENDED, supervisor_pid=2**22 + 1, supervisor_start="1")
+    assert _row(repo)[1]["resume_step"] == "ddflow spawn resume worker"
+
+
+@pytest.mark.parametrize("state, silent", [("ended", True), ("failed", True), ("running", False)])
+def test_an_answer_resumes_only_a_lane_whose_run_is_settled(state, silent):
+    st, cfg, _plan = build_inputs(_ended_with_ask().events, T0 + 60)
+    lane = replace(_lane(_log(ended=T0 + 20), T0 + 60), end_class="unfinished")
+    (got,) = WK.flag([lane], st, cfg, T0 + 60, WK.Wakers(spawned={ME: _spawned(state)}))
+    assert (got.no_waker == "") is silent
+    cfg.wake.resume_ended = False
+    (got,) = WK.flag([lane], st, cfg, T0 + 60, WK.Wakers(spawned={ME: _spawned(state)}))
+    assert "Q1" in got.no_waker
 
 
 @pytest.mark.parametrize("broken", ["entry", "directory"])
@@ -493,7 +519,7 @@ def test_how_a_run_ended_still_decides_the_advice(end_class):
     """An operator's stop is not lifted because the lane also waits for an answer."""
     lane = replace(_lane(_log(ended=T0 + 20), T0 + 60), end_class=end_class)
     st, cfg, _plan = build_inputs(_ended_with_ask().events, T0 + 60)
-    wakers = WK.Wakers(spawned={ME: "worker"})
+    wakers = WK.Wakers(spawned={ME: _spawned()})
     (got,) = WK.flag([lane], st, cfg, T0 + 60, wakers)
     assert "Q1" in got.no_waker and got.resume_step == ""
     (before,), (after,) = (LN.advise([ln], None, max_moves=5) for ln in (lane, got))
@@ -513,7 +539,7 @@ def test_a_lane_nobody_spawned_is_resumed_by_a_person_with_its_brief():
 
 
 def test_a_lane_ddflow_can_resume_is_not_said_to_need_a_new_session():
-    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(spawned={ME: "worker"}))
+    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(spawned={ME: _spawned()}))
     (move,) = LN.advise([lane], None, max_moves=5)
     assert move.command == "ddflow spawn resume worker"
     assert "start a session yourself" not in move.text

@@ -52,8 +52,8 @@ class Wakers:
     waiting: frozenset[str] = frozenset()
     #: Lanes whose supervisor process runs: it resumes them.
     supervised: frozenset[str] = frozenset()
-    #: Every lane `ddflow spawn` started: the name it is resumed by.
-    spawned: Mapping[str, str] = field(default_factory=dict)
+    #: Every lane `ddflow spawn` started, as the lane registry has it.
+    spawned: Mapping[str, REG.Entry] = field(default_factory=dict)
     #: The messages about its approvals that a lane has not read: (the item, "" for none; text).
     unread: Callable[[str], Sequence[tuple[str, str]]] = lambda _lane: ()
     #: What could not be read whole, so a waker may be missing here.
@@ -69,7 +69,7 @@ def gather(repo: Path, cfg: Config, now: float) -> Wakers:
         # A place in line (`woken`) outlives its process on purpose: it wakes nobody.
         waiting=frozenset(w.agent for w in waiters if not w.woken),
         supervised=frozenset(e.holder or e.lane for e in entries if REG.supervisor_alive(e)),
-        spawned={e.holder or e.lane: e.lane for e in entries},
+        spawned={e.holder or e.lane: e for e in entries},
         unread=lambda lane: [
             (m.item, m.text)
             for m in IB.pending(repo, lane, ttl_s=cfg.lease.inbox_ttl_s)
@@ -133,8 +133,10 @@ def _step(st: State, lane: Lane, wakers: Wakers, park: PK.Standing | None) -> st
     that left an end record: how it ended decides (`ended.move_for`), which the ledger says."""
     if wakers.unreadable or (lane.end_class and lane.state in S.UNFINISHED):
         return ""
-    if lane.name in wakers.spawned and _open_item(st, lane.item):
-        return f"ddflow spawn resume {safe(wakers.spawned[lane.name])}"
+    entry = wakers.spawned.get(lane.name)
+    if entry is not None and _open_item(st, lane.item):
+        # `spawn resume` refuses a run that was never settled (`services/spawn/resume`).
+        return f"ddflow spawn {'resume' if REG.settled(entry) else 'status'} {safe(entry.lane)}"
     if park is not None and park.state in (PK.WAITING, PK.READY):
         return f"ddflow lanes resume {safe(lane.item)}"
     return f"ddflow lanes brief {safe(lane.name)}"
@@ -173,14 +175,29 @@ def _text(
     return f"{'; '.join(said)} (silent for {fmt_age(quiet)}{_left(st, lane, now)})"
 
 
-def _told_when_answered(lane: Lane, cfg: Config, wakers: Wakers) -> bool:
-    """An ended lane that ddflow started is resumed when its ask is answered (`api/ask_wake`)."""
+def _told_when_answered(st: State, lane: Lane, cfg: Config, wakers: Wakers) -> bool:
+    """An ended lane that ddflow started is resumed when its ask is answered: the conditions of
+    `api/ask_wake`, which does it."""
+    entry = wakers.spawned.get(lane.name)
+    if entry is None or not REG.settled(entry):
+        return False
+    it = st.items.get(entry.item)
     return (
-        lane.name in wakers.spawned
-        and cfg.wake.approval
+        cfg.wake.approval
         and cfg.wake.resume_ended
+        and it is not None
+        and it.is_work
+        and not it.terminal
         and lane.end_class in (UNFINISHED, NO_RESULT)
     )
+
+
+def _unsettled(lane: Lane, wakers: Wakers) -> str:
+    entry = wakers.spawned.get(lane.name)
+    if entry is None or REG.settled(entry):
+        return ""
+    stop = f"ddflow spawn stop {safe(entry.lane)}"
+    return f"; its supervisor is gone and its run is not settled: once its agent is gone, {stop}"
 
 
 @dataclass
@@ -230,7 +247,7 @@ def _judge(
     ]
     over += files.free
     open_ = [*runs, *files.held]
-    if not _told_when_answered(lane, cfg, wakers):
+    if not _told_when_answered(st, lane, cfg, wakers):
         open_ += _asks(st, lane.name, now)
     park = _parked(st, cfg, lane.item, now)
     if park is not None and park.state == PK.WAITING:
@@ -240,7 +257,7 @@ def _judge(
     text = _text(st, lane, open_, over, now - last, now, wakers.unreadable)
     return replace(
         lane,
-        no_waker=text,
+        no_waker=text + _unsettled(lane, wakers),
         resume_step=_step(st, lane, wakers, park),
         waker_unknown=bool(wakers.unreadable),
     )

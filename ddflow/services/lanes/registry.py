@@ -389,6 +389,12 @@ def live(e: Entry, now: float = 0.0, grace_s: float = STARTING_GRACE_S) -> bool:
     return not now or now - e.started_at <= grace_s
 
 
+def settled(e: Entry) -> bool:
+    """Its last run is over and recorded as over: what a resume, by a person or by an answer,
+    asks for first. A lane still `running` whose supervisor died is neither live nor settled."""
+    return e.state in (ENDED, FAILED)
+
+
 @dataclass(frozen=True)
 class Truth:
     """What the registry says about a lane NOW, from one judgement: ``spawn status`` and
