@@ -105,6 +105,43 @@ def test_a_line_that_a_merge_put_before_the_last_one_is_said(repo, clock, cost):
     assert "r-bb" in _push(repo) and cost["reads"] == spent + 1
 
 
+def test_a_line_that_a_merge_put_near_the_beginning_is_said(repo, clock, cost):
+    """Far before the bytes that are compared: they are the ones at the old end's place, and every
+    byte after the new line moved."""
+    other = _started(repo, cost)
+    for n in range(40):
+        other.append("task.updated", "T1", {"title": f"t{n % 10}"})
+    _push(repo)
+    _rule(other, "r-early")
+    lines = other.shard.read_bytes().splitlines(keepends=True)
+    other.shard.write_bytes(b"".join([lines[0], lines[-1], *lines[1:-1]]))
+    assert cost == NOTHING
+    assert "r-early" in _push(repo)
+
+
+def test_a_shard_rewritten_at_its_own_length_is_read_when_another_grows(repo, clock, cost):
+    other, third = _started(repo, cost), EventLog(repo, "third")
+    third.append("task.added", "T2", {"title": "two"})
+    _rule(other, "r-aa")
+    assert "r-aa" in _push(repo)
+    _rule(other, "r-bb")
+    *lines, last = other.shard.read_bytes().splitlines(keepends=True)
+    other.shard.write_bytes(b"".join([*lines[:-1], last]))  # in the place of r-aa
+    third.append("task.updated", "T2", {"title": "renamed"})
+    assert "r-bb" in _push(repo)
+
+
+@pytest.mark.parametrize("ends", [None, "x", {"other.jsonl": "x"}, {"other.jsonl": [1]}])
+def test_a_cursor_without_usable_ends_means_the_whole_read(repo, clock, cost, ends):
+    """Moved by a door that keeps none, of an earlier version, or damaged."""
+    other = _started(repo, cost)
+    SN.set_extra(repo, "lead", "ends", ends)
+    other.append("task.updated", "T1", {"title": "renamed"})
+    assert _push(repo) == "" and cost["reads"] == 1
+    other.append("task.updated", "T1", {"title": "again"})
+    assert _push(repo) == "" and cost["reads"] == 1  # it has them now
+
+
 def test_a_log_opened_under_another_name_does_not_tell_who_launched_whom(repo, clock):
     """The launch note stands in the reader's shard, which is then not the log's own."""
     lead, worker, cfg = EventLog(repo, "lead"), EventLog(repo, "worker"), Config.load(repo)

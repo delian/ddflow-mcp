@@ -18,6 +18,7 @@ The cursor advances only after a door DELIVERED (`seen.advance`), never for what
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -446,6 +447,14 @@ def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> s
     )
 
 
+def _changed_at(log, name: str) -> int:
+    """When the shard's file was last written to, by the file system's own account; 0: it is gone."""
+    try:
+        return (log.dir / name).stat().st_ctime_ns
+    except OSError:
+        return 0
+
+
 def _end_of(log, name: str, size: int) -> str:
     """A digest of the last bytes before ``size``; "" when they cannot be read. Every line has an
     id of its own, so a line put in anywhere before them (a union merge does) changes it."""
@@ -457,32 +466,44 @@ def _end_of(log, name: str, size: int) -> str:
         return ""
 
 
+def _kept_ends(cur: SN.Seen) -> dict[str, tuple[int, str]]:
+    """The ends the cursor kept; one that is not what `_ends` writes counts as not kept."""
+    raw = cur.extra.get("ends")
+    out = {}
+    for name, end in raw.items() if isinstance(raw, dict) else ():
+        with contextlib.suppress(TypeError, ValueError):
+            at, digest = end
+            out[name] = (int(at), str(digest))
+    return out
+
+
 def _ends(log, sizes: tuple[tuple[str, int], ...], cur: SN.Seen) -> dict[str, Any]:
-    """The cursor's extra that says how each shard ended at ``sizes``; only one that changed is
-    read for it."""
-    old = cur.extra.get("ends")
-    old = old if isinstance(old, dict) else {}
-    was = dict(cur.sizes)
-    return {
-        "ends": {
-            n: old[n] if n in old and was.get(n) == size else _end_of(log, n, size)
-            for n, size in sizes
-        }
-    }
+    """The cursor's extra that says how each shard stood at ``sizes``: when it was written to and
+    how it ended. Only one that was written to since is read for it."""
+    old, out = _kept_ends(cur), {}
+    for name, size in sizes:
+        at = _changed_at(log, name)
+        same = name in old and old[name][0] == at
+        out[name] = list(old[name]) if same else [at, _end_of(log, name, size)]
+    return {"ends": out}
 
 
 def _appended(log, cur: SN.Seen, sizes: tuple[tuple[str, int], ...]) -> list[Event] | None:
     """The events written since the cursor; None unless every shard was only appended to."""
-    was, now, ends = dict(cur.sizes), dict(sizes), cur.extra.get("ends")
-    if not was or not was.keys() <= now.keys() or not isinstance(ends, dict):
-        return None  # a backlog is being drained, a shard is gone, or a door kept no ends
+    was, now, ends = dict(cur.sizes), dict(sizes), _kept_ends(cur)
+    if not was or not was.keys() <= now.keys():
+        return None  # a backlog is being drained, or a shard is gone
     grew = {name: was.get(name, 0) for name, size in sizes if was.get(name, 0) != size}
     tail = since(log.dir, grew)
+
+    def held(name: str, size: int) -> bool:
+        at, end = ends.get(name, (0, ""))
+        if name in grew:
+            return bool(end) and end == _end_of(log, name, size)
+        return bool(at) and at == _changed_at(log, name)  # as long as it was, and not rewritten
+
     # asked after the read, so that a merge meanwhile shows too
-    held = all(
-        not n or (ends.get(name) or "?") == _end_of(log, name, n) for name, n in grew.items()
-    )
-    return tail if held else None
+    return tail if all(held(n, size) for n, size in was.items() if size) else None
 
 
 def _launched_by(repo: Path, log, reader: str, actors: set[str]) -> bool:
