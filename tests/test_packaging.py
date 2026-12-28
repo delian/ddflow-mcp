@@ -20,6 +20,11 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import git as GIT
+from ddflow.adapters.env import DEFAULT as ENV
+from ddflow.adapters.fs import DEFAULT as FS
+from ddflow.adapters.fsio import file_lock
+
 #: What this checks, read by `ddflow tests --item` (B2a1eaa259e): a change under one of
 #: these paths selects this test, even where nothing it imports changed.
 GOVERNS = ("pyproject.toml", "ddflow/templates/**")
@@ -54,12 +59,36 @@ def _build_distribution(project: Path, out: Path) -> None:
     assert build.returncode == 0, f"uv build failed:\n{build.stdout}\n{build.stderr}"
 
 
+def _export(dst: Path) -> Path:
+    """The files of this tree git knows or would take (not ignored ones): what a build ships,
+    without the worktrees, caches and logs a working checkout carries.
+
+    Ports and adapters: none new. Git, the copy, the lock and the environment are reached
+    through `ddflow.adapters`, as product code reaches them."""
+    listed = GIT.files(ROOT, "all")
+    assert listed is not None, "git could not list this tree's files"
+    for name in listed:
+        source = ROOT / name
+        if not name.startswith(".ddflow/") and source.is_file():
+            (dst / name).parent.mkdir(parents=True, exist_ok=True)
+            FS.copy_file(source, dst / name)
+    return dst
+
+
 @pytest.fixture(scope="module")
 def wheel(tmp_path_factory) -> Path:
+    """Built once a run, not once an xdist worker: the workers' temp folders share a parent."""
     if not shutil.which("uv"):
         pytest.skip("uv is not installed; cannot build the distribution")
-    out = tmp_path_factory.mktemp("dist")
-    _build_distribution(ROOT, out)
+    shared = tmp_path_factory.getbasetemp()
+    if ENV.get("PYTEST_XDIST_WORKER"):
+        shared = shared.parent
+    out = shared / "dist"
+    with file_lock(shared / "dist.lock"):
+        if not out.is_dir():  # renamed into place whole: a failed build is built again
+            built = tmp_path_factory.mktemp("dist")
+            _build_distribution(_export(tmp_path_factory.mktemp("export")), built)
+            built.rename(out)
     wheels = list(out.glob("*.whl"))
     assert len(wheels) == 1, f"expected one wheel, got {wheels}"
     return wheels[0]
