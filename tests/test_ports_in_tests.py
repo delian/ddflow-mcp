@@ -24,6 +24,15 @@ GOVERNS = ("tests/**", "scripts/**")
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tests" / "ports_baseline.toml"
 TREES = ("tests", "scripts")
+#: Folders whose modules tests import by their bare names.
+ON_THE_PATH = (
+    "tests",
+    "scripts",
+    "demos",
+    "tests/compat/mcp",
+    "tests/fixtures/xagent",
+    "tests/fixtures/fake_agents",
+)
 SYSTEM = frozenset({"os", "socket", "subprocess", "tempfile"})
 
 #: Files on the list when the operator adopted it (Q04647029a0).
@@ -42,8 +51,8 @@ HELPERS = {
     "tests/marked_ancestors_seam.py": "ends the search for an agent's marker at the suite",
     "tests/_wait.py": "scales a wait with the load of the host",
 }
-#: The tests of an adapter use the real thing: that is what they test.
-ADAPTER_TESTS = "tests/test_adapter_*.py"
+#: `tests/test_adapter_<family>*.py`: the tests of an adapter use the real thing they test.
+ADAPTER_TEST = "test_adapter_"
 
 
 def _imports(source: str) -> set[str]:
@@ -57,14 +66,29 @@ def _imports(source: str) -> set[str]:
     return found
 
 
+def _modules(folder: Path) -> set[str]:
+    """What a bare import finds when ``folder`` is on the import path."""
+    inside = folder.iterdir() if folder.is_dir() else ()
+    return {p.stem for p in inside if p.is_dir() or p.suffix == ".py"}
+
+
 def _own(root: Path) -> set[str]:
-    """Names that are this repository's: its top directories, and the modules and packages of the
-    trees whose files import one another by their bare names."""
-    names = {p.name for p in root.iterdir() if p.is_dir()}
-    for tree in (*TREES, "demos"):
-        for path in (root / tree).rglob("*.py"):
-            names |= {path.stem, path.parent.name}
-    return names
+    """Names a bare import finds in this repository from anywhere: its top directories, and what
+    lies in a folder the tests put on the import path. (A file also finds its neighbours.)"""
+    found = {p.name for p in root.iterdir() if p.is_dir()}
+    return found.union(*(_modules(root / folder) for folder in ON_THE_PATH))
+
+
+def is_adapter_test(root: Path, path: Path, source: str) -> bool:
+    """Whether ``path`` is the test of an adapter there is, and uses the adapters: the name alone
+    would open a door for any test."""
+    if path.parent != root / "tests" or not path.stem.startswith(ADAPTER_TEST):
+        return False
+    subject = path.stem.removeprefix(ADAPTER_TEST)
+    families = {p.stem for p in (root / "ddflow" / "adapters").glob("*") if p.stem != "__init__"}
+    return "ddflow.adapters" in source and any(
+        subject == one or subject.startswith(f"{one}_") for one in families
+    )
 
 
 def needs_port(source: str, own: set[str]) -> list[str]:
@@ -82,9 +106,10 @@ def measure(root: Path) -> dict[str, list[str]]:
     own, found = _own(root), {}
     for path in sorted(p for tree in TREES for p in (root / tree).rglob("*.py")):
         rel = path.relative_to(root)
-        if rel.as_posix() in HELPERS or rel.match(ADAPTER_TESTS):
+        source = path.read_text("utf-8")
+        if rel.as_posix() in HELPERS or is_adapter_test(root, path, source):
             continue
-        if names := needs_port(path.read_text("utf-8"), own):
+        if names := needs_port(source, own | _modules(path.parent)):
             found[rel.as_posix()] = names
     return found
 
@@ -164,7 +189,6 @@ def test_a_planted_import_is_found_and_a_fixed_one_has_to_leave_the_list(tmp_pat
         (tmp_path / tree).mkdir()
     (tmp_path / "tests/test_new.py").write_text("import subprocess\n")
     (tmp_path / "tests/test_old.py").write_text("import os\nimport socket\n")
-    (tmp_path / "tests/test_adapter_x.py").write_text("import socket\n")
     (tmp_path / "scripts/tool.py").write_text("import tempfile\n")
     listed = {"tests/test_old.py": ["os"], "tests/test_fixed.py": ["os"]}
     new, gone = problems(measure(tmp_path), listed)
@@ -174,3 +198,30 @@ def test_a_planted_import_is_found_and_a_fixed_one_has_to_leave_the_list(tmp_pat
         "tests/test_old.py: socket",
     ]
     assert gone == ["tests/test_fixed.py: os"]
+
+
+def test_only_the_test_of_an_adapter_there_is_may_use_the_real_thing(tmp_path):
+    (tmp_path / "ddflow/adapters").mkdir(parents=True)
+    (tmp_path / "ddflow/adapters/http.py").touch()
+    uses = "import socket\nfrom ddflow.adapters import http\n"
+    plants = {
+        "tests/test_adapter_http.py": uses,
+        "tests/test_adapter_http_proxy.py": uses,
+        "tests/test_adapter_unrelated.py": uses,
+        "tests/test_adapter_httpish.py": uses,
+        "tests/sub/tests/test_adapter_http.py": uses,
+        "scripts/tests/test_adapter_http.py": uses,
+        "tests/test_adapter_http_none.py": "import socket\n",
+    }
+    for file, source in plants.items():
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text(source)
+    allowed = {"tests/test_adapter_http.py", "tests/test_adapter_http_proxy.py"}
+    assert set(plants) - set(measure(tmp_path)) == allowed
+
+
+def test_a_module_deep_in_a_tree_does_not_hide_a_package_of_its_name(tmp_path):
+    (tmp_path / "tests/sub").mkdir(parents=True)
+    (tmp_path / "tests/sub/httpx.py").touch()
+    (tmp_path / "tests/test_new.py").write_text("import httpx\n")
+    assert measure(tmp_path) == {"tests/test_new.py": ["httpx"]}
