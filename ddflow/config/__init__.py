@@ -14,10 +14,6 @@ its docstring, which is the discoverability contract this module exists to keep.
 
 from __future__ import annotations
 
-# First: it stamps the code on disk, which must not change unseen while the rest is imported.
-from . import _tree  # noqa: F401
-
-# isort: split
 # Every [section] dataclass lives in `config_sections/`; each name is re-exported from here.
 from ..config_sections._compat import is_source_tree, upgrade_advice  # noqa: F401
 from ..config_sections._docs import (  # noqa: F401

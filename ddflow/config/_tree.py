@@ -6,6 +6,8 @@ import re
 import sys
 from pathlib import Path
 
+from ..config_sections._loaded import outrun
+
 #: The checkout this code was imported from: `<tree>/ddflow/config/_tree.py` -> `<tree>`.
 #: For an installed ddflow it is site-packages, which is no project's root. The same
 #: answer as `infra.paths.package_parent()`, recomputed because `config` is the bottom
@@ -39,38 +41,6 @@ def _running_version() -> str:
     as `ddflow.core.version.running()` (which `config` may not import); keep them in step."""
     dflow = sys.modules.get("ddflow")
     return str(getattr(dflow, "__version__", "") or "")
-
-
-#: What decides which keys and values this code knows: the config package, the plain modules its
-#: checks import, and each reader of a table of the config files that asks `_is_code_tree`.
-_READERS = ("config", "config_sections", "core", "services/companions/model.py",
-            "services/gates/defs.py", "services/macros.py", "services/review/model.py")  # fmt: skip
-
-
-def _stamp(tree: Path) -> frozenset[tuple[str, int, int, int]]:
-    """Path, times and size of each file of `_READERS` in ``tree``; a missing one is not in it. The
-    change time is among them: nobody sets that back, as a copy may the modification time."""
-    out = set()
-    for name in _READERS:
-        at = tree / "ddflow" / name
-        for f in [at] if at.suffix else at.glob("*.py"):
-            try:
-                st = f.stat()
-            except OSError:
-                continue
-            out.add((str(f), st.st_mtime_ns, st.st_ctime_ns, st.st_size))
-    return frozenset(out)
-
-
-_LOADED = _stamp(_CODE_TREE)
-
-
-def outrun() -> bool:
-    """Has the code on disk changed since this process loaded its own? A merge does that under a
-    running gate or merge, and leaves the version as it was: the config file it brings may set what
-    this process has never heard of (B-merge-new-knob-valueerror). A file only touched counts as
-    changed: a typo is then a warning to the processes already running, and refused by the next."""
-    return _stamp(_CODE_TREE) != _LOADED
 
 
 def _is_code_tree(root: Path) -> bool:

@@ -13,7 +13,7 @@ import pytest
 import ddflow
 from ddflow.adapters import proc
 from ddflow.adapters.fs import DEFAULT as FS
-from ddflow.config import _tree as TREE
+from ddflow.config_sections import _loaded as TREE
 
 PACKAGE = Path(ddflow.__file__).resolve().parent
 
@@ -64,17 +64,12 @@ def test_a_typo_is_refused_while_the_code_is_what_it_was(tree):
     assert got.returncode != 0 and "unknown knob 'lease.ttl_secs'" in got.stderr
 
 
-def test_the_code_is_stamped_before_any_of_it_is_imported(tree):
-    """A merge that ends while the sections are being imported is seen, too."""
-    say = (
-        "import sys, ddflow.config as C\n"
-        "names = list(sys.modules)\n"
-        "print(names.index('ddflow.config._tree') < names.index('ddflow.config_sections'))"
-    )
-    got = proc.capture(
-        [sys.executable, "-c", say], timeout=120, cwd=tree, env={"PYTHONPATH": str(tree)}
-    )
-    assert got.unwrap().stdout == "True\n", got.stderr
+def test_the_code_is_stamped_before_any_section_is_imported(tree):
+    """A merge that ends while the sections are being imported is seen, too, whoever imports them."""
+    say = "import sys, ddflow.config_sections as S; print(*[n for n in sys.modules if n.startswith(S.__name__ + '.')])"
+    argv, env = [sys.executable, "-c", say], {"PYTHONPATH": str(tree)}
+    got = proc.capture(argv, timeout=120, cwd=tree, env=env).unwrap()
+    assert got.stdout.split()[:1] == ["ddflow.config_sections._loaded"], got.stderr
 
 
 class _Files:

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from ..config_sections import _compat as CV
-from ._tree import _CODE_TREE, outrun
+from ..config_sections._loaded import outrun
+from ._tree import _CODE_TREE
 
 #: (root, key) already warned about in this process. `Config.load` runs several times per
 #: command -- the CLI context, the store, the hook's checks -- and the same warning five
