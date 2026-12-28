@@ -82,8 +82,9 @@ def test_a_failure_after_the_ci_run_is_run_again_not_covered(tree, monkeypatch):
     assert [t.path for t in sc.tests] == [BAD] and "failed after" in sc.why, sc
 
 
-def test_a_failure_nobody_can_name_asks_for_a_new_ci(tree, monkeypatch):
-    sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=_unit())
+@pytest.mark.parametrize("ev", [{}, {"failed_tests": [BAD], "failed_tests_more": 7}])
+def test_a_failure_nobody_can_name_in_full_asks_for_a_new_ci(tree, monkeypatch, ev):
+    sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=_unit(**ev))
     assert sc.needs_ci and not sc.command and "failed after" in sc.why, sc
 
 

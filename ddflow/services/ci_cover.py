@@ -59,11 +59,17 @@ def failed_since(scope: Scope, it: Any, command: str, tree: Path) -> Scope:
     ran = str(scope.via.get("covering_at") or (ci.at if ci is not None else ""))
     if not ran or unit.at <= ran:  # by no run (a change that alters no code), or by a newer one
         return scope
-    ids = [str(t) for t in LB.full(unit.evidence or {}).get("failed_tests") or ()]
+    ev = LB.full(unit.evidence or {})
+    # a list that says it left some out names no whole failure
+    ids = [] if ev.get("failed_tests_more") else [str(t) for t in ev.get("failed_tests") or ()]
     why = f"this gate failed after the run that would cover it ({scope.covered_by})"
     cmd = run_command(command, ids, tree) if ids else ""
     if not cmd:
-        said = "its failing tests are not on record" if not ids else "the command takes no test ids"
+        said = (
+            "its failing tests are not all on record"
+            if not ids
+            else "the command takes no test ids"
+        )
         return Scope(
             "full", f"{why}, and {said}: rerun ci", changed_lines=scope.changed_lines, needs_ci=True
         )
