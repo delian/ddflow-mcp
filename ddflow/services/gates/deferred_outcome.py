@@ -15,9 +15,12 @@ from typing import Any
 from ...core.clock import parse_ts
 from .. import logblobs as LB
 
+#: What the one who reads a deferred result does: a lane took it for a request to run the suite
+#: (Bccb3adbd24).
+GO_ON = "nothing more to run here: go on with the next gate"
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
-    "passed the guards and the tests it could name, and awaits that run"
+    f"passed the guards and the tests it could name, and awaits that run; {GO_ON}"
 )
 
 
@@ -35,7 +38,7 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     return (
         f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
         "tests it ran passed, the cut ones await the scheduled whole-suite run "
-        "([ci].full_suite_interval_s)"
+        f"([ci].full_suite_interval_s); {GO_ON}"
     )
 
 
@@ -98,6 +101,14 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
         return is_deferred(LB.value(ev, "ci_scope"))
     # ran nothing and left it all, or passed the tests it could name and left the rest
     return ev.get("scope") == "deferred" or ev.get("deferred") is True
+
+
+def settled_by_run(cfg: Any, item: Any, gate: str) -> bool:
+    """Whether the scheduled whole-suite run, and nobody else, settles ``item``'s partial ``gate``: it
+    awaits that run, and one is still scheduled (with the deferral off nothing would ever settle it).
+    `complete` excuses such a gate, and `gate status` does not name it as the next step."""
+    ours = gate in ("ci", "unit_tests")  # the only ones it settles (`gates_to_settle`)
+    return ours and cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(item, gate)
 
 
 def leaves_suite_to_run(item: Any) -> bool:
