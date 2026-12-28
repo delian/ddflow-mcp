@@ -14,14 +14,25 @@ from ._mergeroll_git import _literal
 from ._mergeroll_inspect import _disk_blob
 
 _NONE = "000000"  #: the mode git shows for a side that has no such file
-#: Names given to one git process: 1000 of the longest there are (4 KB) would not fit, 400 do (2 MB).
-_PER_CALL = 400
+#: Characters of names given to one process: the shortest command line there is, Windows', holds 32767.
+_PER_CALL = 24_000
 
 Entry = tuple[str, str, str, str, str]  #: old mode, new mode, old blob, new blob, path
 
 
-def _calls(paths: Sequence[str]) -> Iterator[Sequence[str]]:
-    return (paths[i : i + _PER_CALL] for i in range(0, len(paths), _PER_CALL))
+def _calls(paths: Sequence[str]) -> Iterator[list[str]]:
+    """``paths`` in parts that each fit one command line, quoted; a name longer than that is alone."""
+    part: list[str] = []
+    size = 0
+    for path in paths:
+        length = len(shlex.quote(_literal(path)).encode("utf-8", "surrogateescape")) + 1
+        if part and size + length > _PER_CALL:
+            yield part
+            part, size = [], 0
+        part.append(path)
+        size += length
+    if part:
+        yield part
 
 
 def _raw(tree: Path, verb: str, *args: str) -> list[Entry] | None:

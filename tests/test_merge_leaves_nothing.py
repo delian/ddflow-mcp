@@ -545,11 +545,13 @@ def test_every_file_of_an_old_index_is_named(tmp_path, monkeypatch):
         if text == "one":
             (repo / ".git" / "old").write_bytes((repo / ".git" / "index").read_bytes())
     (repo / ".git" / "old").replace(repo / ".git" / "index")
-    monkeypatch.setattr(W._mergebehind, "_PER_CALL", 50)  # names one command line holds
+    monkeypatch.setattr(W._mergebehind, "_PER_CALL", 1000)  # what one command line holds
     assert W._mergebehind.fell_behind(repo, set(names)) == (set(names), set())
     said = W._mergebehind.note(repo, sorted(names))
-    assert said.count("restore --staged") == 3
-    subprocess.run(said.split("touches no file: `")[1][:-1], shell=True, check=True)
+    commands = said.split("touches no file: `")[1][:-1]
+    assert len(commands.split(" && ")) > 2
+    assert all(len(c.split(" -- ")[1]) <= 1000 for c in commands.split(" && "))
+    subprocess.run(commands, shell=True, check=True)
     assert run(repo, "diff", "--cached", "--name-only") == ""
 
 
