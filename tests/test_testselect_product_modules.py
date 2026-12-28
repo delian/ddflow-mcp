@@ -6,7 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from helpers import git
 
+from ddflow.config import Config
+from ddflow.services import red_proof as RP
 from ddflow.services import testselect as TS
 from ddflow.services.testrunner import pyproject as PP
 
@@ -74,6 +77,18 @@ def test_a_glob_reaches_no_deeper_than_pytest_takes_it(tmp_path):
         tmp_path, files, "tests/helpers/test_fake.py"
     )
     assert _picked(tmp_path, files, "tests/test_of_runner.py") >= {"tests/test_of_runner.py"}
+
+
+def test_the_merge_proof_asks_for_its_tests_too(tmp_path):
+    """It would run the product module as the change's own test and look for no other."""
+    _project(tmp_path)
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "a")
+    (tmp_path / "pkg/adapters/test_runner.py").write_text("def run():\n    return 2\n")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "b")
+    chosen = RP._choose(Config(), tmp_path, "HEAD~1")
+    assert chosen.own == () and "tests/test_of_runner.py" in chosen.covering, chosen
 
 
 def test_without_declared_testpaths_a_colocated_python_test_is_still_a_test(tmp_path):
