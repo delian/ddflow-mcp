@@ -41,6 +41,36 @@ def _running_version() -> str:
     return str(getattr(dflow, "__version__", "") or "")
 
 
+#: What decides which keys and values this code knows: the config package, the plain modules its
+#: checks import, and each reader of a table of the config files that asks `_is_code_tree`.
+_READERS = ("config", "config_sections", "core", "services/companions/model.py",
+            "services/gates/defs.py", "services/macros.py", "services/review/model.py")  # fmt: skip
+
+
+def _stamp(tree: Path) -> frozenset[tuple[str, int, int]]:
+    """Path, time and size of each file of `_READERS` in ``tree``; a missing one is not in it."""
+    out = set()
+    for name in _READERS:
+        at = tree / "ddflow" / name
+        for f in [at] if at.suffix else at.glob("*.py"):
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            out.add((str(f), st.st_mtime_ns, st.st_size))
+    return frozenset(out)
+
+
+_LOADED = _stamp(_CODE_TREE)
+
+
+def outrun() -> bool:
+    """Has the code on disk changed since this process loaded its own? A merge does that under a
+    running gate or merge, and leaves the version as it was: the config file it brings may set what
+    this process has never heard of (B-merge-new-knob-valueerror)."""
+    return _stamp(_CODE_TREE) != _LOADED
+
+
 def _is_code_tree(root: Path) -> bool:
     """Is `root` the very tree this code runs from -- not merely a parent of it?
 
@@ -53,7 +83,8 @@ def _is_code_tree(root: Path) -> bool:
     shell's 0.2.11). The file and the code are then NOT one commit -- an unknown knob is
     the newer release's, not a typo -- so it must be reported, not raised. Only an EQUAL
     declared and running version stands for "one commit"; ANY mismatch (in practice: the
-    running code outlived the tree) is not that commit, and greys the knob.
+    running code outlived the tree) is not that commit, and greys the knob. So does code that
+    changed on disk under the same version (`outrun`).
 
     ``_CODE_TREE`` is read from `ddflow.config` at call time, not this module's copy, so
     a monkeypatch of ``ddflow.config._CODE_TREE`` (which re-exports the value from here)
@@ -70,4 +101,4 @@ def _is_code_tree(root: Path) -> bool:
     # strict -- an unknown key then can only be a typo, as it always was.
     declared = declared_version(_config._CODE_TREE)
     running = _running_version()
-    return not declared or not running or declared == running
+    return (not declared or not running or declared == running) and not outrun()
