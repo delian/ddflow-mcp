@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import ddflow.services.lanes.states as S
@@ -44,31 +44,33 @@ def _classed(lane: Lane) -> Move:
     )
 
 
-def _resume(lane: Lane) -> Move:
-    if lane.resume_step:  # what it waits for says more than how it stopped
-        holding = f" on {safe(lane.item)}" if lane.item else ""
-        return Move(
-            "resume",
-            f"lane {safe(lane.name)}{holding} needs a resume: {lane.no_waker}",
-            (safe(lane.name),),
-            lane.resume_step,
-        )
-    if lane.end_class:
-        return _classed(lane)
+def _plain(lane: Lane) -> Move:
+    """The move for a lane whose run left no end record."""
     name, item, tree = safe(lane.name), safe(lane.item), safe(lane.worktree)
-    why = safe(
-        lane.remedy
-        or ("reason unknown" if lane.state == S.STOPPED_UNKNOWN else "its session ended")
-    )
-    return Move(
-        "resume",
-        f"lane {name} stopped ({why}) with {item} unfinished"
-        + (f" in {tree}" if tree else "")
-        + "; no harness descriptor carries a spawn line yet, so start a session yourself and "
-        "give it the lane brief as its first prompt",
-        (name,),
-        f"ddflow lanes brief {name}",
-    )
+    brief = f"ddflow lanes brief {name}"
+    command = lane.resume_step or brief
+    if lane.state in S.UNFINISHED:
+        why = safe(
+            lane.remedy
+            or ("reason unknown" if lane.state == S.STOPPED_UNKNOWN else "its session ended")
+        )
+        text = f"lane {name} stopped ({why}) with {item} unfinished"
+        text += f" in {tree}" if tree else ""
+    else:
+        text = f"lane {name}" + (f" on {item}" if item else "") + " needs a resume"
+    if command == brief:
+        text += (
+            "; no harness descriptor carries a spawn line yet, so start a session yourself and "
+            "give it the lane brief as its first prompt"
+        )
+    return Move("resume", text, (name,), command)
+
+
+def _resume(lane: Lane) -> Move:
+    """How it stopped decides the move; what it waits for with no waker is added to the text."""
+    classed = lane.end_class and lane.state in S.UNFINISHED
+    move = _classed(lane) if classed else _plain(lane)
+    return replace(move, text=f"{move.text}; {lane.no_waker}") if lane.no_waker else move
 
 
 def _checks(lanes: Sequence[Lane]) -> list[Move]:
@@ -78,12 +80,12 @@ def _checks(lanes: Sequence[Lane]) -> list[Move]:
         Move(
             "check",
             f"lane {safe(ln.name)}: cannot tell what wakes it: {ln.no_waker}; make sure that no "
-            "supervisor runs it before you resume it",
+            "supervisor or wait runs it before you resume it",
             (safe(ln.name),),
             "ddflow spawn status",
         )
         for ln in lanes
-        if ln.no_waker and not ln.resume_step
+        if ln.waker_unknown
     ]
 
 
@@ -149,7 +151,7 @@ def advise(lanes: Sequence[Lane], limit: Decision | None, *, max_moves: int) -> 
     moves = [
         _resume(ln)
         for ln in lanes
-        if ln.resume_step or (ln.state in S.UNFINISHED and not ln.no_waker)
+        if ln.resume_step or (ln.state in S.UNFINISHED and not ln.waker_unknown)
     ]
     moves += _checks(lanes) + _stalls(lanes) + _idle(lanes) + _over(lanes, limit)
     return moves[: max(0, max_moves)]

@@ -414,7 +414,7 @@ def test_a_registry_that_cannot_be_read_is_not_proof_that_nothing_wakes_it(waiti
 
 @pytest.mark.parametrize("end_class", ["", "crash"])
 def test_a_stopped_lane_whose_supervisor_may_run_gets_a_check_not_a_resume(end_class):
-    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(known=False))
+    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(unreadable=("the lane registry",)))
     lane = replace(lane, end_class=end_class)
     assert lane.state in S.UNFINISHED
     (move,) = LN.advise([lane], None, max_moves=5)  # still listed: its work is not lost sight of
@@ -427,3 +427,73 @@ def test_an_unreadable_registry_does_not_hide_that_a_live_wait_is_there(waiting)
     REG.path(repo, "worker").write_text("{")
     WT.register(repo, WT.Waiter(agent=ME, item="X"))
     assert _row(repo)[1]["no_waker"] == ""
+
+
+@pytest.mark.parametrize("how", ["torn", "no permission", "directory"])
+def test_a_wait_that_cannot_be_read_may_still_wake_the_lane(waiting, how):
+    repo, ask = waiting
+    path = Path(WT.register(repo, WT.Waiter(agent=ME, item="X")).path)
+    if how == "torn":
+        path.write_text("{")
+    elif how == "no permission":
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            pytest.skip("this user reads everything")
+    else:
+        path.unlink()
+        path.parent.rmdir()
+        path.parent.write_text("not a directory")
+    _got, row = _row(repo)
+    assert ask in row["no_waker"] and "the wait register could not be read" in row["no_waker"]
+    assert row["resume_step"] == "" and row["waker_unknown"] is True
+    moves = _row(repo, view="advise")[0].data["moves"]
+    assert [m["kind"] for m in moves if ask in m["text"]] == ["check"]
+
+
+def test_a_wait_that_ended_while_it_was_listed_is_no_read_error(waiting, monkeypatch):
+    repo, ask = waiting
+    WT.register(repo, WT.Waiter(agent=ME, item="X"))
+    real = Path.read_text
+
+    def gone(self, *a, **kw):
+        if WT.WAITS_DIR.name == self.parent.name:
+            raise FileNotFoundError(self)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", gone)
+    row = _row(repo)[1]
+    assert ask in row["no_waker"] and row["waker_unknown"] is False
+
+
+# -- the remedies the ledger already gives stay ------------------------------
+
+
+@pytest.mark.parametrize("end_class", ["operator_stopped", "quota_limit", "auth", "crash"])
+def test_how_a_run_ended_still_decides_the_advice(end_class):
+    """An operator's stop is not lifted because the lane also waits for an answer."""
+    lane = replace(_lane(_log(ended=T0 + 20), T0 + 60), end_class=end_class)
+    st, cfg, _plan = build_inputs(_ended_with_ask().events, T0 + 60)
+    wakers = WK.Wakers(spawned={ME: "worker"})
+    (got,) = WK.flag([lane], st, cfg, T0 + 60, wakers)
+    assert "Q1" in got.no_waker and got.resume_step == ""
+    (before,), (after,) = (LN.advise([ln], None, max_moves=5) for ln in (lane, got))
+    assert after.command == before.command
+    assert after.text.startswith(before.text) and "Q1" in after.text
+    table = LN.render_ledger([got], T0 + 60)
+    assert "Q1" in table and "needs resume" not in table and "spawn resume worker" not in table
+
+
+def test_a_lane_nobody_spawned_is_resumed_by_a_person_with_its_brief():
+    g = _log()
+    _ask(g, T0 + 10)
+    for lane in (_lane(_ended_with_ask(), T0 + 60), _lane(g, T0 + 10 + TTL / 2)):
+        (move,) = LN.advise([lane], None, max_moves=5)
+        assert "start a session yourself" in move.text and "first prompt" in move.text
+        assert move.command == f"ddflow lanes brief {ME}"
+
+
+def test_a_lane_ddflow_can_resume_is_not_said_to_need_a_new_session():
+    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(spawned={ME: "worker"}))
+    (move,) = LN.advise([lane], None, max_moves=5)
+    assert move.command == "ddflow spawn resume worker"
+    assert "start a session yourself" not in move.text

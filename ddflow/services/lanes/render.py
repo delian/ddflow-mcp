@@ -66,8 +66,10 @@ def _waker_line(ln: Lane) -> list[str]:
     """What the lane waits for with nothing to wake it (`wakers.flag`), or nothing."""
     if not ln.no_waker:
         return []
-    if not ln.resume_step:
+    if ln.waker_unknown:
         return [f"  {safe(ln.name)}: cannot tell what wakes it: {ln.no_waker}"]
+    if not ln.resume_step:  # how its run ended decides what to do: the remedy above says it
+        return [f"  {safe(ln.name)}: {ln.no_waker}"]
     return [f"  {safe(ln.name)}: needs resume: {ln.no_waker}: {ln.resume_step}"]
 
 

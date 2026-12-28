@@ -27,8 +27,12 @@ two texts as `no_waker` and `resume_step`. ddflow only shows it: it starts nothi
   silence, or half of `[lease].ttl_s` when that is shorter. A harness can stop a background command
   after a limit of its own; the wait it ran is then gone, and the lane is listed before its lease lapses.
 
-When the lane registry cannot be read, the line says `cannot tell what wakes it: ...` and names no
-command, and `advise` lists a `check` move, not a `resume`: a supervisor may still run. A finished item is never listed for its old job or message.
+How a run ended still decides: a lane stopped by the operator, a quota or a missing login keeps its
+remedy, and the wait is only added to it. A finished item is never listed for its old job or message.
+
+When the lane registry or the wait register cannot be read, the line says `cannot tell what wakes
+it: ...` and names no command, and `advise` lists a `check` move, not a `resume`: a supervisor or a
+wait may still run. The JSON row then has `waker_unknown`.
 
 ddflow sees only what is registered with it. A lane woken by a monitor or reminder of its harness
 is listed too: look before you start a second session for it.

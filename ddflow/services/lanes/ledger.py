@@ -106,10 +106,11 @@ class Lane:
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
     #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`,
-    #: which the ledger view calls); "" otherwise. A text with no command: it could not be told
-    #: whether something wakes the lane, so no resume is advised.
+    #: which the ledger view calls); "" otherwise. No command when the way its run ended decides
+    #: (``end_class``, `remedy`), or when ``waker_unknown``: a waker could not be ruled out.
     no_waker: str = ""
     resume_step: str = ""
+    waker_unknown: bool = False
     assignment: Assignment | None = None
     #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
     foreign_ids: tuple[FI.ForeignId, ...] = ()
