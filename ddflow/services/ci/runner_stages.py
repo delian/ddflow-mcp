@@ -204,7 +204,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
                 **(env_extra or {}),
                 **watch_env(budget),
                 **({"SKIP": scope.skip} if selected else {}),
-                **DU.stage_env(),
+                **DU.stage_env(tree),
             },
             timeout_s=budget,
             check_installed=False,  # checked before the scratch worktree was made
@@ -335,7 +335,7 @@ def _run_stage(
         return CommandRunner().run(
             Declared(command, stage.source),
             cwd=tree,
-            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env(tree)},
             timeout_s=left,
             check_installed=True,  # a missing runner is unavailable, not a failed test
             on_tick=on_tick,
