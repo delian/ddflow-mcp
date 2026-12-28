@@ -13,6 +13,7 @@ from typing import Any
 from ...core import clock
 from ...core import outcome as O
 from ...infra.log import running_version
+from ...services import agent_settings_record as ASR
 from ...services import backups as BK
 from ...services import selfupgrade as SU
 from ...services import upgrade_apply as UA
@@ -343,17 +344,18 @@ def _upgrade_apply(
         )
     log, cfg, st = _load(repo, agent)
     try:
-        done = UA.apply(
-            repo,
-            log,
-            cfg,
-            st,
-            categories=categories,
-            confirm=dict.fromkeys(keys, reason.strip()),
-            backup=backup or cfg.upgrade.backup,
-            agent=agent,
-            watch=UA.Watch(resume=resume, progress=on_progress),
-        )
+        with ASR.ddflow_writes(repo, repo):
+            done = UA.apply(
+                repo,
+                log,
+                cfg,
+                st,
+                categories=categories,
+                confirm=dict.fromkeys(keys, reason.strip()),
+                backup=backup or cfg.upgrade.backup,
+                agent=agent,
+                watch=UA.Watch(resume=resume, progress=on_progress),
+            )
     except ValueError as exc:
         return O.failed("upgrade", str(exc))
     _START_REPORTS.pop(str(Path(repo).resolve()), None)  # the proposal it made is stale now

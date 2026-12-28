@@ -63,6 +63,7 @@ from .merge_records import (
     _record_reconciled,
     _spend_after_land,
 )
+from .merge_settings import unapproved_settings
 from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
     _branch_to_land,
     _open_request,
@@ -269,6 +270,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     stranded, refusal = landable(
         repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, on_progress
     )
+    if refusal is None and not stranded:
+        refusal = unapproved_settings(repo, wt, item, agent)
     if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it
