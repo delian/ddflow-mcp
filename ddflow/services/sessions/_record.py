@@ -9,6 +9,7 @@ in, not on the way out: the log is committed, so a secret written once is leaked
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Iterable
@@ -17,9 +18,10 @@ from ...adapters import fs as FS
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
+from ...core.events import Event
 from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
-from ...infra.log import EventLog
+from ...infra.log import EventLog, _parse_lines
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
@@ -130,10 +132,27 @@ def process_started_at() -> float:
     return time.time() - max(0.0, age)
 
 
+def _own_events(log: EventLog, sid: str) -> list[Event]:
+    """What this agent's own shard says of session ``sid``. For the prompt hook, which a person
+    waits for: both firings of one prompt write to that shard, and so does this agent's start of
+    the session. Not seen: a start in another agent's shard, which is then written once more and
+    merged by the fold, and an end that another agent wrote, after which a prompt does not say
+    that it resumes (none in the 11,429 hook prompts of ddflow's own log)."""
+    needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
+    try:
+        with log.shard.open("rb") as fh:
+            lines = [line for line in fh if needle in line]
+    except FileNotFoundError:
+        return []
+    events = [e for e in _parse_lines(b"".join(lines))[0] if e.subject == sid]
+    return sorted(events, key=Event.sort_key)  # a union merge can leave a shard out of order
+
+
 def _recorded_recently(
     log: EventLog,
     clean: str,
     *,
+    events: Iterable[Event] | None = None,
     window: float = DEDUPE_WINDOW_S,
     subject: str = "",
     auto_only: bool = False,
@@ -142,6 +161,7 @@ def _recorded_recently(
     """True when `clean` was already recorded as a prompt inside the window around `now`
     (default: the current time).
 
+    ``events`` are those to look among (default: all of the log).
     `subject` restricts the match to one session (a hook that fired twice for one
     conversation). `auto_only` restricts it to hook-captured prompts, for an AGENT's own
     record of words the hook already took. The window is an absolute distance in EITHER
@@ -152,7 +172,7 @@ def _recorded_recently(
     capture within the window is treated as the copy; the capture holds the same words, so
     no text is lost.
     """
-    for ev in view_events(log):
+    for ev in view_events(log) if events is None else events:
         if ev.kind != "session.prompt" or ev.data.get("text") != clean:
             continue
         if abs(_age_s(ev.ts, now)) > window:
@@ -368,11 +388,14 @@ def capture_prompt(
     clean, n = redact(text, cfg)
     if not clean.strip():  # nothing but a <private> span: no record, no session
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool, opens=False)[0]
-    events = log.read_all()
+    if sid := harness_session_id(harness_id):
+        events = _own_events(log, sid)
+    else:  # whose it is takes the whole log, so that decides the rest too
+        sid = resolve(log, model=model, tool=tool, opens=False)[0]
+        events = [e for e in log.read_all() if e.subject == sid]
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
-    if _recorded_recently(log, clean, window=DOUBLE_FIRE_S, subject=sid, now=fired):
+    if _recorded_recently(log, clean, events=events, window=DOUBLE_FIRE_S, now=fired):
         return "duplicate"
     # Only a prompt that is accepted opens or reopens its session: a duplicate firing must not.
     _open(log, events, sid, model=model, tool=tool)
