@@ -58,6 +58,36 @@ def suite_ran(it: Any) -> bool:
     )
 
 
+def judged_whole(record: Any) -> bool:
+    """Whether a recorded ci judged the whole suite: passed on the full scope, or partial there only
+    because the base is red too (a red main must not block its own fix)."""
+    ev = getattr(record, "evidence", None) or {}
+    if _known(ev, "ci_scope", dict).get("scope") != "full":
+        return False
+    red = _known(ev, "baseline", dict).get("red") is True
+    return record.outcome == "passed" or (record.outcome == "partial" and red)
+
+
+def red_whole(it: Any, tree: Path) -> Scope | None:
+    """The scope when ci ran the whole suite on this tree and failed only where the base fails: a second
+    run would say the same. The gate is partial as ci is, on the measurement ci made; it is never
+    passed by it. None for any other ci."""
+    ci = it.gates.get("ci")
+    if getattr(ci, "outcome", "") != "partial" or not judged_whole(ci):
+        return None
+    if not suite_ran(it) or not ran_here(it, tree):
+        return None
+    ev = ci.evidence or {}
+    sha = str(_known(ev, "ci_scope", dict).get("sha", ""))[:12]
+    return Scope(
+        "covered",
+        "the ci gate ran the whole suite on this tree; what failed there fails on the base too",
+        covered_by=f"ci full run {sha}",
+        via={k: LB.value(ev, k) for k in ("baseline", "failed_tests", "summary") if k in ev},
+        red=ci.reason or "baseline-red",
+    )
+
+
 def _unsettled(it: Any) -> Any:
     """The gate's last failure with no pass after it, or None: a run that could not finish, a skip and a
     partial one do not say that what failed passes now."""
