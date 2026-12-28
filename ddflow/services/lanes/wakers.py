@@ -1,0 +1,225 @@
+"""Which lanes wait with nothing to wake them (LN-ended-waiting-no-waker, r-no-silent-limbo).
+
+A lane ends its turn while it waits: for an answer, for its detached job, for files another lane
+holds. Something has to wake it then, and often nothing does: the harness stopped the background
+command that ran `ddflow wait`, or there never was one. The lane then idles for hours, and while
+its lease lasts the ledger still calls it `working`.
+
+`flag` adds one line to a lane of the ledger (`Lane.no_waker`) and the step that resumes it
+(`Lane.resume_step`). It classifies nothing anew: state, waits and last activity are the
+ledger's, an ask's state is `asks.status`, a job's is `jobs.status`, a park's `parking.standing`.
+
+It only shows. Acting on a condition that is met is the dispatcher's (AD-wake-conditions).
+
+Ports and adapters: no new port. `flag` is a function of what it is given; `gather` reads this
+clone's own files through the services that own them (`waits`, `inbox`, the lane registry)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import ddflow.services.lanes.states as S
+
+from ...config import Config
+from ...core.clock import epoch, fmt_age
+from ...core.handlers.asks import PENDING, asks_of
+from ...core.handlers.asks import status as ask_status
+from ...core.records import State
+from .. import inbox as IB
+from .. import jobs as J
+from .. import parking as PK
+from .. import waiting as WG
+from .. import waits as WT
+from ..approvals.question import record_of
+from ..approvals.wake import REASON as APPROVAL
+from . import registry as REG
+from .ended import NO_RESULT, UNFINISHED
+from .jobwait import SUPERVISOR_ROLE
+from .ledger import Lane
+from .safe import safe
+
+#: Things one lane's line names of each kind; the rest is a count.
+LISTED = 4
+
+
+@dataclass(frozen=True)
+class Wakers:
+    """What this clone knows of the things that wake a lane, by the name the lane writes as."""
+
+    #: Lanes with a live `ddflow wait` process.
+    waiting: frozenset[str] = frozenset()
+    #: Lanes whose supervisor process runs: it resumes them.
+    supervised: frozenset[str] = frozenset()
+    #: Every lane `ddflow spawn` started: the name it is resumed by.
+    spawned: Mapping[str, str] = field(default_factory=dict)
+    #: The messages about its approvals that a lane has not read.
+    unread: Callable[[str], Sequence[str]] = lambda _lane: ()
+
+
+def gather(repo: Path, cfg: Config, now: float) -> Wakers:
+    """The wakers registered in ``repo``'s own files."""
+    entries = REG.entries(repo)
+    return Wakers(
+        # A place in line (`woken`) outlives its process on purpose: it wakes nobody.
+        waiting=frozenset(w.agent for w in WT.live_waiters(repo, now) if not w.woken),
+        supervised=frozenset(e.holder or e.lane for e in entries if REG.supervisor_alive(e)),
+        spawned={e.holder or e.lane: e.lane for e in entries},
+        unread=lambda lane: [
+            m.text
+            for m in IB.pending(repo, lane, ttl_s=cfg.lease.inbox_ttl_s)
+            if m.reason == APPROVAL
+        ],
+    )
+
+
+def _open_item(st: State, item: str) -> bool:
+    """``item`` can still be waited for (an id the queue does not know: nothing says it cannot)."""
+    it = st.items.get(item)
+    return it is None or not (it.terminal or it.removed)
+
+
+def _asks(st: State, lane: str, now: float) -> list[str]:
+    out = []
+    for row in asks_of(st).values():
+        if row["requested_by"] != lane or ask_status(row, now) != PENDING:
+            continue
+        if _open_item(st, str(record_of(row).get("item") or row["subject"])):
+            out.append(f"the answer to {row['id']}")
+    return out
+
+
+def _jobs(st: State, lane: Lane, last: float) -> tuple[list[str], list[str]]:
+    """Its own jobs for its item: the ones that run, and the ones that ended unseen."""
+    runs, over = [], []
+    for j in st.jobs.values():
+        if j.by != lane.name or j.item != lane.item or j.role == SUPERVISOR_ROLE:
+            continue
+        if j.ended_at:
+            if epoch(j.ended_at) > last:
+                over.append(f"job {j.id}")
+        elif J.status(j).state in ("running", "elsewhere"):
+            runs.append(f"job {j.id}")
+        else:
+            over.append(f"job {j.id}")
+    return runs, over
+
+
+def _parked(st: State, cfg: Config, item: str, now: float) -> PK.Standing | None:
+    row = next((r for r in PK.open_parks(st) if r["item"] == item), None)
+    return PK.standing(st, cfg, row, now) if row is not None else None
+
+
+def _quiet_enough(lane: Lane, cfg: Config, quiet_s: float) -> bool:
+    """Whether the lane's turn is over as far as the log can tell: it stopped, or it has been
+    silent for `[lanes].idle_s` or half its lease, whichever is shorter. A live `ddflow wait`
+    renews the lease, so a lane whose wait was stopped is found while half its lease is left."""
+    if lane.state in S.STOPPED:
+        return True
+    half = cfg.lease.ttl_s / 2
+    return quiet_s >= (min(cfg.lanes.idle_s, half) if cfg.lanes.idle_s > 0 else half)
+
+
+def _step(lane: Lane, wakers: Wakers, park: PK.Standing | None) -> str:
+    if lane.name in wakers.spawned:
+        return f"ddflow spawn resume {safe(wakers.spawned[lane.name])}"
+    if park is not None and park.state in (PK.WAITING, PK.READY):
+        return f"ddflow lanes resume {safe(lane.item)}"
+    return f"ddflow lanes brief {safe(lane.name)}"
+
+
+def _left(st: State, lane: Lane, now: float) -> str:
+    it = st.items.get(lane.item)
+    if lane.state not in S.ACTIVE or it is None or it.lease is None:
+        return ""
+    left = it.lease.renewed_at + it.lease.ttl_s - now
+    return f"; its lease lapses in {fmt_age(left)}" if left > 0 else "; its lease is due to lapse"
+
+
+def _listed(what: Sequence[str]) -> str:
+    more = f" (+{len(what) - LISTED} more)" if len(what) > LISTED else ""
+    return ", ".join(what[:LISTED]) + more
+
+
+def _text(
+    st: State, lane: Lane, open_: list[str], over: list[str], quiet: float, now: float
+) -> str:
+    said = []
+    if over:
+        said.append(f"over, and it has not heard: {_listed(over)}")
+    if open_:
+        said.append(f"it waits for {_listed(open_)} and no waker is registered")
+    return f"{'; '.join(said)} (silent for {fmt_age(quiet)}{_left(st, lane, now)})"
+
+
+def _told_when_answered(lane: Lane, cfg: Config, wakers: Wakers) -> bool:
+    """An ended lane that ddflow started is resumed when its ask is answered (`api/ask_wake`)."""
+    return (
+        lane.name in wakers.spawned
+        and cfg.wake.approval
+        and cfg.wake.resume_ended
+        and lane.end_class in (UNFINISHED, NO_RESULT)
+    )
+
+
+def _freed(st: State, cfg: Config, now: float) -> dict[str, list[str]]:
+    """Lane -> the items whose files it waited for and nobody holds now."""
+    held_up = {r["item"] for r in WG.rows(st, cfg, now)}
+    out: dict[str, list[str]] = {}
+    for item, wait in WG.standing(st, cfg, now).items():
+        if item not in held_up and _open_item(st, item):
+            out.setdefault(wait["holder"], []).append(f"the files {safe(item)} waited for are free")
+    return out
+
+
+def _judge(
+    lane: Lane,
+    st: State,
+    cfg: Config,
+    now: float,
+    wakers: Wakers,
+    freed: Sequence[str],
+    probe: Callable[[str], float] | None,
+) -> Lane:
+    """``lane``, silent and without a live waiter or supervisor, with what it waits for."""
+    last = max(lane.last_event, lane.heartbeat)
+    runs, over = _jobs(st, lane, last)
+    # A gate run by hand wakes the lane when it ends. One inside a detached job does not.
+    if probe is not None and lane.item and not runs and probe(lane.item):
+        return lane
+    # A message's first clause names the ask and its outcome (`approvals.wake`).
+    over += [safe(m.partition(":")[0]) for m in wakers.unread(lane.name)]
+    over += freed
+    open_ = [*runs, *(safe(w) for w in lane.waits)]
+    if not _told_when_answered(lane, cfg, wakers):
+        open_ += _asks(st, lane.name, now)
+    park = _parked(st, cfg, lane.item, now)
+    if park is not None and park.state == PK.WAITING:
+        open_ = []  # its condition is watched: it is listed RESUME-READY when it is met
+    if not (open_ or over):
+        return lane
+    text = _text(st, lane, open_, over, now - last, now)
+    return replace(lane, no_waker=text, resume_step=_step(lane, wakers, park))
+
+
+def flag(
+    lanes: Sequence[Lane],
+    st: State,
+    cfg: Config,
+    now: float,
+    wakers: Wakers,
+    probe: Callable[[str], float] | None = None,
+) -> list[Lane]:
+    """``lanes``, each one that waits with no waker saying so. ``probe`` is the ledger's: since
+    when a live gate run of an item goes."""
+    freed = _freed(st, cfg, now)
+    awake = wakers.waiting | wakers.supervised
+    return [
+        lane
+        if lane.state == S.GONE
+        or lane.name in awake
+        or not _quiet_enough(lane, cfg, now - max(lane.last_event, lane.heartbeat))
+        else _judge(lane, st, cfg, now, wakers, freed.get(lane.name, ()), probe)
+        for lane in lanes
+    ]

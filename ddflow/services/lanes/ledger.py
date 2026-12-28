@@ -105,6 +105,10 @@ class Lane:
     #: "no claim made: ..." for a stopped lane whose last words say work is still running
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
+    #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`,
+    #: which the ledger view calls); "" otherwise.
+    no_waker: str = ""
+    resume_step: str = ""
     assignment: Assignment | None = None
     #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
     foreign_ids: tuple[FI.ForeignId, ...] = ()

@@ -1,0 +1,365 @@
+"""A lane that waits with nothing to wake it is listed as needing a resume
+(LN-ended-waiting-no-waker, r-no-silent-limbo)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _templates import installed_project
+from lanes_fixture import T0, Log, build_inputs, iso
+
+from ddflow.api.lane_views import lanes as lanes_view
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import inbox as IB
+from ddflow.services import jobs as JOBS
+from ddflow.services import lanes as LN
+from ddflow.services import waits as WT
+from ddflow.services.approvals import request as R
+from ddflow.services.approvals.canon import Canon
+from ddflow.services.lanes import registry as REG
+from ddflow.services.lanes import states as S
+from ddflow.services.lanes import wakers as WK
+
+ME = "lane-a"
+TTL = 1800  # the lease of `lanes_fixture`
+
+
+def _ask(g: Log, t: float, *, ask="Q1", who=ME, item="X", life=86400.0) -> None:
+    g.add(
+        "ask.requested", ask, who, t, type="approval", verb="claim.force", digest="d",
+        canon=json.dumps({"item": item}), expires_at=iso(t + life),
+    )  # fmt: skip
+
+
+def _log(*, ended: float = 0.0) -> Log:
+    g = Log()
+    g.task("X", "x.py")
+    g.session(ME, "s1", T0 - 5, ended=ended, tool="claude-code")
+    g.claim(ME, "X", T0, "x.py")
+    return g
+
+
+def _lane(g: Log, now: float, wakers: WK.Wakers | None = None, name: str = ME, probe=None):
+    st, cfg, plan = build_inputs(g.events, now)
+    built = LN.build(g.events, st, cfg, now, plan, probe=probe)
+    got = WK.flag(built, st, cfg, now, wakers or WK.Wakers(), probe=probe)
+    return next(ln for ln in got if ln.name == name)
+
+
+def _ended_with_ask() -> Log:
+    g = _log()
+    _ask(g, T0 + 10)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="waiting for the operator")
+    return g
+
+
+def test_a_stopped_lane_with_an_open_ask_and_no_waker_needs_a_resume():
+    lane = _lane(_ended_with_ask(), T0 + 60)
+    assert lane.state == S.STOPPED_ENDED
+    assert "Q1" in lane.no_waker and "no waker is registered" in lane.no_waker
+    assert lane.resume_step == f"ddflow lanes brief {ME}"
+
+
+def test_a_lane_that_waits_for_nothing_is_not_flagged():
+    lane = _lane(_log(ended=T0 + 20), T0 + 60)
+    assert lane.state == S.STOPPED_ENDED
+    assert (lane.no_waker, lane.resume_step) == ("", "")
+
+
+def test_the_waits_of_another_lane_are_not_its_own():
+    g = _log(ended=T0 + 20)
+    _ask(g, T0 + 10, who="someone-else")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+@pytest.mark.parametrize(
+    "wakers",
+    [
+        WK.Wakers(waiting=frozenset({ME})),
+        WK.Wakers(supervised=frozenset({ME})),
+    ],
+    ids=["a live ddflow wait", "a live supervisor"],
+)
+def test_a_live_waker_is_enough(wakers):
+    assert _lane(_ended_with_ask(), T0 + 60, wakers).no_waker == ""
+
+
+def test_a_live_gate_run_on_its_item_is_a_waker():
+    later = T0 + 20 + TTL / 2
+    assert _lane(_ended_with_ask(), later).no_waker
+    assert _lane(_ended_with_ask(), later, probe=lambda item: 1.0).no_waker == ""
+
+
+def test_an_ask_that_ran_out_or_was_withdrawn_is_no_open_ask():
+    g = _log()
+    _ask(g, T0 + 10, life=5)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+def test_an_ask_about_a_finished_item_holds_nobody_up():
+    g = _log()
+    _ask(g, T0 + 10)
+    g.complete(ME, "X", T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+# -- before the lease lapses -------------------------------------------------
+
+
+def test_a_silent_lane_is_flagged_while_it_still_has_its_lease():
+    """A harness stops a background command after its own limit: the wait is gone, the lane's
+    turn is over, and only the lease still says that it works."""
+    g = _log()
+    _ask(g, T0 + 10)
+    lane = _lane(g, T0 + 10 + TTL / 2)
+    assert lane.state == S.WORKING
+    assert "Q1" in lane.no_waker and "lease lapses in" in lane.no_waker
+    assert lane.resume_step
+
+
+def test_a_lane_that_was_just_heard_from_is_working_not_forgotten():
+    g = _log()
+    _ask(g, T0 + 10)
+    assert _lane(g, T0 + 5 + TTL / 2).no_waker == ""
+    g.beat(ME, "X", T0 + TTL / 2)
+    assert _lane(g, T0 + TTL / 2 + 100).no_waker == ""
+
+
+def test_the_silence_is_bounded_by_the_idle_setting_too():
+    g = _log()
+    _ask(g, T0 + 10)
+    st, cfg, plan = build_inputs(g.events, T0 + 130)
+    cfg.lanes.idle_s = 60
+    (lane,) = WK.flag(LN.build(g.events, st, cfg, T0 + 130, plan), st, cfg, T0 + 130, WK.Wakers())
+    assert "Q1" in lane.no_waker
+
+
+# -- jobs --------------------------------------------------------------------
+
+
+def _job(g: Log, t: float, *, pid: int, role: str = "", who=ME, item="X") -> None:
+    g.add(
+        "job.started", "J1", who, t, item=item, command="make", pid=pid,
+        host=JOBS.H.hostname(), proc_start=JOBS.proc_start(pid), log="", role=role,
+    )  # fmt: skip
+
+
+def test_a_detached_job_does_not_wake_the_lane_that_started_it():
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid())
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert "J1" in _lane(g, T0 + 60).no_waker
+    # The gate that the job runs is registered too: it is the same process, not a waker.
+    later = T0 + 20 + TTL / 2  # (a live run makes the ledger call the lane working)
+    assert "J1" in _lane(g, later, probe=lambda item: 1.0).no_waker
+
+
+def test_a_job_that_ended_after_the_lane_did_is_news_it_never_got():
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid())
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    g.add("job.ended", "J1", "someone-else", T0 + 40, exit_code=0)
+    said = _lane(g, T0 + 60).no_waker
+    assert "J1" in said and "over" in said
+
+
+def test_a_job_it_saw_the_end_of_is_no_wait():
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid())
+    g.add("job.ended", "J1", ME, T0 + 15, exit_code=0)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+def test_its_supervisor_is_recorded_as_a_job_and_is_not_a_wait():
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid(), role="lane-supervisor")
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+# -- files another lane holds -------------------------------------------------
+
+
+def _waits_for_files(*, freed: bool) -> Log:
+    g = _log()
+    g.task("Y", "y.py")
+    g.claim("holder", "Y", T0, "y.py")
+    g.add(
+        "lease.waiting", "X", ME, T0 + 10, holder=ME, globs=["x.py", "y.py"], since=T0 + 10,
+        at=T0 + 10, ttl_s=TTL, lease_event=_lease_event(g), on=[], queue=False,
+    )  # fmt: skip
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    if freed:
+        g.release("holder", "Y", T0 + 30)
+    return g
+
+
+def _lease_event(g: Log) -> str:
+    return fold(list(g.events), strict=False).items["X"].lease.event
+
+
+def test_a_lane_that_waits_for_files_is_flagged_before_and_after_they_are_free():
+    held = _lane(_waits_for_files(freed=False), T0 + 60)
+    assert "X waits for Y (holder)" in held.no_waker
+    freed = _lane(_waits_for_files(freed=True), T0 + 60)
+    assert "free" in freed.no_waker and freed.waits == ()
+
+
+# -- what the operator settled, and parks -------------------------------------
+
+
+def test_an_answer_nobody_read_is_the_loudest_wait():
+    g = _log(ended=T0 + 20)
+    wakers = WK.Wakers(unread=lambda who: ["Approval Q1 is approved: re-run"] if who == ME else [])
+    said = _lane(g, T0 + 60, wakers).no_waker
+    assert "Q1" in said and "over" in said
+
+
+def _park(g: Log, **restore) -> Log:
+    g.add(
+        "lane.parked", "X", ME, T0 + 30, holder=ME, branch="b", worktree="/wt/lane-a", reason="r",
+        cause="person", restore={"kind": "", "target": "", "at": "", **restore}, gates=[],
+        commits=[], dirty=[],
+    )  # fmt: skip
+    g.release(ME, "X", T0 + 31)
+    return g
+
+
+def test_a_park_whose_condition_still_stands_is_watched_already():
+    g = _ended_with_ask()
+    g.task("DEP", "d.py")
+    lane = _lane(_park(g, kind="item", target="DEP"), T0 + 60)
+    assert lane.no_waker == ""
+
+
+def test_a_park_that_nothing_holds_is_resumed_through_the_park():
+    lane = _lane(_park(_ended_with_ask(), kind="free"), T0 + 60)
+    assert "Q1" in lane.no_waker and lane.resume_step == "ddflow lanes resume X"
+
+
+# -- where it is shown --------------------------------------------------------
+
+
+def test_it_is_shown_in_the_table_the_row_and_the_advice():
+    lane = _lane(_ended_with_ask(), T0 + 60)
+    table = LN.render_ledger([lane], T0 + 60)
+    assert f"{ME}: needs resume: " in table and lane.resume_step in table
+    assert lane.as_dict(T0 + 60)["no_waker"] == lane.no_waker
+    (move,) = LN.advise([lane], None, max_moves=5)
+    assert move.kind == "resume" and "Q1" in move.text
+
+
+def test_a_lane_that_still_has_its_lease_gets_a_resume_move_as_well():
+    g = _log()
+    _ask(g, T0 + 10)
+    lane = _lane(g, T0 + 10 + TTL / 2)
+    (move,) = LN.advise([lane], None, max_moves=5)
+    assert (move.kind, move.lanes, move.command) == ("resume", (ME,), lane.resume_step)
+
+
+def test_recorded_text_cannot_add_a_line_to_the_table():
+    g = _log(ended=T0 + 20)
+    said = _lane(g, T0 + 60, WK.Wakers(unread=lambda who: ["a\nb: `c`"])).no_waker
+    assert "\n" not in said and "`" not in said
+
+
+def test_a_long_list_is_cut_and_counted():
+    g = _log(ended=T0 + 20)
+    wakers = WK.Wakers(unread=lambda who: [f"Approval Q{i} is denied: stop" for i in range(50)])
+    said = _lane(g, T0 + 60, wakers).no_waker
+    assert "Q0 is denied" in said and "Q49" not in said and "more)" in said and "stop" not in said
+
+
+# -- end to end, on a project's own files -------------------------------------
+
+
+@pytest.fixture
+def proj(tmp_path):
+    return installed_project(
+        tmp_path / "p", ["task", "add", "X", "--title", "x", "--globs", "x.py"]
+    )
+
+
+def _file(repo: Path, who: str):
+    log = EventLog(repo, who)
+    canon = Canon(verb="claim.force", agent=who, item="X", target="t", state="s")
+    return R.file(log, Config(), fold(log.read_all(), strict=False), canon, reason="needed").id
+
+
+def _row(repo: Path, **kw):
+    # `now` is moved on instead of slept: the lane is silent for as long as that.
+    got = lanes_view(repo, now=time.time() + 1000, agent="watcher", **kw)
+    return got, next((r for r in got.data["lanes"] if r["name"] == ME), None)
+
+
+@pytest.fixture
+def waiting(proj):
+    from ddflow.api import lifecycle
+
+    assert lifecycle.claim(proj, "X", agent=ME, no_worktree=True).exit == 0
+    return proj, _file(proj, ME)
+
+
+def test_the_ledger_view_lists_the_lane_and_its_ask(waiting):
+    repo, ask = waiting
+    got, row = _row(repo)
+    assert ask in row["no_waker"], got.data["text"]
+    assert f"{ME}: needs resume: " in got.data["text"]
+    moves = _row(repo, view="advise")[0].data["moves"]
+    assert any(m["kind"] == "resume" and ask in m["text"] for m in moves)
+
+
+def test_a_registered_wait_of_a_live_process_keeps_it_off_the_list(waiting):
+    repo, _ask_id = waiting
+    # No deadline: `now` is in the future, and a wait past its deadline is no wait.
+    WT.register(repo, WT.Waiter(agent=ME, item="X"))
+    assert _row(repo)[1]["no_waker"] == ""
+
+
+def test_the_wait_of_a_dead_process_does_not(waiting):
+    repo, ask = waiting
+    WT.register(repo, WT.Waiter(agent=ME, item="X", pid=2**22 + 1, pid_start="1"))
+    assert ask in _row(repo)[1]["no_waker"]
+
+
+def test_a_place_in_line_is_not_a_process_that_wakes_anyone(waiting):
+    repo, ask = waiting
+    WT.queue(repo, ME, "X", waiting_on=["Y"], reason="held", window_s=9999)
+    assert ask in _row(repo)[1]["no_waker"]
+
+
+def test_an_answer_in_the_inbox_is_reported(waiting):
+    repo, _ask_id = waiting
+    IB.send(repo, ME, "Approval Qzz is approved: re-run it", reason="approval", event=True,
+            sender="ddflow", item="X", max_chars=500, max_pending=9, ttl_s=0)  # fmt: skip
+    assert "Qzz" in _row(repo)[1]["no_waker"]
+
+
+def _entry(repo: Path, **kw) -> None:
+    REG.write(REG.Entry(lane="worker", repo=str(repo), item="X", holder=ME, **kw))
+
+
+def test_a_supervised_lane_is_woken_by_its_supervisor(waiting):
+    repo, _ask_id = waiting
+    _entry(repo, state=REG.ENDED, supervisor_pid=os.getpid())
+    assert _row(repo)[1]["no_waker"] == ""
+
+
+def test_a_supervised_lane_whose_supervisor_is_gone_is_resumed_by_name(waiting):
+    repo, ask = waiting
+    _entry(repo, state=REG.RUNNING, supervisor_pid=2**22 + 1, supervisor_start="1")
+    row = _row(repo)[1]
+    assert ask in row["no_waker"] and row["resume_step"] == "ddflow spawn resume worker"

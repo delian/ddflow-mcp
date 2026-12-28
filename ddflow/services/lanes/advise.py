@@ -45,6 +45,14 @@ def _classed(lane: Lane) -> Move:
 
 
 def _resume(lane: Lane) -> Move:
+    if lane.no_waker:  # what it waits for says more than how it stopped
+        holding = f" on {safe(lane.item)}" if lane.item else ""
+        return Move(
+            "resume",
+            f"lane {safe(lane.name)}{holding} needs a resume: {lane.no_waker}",
+            (safe(lane.name),),
+            lane.resume_step,
+        )
     if lane.end_class:
         return _classed(lane)
     name, item, tree = safe(lane.name), safe(lane.item), safe(lane.worktree)
@@ -122,6 +130,6 @@ def _over(lanes: Sequence[Lane], limit: Decision | None) -> list[Move]:
 
 def advise(lanes: Sequence[Lane], limit: Decision | None, *, max_moves: int) -> list[Move]:
     """The moves, most urgent first, at most ``max_moves``."""
-    moves = [_resume(ln) for ln in lanes if ln.state in S.UNFINISHED]
+    moves = [_resume(ln) for ln in lanes if ln.no_waker or ln.state in S.UNFINISHED]
     moves += _stalls(lanes) + _idle(lanes) + _over(lanes, limit)
     return moves[: max(0, max_moves)]
