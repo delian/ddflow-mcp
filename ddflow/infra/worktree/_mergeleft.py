@@ -489,9 +489,10 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    behind = MB.fell_behind(tree) - set(same)
-    edited = [p for p in mine if p not in same and p not in behind]
-    other = sorted(staged - set(mine) - behind)
+    behind, unknown = (found - set(same) for found in MB.fell_behind(tree))
+    known = staged - {*same, *behind, *unknown}
+    edited = [p for p in mine if p in known]
+    other = sorted(known - set(mine))
     said = [MB.note(tree, sorted(behind))] if behind else []
     if same:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
@@ -500,6 +501,9 @@ def offer(tree: Path, source: str) -> str:
             "are left over from an earlier failed merge and restoring them "
             f"loses nothing: `git -C {shlex.quote(str(tree))} restore --staged --worktree -- {files}`"
         )
+    if unknown:
+        names = _named(sorted(unknown), ", ")
+        said.append(f"{len(unknown)} staged file(s) could not be compared with HEAD: {names}")
     if edited:
         said.append(
             f"{len(edited)} staged file(s) are of this merge but were changed since, so they were "

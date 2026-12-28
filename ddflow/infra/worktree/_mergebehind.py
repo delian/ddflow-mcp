@@ -1,82 +1,101 @@
 """Files whose git index fell behind HEAD: on disk they are HEAD's, and an older committed version (or
 none) is staged (Bprimary-index-stale-after-merge). git refuses every merge over them, and committing
-them takes the newer version back. Read only; a fixed number of git calls, however many files. What
-git cannot answer (more names than one command line holds, say) is not known, and nothing is named."""
+them takes the newer version back. Read only."""
 
 from __future__ import annotations
 
-import os
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from .. import git as G
 from .. import worktree as _W
 from ._mergeroll_git import _literal
+from ._mergeroll_inspect import _disk_blob
 
 _NONE = "000000"  #: the mode git shows for a side that has no such file
+#: Names given to one git process: 1000 of the longest there are (4 KB) would not fit, 400 do (2 MB).
+_PER_CALL = 400
+
+Entry = tuple[str, str, str, str, str]  #: old mode, new mode, old blob, new blob, path
 
 
-def _raw(tree: Path, verb: str, *args: str) -> Iterator[tuple[str, str, str, str, str]]:
-    """``(old mode, new mode, old blob, new blob, path)`` of each entry `git <verb> --raw <args>` lists;
-    nothing when git could not say."""
+def _calls(paths: Sequence[str]) -> Iterator[Sequence[str]]:
+    return (paths[i : i + _PER_CALL] for i in range(0, len(paths), _PER_CALL))
+
+
+def _raw(tree: Path, verb: str, *args: str) -> list[Entry] | None:
+    """Each entry `git <verb> --raw <args>` lists; None when git could not say."""
     r = _W.git(tree, verb, "--raw", "--no-abbrev", "--no-renames", "-z", *args, z=True, timeout=G.LISTING_TIMEOUT)  # fmt: skip
-    payload = (r.out_bytes if r.out_bytes is not None else r.out.encode()) if r.ok else b""
-    tokens = iter(payload.split(b"\0"))
+    if not r.ok:
+        return None
+    found = []
+    tokens = iter((r.out_bytes if r.out_bytes is not None else r.out.encode()).split(b"\0"))
     for token in tokens:
         if not token.strip().startswith(b":"):
             continue  # what separates the commits of a log
         old_mode, new_mode, old, new, _status = token.strip().decode("ascii")[1:].split()
-        yield old_mode, new_mode, old, new, next(tokens, b"").decode("utf-8", "surrogateescape")
+        path = next(tokens, b"").decode("utf-8", "surrogateescape")
+        found.append((old_mode, new_mode, old, new, path))
+    return found
 
 
-def _as_head_has_it(tree: Path, blobs: dict[str, str]) -> set[str]:
-    """Those of ``blobs`` (path -> HEAD's blob, "" for a file HEAD does not have) that are on disk
-    just so. A link, or a name with a line break, is left out: not known, and the refusal then says
-    only that it may be somebody's."""
-    found = {p for p, blob in blobs.items() if not blob and not os.path.lexists(tree / p)}
-    here = [
-        p for p, blob in blobs.items()
-        if blob and "\n" not in p and (tree / p).is_file() and not (tree / p).is_symlink()
-    ]  # fmt: skip
-    if not here:
-        return found
-    said = _W.git(tree, "hash-object", "--stdin-paths", input="\n".join(here).encode("utf-8", "surrogateescape"))  # fmt: skip
-    ids = said.out.split() if said.ok else []
-    return found | {p for p, oid in zip(here, ids, strict=False) if oid == blobs[p]}
+def _on_disk(tree: Path, paths: list[str]) -> dict[str, str]:
+    """path -> the blob git would store for it now; "" for no file. One git cannot hash is left out."""
+    there = [p for p in paths if (tree / p).exists() or (tree / p).is_symlink()]
+    plain = [p for p in there if "\n" not in p and (tree / p).is_file() and not (tree / p).is_symlink()]  # fmt: skip
+    found = {p: "" for p in paths if p not in set(there)}
+    if plain:
+        names = "\n".join(plain).encode("utf-8", "surrogateescape")
+        said = _W.git(tree, "hash-object", "--stdin-paths", input=names)
+        if said.ok:
+            found |= dict(zip(plain, said.out.split(), strict=True))
+    odd = {p: _disk_blob(tree, p) for p in there if p not in set(plain)}  # a link, a line break
+    return found | {p: blob for p, blob in odd.items() if blob}
 
 
-def fell_behind(tree: Path) -> set[str]:
-    """The staged paths that nobody staged: something moved HEAD and the file and left the index.
-    A version that was never committed, a changed mode and an open conflict are somebody's."""
-    head, staged = {}, {}
-    for old_mode, new_mode, old, new, path in _raw(tree, "diff", "--cached"):
-        here, there = old_mode != _NONE, new_mode != _NONE
-        if old == new or (here and there and old_mode != new_mode):
-            continue
-        head[path], staged[path] = (old if here else ""), (new if there else "")
+def _staged(tree: Path) -> dict[str, tuple[str, str]]:
+    """path -> the blobs (HEAD's, the index's; "" for none) of what is staged, but for a changed mode
+    and an open conflict: those are somebody's."""
+    listed = _raw(tree, "diff", "--cached")
     unmerged = _W.git(tree, "diff", "--name-only", "--diff-filter=U", z=True).paths()
-    if not head or unmerged is None:
-        return set()
-    same = _as_head_has_it(tree, head) - set(unmerged)
-    asked = sorted(p for p in same if staged[p])
-    known = set()
-    if asked:
-        for _om, _nm, old, new, path in _raw(
-            tree, "log", "--format=", "HEAD", "--", *map(_literal, asked)
-        ):
-            known |= {(path, old), (path, new)}
-    return {p for p in same if not staged[p] or (p, staged[p]) in known}
+    if listed is None or unmerged is None:
+        return {}  # the caller's own listing says what is staged
+    return {
+        path: (old if old_mode != _NONE else "", new if new_mode != _NONE else "")
+        for old_mode, new_mode, old, new, path in listed
+        if path not in unmerged and old != new and (old_mode == new_mode or _NONE in (old_mode, new_mode))
+    }  # fmt: skip
+
+
+def fell_behind(tree: Path) -> tuple[set[str], set[str]]:
+    """The staged paths that nobody staged (something moved HEAD and the file and left the index),
+    and those of which that is not known. A version that was never committed is somebody's."""
+    staged = _staged(tree)
+    disk = _on_disk(tree, sorted(staged))
+    unknown = set(staged) - set(disk)
+    same = {p for p, blob in disk.items() if blob == staged[p][0]}
+    behind = {p for p in same if not staged[p][1]}
+    for paths in _calls(sorted(same - behind)):
+        log = _raw(tree, "log", "--format=", "HEAD", "--", *map(_literal, paths))
+        if log is None:
+            unknown |= set(paths)
+            continue
+        known = {(e[4], blob) for e in log for blob in e[2:4]}
+        behind |= {p for p in paths if (p, staged[p][1]) in known}
+    return behind, unknown
 
 
 def note(tree: Path, behind: list[str]) -> str:
-    """What to do about them, as one command that names each: it unstages nothing else. More names
-    than a command line holds (about 2 MB) would need `--pathspec-from-file`."""
-    files = " ".join(shlex.quote(_literal(p)) for p in behind)
+    """What to do about them, by name: it unstages nothing else."""
+    commands = " && ".join(
+        f"git -C {shlex.quote(str(tree))} restore --staged -- "
+        + " ".join(shlex.quote(_literal(p)) for p in paths)
+        for paths in _calls(behind)
+    )
     return (
         f"The git index is behind HEAD for {len(behind)} file(s): each is on disk as HEAD has "
         "it, and an older committed version (or none) is staged. Do NOT commit these, that takes "
         "the newer version back. Unless somebody staged them on purpose, this brings the index up "
-        "to HEAD and touches no file: "
-        f"`git -C {shlex.quote(str(tree))} restore --staged -- {files}`"
+        f"to HEAD and touches no file: `{commands}`"
     )
