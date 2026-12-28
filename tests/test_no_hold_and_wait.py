@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -81,13 +82,14 @@ def _naps(monkeypatch) -> list[float]:
     return naps
 
 
-def _children(monkeypatch) -> list[str]:
-    """The program of every child process from now on: a wait must not hide in one."""
-    started: list[str] = []
+def _children(monkeypatch) -> list[tuple[str, ...]]:
+    """The command of every child process this one starts from now on. What a child starts, or how
+    long one takes, is not seen."""
+    started: list[tuple[str, ...]] = []
     real = subprocess.Popen.__init__
 
     def init(self, args, *rest, **kw):
-        started.append(Path(args if isinstance(args, str) else args[0]).name)
+        started.append((args,) if isinstance(args, str) else tuple(map(str, args)))
         real(self, args, *rest, **kw)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", init)
@@ -120,8 +122,17 @@ def test_a_refusal_returns_at_once_and_keeps_the_old_globs(
     )
     assert code == 3 and "waiting" in capsys.readouterr().err
     assert naps == [], "no private polling"
-    assert set(children) <= {"git"}, "nor a wait in a child process"
+    assert {Path(c[0]).name for c in children} <= {"git"}, "nor a program that waits for it"
+    repeated = {c: n for c, n in Counter(children).items() if n > 2}
+    assert not repeated, "nor git asked the same again and again"  # twice: --git-common-dir
     assert _state(repo).items["T1"].lease.globs == ["src/a.py"]  # nothing taken, nothing lost
+
+
+def test_a_poll_through_git_is_seen(monkeypatch):
+    children = _children(monkeypatch)
+    for _ in range(3):
+        subprocess.run(["git", "--version"], capture_output=True, timeout=30, check=True)
+    assert Counter(children) == {("git", "--version"): 3}
 
 
 def test_a_sleep_of_ddflows_own_is_counted(monkeypatch):
