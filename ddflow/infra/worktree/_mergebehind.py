@@ -1,9 +1,11 @@
 """Files whose git index fell behind HEAD: on disk they are HEAD's, and an older committed version (or
 none) is staged (Bprimary-index-stale-after-merge). git refuses every merge over them, and committing
-them takes the newer version back. Read only; a fixed number of git calls, however many files."""
+them takes the newer version back. Read only; a fixed number of git calls, however many files. What
+git cannot answer (more names than one command line holds, say) is not known, and nothing is named."""
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Iterator
 from pathlib import Path
@@ -31,7 +33,7 @@ def _raw(tree: Path, verb: str, *args: str) -> Iterator[tuple[str, str, str, str
 def _as_head_has_it(tree: Path, blobs: dict[str, str]) -> set[str]:
     """Those of ``blobs`` (path -> HEAD's blob, "" for a file HEAD does not have) that are on disk
     just so. A link, or a name with a line break, is left out: not known."""
-    found = {p for p, blob in blobs.items() if not blob and not (tree / p).exists()}
+    found = {p for p, blob in blobs.items() if not blob and not os.path.lexists(tree / p)}
     here = [
         p for p, blob in blobs.items()
         if blob and "\n" not in p and (tree / p).is_file() and not (tree / p).is_symlink()

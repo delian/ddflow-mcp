@@ -1,2 +1,2 @@
-bytes = 4072
+bytes = 4193
 reason = "a refused merge names an index that fell behind HEAD and its repair"

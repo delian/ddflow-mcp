@@ -551,6 +551,31 @@ def test_every_file_of_an_old_index_is_named_in_a_fixed_number_of_git_calls(tmp_
     assert len(calls) == 4
 
 
+def test_an_old_index_is_known_through_the_filters_of_a_path(tmp_path):
+    """On disk CRLF, in the repository LF: that is HEAD's version all the same."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    (repo / ".gitattributes").write_text("*.crlf text eol=crlf\n")
+    for text in (b"one\r\n", b"two\r\n"):
+        (repo / "x.crlf").write_bytes(text)
+        run(repo, "add", ".gitattributes", "x.crlf")
+        run(repo, "commit", "-qm", "x", "--", ".gitattributes", "x.crlf")
+    assert run(repo, "cat-file", "-s", "HEAD:x.crlf") == "4", "stored with LF"
+    old = run(repo, "rev-parse", "HEAD~1:x.crlf")
+    run(repo, "update-index", "--cacheinfo", f"100644,{old},x.crlf")
+    assert W._mergebehind.fell_behind(repo) == {"x.crlf"}
+
+
+def test_a_link_to_nowhere_is_a_file_that_is_there(tmp_path):
+    repo = make_repo(tmp_path, items=("a", "b"))
+    old = run(repo, "rev-parse", "HEAD:gone.py")
+    run(repo, "rm", "-q", "gone.py")
+    run(repo, "commit", "-qm", "gone", "--", "gone.py")
+    run(repo, "update-index", "--add", "--cacheinfo", f"100644,{old},gone.py")
+    assert W._mergebehind.fell_behind(repo) == {"gone.py"}
+    (repo / "gone.py").symlink_to("nowhere")
+    assert W._mergebehind.fell_behind(repo) == set()
+
+
 def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
     """The file on disk is HEAD's, but what is staged was never committed: it is the only copy."""
     repo = make_repo(tmp_path, items=("a", "b"))
