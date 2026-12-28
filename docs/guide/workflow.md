@@ -1583,8 +1583,8 @@ part that matters.
   directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
   array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
   what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
-  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
-  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  refusal names `ddflow tests --item <item>` (what your change reaches) and the item's own
+  `ci` and `unit_tests` gates, and says that the whole suite is not an item's to run. An explicit target is never refused: `pytest tests/`
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
@@ -1613,8 +1613,8 @@ part that matters.
   not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
-  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's
-  descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
+  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `subagent_stop`, `session_end`) and `<id>`
+  is an agent's descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
   agent's own dialect (Claude's `session_id`, Copilot's `sessionId`, Cursor's
   `conversation_id`, Cline's `taskId`...); the reply is shaped the way that agent's hook
   contract accepts it (plain stdout for Claude Code and Codex, `additionalContext` JSON for

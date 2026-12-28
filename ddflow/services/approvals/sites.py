@@ -77,6 +77,8 @@ INFRASTRUCTURE: dict[str, int] = {
 #: this map, so the test fails until the author decides which verb it gates and amends the row
 #: that names the function in `Site.functions`.
 MARKER_CALLS: dict[str, int] = {
+    "ddflow/api/lifecycle/merge_settings.py:unapproved_settings": 1,
+    "ddflow/api/agent_settings.py:write_agent_settings": 1,
     "ddflow/api/gates/_vet.py:_agent_skip_refusal": 1,
     "ddflow/api/gates/_run.py:record": 1,
     "ddflow/services/grants.py:_agent_approval": 1,
@@ -472,6 +474,18 @@ SITES: tuple[Site, ...] = (
         "the record, the fields replaced, the reason and the new text (for --secret only its length and the choice, so the ask never carries a digest of a possible secret)",
         ("ddflow/api/record_correct.py:_permission",),
         "ddflow correct <id> --field NAME --text TEXT --reason WHY --approval request|ID",
+    ),
+    Site(
+        "agent-settings.write",
+        "C",
+        T2,
+        L1,
+        "the settings file, what it holds now and exactly what it is to hold",
+        (
+            "ddflow/api/agent_settings.py:write_agent_settings",
+            "ddflow/api/lifecycle/merge_settings.py:unapproved_settings",  # it names that command
+        ),
+        "ddflow agent-settings FILE --from NEWFILE --approval request|ID",
     ),
     Site(
         "session.redact",

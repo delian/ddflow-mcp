@@ -54,6 +54,27 @@ tested the change, so it is never recorded `passed`:
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.
 
+## A wide change needs one whole-suite run before it merges
+
+Some changes are too wide to merge on a partial or a deferred run: if they break something, main
+is red until the scheduled run finds it. Two settings say which; both are off unless the project
+sets them, and only a person may change them.
+
+* `[ci].wide_change_paths`: globs of the widely used entry points (setup, upgrade, the shared
+  `conftest.py`).
+* `[ci].wide_change_cut`: a change that leaves this many or more reached test files past the
+  budget, or that reaches every test (a hub). 0 = not measured.
+
+`ddflow merge` refuses such an item until its `ci` gate has passed on the whole suite (or is
+partial there only because the base is red too), whether or not its pipeline has a `ci` gate:
+
+```
+ddflow gate run <id> ci --full
+```
+
+Run it once, on the final commit, through the host's suite slot. Every other `ci` run of the item
+keeps its normal selection, and every other change is deferred as before.
+
 ## The guard tier: the contract tests every selected ci takes
 
 Some tests break on a change nothing they import shows: the README's line budget, a driver doc
@@ -151,10 +172,11 @@ too, with the same text, is named and does not count; the outcome is recorded on
 | `refuse` | a failure, or a check that gave no answer, refuses the merge with the next command |
 | `off` | the checks do not run at merge |
 
-Do not enable `refuse` yet: two known gaps can still let an unchecked landing through it, and it is
-to stay off until both are fixed: B-tree-guards-pass-reused-by-tree-alone (a recorded pass that
-excused main's own failure is reused for the same tree after main changed) and
-B-tree-guards-main-moves-before-landing (main can move between the check and git's landing).
+The checks run before the merge takes its turn in the checkout. When another lane lands code in
+between, they did not judge what would land: `refuse` then refuses the merge and asks to run
+`ddflow merge` again, which checks the branch with the main there is now, and `warn` lands it and
+says so. A commit of the event log alone does not count. A recorded pass that excused a failure of
+main's covers a later merge only while main is the one it was judged against.
 
 What they cost here (192 cores, 2026-12-10): 13 files and 498 tests in 58 s at 13 workers, after
 14 s of lint and format hooks over every file. One after another the tests are about 3 minutes, and
@@ -163,7 +185,7 @@ four files are most of it (`test_architecture_guards.py`, `test_repo_is_generic.
 more workers do not help. Without those four files the tests take about 10 s.
 
 Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
-that breaks one" is `ddflow config merge.tree_guards refuse`, once the two bugs above are fixed.
+that breaks one" is `ddflow config merge.tree_guards refuse`.
 
 ## Which change broke a test
 

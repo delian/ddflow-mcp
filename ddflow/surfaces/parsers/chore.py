@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.chore import cmd_chore_approve, cmd_chore_commit
+from ..commands import cmd_chore_approve, cmd_chore_commit
 from ..declared import chore as declared
 from ..registry import add_commands
 

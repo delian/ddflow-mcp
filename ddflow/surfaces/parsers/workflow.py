@@ -7,18 +7,23 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 
-from ..commands.harness import (
+from ...api.helptext import topics as help_topics
+from ..commands import (
+    cmd_companions,
     cmd_harness,
     cmd_harness_record,
+    cmd_help,
+    cmd_history,
+    cmd_hooks,
+    cmd_import,
+    cmd_mcp,
     cmd_model,
     cmd_model_list,
     cmd_model_resolve,
+    cmd_prompts,
+    cmd_workflow,
 )
-from ..commands.knowledge import cmd_history
-from ..commands.operations import cmd_import
-from ..commands.setup import cmd_companions, cmd_help, cmd_hooks, cmd_prompts, help_topics
 from ..commands.viewers_lists import register as register_list_viewers
-from ..commands.workflow import cmd_workflow
 from ..declared.hooks import BY_TOOL as HOOKS_BY_TOOL
 from ..declared.reporting import BY_TOOL as REPORTING_BY_TOOL
 from ..declared.setup import BY_TOOL as SETUP_BY_TOOL
@@ -137,9 +142,6 @@ def _harness_parsers(s: argparse._SubParsersAction) -> None:
 
 def register(s: argparse._SubParsersAction) -> None:
     """Add the workflow subcommands to `s`, the root `ddflow` subparsers."""
-    # Handlers that live in `cli.py`; imported at call time, when `cli` is loaded.
-    from ..cli import cmd_mcp
-
     add_commands(s, [REPORTING_BY_TOOL["ddflow_history"]], handlers={("history",): cmd_history})
 
     wf = s.add_parser(
@@ -160,7 +162,6 @@ def register(s: argparse._SubParsersAction) -> None:
         },
     )
 
-    # The topic names are read here, at parse time, and not at import: see `help_topics`.
     helped = HOOKS_BY_TOOL["ddflow_help"]
     topic = replace(
         helped.params[0],
@@ -299,7 +300,7 @@ def register(s: argparse._SubParsersAction) -> None:
         default="",
         # No `choices`: argparse would exit 2 on an event a newer or older agent config names,
         # and exit 2 BLOCKS in Claude Code and Codex. The handler says it is unknown on stderr.
-        help="the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end",
+        help="the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, subagent_stop, session_end",
     )
     hkr.add_argument(
         "--harness",

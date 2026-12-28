@@ -21,6 +21,7 @@ from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import harnessreg as HR
 from ..services import hostline as HL
+from ..services import lane_blocked as LBL
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
@@ -32,6 +33,7 @@ from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes import registry as LREG
 from ..services.lanes import roster as RO
+from ..services.lanes import wakers as WK
 from ..services.lanes.redraw import watch as _watch
 from ..services.swarm import lanehooks as LH
 from ..services.swarm import projectplugin as PP
@@ -63,6 +65,10 @@ VIEWS = (
     "advise",
     "brief",
     "state",
+)
+#: What no event can tell: said under the table, so its absence is not read as "all well".
+NOT_VISIBLE = (
+    "Not visible to ddflow: a harness permission prompt, and whether a quiet lane is stuck or busy."
 )
 #: The agent the plan is computed for: nobody, so every live lease is another lane's.
 NOBODY = "\0lanes"
@@ -102,7 +108,9 @@ def _lead_outcome(
 ) -> O.Outcome:
     """`view=lead`: the summary text (the lanes are in ``data``), exit 2 with no lanes, else ok."""
     data.update(roster.counts())
-    data["text"] = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    data["not_visible"] = NOT_VISIBLE
+    lead = _lead_text(ledger, roster, st, at, agent, cfg.lanes.advise_max, repo)
+    data["text"] = f"{lead}\n{NOT_VISIBLE}"
     if not roster.shown:
         return O.nothing("lanes", "no lanes active in the window", **data)
     return O.ok("lanes", **data)
@@ -469,7 +477,11 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     events = log.read_all()
     limit = limit_now(Path(repo), log, cfg, st)
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
-    ledger = LN.build(events, st, cfg, at, offer, probe=running.running_since(Path(repo)))
+    probe = running.running_since(Path(repo))
+    ledger = LN.build(events, st, cfg, at, offer, probe=probe)
+    ledger = WK.flag(ledger, st, cfg, at, WK.gather(Path(repo), cfg, at), probe)
+    held = st.active_leases(at, cfg.lease.grace_s)
+    ledger = LBL.mark(ledger, LBL.shown(Path(repo), st, cfg, at), at, held)
     # Every field of the wire shape is always set, so a "nothing" answer is the same body
     # on both surfaces (no null-padded lead).
     data: dict = {
@@ -535,7 +547,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         return _lead_outcome(ledger, roster, st, at, agent, cfg, Path(repo), data)
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
-    data["text"] += HL.text_suffix(Path(repo), cfg)
+    data["not_visible"] = NOT_VISIBLE
+    data["text"] += f"\n{NOT_VISIBLE}" + HL.text_suffix(Path(repo), cfg)
     has_external = _add_external(data, Path(repo), cfg, st, at)
     if not roster.shown:  # exit 2 is about lanes; the external sessions ride along in the data
         more = f"; {len(data['external'])} user-run session(s) listed as external" * has_external

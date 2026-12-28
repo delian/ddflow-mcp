@@ -11,6 +11,7 @@ from ...core import outcome as O
 from ...services import gates as G
 from ...services.gates import measured as R
 from ...services.gates import suite_shape as SS
+from ..gate_baseline_notice import notify as notify_auto
 
 #: `ddflow ci run --full`: the ci gate's own way to ask for the whole suite.
 CI_FULL = re.compile(r"\bci\s+run\b.*\s--full(?=\s|$)", re.S)
@@ -27,6 +28,17 @@ def _announce_whole_suite(gdef, scope, say: Callable[[str], None]) -> None:
         why = scope.why if scope is not None else ""
     if asked:
         say(f"ddflow gate run {gdef.id}: starting the WHOLE suite ({why}): {gdef.command}")
+
+
+def _red_as_ci(log, cfg, repo, it, gate, reason, ev, gates, forced) -> O.Outcome:
+    """Record ``gate`` partial without a run, for ci's own ``reason`` and measurement (``ev``): the
+    whole suite failed there only where the base does. An acceptance that measurement carries is told
+    as after a run."""
+    R.record_measured(
+        log, cfg, repo, it, gate, "partial", reason=reason, evidence=ev, gates=gates, forced=forced
+    )
+    notify_auto(repo, log.agent_id, it.id, gate)
+    return O.nothing("gate.run", reason, gate=gate, outcome="partial", evidence=ev, id=it.id)
 
 
 def _left_to_the_run(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:

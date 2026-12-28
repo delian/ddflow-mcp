@@ -9,12 +9,13 @@ from pathlib import Path
 from ..core.bookkeeping import STATE_EXCLUDE, is_state
 from ..infra import git as GIT
 from ..infra import worktree as W
+from . import ci_cover as COVER
 from . import covering_run as COV
 from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial, tests_reading, trivial_kind, unit_tests_runs
-from .gates.deferred_outcome import awaits_deferred_run
+from .gates.deferred_outcome import GO_ON, awaits_deferred_run
 from .gates.defs import GateDef
 from .gates.suite_shape import _runs_whole_suite
 from .pipeline_diff import effective_pipeline
@@ -80,7 +81,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     the tests the change reaches run now and the gate is partial
     (B-unit-tests-gate-defaults-to-whole-suite) -- unless that run could never judge it
     (`suite_judge`): then the project's own command runs here (B3467436066)."""
-    scope = _unit_tests_scope(cfg, st, it, command, tree)
+    scope = COVER.failed_since(_unit_tests_scope(cfg, st, it, command, tree), it, command, tree)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     whole = scope.scope == "full" and not scope.needs_ci
@@ -103,7 +104,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
         return Scope(
             "deferred",
             f"{why}: the whole suite is left to the scheduled run "
-            "([ci].full_suite_interval_s), as the ci gate left it",
+            f"([ci].full_suite_interval_s), as the ci gate left it; {GO_ON}",
             changed_lines=scope.changed_lines,
         )
     if (whole or over) and _unasked(cfg, it, command):
@@ -132,10 +133,7 @@ def _named_only(cfg, st, it, command: str, tree: Path, scope: Scope) -> Scope:
     """``scope``'s whole suite replaced by the tests ddflow can name: what the change reaches
     within the budget and the item's regression tests. ``deferred``: a pass of them is partial. With
     none to name, or a command that cannot be narrowed to them, nothing runs."""
-    left = (
-        "the whole suite is left to the scheduled run ([ci].full_suite_interval_s); to run it "
-        'here, ask for it: [gates].unit_tests_scope = "full"'
-    )
+    left = f"the whole suite is left to the scheduled run ([ci].full_suite_interval_s); {GO_ON}"
     if scope.scope == "selected":  # a selection over the budget: its cut tests await the run
         return replace(scope, why=f"{scope.why}; {left}", deferred=True)
     try:
@@ -204,10 +202,12 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     if it.kind == "phase" or it.promote_to:
         what = "phase" if it.kind == "phase" else "promotion"
         return Scope("full", f"a {what} runs the whole suite")
+    if red := COVER.red_whole(it, tree):
+        return red
     failed_sel = _ci_failed_selected(it)
     # measured baseline-red, or a partial whole-suite ci that ran on this very tree (a red
     # main): the gate runs its own selection, it does not wait for a ci that cannot pass
-    red = _ci_baseline_red(it, tree) or _ci_partial_here(it, tree)
+    red = any((_ci_baseline_red(it, tree), _ci_partial_here(it, tree)))
     why, excused = _ci_excused(cfg, it, tree, failed_sel, red)
     if why:
         return Scope("full", why, needs_ci="ci" in _pipeline(cfg, it, tree))
@@ -286,8 +286,7 @@ def _ci_baseline_red(it, tree: Path | None = None) -> bool:
     ):
         return False
     # measured on THIS tree: a baseline-red ci of another commit proves nothing about this one
-    ran = G.normal_fingerprint((ci.evidence or {}).get("tree_sha", ""))
-    return tree is None or (bool(ran) and ran == G.normal_fingerprint(G.tree_identity(tree)))
+    return tree is None or COVER.ran_here(it, tree, clean=False)
 
 
 def _ci_partial_here(it, tree: Path | None) -> bool:
@@ -298,10 +297,7 @@ def _ci_partial_here(it, tree: Path | None) -> bool:
     ci = it.gates.get("ci")
     if tree is None or ci is None or ci.outcome != "partial":
         return False
-    ran = G.normal_fingerprint((ci.evidence or {}).get("tree_sha", ""))
-    return (
-        bool(ran) and ran.endswith("+clean") and ran == G.normal_fingerprint(G.tree_identity(tree))
-    )
+    return COVER.ran_here(it, tree)
 
 
 def _ci_failed_selected(it) -> bool:
@@ -344,7 +340,7 @@ def _ci_not_passed_here(cfg, it, tree: Path) -> str:
             "the ci gate passed on a tree with uncommitted changes, and ci tests only the "
             "committed HEAD: commit, then rerun ci"
         )
-    if ran != G.normal_fingerprint(G.tree_identity(tree)):
+    if not COVER.ran_here(it, tree):
         return "the tree changed since the ci gate passed (another commit, or uncommitted edits): rerun ci"
     return ""
 
@@ -513,22 +509,13 @@ def _passed_over_a_cut(ran: dict) -> bool:
     return ran.get("scope") == "selected" and int(ran.get("cut") or 0) > 0
 
 
-def _pytest_summary(it) -> list[str]:
-    """The pytest summary the item's ci gate recorded ([] when no pytest ran, e.g. a "full"
-    ci whose pre-commit range held no file the `tests` hook reaches)."""
-    gates = getattr(it, "gates", None) or {}
-    ci = gates.get("ci") if isinstance(gates, dict) else None
-    evidence = getattr(ci, "evidence", None) if ci is not None else None
-    return list((evidence or {}).get("summary") or ())
-
-
 def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict) -> Scope:
     """The scope when the item's ci gate passed HERE and recorded which tests it took
     (D-test-economy-r2): nothing when ci's scope is this gate's or wider, else only the
     difference -- the tests this gate's selection holds that ci did not run."""
     sha = str(ran.get("sha", ""))[:12]
     if ran.get("scope") == "full":
-        if not _pytest_summary(it):
+        if not COVER.suite_ran(it):
             # A "full" ci whose pre-commit range held no file the `tests` hook reaches ran no
             # pytest at all (only the lint/scan hooks), so it covers nothing: the whole suite
             # must run HERE (B847e0494de).
@@ -578,7 +565,7 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
         command=cmd, tests=rest, changed_lines=lines, cut_at=sel.cut_at if sel else [],
-        max_files=cfg.gates.unit_tests_max_files,
+        max_files=cfg.gates.unit_tests_max_files, via={"rests_on": covered},
     )  # fmt: skip
 
 

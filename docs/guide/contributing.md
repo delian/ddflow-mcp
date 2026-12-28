@@ -297,6 +297,7 @@ environment variable — the config file is committed, and a key in git is a lea
 
 To not export the variable in every shell, a reviewer in the git-ignored
 `.ddflow/local/reviewers.toml` may also name `api_key_file = "~/.config/me/gemini.key"`.
+The `~` is your home, also in a lane that ddflow launched with a private home of its own.
 The order is an explicit `api_key_env`, then a valid `api_key_file`, then the kind's
 standard variable when `api_key_env` is unset (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`).
 The file must be a regular file you own with no group or other access (`chmod 600`, as ssh
@@ -865,6 +866,16 @@ yourself there are three ways, safest first:
 
 `ddflow gate run <id> ci` has no per-run flag, so for that gate the knob or the variable is the
 only route; `ddflow ci run --ref <item> --full` gives the same record without either.
+
+**How many test workers a whole suite gets.** The whole suites of a host share one pool of test
+workers: cores times `[schedule.signals.load_per_core].high`, 144 on 192 cores, and never more than
+the CPU quota (a container's `cpu.max`, a systemd slice's `CPUQuota`). A suite that is
+alone gets up to `[ci].max_workers`. One beside others gets at most half of what is free; it waits
+for half of what it wants, and takes less, down to `[ci].suite_min_workers`, when its wait
+(`[ci].suite_wait_s`) runs out; with fewer than that free it is refused as unavailable, never
+started over the budget. The line on the screen names who holds the workers. A dead run gives
+its workers back. A suite started inside another one never waits, for the outer one may wait for it:
+from a full pool it gets `[ci].suite_min_workers`, the one way over the budget.
 
 The demos invent whole projects and drive them for real — real git worktrees, real
 `pytest` and `npm test` runs, real merges, real concurrent processes:

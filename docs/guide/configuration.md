@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1282 knobs across 110 sections, every one documented in place and listed, with its default
+1286 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -36,16 +36,19 @@ request or writes claim refs -- that happens only when someone sets it correctly
 rule outranks strictness: a typo in a deliberately set `pr` or `remote` loosens approval
 or claim exclusivity until it is fixed, and `doctor` names it (`KNOB_OUTWARD` lists each
 knob's outward values). From the environment it is refused, and so
-is a typo in ddflow's own source tree, where the config and the code are one commit. `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
+is a typo in ddflow's own source tree, where the config and the code are one commit (a process already
+running when either changed, as under a merge, warns and goes on; the next one refuses it). `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
 value of a known one (exit 3, naming the key) outright, before writing. A map or list knob (`list[str]`, `dict[str, str]`) given by environment as JSON
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.
 
 **Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
-through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
-the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
-answer names the file written, and a write in a worktree says that it takes effect when that
-branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+through a branch, so `ddflow config --set`, `--append-toml`, `ddflow_configure`,
+`workflow pipeline|gate|drop` and `reviewers add|detect --shared` write it in
+the checkout the command runs in: the primary, or the linked worktree of a claimed item, whose
+own gates a pipeline is then judged by. The answer of a `config` write names the file, and in a
+worktree it says that the write takes effect when that branch lands; a `workflow` write names a
+worktree's file in its text answer. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
 refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
@@ -206,8 +209,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=a34f5ac478b4 -->
-<details><summary>All 1282 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=7610c1526e5d -->
+<details><summary>All 1286 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -335,6 +338,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.keep_env` | `[]` |  |
 | `ci.on_merge` | `"fast"` | `off` \| `fast` \| `full` |
 | `ci.tests_scope` | `"selected"` | `selected` \| `full` |
+| `ci.wide_change_paths` | `[]` |  |
+| `ci.wide_change_cut` | `0` |  |
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.suite_scope_gates` | `["unit_tests", "ci", "regression_check"]` |  |
 | `ci.full_suite_interval_s` | `14400` |  |
@@ -363,6 +368,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
 | `continuation.max_waits` | `10` |  |
+| `continuation.unfinished_lane` | `"off"` | `off` \| `once` |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
@@ -1198,6 +1204,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `schedule.bug_priority` | `10` |  |
 | `schedule.dx_tags` | `["dx"]` |  |
 | `schedule.dx_id_prefix` | `"DX-"` |  |
+| `schedule.blocked_after_s` | `600` |  |
 | `schedule.resources` | `[]` |  |
 | `schedule.repos` | `[]` |  |
 | `scheduler.tick` | `"lazy"` | `lazy` \| `off` |

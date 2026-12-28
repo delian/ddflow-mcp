@@ -25,6 +25,7 @@ from ...services import cleanup as CL
 from ...services import gates as G
 from ...services import hostline as HL
 from ...services import inbox as IB
+from ...services import lane_blocked as LBL
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
@@ -115,6 +116,18 @@ def _waits_block(log, st, cfg) -> str:
             "its files releases the globs others wait for, or reports a cycle."
         )
     )
+
+
+def _blocked_block(repo: Path, st, cfg) -> str:
+    """The lanes ddflow's records show blocked (`services.lane_blocked`), "" when none."""
+    now = time.time()
+    lines = LBL.lines(LBL.shown(repo, st, cfg, now), now)
+    if not lines:
+        return ""
+    cap = cfg.output.max_rows
+    if cap and len(lines) > cap:
+        lines = [*lines[:cap], f"{len(lines) - cap} more (`ddflow lanes`)"]
+    return "\n\n## Blocked lanes (waiting)\n\n" + "\n".join(f"- {line}" for line in lines)
 
 
 def _progress_block(log, cfg, st, held_ids: list[str]) -> str:
@@ -525,6 +538,7 @@ def brief(
     if p.finished:  # B28268eba1a: else only `doctor` ever said a phase was done
         text += "\n## Finished phases to close\n" + p.close_note() + "\n"
     text += _waiting_on_you(repo, st, cfg, held_ids)
+    text += _blocked_block(repo, st, cfg)
     text += _waits_block(log, st, cfg)
     text += _queue_block(repo, st, cfg)
     text += UNP.block(repo, st, cfg)

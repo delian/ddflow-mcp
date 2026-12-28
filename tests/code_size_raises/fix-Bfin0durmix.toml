@@ -1,0 +1,2 @@
+bytes = 7122
+reason = "the durations store keeps samples apart by test file version and the guard budget judges by the current one"

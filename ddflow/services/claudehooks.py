@@ -35,6 +35,7 @@ from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_js
 from ..infra.log import running_version
 from . import harnessreg as HR
 from .enforce import backup_edited, command_line
+from .settings_recording import recording
 from .swarm.lanehooks_check import write_tool_matcher
 
 #: What identifies OUR hook among the operator's: the subcommand it runs. Matched as a
@@ -92,6 +93,9 @@ class HookSpec:
     #: Its reply is a DECISION the harness must wait for (the Stop hook's continuation block,
     #: P-agent-parity.continuation): never `async`, and an `async` left on the entry is removed.
     blocking: bool = False
+    #: The setting (`section.key`) that needs this hook: with it `off` the hook is not installed,
+    #: and nobody is told that it is missing (`wanted`). "" = always.
+    needs: str = ""
 
     @property
     def subcommand(self) -> str:
@@ -147,6 +151,17 @@ HOOKS: tuple[HookSpec, ...] = (
         "it continues ([continuation])",
         run="run stop --harness claude",
         blocking=True,  # its {"decision": "block"} reply must reach Claude before it stops
+    ),
+    _claude(
+        "subagent-stop",
+        "SubagentStop",
+        CLAUDE_SETTINGS,
+        None,
+        "a subagent that stops with its item unfinished is asked once what it waits for "
+        "([continuation].unfinished_lane)",
+        run="run subagent_stop --harness claude",
+        blocking=True,
+        needs="continuation.unfinished_lane",
     ),
     _claude(
         "session-end",
@@ -217,9 +232,20 @@ def matcher_of(repo: Path, h: HookSpec) -> str | None:
     return h.matcher
 
 
+def wanted(repo: Path, h: HookSpec) -> bool:
+    """Whether this project's settings ask for `h` (`HookSpec.needs`)."""
+    if not h.needs:
+        return True
+    section, _, key = h.needs.partition(".")
+    return getattr(getattr(_config(repo), section), key) != "off"
+
+
 def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file. The matcher of one already there stays
-    (`hook_matcher.widen` is the person's)."""
+    (`hook_matcher.widen` is the person's). One whose setting is off is taken out; "" when it was
+    not there."""
+    if not wanted(repo, h):
+        return uninstall_spec(repo, h)
     matcher = matcher_of(repo, h)
     return install(
         repo,
@@ -238,6 +264,9 @@ def install_spec(repo: Path, h: HookSpec) -> str:
 
 
 def uninstall_spec(repo: Path, h: HookSpec) -> str:
+    """Take `h` out of its settings file; "" for one that is neither there nor wanted."""
+    if not wanted(repo, h) and state_spec(repo, h)[0] is False:
+        return ""
     return uninstall(repo, event=h.event, marker=h.marker, rel=h.file)
 
 
@@ -272,6 +301,7 @@ def drift_state(repo: Path, h: HookSpec) -> str:
     """How our ``h`` hook sits against the running ddflow, from its managed region's stamp:
 
     * ``missing`` -- our hook is not in its settings file;
+    * ``off``     -- nor should it be: the setting that needs it is off;
     * ``older``   -- its region is stamped at an older version, or is the old unstamped
       command form (both predate the running ddflow);
     * ``newer``   -- a newer ddflow wrote it (upgrade ddflow, not this);
@@ -301,7 +331,7 @@ def drift_state(repo: Path, h: HookSpec) -> str:
             except RegionError:
                 states.add("edited")
     if not found:
-        return "missing"
+        return "missing" if wanted(repo, h) else "off"
     if "newer" in states:
         return "newer"
     if "edited" in states:
@@ -591,4 +621,6 @@ def _write(path: Path, data: dict[str, Any]) -> None:
     file, which `_read` takes as `{}` -- the operator's permissions and hooks gone, and
     the next install reporting success over the loss (roborev 826)."""
 
-    tomlcfg.atomic_write(path, json.dumps(data, indent=2) + "\n")
+    text = json.dumps(data, indent=2) + "\n"
+    with recording(path, text):
+        tomlcfg.atomic_write(path, text)

@@ -115,6 +115,15 @@ def test_with_no_test_to_name_nothing_runs_and_the_gate_awaits_the_run(scope_of)
     assert sc.scope == "deferred" and "scheduled run" in sc.why and not sc.command
 
 
+@pytest.mark.parametrize("ci", [_ci("failed", deferred=True), _ci("partial", deferred=True)])
+@pytest.mark.parametrize("tests", [(), ("tests/test_a.py",)])
+def test_the_reason_of_a_left_suite_offers_no_way_to_run_it(scope_of, ci, tests):
+    """The gate's status prints it, and a lane took such words for leave to (Bccb3adbd24)."""
+    sc = scope_of(ci, _hub(*tests))
+    assert "go on with the next gate" in sc.why, sc
+    assert "unit_tests_scope" not in sc.why and "--full" not in sc.why, sc
+
+
 def test_a_failed_ci_over_the_budget_does_not_run_the_cut_tests_too(scope_of):
     sc = scope_of(_ci("failed"), SELECTIONS["over-budget"], fixes=())
     assert "tests/test_far.py" not in sc.command and sc.deferred

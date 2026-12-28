@@ -65,9 +65,9 @@ _LITERAL = re.compile(r"[\w:.]")
 INSTEAD = (
     "this pytest names no file, directory or node id, so it collects and runs the WHOLE "
     "suite (an empty `$array`/`$var` expands to nothing, and -k/-m only narrow what runs, "
-    "not what is collected). Name the tests your change reaches (`ddflow tests` lists them), "
-    "or let ddflow run the suite once: `ddflow ci run` / `ddflow gate run <item> unit_tests`. "
-    "A deliberate whole-suite run names its target (`pytest tests/`)"
+    "not what is collected). Name the tests your change reaches: `ddflow tests --item <item>` "
+    "lists them. What the item owes beyond them, its gates run: `ddflow gate run <item> ci`, then "
+    "`ddflow gate run <item> unit_tests`. The whole suite is not an item's to run"
 )
 
 

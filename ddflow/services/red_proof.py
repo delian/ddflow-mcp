@@ -67,6 +67,7 @@ from .red_proof_known import (  # noqa: F401  (re-exported: the proof's helpers 
     _tolerated,
 )
 from .red_proof_memo import prove_forge
+from .testrunner import pyproject as PP
 
 UNAVAILABLE = "unavailable"
 #: No bounded set of tests could be named for the change, so nothing was run.
@@ -259,8 +260,9 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     listed = TS._listed(tree)
     if why := _unknown(changed, listed):
         return why
-    own = {c for c in changed if TS.is_test_file(c) and (tree / c).is_file()}
-    rest = [c for c in changed if not TS.is_test_file(c)]
+    where = PP.testpaths(tree)  # as the selector reads them: a product module is code to cover
+    own = {c for c in changed if TS.is_test_file(c, where) and (tree / c).is_file()}
+    rest = [c for c in changed if not TS.is_test_file(c, where)]
     docs = [c for c in rest if _is_document(cfg, c)]
     code = [c for c in rest if c not in docs]
     picked = _select_all(cfg, tree, base, listed, code, docs)

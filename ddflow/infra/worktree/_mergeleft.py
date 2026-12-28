@@ -30,6 +30,7 @@ from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
 from . import _merge_provenance as MP
+from . import _mergebehind as MB
 from . import _mergeroll as RB
 
 RECORD = "ddflow-merge-attempt.json"
@@ -478,7 +479,8 @@ def recover(tree: Path) -> str:
 def offer(tree: Path, source: str) -> str:
     """For a merge git refused over changed files: which of them are leftovers of an earlier
     failed merge of ``source`` (staged, byte for byte what this merge writes) with the command
-    that restores exactly those, and which are not. "" when none is staged."""
+    that restores exactly those, which only have an index that fell behind HEAD, with the command
+    that brings it up, and which are neither. "" when none is staged."""
     start = MP._commit_oid(tree, "HEAD") or ""
     result = RB._merge_result(tree, start, source) if start else None
     own = RB._own_paths(tree, start, result) if result else None
@@ -487,9 +489,11 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    edited = [p for p in mine if p not in same]
-    other = sorted(staged - set(mine))
-    said = []
+    behind, unknown = (found - set(same) for found in MB.fell_behind(tree, staged))
+    known = staged - {*same, *behind, *unknown}
+    edited = [p for p in mine if p in known]
+    other = sorted(known - set(mine))
+    said = [MB.note(tree, sorted(behind))] if behind else []
     if same:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
         said.append(
@@ -497,6 +501,9 @@ def offer(tree: Path, source: str) -> str:
             "are left over from an earlier failed merge and restoring them "
             f"loses nothing: `git -C {shlex.quote(str(tree))} restore --staged --worktree -- {files}`"
         )
+    if unknown:
+        names = _named(sorted(unknown), ", ")
+        said.append(f"{len(unknown)} staged file(s) could not be compared with HEAD: {names}")
     if edited:
         said.append(
             f"{len(edited)} staged file(s) are of this merge but were changed since, so they were "
@@ -504,8 +511,8 @@ def offer(tree: Path, source: str) -> str:
         )
     if other:
         said.append(
-            f"{len(other)} staged file(s) are somebody's own work, not leftovers of this merge, "
-            f"and were not touched: {_named(other, ', ')}"
+            f"{len(other)} staged file(s) are not leftovers of this merge and were not touched, as "
+            f"they may be somebody's own work: {_named(other, ', ')}"
         )
     return ". ".join(said)
 

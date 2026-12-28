@@ -37,6 +37,8 @@ from .heartbeat import heartbeat, release
 from .leaving import Leaving, Saved, pause, stop  # noqa: F401
 from .merge import dispose_tree, merge, record_item_removed  # noqa: F401
 from .merge_pins import before_landing, landable, landed_unapproved, unapproved_pins  # noqa: F401
+from .merge_settings import unapproved_settings  # noqa: F401
+from .merge_tree_guards import base_moved  # noqa: F401
 from .planning import (  # noqa: F401
     PURPOSES,
     alternatives_offer,
