@@ -597,17 +597,18 @@ def _with_session(
     return replace(lane, remedy=remedy_for(lane))
 
 
+def wait_text(row: dict[str, Any]) -> str:
+    """One `WG.rows` row in a lane's words: what waits, and for whom."""
+    on = ", ".join(f"{o['item']} ({o['holder']})" for o in row["waiting_on"])
+    return f"{row['item']} waits for {on}"
+
+
 def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
     """``lane`` with the files it waits for (`services.waiting`), if it does.
 
     ``wait_rows`` is the ledger-wide `WG.rows` result, computed once in ``build`` and
     shared by every lane: the scan is O(waits), not O(lanes x waits)."""
-    mine = tuple(
-        f"{w['item']} waits for "
-        + ", ".join(f"{o['item']} ({o['holder']})" for o in w["waiting_on"])
-        for w in wait_rows
-        if w["agent"] == lane.name
-    )
+    mine = tuple(wait_text(w) for w in wait_rows if w["agent"] == lane.name)
     return replace(lane, waits=mine) if mine else lane
 
 

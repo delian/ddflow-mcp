@@ -240,6 +240,26 @@ def test_a_lane_that_waits_for_files_is_flagged_before_and_after_they_are_free()
     assert "free" in freed.no_waker and freed.waits == ()
 
 
+def test_a_refused_claim_of_an_item_that_was_finished_meanwhile_is_no_wait():
+    """The record of a refused claim stands for its whole life, also when the item is done."""
+    g = _log()
+    g.task("Y", "y.py")
+    g.claim("holder", "Y", T0, "y.py")
+    g.task("Z", "y.py")
+    g.add(
+        "lease.waiting", "Z", ME, T0 + 10, holder=ME, globs=["y.py"], since=T0 + 10,
+        at=T0 + 10, ttl_s=TTL, lease_event="", on=[], queue=False,
+    )  # fmt: skip
+    g.complete(ME, "X", T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert "Z waits for Y" in _lane(g, T0 + 60).no_waker  # still open: it does wait
+    g.complete("someone-else", "Z", T0 + 30)
+    lane = _lane(g, T0 + 60)
+    assert lane.waits, "the premise: the record of the wait still stands"
+    assert (lane.no_waker, lane.resume_step) == ("", "")
+    assert not [m for m in LN.advise([lane], None, max_moves=5) if m.kind == "resume"]
+
+
 # -- what the operator settled, and parks -------------------------------------
 
 

@@ -37,7 +37,7 @@ from ..approvals.wake import REASON as APPROVAL
 from . import registry as REG
 from .ended import NO_RESULT, UNFINISHED
 from .jobwait import SUPERVISOR_ROLE
-from .ledger import Lane
+from .ledger import Lane, wait_text
 from .safe import safe
 
 #: Things one lane's line names of each kind; the rest is a count.
@@ -183,13 +183,27 @@ def _told_when_answered(lane: Lane, cfg: Config, wakers: Wakers) -> bool:
     )
 
 
-def _freed(st: State, cfg: Config, now: float) -> dict[str, list[str]]:
-    """Lane -> the items whose files it waited for and nobody holds now."""
-    held_up = {r["item"] for r in WG.rows(st, cfg, now)}
-    out: dict[str, list[str]] = {}
+@dataclass
+class _Files:
+    """One lane's waits for files, of items that can still be worked."""
+
+    held: list[str] = field(default_factory=list)  #: another lane holds them
+    free: list[str] = field(default_factory=list)  #: nobody does now
+
+
+def _file_waits(st: State, cfg: Config, now: float) -> dict[str, _Files]:
+    """Lane -> its waits. The record of a refused claim outlives the item it is about, so the
+    waits of a finished item are left out here."""
+    held = {r["item"]: r for r in WG.rows(st, cfg, now)}
+    out: dict[str, _Files] = {}
     for item, wait in WG.standing(st, cfg, now).items():
-        if item not in held_up and _open_item(st, item):
-            out.setdefault(wait["holder"], []).append(f"the files {safe(item)} waited for are free")
+        if not _open_item(st, item):
+            continue
+        mine = out.setdefault(wait["holder"], _Files())
+        if item in held:
+            mine.held.append(safe(wait_text(held[item])))
+        else:
+            mine.free.append(f"the files {safe(item)} waited for are free")
     return out
 
 
@@ -199,7 +213,7 @@ def _judge(
     cfg: Config,
     now: float,
     wakers: Wakers,
-    freed: Sequence[str],
+    files: _Files,
     probe: Callable[[str], float] | None,
 ) -> Lane:
     """``lane``, silent and without a live waiter or supervisor, with what it waits for."""
@@ -214,8 +228,8 @@ def _judge(
         for item, text in wakers.unread(lane.name)
         if _open_item(st, item or lane.item)
     ]
-    over += freed
-    open_ = [*runs, *(safe(w) for w in lane.waits)]
+    over += files.free
+    open_ = [*runs, *files.held]
     if not _told_when_answered(lane, cfg, wakers):
         open_ += _asks(st, lane.name, now)
     park = _parked(st, cfg, lane.item, now)
@@ -242,13 +256,13 @@ def flag(
 ) -> list[Lane]:
     """``lanes``, each one that waits with no waker saying so. ``probe`` is the ledger's: since
     when a live gate run of an item goes."""
-    freed = _freed(st, cfg, now)
+    files = _file_waits(st, cfg, now)
     awake = wakers.waiting | wakers.supervised
     return [
         lane
         if lane.state == S.GONE
         or lane.name in awake
         or not _quiet_enough(lane, cfg, now - max(lane.last_event, lane.heartbeat))
-        else _judge(lane, st, cfg, now, wakers, freed.get(lane.name, ()), probe)
+        else _judge(lane, st, cfg, now, wakers, files.get(lane.name, _Files()), probe)
         for lane in lanes
     ]
