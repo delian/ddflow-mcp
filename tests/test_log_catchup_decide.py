@@ -29,6 +29,7 @@ from ddflow.api.knowledge import bug_void as VOID
 from ddflow.api.knowledge import sessions as SESS
 from ddflow.config import Config
 from ddflow.core import watch as W
+from ddflow.infra import worktree as WT
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as APPROVAL
 from ddflow.services import correct_batch as CB
@@ -115,11 +116,11 @@ def _bug_invalid(repo, monkeypatch):
 
 def _landed_close(repo, monkeypatch):
     _log(repo).append("bug.found", "B1", {"summary": "something"})
+    head = WT.rev(repo, "HEAD")
 
     def run():
-        CLOSE._record_fixed(
-            _log(repo), "B1", {"regression_test": "t"}, ("abc1234", ""), chain_ledger=True
-        )
+        cfg = Config.load(repo)
+        CLOSE._record_fixed(repo, cfg, _log(repo), "B1", {"regression_test": "t"}, (head, ""))
         return True
 
     return run

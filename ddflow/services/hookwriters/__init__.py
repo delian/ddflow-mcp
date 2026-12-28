@@ -100,7 +100,8 @@ def _raw_state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, s
     style = h.hooks.style if h.hooks else ""
     if style in FLAT_LIST:
         return [(s, *flatlist.state(repo, s, style)) for s in specs(h)]
-    return [(s, *CH.state_spec(repo, s)) for s in specs(h)]
+    rows = [(s, *CH.state_spec(repo, s)) for s in specs(h)]
+    return [(s, on, why) for s, on, why in rows if on is not False or CH.wanted(repo, s)]
 
 
 def other_owners(repo: Path, h: Harness) -> list[str]:
@@ -151,9 +152,8 @@ def apply(repo: Path, h: Harness, action: str, *, prompt_only: bool = False) -> 
         if style in FLAT_LIST:
             run = flatlist.install if action == "install" else flatlist.uninstall
             return [run(repo, s, style) for s in rows]
-        return [
-            (CH.install_spec if action == "install" else CH.uninstall_spec)(repo, s) for s in rows
-        ]
+        act = CH.install_spec if action == "install" else CH.uninstall_spec
+        return [msg for s in rows if (msg := act(repo, s))]
 
 
 def state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, str]]:

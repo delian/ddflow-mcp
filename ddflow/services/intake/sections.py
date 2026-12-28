@@ -17,6 +17,7 @@ from ...core import textsim
 from ...core.progress.tallies import phase_of
 from .. import waves as WV
 from ..guidance import retrieve as RT
+from . import feature as FE
 from . import placement as PL
 from .context import EMPTY, Ctx, Section, Unavailable, cut
 
@@ -286,6 +287,7 @@ def agent_part(ctx: Ctx) -> Section:
 BUILDERS: dict[str, Callable[[Ctx], Section]] = {
     "done": done,
     "open": open_,
+    "feature": FE.feature,
     "guidance": guidance,
     "direction": direction,
     "bugs": bugs,

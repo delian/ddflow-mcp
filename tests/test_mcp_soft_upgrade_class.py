@@ -21,7 +21,7 @@ import pytest
 from _cli_helpers import run_cli
 
 from ddflow import api
-from ddflow.api.setup import upgrade_live as UL
+from ddflow.api import upgrade_live as UL
 from ddflow.mcpshim import announce as A
 from ddflow.mcpshim import clientstore as CS
 from ddflow.mcpshim import held as H
@@ -29,6 +29,7 @@ from ddflow.mcpshim import shim as SH
 from ddflow.mcpshim import stale as ST
 from ddflow.surfaces import ifacedigest as D
 from ddflow.surfaces import ifacelive as IL
+from ddflow.surfaces.ifaceview import client_view
 from ddflow.surfaces.tools import profiles as P
 
 GOVERNS = ("ddflow/surfaces/ifacelive.py", "ddflow/mcpshim/held.py")
@@ -49,6 +50,7 @@ def proj(repo, monkeypatch):
     for k in [k for k in os.environ if k.startswith("DDFLOW_")]:
         monkeypatch.delenv(k)
     run_cli(repo, "init")
+    UL.provide_client_view(client_view)  # as both doors do when they load the api
     return repo
 
 
@@ -107,7 +109,7 @@ def test_a_server_of_the_same_code_is_never_called_changed(proj, client, tier):
     kept = ST.held(proj, rec)
     assert kept["tools"] == given and kept["client"] == IGNORES
     assert IL.view(proj)(kept)["rung"] == 1
-    [row] = api.upgrade(proj, status=True, client_view=IL.view(proj)).data["servers"]
+    [row] = api.upgrade(proj, status=True).data["servers"]
     assert row["class"] == UL.CURRENT and row["client"] == "codex-mcp-client 1"
     assert "not compared" not in row["why"]
 
@@ -377,7 +379,7 @@ def running(repo, data, **rec):
 
 
 def report(repo):
-    out = api.upgrade(repo, status=True, client_view=IL.view(repo))
+    out = api.upgrade(repo, status=True)
     return out.data["servers"][0], out.data["text"]
 
 
@@ -427,13 +429,14 @@ def test_a_server_of_another_copy_of_ddflow_is_not_compared(proj, tmp_path):
     assert row["class"] == UL.CURRENT and "not compared" in row["why"]
 
 
-def test_a_comparison_that_breaks_costs_nothing(proj):
+def test_a_comparison_that_breaks_costs_nothing(proj, monkeypatch):
     running(proj, kept(proj, IGNORES, removed))
 
     def broken(_held):
         raise RuntimeError("no")
 
-    [row] = api.upgrade(proj, status=True, client_view=broken).data["servers"]
+    monkeypatch.setattr(UL, "_FACTORY", [lambda _repo: broken])
+    [row] = api.upgrade(proj, status=True).data["servers"]
     assert row["class"] == UL.CURRENT and "not compared" in row["why"]
 
 

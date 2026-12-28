@@ -187,6 +187,7 @@ placement: 1 shown, left out: 0
 |---|---|---|
 | `done` | Finished items that overlap, with their landed paths | the item table |
 | `open` | Open, running and blocked items that overlap: phase, wave, holder, and a proposed relation (`duplicate?`, `depend-on?`, `extend?`, `neighbour`) | the item table, live leases |
+| `feature` | For the phase the request matches (or `--phase`): all its tasks, what is left first; what can start as far as needs, leases and files go (free lanes are `ddflow next`'s to say); what each waits for, blockers in other phases too; the decisions the tasks cite; for finished tasks the recorded commit, whether the base holds it, whether it was reverted, and whether its files are still there. A commit shows that something landed, not that it works. `[intake].feature_rows` caps the tasks and `landing_items` the commits looked up; what is over a cap is counted or reads "not checked" | the item table, live leases, git once for all commits |
 | `guidance` | Binding rules and decisions first, then lessons, memories and research notes | the retrieval call `claim` and `recall --item` use, given the neighbours' globs |
 | `direction` | Goals and intent | `unavailable` until a project has such records |
 | `bugs` | Open and recently fixed bugs on the text or filed against a neighbour | the bug table |
@@ -1612,8 +1613,8 @@ part that matters.
   not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
-  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's
-  descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
+  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `subagent_stop`, `session_end`) and `<id>`
+  is an agent's descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
   agent's own dialect (Claude's `session_id`, Copilot's `sessionId`, Cursor's
   `conversation_id`, Cline's `taskId`...); the reply is shaped the way that agent's hook
   contract accepts it (plain stdout for Claude Code and Codex, `additionalContext` JSON for
