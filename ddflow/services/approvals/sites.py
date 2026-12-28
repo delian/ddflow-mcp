@@ -77,7 +77,7 @@ INFRASTRUCTURE: dict[str, int] = {
 #: this map, so the test fails until the author decides which verb it gates and amends the row
 #: that names the function in `Site.functions`.
 MARKER_CALLS: dict[str, int] = {
-    "ddflow/api/lifecycle/merge_settings.py:refusal": 1,
+    "ddflow/api/lifecycle/merge_settings.py:unapproved_settings": 1,
     "ddflow/api/agent_settings.py:write_agent_settings": 1,
     "ddflow/api/gates/_vet.py:_agent_skip_refusal": 1,
     "ddflow/api/gates/_run.py:record": 1,
@@ -483,7 +483,7 @@ SITES: tuple[Site, ...] = (
         "the settings file, what it holds now and exactly what it is to hold",
         (
             "ddflow/api/agent_settings.py:write_agent_settings",
-            "ddflow/api/lifecycle/merge_settings.py:refusal",  # it names that command
+            "ddflow/api/lifecycle/merge_settings.py:unapproved_settings",  # it names that command
         ),
         "ddflow agent-settings FILE --from NEWFILE --approval request|ID",
     ),

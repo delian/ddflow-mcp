@@ -64,8 +64,11 @@ def write_agent_settings(
         why = f"{file} holds no agent settings ddflow guards: edit it as any other file"
         return O.failed(KIND, why, file=file)
     try:
-        given = Path(source)
-        given = given if given.is_absolute() or given.exists() else tree / given
+        given, own = Path(source), tree / source
+        if given.exists() and own.exists() and not given.samefile(own):
+            why = f"{source} names two files, here and in {tree}: give its whole path"
+            return O.refused(KIND, why, file=file)
+        given = given if given.exists() else own
         new = fsio.read_text(given, encoding="utf-8")
     except (OSError, ValueError) as exc:
         return O.failed(KIND, f"cannot read the new content from {source}: {exc}", file=file)

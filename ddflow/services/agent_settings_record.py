@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +28,20 @@ from ..adapters.fsio import LockTimeout, atomic_write, file_lock, read_text
 from ..adapters.platform import Posix
 from ..core.digest import content_digest
 from . import agent_settings as AS
+from .settings_recording import heard_by
 
 LOCK_WAIT_S = 2.0
 #: The most settled contents kept of one file (the newest), and the files one note names.
 KEPT = 100
 NAMED = 6
-SOFT = (OSError, ValueError, TypeError, AttributeError, LockTimeout)
+SOFT = (OSError, ValueError, TypeError, LookupError, AttributeError, LockTimeout)
 
-#: ``{file: digest of its content}``; a file of the project by its path in it, else by its own.
+#: ``{file: digest of its content}`` ("": deleted); a file of the project by its path in it, else
+#: by its own.
 Seen = dict[str, str]
+
+
+_EMPTY = content_digest(b"")
 
 
 def path_of(repo: Path) -> Path:
@@ -90,6 +96,9 @@ def _load(repo: Path) -> dict[str, Any]:
 
 
 def _add(record: dict[str, Any], file: str, digest: str) -> None:
+    if not digest:  # deleted, with consent: what it held is not settled any more
+        record["settled"][file] = []
+        return
     kept = [d for d in record["settled"].get(file, []) if d != digest]
     record["settled"][file] = [*kept, digest][-KEPT:]
 
@@ -117,22 +126,27 @@ def unsettled(repo: Path, now: Seen) -> list[str]:
 
 @contextmanager
 def ddflow_writes(repo: Path, tree: Path) -> Iterator[None]:
-    """What ddflow changes in the settings of ``tree`` inside is settled, unless the file held
-    something unsettled before. The record stands beside the write: it never fails it."""
-    try:
-        before = seen(tree)
-        open_before = set(unsettled(repo, before))
-    except SOFT:
+    """Inside, what ddflow's own writers put in the settings of ``tree`` is settled."""
+    with suppress(*SOFT):
+        unsettled(repo, {})  # what is in force is taken as it is before the first write, not after
+    with heard_by(partial(_recording, Path(repo), AS.absolute(tree))):
         yield
-        return
-    try:
-        yield
-    finally:
-        try:
-            new = {f: d for f, d in seen(tree).items() if before.get(f) != d}
-            settle(repo, {f: d for f, d in new.items() if f not in open_before})
-        except SOFT:
-            pass  # not on record, so doctor names it: never taken for settled
+
+
+@contextmanager
+def _recording(repo: Path, tree: Path, path: Path, text: str) -> Iterator[None]:
+    """Around one write of ``text``: exactly that is settled, whatever else is written meanwhile.
+    Not when the file held something unsettled just before: ddflow merges into what it finds, and
+    would settle it along. The record stands beside the write and never fails it: what is not on
+    record is named by doctor, never taken for settled."""
+    file, before, clean = key(AS.absolute(path), tree), _digest(path), False
+    with suppress(*SOFT):
+        # empty is as good as not there (a writer's lock makes the file): nothing to merge into
+        clean = before in (None, _EMPTY) or not unsettled(repo, {file: before})
+    yield
+    if clean:
+        with suppress(*SOFT):
+            settle(repo, {file: content_digest(text.encode())})
 
 
 def note(repo: Path) -> str:

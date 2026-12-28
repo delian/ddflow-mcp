@@ -29,18 +29,23 @@ def _brought(repo: Path, base: str, branch: str) -> dict[str, str]:
 
 
 def _content(repo: Path, ref: str, file: str) -> str:
+    listed = G.run(repo, "ls-tree", "--name-only", ref, "--", file)
+    if listed.ok and not listed.out.strip():
+        return ""
     got = G.run(repo, "show", f"{ref}:{file}", binary=True)
-    return content_digest(got.out_bytes) if got.ok else ""
+    if not (listed.ok and got.ok):
+        raise OSError(f"git could not read {file} of {ref}")
+    return content_digest(got.out_bytes)
 
 
-def refusal(repo: Path, wt: Any, item: str, agent: str) -> O.Outcome | None:
+def unapproved_settings(repo: Path, wt: Any, item: str, agent: str) -> O.Outcome | None:
     """Why this branch may not land yet, or None. A person's merge settles what it brings."""
     try:
         brought = _brought(Path(repo), wt.base, wt.branch)
         if not brought:
             return None
         if not ID.agent_marker(agent):
-            ASR.settle(repo, {f: d for f, d in brought.items() if d})
+            ASR.settle(repo, brought)
             return None
         held = ASR.unsettled(repo, brought)
     except ASR.SOFT as exc:
