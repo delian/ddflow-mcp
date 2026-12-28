@@ -106,7 +106,8 @@ class Lane:
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
     #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`,
-    #: which the ledger view calls); "" otherwise.
+    #: which the ledger view calls); "" otherwise. A text with no command: it could not be told
+    #: whether something wakes the lane, so no resume is advised.
     no_waker: str = ""
     resume_step: str = ""
     assignment: Assignment | None = None

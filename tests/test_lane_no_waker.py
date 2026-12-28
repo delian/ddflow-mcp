@@ -115,6 +115,27 @@ def test_an_ask_about_a_finished_item_holds_nobody_up():
     assert _lane(g, T0 + 60).no_waker == ""
 
 
+@pytest.mark.parametrize("about", ["X", ""], ids=["about the item", "names no item"])
+def test_a_finished_item_is_not_brought_back_by_its_job_or_a_message(about):
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid())
+    g.complete(ME, "X", T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="done")
+    wakers = WK.Wakers(unread=lambda who: [(about, "Approval Q1 is approved: re-run")])
+    lane = _lane(g, T0 + 60, wakers)
+    assert lane.state == S.STOPPED_DONE and lane.no_waker == ""
+    assert not [m for m in LN.advise([lane], None, max_moves=5) if m.kind == "resume"]
+
+
+def test_a_finished_lane_still_hears_of_an_answer_about_other_open_work():
+    g = _log()
+    g.task("Z", "z.py")
+    g.complete(ME, "X", T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="done")
+    wakers = WK.Wakers(unread=lambda who: [("Z", "Approval Q1 is approved: re-run")])
+    assert "Q1" in _lane(g, T0 + 60, wakers).no_waker
+
+
 # -- before the lease lapses -------------------------------------------------
 
 
@@ -223,7 +244,9 @@ def test_a_lane_that_waits_for_files_is_flagged_before_and_after_they_are_free()
 
 def test_an_answer_nobody_read_is_the_loudest_wait():
     g = _log(ended=T0 + 20)
-    wakers = WK.Wakers(unread=lambda who: ["Approval Q1 is approved: re-run"] if who == ME else [])
+    wakers = WK.Wakers(
+        unread=lambda who: [("X", "Approval Q1 is approved: re-run")] if who == ME else []
+    )
     said = _lane(g, T0 + 60, wakers).no_waker
     assert "Q1" in said and "over" in said
 
@@ -272,13 +295,15 @@ def test_a_lane_that_still_has_its_lease_gets_a_resume_move_as_well():
 
 def test_recorded_text_cannot_add_a_line_to_the_table():
     g = _log(ended=T0 + 20)
-    said = _lane(g, T0 + 60, WK.Wakers(unread=lambda who: ["a\nb: `c`"])).no_waker
+    said = _lane(g, T0 + 60, WK.Wakers(unread=lambda who: [("", "a\nb: `c`")])).no_waker
     assert "\n" not in said and "`" not in said
 
 
 def test_a_long_list_is_cut_and_counted():
     g = _log(ended=T0 + 20)
-    wakers = WK.Wakers(unread=lambda who: [f"Approval Q{i} is denied: stop" for i in range(50)])
+    wakers = WK.Wakers(
+        unread=lambda who: [("X", f"Approval Q{i} is denied: stop") for i in range(50)]
+    )
     said = _lane(g, T0 + 60, wakers).no_waker
     assert "Q0 is denied" in said and "Q49" not in said and "more)" in said and "stop" not in said
 
@@ -363,3 +388,31 @@ def test_a_supervised_lane_whose_supervisor_is_gone_is_resumed_by_name(waiting):
     _entry(repo, state=REG.RUNNING, supervisor_pid=2**22 + 1, supervisor_start="1")
     row = _row(repo)[1]
     assert ask in row["no_waker"] and row["resume_step"] == "ddflow spawn resume worker"
+
+
+@pytest.mark.parametrize("broken", ["entry", "directory"])
+def test_a_registry_that_cannot_be_read_is_not_proof_that_nothing_wakes_it(waiting, broken):
+    """The supervisor may well run: the line says it could not tell, and advises no resume."""
+    repo, ask = waiting
+    _entry(repo, state=REG.RUNNING, supervisor_pid=os.getpid())
+    if broken == "entry":
+        REG.path(repo, "worker").write_text("{")
+    else:
+        for f in REG.directory(repo).iterdir():
+            f.unlink()
+        REG.directory(repo).rmdir()
+        REG.directory(repo).write_text("not a directory")
+    got, row = _row(repo)
+    assert ask in row["no_waker"] and "could not be read" in row["no_waker"]
+    assert "no waker is registered" not in row["no_waker"] and row["resume_step"] == ""
+    assert f"{ME}: cannot tell what wakes it: " in got.data["text"]
+    moves = _row(repo, view="advise")[0].data["moves"]
+    assert not [m for m in moves if ask in m["text"]]
+
+
+def test_an_unreadable_registry_does_not_hide_that_a_live_wait_is_there(waiting):
+    repo, _ask_id = waiting
+    _entry(repo, state=REG.RUNNING, supervisor_pid=os.getpid())
+    REG.path(repo, "worker").write_text("{")
+    WT.register(repo, WT.Waiter(agent=ME, item="X"))
+    assert _row(repo)[1]["no_waker"] == ""

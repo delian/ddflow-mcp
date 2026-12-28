@@ -54,23 +54,26 @@ class Wakers:
     supervised: frozenset[str] = frozenset()
     #: Every lane `ddflow spawn` started: the name it is resumed by.
     spawned: Mapping[str, str] = field(default_factory=dict)
-    #: The messages about its approvals that a lane has not read.
-    unread: Callable[[str], Sequence[str]] = lambda _lane: ()
+    #: The messages about its approvals that a lane has not read: (the item, "" for none; text).
+    unread: Callable[[str], Sequence[tuple[str, str]]] = lambda _lane: ()
+    #: False: the lane registry could not be read whole, so a supervisor may be missing here.
+    known: bool = True
 
 
 def gather(repo: Path, cfg: Config, now: float) -> Wakers:
     """The wakers registered in ``repo``'s own files."""
-    entries = REG.entries(repo)
+    entries, known = REG.entries_checked(repo)
     return Wakers(
         # A place in line (`woken`) outlives its process on purpose: it wakes nobody.
         waiting=frozenset(w.agent for w in WT.live_waiters(repo, now) if not w.woken),
         supervised=frozenset(e.holder or e.lane for e in entries if REG.supervisor_alive(e)),
         spawned={e.holder or e.lane: e.lane for e in entries},
         unread=lambda lane: [
-            m.text
+            (m.item, m.text)
             for m in IB.pending(repo, lane, ttl_s=cfg.lease.inbox_ttl_s)
             if m.reason == APPROVAL
         ],
+        known=known,
     )
 
 
@@ -93,6 +96,8 @@ def _asks(st: State, lane: str, now: float) -> list[str]:
 def _jobs(st: State, lane: Lane, last: float) -> tuple[list[str], list[str]]:
     """Its own jobs for its item: the ones that run, and the ones that ended unseen."""
     runs, over = [], []
+    if not _open_item(st, lane.item):
+        return runs, over
     for j in st.jobs.values():
         if j.by != lane.name or j.item != lane.item or j.role == SUPERVISOR_ROLE:
             continue
@@ -143,13 +148,22 @@ def _listed(what: Sequence[str]) -> str:
 
 
 def _text(
-    st: State, lane: Lane, open_: list[str], over: list[str], quiet: float, now: float
+    st: State,
+    lane: Lane,
+    open_: list[str],
+    over: list[str],
+    quiet: float,
+    now: float,
+    known: bool,
 ) -> str:
     said = []
     if over:
         said.append(f"over, and it has not heard: {_listed(over)}")
     if open_:
-        said.append(f"it waits for {_listed(open_)} and no waker is registered")
+        none = "no waker is registered" if known else "no waker was found"
+        said.append(f"it waits for {_listed(open_)} and {none}")
+    if not known:
+        said.append("the lane registry could not be read, so a supervisor may still wake it")
     return f"{'; '.join(said)} (silent for {fmt_age(quiet)}{_left(st, lane, now)})"
 
 
@@ -189,7 +203,11 @@ def _judge(
     if probe is not None and lane.item and not runs and probe(lane.item):
         return lane
     # A message's first clause names the ask and its outcome (`approvals.wake`).
-    over += [safe(m.partition(":")[0]) for m in wakers.unread(lane.name)]
+    over += [
+        safe(text.partition(":")[0])
+        for item, text in wakers.unread(lane.name)
+        if _open_item(st, item or lane.item)
+    ]
     over += freed
     open_ = [*runs, *(safe(w) for w in lane.waits)]
     if not _told_when_answered(lane, cfg, wakers):
@@ -199,8 +217,9 @@ def _judge(
         open_ = []  # its condition is watched: it is listed RESUME-READY when it is met
     if not (open_ or over):
         return lane
-    text = _text(st, lane, open_, over, now - last, now)
-    return replace(lane, no_waker=text, resume_step=_step(lane, wakers, park))
+    text = _text(st, lane, open_, over, now - last, now, wakers.known)
+    step = _step(lane, wakers, park) if wakers.known else ""
+    return replace(lane, no_waker=text, resume_step=step)
 
 
 def flag(
