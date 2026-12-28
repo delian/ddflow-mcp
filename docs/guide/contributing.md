@@ -297,6 +297,7 @@ environment variable — the config file is committed, and a key in git is a lea
 
 To not export the variable in every shell, a reviewer in the git-ignored
 `.ddflow/local/reviewers.toml` may also name `api_key_file = "~/.config/me/gemini.key"`.
+The `~` is your home, also in a lane that ddflow launched with a private home of its own.
 The order is an explicit `api_key_env`, then a valid `api_key_file`, then the kind's
 standard variable when `api_key_env` is unset (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`).
 The file must be a regular file you own with no group or other access (`chmod 600`, as ssh
