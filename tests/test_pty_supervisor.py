@@ -302,6 +302,7 @@ def test_a_stale_epoch_is_refused_and_an_adoption_fences_the_old_owner(start):
         return any(k == W.REFUSE and b"fenced" in body for k, body in told)
 
     until(refused, "the old writer to be told why")
+    until(lambda: old.sock.recv(4096, 1) == b"", "it to be disconnected")
     late = CL.send(sock, CL.Hello(owner="old-session", epoch=1, name="old-again"), b"x", 5)
     assert not late.ok and "stale epoch" in late.reason
     assert CL.status(sock, 5).status["epoch"] == 2
@@ -660,7 +661,9 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
         try:
             until(typed, "the echo through the attach")
         finally:
-            while not done.wait(0.5):  # else `attach` never returns
+            for _ in range(120):  # else `attach` never returns
+                if done.wait(0.5):
+                    break
                 os.write(user_master, b"\x1c")  # the detach key
 
     threads = [
@@ -669,15 +672,17 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
     ]
     for t in threads:
         t.start()
-    got = CL.attach(
-        sock,
-        CL.Hello(mode="rw", name="person"),
-        stdin=user_tty,
-        stdout=user_tty,
-        detach_key="\x1c",
-        timeout=5,
-    )
-    done.set()
+    try:
+        got = CL.attach(
+            sock,
+            CL.Hello(mode="rw", name="person"),
+            stdin=user_tty,
+            stdout=user_tty,
+            detach_key="\x1c",
+            timeout=5,
+        )
+    finally:
+        done.set()  # also when attach raises: the threads must end
     threads[1].join()  # before its terminal is closed
     assert got.ok and got.reason == "detached", got
     assert b"got abc" in seen
