@@ -140,6 +140,27 @@ def test_the_name_of_the_detached_run_opens_nothing(repo, due, monkeypatch, toke
     assert out.exit == 2 and "running" in out.reason, out
 
 
+@pytest.mark.parametrize(
+    "err", [DR.LockTimeout("deferred.run.lock", 30.0), PermissionError("no")], ids=["busy", "io"]
+)
+def test_a_claim_that_cannot_be_taken_starts_nothing_and_says_so(repo, due, monkeypatch, err):
+    _suite_never_runs(monkeypatch)
+    monkeypatch.setattr(DR, "_take", lambda *a: (_ for _ in ()).throw(err))
+    out = cirun.deferred(repo, run=True)
+    assert out.exit == 2 and "could not be taken" in out.reason, out
+    assert out.data["pending"] == ["T1"], "it still awaits a run"
+
+
+def test_a_claim_that_cannot_be_given_back_hides_no_result(repo, due, monkeypatch):
+    def execute(*_a):
+        monkeypatch.setattr(DR, "file_lock", lambda *a: (_ for _ in ()).throw(OSError("gone")))
+        return "passed", {}, "ok 1 - a\n1..1\n"
+
+    monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
+    out = cirun.deferred(repo, run=True)
+    assert out.data["ran"] and out.data["state"] == "passed", out
+
+
 def test_the_request_store_is_what_it_was(repo, due):
     assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
     assert isinstance(DR.store_for(repo), D.Store)

@@ -16,7 +16,7 @@ import math
 import shlex
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -404,13 +404,8 @@ def _claim_of(pid: int, now: float, token: str = "") -> str:
     return json.dumps({**row, "token": token} if token else row)
 
 
-@contextmanager
-def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
-    """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
-    detached run was given its claim by `start_if_due` (`CLAIM_ENV`), which ends with its process."""
-    marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
-    lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
-    mine = _claim_of(proc.current_pid(), now)
+def _take(marker: Path, lock: Path, wait_s: float, cfg: Any, now: float, mine: str) -> tuple:
+    """``(why the claim is not ours, whether it was made for us)``."""
     token = ENV.get(CLAIM_ENV)
     with file_lock(lock, wait_s):
         held = read_claim(marker) or {}
@@ -418,11 +413,26 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
         other = "" if given else _running(marker, cfg, now)
         if not other:  # a word given is used up: what this run starts inherits it
             atomic_write(marker, json.dumps(held) if given else mine)
+    return other, given
+
+
+@contextmanager
+def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
+    """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
+    detached run was given its claim by `start_if_due` (`CLAIM_ENV`), which ends with its process. A
+    claim that cannot be given back is dropped: it ends with this process, and the result stands."""
+    marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
+    lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
+    mine = _claim_of(proc.current_pid(), now)
+    try:
+        other, given = _take(marker, lock, wait_s, cfg, now, mine)
+    except (OSError, LockTimeout) as err:
+        other, given = f"not started: the claim could not be taken ({err})", False
     try:
         yield other
     finally:
         if not other and not given:
-            with file_lock(lock, wait_s):
+            with suppress(OSError, LockTimeout), file_lock(lock, wait_s):
                 if read_claim(marker) == json.loads(mine):
                     fsio.unlink(marker, missing_ok=True)
 
