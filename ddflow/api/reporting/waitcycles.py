@@ -163,9 +163,9 @@ def wait_moves(moves: list, cycles: list[LW.Cycle], alarms: list[LW.Alarm], cap:
     """The advisor's ``moves`` with the stuck waits behind lost work and ahead of the rest
     (`services.lanes.advise.KINDS`' order), at most ``cap``."""
     stuck = [*map(_deadlock_move, cycles), *map(_alarm_move, alarms)]
-    lost = [m for m in moves if m.kind in ("resume", "check")]
-    rest = [m for m in moves if m.kind not in ("resume", "check")]
-    return [*lost, *stuck, *rest][: max(0, cap)]
+    top = [m for m in moves if m.kind in ("resume", "check")]
+    rest = [m for m in moves if m not in top]
+    return [*top, *stuck, *rest][: max(0, cap)]
 
 
 def _shown(rows, shown: int, noun: str) -> list[str]:
