@@ -188,11 +188,11 @@ class CiConfig:
     )
     wide_change_paths: list[str] = knob(
         factory=list,
-        doc="Globs of the files so widely used that a change to one must be judged by the WHOLE suite before it merges (entry points such as setup, upgrade or the gate runner): `ddflow ci run` then takes the whole suite, never the selection or the deferred run, and `ddflow merge` refuses the item until its ci gate passed on the whole suite (it supersedes the deferral of D-deferred-full-suite-2026-12-01 for these changes only). Empty (default): no file is wide.",
+        doc="Globs of the files so widely used that a change to one needs one WHOLE-suite run before it merges (entry points such as setup or upgrade, the shared conftest.py): `ddflow merge` refuses the item until its ci gate passed on the whole suite (`ddflow gate run <id> ci --full`); every other ci run keeps its selection. It supersedes the deferral of D-deferred-full-suite-2026-12-01 for these changes only. Empty (default): no file is wide.",
     )
     wide_change_cut: int = knob(
         0,
-        doc="The other measure of a wide change (see `wide_change_paths`): a change that leaves this many or more reached test files past the budget (`[gates].unit_tests_max_files`), or that reaches every test (a hub), must be judged by the whole suite before it merges. 0 (default): not measured. A small value makes many merges slower and the machine busier.",
+        doc="The other measure of a wide change (see `wide_change_paths`): a change that leaves this many or more reached test files past the budget (`[gates].unit_tests_max_files`), or that reaches every test (a hub), needs that whole-suite run before it merges. 0 (default): not measured. A small value makes many merges slower and the machine busier.",
         check=int_between(0, 1_000_000),
     )
     suite_scope: str = knob(

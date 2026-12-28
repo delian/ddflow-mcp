@@ -1,9 +1,10 @@
-"""Is a change too wide to be judged by part of the suite (CI-wide-change-full-run)?
+"""Is a change too wide to merge on part of the suite (CI-wide-change-full-run)?
 
 A partial run and a deferred one let a change merge before most of the tests it reaches have run.
 For a change to a widely used entry point, or one that reaches far past the budget, that turned
-main red. Such a change takes the whole suite in `ddflow ci run`, and `ddflow merge` waits for
-it. Both measures are settings and off unless a project sets them.
+main red. `ddflow merge` holds such a change until one whole-suite ci run passed on it; `ci`
+itself keeps its normal selection, so the suite is run once, not at every `ci` (Qc7f55c410e).
+Both measures are settings and off unless a project sets them.
 
 Ports and adapters: none of its own. Git is read through `testselect`, the settings and the
 recorded gate are passed in.
@@ -22,8 +23,8 @@ from ..testselect import changed_files, select
 
 
 def why_wide(cfg: Config, tree: Path, base: str, changed: list[str] | None = None) -> str:
-    """Why the change of ``tree`` against ``base`` is wide, or "". Unknown changes are not: the
-    run itself takes the whole suite when git cannot say what changed."""
+    """Why the change of ``tree`` against ``base`` is wide, or "". One git cannot name the
+    changes of is not: `ci` itself takes the whole suite then."""
     paths, from_cut = cfg.ci.wide_change_paths, cfg.ci.wide_change_cut
     if not paths and not from_cut:
         return ""

@@ -244,8 +244,8 @@ def _wide_change_blocker(repo: Path, cfg, st, item: str, wt: W.Worktree) -> str:
     if not wide:
         return ""
     return (
-        f"a wide change needs the whole suite before it merges: {wide}. Run it with `ddflow "
-        f"gate run {item} ci` (it takes the whole suite for such a change), then merge."
+        f"a wide change needs one whole-suite run before it merges: {wide}. Run it on the "
+        f"final commit with `ddflow gate run {item} ci --full`, then merge."
     )
 
 

@@ -1,10 +1,12 @@
-"""CI-wide-change-full-run: a change too wide for a partial run takes the whole suite, and merge
-waits for it.
+"""CI-wide-change-full-run: a change too wide for a partial run needs ONE whole-suite run before
+it merges.
 
 A change to the managed-files consent reached far more than the tests a partial run takes; ci
 deferred the whole suite, the item merged, and main went red with 45 failures. Wide is: a changed
 path in `[ci].wide_change_paths`, or `[ci].wide_change_cut` or more reached test files past the
-budget (a change to a hub reaches every one). Both are off unless the project sets them.
+budget (a change to a hub reaches every one). Both are off unless the project sets them. `ci` keeps
+its normal selection (the operator wants few full runs, Qc7f55c410e); `merge` asks for the one full
+run on the commit it lands.
 """
 
 from __future__ import annotations
@@ -21,11 +23,10 @@ from ddflow.api import cirun as A
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services.approvals import config_guard as CG
+from ddflow.services.ci import wide_change as WC
 
 BOTH = {"pkg/mod.py": "A = 2\n", "pkg/other.py": "B = 2\n"}  # reaches two test files
 ONE_BUDGET = "[gates]\nunit_tests_max_files = 1\n"  # so one of the two is cut
-#: A guard to run in place of a deferred suite: with none, nothing is ever deferred.
-GUARD = '[ci]\nalways_tests = ["tests/test_other.py"]\n'
 
 
 def _config(repo: Path, text: str) -> None:
@@ -35,51 +36,39 @@ def _config(repo: Path, text: str) -> None:
     _git(repo, "commit", "-qm", "cfg")
 
 
-def _scope(repo: Path, config: str, files: dict[str, str]) -> dict:
+def _why(repo: Path, config: str, files: dict[str, str]) -> str:
     _config(repo, config)
     _branch(repo, files)
-    res = CI.run(repo, Config.load(repo), base="main", for_item=True)
-    assert res.ok, res.reason
-    return res.scope
+    return WC.why_wide(Config.load(repo), repo, "main")
 
 
-def test_off_by_default_a_cut_run_stays_a_deferred_selection(project, stubs):  # noqa: F811
-    scope = _scope(project, ONE_BUDGET, BOTH)
-    assert scope["scope"] == "selected" and scope["deferred"] is True
+def test_off_by_default_nothing_is_wide(project):  # noqa: F811
+    assert _why(project, ONE_BUDGET, BOTH) == ""
 
 
-@pytest.mark.parametrize("changed", ["pkg/mod.py", "tests/conftest.py"])
-def test_a_wide_path_takes_the_whole_suite_and_is_never_deferred(project, stubs, changed):  # noqa: F811
-    """`tests/conftest.py` beside it would alone defer the suite: the wide path decides."""
-    files = {"pkg/mod.py": "A = 2\n", changed: "X = 2\n"}
-    scope = _scope(project, f'{GUARD}wide_change_paths = ["pkg/mo*.py"]\n', files)
-    assert scope["scope"] == "full" and "deferred" not in scope, scope
-    assert "pkg/mod.py" in scope["why"] and "wide_change_paths" in scope["why"]
+def test_a_changed_path_in_the_list_is_wide(project):  # noqa: F811
+    why = _why(project, '[ci]\nwide_change_paths = ["pkg/mo*.py"]\n', BOTH)
+    assert "pkg/mod.py" in why and "wide_change_paths" in why
 
 
-@pytest.mark.parametrize(("from_cut", "whole"), [(1, True), (2, False)])
-def test_that_many_reached_tests_past_the_budget_take_the_whole_suite(
-    project,  # noqa: F811
-    stubs,  # noqa: F811
-    from_cut,
-    whole,
-):
-    scope = _scope(project, f"{ONE_BUDGET}\n[ci]\nwide_change_cut = {from_cut}\n", BOTH)
-    assert (scope["scope"] == "full") is whole, scope
-    if whole:
-        assert "wide_change_cut" in scope["why"]
+@pytest.mark.parametrize(("from_cut", "wide"), [(1, True), (2, False), (0, False)])
+def test_that_many_reached_tests_past_the_budget_are_wide(project, from_cut, wide):  # noqa: F811
+    why = _why(project, f"{ONE_BUDGET}\n[ci]\nwide_change_cut = {from_cut}\n", BOTH)
+    assert bool(why) is wide, why
 
 
-@pytest.mark.parametrize(("from_cut", "whole"), [(500, True), (0, False)])
-def test_a_hub_reaches_every_test_so_it_is_wide_once_the_measure_is_on(
-    project,  # noqa: F811
-    stubs,  # noqa: F811
-    from_cut,
-    whole,
-):
-    config = f"[gates]\nunit_tests_hub_importers = 1\n\n{GUARD}wide_change_cut = {from_cut}\n"
-    scope = _scope(project, config, {"pkg/mod.py": "A = 2\n"})
-    assert (scope["scope"] == "full") is whole, scope
+@pytest.mark.parametrize(("from_cut", "wide"), [(500, True), (0, False)])
+def test_a_hub_reaches_every_test_so_it_is_wide_once_the_measure_is_on(project, from_cut, wide):  # noqa: F811
+    config = f"[gates]\nunit_tests_hub_importers = 1\n\n[ci]\nwide_change_cut = {from_cut}\n"
+    assert bool(_why(project, config, {"pkg/mod.py": "A = 2\n"})) is wide
+
+
+def test_ci_keeps_its_normal_selection_for_a_wide_change(project, stubs):  # noqa: F811
+    """One full run, asked for at merge: every `ci` run of a wide item must not take the suite."""
+    _config(project, '[ci]\nwide_change_paths = ["pkg/mod.py"]\n')
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    res = CI.run(project, Config.load(project), base="main", for_item=True)
+    assert res.ok and res.scope["scope"] == "selected", res.scope
 
 
 # ---- merge --------------------------------------------------------------------------------------
@@ -110,8 +99,11 @@ def _merge(repo: Path) -> tuple[int, str]:
 def test_merge_waits_for_the_whole_suite_of_a_wide_change(project, stubs):  # noqa: F811
     _item(project, {"pkg/mod.py": "A = 2\n"})
     code, said = _merge(project)
-    assert code == 3 and "wide change" in said and "ddflow gate run T1 ci" in said, said
-    A.run(project, ref="T1")
+    assert code == 3 and "wide change" in said and "ddflow gate run T1 ci --full" in said, said
+    A.run(project, ref="T1")  # a plain ci run is the selection: still held
+    code, said = _merge(project)
+    assert code == 3, said
+    A.run(project, ref="T1", full=True)
     code, said = _merge(project)
     assert code == 0, said
 
@@ -124,8 +116,8 @@ def test_a_pipeline_without_a_ci_gate_waits_for_the_whole_suite_too(project, stu
         MERGING.replace('"implement", "ci", "merge"', '"implement", "merge"'),
     )
     code, said = _merge(project)
-    assert code == 3 and "ddflow gate run T1 ci" in said, said
-    A.run(project, ref="T1")
+    assert code == 3 and "ddflow gate run T1 ci --full" in said, said
+    A.run(project, ref="T1", full=True)
     code, said = _merge(project)
     assert code == 0, said
 
