@@ -28,8 +28,8 @@
 "gate status, unnamed" = { reads = 1, folds = 1 }
 "hook pre_tool, named" = {  }
 "hook pre_tool, unnamed" = {  }
-"hook prompt, named" = { reads = 3 }
-"hook prompt, unnamed" = { reads = 4, folds = 1 }
+"hook prompt, named" = { reads = 1 }
+"hook prompt, unnamed" = { reads = 2, folds = 1 }
 "list bug, named" = { reads = 1, folds = 1 }
 "list bug, unnamed" = { reads = 1, folds = 1 }
 "list phase, named" = { reads = 1, folds = 1, plans = 1 }
