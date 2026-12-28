@@ -420,12 +420,13 @@ def test_a_permission_outside_the_lease_is_refused_with_the_options(monkeypatch,
     assert CK.verdict(tmp_path, "lane-x", ["/etc/passwd"], tmp_path)[0] == CK.REFUSE
 
 
-def test_a_torn_lease_snapshot_allows_the_call_but_says_it_was_not_checked(tmp_path):
+def test_a_torn_lease_snapshot_is_rebuilt_from_the_log_and_the_call_judged(tmp_path):
+    (tmp_path / ".ddflow").mkdir()  # a project with no lease in its log (Q373058f934)
     snap = leasesnap.path_of(tmp_path)
     snap.parent.mkdir(parents=True, exist_ok=True)
     snap.write_text('{"schema": 1, "leases": {"T1": {"holder": "lane-x", "gl')  # torn mid-write
     code, msg = CK.verdict(tmp_path, "lane-x", ["src/a.py"], tmp_path)
-    assert code == 0 and "not checked" in msg
+    assert code == CK.REFUSE and "holds no live lease" in msg
 
 
 # -- conformance and the budget: unavailable is never passed -----------------------------------

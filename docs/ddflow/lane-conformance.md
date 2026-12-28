@@ -53,7 +53,7 @@ slot behind, and never turn `unavailable` into `passed`.
 | double claim | refused naming the holder and alternatives | `ddflow wait --item <item>` |
 | lease lapse while running | lane sheet `stopped`; the lane hook refuses every write | `ddflow lanes brief <lane>` |
 | write outside the lease | hook refusal naming the options | `ddflow wait --lease <glob>` |
-| torn lease snapshot | call allowed with the fixed "not checked" sentence | none |
+| torn or unreadable lease snapshot | rebuilt from the log and the call judged as usual; a stale or newer one is allowed with the fixed "not checked" sentence | none |
 
 `FakeLane` scripts two faults that need no process: `hang=True` (the script ends, the lane never
 does) and `ignore_stop=True` (`stop` answers `failed`, the lane keeps running).
