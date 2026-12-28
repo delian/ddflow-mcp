@@ -27,6 +27,7 @@ from ..gates import pipeline_for, required_gates
 from .chain_records import ADVANCED, ASSIGNED, Assignment, ChainLedger
 from .chain_records import ENDED as CHAIN_ENDED
 from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
+from .present import item_why as _item_why
 from .safe import safe
 
 #: The event kinds that make an agent a lane.
@@ -578,7 +579,7 @@ def _with_session(
             "last_event_kind": f.last_kind,
             "mid_gate": mid_gate,
             "step": _step(held, f, cfg, mid_gate),
-            "why": PR.item_why(st, cfg, f.item, now) if lane.state == S.STOPPED_UNKNOWN else "",
+            "why": _item_why(st, cfg, f.item, now) if lane.state == S.STOPPED_UNKNOWN else "",
         }
     )
     return replace(lane, remedy=remedy_for(lane))
