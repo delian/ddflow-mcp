@@ -33,6 +33,7 @@ from ..core.defs import key as def_key
 from ..core.events import Event
 from ..core.model import fold
 from ..core.secret_shapes import session_secret_patterns
+from ..infra.log._catchup import since
 from . import changefeed as CF
 from . import seen as SN
 from .spawn import notify as NT
@@ -442,6 +443,40 @@ def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> s
     )
 
 
+def _nothing_for(
+    repo: Path, log, cfg: Config, reader: str, cur: SN.Seen, sizes: tuple[tuple[str, int], ...]
+) -> int | None:
+    """The mark to move to when no line appended since the last look can be a change for
+    ``reader``; None when one may be, or when that cannot be told from those lines alone (the
+    log is then read whole). The price is a read of what was appended, not of the log."""
+    was, now = dict(cur.sizes), dict(sizes)
+    if not was or not was.keys() <= now.keys():
+        return None  # a backlog is being drained, or a shard is gone
+    grew = {name: was.get(name, 0) for name, size in sizes if was.get(name, 0) != size}
+    if (tail := since(log.dir, grew)) is None:
+        return None
+    seen = int(cur.mark or 0)
+    if any(
+        e.binding or not cfg.changes.inject_binding_only
+        for e in CF.changes(
+            tail,
+            seen,
+            exclude_agent=reader,
+            relevant_to=_masters_lanes(repo, reader, None),
+            binding_kinds=_binding_kinds(),
+            clean=_clean(cfg),
+        )
+    ) or NT.milestones(repo, tail, reader, seen):
+        return None
+    # A step of a lane is news to who launched it, and that note may be older than the tail. It
+    # stands in the launcher's own shard.
+    if actors := {e.agent for e in tail if e.kind in NT._MILESTONES}:
+        own = since(log.dir, {log.shard.name: 0}) if log.shard.name in now else []
+        if own is None or {reader, NT.UNREADABLE} & set(NT.masters_of(repo, own, actors).values()):
+            return None
+    return max(seen, _mark_of(tail))
+
+
 def push(
     repo: Path, log, cfg: Config, reader: str, *, path: str = "", st: Any = None, who: str = ""
 ) -> str:
@@ -458,7 +493,14 @@ def push(
     if not cur.fresh and cur.sizes == sizes:
         return ""
     if cur.fresh:  # first call of a reader the brief never met: start now, push nothing
-        SN.advance(repo, reader, _mark_of(log.read_all()), sizes)
+        ends = log.mark()  # the clock on each shard's last line: no whole read for it
+        SN.advance(
+            repo, reader, max((c for _n, _s, c in ends.shards), default=0),
+            tuple((n, s) for n, s, _c in ends.shards),
+        )  # fmt: skip
+        return ""
+    if (mark := _nothing_for(repo, log, cfg, reader, cur, sizes)) is not None:
+        SN.advance(repo, reader, mark, sizes)
         return ""
     events = log.read_all()
     mark = _mark_of(events)
