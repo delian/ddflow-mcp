@@ -16,7 +16,7 @@ import math
 import shlex
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -383,13 +383,18 @@ def _deadline_s(cfg: Any) -> float:
     return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
+#: Claims of runs that ended in this process and could not be given back: a server lives on, its run
+#: does not.
+_LEFT: list[dict[str, Any]] = []
+
+
 def _running(marker: Path, cfg: Any, now: float) -> str:
     """Which run holds ``marker`` ("" for none). Asked with its lock held."""
     held = read_claim(marker)
     if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
         return "not started: the claim marker cannot be read"
     held = held or {}
-    if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+    if held not in _LEFT and claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
         return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
     return ""
 
@@ -420,7 +425,7 @@ def _take(marker: Path, lock: Path, wait_s: float, cfg: Any, now: float, mine: s
 def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
     """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
     detached run was given its claim by `start_if_due` (`CLAIM_ENV`), which ends with its process. A
-    claim that cannot be given back is dropped: it ends with this process, and the result stands."""
+    claim that cannot be given back holds nobody up (`_LEFT`), and the result stands."""
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
     mine = _claim_of(proc.current_pid(), now)
@@ -432,9 +437,12 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
         yield other
     finally:
         if not other and not given:
-            with suppress(OSError, LockTimeout), file_lock(lock, wait_s):
-                if read_claim(marker) == json.loads(mine):
-                    fsio.unlink(marker, missing_ok=True)
+            try:
+                with file_lock(lock, wait_s):
+                    if read_claim(marker) == json.loads(mine):
+                        fsio.unlink(marker, missing_ok=True)
+            except (OSError, LockTimeout):
+                _LEFT.append(json.loads(mine))
 
 
 def start_if_due(

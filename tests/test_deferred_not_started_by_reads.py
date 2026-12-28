@@ -202,6 +202,10 @@ def test_a_claim_that_cannot_be_given_back_hides_no_result(repo, due, monkeypatc
     monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
     out = cirun.deferred(repo, run=True)
     assert out.data["ran"] and out.data["state"] == "passed", out
+    monkeypatch.undo()
+    assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists(), "the claim is still there"
+    with DR.claimed(repo, Config.load(repo), now=time.time()) as other:
+        assert other == "", "and holds up no later run of this process"
 
 
 def test_the_request_store_is_what_it_was(repo, due):
