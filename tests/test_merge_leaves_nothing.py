@@ -500,3 +500,46 @@ def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
         "1 staged file(s) are of this merge but were changed since" in r.err and "a_1.py" in r.err
     )
     assert "1 staged file(s) are somebody's own work" in r.err and "draft.txt" in r.err
+
+
+def _behind(repo: Path) -> None:
+    """Another lane landed a change and a new file; HEAD and the disk have them, the index has
+    neither (Bprimary-index-stale-after-merge). Not a deletion: git's autostash puts that file back
+    on disk, and then it may as well be somebody's."""
+    old = run(repo, "rev-parse", "HEAD:code.py")
+    (repo / "code.py").write_text("base\n# landed\n")
+    (repo / "new.py").write_text("landed\n")
+    run(repo, "add", "code.py", "new.py")
+    run(repo, "commit", "-qm", "another lane landed", "--", "code.py", "new.py")
+    run(repo, "update-index", "--cacheinfo", f"100644,{old},code.py")
+    run(repo, "rm", "-q", "--cached", "new.py")
+
+
+def test_an_index_behind_head_is_named_with_the_command_that_brings_it_up(tmp_path):
+    """It blocked every merge, and the refusal said to commit those files: that would have taken
+    the landed change back."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    _behind(repo)
+    left = snapshot(repo)
+    r = merge(repo, "b")
+    assert not r.ok and snapshot(repo) == left, "the refusal changes nothing"
+    assert "index is behind HEAD for 2 file(s)" in r.err and "Do NOT commit" in r.err, r.err
+    assert "somebody's own work" not in r.err
+    command = r.err.split("touches no file: `")[1].split("`")[0]
+    subprocess.run(command, shell=True, check=True)
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+    assert snapshot(repo)[1] == left[1], "no file was touched"
+    assert merge(repo, "b").ok and landed(repo, "b")
+    assert run(repo, "show", "main:code.py") == "base\n# landed"
+
+
+def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
+    """The file on disk is HEAD's, but what is staged was never committed: it is the only copy."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    kept = (repo / "code.py").read_bytes()
+    (repo / "code.py").write_text("staged, then put back on disk\n")
+    run(repo, "add", "code.py")
+    (repo / "code.py").write_bytes(kept)
+    r = merge(repo, "b")
+    assert not r.ok and "behind HEAD" not in r.err
+    assert "somebody's own work" in r.err and "code.py" in r.err

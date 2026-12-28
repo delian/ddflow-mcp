@@ -36,6 +36,8 @@ RECORD = "ddflow-merge-attempt.json"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 #: Most paths a message names before it says how many more there are.
 _NAMED = 10
+#: How many staged files a refusal compares with HEAD's history, one git call each.
+_BEHIND_ASKED = 50
 
 
 @dataclass(frozen=True)
@@ -475,10 +477,45 @@ def recover(tree: Path) -> str:
     )
 
 
+def _index_fell_behind(tree: Path, path: str) -> bool:
+    """Is ``path`` on disk what HEAD has, and in the index an EARLIER committed version, or absent?
+    Then nobody staged work there: something moved HEAD and the file and left the index behind."""
+    head, staged = RB._result_entry(tree, "HEAD", path), RB._staged_entry(tree, path)
+    if head is None or staged is None or head == staged or RB._unmerged_entries(tree, path):
+        return False  # unknown, not staged at all, or somebody's open conflict
+    on_disk = tree / path
+    there = on_disk.exists() or on_disk.is_symlink()
+    if there != bool(head[1]) or (there and RB._disk_blob(tree, path) != head[1]):
+        return False
+    if not staged[1]:
+        return True
+    was = _W.git(
+        tree, "log", "-1", "--format=%H", f"--find-object={staged[1]}", "HEAD", "--",
+        RB._literal(path), timeout=G.LISTING_TIMEOUT,
+    )  # fmt: skip
+    return was.ok and bool(was.out.strip())
+
+
+def _behind(tree: Path, staged: set[str]) -> list[str]:
+    return [p for p in sorted(staged)[:_BEHIND_ASKED] if _index_fell_behind(tree, p)]
+
+
+def _behind_note(tree: Path, behind: list[str]) -> str:
+    files = " ".join(shlex.quote(RB._literal(p)) for p in behind)
+    return (
+        f"The git index is behind HEAD for {len(behind)} file(s): each is on disk as HEAD has "
+        "it, and an older committed version (or none) is staged. Do NOT commit these, that takes "
+        "the newer version back. Unless somebody staged them on purpose, this brings the index up "
+        "to HEAD and touches no file: "
+        f"`git -C {shlex.quote(str(tree))} restore --staged -- {files}`"
+    )
+
+
 def offer(tree: Path, source: str) -> str:
     """For a merge git refused over changed files: which of them are leftovers of an earlier
     failed merge of ``source`` (staged, byte for byte what this merge writes) with the command
-    that restores exactly those, and which are not. "" when none is staged."""
+    that restores exactly those, which only have an index that fell behind HEAD, with the command
+    that brings it up, and which are neither. "" when none is staged."""
     start = MP._commit_oid(tree, "HEAD") or ""
     result = RB._merge_result(tree, start, source) if start else None
     own = RB._own_paths(tree, start, result) if result else None
@@ -487,9 +524,12 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    edited = [p for p in mine if p not in same]
-    other = sorted(staged - set(mine))
+    behind = _behind(tree, staged - set(same))
+    edited = [p for p in mine if p not in same and p not in behind]
+    other = sorted(staged - set(mine) - set(behind))
     said = []
+    if behind:
+        said.append(_behind_note(tree, behind))
     if same:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
         said.append(
