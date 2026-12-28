@@ -600,6 +600,19 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     )
 
 
+def _live_runs(lane: Path) -> list[Path]:
+    return [d for d in _pytest_runs(lane)[0] if run_in_progress(d)]
+
+
+def _cache_kept(cache: Path, held: int) -> str:
+    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is)."""
+    user = TC.user_of(cache.parent, _live_runs)
+    return user and (
+        f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept while a run "
+        f"uses it ({user})"
+    )
+
+
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
@@ -620,14 +633,8 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    if user := TC.user_of(
-        cache.parent, lambda lane: [d for d in _pytest_runs(lane)[0] if run_in_progress(d)]
-    ):
-        if warnings is not None:
-            warnings.append(
-                f"the temporary cache holds {got.bytes} bytes, past [tmp].cache_max_bytes, and is kept "
-                f"while a run uses it ({user})"
-            )
+    if kept := _cache_kept(cache, got.bytes):
+        (warnings if warnings is not None else []).append(kept)
         return 0
     TC.move_aside(cache)
     hard: OSError | None = None
