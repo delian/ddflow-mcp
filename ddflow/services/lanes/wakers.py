@@ -12,7 +12,8 @@ ledger's, an ask's state is `asks.status`, a job's is `jobs.status`, a park's `p
 It only shows. Acting on a condition that is met is the dispatcher's (AD-wake-conditions).
 
 Ports and adapters: no new port. `flag` is a function of what it is given; `gather` reads this
-clone's own files through the services that own them (`waits`, `inbox`, the lane registry)."""
+clone's own files through the services that own them (`waits`, `inbox`, the lane registry, the gate
+runs) and the process table through the port `adapters.proccontrol`."""
 
 from __future__ import annotations
 
@@ -22,11 +23,13 @@ from pathlib import Path
 
 import ddflow.services.lanes.states as S
 
+from ...adapters.proccontrol import DEFAULT as PROCS
+from ...adapters.proccontrol import ProcControl
 from ...config import Config
 from ...core.clock import epoch, fmt_age
 from ...core.handlers.asks import PENDING, asks_of
 from ...core.handlers.asks import status as ask_status
-from ...core.records import State
+from ...core.records import Job, State
 from .. import inbox as IB
 from .. import jobs as J
 from .. import parking as PK
@@ -34,6 +37,8 @@ from .. import waiting as WG
 from .. import waits as WT
 from ..approvals.question import record_of
 from ..approvals.wake import REASON as APPROVAL
+from ..gates.running import live_runs
+from ..procs.ledger import descends
 from . import registry as REG
 from .ended import NO_RESULT, UNFINISHED
 from .jobwait import SUPERVISOR_ROLE
@@ -56,11 +61,21 @@ class Wakers:
     spawned: Mapping[str, REG.Entry] = field(default_factory=dict)
     #: The messages about its approvals that a lane has not read: (the item, "" for none; text).
     unread: Callable[[str], Sequence[tuple[str, str]]] = lambda _lane: ()
+    #: Whether a gate run of the item goes that none of these processes (the lane's jobs) started.
+    gate_by_hand: Callable[[str, Sequence[int]], bool] = lambda _item, _jobs: False
     #: What could not be read whole, so a waker may be missing here.
     unreadable: tuple[str, ...] = ()
 
 
-def gather(repo: Path, cfg: Config, now: float) -> Wakers:
+def _by_hand(repo: Path, table: ProcControl, item: str, jobs: Sequence[int]) -> bool:
+    """A process that is gone from ``table`` is not said to be anybody's."""
+    return any(
+        m.pid not in jobs and table.inspect(m.pid) and not descends(table, m.pid, set(jobs))
+        for m in live_runs(repo, item)
+    )
+
+
+def gather(repo: Path, cfg: Config, now: float, table: ProcControl = PROCS) -> Wakers:
     """The wakers registered in ``repo``'s own files."""
     entries, lanes_read = REG.entries_checked(repo)
     waiters, waits_read = WT.live_waiters_checked(repo, now)
@@ -75,6 +90,7 @@ def gather(repo: Path, cfg: Config, now: float) -> Wakers:
             for m in IB.pending(repo, lane, ttl_s=cfg.lease.inbox_ttl_s)
             if m.reason == APPROVAL
         ],
+        gate_by_hand=lambda item, jobs: _by_hand(repo, table, item, jobs),
         unreadable=tuple(what for what, whole in read.items() if not whole),
     )
 
@@ -95,7 +111,7 @@ def _asks(st: State, lane: str, now: float) -> list[str]:
     return out
 
 
-def _jobs(st: State, lane: Lane, last: float) -> tuple[list[str], list[str]]:
+def _jobs(st: State, lane: Lane, last: float) -> tuple[list[Job], list[str]]:
     """Its own jobs for its item: the ones that run, and the ones that ended unseen."""
     runs, over = [], []
     if not _open_item(st, lane.item):
@@ -107,7 +123,7 @@ def _jobs(st: State, lane: Lane, last: float) -> tuple[list[str], list[str]]:
             if epoch(j.ended_at) > last:
                 over.append(f"job {j.id}")
         elif J.status(j).state in ("running", "elsewhere"):
-            runs.append(f"job {j.id}")
+            runs.append(j)
         else:
             over.append(f"job {j.id}")
     return runs, over
@@ -237,8 +253,9 @@ def _judge(
     last = max(lane.last_event, lane.heartbeat)
     runs, over = _jobs(st, lane, last)
     # A gate run by hand wakes the lane when it ends. One inside a detached job does not.
-    if probe is not None and lane.item and not runs and probe(lane.item):
-        return lane
+    if probe is not None and lane.item and probe(lane.item):
+        if not runs or wakers.gate_by_hand(lane.item, [j.pid for j in runs]):
+            return lane
     # A message's first clause names the ask and its outcome (`approvals.wake`).
     over += [
         safe(text.partition(":")[0])
@@ -246,7 +263,7 @@ def _judge(
         if _open_item(st, item or lane.item)
     ]
     over += files.free
-    open_ = [*runs, *files.held]
+    open_ = [*(f"job {j.id}" for j in runs), *files.held]
     if not _told_when_answered(st, lane, cfg, wakers):
         open_ += _asks(st, lane.name, now)
     park = _parked(st, cfg, lane.item, now)

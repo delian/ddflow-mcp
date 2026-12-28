@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from dataclasses import replace
@@ -105,7 +106,15 @@ def test_a_live_gate_run_on_its_item_is_a_waker():
     assert _lane(_ended_with_ask(), later, probe=lambda item: 1.0).no_waker == ""
 
 
-def test_an_ask_that_ran_out_or_was_withdrawn_is_no_open_ask():
+def test_an_ask_that_was_taken_back_is_no_open_ask():
+    g = _log()
+    _ask(g, T0 + 10)
+    g.add("ask.withdrawn", "Q1", ME, T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
+def test_an_ask_that_ran_out_is_no_open_ask():
     g = _log()
     _ask(g, T0 + 10, life=5)
     g.add("session.ended", "s1", ME, T0 + 20, summary="x")
@@ -543,3 +552,47 @@ def test_a_lane_ddflow_can_resume_is_not_said_to_need_a_new_session():
     (move,) = LN.advise([lane], None, max_moves=5)
     assert move.command == "ddflow spawn resume worker"
     assert "start a session yourself" not in move.text
+
+
+# -- a gate run beside a detached job -----------------------------------------
+
+
+def _with_job() -> Log:
+    g = _log()
+    _job(g, T0 + 10, pid=os.getpid())
+    return g
+
+
+def test_a_gate_run_by_hand_wakes_the_lane_also_when_a_job_of_it_runs():
+    later = T0 + 20 + TTL / 2
+    asked = []
+
+    def by_hand(item, jobs):
+        asked.append((item, list(jobs)))
+        return True
+
+    got = _lane(_with_job(), later, WK.Wakers(gate_by_hand=by_hand), probe=lambda item: 1.0)
+    assert got.no_waker == "" and asked == [("X", [os.getpid()])]
+
+
+@pytest.fixture
+def gate_of_this_process(proj):
+    from ddflow.services.gates import running
+
+    assert running.mark_started(proj, "X", "ci") is not None
+    return WK.gather(proj, Config(), time.time()).gate_by_hand
+
+
+def test_a_gate_is_by_hand_when_no_job_started_its_process(gate_of_this_process):
+    other = subprocess.Popen(["sleep", "60"])
+    try:
+        assert gate_of_this_process("X", [other.pid]) is True
+        assert gate_of_this_process("Y", [other.pid]) is False  # no gate of that item runs
+    finally:
+        other.terminate()
+        other.wait()
+
+
+def test_a_gate_that_a_job_started_or_is_is_not_by_hand(gate_of_this_process):
+    assert gate_of_this_process("X", [os.getppid()]) is False
+    assert gate_of_this_process("X", [os.getpid()]) is False

@@ -151,7 +151,7 @@ def advise(lanes: Sequence[Lane], limit: Decision | None, *, max_moves: int) -> 
     moves = [
         _resume(ln)
         for ln in lanes
-        if ln.resume_step or (ln.state in S.UNFINISHED and not ln.waker_unknown)
+        if not ln.waker_unknown and (ln.resume_step or ln.state in S.UNFINISHED)
     ]
     moves += _checks(lanes) + _stalls(lanes) + _idle(lanes) + _over(lanes, limit)
     return moves[: max(0, max_moves)]

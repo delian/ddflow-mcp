@@ -1,2 +1,2 @@
-bytes = 14975
+bytes = 15775
 reason = "the ledger view says which waiting lanes have no registered waker and how to resume them (services/lanes/wakers.py)"
