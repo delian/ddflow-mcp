@@ -53,7 +53,8 @@ class Inputs:
     lane: str = ""
     #: The reason this agent recorded its decline with (`ddflow session decline`), "" = none in
     #: force. Folded by the caller: in force from the record until the operator's next prompt, or
-    #: until the agent takes an item. It silences only the READY offer, never held work.
+    #: until the agent takes an item. In `decide` it silences only the READY offer, never held work;
+    #: to `ask_unfinished` it is the lane's word for what it waits for, and ends the question.
     declined: str = ""
     #: Background subagents the harness's own stop payload reports still running (a descriptor
     #: capability, `[continuation] background_field`); 0 when none run or the harness declares none.

@@ -174,8 +174,23 @@ def test_a_refused_claim_makes_no_other_item_its_own(proj):
     ],
 )
 def test_the_item_is_read_from_a_claim_or_a_renewal_however_written(proj, line):
+    (proj / ".ddflow" / "local" / HC.ITEMS).unlink()  # only this one names it
     HC.learn(proj, "sub-3", line)
     assert "L-1" in ends(proj, "sub-3")[0]["reason"]
+
+
+def test_an_item_that_two_subagents_named_is_nobodys_for_certain(proj):
+    """sub-9's claim may have failed (`--bad-flag`): a hook sees a command before it runs. Neither
+    is asked then: which of them works on the item cannot be told."""
+    HC.learn(proj, "sub-9", f"ddflow --agent {LANE} claim L-1 --bad-flag")
+    assert ends(proj, "sub-9")[0] == {} and ends(proj)[0] == {}
+
+
+def test_another_name_or_another_item_makes_no_doubt(proj):
+    HC.learn(proj, "sub-8", "ddflow --agent lane-z claim L-1")  # refused: lane-a has it
+    HC.learn(proj, "sub-9", f"ddflow --agent {LANE} claim L-7")
+    assert ends(proj, "sub-8")[0] == {} and ends(proj, "sub-9")[0] == {}
+    assert ends(proj)[0]["decision"] == "block"
 
 
 def test_a_renewal_that_names_no_item_is_not_enough(proj):

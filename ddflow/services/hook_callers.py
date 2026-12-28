@@ -110,8 +110,12 @@ def name_of(repo: Path, sub: str) -> str:
 
 
 def named_items(repo: Path, sub: str) -> tuple[str, frozenset[str]]:
-    """The lane name ``sub`` last used, and the words that may be items in the claims and renewals
-    it made under it. A command is learnt before it runs, so a refused claim is among them: only an
-    item that is held under this name is the subagent's own."""
-    name, *words = (_read(repo, ITEMS).get(sub, "") if sub else "").split() or [""]
-    return name, frozenset(words)
+    """The lane name ``sub`` last used, and the words that may be items in the claims and renewals it
+    made under it, without those that another subagent named under the same name. A command is learnt
+    before it runs, so one that failed is among them: an item is the subagent's own only when it is
+    held under this name and nobody else claimed it so. A lane that goes on as a new subagent shares
+    its item with the old one, and is not known for certain either."""
+    known = {k: v.split() for k, v in _read(repo, ITEMS).items()}
+    name, *words = (known.pop(sub, []) if sub else []) or [""]
+    others = {w for n, *rest in filter(None, known.values()) if n == name for w in rest}
+    return name, frozenset(words) - others
