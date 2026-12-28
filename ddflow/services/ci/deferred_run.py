@@ -1,6 +1,6 @@
 """One tick of the deferred whole-suite run: decide, run once, settle, report.
 
-`tick` is what brief, session start, merge and complete call (D-deferred-full-suite-2026-12-01):
+`tick` is what the run started by a merge, a completion or a command does (D-deferred-full-suite-2026-12-01):
 it asks `services.deferred.due`, runs the suite once for every covered request through the
 `TestRunner` port, settles the store, and hands the outcomes to two sinks the caller supplies
 (`record(item, state, verdict)` for each covered item's real outcome, which answers why it could not

@@ -1,6 +1,7 @@
 """Nothing starts the scheduled whole-suite run without being asked or without saying so: the listing
-never does (B-ci-deferred-list-starts-whole-suite), a read does only in the checkout whose merges await
-it and says it (B-read-starts-whole-suite-via-tick), and one run at a time holds by hand too."""
+and the reads never do (B-ci-deferred-list-starts-whole-suite, B-read-starts-whole-suite-via-tick), a merge
+or a completion does only in the checkout whose merges await it and says it, and one run at a time
+holds by hand too."""
 
 from __future__ import annotations
 
@@ -49,8 +50,22 @@ def test_the_listing_of_a_due_run_starts_nothing(repo, due, monkeypatch):
     assert due == [] and DR.store_for(repo).last_start() == 0.0
 
 
-def test_a_read_that_starts_the_run_says_so(repo, due, capsys):
-    TICK.lazy(repo, via="brief")
+@pytest.mark.parametrize("via", ["brief", "session_start"])
+def test_a_read_starts_no_due_run_however_overdue(repo, due, capsys, via):
+    """The request is from 1970: past every wait."""
+    TICK.lazy(repo, via=via)
+    assert due == []
+    assert "whole-suite" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [("brief",), ("session", "start")])
+def test_the_read_commands_start_none(repo, due, argv):
+    code, _out, err = run_cli(repo, *argv)
+    assert code == 0 and due == [] and "whole-suite" not in err, err
+
+
+def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
+    TICK.lazy(repo, via="complete")
     assert len(due) == 1
     said = capsys.readouterr().err
     assert "whole-suite run" in said and str(os.getpid()) in said, said
@@ -59,23 +74,23 @@ def test_a_read_that_starts_the_run_says_so(repo, due, capsys):
 
 def test_the_switch_it_names_keeps_one_command_from_starting_anything(repo, due, monkeypatch):
     monkeypatch.setenv("DDFLOW_SCHEDULER_TICK", "off")
-    TICK.lazy(repo, via="brief")
+    TICK.lazy(repo, via="complete")
     assert due == []
 
 
 def test_a_copy_of_the_checkout_starts_nothing(repo, due, tmp_path, capsys):
     copy = tmp_path / "scratch copy"
     shutil.copytree(repo, copy, symlinks=True)
-    TICK.lazy(copy, via="brief")
+    TICK.lazy(copy, via="complete")
     assert due == [] and "whole-suite" not in capsys.readouterr().err
-    TICK.lazy(repo, via="brief")
+    TICK.lazy(repo, via="complete")
     assert len(due) == 1, "the checkout itself still does"
 
 
 def test_a_clone_that_rebuilt_the_request_starts_nothing(repo, due):
     """Its store is made from the gates in the log: no merge of its own awaits the run."""
     (repo / ".ddflow" / "local" / DR.HOME).unlink()
-    TICK.lazy(repo, via="brief")
+    TICK.lazy(repo, via="complete")
     assert due == []
 
 
@@ -104,7 +119,7 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
 
     def execute(self, gate, tree):
         seen.append(json.loads(marker.read_text())["pid"])
-        TICK.lazy(repo, via="brief")
+        TICK.lazy(repo, via="complete")
         return "passed", {}, "ok 1 - a\n1..1\n"
 
     monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
@@ -115,7 +130,7 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
 
 def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkeypatch):
     """The claim names the shell that started it, not itself."""
-    TICK.lazy(repo, via="brief")
+    TICK.lazy(repo, via="complete")
     held = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text())
     assert f"{DR.CLAIM_ENV}={held['token']} " in due[0], due
     ran = []

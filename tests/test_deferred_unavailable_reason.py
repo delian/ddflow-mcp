@@ -98,7 +98,7 @@ def test_the_lazy_tick_calls_the_retry_outside_its_stage(repo, monkeypatch):
     monkeypatch.setattr(jobs, "launch", lambda *a, **k: 1)
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
     DR.mark_home(repo)
-    ST.lazy(repo, via="brief")
+    ST.lazy(repo, via="complete")
     assert called
 
 

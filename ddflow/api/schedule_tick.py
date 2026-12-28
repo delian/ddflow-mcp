@@ -82,11 +82,21 @@ def _said(repo: Path, what: str) -> str:
     return what
 
 
+#: The automatic calls that may start the whole-suite run: what changed main, never a read
+#: (operator, Q57a9ffb8ff: "Only merges, completions, commands").
+STARTERS = ("merge", "complete")
+
+
+def _may_start(repo: Path, via: str) -> bool:
+    return via in STARTERS and DR.own_checkout(repo)
+
+
 def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """Start the deferred whole-suite run when one is due and the suite slot is idle: the tick of
-    brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits, or
-    when the automatic tick is of a checkout no merge of which awaits it (a scratch copy, a clone)."""
-    if env.dry_run or not (env.force or DR.own_checkout(env.repo)):
+    merge and complete, or the one asked for (CI-main-deferred-full). Quiet when nothing awaits, when
+    the tick is a read's (brief, session start), and when the automatic tick is of a checkout no merge
+    of which awaits it (a scratch copy, a clone)."""
+    if env.dry_run or not (env.force or _may_start(env.repo, env.via)):
         return
     try:
         if not DR.store_for(env.repo).requests():
@@ -125,12 +135,12 @@ def schedule_tick(
     return O.nothing("schedule.tick", "nothing is due", **data)
 
 
-def _worth_ticking(repo: Path, cfg: Config, st: State) -> bool:
+def _worth_ticking(repo: Path, cfg: Config, st: State, via: str) -> bool:
     return (
         _has_triggers(repo)
         or (Path(repo) / _watch.WATCHES_DIR).is_dir()
         or ST.pending(repo, cfg, st, CLOCK.wall())
-        or bool(DR.store_for(repo).requests())
+        or (via in STARTERS and bool(DR.store_for(repo).requests()))
     )
 
 
@@ -155,7 +165,7 @@ def lazy(
             return
         for name in AUTOMATIC:  # each starts its own work detached and never raises
             AUTOMATIC[name](Path(repo), cfg, st, log)
-        if not _worth_ticking(Path(repo), cfg, st):
+        if not _worth_ticking(Path(repo), cfg, st, via):
             return
         events = events_of(st)
         held = None if events is None else ST.Loaded(log, st, events)
@@ -176,7 +186,7 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
-        if DR.own_checkout(repo):  # not held back by the tick's budget
+        if _may_start(repo, via):  # not held back by the tick's budget
             _said(repo, DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall()))
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process

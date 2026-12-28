@@ -1,5 +1,5 @@
-"""The deferred whole-suite run starts from the lazy tick of brief, session start, merge and
-complete, not only from a merge (B-deferred-run-known-limits)."""
+"""The deferred whole-suite run starts from the lazy tick of merge and complete, not only from
+the merge that asks for it (B-deferred-run-known-limits), and never from a read's (Q57a9ffb8ff)."""
 
 from __future__ import annotations
 
@@ -37,24 +37,24 @@ def launched(monkeypatch):
     return seen
 
 
-def test_brief_style_lazy_tick_starts_a_due_deferred_run(repo, launched):
+def test_the_lazy_tick_of_a_completion_starts_a_due_deferred_run(repo, launched):
     _suite_repo(repo)
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
-    ST.lazy(repo, via="brief")
+    ST.lazy(repo, via="complete")
     assert len(launched) == 1 and "ci deferred --run" in launched[0]
 
 
-@pytest.mark.parametrize("via", ["session_start", "complete", "merge"])
-def test_every_lazy_caller_starts_a_due_run(repo, launched, via):
+@pytest.mark.parametrize("via", ["brief", "session_start", "complete", "merge"])
+def test_only_what_changed_main_starts_a_due_run(repo, launched, via):
     _suite_repo(repo)
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
     ST.lazy(repo, via=via)
-    assert len(launched) == 1
+    assert len(launched) == (via in ("complete", "merge"))
 
 
 def test_the_lazy_tick_is_quiet_when_nothing_awaits_a_run(repo, launched):
     _suite_repo(repo)
-    ST.lazy(repo, via="session_start")
+    ST.lazy(repo, via="merge")
     assert launched == []
 
 
@@ -68,7 +68,7 @@ def test_a_second_tick_while_the_run_is_alive_starts_nothing(repo, launched, mon
         lambda command, cwd, log, plan=None: launched.append(command) or current_pid(),
     )
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
-    ST.lazy(repo, via="brief")
+    ST.lazy(repo, via="merge")
     ST.lazy(repo, via="complete")
     assert len(launched) == 1
 

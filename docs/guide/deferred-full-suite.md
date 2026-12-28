@@ -33,7 +33,7 @@ nothing for some merge (unavailable, or failed with no culprit found) is not rer
 `[ci].full_suite_backoff_s` (0: a quarter of the interval) has passed since it ENDED; the max wait
 does not override it, so an overdue request never starts the next whole suite back to back. The reason it gave (a temp folder over its cap, a
 scratch tree that could not be made) is in the run's output, `deferred.log` and a `ci.result`
-event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
+event (stage `deferred`, status `unavailable`). The tick of the next merge or completion starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
 **When the search cannot decide.** A result that does not repeat, a test that already failed before the
@@ -90,9 +90,10 @@ a record that cannot be written is said at merge). The run records the real outc
 gate: passed, or failed for the merge the member search blames; one it could not decide stays
 partial and awaiting.
 
-**What starts the run.** The lazy tick that brief, session start, merge and complete already make
-starts it, detached, when one is due and the suite slot is idle; `ddflow ci deferred --run` starts
-it by hand or from cron. A command that starts it says so on stderr, with the process and its output
+**What starts the run.** The lazy tick of `merge` and `complete` starts it, detached, when one is due
+and the suite slot is idle; `ddflow ci deferred --run` and `ddflow schedule tick` start it by hand or
+from cron. Nothing else does: `brief`, a session start and the listing never start it, however long it
+is overdue. Where nothing merges or completes for long, let cron call one of the two commands. A command that starts it says so on stderr, with the process and its output
 file; `DDFLOW_SCHEDULER_TICK=off ddflow ...` keeps one command from starting anything. The tick starts
 it only in the checkout whose own merges await it: never in a copy of that checkout, nor in a clone
 that only read the requests from the log. On a machine that only runs tests, call
