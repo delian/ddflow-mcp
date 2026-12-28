@@ -27,6 +27,7 @@ from ...services import pause_note as HO
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
+from ...services.ci import wide_change as WC
 from ...services.ci.scratch import merge_tree
 from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
@@ -233,6 +234,21 @@ def _pending_asks(repo: Path, cfg, st, item: str) -> str:
     )
 
 
+def _wide_change_blocker(repo: Path, cfg, st, item: str, wt: W.Worktree) -> str:
+    """Why a wide change (`services.ci.wide_change`) cannot land yet: its ci gate has not
+    judged the whole suite, whatever the item's pipeline holds (the project opted in). That the
+    pass is about this head is `[merge].fresh_gates`' check."""
+    if WC.judged_whole(st.items[item].gates.get("ci")):
+        return ""
+    wide = WC.why_wide(cfg, wt.path, wt.base)
+    if not wide:
+        return ""
+    return (
+        f"a wide change needs one whole-suite run before it merges: {wide}. Run it on the "
+        f"final commit with `ddflow gate run {item} ci --full`, then merge."
+    )
+
+
 def _stale_gate_refusal(
     repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool | tuple[str, ...] = False
 ) -> O.Outcome | None:
@@ -243,6 +259,8 @@ def _stale_gate_refusal(
     caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
     requests are not re-run by a landing that re-ran ci."""
     found = [why] if (why := _pending_asks(repo, cfg, st, item)) else []
+    if why := _wide_change_blocker(repo, cfg, st, item, wt):
+        found.append(why)
     if cfg.merge.stale_gate_evidence == "refuse":
         fresh = SH.fresh_gates(repo, cfg)
         found += SH.stale_gate_blockers(
