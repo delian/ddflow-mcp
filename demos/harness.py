@@ -43,6 +43,12 @@ def _load() -> str:
         return "?"
 
 
+def _pythonpath(root: Path) -> str:
+    """The tree under test before what the caller has there: the suite's own entry tells its
+    commands' processes that an agent ABOVE the suite is not the caller (B4dca65427b)."""
+    return os.pathsep.join(p for p in (str(root), os.environ.get("PYTHONPATH", "")) if p)
+
+
 class Fail(AssertionError):
     pass
 
@@ -90,7 +96,7 @@ class Scenario:
         if agent:
             cmd += ["--agent", agent]
         cmd += list(argv)
-        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        env = {**os.environ, "PYTHONPATH": _pythonpath(ROOT)}
         t0 = time.monotonic()
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
         took = time.monotonic() - t0
@@ -125,7 +131,7 @@ class Scenario:
             [PY, "-m", "ddflow", "--repo", str(self.repo), "config", "--set", key, value],
             capture_output=True,
             text=True,
-            env={**env, "PYTHONPATH": str(ROOT)},
+            env={**env, "PYTHONPATH": _pythonpath(ROOT)},
             timeout=600,
         )
         self.check(f"the operator set {key}", p.returncode == 0, p.stdout + p.stderr)
@@ -206,7 +212,7 @@ class McpClient:
 
     def __init__(self, repo: Path, root: Path, agent: str = "") -> None:
         self.repo, self.root, self.agent, self._id = repo, root, agent, 0
-        env = {**os.environ, "PYTHONPATH": str(root)}
+        env = {**os.environ, "PYTHONPATH": _pythonpath(root)}
         if agent:
             env["DDFLOW_AGENT"] = agent
         self.proc = subprocess.Popen(

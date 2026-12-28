@@ -21,6 +21,8 @@ demos by hand.
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -71,6 +73,38 @@ def test_scenario(name, tmp_path, monkeypatch):
     except Fail as exc:
         pytest.fail(f"{name}: {exc}")
     assert sc.checks > 0, f"{name} asserted nothing — a scenario that checks nothing passes"
+
+
+_OPERATOR = """
+import os, sys
+sys.path[:0] = sys.argv[1].split(os.pathsep)
+os.environ.pop("CLAUDECODE")  # as conftest drops it: this process was still started with it
+if sys.argv[2] == "suite":
+    import marked_ancestors_seam
+    marked_ancestors_seam.install()
+from pathlib import Path
+from harness import Scenario
+sc = Scenario("operator", Path(sys.argv[3]))
+sc.make_repo("proj", {"a.txt": "a"})
+sc.ddflow("init")
+sc.operator_gate_command("unit_tests", "true")
+"""
+
+
+@pytest.mark.parametrize(("started_by", "allowed"), [("suite", True), ("hand", False)])
+def test_a_scenarios_operator_is_one_when_an_agent_runs_the_suite(tmp_path, started_by, allowed):
+    """ddflow walks up the process tree for an agent's marker, and the suite bounds that walk for
+    the commands of its tests; the harness dropped the bound (B4dca65427b). An agent that runs a
+    scenario outside the suite is still refused as the agent it is."""
+    paths = os.pathsep.join(str(ROOT / d) for d in ("demos", "tests", ""))
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"CLAUDECODE": "1"}
+    p = subprocess.run(
+        [sys.executable, "-c", _OPERATOR, paths, started_by, str(tmp_path / "work")],
+        capture_output=True, text=True, env=env, timeout=300,
+    )  # fmt: skip
+    said = p.stdout + p.stderr
+    assert (p.returncode == 0) is allowed, said
+    assert ("refusing agent gate command edit" in said) is not allowed, said
 
 
 # -- and something has to actually RUN them ---------------------------------------------
