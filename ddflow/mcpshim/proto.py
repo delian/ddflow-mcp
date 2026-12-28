@@ -8,7 +8,7 @@ can be replaced under a live connection.
 Frames (every one has `t`, the kind):
 
     hello    shim -> worker  {shim_proto, state_key?}       first frame (`state_key`: hex text)
-    hello    worker -> shim  {worker_proto, digest, version} the reply, or `error`
+    hello    worker -> shim  {worker_proto, digest, version, limits?} the reply, or `error`
     req      shim -> worker  {id, msg, conn}                  one MCP message
     res      worker -> shim  {id, msg}                        its answer (`msg` null: none owed)
     note     worker -> shim  {id, msg}                        a frame sent while serving `id`
@@ -109,13 +109,16 @@ def hello(*, shim_proto: int = PROTO_MAJOR, state_key: str = "") -> dict[str, An
     return out
 
 
-def worker_hello(*, digest: str, version: str) -> dict[str, Any]:
+def worker_hello(*, digest: str, version: str, limits: Any = None) -> dict[str, Any]:
+    """``limits``: the `[mcp]` settings of now, which the shim cannot read itself. A shim that does
+    not know the field leaves it, and one that misses it keeps what it has: no protocol change."""
     return {
         "t": "hello",
         "worker_proto": PROTO_MAJOR,
         "minor": PROTO_MINOR,
         "digest": digest,
         "version": version,
+        **({"limits": limits} if limits else {}),
     }
 
 

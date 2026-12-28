@@ -4,14 +4,11 @@ An agent is **data**: one descriptor file, `ddflow/harnesses/<id>.toml`. No Pyth
 for an agent whose hooks fit an existing style. The README's table of supported agents
 (`README/agents`) is rendered from the descriptors, so a new file adds its row.
 
-You finish with four things. `tests/test_harness_conformance.py` checks the descriptor, the
-fixtures and the hooks with no new test, and `tests/test_harness_registry.py` checks that the
-delta file exists:
-
-1. a descriptor, with every fact either stated, or marked absent, or left out (not verified);
-2. payload fixtures for each hook event the agent sends;
-3. a delta note: the file the descriptor's `delta` names (it already ends in `.md`), under `ddflow/templates/drivers/deltas/`;
-4. one passing conformance run for the new id.
+You finish with the [checklist](#checklist) below: a descriptor with every fact stated, marked
+absent or left out (not verified), a payload fixture for each hook event the agent sends, the delta
+note its `delta` names, and one passing conformance run. `tests/test_harness_conformance.py` checks
+the descriptor, the fixtures and the hooks with no new test, `tests/test_harness_registry.py` that
+the delta file exists.
 
 ## The three-valued rule
 
@@ -97,7 +94,7 @@ What each section is for:
 | `[mcp]` | the file that registers MCP servers and its `shape` (a project file; for `none` no file exists): `mcpServers`, `servers`, `mcp.servers`, `opencode`, `copilot`, `toml.mcp_servers`, `cordis-patch-yaml`, `none`; `cordis-patch-yaml` is a launch-time overlay file ddflow owns (dsh reads MCP only from patch layers, never a project file), written as marker-tagged rows; `approve_file`, `approve_key`, `deny_key` when the agent needs a server approved before it starts it; optional `config_file`, `config_format`, `config_key`, `home_env` (all four together) and `config_settings` when the agent has no MCP launch flag and reads its servers from a config file in its own home: a launched lane gets a private home holding ddflow's one entry and the variable points the agent at it (YAML, TOML or JSON). `home_vars`: variables that move its files off HOME; a lane drops them from `pass_env` unless `share_home_vars` | `adopt`, `onboard harness` |
 | `[instructions]` | which files the agent reads and whether it reads `AGENTS.md` (`yes`, `no`, `conditional`, `config`, `fallback`, `nv`) | `adopt`, AGENTS.md |
 | `[hooks]` | the hook `style` (`claude`, `gemini`, `copilot`, `cursor`, `cline`, `cascade`, `antigravity`, `plugin`, `toml_hooks`, `none`), where it lives, how a payload is normalized and an answer emitted, how a refusal is signalled (`block`), and which events can inject text (`inject`) | `hooks install`, `hooks run` |
-| `[hooks.events]` | canonical event to the agent's event name: `session_start`, `prompt`, `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end` | hook writers, the ladder |
+| `[hooks.events]` | canonical event to the agent's event name: `session_start`, `prompt`, `pre_tool`, `post_tool`, `pre_compact`, `stop`, `subagent_stop` (only where its reply reaches the subagent), `session_end` | hook writers, the ladder |
 | `[plugin]` `[commands]` `[skills]` `[subagents]` `[worktrees]` | the other surfaces the agent has, or `none = true` | `adopt`, `inventory` |
 | `[detect]` `[headless]` (lane launch: `base_url_flag` carries the route's endpoint, `max_turns_default` is the cap a lane always gets) `[continuation]` `[meters]` `[caps]` `[autonomy]` `[telemetry]` | descriptor v2, agent parity: how the agent is recognised (`client_names`, `env`, `process_names`); how it runs unattended (the launch `argv`, `model_flag`, `effort_flag` or `effort_suffix`, `mcp_flag`, `max_turns_flag`, `output_flag`, `output_format`, `resume_flag`, `dir_flag` (carries the lane worktree), `file_flag` (hands over the task file, always last; without it the task goes on stdin), `key_env` (the variables the agent reads its API key from; a route lane hands the key under these names only, by name), `base_url_env` (the variable that carries the route's endpoint), `lane_env` (fixed non-secret values a route lane sets), `prompt_flag` (the flag a one-shot spawn plan gives the task text after, such as copilot's `-p`; without it the text is a positional word), `exit_codes`, and `autonomy` naming a profile of `[autonomy].profiles`; the permission flags themselves live in `[autonomy]`, never in `[headless]`); how it keeps going (`mechanism` = `stop-hook-block`, `followup-message`, `plugin-idle-prompt`, `plugin-agent-end`, `external-driver` or `none`, with `cap`, `goal_command`, `loop_guard`, and `background_field`, the stop payload key that reports the still-running background subagents as a count, list or map, so ddflow waits instead of re-prompting; omit it when the harness reports none and the stop is unaffected); `context` and `quota` sources; `mcp_tools`, `instructions_bytes`, `subagent_depth`; unattended permission `profiles` and `files`; `transcript_path`, `transcript_format`, `otel`. Each is absent (not verified) or `none = true` | headless driver, governor, lanes |
 | `[spawn]` | how delegation behaves, flat dotted keys, strictly loaded (an unknown key or an invalid value is refused, naming it). Native route: `native.tool`, `native.blocking`, `native.background`, `native.steer`, `native.resume`, `native.abort` (each `yes`, `no` or `unknown`), `native.result`, `native.depth` (a whole number), `native.isolation`, `native.model_param`, `native.effort_param`. Process route: `process.launch` (`headless` = the `[headless]` argv), `process.session`, `process.continue_flag`, `process.steer`, `process.abort`, `process.server`. Manual route: `manual.open`. A key left out is NOT VERIFIED; `unknown` says someone looked and could not tell; `no` or `none` is a documented absence; `none = true` is the whole section documented absent. Each key's provenance is `[facts."spawn.<key>"]` | `ddflow spawn --plan` |
@@ -107,7 +104,10 @@ What each section is for:
 
 Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) produces one final stop-and-report, then nothing; an ended item stops without a final message. User-run sessions keep plain behaviour; all continuation mechanisms share `core.continuation`.
 
-Holder-less blockers latch for every writer (B-continuation-latch-authorship-unchecked): they are queue state, not authorization; hiding one would let the lane continue blocked work indefinitely. Other holders are ignored unless the lane wrote the event. The final report hands resumption to the launching controller, and an unblock/resume re-arms the latch; no controller stamp is needed.
+A blocker with no holder counts for every writer (B-continuation-latch-authorship-unchecked): it is
+queue state, not authorization, and hiding one would let the lane go on with blocked work. Other
+holders are ignored unless the lane wrote the event. The final report hands resumption to the
+launching controller; an unblock or resume re-arms the latch.
 
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and

@@ -54,8 +54,11 @@ GIT_REFUSED = W.GIT_REFUSED
 
 def _may_need_no_name(args: argparse.Namespace) -> bool:
     """The pre-tool hook runs before every tool call of an agent, and most calls are allowed
-    without asking who makes them: it names its caller only for a lease check or a refusal."""
-    return parsed_path(args)[:1] == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    without asking who makes them: it names its caller only for a lease check or a refusal. `help`
+    never asks; naming the caller first read the whole log, 18 s on a long one."""
+    path = parsed_path(args)[:1]
+    pre_tool = path == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    return pre_tool or path == ("help",)
 
 
 class _UnnamedLog(EventLog):

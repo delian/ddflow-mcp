@@ -72,6 +72,7 @@ from .deferred_outcome import (  # noqa: F401
     leaves_suite_to_run,
     settle_deferred,
     settle_unit_tests,
+    settled_by_run,
 )
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
@@ -271,6 +272,7 @@ from .running import (  # noqa: F401
     span_s,
     start_lock,
     terminating,
+    unproven_run,
 )
 from .scoped import ScopeRefused, applies, contained, owner_of, run_contained  # noqa: F401
 from .skip_followup import (  # noqa: F401

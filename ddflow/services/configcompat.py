@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..config import CONFIG_FORMAT, Config, _is_code_tree
 from ..infra import tomlcfg as TC
+from . import agent_settings_record as ASR
 from . import install_info as II
 from .approvals import config_record as CR
 from .companions import Companion
@@ -71,6 +72,8 @@ def report(repo: Path, cfg: Config, problems: list[str], notes: list[str]) -> No
     notes += [f"config: {m} (r-tighten-only)" for m in cfg.dropped_members]
     if direct := CR.note(repo):
         notes.append(f"config: {direct}")
+    if changed := ASR.note(repo):
+        notes.append(changed)
     if cfg.file_format > CONFIG_FORMAT:
         notes.append(
             f"config is format {cfg.file_format}, newer than the format {CONFIG_FORMAT} this "

@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/adapters/duplex.py:_ALONE_S" = "how long making or closing a socket waits for another one in the same folder; each takes milliseconds, so this only bounds a hang"

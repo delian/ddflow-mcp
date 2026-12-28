@@ -93,7 +93,7 @@ def record(
         return "nothing to record (no transcript text)"
     sid = S.harness_session_id(str(payload.get("session_id") or "")) or S.resolve(log)[0]
     if sid not in known:  # the caller's fold: the log is not read a second time
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
     clean, _ = S.redact(f"{head}. Last turns before it:\n{body}" if body else head, cfg)
     log.append("session.note", sid, {"text": clean, "item": "", "source": f"{SOURCE}:{trigger}"})
     return "recorded"

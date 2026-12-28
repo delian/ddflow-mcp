@@ -105,6 +105,11 @@ class Lane:
     #: "no claim made: ..." for a stopped lane whose last words say work is still running
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
+    #: What it waits for with nothing to wake it, and the command that resumes it (`wakers.flag`).
+    #: No command when ``end_class`` decides, or when a waker could not be ruled out.
+    no_waker: str = ""
+    resume_step: str = ""
+    waker_unknown: bool = False
     assignment: Assignment | None = None
     #: "waiting on ...": why ddflow's records show this lane blocked (`lane_blocked`), else "".
     blocked: str = ""
@@ -635,12 +640,7 @@ def _with_waits(lane: Lane, wait_rows: list[dict[str, Any]]) -> Lane:
 
     ``wait_rows`` is the ledger-wide `WG.rows` result, computed once in ``build`` and
     shared by every lane: the scan is O(waits), not O(lanes x waits)."""
-    mine = tuple(
-        f"{w['item']} waits for "
-        + ", ".join(f"{o['item']} ({o['holder']})" for o in w["waiting_on"])
-        for w in wait_rows
-        if w["agent"] == lane.name
-    )
+    mine = tuple(WG.short(w) for w in wait_rows if w["agent"] == lane.name)
     if not mine:
         return lane
     if lane.state in (S.IDLE, S.IDLE_READY):

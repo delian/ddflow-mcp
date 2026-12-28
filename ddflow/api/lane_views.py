@@ -33,6 +33,7 @@ from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
 from ..services.lanes import registry as LREG
 from ..services.lanes import roster as RO
+from ..services.lanes import wakers as WK
 from ..services.lanes.redraw import watch as _watch
 from ..services.swarm import lanehooks as LH
 from ..services.swarm import projectplugin as PP
@@ -474,7 +475,9 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     events = log.read_all()
     limit = limit_now(Path(repo), log, cfg, st)
     offer = plan_for(Path(repo), log, cfg, st, purpose="view", agent=NOBODY, now=at)
-    ledger = LN.build(events, st, cfg, at, offer, probe=running.running_since(Path(repo)))
+    probe = running.running_since(Path(repo))
+    ledger = LN.build(events, st, cfg, at, offer, probe=probe)
+    ledger = WK.flag(ledger, st, cfg, at, WK.gather(Path(repo), cfg, at), probe)
     held = st.active_leases(at, cfg.lease.grace_s)
     ledger = LBL.mark(ledger, LBL.shown(Path(repo), st, cfg, at), at, held)
     # Every field of the wire shape is always set, so a "nothing" answer is the same body

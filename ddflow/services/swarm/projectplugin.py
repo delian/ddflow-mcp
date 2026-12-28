@@ -46,6 +46,7 @@ from ...core.digest import content_digest
 from ...infra.fsio import atomic_write, replace_path
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
+from ..settings_recording import recording
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
 VERSION = 4
@@ -479,7 +480,8 @@ def install(path: Path, text: str) -> str:
         raise FileExistsError(f"{path} exists and is not a ddflow plugin; not touching it")
     if not state:
         try:
-            atomic_write(path, text, exclusive=True)
+            with recording(path, text):
+                atomic_write(path, text, exclusive=True)
         except FileExistsError:
             if installed(path) is not True:  # a foreign file won the race: never touch it
                 raise FileExistsError(
@@ -495,7 +497,8 @@ def install(path: Path, text: str) -> str:
         raise FileExistsError(f"{path} was replaced by a file that is not ours; not touching it")
     try:
         mode = stat.S_IMODE(side.stat().st_mode) if side is not None else None
-        atomic_write(path, text, exclusive=True, mode=mode)
+        with recording(path, text):
+            atomic_write(path, text, exclusive=True, mode=mode)
     except FileExistsError:
         if side is not None:
             side.unlink(missing_ok=True)  # ours, superseded; the newcomer is left alone

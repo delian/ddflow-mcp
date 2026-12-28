@@ -15,6 +15,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core import outcome as O
 from ..services import adopt as AD
+from ..services import agent_settings_record as ASR
 from ..services import harness as HS
 from ..services import harness_suspend as HSU
 from ..services import harnessreg as HR
@@ -247,7 +248,8 @@ def harness(repo: Path, *, apply: bool = False, accept: Sequence[str] = ()) -> O
     rows, lines = [], []
     for w in want:
         h = HR.get(w)
-        steps = HS.onboard_steps(repo, h, apply=apply)
+        with ASR.ddflow_writes(repo, repo):
+            steps = HS.onboard_steps(repo, h, apply=apply)
         level = best_level(h)
         rows.append({"id": w, "level": level, "steps": steps})
         lines.append(f"{w}: best level {level}")

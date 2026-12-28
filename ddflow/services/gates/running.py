@@ -184,7 +184,7 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
-def _unproven_run(repo: Path, item: str) -> bool:
+def unproven_run(repo: Path, item: str) -> bool:
     """Whether a process lives that a marker of ``item`` NAMES but cannot prove to be its own: the
     marker cannot be read, or has no start time (a host without /proc knows none)."""
     for path in _dir(repo, item).glob("*.running.*.json"):
@@ -204,7 +204,7 @@ def running_since(repo: Path) -> Callable[[str], float]:
         if not item:
             return 0.0
         starts = [clock.epoch(m.at, default=1.0) for m in live_runs(repo, item)]
-        return max(starts) if starts else float(_unproven_run(repo, item))
+        return max(starts) if starts else float(unproven_run(repo, item))
 
     return since
 

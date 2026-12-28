@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, TextIO
 
+from ..api import mcp_snapshot
 from ..mcpshim import proto as WP
 from . import ifacedigest as D
 from . import ifacesnap
@@ -246,7 +247,12 @@ class _Run:
         if frame.get("state_key"):
             protocol.state_key(bytes.fromhex(frame["state_key"]))
         digest = self.digest if self.digest is not None else live_digest(self.repo)
-        self.write(WP.worker_hello(digest=digest, version=running_version()))
+        self.write(
+            WP.worker_hello(
+                digest=digest, version=running_version(), limits=mcp_snapshot.limits(self.repo)
+            )
+        )
+        mcp_snapshot.refresh_limits(self.repo)  # for the shims to come
         return True
 
     def frame(self, frame: dict[str, Any], greeted: bool) -> bool | None:

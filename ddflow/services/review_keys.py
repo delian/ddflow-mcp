@@ -12,6 +12,7 @@ The rules, ssh-style, because this handles a secret:
 * a symlink is followed and the TARGET is held to the same test;
 * the test runs on the opened descriptor (`fstat`), so the file cannot change between the
   check and the read;
+* a leading ``~`` is the operator's home, also in a launched lane, whose own HOME is private;
 * it is read at call time and never cached;
 * the VALUE is returned only in `KeyResult.value`, which `repr` hides; every reason text
   names the path and never the content. `scrub` removes a value from text a server echoed.
@@ -32,6 +33,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..adapters.reviewer_clients import CLIENTS
 from ..config_sections._layers import LOCAL_DIR, layer_exists, read_toml
 from ..infra import git
+from .approvals._harness_scan import OPERATOR_HOME_ENV, operator_home
 
 #: A safety bound on what is read from a key file (a real key is under a kilobyte); not a
 #: tunable: a file larger than this is not a key file.
@@ -68,9 +70,16 @@ class KeyResult:
         raise TypeError("a KeyResult holds a secret and is not serialised")
 
 
+def _home_of(environ: Mapping[str, str]) -> str:
+    """What a leading ``~`` means in ``environ``: the operator's home, which a launched lane is told
+    apart from its own private HOME (Bbc496976b2; the operator's decision, Q69436f76f6)."""
+    return environ.get(OPERATOR_HOME_ENV) or environ.get("HOME", "")
+
+
 def _expand(path: str, home: str | None = None) -> Path:
-    """``path`` with a leading ``~`` expanded: against ``home`` when given (the HOME of another
-    environment, a lane's), else this process's."""
+    """``path`` with a leading ``~`` expanded: against ``home`` when given (`_home_of` another
+    environment), else against the operator's home as this process knows it."""
+    home = home or operator_home()
     if home and (path == "~" or path.startswith("~/")):
         return Path(home + path[1:])
     return Path(os.path.expanduser(path))
@@ -152,9 +161,9 @@ def resolve_key(
     are both unset (a keyless endpoint) unless ``default_env`` is given.
 
     ``environ`` asks the same question of ANOTHER environment (a lane's, before it starts):
-    the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
+    the variable is read from it and ``~`` is the operator's home it names, by the same rules."""
     name = env_name or default_env
-    home = None if environ is None else environ.get("HOME")
+    home = None if environ is None else _home_of(environ)
     from_env = _read_env(name, environ)
     if not key_file:
         if from_env or from_env.reason:

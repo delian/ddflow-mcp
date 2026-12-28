@@ -99,7 +99,7 @@ def test_a_busy_day_does_not_push_out_the_good_samples_and_all_left_out_are_coun
     cfg.suites.durations_keep = 3
     row = _runs(tree, cfg, (20, 0.0), (21, 0.0), *[(60.0 + i, 0.8) for i in range(7)])
     assert len(row["s"]) == 3 and row["s"][:2] == [20, 21]
-    assert _cost(tree, cfg) == 20.5
+    assert _cost(tree, cfg) == 21, "the dearer one, while there are fewer than three"
     assert _tier(tree, cfg).evidence()["throttled_left_out"] == 7
     _runs(tree, cfg, (30, 0.0), (31, 0.0), (32, 0.0))
     assert _cost(tree, cfg) == 31, "newer unthrottled samples replace the older ones"
@@ -108,20 +108,24 @@ def test_a_busy_day_does_not_push_out_the_good_samples_and_all_left_out_are_coun
 def test_samples_without_a_mark_count_until_there_is_an_unthrottled_one(tree, cfg):
     """A host without a quota, and the samples from before the share was recorded."""
     _runs(tree, cfg, (40, None), (44, None))
-    assert _cost(tree, cfg) == 42
+    assert _cost(tree, cfg) == 44
     assert "throttled" not in "\n".join(GD.listing(_tier(tree, cfg)))
     _runs(tree, cfg, (90, 0.8))
     got = _tier(tree, cfg)
-    assert _cost(tree, cfg) == 42 and got.evidence()["throttled_left_out"] == 1
+    assert _cost(tree, cfg) == 44 and got.evidence()["throttled_left_out"] == 1
     _runs(tree, cfg, (20, 0.0))
     got = _tier(tree, cfg)
-    assert _cost(tree, cfg) == 20 and got.evidence()["unmarked_left_out"] == 2
+    assert _cost(tree, cfg) == 44, "one run brings nothing down"
+    assert got.evidence()["unmarked_left_out"] == 2
     assert "2 older sample(s) left out" in "\n".join(GD.listing(got))
+    _runs(tree, cfg, (20, 0.0), (22, 0.0))
+    assert _cost(tree, cfg) == 20
 
 
 def test_a_row_whose_marks_do_not_fit_is_read_as_unmarked(tree, cfg):
     """An older ddflow that appends a sample leaves no mark for it."""
     row = _runs(tree, cfg, (20, 0.0), (60, 0.9))
+    del row["landed"]
     row["s"].append(50)
     assert DU._clean_rows({GUARD: row})[GUARD] == {"s": [20, 60, 50], "at": row["at"]}
 
@@ -172,7 +176,7 @@ def test_the_cut_off_is_a_setting_and_nought_counts_every_run(tree, cfg):
     _runs(tree, cfg, (20, 0.01), (60, 0.5), (22, 0.01))
     assert _tier(tree, cfg).only_throttled == [GUARD]
     cfg.ci.guard_throttled_from = 0.02
-    assert _cost(tree, cfg) == 21
+    assert _cost(tree, cfg) == 22
     cfg.ci.guard_throttled_from = 0.0
     assert _cost(tree, cfg) == 22 and not _tier(tree, cfg).throttled
 

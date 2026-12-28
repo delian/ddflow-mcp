@@ -5,6 +5,7 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -62,6 +63,7 @@ from .merge_records import (
     _record_reconciled,
     _spend_after_land,
 )
+from .merge_settings import unapproved_settings
 from .merge_target import (  # noqa: F401  (the names this module's callers and tests still read here)
     _branch_to_land,
     _open_request,
@@ -69,6 +71,7 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_tree_guards import base_moved
 from .merge_turn import _land_in_turn
 
 
@@ -128,9 +131,13 @@ def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
         )
 
 
-def _land(repo, cfg, wt, item: str, proof, message: str):
-    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
-    After a standalone run the commit that was run lands, not the branch's newer tip."""
+def _land(repo, cfg, wt, item: str, proof, message: str, *, judged: str = "", say=None):
+    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run, or since
+    the whole-tree checks ``judged`` it. After a standalone run the commit that was run lands, not
+    the branch's newer tip."""
+    moved = base_moved(repo, cfg, item, wt.base, judged, say or (lambda _line: None))
+    if moved is not None:
+        return None, moved
     if proof is None:
         return W.merge(repo, cfg, wt, message=message), None
     target_sha = W.rev(repo, wt.base)
@@ -263,6 +270,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     stranded, refusal = landable(
         repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, on_progress
     )
+    if refusal is None and not stranded:
+        refusal = unapproved_settings(repo, wt, item, agent)
     if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it
@@ -307,13 +316,13 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = before_landing(
+    proof, unproved, judged = before_landing(
         repo, cfg, log, st, it, item, wt, branch_head, refreshed, on_progress
     )
     if unproved is not None:
         return unproved
     landing = _land_in_turn(
-        _land, repo, cfg, log, it, wt, proof, message, branch_head, renew,
+        partial(_land, judged=judged, say=on_progress), repo, cfg, log, it, wt, proof, message, branch_head, renew,
         on_progress=on_progress, borrowed=borrowed,
     )  # fmt: skip
     if isinstance(landing, O.Outcome):
