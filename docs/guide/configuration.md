@@ -36,7 +36,8 @@ request or writes claim refs -- that happens only when someone sets it correctly
 rule outranks strictness: a typo in a deliberately set `pr` or `remote` loosens approval
 or claim exclusivity until it is fixed, and `doctor` names it (`KNOB_OUTWARD` lists each
 knob's outward values). From the environment it is refused, and so
-is a typo in ddflow's own source tree, where the config and the code are one commit. `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
+is a typo in ddflow's own source tree, where the config and the code are one commit (a process already
+running when either changed, as under a merge, warns and goes on; the next one refuses it). `ddflow config --set` refuses an unknown knob (exit 1) or an invalid
 value of a known one (exit 3, naming the key) outright, before writing. A map or list knob (`list[str]`, `dict[str, str]`) given by environment as JSON
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.

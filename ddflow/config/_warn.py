@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config_sections import _compat as CV
+from ..config_sections._loaded import outrun
 from ._tree import _CODE_TREE
 
 #: (root, key) already warned about in this process. `Config.load` runs several times per
@@ -61,6 +62,8 @@ def _warn_unknown(
         what.append(f"{'; '.join(members)}; the rest of each is applied")
     # How to catch up depends on how this ddflow is installed: a checkout merges main.
     fix = "merge main into this tree" if CV.is_source_tree() else CV.upgrade_advice(kind="index")
+    if outrun():
+        fix = "this process started before the code or config here changed, and the next one reads both"
     _say(
         f"{root / '.ddflow'}/config.toml or local/config.toml sets "
         f"{'. It sets '.join(what)}. (This ddflow: {_CODE_TREE}.) The config is newer "
