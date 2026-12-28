@@ -4,6 +4,7 @@ meets the new knob in the config file of its own tree. It is newer than the proc
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,7 @@ def _start(tree: Path) -> subprocess.Popen:
     return p
 
 
+@pytest.mark.timeout(120)  # a child that hangs before its first line fails here
 def test_a_process_survives_the_merge_of_a_new_knob(package):
     p = _start(package)
     with (package / LEASE).open("a", encoding="utf-8") as fh:
@@ -66,6 +68,19 @@ def test_a_process_survives_the_merge_of_a_new_knob(package):
     assert "lease.from_the_merge" in err and "started before" in err, "it says what it skipped"
 
 
+@pytest.mark.timeout(120)
+def test_an_edit_that_keeps_size_and_modification_time_is_seen(package, monkeypatch):
+    monkeypatch.setattr(TREE, "_CODE_TREE", package)
+    monkeypatch.setattr(TREE, "_LOADED", TREE._stamp(package))
+    assert not TREE.outrun()
+    at, was = package / LEASE, (package / LEASE).stat()
+    at.write_bytes(at.read_bytes().replace(b"lease", b"LEASE", 1))
+    os.utime(at, ns=(was.st_atime_ns, was.st_mtime_ns))
+    now = at.stat()
+    assert (now.st_mtime_ns, now.st_size) == (was.st_mtime_ns, was.st_size) and TREE.outrun()
+
+
+@pytest.mark.timeout(120)
 def test_a_typo_is_refused_while_the_code_is_what_it_was(package):
     p = _start(package)
     _config(package, "[lease]\nttl_s = 78\nttl_secs = 1\n")

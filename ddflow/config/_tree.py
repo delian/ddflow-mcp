@@ -47,8 +47,9 @@ _READERS = ("config", "config_sections", "core", "services/companions/model.py",
             "services/gates/defs.py", "services/macros.py", "services/review/model.py")  # fmt: skip
 
 
-def _stamp(tree: Path) -> frozenset[tuple[str, int, int]]:
-    """Path, time and size of each file of `_READERS` in ``tree``; a missing one is not in it."""
+def _stamp(tree: Path) -> frozenset[tuple[str, int, int, int]]:
+    """Path, times and size of each file of `_READERS` in ``tree``; a missing one is not in it. The
+    change time is among them: nobody sets that back, as a copy may the modification time."""
     out = set()
     for name in _READERS:
         at = tree / "ddflow" / name
@@ -57,7 +58,7 @@ def _stamp(tree: Path) -> frozenset[tuple[str, int, int]]:
                 st = f.stat()
             except OSError:
                 continue
-            out.add((str(f), st.st_mtime_ns, st.st_size))
+            out.add((str(f), st.st_mtime_ns, st.st_ctime_ns, st.st_size))
     return frozenset(out)
 
 
@@ -67,7 +68,8 @@ _LOADED = _stamp(_CODE_TREE)
 def outrun() -> bool:
     """Has the code on disk changed since this process loaded its own? A merge does that under a
     running gate or merge, and leaves the version as it was: the config file it brings may set what
-    this process has never heard of (B-merge-new-knob-valueerror)."""
+    this process has never heard of (B-merge-new-knob-valueerror). A file only touched counts as
+    changed: a typo is then a warning to the processes already running, and refused by the next."""
     return _stamp(_CODE_TREE) != _LOADED
 
 
