@@ -77,7 +77,7 @@ class Tier:
     unmarked: int = 0
     #: guards with throttled samples only: those count, and the cost may be too high
     only_throttled: list[str] = field(default_factory=list)
-    #: guards with no usable run of the file as it is now, judged by its other versions
+    #: guards with too few usable runs since the file landed, judged by those of all its versions
     older: list[str] = field(default_factory=list)
     #: the scanners the change woke, run beside the guards and charged to no budget
     scans: list[Guard] = field(default_factory=list)
@@ -126,15 +126,15 @@ def _cut(cfg) -> float:
 
 
 def _cost(cfg, tree: Path, data: dict, path: str) -> DU.Cost:
-    """The file's cost (no ``seconds`` when no run measured it): the median of the recorded runs of
-    the file as it is in ``tree``, the throttled ones left out while there are others
-    (`durations.cost`). Not the newest run (a loaded host inflates one) and not the least (that
+    """The file's cost (no ``seconds`` when no run measured it): the median of the recorded runs,
+    those since the file as it is in ``tree`` landed once they are enough, the throttled ones left
+    out while there are others (`durations.cost`). Not the newest run (a loaded host inflates one) and not the least (that
     would hide a persistent slowdown): the median shrugs off a spike and still follows a real
     change."""
     row = (data.get("files") or {}).get(path)
     if row is None:
         return DU.Cost(None, DU.Usable([]))
-    return DU.cost(row, DU.version_at(tree, path), _cut(cfg), int(cfg.suites.durations_keep))
+    return DU.cost(row, DU.version_at(tree, path), _cut(cfg))
 
 
 def _worst_test(data: dict, path: str, cut: float) -> float | None:
@@ -308,7 +308,7 @@ def tier(
 
 def _note_samples(cfg, tree: Path, data: dict, got: Tier) -> None:
     """Which guards had samples left out as throttled, which have no others, and which were judged
-    by other versions of the file."""
+    with the runs of other versions of the file."""
     for g in got.guards:
         cost = _cost(cfg, tree, data, g.path)
         said = cost.by
@@ -345,8 +345,8 @@ def _samples_said(got: Tier) -> list[str]:
         shown = got.older[:MOVE_SHOWN]
         more = " ..." if len(got.older) > len(shown) else ""
         lines.append(
-            f"judged by other versions of the file ({len(got.older)}), no usable run of this one "
-            f"yet: {', '.join(shown)}{more}"
+            f"judged with the runs of other versions of the file, for fewer than {DU.ENOUGH_RUNS} "
+            f"usable runs since this version landed ({len(got.older)}): {', '.join(shown)}{more}"
         )
     return lines
 

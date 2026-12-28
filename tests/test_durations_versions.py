@@ -9,7 +9,9 @@ use that to hide a real slowdown may work: each has a test here.
 from __future__ import annotations
 
 import json
+import random
 import shlex
+import statistics
 import subprocess
 from pathlib import Path
 
@@ -64,90 +66,136 @@ def _cost(tree: Path, cfg: Config) -> float:
     return guard.seconds
 
 
-def test_other_branches_slow_samples_do_not_keep_a_cheaper_guard_dear(tree, cfg):
-    _runs(tree, cfg, OLD, *[(100, 0.0)] * 5)
-    (tree / GUARD).write_text(NEW)
-    _runs(tree, cfg, NEW, (10, 0.0))
-    _runs(tree, cfg, OLD, *[(100, 0.0)] * 9)
-    assert _cost(tree, cfg) == 10, "nor do they push its samples out"
-    assert not _tier(tree, cfg).older
-    _runs(tree, cfg, NEW, (12, 0.0), (14, 0.0))
-    _runs(tree, cfg, OLD, *[(100, 0.0)] * 5)
-    assert _cost(tree, cfg) == 12, "with enough runs of its own, their median alone"
+def _slow(n: int, seconds: float = 100) -> list[tuple[float, float]]:
+    return [(seconds, 0.0)] * n
 
 
-def test_a_guard_made_slower_goes_over_after_one_run_whatever_the_others_measured(tree, cfg):
+def _lands(tree: Path, cfg: Config, text: str) -> None:
+    """The project's file becomes ``text``."""
+    (tree / GUARD).write_text(text)
+
+
+def test_three_runs_since_it_landed_make_a_cheaper_guard_cheap(tree, cfg):
+    _runs(tree, cfg, OLD, *_slow(5))
+    _lands(tree, cfg, NEW)
+    for seconds in (10, 14):
+        _runs(tree, cfg, NEW, (seconds, 0.0))
+        assert _cost(tree, cfg) == 100, "one or two lucky runs bring nothing down"
+    assert _tier(tree, cfg).older == [GUARD]
+    _runs(tree, cfg, NEW, (12, 0.0))
+    assert _cost(tree, cfg) == 12 and not _tier(tree, cfg).older
+    _runs(tree, cfg, OLD, *_slow(9))
+    assert _cost(tree, cfg) == 12, (
+        "other branches' runs of the old file neither count nor crowd out"
+    )
+
+
+def test_a_higher_time_counts_at_once(tree, cfg):
     other = "tests/test_h.py"
     (tree / other).write_text(OLD)
     cfg.ci.always_tests = [GUARD, other]
     DU.record_cases(tree, [TestCase("t.b", other, 50)], cfg=cfg, throttled=0.0)
-    _runs(tree, cfg, OLD, *[(10, 0.0)] * 5)
+    _runs(tree, cfg, OLD, *_slow(5, 10))
     assert _tier(tree, cfg).serial_s == 60
-    (tree / GUARD).write_text(NEW)
+    _lands(tree, cfg, NEW)
     _runs(tree, cfg, NEW, (190, 0.0))
-    _runs(tree, cfg, OLD, *[(10, 0.0)] * 5)
     got = _tier(tree, cfg)
     assert got.serial_s == 240 > got.budget_s
     assert "move the dearest" in "\n".join(GD.listing(got))
 
 
-def test_an_edit_does_not_clear_the_cost_and_the_listing_says_what_judged_it(tree, cfg):
-    _runs(tree, cfg, OLD, *[(100, 0.0)] * 3)
-    (tree / GUARD).write_text(NEW)
-    got = _tier(tree, cfg)
-    assert _cost(tree, cfg) == 100 and got.older == [GUARD] and not got.unmeasured
-    assert f"judged by other versions of the file (1), no usable run of this one yet: {GUARD}" in (
-        "\n".join(GD.listing(got))
-    )
-    assert got.evidence()["other_versions"] == 1
-
-
-def test_until_there_are_enough_runs_the_slowest_counts_then_the_median(tree, cfg):
-    _runs(tree, cfg, OLD, (40, 0.0), (9, 0.0))
-    assert _cost(tree, cfg) == 40, "one lucky run does not set the cost"
-    _runs(tree, cfg, OLD, (10, 0.0))
-    assert _cost(tree, cfg) == 10
-
-
-def test_a_slower_product_shows_in_an_unchanged_test_file(tree, cfg):
-    _runs(tree, cfg, OLD, *[(10, 0.0)] * 5)
-    _runs(tree, cfg, OLD, *[(90, 0.0)] * 3)
+def test_a_file_that_goes_back_does_not_bring_its_old_times_back(tree, cfg):
+    _runs(tree, cfg, OLD, *_slow(5, 10))
+    _lands(tree, cfg, NEW)
+    _runs(tree, cfg, NEW, *_slow(5, 90))
+    _lands(tree, cfg, OLD)
+    assert _cost(tree, cfg) == 90
+    _runs(tree, cfg, OLD, *_slow(2, 90))
     assert _cost(tree, cfg) == 90
 
 
-@pytest.mark.parametrize(
-    ("throttled", "cost", "older"), [((30, 25), 25, False), ((400, 300), 100, True)]
-)
-def test_throttled_runs_only_ever_bring_the_cost_down(tree, cfg, throttled, cost, older):
-    """The real cost is at most what a throttled run took; more than the old figure says nothing."""
-    _runs(tree, cfg, OLD, *[(100, 0.0)] * 5)
-    (tree / GUARD).write_text(NEW)
-    _runs(tree, cfg, NEW, *[(s, 0.9) for s in throttled])
-    assert _cost(tree, cfg) == cost
-    assert _tier(tree, cfg).older == ([GUARD] if older else [])
-    _runs(tree, cfg, NEW, (150, 0.0))
-    assert _cost(tree, cfg) == 150, "an unthrottled run decides over both"
+def test_times_from_before_a_file_landed_do_not_bring_its_cost_down(tree, cfg):
+    """A branch timed it, the product got slower on main, the branch landed."""
+    _runs(tree, cfg, NEW, *_slow(3, 10))
+    _runs(tree, cfg, OLD, *_slow(5, 90))
+    _lands(tree, cfg, NEW)
+    assert _cost(tree, cfg) == 90
+    _runs(tree, cfg, NEW, (90, 0.0))
+    assert _cost(tree, cfg) == 90
 
 
-def test_runs_that_name_no_version_count_as_before(tree, cfg):
-    _runs(tree, cfg, None, (20, 0.0), (30, 0.0), (40, 0.0))
-    assert _cost(tree, cfg) == 30 and _tier(tree, cfg).older == [GUARD]
+def test_runs_that_name_no_version_count_for_the_projects_own(tree, cfg):
+    """Slow runs handed over by an older ddflow must not go unseen for ever."""
+    _runs(tree, cfg, OLD, *_slow(5, 10))
+    _runs(tree, cfg, None, *_slow(3, 90))
+    assert _cost(tree, cfg) == 90
 
 
-def test_the_projects_version_and_the_newest_ones_are_kept(tree, cfg):
+def test_a_slower_product_shows_in_an_unchanged_test_file(tree, cfg):
+    _runs(tree, cfg, OLD, *_slow(5, 10))
+    _runs(tree, cfg, OLD, *_slow(3, 90))
+    assert _cost(tree, cfg) == 90
+
+
+@pytest.mark.parametrize("seconds", [30, 400])
+def test_throttled_runs_never_move_the_cost(tree, cfg, seconds):
+    _runs(tree, cfg, OLD, *_slow(5))
+    _lands(tree, cfg, NEW)
+    _runs(tree, cfg, NEW, *[(seconds, 0.9)] * 6)
+    assert _cost(tree, cfg) == 100 and _tier(tree, cfg).older == [GUARD]
+
+
+def test_an_edit_does_not_clear_the_cost_and_the_listing_says_what_judged_it(tree, cfg):
+    _runs(tree, cfg, OLD, *_slow(3))
+    _lands(tree, cfg, NEW)
+    got = _tier(tree, cfg)
+    assert _cost(tree, cfg) == 100 and got.older == [GUARD] and not got.unmeasured
+    said = "\n".join(GD.listing(got))
+    assert f"fewer than 3 usable runs since this version landed (1): {GUARD}" in said, said
+    assert got.evidence()["other_versions"] == 1
+
+
+def test_a_store_that_keeps_fewer_runs_than_it_takes_stays_with_the_old_figure(tree, cfg):
     cfg.suites.durations_keep = 2
-    _runs(tree, cfg, OLD, (10, 0.0))
-    for n in range(4):
-        row = _runs(tree, cfg, f"{OLD}{n}", (20, 0.0))
-    assert set(row["v"]) == {_version(OLD), _version(f"{OLD}2"), _version(f"{OLD}3")}
+    _runs(tree, cfg, OLD, *_slow(2))
+    _lands(tree, cfg, NEW)
+    _runs(tree, cfg, NEW, (10, 0.0))
+    assert _cost(tree, cfg) == 55, "the median of all runs, as before"
 
 
-def test_a_malformed_version_is_dropped_and_the_row_stays(tree, cfg):
+def test_no_history_puts_the_cost_under_the_old_rule_without_three_runs_to_show_for_it(tree, cfg):
+    """Random histories: files land and go back, the product slows, runs are throttled, name
+    another version or none. ``since`` counts independently of the store."""
+    rnd = random.Random(20261228)
+    texts = [f"{OLD}{n}" for n in range(3)]
+    for _ in range(60):
+        DU.path(tree).unlink(missing_ok=True)
+        landed, since, everyone = rnd.choice(texts), [], []
+        _lands(tree, cfg, landed)
+        for _ in range(12):
+            if rnd.random() < 0.2 and (now := rnd.choice(texts)) != landed:
+                landed, since = now, []
+                _lands(tree, cfg, landed)
+            text = rnd.choice([landed, landed, None, *texts])
+            seconds, share = rnd.choice([5, 10, 40, 90]), rnd.choice([0.0, 0.0, 0.9])
+            row = _runs(tree, cfg, text, (seconds, share))
+            everyone.append((seconds, share))
+            if share == 0.0 and text in (landed, None):
+                since.append(seconds)
+            before = statistics.median(DU.usable(row, cfg.ci.guard_throttled_from).seconds)
+            cost = _cost(tree, cfg)
+            if len(since) < 3:
+                assert cost >= before, (everyone, since)
+            else:
+                assert cost == statistics.median(since[-5:]), (everyone, since)
+
+
+def test_a_malformed_record_of_the_landed_version_is_dropped_and_the_row_stays(tree, cfg):
     row = _runs(tree, cfg, OLD, (10, 0.0))
-    good = row["v"][_version(OLD)]
-    bad = {**row, "v": {"x": 5, "y": {"s": ["1"]}, "z": {"s": []}, _version(OLD): good}}
-    assert DU._clean_rows({GUARD: bad})[GUARD] == row
-    assert "v" not in DU._clean_rows({GUARD: {**row, "v": [1]}})[GUARD]
+    assert DU._clean_rows({GUARD: row})[GUARD] == row
+    for bad in (5, {}, {"s": [1]}, {"of": 7, "s": [1]}, {"of": "x", "s": ["1"]}):
+        got = DU._clean_rows({GUARD: {**row, "landed": bad}})[GUARD]
+        assert "landed" not in got and got["s"] == row["s"]
 
 
 # -- which version a run timed ------------------------------------------------------------------
@@ -171,7 +219,8 @@ def test_a_run_names_the_files_of_the_tree_it_tested_not_of_the_project(tree, cf
             '<testsuite><testcase classname="tests.test_g" name="test_a" time="9"/></testsuite>'
         )
         (scratch / GUARD).unlink()
-    assert set(DU.load(tree)["files"][GUARD]["v"]) == {_version(NEW)}
+    assert DU.load(tree)["files"][GUARD]["s"] == [9]
+    assert DU.load(tree)["files"][GUARD]["landed"]["s"] == [], "a run of another version"
 
 
 def _hand_over(project: Path, lane: Path, tmp_path: Path, monkeypatch, versions) -> str:
@@ -191,7 +240,9 @@ def test_a_branch_can_only_name_a_version_that_is_there(tmp_path, monkeypatch, s
     assert told.startswith("recorded")
     assert ("no version" in told) is not kept
     row = DU.load(project)["files"][GUARD]
-    assert row["s"] == [1.5] and set(row.get("v", {})) == ({_version(said)} if kept else set())
+    assert row["s"] == [1.5] and row["landed"]["of"] == _version(OLD)
+    # a run of another version is none of the project's; one that names nothing real counts
+    assert row["landed"]["s"] == ([] if said == NEW else [1.5])
 
 
 @pytest.mark.parametrize("versions", [[], {GUARD: 7}, None])

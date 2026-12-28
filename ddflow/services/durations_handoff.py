@@ -7,7 +7,8 @@ reads them (:func:`collect`) and folds them into `durations.json`.
 
 The file is the word of unreviewed code. One value that is not what it must be refuses all of it.
 What passes can still be a wrong time for a test that exists: the store keeps several runs of each.
-The version of a test file it names counts only when the lane or the project has the file like that.
+A version of a test file it names counts only when the lane or the project has the file like that;
+the times of any other are kept as those of a run that names none.
 
 Ports and adapters: a service over the ports there are (git's file listing, the environment, the
 processor count, atomic files) and the guard's own `active`; it adds none.
