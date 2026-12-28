@@ -81,6 +81,11 @@ def test_a_value_that_speaks_of_a_timeout_is_no_timeout(failure):
     assert another_kind(SLOW_BUG, failure)
 
 
+def test_a_bug_that_quotes_a_timeout_as_a_value_is_about_no_timeout():
+    bug = f"{ID} fails: AssertionError: assert 'request timed out' == 'ok'"
+    assert another_kind(bug, TIMEOUT) and not another_kind(bug, ASSERTION)
+
+
 def test_the_real_failure_gets_a_bug_of_its_own_linked_to_the_other(repo, named):
     """The two share the test's name, which reads like a duplicate; it is filed all the same, once."""
     named(SLOW_BUG)

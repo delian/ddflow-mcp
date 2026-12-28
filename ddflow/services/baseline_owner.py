@@ -20,17 +20,18 @@ _ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b|\b\w*_\w+")
 
 #: A failure that says so first compared two values: whatever it quotes, the test gave a wrong answer.
 _COMPARED = re.compile(r"\s*(?:E\s+)?(?:\w*Assertion\w*|assert)\b", re.I)
-#: Quoted text in any other failure is a value too.
+#: Quoted text is a value, in a failure and in a bug: a bug that quotes its own word for a timeout costs
+#: one bug more, never a failure nobody is told of.
 _QUOTED = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`\n]*`""")
 
 
 def _of_time(text: str) -> bool:
-    return bool(_TIME.search(_ID.sub(" ", text)))
+    return bool(_TIME.search(_ID.sub(" ", _QUOTED.sub(" ", text))))
 
 
 def another_kind(bug_text: str, failure: str) -> bool:
     """Is exactly one of the two about running out of time? An unknown ``failure`` ("") is no other kind."""
     if not failure:
         return False
-    timed = not _COMPARED.match(failure) and _of_time(_QUOTED.sub(" ", failure))
+    timed = not _COMPARED.match(failure) and _of_time(failure)
     return _of_time(bug_text) != timed
