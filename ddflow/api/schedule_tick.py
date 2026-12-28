@@ -76,8 +76,8 @@ def _said(repo: Path, what: str) -> str:
         log = Path(repo) / ".ddflow" / "local" / DR.RUN_LOG
         sys.stderr.write(
             f"ddflow: the scheduled whole-suite run was due and this command {what}. It runs in the "
-            f"background, output in {log}. DDFLOW_SCHEDULER_TICK=off keeps a command from starting "
-            "anything.\n"
+            f"background, output in {log}. DDFLOW_SCHEDULER_TICK=off keeps "
+            "the scheduler's tick from starting it.\n"
         )
     return what
 

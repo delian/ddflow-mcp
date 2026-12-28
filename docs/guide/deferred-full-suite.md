@@ -94,7 +94,8 @@ partial and awaiting.
 and the suite slot is idle; `ddflow ci deferred --run` and `ddflow schedule tick` start it by hand or
 from cron. Nothing else does: `brief`, a session start and the listing never start it, however long it
 is overdue. Where nothing merges or completes for long, let cron call one of the two commands. A command that starts it says so on stderr, with the process and its output
-file; `DDFLOW_SCHEDULER_TICK=off ddflow ...` keeps one command from starting anything. The tick starts
+file; `DDFLOW_SCHEDULER_TICK=off ddflow ...` keeps the tick of one command from starting it. A merge that
+itself leaves a request asks at once, with or without the tick, and says what came of it. The tick starts
 it only in the checkout whose own merges await it: never in a copy of that checkout, nor in a clone
 that only read the requests from the log. On a machine that only runs tests, call
 `ddflow ci deferred --run` or `ddflow schedule tick`, which start it anywhere.
