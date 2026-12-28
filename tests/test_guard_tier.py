@@ -244,20 +244,51 @@ def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_
     assert "[ci].guard_budget_s = 500" in next(iter(texts))
 
 
+def _judge_budget(got: GD.Tier, declared: set[str]) -> None:
+    """Fail when the declared guards measured so far are over the budget; skip, naming them, while
+    any has no time yet: that is nothing measured, never a guard that costs nothing."""
+    spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
+    if spent > got.budget_s:
+        pytest.fail(GD.move_advice(got, timings=False), pytrace=False)
+    if untimed := sorted(declared.intersection(got.unmeasured)):
+        pytest.skip(f"no run has timed these declared guards yet: {', '.join(untimed)}")
+
+
+@pytest.mark.parametrize(
+    ("times", "outcome"),
+    [
+        ({"a": 40.0, "b": 50.0}, "passed"),
+        ({"a": 40.0}, "skipped"),
+        ({}, "skipped"),
+        ({"a": 90.0, "b": 50.0}, "failed"),
+        ({"a": 60.0, "c": 70.0}, "failed"),
+    ],
+    ids=["all timed", "one untimed", "none timed", "over", "over with one untimed"],
+)
+def test_a_declared_guard_nobody_timed_never_reads_as_within_the_budget(tmp_path, times, outcome):
+    """It counted as nothing while any other guard was measured (Bbfa0913ba4)."""
+    names = {n: _write(tmp_path, f"tests/test_{n}.py", "ALWAYS = True\n") for n in "abc"}
+    if outcome != "failed":
+        (tmp_path / names.pop("c")).unlink()
+    _times(tmp_path, {names[n]: s for n, s in times.items()})
+    got, said = GD.tier(_cfg(guard_budget_s=100), tmp_path), "passed"
+    try:
+        _judge_budget(got, set(names.values()))
+    except pytest.skip.Exception as exc:
+        said = "skipped"
+        assert all((path in str(exc)) is (n not in times) for n, path in names.items()), exc
+    except pytest.fail.Exception:
+        said = "failed"
+    assert said == outcome
+
+
 @pytest.mark.reads_shared_timings
 def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     """Fails when the DECLARED tier outgrows `[ci].guard_budget_s` on this machine's measured
-    durations, and names the modules to move to the slow tier. Skipped where nothing was measured
-    (a fresh clone has no durations store): a missing time is not a pass."""
+    durations, and names the modules to move to the slow tier. Skipped while a declared guard was
+    never measured (a fresh clone has no durations store): a missing time is not a pass."""
     got = GD.tier(Config(), ROOT, repo=_durations_home())
-    declared = set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT))
-    spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
-    if not got.measured:
-        pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
-    if spent > got.budget_s:
-        pytest.fail(GD.move_advice(got, timings=False), pytrace=False)
-    # a declared guard no run timed yet is named, never counted as free
-    assert set(got.unmeasured) <= declared
+    _judge_budget(got, set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT)))
 
 
 # ---- the dearest guards stay cheap (Bae3366fc63) --------------------------------------------
