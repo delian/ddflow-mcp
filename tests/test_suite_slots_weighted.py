@@ -146,6 +146,7 @@ def test_a_suite_waits_for_half_of_what_it_wants_and_takes_less_when_its_wait_is
         _others(stack, cfg, tmp_path, 96, 48)  # 96 + 24: 24 of 144 are free
         with _draw(cfg, tmp_path, 96, least=48, wait_s=3 * WP.POLL_S) as grant:
             assert (grant.n, ticks.naps) == (24, 3)
+            assert grant.waited_s == pytest.approx(3 * WP.POLL_S)
         with _draw(cfg, tmp_path, 96, wait_s=3 * WP.POLL_S) as grant:  # no more than its floor
             assert (grant.n, ticks.naps) == (12, 3)
 
