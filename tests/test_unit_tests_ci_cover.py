@@ -10,6 +10,7 @@ import pytest
 from helpers import git as _git
 
 from ddflow.config import Config
+from ddflow.core import blobref as BR
 from ddflow.core.model import GateRecord, GateRun, Item
 from ddflow.services import ci_scope as CS
 from ddflow.services import testscope as TSC
@@ -19,6 +20,7 @@ from ddflow.services.testselect import Selected, Selection
 
 SUITE = "pytest -q tests"
 EARLY, LATE = "2026-12-24T07:00:00Z", "2026-12-24T07:20:00Z"
+GONE = {BR.KEY: f"{BR.ALGO}:{'0' * 64}"}  # an out-of-line value whose blob is not there
 BAD = "tests/test_a.py::test_x"
 
 
@@ -94,7 +96,22 @@ def test_a_retry_that_could_not_run_does_not_settle_the_failure(tree, monkeypatc
     assert scope == "covered" or BAD in sc.command, sc
 
 
-@pytest.mark.parametrize("ev", [{}, {"failed_tests": [BAD], "failed_tests_more": 7}])
+def test_a_failure_runs_again_beside_the_tests_ci_left_out(tree, monkeypatch):
+    """The covering run took one test, the selection has another by now: running only that one would
+    settle the gate without the test that failed."""
+    left = _unit(failed_tests=["tests/test_z.py::test_z"])
+    sc = _scope(tree, monkeypatch, ci=_ci(tree, tests=["tests/test_z.py"]), unit=left)
+    assert [t.path for t in sc.tests] == ["tests/test_a.py", "tests/test_z.py::test_z"], sc
+    assert "tests/test_a.py" in sc.command and "tests/test_z.py::test_z" in sc.command, sc
+    held = _scope(tree, monkeypatch, ci=_ci(tree, tests=[]), unit=_unit(failed_tests=[BAD]))
+    assert [t.path for t in held.tests] == ["tests/test_a.py"], "its whole file runs already"
+
+
+@pytest.mark.parametrize(
+    "ev",
+    [{}, {"failed_tests": [BAD], "failed_tests_more": 7}, {"failed_tests": GONE},
+     {"failed_tests": [BAD], "failed_tests_more": GONE}],
+)  # fmt: skip
 def test_a_failure_nobody_can_name_in_full_asks_for_a_new_ci(tree, monkeypatch, ev):
     sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=_unit(**ev))
     assert sc.needs_ci and not sc.command and "failed after" in sc.why, sc
@@ -141,6 +158,14 @@ def test_a_whole_suite_whose_hook_passed_covers_the_gate(tree, monkeypatch):
     assert bare.scope != "covered", bare
 
 
+def test_a_summary_that_cannot_be_read_shows_no_suite_run(tree, monkeypatch):
+    ci = _ci(tree, scope="full")
+    ci.evidence["summary"] = GONE
+    assert _scope(tree, monkeypatch, ci=ci).scope != "covered"
+    ci.evidence["summary"] = ["3 passed in 1s"]
+    assert _scope(tree, monkeypatch, ci=ci).scope == "covered"
+
+
 # --- the tree ci tested ------------------------------------------------------------------------
 
 
@@ -174,8 +199,9 @@ def test_any_other_change_still_does(tree, monkeypatch, change):
     assert sc.needs_ci and "rerun ci" in sc.why, sc
 
 
-def test_a_tested_commit_that_is_gone_proves_nothing(tree, monkeypatch):
+@pytest.mark.parametrize("run", [{"tested_sha": "0" * 40, "tree": "0" * 40}, GONE])
+def test_a_tested_commit_that_is_gone_proves_nothing(tree, monkeypatch, run):
     ci = _ci(tree, tested=_merged_by_ci(tree))
-    ci.evidence["ci_run"] = {"tested_sha": "0" * 40, "tree": "0" * 40}
+    ci.evidence["ci_run"] = run
     _git(tree, "merge", "-q", "--no-edit", "main")
     assert _scope(tree, monkeypatch, ci=ci).needs_ci

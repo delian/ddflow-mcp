@@ -16,6 +16,13 @@ from .unit_scope import Scope
 GATE = "unit_tests"
 
 
+def _known(evidence: Any, key: str, kind: type) -> Any:
+    """``evidence[key]`` read back, or an empty ``kind`` when it is absent, unreadable (its blob is
+    gone: `Unavailable` is a text saying so, never a value) or anything else than ``kind``."""
+    got = LB.value(evidence, key)
+    return got if isinstance(got, kind) else kind()
+
+
 def ran_here(it: Any, tree: Path, *, clean: bool = True) -> bool:
     """Whether the item's ci ran on exactly the code ``tree`` holds now, clean: on this very commit, or
     on the merge of an earlier one with the base whose code this commit has since taken over (ddflow's
@@ -33,7 +40,7 @@ def ran_here(it: Any, tree: Path, *, clean: bool = True) -> bool:
         return False
     if ran == now:
         return True
-    tested = str((LB.value(ev, "ci_run") or {}).get("tested_sha") or "")
+    tested = str(_known(ev, "ci_run", dict).get("tested_sha") or "")
     if not tested or not now.endswith("+clean"):
         return False
     changed = W.git(tree, "diff", "--name-only", "--no-renames", tested, "HEAD", z=True).paths()
@@ -44,8 +51,10 @@ def suite_ran(it: Any) -> bool:
     """Whether the item's whole-suite ci run shows that it ran tests: a runner's summary in its output,
     or its tests hook recorded as passed (a passing hook prints no summary, Ba630a3fd6c)."""
     ci = (getattr(it, "gates", None) or {}).get("ci")
-    ev = LB.full(getattr(ci, "evidence", None) or {})
-    return bool(ev.get("summary")) or (ev.get("ci_scope") or {}).get("suite") == "passed"
+    ev = getattr(ci, "evidence", None) or {}
+    return (
+        bool(_known(ev, "summary", list)) or _known(ev, "ci_scope", dict).get("suite") == "passed"
+    )
 
 
 def _unsettled(it: Any) -> Any:
@@ -61,35 +70,50 @@ def _unsettled(it: Any) -> Any:
     return None
 
 
+def _failed_ids(evidence: dict[str, Any]) -> list[str]:
+    """The failing tests a run recorded; none when it left some out, or the list cannot be read."""
+    more = LB.value(evidence, "failed_tests_more")
+    return [] if more else [str(t) for t in _known(evidence, "failed_tests", list)]
+
+
+def _newer_failure(scope: Scope, it: Any) -> tuple[str, Any]:
+    """The run ``scope`` rests on -- covered by it, or the tests it left out (``via["rests_on"]``) -- and
+    this gate's failure after it (None: there is none)."""
+    # a scope double that predates these fields rests on no run
+    via = getattr(scope, "via", None) or {}
+    rests_on = getattr(scope, "covered_by", "") or str(via.get("rests_on") or "")
+    unit = _unsettled(it) if rests_on else None
+    if unit is None:
+        return rests_on, None
+    ci = it.gates.get("ci") if rests_on.startswith("ci ") else None
+    ran = str(via.get("covering_at") or (ci.at if ci is not None else ""))
+    # by no run (a change that alters no code), or by a newer one
+    return rests_on, unit if ran and unit.at > ran else None
+
+
 def failed_since(scope: Scope, it: Any, command: str, tree: Path) -> Scope:
-    """``scope``, unless it is covered by a run that is older than a failure of this gate: a failure is not
-    settled by what ran before it (Becacc5e96b). Its tests run again; when they cannot be named, or
-    the command cannot be narrowed to them, a new ci has to say."""
-    unit = _unsettled(it) if scope.scope == "covered" else None
+    """``scope``, unless the run it rests on is older than a failure of this gate: a failure is not settled
+    by what ran before it (Becacc5e96b). Its tests run again beside the scope's own; when they cannot
+    be named, or the command cannot be narrowed to them, a new ci has to say."""
+    rests_on, unit = _newer_failure(scope, it)
     if unit is None:
         return scope
-    ci = it.gates.get("ci") if scope.covered_by.startswith("ci ") else None
-    ran = str(scope.via.get("covering_at") or (ci.at if ci is not None else ""))
-    if not ran or unit.at <= ran:  # by no run (a change that alters no code), or by a newer one
-        return scope
-    ev = LB.full(unit.evidence or {})
-    # a list that says it left some out names no whole failure
-    ids = [] if ev.get("failed_tests_more") else [str(t) for t in ev.get("failed_tests") or ()]
-    why = f"this gate failed after the run that would cover it ({scope.covered_by})"
-    cmd = run_command(command, ids, tree) if ids else ""
+    ids = _failed_ids(unit.evidence or {})
+    why = f"this gate failed after the run that would cover it ({rests_on})"
+    held = {t.path for t in scope.tests}
+    again = [t for t in ids if t not in held and t.split("::")[0] not in held]
+    tests = [*scope.tests, *(Selected(t, "failed in the last run of this gate") for t in again)]
+    cmd = run_command(command, [t.path for t in tests], tree) if ids else ""
     if not cmd:
-        said = (
-            "its failing tests are not all on record"
-            if not ids
-            else "the command takes no test ids"
-        )
+        said = "the command takes no test ids" if ids else "its failing tests are not all on record"
         return Scope(
             "full", f"{why}, and {said}: rerun ci", changed_lines=scope.changed_lines, needs_ci=True
         )
+    beside = f", beside {scope.why}" if scope.tests else ""
     return Scope(
         "selected",
-        f"{why}: its {len(ids)} failing test(s) run again",
+        f"{why}: its {len(ids)} failing test(s) run again{beside}",
         command=cmd,
-        tests=[Selected(t, "failed in the last run of this gate") for t in ids],
+        tests=tests,
         changed_lines=scope.changed_lines,
     )

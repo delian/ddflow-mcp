@@ -563,7 +563,7 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
         command=cmd, tests=rest, changed_lines=lines, cut_at=sel.cut_at if sel else [],
-        max_files=cfg.gates.unit_tests_max_files,
+        max_files=cfg.gates.unit_tests_max_files, via={"rests_on": covered},
     )  # fmt: skip
 
 
