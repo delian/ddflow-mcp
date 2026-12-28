@@ -55,14 +55,14 @@ HELPERS = {
 ADAPTER_TEST = "test_adapter_"
 
 
-def _imports(source: str) -> set[str]:
-    """The top-level packages ``source`` imports, wherever the import stands."""
+def _imported(source: str) -> set[str]:
+    """The dotted names ``source`` imports, wherever the import stands."""
     found = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
-            found |= {alias.name.partition(".")[0] for alias in node.names}
+            found |= {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            found.add(node.module.partition(".")[0])
+            found |= {f"{node.module}.{alias.name}" for alias in node.names}
     return found
 
 
@@ -70,6 +70,12 @@ def _modules(folder: Path) -> set[str]:
     """What a bare import finds when ``folder`` is on the import path."""
     inside = folder.iterdir() if folder.is_dir() else ()
     return {p.stem for p in inside if p.is_dir() or p.suffix == ".py"}
+
+
+def _neighbours(path: Path) -> set[str]:
+    """What the test file ``path`` finds beside it: pytest puts its folder on the import path,
+    unless the folder is a package."""
+    return set() if (path.parent / "__init__.py").exists() else _modules(path.parent)
 
 
 def _own(root: Path) -> set[str]:
@@ -85,17 +91,17 @@ def is_adapter_test(root: Path, path: Path, source: str) -> bool:
     if path.parent != root / "tests" or not path.stem.startswith(ADAPTER_TEST):
         return False
     subject = path.stem.removeprefix(ADAPTER_TEST)
-    families = {p.stem for p in (root / "ddflow" / "adapters").glob("*") if p.stem != "__init__"}
-    return "ddflow.adapters" in source and any(
-        subject == one or subject.startswith(f"{one}_") for one in families
-    )
+    families = _modules(root / "ddflow" / "adapters") - {"__init__", "__pycache__"}
+    if not any(subject == one or subject.startswith(f"{one}_") for one in families):
+        return False
+    return any(f"{one}.".startswith("ddflow.adapters.") for one in _imported(source))
 
 
 def needs_port(source: str, own: set[str]) -> list[str]:
     """What ``source`` imports that only a port or a helper may."""
     return sorted(
         name
-        for name in _imports(source)
+        for name in {one.partition(".")[0] for one in _imported(source)}
         if name in SYSTEM
         or not (name in sys.stdlib_module_names or name in own or name in FRAMEWORK)
     )
@@ -109,7 +115,7 @@ def measure(root: Path) -> dict[str, list[str]]:
         source = path.read_text("utf-8")
         if rel.as_posix() in HELPERS or is_adapter_test(root, path, source):
             continue
-        if names := needs_port(source, own | _modules(path.parent)):
+        if names := needs_port(source, own | _neighbours(path)):
             found[rel.as_posix()] = names
     return found
 
@@ -203,6 +209,7 @@ def test_a_planted_import_is_found_and_a_fixed_one_has_to_leave_the_list(tmp_pat
 def test_only_the_test_of_an_adapter_there_is_may_use_the_real_thing(tmp_path):
     (tmp_path / "ddflow/adapters").mkdir(parents=True)
     (tmp_path / "ddflow/adapters/http.py").touch()
+    (tmp_path / "ddflow/adapters/NOTES.txt").touch()
     uses = "import socket\nfrom ddflow.adapters import http\n"
     plants = {
         "tests/test_adapter_http.py": uses,
@@ -212,6 +219,8 @@ def test_only_the_test_of_an_adapter_there_is_may_use_the_real_thing(tmp_path):
         "tests/sub/tests/test_adapter_http.py": uses,
         "scripts/tests/test_adapter_http.py": uses,
         "tests/test_adapter_http_none.py": "import socket\n",
+        "tests/test_adapter_http_said.py": "import socket  # not of ddflow.adapters\n",
+        "tests/test_adapter_NOTES.py": uses,
     }
     for file, source in plants.items():
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
@@ -225,3 +234,12 @@ def test_a_module_deep_in_a_tree_does_not_hide_a_package_of_its_name(tmp_path):
     (tmp_path / "tests/sub/httpx.py").touch()
     (tmp_path / "tests/test_new.py").write_text("import httpx\n")
     assert measure(tmp_path) == {"tests/test_new.py": ["httpx"]}
+
+
+def test_a_neighbour_is_found_in_a_folder_and_not_in_a_package(tmp_path):
+    for folder in ("plain", "package"):
+        (tmp_path / "tests" / folder).mkdir(parents=True)
+        (tmp_path / "tests" / folder / "httpx.py").touch()
+        (tmp_path / "tests" / folder / "test_new.py").write_text("import httpx\n")
+    (tmp_path / "tests/package/__init__.py").touch()
+    assert measure(tmp_path) == {"tests/package/test_new.py": ["httpx"]}
