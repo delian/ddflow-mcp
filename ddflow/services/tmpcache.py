@@ -21,8 +21,9 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 
 #: The owner file beside a scratch tree (`ci.scratch.OWNER_SUFFIX`): ``pid start-ticks``.
 _OWNERS = "*.owner"
-#: What was moved aside, inside the caches so that it counts in their size until it is gone.
-_ASIDE = ".aside-"
+#: What was moved aside, inside the caches so that it counts in their size until it is gone: first under a
+#: name it may still come back from, then, with no run found, under the one name anybody removes.
+_ASIDE, _GONE = ".aside-", ".gone-"
 
 
 #: Beside the caches: held to look for runs and move the caches, and to leave the marker of a ci run.
@@ -79,7 +80,7 @@ def move_aside(cache: Path) -> Path:
     aside = cache / f"{_ASIDE}{ENTROPY.uuid4()}"
     with contextlib.suppress(FileNotFoundError):  # no cache, or an entry another trim took first
         for child in sorted(cache.iterdir()):
-            if child.name.startswith(_ASIDE):
+            if child.name.startswith((_ASIDE, _GONE)):
                 continue
             aside.mkdir(exist_ok=True)
             with contextlib.suppress(FileNotFoundError):
@@ -97,10 +98,17 @@ def put_back(cache: Path, aside: Path) -> None:
     sweep(cache)
 
 
-def set_aside(cache: Path) -> list[Path]:
-    """What was moved aside and is not removed yet, by this trim or by one that was cut short."""
-    found: list[Path] = []
+def give_up(cache: Path) -> None:
+    """Under the `door`: what was moved aside, now or by a trim that was cut short, is not coming back."""
     for aside in sorted(cache.glob(f"{_ASIDE}*")):
+        fs.DEFAULT.replace_path(aside, cache / f"{_GONE}{aside.name.removeprefix(_ASIDE)}")
+
+
+def given_up(cache: Path) -> list[Path]:
+    """What is to be removed, by this trim or by one that was cut short. No run and no other trim holds
+    any of it, so this needs no lock."""
+    found: list[Path] = []
+    for aside in sorted(cache.glob(f"{_GONE}*")):
         with contextlib.suppress(OSError):
             found += sorted(aside.iterdir())
     return found
@@ -108,6 +116,6 @@ def set_aside(cache: Path) -> list[Path]:
 
 def sweep(cache: Path) -> None:
     """Remove the folders things were moved to, once empty."""
-    for aside in cache.glob(f"{_ASIDE}*"):
+    for aside in [*cache.glob(f"{_ASIDE}*"), *cache.glob(f"{_GONE}*")]:
         with contextlib.suppress(OSError):
             aside.rmdir()

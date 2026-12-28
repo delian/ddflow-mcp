@@ -133,6 +133,21 @@ def test_a_test_run_without_a_marker_counts_while_it_changes(full):
     assert TR.trim_cache(repo, cfg) == 100 and not tool.exists()
 
 
+def test_a_trim_removes_nothing_another_one_may_still_give_back(full):
+    """Two trims at once: the one that is removing sees only what no run and no trim holds."""
+    from ddflow.services import tmpcache as TC
+
+    repo, cfg, tool = full
+    cache = TR.shared_root(repo, cfg) / "cache"
+    other = TC.move_aside(cache)
+    assert TC.given_up(cache) == []
+    TC.put_back(cache, other)
+    assert tool.exists() and [p.name for p in cache.iterdir()] == ["xdg"]
+    TC.move_aside(cache)
+    TC.give_up(cache)
+    assert [p.name for p in TC.given_up(cache)] == ["xdg"] and not tool.exists()
+
+
 def test_a_folder_of_test_runs_that_cannot_be_listed_may_hold_one(full, monkeypatch):
     repo, cfg, tool = full
     runs = TR.lane_dir(repo, cfg, "other", create=True) / "pytest-of-me"
@@ -154,5 +169,5 @@ def test_what_a_cut_short_trim_left_aside_goes_with_the_next(full):
     repo, cfg, tool = full
     cache = TR.shared_root(repo, cfg) / "cache"
     TC.move_aside(cache)
-    assert not tool.exists() and TC.set_aside(cache), "moved, not removed yet"
+    assert not tool.exists() and not TC.given_up(cache), "moved, and may still come back"
     assert TR.trim_cache(repo, cfg) == 100 and not list(cache.iterdir())

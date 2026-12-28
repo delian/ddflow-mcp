@@ -635,6 +635,8 @@ def _cache_moved(cache: Path, held: int, cfg: Config) -> str:
         aside = TC.move_aside(cache)
         if kept := _cache_kept(cache, held, since):
             TC.put_back(cache, aside)
+        else:
+            TC.give_up(cache)
         return kept
 
 
@@ -674,7 +676,7 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         (warnings if warnings is not None else []).append(kept)
         return 0
     hard: OSError | None = None
-    for child in TC.set_aside(cache):
+    for child in TC.given_up(cache):
         try:
             IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
                 missing_ok=True
