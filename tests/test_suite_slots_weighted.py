@@ -165,30 +165,56 @@ def test_the_workers_of_a_killed_run_come_back(tmp_path):
         assert grant.n == 96
 
 
-def test_a_run_inside_a_run_takes_nothing_from_the_pool(tmp_path):
-    cfg = _cfg(top=200)
-    with _draw(cfg, tmp_path, 144, "outer") as outer, _draw(cfg, tmp_path, 150, "inner") as inner:
-        assert (outer.n, inner.n, inner.nested) == (144, 144, True)
-        assert _in_use(tmp_path) == 144
+def test_a_run_inside_a_run_never_waits_and_is_counted_beside_it(tmp_path):
+    """Both may run tests at once, so one allowance for the two would hide half of the workers."""
+    cfg = _cfg()
+    with _draw(cfg, tmp_path, 96, "outer") as outer, _draw(cfg, tmp_path, 96, "inner") as inner:
+        assert (outer.n, inner.n, inner.nested) == (96, 24, True)
+        assert _in_use(tmp_path) == 120
+        assert _count(cfg).n == 24
+    assert _in_use(tmp_path) == 0
 
 
-def test_a_run_started_by_a_holders_child_process_takes_nothing_either(tmp_path):
-    code = textwrap.dedent(
-        f"""
-        import sys
-        sys.path.insert(0, {str(ROOT)!r})
-        from ddflow.config import Config
-        from ddflow.services import workerpool as WP
-        cfg = Config(); cfg.ci.max_workers = 96
-        with WP.draw(cfg, 96, "child", {str(tmp_path)!r}, cores={CORES}, wait_s=0, say=print) as g:
-            print(g.n, g.nested)
-        """
-    )
-    with _draw(_cfg(top=200), tmp_path, 144, "outer"):
-        p = subprocess.run(
-            ["sh", "-c", f"{sys.executable} -", "sh"], input=code, capture_output=True, text=True
-        )
-    assert p.stdout.split() == ["96", "True"], p.stderr
+def test_a_run_inside_a_run_gets_its_floor_from_a_full_pool(tmp_path):
+    """The outer run may wait for the inner one, so the inner one must not wait for workers."""
+    cfg = _cfg(top=200, wait=60)
+    began = time.monotonic()
+    with _draw(cfg, tmp_path, 144, "outer"), _draw(cfg, tmp_path, 150, "inner") as inner:
+        assert (inner.n, _in_use(tmp_path)) == (8, 152)
+        assert time.monotonic() - began < 30
+
+
+CHILD = f"""
+import sys, time
+sys.path.insert(0, {str(ROOT)!r})
+from ddflow.config import Config
+from ddflow.services import workerpool as WP
+cfg = Config(); cfg.ci.max_workers = 96
+with WP.draw(cfg, 96, "child", sys.argv[1], cores={CORES}, wait_s=0, say=print) as g:
+    print(g.n, g.nested, flush=True)
+    sys.stdin.read()
+"""
+
+
+def test_a_run_of_a_child_process_is_inside_too_and_stays_counted_when_it_outlives_the_outer(
+    tmp_path,
+):
+    with _draw(_cfg(), tmp_path, 96, "outer"):
+        p = subprocess.Popen(
+            ["sh", "-c", '"$0" -c "$1" "$2"; true', sys.executable, CHILD, str(tmp_path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )  # fmt: skip
+        try:
+            assert p.stdout.readline().split() == ["24", "True"]
+            assert _in_use(tmp_path) == 120
+        except BaseException:
+            p.kill()
+            raise
+    try:
+        assert _in_use(tmp_path) == 24
+    finally:
+        p.communicate(timeout=30)
+    assert _in_use(tmp_path) == 0
 
 
 # -- the whole suites ---------------------------------------------------------

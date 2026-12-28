@@ -7,9 +7,10 @@ run DRAWS its workers from a pool all runs of the host share:
 * the budget is the share of the cores `workers.compute` aims at (`[schedule.signals.load_per_core]
   .high`); a run alone gets what it asks for, one beside others at most half of what is free;
 * a draw is all or nothing, under one mutex, and a run draws once: nobody holds some workers while
-  it waits for more. A run started inside a run that holds a grant draws nothing and stays within it;
-  "inside" is this thread, or a process below the holder's: two runs of one long-lived server count
-  as one, and the second gets no more than the first was granted;
+  it waits for more;
+* a run started inside a run that holds a grant (this thread, or a process below the holder's) has
+  a grant of its own, for both may test at once, but it never waits: the outer run may be waiting
+  for it. From a full pool it gets the floor, the one way over the budget;
 * a grant is a file whose name carries the pid and the units and whose flock its owner holds: the
   workers of a dead run come back with its process;
 * waiters go first in, first out (`suitetickets`), so small runs cannot starve a big one.
@@ -54,7 +55,7 @@ class PoolBusy(RuntimeError):
 class Grant:
     n: int  #: the most workers the run may start
     waited_s: float = 0.0
-    nested: bool = False  #: part of the grant of a run around it
+    nested: bool = False  #: started inside a run that holds a grant: it did not wait
 
 
 @dataclass(frozen=True)
@@ -95,9 +96,16 @@ def _held(base: Path, *, sweep: bool = False) -> list[_Held]:
     return rows
 
 
-def _around(held: list[_Held]) -> _Held | None:
-    """The grant of the run this process was started by, if there is one."""
-    return next((h for h in held if descends(PROCS, current_pid(), {h.pid})), None)
+def _is_nested(base: Path) -> bool:
+    """Whether a run that holds a grant started this one: in this thread, or a process above."""
+    pids = {h.pid for h in _held(base)}
+    return bool(WK.granted()) or bool(pids and descends(PROCS, current_pid(), pids))
+
+
+def _grant(stack: contextlib.ExitStack, base: Path, n: int, holder: str) -> None:
+    """Note ``n`` workers as held until ``stack`` ends. Only the holder of the mutex may."""
+    path = base / f"{CLOCK.wall_ns():020d}-{current_pid()}-{n}.grant"
+    stack.enter_context(_granted_file(path, holder))
 
 
 def _share(ask: int, floor: int, least: int, free: int, *, alone: bool, last: bool) -> int:
@@ -134,13 +142,6 @@ def draw(
     ``[ci].suite_min_workers``) is what it waits for beside others. ``wait_s`` (default
     ``[ci].suite_wait_s``) bounds the wait: `PoolBusy` after it. ``tick`` runs at every look."""
     base = Path(directory) / DIR
-    outer = WK.granted()
-    around = None if outer else _around(_held(base))
-    if outer or around:
-        n = min(max(1, want), outer or around.units)
-        with WK.limited_to(n):
-            yield Grant(n, nested=True)
-        return
     total = WK.budget(cfg, cores)
     ask = min(max(1, want), total)
     floor = min(ask, max(1, int(cfg.ci.suite_min_workers)))
@@ -148,6 +149,14 @@ def draw(
     wait = max(0.0, float(cfg.ci.suite_wait_s if wait_s is None else wait_s))
     start, said = CLOCK.monotonic(), ""
     with contextlib.ExitStack() as stack:
+        if _is_nested(base):
+            with fsio.file_lock(base / "pool.lock", TK.LOCK_S):
+                free = total - sum(h.units for h in _held(base, sweep=True))
+                n = max(floor, min(ask, free // 2))
+                _grant(stack, base, n, holder)
+            stack.enter_context(WK.limited_to(n))
+            yield Grant(n, nested=True)
+            return
         ticket = stack.enter_context(TK.Ticket(base / "queue", holder, 0.0))
         while True:
             last = CLOCK.monotonic() - start >= wait
@@ -159,8 +168,7 @@ def draw(
                     free = total - sum(h.units for h in held)
                     n = _share(ask, floor, need, free, alone=not held, last=last)
                 if n:
-                    mine = base / f"{CLOCK.wall_ns():020d}-{current_pid()}-{n}.grant"
-                    stack.enter_context(_granted_file(mine, holder))
+                    _grant(stack, base, n, holder)
                     break
             why = _full(held, total, need)
             if last:

@@ -872,7 +872,8 @@ workers: cores times `[schedule.signals.load_per_core].high`, 144 on 192 cores. 
 alone gets up to `[ci].max_workers`. One beside others gets at most half of what is free; it waits
 for half of what it wants, and takes less, down to `[ci].suite_min_workers`, when its wait
 (`[ci].suite_wait_s`) runs out. The line on the screen names who holds the workers. A dead run gives
-its workers back, and a suite started inside another one stays within the outer one's share.
+its workers back. A suite started inside another one never waits, for the outer one may wait for it:
+from a full pool it gets `[ci].suite_min_workers`, the one way over the budget.
 
 The demos invent whole projects and drive them for real — real git worktrees, real
 `pytest` and `npm test` runs, real merges, real concurrent processes:
