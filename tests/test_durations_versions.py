@@ -150,10 +150,22 @@ def test_an_edit_does_not_clear_the_cost_and_the_listing_says_what_judged_it(tre
     _lands(tree, cfg, NEW)
     got = _tier(tree, cfg)
     assert _cost(tree, cfg) == 100 and got.older == [GUARD] and not got.unmeasured
-    said = "\n".join(GD.listing(got))
-    assert f"fewer than 3 usable runs since this version landed (1): {GUARD}" in said, said
-    assert "judged with the runs of all versions" in said
+    line = (
+        "1 guard(s) judged with the runs of all versions of the file, each with fewer than 3 "
+        f"usable runs since its file landed: {GUARD}"
+    )
+    assert line in GD.listing(got)
     assert got.evidence()["other_versions"] == 1
+
+
+def test_a_dear_run_is_not_forgotten_by_an_edit(tree, cfg):
+    _runs(tree, cfg, OLD, (10, 0.0), (150, 0.0))
+    assert _cost(tree, cfg) == 150
+    _lands(tree, cfg, NEW)
+    _runs(tree, cfg, NEW, *_slow(2, 10))
+    assert _cost(tree, cfg) == 150, "it stood before the edit; three runs bring it down"
+    _runs(tree, cfg, NEW, *_slow(1, 10))
+    assert _cost(tree, cfg) == 10
 
 
 def test_a_short_history_does_not_let_one_run_bring_the_cost_down(tree, cfg):

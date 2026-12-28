@@ -345,8 +345,9 @@ def _samples_said(got: Tier) -> list[str]:
         shown = got.older[:MOVE_SHOWN]
         more = " ..." if len(got.older) > len(shown) else ""
         lines.append(
-            f"judged with the runs of all versions of the file, for fewer than {DU.ENOUGH_RUNS} "
-            f"usable runs since this version landed ({len(got.older)}): {', '.join(shown)}{more}"
+            f"{len(got.older)} guard(s) judged with the runs of all versions of the file, each with "
+            f"fewer than {DU.ENOUGH_RUNS} usable runs since its file landed: "
+            f"{', '.join(shown)}{more}"
         )
     return lines
 
