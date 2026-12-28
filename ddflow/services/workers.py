@@ -2,7 +2,8 @@
 
 ``workers = clamp(floor(cores * load_high - loadavg), [ci].min_workers, [ci].max_workers)``,
 cut when memory is short and never above the number of test files; ``[ci].workers = N``
-fixes it. The inputs come from ``infra/signals`` and are returned with the answer so the
+fixes it. Inside a draw from the host's pool of workers (`workerpool`) the answer is never above
+what was granted. The inputs come from ``infra/signals`` and are returned with the answer so the
 gate evidence can show how it was reached. A command spells the count ``{workers}``.
 
 Ports and adapters: the sizing rule is this service. The CPU quota comes through the
@@ -11,10 +12,13 @@ and free memory from ``infra.signals``."""
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 import os
 import re
 import shlex
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +38,47 @@ UNKNOWN_LOAD_WORKERS = 16
 class Workers:
     n: int
     inputs: dict[str, Any] = field(default_factory=dict)
+
+
+_GRANT: contextvars.ContextVar[int] = contextvars.ContextVar("test_worker_grant", default=0)
+
+
+def granted() -> int:
+    """The workers this run drew from the host's pool (`workerpool`); 0 outside a draw."""
+    return _GRANT.get()
+
+
+@contextlib.contextmanager
+def limited_to(n: int) -> Iterator[None]:
+    """Every count computed in this block (this thread or task) is at most ``n``."""
+    token = _GRANT.set(n)
+    try:
+        yield
+    finally:
+        _GRANT.reset(token)
+
+
+def _within_grant(w: Workers) -> Workers:
+    most = granted()
+    return Workers(min(w.n, most), {**w.inputs, "granted": most}) if most else w
+
+
+def load_high(cfg: Any) -> float:
+    """The load per core the worker count aims at (`[schedule.signals.load_per_core].high`)."""
+    return _mark(cfg, "load_per_core", "high", 0.75) or 0.75
+
+
+def most(cfg: Any) -> int:
+    """The most workers one run may ask the pool for: the fixed count, else ``[ci].max_workers``.
+    What the load allows is `compute`'s question, asked when the tests start."""
+    setting = str(cfg.ci.workers or "").strip()
+    fixed = int(setting) if setting.isdigit() else 0
+    return fixed or max(1, int(cfg.ci.min_workers), int(cfg.ci.max_workers))
+
+
+def budget(cfg: Any, cores: int | None = None) -> int:
+    """How many test workers the runs of this host carry together (`workerpool`)."""
+    return max(1, math.floor((cores or os.cpu_count() or 1) * load_high(cfg)))
 
 
 def _mark(cfg: Any, signal: str, name: str, default: float | None) -> float | None:
@@ -78,12 +123,12 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
         n = int(setting) if setting.isdigit() and int(setting) > 0 else 1
         if files is not None:
             n = min(n, files)
-        return Workers(max(1, n), {**inputs, "rule": "fixed by [ci].workers"})
+        return _within_grant(Workers(max(1, n), {**inputs, "rule": "fixed by [ci].workers"}))
     cores = cores or os.cpu_count() or 1
     quota = (host or HostProbe()).read().cpu_cores  # tightest cpu.max, else the affinity
     values = (source or S.HostSignals()).sample()
     load, free = values.get("load"), values.get("memory_free_frac")
-    high = _mark(cfg, "load_per_core", "high", 0.75) or 0.75
+    high = load_high(cfg)
     inputs.update(cores=cores, load_high=high, load_per_core=load, memory_free_frac=free)
     if load is None:
         n = max(lo, min(hi, UNKNOWN_LOAD_WORKERS, math.floor(quota or hi)))
@@ -102,8 +147,7 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
     n = _under_memory_pressure(cfg, n, lo, held, free, inputs)
     if files is not None:
         n = min(n, files)
-    n = max(1, n)
-    return Workers(n, inputs)
+    return _within_grant(Workers(max(1, n), inputs))
 
 
 #: Options whose value is a path to leave OUT or look at, never a test to run.

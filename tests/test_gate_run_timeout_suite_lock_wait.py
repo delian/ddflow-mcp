@@ -16,6 +16,7 @@ import pytest
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import suitelock as SL
+from ddflow.services import suitetickets as TK
 from ddflow.services.ci import runner
 from ddflow.services.gates import runner as gates_runner
 from ddflow.services.gates.defs import GateDef
@@ -153,7 +154,7 @@ def test_a_waiter_that_reaches_the_head_restarts_its_wait_budget(tmp_path, monke
 
     monkeypatch.setattr(time, "monotonic", monotonic)
     monkeypatch.setattr(time, "sleep", sleep)
-    real_live = SL._live
+    real_live = TK.live
 
     def fake_live(queue, stale_s, grace_s, mine=""):
         # OUR waiter sees a fake "ahead" in front of it for the first 0.75 s (position 2) and
@@ -163,7 +164,7 @@ def test_a_waiter_that_reaches_the_head_restarts_its_wait_budget(tmp_path, monke
             return ["ahead", mine]
         return real_live(queue, stale_s, grace_s, mine)
 
-    monkeypatch.setattr(SL, "_live", fake_live)
+    monkeypatch.setattr(TK, "live", fake_live)
 
     with SL.hold(cfg, "holder", tmp_path, say=lambda _t: None):
         with pytest.raises(SL.SuiteBusy) as busy:
@@ -198,14 +199,14 @@ def test_an_override_waiter_reaching_the_head_keeps_a_hard_total_bound(tmp_path,
 
     monkeypatch.setattr(time, "monotonic", monotonic)
     monkeypatch.setattr(time, "sleep", sleep)
-    real_live = SL._live
+    real_live = TK.live
 
     def fake_live(queue, stale_s, grace_s, mine=""):
         if "-me" in mine and now[0] < 0.75:
             return ["ahead", mine]
         return real_live(queue, stale_s, grace_s, mine)
 
-    monkeypatch.setattr(SL, "_live", fake_live)
+    monkeypatch.setattr(TK, "live", fake_live)
 
     with SL.hold(cfg, "holder", tmp_path, say=lambda _t: None):
         with pytest.raises(SL.SuiteBusy) as busy:

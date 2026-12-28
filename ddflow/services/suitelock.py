@@ -44,6 +44,9 @@ from ..infra import signals as SIG
 from . import slots as SLOTS
 from . import suiteprogress as SP
 from . import suitequeue as SQ
+from . import suitetickets as TK
+from . import workerpool as WP
+from . import workers as WK
 from .hoststate import state_home
 from .suitequeue import write_holder_note as _write_holder_note
 
@@ -52,10 +55,6 @@ QUEUE = "queue"
 RUN_ID_ENV = "DDFLOW_CI_RUN_ID"
 #: Seconds between two looks of a queued waiter (it also beats its ticket then).
 QUEUE_POLL_S = 0.25
-#: A ticket this young may be one whose owner has not locked it yet.
-NEW_S = 1.0
-#: How long a new waiter waits for its own ticket's lock: a scan may hold it for an instant.
-LOCK_S = 5.0
 
 
 class SuiteBusy(RuntimeError):
@@ -252,155 +251,6 @@ def progress_text(
 # -- the queue --------------------------------------------------------------------------
 
 
-def _beat(path: Path) -> None:
-    """The heartbeat: a waiter that stops touching its ticket is passed over."""
-    with contextlib.suppress(OSError):
-        os.utime(path)
-
-
-# Every check here is check-then-use on a shared directory, so none is atomic; the contract is
-# that a scan never CREATES a ticket and that any misreading (a ghost, a late unlink of a retry's
-# new file) lasts one poll at most, because every poll rescans.
-def _live(queue: Path, stale_s: float, grace_s: float, mine: str = "") -> list[str]:
-    """The names of the tickets still waiting, oldest first.
-
-    A ticket is live when its owner holds the flock on it and beat within ``stale_s``; a
-    PARKED one (its owner gave up the wait) while it is younger than ``grace_s``. Anything
-    else is dead and removed: a killed waiter's lock went with it."""
-    now = CLOCK.wall()
-    live = []
-    for path in sorted(queue.glob("*.ticket")) + sorted(queue.glob("*.parked")):
-        if path.name == mine:
-            live.append(path.name)
-            continue
-        try:
-            age = now - path.stat().st_mtime
-        except OSError:
-            continue
-        if path.suffix == ".parked":
-            if age <= grace_s:
-                live.append(path.name)
-                continue
-            try:  # expired: gone, unless a retry is taking it back right now
-                with fsio.file_lock(path, 0, create=False):
-                    with contextlib.suppress(OSError):
-                        path.unlink()
-            except fsio.LockTimeout:
-                if path.exists():  # a retry holds it, and it is still named
-                    live.append(path.name)
-            except FileNotFoundError:
-                pass  # its owner took it or removed it: nothing to count, nothing to recreate
-            continue
-        try:
-            with fsio.file_lock(path, 0, create=False):  # got it: nobody owns this ticket (yet)
-                if not path.exists():  # unlinked after the open: the lock is on a dead inode
-                    continue
-                if age <= NEW_S:  # created, its owner has not locked it yet: it still has its place
-                    live.append(path.name)
-                else:
-                    with contextlib.suppress(OSError):
-                        path.unlink()
-        except fsio.LockTimeout:
-            if age <= stale_s and path.exists():  # held, and still named (not unlinked meanwhile)
-                live.append(path.name)
-        except FileNotFoundError:
-            continue  # the owner left between the stat and the lock: no ghost is made
-    return sorted(live, key=lambda n: n.split(".")[0])
-
-
-def _key(holder: str) -> str:
-    holder = re.sub(r"\s*\(pid \d+\)", "", holder)  # a retry is another process: same place
-    return "".join(c if c.isalnum() else "_" for c in holder)[:80]
-
-
-def _parked_for(queue: Path, key: str, grace_s: float) -> Path | None:
-    """A ticket this holder parked on an earlier try, still within its grace: its place, to be
-    taken back."""
-    for path in sorted(queue.glob(f"*-{key}.parked")):
-        with contextlib.suppress(OSError):
-            if CLOCK.wall() - path.stat().st_mtime <= grace_s:
-                return path
-    return None
-
-
-class _Ticket:
-    """A waiter's place in the queue: a file it holds the flock on."""
-
-    def __init__(
-        self,
-        queue: Path,
-        holder: str,
-        grace_s: float,
-        note: tuple[str, float, str] | None = None,
-        run_id: str = "",
-    ) -> None:
-        queue.mkdir(parents=True, exist_ok=True)
-        self.note = note
-        self.run_id = run_id
-        self._retaken = False
-        key = _key(holder)
-        self.path = queue / f"{time.time_ns():020d}-{key}.ticket"
-        if (parked := _parked_for(queue, key, grace_s)) is not None:
-            # A retry takes its place back. The rename is atomic: of two retries racing for
-            # one parked ticket exactly one wins it, the other queues anew.
-            taken = queue / f"{parked.name[: -len('.parked')]}.ticket"
-            try:
-                parked.rename(taken)
-            except OSError:
-                pass
-            else:
-                self.path = taken
-                self._retaken = True  # its note was written by the earlier try
-                _beat(taken)  # young: counted live until its owner has locked it
-        self.name = self.path.name
-        self.park = False
-        self._lock = contextlib.ExitStack()
-
-    def __enter__(self) -> _Ticket:
-        # A scan that finds an unlocked ticket may hold its lock for an instant (hence LOCK_S);
-        # one younger than NEW_S is not removed, so a new owner is never lost in between.
-        if self.note is None and not self.run_id and not self._retaken:
-            self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
-        elif self._retaken:
-            self._lock.enter_context(fsio.file_lock(self.path, LOCK_S))
-            if self.run_id:
-                note = SQ.read_note(self.path)
-                note["run_id"] = self.run_id
-                with contextlib.suppress(OSError):
-                    fsio.write_in_place(self.path, json.dumps(note))
-        else:
-            # The note is written BEFORE the ticket has its public name: a scan that globs
-            # `*.ticket` the instant the file exists would read an empty note and take a waiter
-            # with a class for one without (B-suite-ticket-note-race). The flock follows the
-            # inode through the rename.
-            pending = self.path.with_name(f".{self.path.name}.new")
-            try:
-                self._lock.enter_context(fsio.file_lock(pending, LOCK_S))
-                if self.note is not None:
-                    SQ.write_note(pending, *self.note)
-                if self.run_id:
-                    note = SQ.read_note(pending) if self.note is not None else {}
-                    note["run_id"] = self.run_id
-                    fsio.write_in_place(pending, json.dumps(note))
-                pending.rename(self.path)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    pending.unlink()
-                self._lock.close()
-                raise
-        _beat(self.path)
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        with contextlib.suppress(OSError):
-            if self.park:
-                _beat(self.path)  # the grace runs from now, not from the last look
-                self.path.rename(self.path.with_suffix(".parked"))
-            else:
-                self.path.unlink()
-        self._lock.close()
-
-
 def _say_default(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
@@ -416,7 +266,7 @@ def _note_of(
     kind = klass or SQ.classify(holder, cfg.suites.class_patterns)
     cost = SQ.predicted_cost(directory, scope, keep=int(cfg.suites.cost_runs))
     cap = SQ.overdue_cap(float(wait_s) or _wait_budget(cfg), _overdue_share(cfg))
-    return (kind, cost or float(cfg.suites.default_cost_s), _key(holder), cap)
+    return (kind, cost or float(cfg.suites.default_cost_s), TK.key(holder), cap)
 
 
 def _ordered(cfg: Any, queue: Path, names: list[str]) -> list[SQ.Waiting]:
@@ -532,6 +382,42 @@ def _ticker(on_tick: Callable[[], None] | None, tick_s: float) -> Callable[[], N
     return tick
 
 
+def _forget(note: Path) -> None:
+    with contextlib.suppress(OSError):
+        note.unlink()
+
+
+@contextlib.contextmanager
+def _workers(
+    cfg: Any,
+    holder: str,
+    directory: Path,
+    wait_s: float,
+    cores: int | None,
+    say: Callable[[str], None],
+    tick: Callable[[], None],
+) -> Iterator[None]:
+    """The suite's share of the host's test workers (`workerpool`), for what is left of its wait:
+    it waits for half of what it wants. A config with no schedule has no budget to draw from."""
+    if not hasattr(cfg, "schedule"):
+        yield
+        return
+    want, asked = WK.most(cfg), CLOCK.monotonic()
+    pool = WP.draw(
+        cfg, want, holder, directory, least=(want + 1) // 2, cores=cores, wait_s=wait_s, say=say,
+        tick=tick,
+    )  # fmt: skip
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(pool)
+        except WP.PoolBusy as busy:
+            waited = CLOCK.monotonic() - asked
+            raise SuiteBusy(
+                _holders(directory, limit(cfg, cores)), waited, reason=str(busy)
+            ) from busy
+        yield
+
+
 @contextlib.contextmanager
 def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only tuning knobs
     cfg: Any,
@@ -586,17 +472,17 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
     effective_run_id = run_id or ENV.get(RUN_ID_ENV) or ""
     with contextlib.ExitStack() as stack:
         mine = _note_of(cfg, directory, holder, klass or _CLASS.get(), scope, wait)
-        ticket = stack.enter_context(_Ticket(queue, holder, grace_s, mine, effective_run_id))
+        ticket = stack.enter_context(TK.Ticket(queue, holder, grace_s, mine, effective_run_id))
         name = ticket.name
-        head_since: float | None = None  # monotonic when this waiter FIRST reached the head
-        overridden = wait_s is not None  # an explicit `wait_s` bounds the WHOLE queue wait
+        anchor = start  # what the wait is counted from: arrival, then reaching the head
+        from_queueing = wait_s is None  # an explicit `wait_s` bounds the WHOLE queue wait
         while True:
-            line = _ordered(cfg, queue, _live(queue, stale_s, grace_s, name))
+            line = _ordered(cfg, queue, TK.live(queue, stale_s, grace_s, name))
             names = [w.name for w in line]
             position = (names.index(name) + 1) if name in names else len(line) + 1
             if position == 1:
-                if head_since is None:
-                    head_since = CLOCK.monotonic()
+                if from_queueing:
+                    from_queueing, anchor = False, CLOCK.monotonic()
                 reason = watch.check()
                 if not reason and watch.running < slots_n:  # a bigger neighbour's holders count
                     try:
@@ -623,7 +509,6 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
             # #7 -> #1 is bounced the instant it gets there and the suite is lost with no test
             # run. An explicit `wait_s` override is a hard TOTAL bound (Ba5d5d63f12), so it keeps
             # the old queue-wide anchor. `waited_s` still reports the whole queueing.
-            anchor = start if overridden else (head_since if head_since is not None else start)
             if CLOCK.monotonic() - anchor >= wait:
                 ticket.park = True
                 raise SuiteBusy(
@@ -634,21 +519,19 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
                     _eta(line, name, slots_n, directory, _default_cost(cfg)),
                 )
             time.sleep(QUEUE_POLL_S)
-            _beat(ticket.path)
+            TK.beat(ticket.path)
             tick()
         # Placed: hand the place on (the ticket goes with this block), then hold.
-        note = _note(directory, slot.index)
-        now = CLOCK.wall()
         with contextlib.suppress(OSError):
             ticket.path.unlink()  # the next in line may try the slots now
-        _write_holder_note(note, holder, now, mine, effective_run_id)
-        ran_from = CLOCK.monotonic()
+        note = _note(directory, slot.index)
+        _write_holder_note(note, holder, CLOCK.wall(), mine, effective_run_id)
+        stack.callback(_forget, note)
+        left = max(0.0, wait - (CLOCK.monotonic() - anchor))
+        stack.enter_context(_workers(cfg, holder, directory, left, cores, say, tick))
+        ran_from = CLOCK.monotonic()  # the wait for workers is no part of the run's cost
         sample = SQ.SuiteSample()
-        try:
-            yield sample
-        finally:
-            with contextlib.suppress(OSError):
-                note.unlink()
+        yield sample
         if mine is not None:
             sample.record(
                 directory, scope, CLOCK.monotonic() - ran_from, keep=int(cfg.suites.cost_runs)

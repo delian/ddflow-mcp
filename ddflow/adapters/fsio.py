@@ -494,3 +494,8 @@ def ensure_ignored_dir(d: Path | str, *, comment: str = "", mode: int | None = N
         with contextlib.suppress(FileExistsError):
             atomic_write(ignore, text, mode=mode, exclusive=True)
     return d
+
+
+def refresh(path: Path) -> None:
+    """Set ``path``'s times to now; `FileNotFoundError` when it is gone (`Path.touch` makes it)."""
+    os.utime(path)
