@@ -653,6 +653,8 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
                 time.sleep(0.02)
 
     def typed() -> bool:  # again each time: raw mode discards what came before it
+        if done.is_set():
+            return True  # `attach` is over: type no more
         os.write(user_master, b"abc\r")
         done.wait(0.5)
         return b"got abc" in seen
@@ -683,7 +685,8 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
         )
     finally:
         done.set()  # also when attach raises: the threads must end
-    threads[1].join()  # before its terminal is closed
+        threads[1].join(70)  # before its terminal is closed
+    assert not threads[1].is_alive()
     assert got.ok and got.reason == "detached", got
     assert b"got abc" in seen
     until(lambda: not CL.status(sock, 5).status["writer"], "the writer lease to free")
