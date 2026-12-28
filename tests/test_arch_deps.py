@@ -286,7 +286,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.waits",
         "ddflow.services.workermcp",
         "ddflow.services.workers",
-        "ddflow.surfaces.cli",
         "ddflow.surfaces.cli_pipe",
         "ddflow.surfaces.commands.reporting",
         "ddflow.surfaces.commands.setup",

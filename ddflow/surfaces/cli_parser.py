@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import sys
 from collections.abc import Callable, Iterator
 from importlib import import_module
 from pathlib import Path
 
+from ..adapters.env import DEFAULT as ENV
 from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
@@ -151,7 +151,7 @@ def _cli_vocabulary(parser: argparse.ArgumentParser) -> tuple[set[str], set[str]
 
 def named_project(args: argparse.Namespace) -> str:
     """The project the caller named with `--repo` or DDFLOW_REPO, "" for none."""
-    return getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or ""
+    return getattr(args, "repo", None) or ENV.get("DDFLOW_REPO") or ""
 
 
 @contextlib.contextmanager
@@ -251,9 +251,7 @@ def _remember_command(
     """DX-command-log: record this command (argv shape + exit code + stderr tail) in the
     git-ignored .ddflow/local/cmdlog.jsonl, so a repro bundle can list the last N."""
     try:
-        root = repo_root(
-            Path(getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd())
-        )
+        root = repo_root(Path(named_project(args) or Path.cwd()))
     except GitError:
         try:
             root = repo_root(Path.cwd())
@@ -286,7 +284,7 @@ def _needs_everything(args: argparse.Namespace, repo: Path) -> bool:
 
 
 def _repo(args: argparse.Namespace) -> Path:
-    start = Path(args.repo or os.environ.get("DDFLOW_REPO") or Path.cwd())
+    start = Path(named_project(args) or Path.cwd())
     try:
         return repo_root(start)
     except GitError:  # not in a git repository: the directory itself, as `context.where_called`
