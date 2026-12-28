@@ -232,8 +232,8 @@ def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiti
         return False
     if suite_of(repo, cfg).runner is None:
         return False
+    mark_home(repo)  # first: a request whose home is not known would be started by no merge
     store_for(repo).add(D.Request(item, sha, now))
-    mark_home(repo)
     return True
 
 
@@ -250,8 +250,8 @@ def mark_home(repo: Path) -> None:
 
 
 def own_checkout(repo: Path) -> bool:
-    """Whether a merge made in THIS checkout awaits, or awaited, the run: only there may a read start
-    it (B-read-starts-whole-suite-via-tick)."""
+    """Whether a merge made in THIS checkout awaits, or awaited, the run: only there may an automatic
+    tick start it (B-read-starts-whole-suite-via-tick)."""
     try:
         said = fsio.read_text(Path(repo) / ".ddflow" / "local" / HOME, encoding="utf-8")
     except (OSError, ValueError):

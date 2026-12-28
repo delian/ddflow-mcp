@@ -94,6 +94,17 @@ def test_a_clone_that_rebuilt_the_request_starts_nothing(repo, due):
     assert due == []
 
 
+def test_a_merge_whose_home_cannot_be_noted_leaves_no_request_and_says_so(repo, due):
+    """Its message is that the request was not recorded: so it is not."""
+    home = repo / ".ddflow" / "local" / DR.HOME
+    home.unlink()
+    home.mkdir()
+    said: list[str] = []
+    DR.tick_after_merge(repo, Config.load(repo), "T2", "b" * 40, 2.0, said.append)
+    assert "NOT recorded" in said[0] and due == [], said
+    assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
+
+
 def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
     """An external cron on a machine that only tests asked for it."""
     (repo / ".ddflow" / "local" / DR.HOME).unlink()
