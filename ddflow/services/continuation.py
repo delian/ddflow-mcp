@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -489,11 +489,11 @@ def gather(
 
 
 def unfinished(
-    repo: Path, cfg: Config, st: Any, *, agent: str, sub: str, harness: str, guard: bool,
+    repo: Path, cfg: Config, st: Any, *, agent: str, sub: str, named: Collection[str], harness: str, guard: bool,
     events: Sequence[Event],
 ) -> tuple[C.Inputs, SessionState]:  # fmt: skip
     """What `core.continuation.ask_unfinished` needs of the lane ``agent``, which is the subagent
-    ``sub``: the items it holds, without those it was asked about before (`SessionState.offers` of
+    ``sub``: the items it holds and ``named`` itself, without those it was asked about before (`SessionState.offers` of
     the subagent's own state), those a live gate run or a job of its own works on and those whose claim is
     queued behind another's files."""
     session = load_state(repo, sub_state(sub))
@@ -502,7 +502,8 @@ def unfinished(
     held = tuple(
         i
         for i in _held(st, cfg, agent)
-        if i not in session.offers
+        if i in named
+        and i not in session.offers
         and i not in queued
         and not since(i)
         and not jobwait.own_live_jobs(st.jobs, i, agent)

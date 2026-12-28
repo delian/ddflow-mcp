@@ -185,7 +185,8 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
 def _ask_unfinished(repo: Path, p, plan, *, dry_run: bool) -> str:
     """What a stopping subagent is asked about its unfinished item, "" for nothing
     (`[continuation] unfinished_lane`). It is that lane whose name it claimed its lease with
-    (`hook_callers`); a subagent with no such name is let go. That it was asked is kept before the
+    (`hook_callers`), and is asked only about an item that it named itself in a claim or a renewal; a
+    subagent with no such name is let go. That it was asked is kept before the
     question goes out: where it cannot be kept, nothing is asked."""
     h = HR.get(plan.harness)
     mech = h.continuation if h is not None else None
@@ -193,13 +194,16 @@ def _ask_unfinished(repo: Path, p, plan, *, dry_run: bool) -> str:
         return ""
     cfg = Config.load(repo)
     sub = HC.sub_id(p.raw)
-    if cfg.continuation.unfinished_lane == "off" or not (lane := HC.name_of(repo, sub)):
+    if cfg.continuation.unfinished_lane == "off" or not HC.name_of(repo, sub):
+        return ""
+    lane, named = HC.named_items(repo, sub)
+    if lane != HC.name_of(repo, sub):  # kept by a ddflow that did not know of items
         return ""
     log = ID.open_log(repo, cfg, lane, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))[0]
     events = log.read_all()
     guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
     inp, session = CS.unfinished(
-        repo, cfg, fold(events, strict=False), agent=lane, sub=sub, harness=plan.harness,
+        repo, cfg, fold(events, strict=False), agent=lane, sub=sub, named=named, harness=plan.harness,
         guard=guard, events=events,
     )  # fmt: skip
     if session.broken:  # it may hold that this lane was asked

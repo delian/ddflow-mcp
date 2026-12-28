@@ -154,6 +154,41 @@ def test_a_lane_whose_own_job_runs_is_let_go(proj, monkeypatch):
     assert "block" in reply()
 
 
+def test_a_refused_claim_makes_no_other_item_its_own(proj):
+    """`--agent lane-a claim B-1`, which lane-b holds: refused. L-1 is not this subagent's work,
+    though it is held under the name that it used."""
+    run_cli(proj, "task", "add", "B-1", "--title", "other", "--globs", "src/z/*.py")
+    assert run_cli(proj, "claim", "B-1", "--no-worktree", agent="lane-b")[0] == 0
+    assert run_cli(proj, "claim", "B-1", "--no-worktree", agent=LANE)[0] != 0
+    HC.learn(proj, "sub-9", f"ddflow --agent {LANE} claim B-1")
+    assert ends(proj, "sub-9")[0] == {}
+    assert ends(proj)[0]["decision"] == "block", "the lane itself is still asked"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"ddflow --agent {LANE} heartbeat L-1",
+        f"cd /x && ddflow --agent={LANE} claim L-1 --no-worktree --note 'go on'",
+        f"ddflow --agent {LANE} --repo /x claim --note n L-1",
+    ],
+)
+def test_the_item_is_read_from_a_claim_or_a_renewal_however_written(proj, line):
+    HC.learn(proj, "sub-3", line)
+    assert "L-1" in ends(proj, "sub-3")[0]["reason"]
+
+
+def test_a_renewal_that_names_no_item_is_not_enough(proj):
+    HC.learn(proj, "sub-4", f"ddflow --agent {LANE} heartbeat")
+    assert HC.name_of(proj, "sub-4") == LANE and ends(proj, "sub-4")[0] == {}
+
+
+def test_what_an_older_ddflow_kept_of_a_subagent_names_no_item(proj):
+    kept = proj / ".ddflow" / "local" / HC.NAME
+    kept.write_text(json.dumps({"sub-5": LANE}))
+    assert HC.name_of(proj, "sub-5") == LANE and ends(proj, "sub-5")[0] == {}
+
+
 def test_the_other_lanes_item_is_not_its_own(proj):
     HC.learn(proj, "sub-2", "ddflow --agent lane-b claim L-9")
     assert ends(proj, "sub-2")[0] == {}
@@ -163,6 +198,7 @@ def test_another_item_of_the_same_lane_is_asked_for_too(proj):
     assert ends(proj)[0]
     run_cli(proj, "task", "add", "L-2", "--title", "more", "--globs", "src/y/*.py")
     assert run_cli(proj, "claim", "L-2", "--no-worktree", agent=LANE)[0] == 0
+    HC.learn(proj, "sub-1", f"ddflow --agent {LANE} claim L-2")
     assert "L-2" in ends(proj)[0]["reason"]
     assert ends(proj)[0] == {}
 
