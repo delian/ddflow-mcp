@@ -4,7 +4,9 @@ the reader. Counted, not timed."""
 
 from __future__ import annotations
 
+import os
 import random
+import time
 
 import pytest
 
@@ -171,6 +173,44 @@ def test_a_step_of_a_lane_nobody_here_launched_reads_no_shard_from_its_start(
     cost.update(NOTHING)  # that append may read the log for itself
     assert _push(repo) == "" and cost == NOTHING
     assert asked and all(all(marks.values()) for marks in asked)
+
+
+def test_steps_of_strangers_go_on_costing_nothing(repo, clock, cost):
+    """What the cursor knows of the reader's lanes outlives a look that finds nothing."""
+    _started(repo, cost)
+    worker = EventLog(repo, "worker")
+    worker.append("task.updated", "T1", {"title": "x"})
+    _push(repo)
+    for n in range(5):
+        worker.append(("item.started", "item.completed")[n % 2], "T1", {})
+        cost.update(NOTHING)
+        assert _push(repo) == "" and cost == NOTHING, n
+
+
+def test_a_time_that_is_trusted_moves_with_any_later_write(repo, monkeypatch):
+    """On a file system of whole seconds, and with the old mtime put back."""
+    real, wall = HD._written_at, HD.CLOCK.wall()
+    monkeypatch.setattr(HD, "_written_at", lambda p: [float(int(t)) for t in real(p)])
+    log, lead = EventLog(repo, "other"), EventLog(repo, "lead")
+    log.append("task.added", "T1", {"title": "one"})
+    sizes = HD._sizes(lead)
+    assert HD._shards_now(lead, sizes, SN.Seen())["other.jsonl"][1] == [], "just written"
+
+    class Later:
+        @staticmethod
+        def wall():
+            return wall + 60
+
+    monkeypatch.setattr(HD, "CLOCK", Later)
+    kept = HD._shards_now(lead, sizes, SN.Seen())
+    was = kept["other.jsonl"][1]
+    assert was, "old enough to be trusted"
+    cur = SN.Seen(mark=1, sizes=sizes, extra={"shards": kept})
+    assert HD._appended(lead, cur, sizes) == []
+    time.sleep(1.1)  # the next second of that file system
+    log.shard.write_bytes(log.shard.read_bytes().replace(b'"one"', b'"two"'))
+    os.utime(log.shard, (was[0], was[0]))
+    assert HD._appended(lead, cur, sizes) is None
 
 
 @pytest.mark.parametrize("ends", [None, "x", {"other.jsonl": "x"}, {"other.jsonl": [1, [], "y"]}])
