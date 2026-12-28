@@ -16,7 +16,7 @@ import math
 import shlex
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -384,18 +384,30 @@ def _deadline_s(cfg: Any) -> float:
     return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
-#: Claims of runs that ended in this process and could not be given back: a server lives on, its run
-#: does not.
-_LEFT: dict[str, dict[str, Any]] = {}  # by marker: the last one is the only one it can hold
+#: Held (an OS file lock) by a run made in a command's or server's own process for as long as it
+#: runs: the claim names a process that may live on, the lock ends with the run in any case.
+RUN_HELD = "deferred.run.held"
 
 
-def _running(marker: Path, cfg: Any, now: float) -> str:
+def _over(claim: Mapping[str, Any], marker: Path, mine: bool) -> bool:
+    """Whether the run of ``claim`` ended and only its claim was left behind: nobody holds `RUN_HELD`
+    any more, or the caller got it (``mine``)."""
+    if mine or not claim.get("held"):
+        return bool(claim.get("held"))
+    try:
+        with file_lock(marker.with_name(RUN_HELD), 0):
+            return True
+    except (OSError, LockTimeout):
+        return False
+
+
+def _running(marker: Path, cfg: Any, now: float, mine: bool = False) -> str:
     """Which run holds ``marker`` ("" for none). Asked with its lock held."""
     held = read_claim(marker)
     if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
         return "not started: the claim marker cannot be read"
     held = held or {}
-    if held != _LEFT.get(str(marker)) and claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+    if claim_live(held, now=now, deadline_s=_deadline_s(cfg)) and not _over(held, marker, mine):
         return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
     return ""
 
@@ -405,9 +417,9 @@ def _running(marker: Path, cfg: Any, now: float) -> str:
 CLAIM_ENV = "DDFLOW_DEFERRED_CLAIM"
 
 
-def _claim_of(pid: int, now: float, token: str = "") -> str:
+def _claim_of(pid: int, now: float, **more: Any) -> str:
     row = {"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)}
-    return json.dumps({**row, "token": token} if token else row)
+    return json.dumps({**row, **more})
 
 
 def _take(marker: Path, lock: Path, wait_s: float, cfg: Any, now: float, mine: str) -> tuple:
@@ -416,7 +428,7 @@ def _take(marker: Path, lock: Path, wait_s: float, cfg: Any, now: float, mine: s
     with file_lock(lock, wait_s):
         held = read_claim(marker) or {}
         given = bool(token) and held.pop("token", "") == token
-        other = "" if given else _running(marker, cfg, now)
+        other = "" if given else _running(marker, cfg, now, bool(json.loads(mine).get("held")))
         if not other:  # a word given is used up: what this run starts inherits it
             atomic_write(marker, json.dumps(held) if given else mine)
     return other, given
@@ -426,33 +438,28 @@ def _take(marker: Path, lock: Path, wait_s: float, cfg: Any, now: float, mine: s
 def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
     """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
     detached run was given its claim by `start_if_due` (`CLAIM_ENV`), which ends with its process. A
-    claim that cannot be given back holds nobody up (`_LEFT`), and the result stands."""
+    claim that cannot be given back holds nobody up (`_over`), and the result stands."""
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
-    if ENV.get(
-        CLAIM_ENV
-    ):  # its launcher holds the lock until the claim names it, and has announced it:
-        wait_s = max(
-            wait_s, float(Config().ci.suite_queue_grace_s)
-        )  # at least the default, even for 0
+    if ENV.get(CLAIM_ENV):
+        # its launcher holds the lock until the claim names it, and has announced it: 0 is no wait
+        wait_s = max(wait_s, float(Config().ci.suite_queue_grace_s))
     mine = _claim_of(proc.current_pid(), now)
-    try:
-        other, given = _take(marker, lock, wait_s, cfg, now, mine)
-    except (OSError, LockTimeout) as err:
-        other, given = f"not started: the claim could not be taken ({err})", False
-    try:
-        yield other
-    finally:
-        if not other and not given:
-            try:
-                with file_lock(lock, wait_s):
-                    held = read_claim(marker)
-                    if held == json.loads(mine):
+    with ExitStack() as running:
+        try:
+            with suppress(LockTimeout):  # another run holds it: its claim says which
+                running.enter_context(file_lock(marker.with_name(RUN_HELD), 0))
+                mine = _claim_of(proc.current_pid(), now, held=True)
+            other, given = _take(marker, lock, wait_s, cfg, now, mine)
+        except (OSError, LockTimeout) as err:
+            other, given = f"not started: the claim could not be taken ({err})", False
+        try:
+            yield other
+        finally:
+            if not other and not given:
+                with suppress(OSError, LockTimeout), file_lock(lock, wait_s):
+                    if read_claim(marker) == json.loads(mine):
                         fsio.unlink(marker, missing_ok=True)
-            except (OSError, LockTimeout):
-                held = None
-            if held is None:  # not known to be gone (an unreadable marker reads as none)
-                _LEFT[str(marker)] = json.loads(mine)
 
 
 def start_if_due(
@@ -494,7 +501,7 @@ def start_if_due(
         except (OSError, RuntimeError):
             fsio.unlink(marker, missing_ok=True)
             raise
-        atomic_write(marker, _claim_of(pid, now, token))
+        atomic_write(marker, _claim_of(pid, now, token=token))
 
     return f"started (pid {pid}): {why}"
 
@@ -539,10 +546,9 @@ def tick_after_merge(
     spawn: Callable[..., int] | None = None,
     *,
     awaiting: bool = True,
-) -> str:
+) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
-    slot is idle; what that came to ("" when nothing was asked). Never raises and never blocks: it
-    rides a merge."""
+    slot is idle. Never raises and never blocks: it rides a merge."""
     lost: list[Exception] = []
     if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting, on_error=lost.append):
         if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
@@ -551,9 +557,12 @@ def tick_after_merge(
                 "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate, or "
                 "from its deferred_run record when its ci did not run"
             )
-        return ""
+        return
     try:
-        did = start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
+        say(
+            "deferred whole-suite run: "
+            + start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
+        )
     except (
         OSError,
         RuntimeError,
@@ -563,9 +572,7 @@ def tick_after_merge(
         AttributeError,
         LockTimeout,
     ) as err:
-        did = f"not started ({err})"
-    say(f"deferred whole-suite run: {did}")
-    return did
+        say(f"deferred whole-suite run: not started ({err})")
 
 
 def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) -> int:

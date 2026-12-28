@@ -82,12 +82,6 @@ def _notice(repo: Path, what: str) -> str:
     )
 
 
-def started(repo: Path, *did: str) -> dict[str, str]:
-    """``deferred_run`` for the outcome of a command one of whose starts (``did``) began a run."""
-    told = next(filter(None, (_notice(repo, d) for d in did)), "")
-    return {"deferred_run": told} if told else {}
-
-
 #: The automatic calls that may start the whole-suite run: what changed main, never a read
 #: (operator, Q57a9ffb8ff: "Only merges, completions, commands").
 STARTERS = ("merge", "complete")
@@ -161,25 +155,23 @@ def lazy(
     agent: str = "",
     loaded: tuple[EventLog, Config, State] | None = None,
     dry_run: bool = False,
-) -> dict[str, str]:
+) -> None:
     """The automatic call: tick if `[scheduler].tick = lazy`, a tick could do something and this
     machine's throttle allows it (never on a ``dry_run``). Never raises; a caller that holds its (log, config, state) passes
     them so nothing is folded again: the tick then judges from that load whether anything is due,
-    without changing it, and reads the log only to act. What the caller's outcome has to say of it:
-    ``deferred_run`` when it started the whole-suite run (also on stderr, which an MCP client never
-    sees)."""
-    did: list[str] = []
+    without changing it, and reads the log only to act. A whole-suite run it started is
+    said on stderr."""
     try:
         if dry_run or not (Path(repo) / ".ddflow").is_dir():
-            return {}
+            return
         log, cfg, st = loaded or _load(repo, agent)
         DR.rebuild_if_on(cfg, DR.store_for(repo), st.items, now=CLOCK.wall())  # a lost store
         if cfg.scheduler.tick != "lazy":
-            return {}
+            return
         for name in AUTOMATIC:  # each starts its own work detached and never raises
             AUTOMATIC[name](Path(repo), cfg, st, log)
         if not _worth_ticking(Path(repo), cfg, st, via):
-            return {}
+            return
         events = events_of(st)
         held = None if events is None else ST.Loaded(log, st, events)
         env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via, loaded=held)
@@ -189,7 +181,6 @@ def lazy(
             env.deadline = ctx.deadline
             with log_view():  # its own, in the tick's thread: opened by the first stage that acts
                 rep = ST.run(env)
-            did.append(rep.stages.get("deferred", ""))
             if rep.stopped == ST.SPENT:
                 ctx.told_to_stop = True
             return f"{len(rep.rows)} row(s)" + (f"; stopped: {rep.stopped}" if rep.stopped else "")
@@ -201,8 +192,6 @@ def lazy(
             mono=CLOCK.monotonic,
         )
         if _may_start(repo, via):  # not held back by the tick's budget
-            did.append(DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall()))
-            _tell(repo, did[-1])
+            _tell(repo, DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall()))
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
-    return started(repo, *did)

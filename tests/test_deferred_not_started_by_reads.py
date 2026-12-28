@@ -6,24 +6,24 @@ holds by hand too."""
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 from _cli_helpers import run_cli_here
 from _templates import installed_project
 from conftest import run_cli
-from helpers import git
 from test_main_deferred_full_ci import _suite_repo
 
 from ddflow.adapters import proc
 from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.api import cirun
 from ddflow.api import schedule_tick as TICK
-from ddflow.api.lifecycle import merge
 from ddflow.config import Config
 from ddflow.services import deferred as D
 from ddflow.services.ci import deferred_run as DR
-from ddflow.services.gates import deferred_outcome as DO
 
 
 @pytest.fixture
@@ -80,29 +80,11 @@ def test_the_read_commands_start_none(repo, due, monkeypatch, argv):
 
 
 def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
-    told = TICK.lazy(repo, via="complete")
+    TICK.lazy(repo, via="complete")
     assert len(due) == 1
     said = capsys.readouterr().err
-    assert told["deferred_run"] in said, "an MCP client reads the outcome, not stderr"
-    assert TICK.lazy(repo, via="complete") == {}, "the next one has nothing to say"
     assert "whole-suite run" in said and str(proc.current_pid()) in said, said
     assert DR.RUN_LOG in said and "DDFLOW_SCHEDULER_TICK=off" in said
-
-
-def test_a_merge_that_starts_the_run_itself_says_so_in_its_outcome(repo, due, monkeypatch):
-    """Not through the tick, which finds that run going: with no one reading the progress lines."""
-    monkeypatch.setenv("DDFLOW_SCHEDULER_TICK", "off")
-    monkeypatch.setattr(DO, "leaves_suite_to_run", lambda it: True)
-    for argv in (("task", "add", "T2", "--title", "t", "--globs", "a.txt"), ("claim", "T2")):
-        code, out, err = run_cli_here(repo, *argv)
-        assert code == 0, out + err
-    tree = repo / ".ddflow" / "worktrees" / "T2"
-    (tree / "a.txt").write_text("a\n", encoding="utf-8")
-    git(tree, "add", "a.txt")
-    git(tree, "commit", "-qm", "a")
-    merged = merge(repo, "T2")
-    assert merged.ok and len(due) == 1, merged
-    assert DR.RUN_LOG in merged.data["deferred_run"], merged.data
 
 
 def test_the_switch_it_names_keeps_one_command_from_starting_anything(repo, due, monkeypatch):
@@ -150,6 +132,26 @@ def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
     (repo / ".ddflow" / "local" / DR.HOME).unlink()
     out = TICK.schedule_tick(repo)
     assert out.ok and len(due) == 1, out
+
+
+def _asked_elsewhere(repo) -> str:
+    """What another process, which knows only the files, is told of a run going on."""
+    say = (
+        "import sys, time; from pathlib import Path\n"
+        "from ddflow.config import Config; from ddflow.services.ci import deferred_run as DR\n"
+        "repo = Path(sys.argv[1]); cfg = Config.load(repo); cfg.ci.suite_queue_grace_s = 0\n"
+        "with DR.claimed(repo, cfg, now=time.time()) as other: print(other)\n"
+    )
+    env = {**ENV.snapshot(), "PYTHONPATH": str(Path(DR.__file__).resolve().parents[3])}
+    got = proc.capture([sys.executable, "-c", say, str(repo)], timeout=120, cwd=repo, env=env)
+    assert got.unwrap().returncode == 0, got.stderr
+    return got.stdout.strip()
+
+
+def test_another_process_is_told_of_a_run_by_hand_while_it_runs(repo, due):
+    with DR.claimed(repo, Config.load(repo), now=CLOCK.wall()) as other:
+        assert other == "" and f"running (pid {proc.current_pid()}" in _asked_elsewhere(repo)
+    assert _asked_elsewhere(repo) == ""
 
 
 def _claim(repo, pid: int, at: float, **more) -> None:
@@ -209,7 +211,12 @@ def test_the_detached_run_waits_for_its_launcher_whatever_the_queue_setting(repo
     cfg.ci.suite_queue_grace_s = 0
     waits: list[float] = []
     real = DR.file_lock
-    monkeypatch.setattr(DR, "file_lock", lambda at, wait: waits.append(wait) or real(at, wait))
+
+    def lock(at, wait):
+        waits.extend([wait] if Path(at).name != DR.RUN_HELD else [])
+        return real(at, wait)
+
+    monkeypatch.setattr(DR, "file_lock", lock)
     with DR.claimed(repo, cfg, now=CLOCK.wall()) as other:
         assert other == "" and waits == [Config().ci.suite_queue_grace_s] != [0]
     monkeypatch.delenv(DR.CLAIM_ENV)
@@ -247,8 +254,7 @@ def test_a_claim_that_cannot_be_given_back_hides_no_result(repo, due, monkeypatc
     assert out.data["ran"] and out.data["state"] == "passed", out
     monkeypatch.undo()
     assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists(), "the claim is still there"
-    with DR.claimed(repo, Config.load(repo), now=CLOCK.wall()) as other:
-        assert other == "", "and holds up no later run of this process"
+    assert _asked_elsewhere(repo) == "", "and holds up no later run, whoever asks"
 
 
 def test_a_claim_that_cannot_be_read_when_the_run_ends_holds_up_no_later_one(
@@ -261,8 +267,7 @@ def test_a_claim_that_cannot_be_read_when_the_run_ends_holds_up_no_later_one(
         monkeypatch.setattr(DR, "read_claim", lambda _marker: None)
     monkeypatch.undo()
     assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
-    with DR.claimed(repo, cfg, now=CLOCK.wall()) as other:
-        assert other == ""
+    assert _asked_elsewhere(repo) == ""
 
 
 def test_the_request_store_is_what_it_was(repo, due):
