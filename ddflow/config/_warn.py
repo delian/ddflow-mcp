@@ -63,7 +63,7 @@ def _warn_unknown(
     # How to catch up depends on how this ddflow is installed: a checkout merges main.
     fix = "merge main into this tree" if CV.is_source_tree() else CV.upgrade_advice(kind="index")
     if outrun():
-        fix = "this process started before the code here changed, and the next one reads it"
+        fix = "this process started before the code or config here changed, and the next one reads both"
     _say(
         f"{root / '.ddflow'}/config.toml or local/config.toml sets "
         f"{'. It sets '.join(what)}. (This ddflow: {_CODE_TREE}.) The config is newer "

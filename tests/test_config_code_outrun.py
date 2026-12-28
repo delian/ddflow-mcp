@@ -12,6 +12,7 @@ import pytest
 
 import ddflow
 from ddflow.adapters import proc
+from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.config_sections import _loaded as TREE
 
@@ -27,8 +28,8 @@ root, code, config = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 Config.load(root)
 lease = root / "ddflow/config_sections/lease.py"
 if code:
-    lease.write_text(lease.read_text() + code)
-(root / ".ddflow/config.toml").write_text(config)
+    lease.write_text(lease.read_text(encoding="utf-8") + code, encoding="utf-8")
+(root / ".ddflow/config.toml").write_text(config, encoding="utf-8")
 cfg = Config.load(root)
 print(cfg.lease.ttl_s, cfg.unknown_knobs)
 """
@@ -46,9 +47,17 @@ def tree(tmp_path) -> Path:
     return root
 
 
+def _python(tree: Path, *argv: str) -> proc.Captured:
+    """A process of ``tree``'s code, with this system's environment and none of ddflow's settings."""
+    env = {k: v for k, v in ENV.snapshot().items() if not k.startswith("DDFLOW_")}
+    argv = (sys.executable, "-c", *argv)
+    return proc.capture(
+        [*argv], timeout=120, cwd=tree, env={**env, "PYTHONPATH": str(tree)}
+    ).unwrap()
+
+
 def _merged(tree: Path, code: str, config: str) -> proc.Captured:
-    argv = [sys.executable, "-c", PROCESS, str(tree), code, config]
-    return proc.capture(argv, timeout=120, cwd=tree, env={"PYTHONPATH": str(tree)}).unwrap()
+    return _python(tree, PROCESS, str(tree), code, config)
 
 
 def test_a_process_survives_the_merge_of_a_new_knob(tree):
@@ -59,16 +68,22 @@ def test_a_process_survives_the_merge_of_a_new_knob(tree):
     assert "lease.from_the_merge" in got.stderr and "started before" in got.stderr, "it says so"
 
 
-def test_a_typo_is_refused_while_the_code_is_what_it_was(tree):
-    got = _merged(tree, "", "[lease]\nttl_s = 78\nttl_secs = 1\n")
+def test_so_it_does_when_the_config_arrives_before_the_code(tree):
+    got = _merged(tree, "", "[lease]\nttl_s = 78\nfrom_the_merge = true\n")
+    assert got.returncode == 0 and got.stdout == "78 ['lease.from_the_merge']\n", got.stderr
+
+
+def test_a_process_that_starts_with_a_typo_refuses_it(tree):
+    typo = "[lease]\nttl_s = 78\nttl_secs = 1\n"
+    (tree / ".ddflow" / "config.toml").write_text(typo, encoding="utf-8")
+    got = _merged(tree, "", typo)
     assert got.returncode != 0 and "unknown knob 'lease.ttl_secs'" in got.stderr
 
 
 def test_the_code_is_stamped_before_any_section_is_imported(tree):
     """A merge that ends while the sections are being imported is seen, too, whoever imports them."""
     say = "import sys, ddflow.config_sections as S; print(*[n for n in sys.modules if n.startswith(S.__name__ + '.')])"
-    argv, env = [sys.executable, "-c", say], {"PYTHONPATH": str(tree)}
-    got = proc.capture(argv, timeout=120, cwd=tree, env=env).unwrap()
+    got = _python(tree, say)
     assert got.stdout.split()[:1] == ["ddflow.config_sections._loaded"], got.stderr
 
 
@@ -82,6 +97,9 @@ class _Files:
 
     def __truediv__(self, _name: str) -> _Files:
         return self
+
+    def glob(self, _pattern: str) -> list[_Files]:
+        return [self]
 
     def stat(self) -> NS:
         return self._stat

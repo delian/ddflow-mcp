@@ -55,8 +55,8 @@ def _is_code_tree(root: Path) -> bool:
     shell's 0.2.11). The file and the code are then NOT one commit -- an unknown knob is
     the newer release's, not a typo -- so it must be reported, not raised. Only an EQUAL
     declared and running version stands for "one commit"; ANY mismatch (in practice: the
-    running code outlived the tree) is not that commit, and greys the knob. So does code that
-    changed on disk under the same version (`outrun`).
+    running code outlived the tree) is not that commit, and greys the knob. So does code or
+    config that changed on disk since this process started (`outrun`).
 
     ``_CODE_TREE`` is read from `ddflow.config` at call time, not this module's copy, so
     a monkeypatch of ``ddflow.config._CODE_TREE`` (which re-exports the value from here)
