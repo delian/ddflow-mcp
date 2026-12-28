@@ -11,15 +11,17 @@ import re
 
 #: Text about a test that ran out of time, in the words of the common runners and of people.
 _TIME = re.compile(
-    r"\b(?:time[ds]?[ -]?outs?|timeout(?:error|exception|expired)|time limit|deadline exceeded|too slow)\b",
+    r"\b(?:time[ds]?[ -]?outs?|timeout(?:error|exception|expired)s?|time limit|deadline exceeded|too slow)\b",
     re.I,
 )
 
 #: A test's id or name, a file: it may hold any word.
 _ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b|\b\w*_\w+")
 
-#: What a failure quotes is a value it compared, not what happened to the test.
-_QUOTED = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`\n]*`""")
+#: A failure that says so first compared two values: whatever it quotes, the test gave a wrong answer.
+_COMPARED = re.compile(r"\s*(?:E\s+)?(?:\w*Assertion\w*|assert)\b", re.I)
+#: Quoted text in any other failure is a value too.
+_QUOTED = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`\n]*`""")
 
 
 def _of_time(text: str) -> bool:
@@ -28,4 +30,7 @@ def _of_time(text: str) -> bool:
 
 def another_kind(bug_text: str, failure: str) -> bool:
     """Is exactly one of the two about running out of time? An unknown ``failure`` ("") is no other kind."""
-    return bool(failure) and _of_time(bug_text) != _of_time(_QUOTED.sub(" ", failure))
+    if not failure:
+        return False
+    timed = not _COMPARED.match(failure) and _of_time(_QUOTED.sub(" ", failure))
+    return _of_time(bug_text) != timed

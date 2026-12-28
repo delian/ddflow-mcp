@@ -58,6 +58,7 @@ def test_a_word_in_a_tests_name_says_nothing_about_its_failure():
         ("test_timeout: expected 2, got 3", False),
         ("it reports the wrong time output", False),
         ("two timeouts under load", True),
+        ("two TimeoutErrors under load", True),
         ("subprocess.TimeoutExpired after 5 s", True),
         ("panic: test timed out after 10m0s", True),
         ("Exceeded timeout of 5000 ms for a test.", True),
@@ -66,6 +67,18 @@ def test_a_word_in_a_tests_name_says_nothing_about_its_failure():
 def test_what_reads_as_running_out_of_time(text, timed):
     """pytest, Python, Go and Jest say it in their own words; a name or a longer word does not."""
     assert another_kind(text, ASSERTION) is timed
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        r"AssertionError: assert 'it\'s timed out' == 'ok'",
+        "E   assert wait() == timeout",
+        r"""ValueError: got "a \"timeout\" value" for x""",
+    ],
+)
+def test_a_value_that_speaks_of_a_timeout_is_no_timeout(failure):
+    assert another_kind(SLOW_BUG, failure)
 
 
 def test_the_real_failure_gets_a_bug_of_its_own_linked_to_the_other(repo, named):
