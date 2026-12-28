@@ -314,7 +314,8 @@ def build_if_missing(repo: Path) -> str:
     held only to apply what came meanwhile. Returns `BUILDING` when it timed out, so the caller
     refuses rather than allows unchecked; "" otherwise, also when it could not be written (not a
     ddflow project, the knob off, a store that cannot be written): the guard then says it did not
-    check. A stale or newer file is left as it is. Never raises.
+    check. A stale or newer file is left as it is. Any other error reaches the hook, which allows the
+    call and says so.
 
     Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold),
     `infra.fsio.file_lock` and the snapshot store `apply` writes; this function is in the service
@@ -326,7 +327,7 @@ def build_if_missing(repo: Path) -> str:
         log = EventLog(repo, "", lock_timeout_s=cfg.lease.acquire_timeout_s, log_cfg=cfg.log)
         if not log.dir.parent.is_dir():  # no `.ddflow`: nothing of ours to guard
             return ""
-    except Exception:  # nothing was being built yet: a check that could not run
+    except (OSError, ValueError):  # nothing was being built yet: a check that could not run
         return ""
     try:
         lock = H.path_of(repo).with_suffix(".build.lock")
@@ -340,7 +341,7 @@ def build_if_missing(repo: Path) -> str:
                         apply(log, "", "", {}, "", built=built)
     except TimeoutError:
         return BUILDING
-    except Exception:
+    except (OSError, ValueError):
         return ""
     return ""
 

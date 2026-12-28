@@ -1,2 +1,2 @@
-bytes = 3499
+bytes = 3582
 reason = "the edit guard builds a missing lease snapshot so an edit needs a claim from the first one"
