@@ -14,7 +14,6 @@ from ...core.model import Item, State
 from .. import gate_accept as GA
 from ..gates import deferred_outcome as DO
 
-
 #: One rule with `gate status`: what a completion excuses is not the next step either.
 deferred_ci_settles = DO.settled_by_run
 
