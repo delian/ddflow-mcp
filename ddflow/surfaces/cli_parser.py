@@ -252,10 +252,10 @@ def _remember_command(
     git-ignored .ddflow/local/cmdlog.jsonl, so a repro bundle can list the last N."""
     try:
         root = repo_root(Path(named_project(args) or Path.cwd()))
-    except GitError:
+    except (GitError, OSError):  # OSError: a directory that is gone
         try:
             root = repo_root(Path.cwd())
-        except GitError:
+        except (GitError, OSError):
             # Neither the target nor the current directory is a git repository: there is no
             # repo-local command log to append to, and writing one would leave a stray
             # `.ddflow/` behind in a plain directory (Bd7c147dfb9).

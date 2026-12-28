@@ -1,2 +1,2 @@
-bytes = 14626
+bytes = 14685
 reason = "The parser no longer imports the handlers: a table of names, a light start, a test with a ceiling per command."

@@ -13,7 +13,9 @@ import importlib
 import pkgutil
 from pathlib import Path
 
-from ddflow.surfaces import cli, parsers
+import pytest
+
+from ddflow.surfaces import cli, cli_parser, parsers
 from ddflow.surfaces.parsers import REGISTER_ORDER
 
 CLI = Path(cli.__file__)
@@ -65,3 +67,17 @@ def test_each_subcommand_comes_from_exactly_one_group_in_help_order():
         assert mine, f"{register.__module__} registers no subcommand of its own"
         seen += mine
     assert seen == _top_level(cli.build_parser())
+
+
+@pytest.mark.parametrize("named", ["", "/no/such/project"])
+def test_the_command_log_never_changes_how_a_command_ended(monkeypatch, named):
+    """The working directory may be removed while the command runs: then there is no row, and the
+    command still ended as it did."""
+
+    def gone():
+        raise FileNotFoundError("the working directory")
+
+    monkeypatch.setattr(cli_parser.Path, "cwd", staticmethod(gone))
+    monkeypatch.delenv("DDFLOW_REPO", raising=False)
+    args = argparse.Namespace(repo=named, agent="")
+    cli_parser._remember_command(args, ["status"], 0, "", {"status"}, set())
