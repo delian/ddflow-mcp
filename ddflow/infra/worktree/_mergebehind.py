@@ -75,12 +75,15 @@ def fell_behind(tree: Path, listed: set[str]) -> tuple[set[str], set[str]]:
     staged = _staged(tree)
     if staged is None:
         return set(), set(listed)
+    staged = {p: blobs for p, blobs in staged.items() if p in listed}
     disk = _on_disk(tree, sorted(staged))
     unknown = set(staged) - set(disk)
     same = {p for p, blob in disk.items() if blob == staged[p][0]}
     behind = {p for p in same if not staged[p][1]}
     for paths in _calls(sorted(same - behind)):
-        log = _raw(tree, "log", "--format=", "HEAD", "--", *map(_literal, paths))
+        # what a merge made of a path itself counts too, on every line of history
+        how = ("--format=", "--full-history", "--diff-merges=first-parent")
+        log = _raw(tree, "log", *how, "HEAD", "--", *map(_literal, paths))
         if log is None:
             unknown |= set(paths)
             continue

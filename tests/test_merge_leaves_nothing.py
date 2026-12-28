@@ -546,7 +546,7 @@ def test_every_file_of_an_old_index_is_named(tmp_path, monkeypatch):
             (repo / ".git" / "old").write_bytes((repo / ".git" / "index").read_bytes())
     (repo / ".git" / "old").replace(repo / ".git" / "index")
     monkeypatch.setattr(W._mergebehind, "_PER_CALL", 50)  # names one command line holds
-    assert W._mergebehind.fell_behind(repo, set()) == (set(names), set())
+    assert W._mergebehind.fell_behind(repo, set(names)) == (set(names), set())
     said = W._mergebehind.note(repo, sorted(names))
     assert said.count("restore --staged") == 3
     subprocess.run(said.split("touches no file: `")[1][:-1], shell=True, check=True)
@@ -564,7 +564,7 @@ def test_an_old_index_is_known_through_the_filters_of_a_path(tmp_path):
     assert run(repo, "cat-file", "-s", "HEAD:x.crlf") == "4", "stored with LF"
     old = run(repo, "rev-parse", "HEAD~1:x.crlf")
     run(repo, "update-index", "--cacheinfo", f"100644,{old},x.crlf")
-    assert W._mergebehind.fell_behind(repo, set()) == ({"x.crlf"}, set())
+    assert W._mergebehind.fell_behind(repo, {"x.crlf"}) == ({"x.crlf"}, set())
 
 
 def test_an_old_index_of_a_link_is_known(tmp_path):
@@ -576,7 +576,7 @@ def test_an_old_index_of_a_link_is_known(tmp_path):
         run(repo, "commit", "-qm", "link", "--", "link")
     old = run(repo, "rev-parse", "HEAD~1:link")
     run(repo, "update-index", "--cacheinfo", f"120000,{old},link")
-    assert W._mergebehind.fell_behind(repo, set()) == ({"link"}, set())
+    assert W._mergebehind.fell_behind(repo, {"link"}) == ({"link"}, set())
 
 
 @pytest.mark.parametrize("fails", ["hash-object", "log", "diff"])
@@ -596,15 +596,40 @@ def test_files_git_could_not_compare_are_said_to_be_that(tmp_path, monkeypatch, 
     assert "somebody's own work" not in r.err and "changed since" not in r.err
 
 
+def test_a_version_only_a_merge_made_is_a_committed_one(tmp_path):
+    """Two conflicts on one line, each resolved in its merge commit; the index is at the first."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    seen = []
+    for n in ("1", "2"):
+        base = run(repo, "rev-parse", "HEAD")
+        (repo / "code.py").write_text(f"mine {n}\n")
+        run(repo, "commit", "-qm", f"mine {n}", "--", "code.py")
+        blob = G.run(repo, "hash-object", "-w", "--stdin", input=f"theirs {n}\n").out
+        index = {"env": {**os.environ, "GIT_INDEX_FILE": str(repo / ".git" / "side")}}
+        G.run(repo, "read-tree", base, **index)
+        G.run(repo, "update-index", "--cacheinfo", f"100644,{blob},code.py", **index)
+        side = run(
+            repo, "commit-tree", "-p", base, "-m", "theirs", G.run(repo, "write-tree", **index).out
+        )
+        assert not G.run(repo, "merge", "--no-ff", "-m", "both", side).ok
+        (repo / "code.py").write_text(f"resolved {n}\n")
+        run(repo, "add", "code.py")
+        run(repo, "commit", "-qm", f"both {n}", "--no-edit")
+        seen.append(run(repo, "rev-parse", "HEAD:code.py"))
+    run(repo, "update-index", "--cacheinfo", f"100644,{seen[0]},code.py")
+    assert W._mergebehind.fell_behind(repo, {"code.py"}) == ({"code.py"}, set())
+    assert W._mergebehind.fell_behind(repo, {"notes.md"}) == (set(), set()), "only what was asked"
+
+
 def test_a_link_to_nowhere_is_a_file_that_is_there(tmp_path):
     repo = make_repo(tmp_path, items=("a", "b"))
     old = run(repo, "rev-parse", "HEAD:gone.py")
     run(repo, "rm", "-q", "gone.py")
     run(repo, "commit", "-qm", "gone", "--", "gone.py")
     run(repo, "update-index", "--add", "--cacheinfo", f"100644,{old},gone.py")
-    assert W._mergebehind.fell_behind(repo, set()) == ({"gone.py"}, set())
+    assert W._mergebehind.fell_behind(repo, {"gone.py"}) == ({"gone.py"}, set())
     (repo / "gone.py").symlink_to("nowhere")
-    assert W._mergebehind.fell_behind(repo, set()) == (set(), set())
+    assert W._mergebehind.fell_behind(repo, {"gone.py"}) == (set(), set())
 
 
 def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
