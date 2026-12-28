@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -29,6 +28,8 @@ from ddflow.services import waiting as WG
 from ddflow.surfaces import cli
 
 A, B = "agent-a", "agent-b"
+#: What one refused widening may ask of git; it was 5 on 2026-12-28, and a poll asks many times that.
+MOST_GIT_CALLS = 8
 
 
 def _two_holders(repo) -> None:
@@ -123,16 +124,16 @@ def test_a_refusal_returns_at_once_and_keeps_the_old_globs(
     assert code == 3 and "waiting" in capsys.readouterr().err
     assert naps == [], "no private polling"
     assert {Path(c[0]).name for c in children} <= {"git"}, "nor a program that waits for it"
-    repeated = {c: n for c, n in Counter(children).items() if n > 2}
-    assert not repeated, "nor git asked the same again and again"  # twice: --git-common-dir
+    assert len(children) <= MOST_GIT_CALLS, f"nor a poll through git: {children}"
     assert _state(repo).items["T1"].lease.globs == ["src/a.py"]  # nothing taken, nothing lost
 
 
 def test_a_poll_through_git_is_seen(monkeypatch):
+    """Whatever it asks each time."""
     children = _children(monkeypatch)
-    for _ in range(3):
-        subprocess.run(["git", "--version"], capture_output=True, timeout=30, check=True)
-    assert Counter(children) == {("git", "--version"): 3}
+    for what in ("--version", "version") * MOST_GIT_CALLS:
+        subprocess.run(["git", what], capture_output=True, timeout=30, check=True)
+    assert len(children) == 2 * MOST_GIT_CALLS
 
 
 def test_a_sleep_of_ddflows_own_is_counted(monkeypatch):
