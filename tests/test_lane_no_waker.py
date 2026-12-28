@@ -611,3 +611,49 @@ def test_a_gate_is_by_hand_when_no_job_started_its_process(gate_of_this_process)
 def test_a_gate_that_a_job_started_or_is_is_not_by_hand(gate_of_this_process):
     assert gate_of_this_process("X", [os.getppid()]) is False
     assert gate_of_this_process("X", [os.getpid()]) is False
+
+
+def test_a_gate_run_that_cannot_be_told_from_the_job_advises_no_resume():
+    later = T0 + 20 + TTL / 2
+    wakers = WK.Wakers(gate_by_hand=lambda item, jobs: None)
+    got = _lane(_with_job(), later, wakers, probe=lambda item: 1.0)
+    assert "job J1" in got.no_waker and "gate run on its item could not be read" in got.no_waker
+    assert got.waker_unknown and got.resume_step == ""
+    assert [m.kind for m in LN.advise([got], None, max_moves=5)] == ["check"]
+
+
+@pytest.mark.parametrize("how", ["torn", "no start time"])
+def test_a_live_gate_whose_marker_proves_nothing_is_neither(proj, gate_of_this_process, how):
+    (path,) = (proj / ".ddflow").rglob("*.running.*.json")
+    raw = json.loads(path.read_text())
+    path.write_text("{" if how == "torn" else json.dumps({**raw, "pid_start": ""}))
+    assert gate_of_this_process("X", [os.getppid()]) is None
+
+
+# -- what other files and ids can hold ---------------------------------------
+
+
+@pytest.mark.parametrize("text", ["[]", "42", '"foreign"', "null"])
+def test_a_foreign_file_among_the_waits_is_not_a_wait_that_could_not_be_read(waiting, text):
+    repo, ask = waiting
+    folder = repo / WT.WAITS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "foreign.json").write_text(text)
+    row = _row(repo)[1]
+    assert ask in row["no_waker"] and row["waker_unknown"] is False and row["resume_step"]
+
+
+def test_no_recorded_id_can_add_a_line_or_a_code_mark():
+    bad = "J1\n`rm`"
+    g = _log()
+    _ask(g, T0 + 10, ask="Q1\n`rm`")
+    for name in (bad, bad + "2"):
+        g.add(
+            "job.started", name, ME, T0 + 11, item="X", command="make", pid=os.getpid(),
+            host=JOBS.H.hostname(), proc_start=JOBS.proc_start(os.getpid()), log="", role="",
+        )  # fmt: skip
+    g.add("session.ended", "s1", ME, T0 + 20, summary="x")
+    g.add("job.ended", bad, "someone-else", T0 + 40, exit_code=0)
+    lane = _lane(g, T0 + 60)
+    assert "Q1" in lane.no_waker and lane.no_waker.count("J1") == 2
+    assert "\n" not in lane.no_waker and "`" not in lane.no_waker

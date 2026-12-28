@@ -37,7 +37,7 @@ from .. import waiting as WG
 from .. import waits as WT
 from ..approvals.question import record_of
 from ..approvals.wake import REASON as APPROVAL
-from ..gates.running import live_runs
+from ..gates.running import live_runs, unproven_run
 from ..procs.ledger import descends
 from . import registry as REG
 from .ended import NO_RESULT, UNFINISHED
@@ -61,18 +61,24 @@ class Wakers:
     spawned: Mapping[str, REG.Entry] = field(default_factory=dict)
     #: The messages about its approvals that a lane has not read: (the item, "" for none; text).
     unread: Callable[[str], Sequence[tuple[str, str]]] = lambda _lane: ()
-    #: Whether a gate run of the item goes that none of these processes (the lane's jobs) started.
-    gate_by_hand: Callable[[str, Sequence[int]], bool] = lambda _item, _jobs: False
+    #: Whether a gate run of the item goes that none of these processes (the lane's jobs)
+    #: started; None when that cannot be told.
+    gate_by_hand: Callable[[str, Sequence[int]], bool | None] = lambda _item, _jobs: False
     #: What could not be read whole, so a waker may be missing here.
     unreadable: tuple[str, ...] = ()
 
 
-def _by_hand(repo: Path, table: ProcControl, item: str, jobs: Sequence[int]) -> bool:
-    """A process that is gone from ``table`` is not said to be anybody's."""
-    return any(
-        m.pid not in jobs and table.inspect(m.pid) and not descends(table, m.pid, set(jobs))
-        for m in live_runs(repo, item)
-    )
+def _by_hand(repo: Path, table: ProcControl, item: str, jobs: Sequence[int]) -> bool | None:
+    """See `Wakers.gate_by_hand`. A live process whose marker does not prove what it is, and one
+    that is gone from ``table``, cannot be told."""
+    unsure = unproven_run(repo, item)
+    for m in live_runs(repo, item):
+        if m.pid in jobs or descends(table, m.pid, set(jobs)):
+            continue
+        if table.inspect(m.pid):
+            return True
+        unsure = True
+    return None if unsure else False
 
 
 def gather(repo: Path, cfg: Config, now: float, table: ProcControl = PROCS) -> Wakers:
@@ -107,7 +113,7 @@ def _asks(st: State, lane: str, now: float) -> list[str]:
         if row["requested_by"] != lane or ask_status(row, now) != PENDING:
             continue
         if _open_item(st, str(record_of(row).get("item") or row["subject"])):
-            out.append(f"the answer to {row['id']}")
+            out.append(f"the answer to {safe(row['id'])}")
     return out
 
 
@@ -122,11 +128,11 @@ def _jobs(st: State, lane: Lane, last: float) -> tuple[list[Job], list[str]]:
             continue
         if j.ended_at:
             if epoch(j.ended_at) > last:
-                over.append(f"job {j.id}")
+                over.append(f"job {safe(j.id)}")
         elif J.status(j).state in ("running", "elsewhere"):
             runs.append(j)
         else:
-            over.append(f"job {j.id}")
+            over.append(f"job {safe(j.id)}")
     return runs, over
 
 
@@ -255,8 +261,12 @@ def _judge(
     runs, over = _jobs(st, lane, last)
     # A gate run by hand wakes the lane when it ends. One inside a detached job does not.
     if probe is not None and lane.item and probe(lane.item):
-        if not runs or wakers.gate_by_hand(lane.item, [j.pid for j in runs]):
+        by_hand = wakers.gate_by_hand(lane.item, [j.pid for j in runs]) if runs else True
+        if by_hand:
             return lane
+        if by_hand is None:
+            lost = (*wakers.unreadable, "the record of a gate run on its item")
+            wakers = replace(wakers, unreadable=lost)
     # A message's first clause names the ask and its outcome (`approvals.wake`).
     over += [
         safe(text.partition(":")[0])
@@ -264,7 +274,7 @@ def _judge(
         if _open_item(st, item or lane.item)
     ]
     over += files.free
-    open_ = [*(f"job {j.id}" for j in runs), *files.held]
+    open_ = [*(f"job {safe(j.id)}" for j in runs), *files.held]
     if not _told_when_answered(st, lane, cfg, wakers):
         open_ += _asks(st, lane.name, now)
     park = _parked(st, cfg, lane.item, now)

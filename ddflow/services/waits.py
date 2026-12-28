@@ -328,6 +328,8 @@ def live_waiters_checked(repo: Path, now: float | None = None) -> tuple[list[Wai
     for path in sorted(f for f in files if f.suffix == ".json"):
         try:
             raw = json.loads(path.read_text("utf-8"))
+            if not isinstance(raw, dict):
+                continue  # foreign: valid JSON, but no registration, so no wait is missed
             w = Waiter(**{k: v for k, v in raw.items() if k in Waiter.__dataclass_fields__})
             if not _well_formed(w):  # an older format, a hand-written file: skipped whole
                 whole = False
@@ -335,7 +337,7 @@ def live_waiters_checked(repo: Path, now: float | None = None) -> tuple[list[Wai
             live = w.live(now)
         except FileNotFoundError:
             continue
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError):
             whole = False  # torn or foreign; not ours to delete
             continue
         w.path = str(path)
