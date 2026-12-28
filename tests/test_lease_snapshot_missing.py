@@ -5,6 +5,8 @@ claim from the very first one (operator, Q39f9e551ec). ``locks.snapshot = off`` 
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 from _cli_helpers import run_cli
 from _templates import installed_project, new_git_repo
@@ -133,3 +135,34 @@ def test_a_timeout_before_anything_is_built_is_not_a_refusal(repo, monkeypatch):
     _drop_snapshot(repo)
     monkeypatch.setattr(SNAP.Config, "load", slow)
     assert SNAP.build_if_missing(repo) == ""
+
+
+def test_the_log_is_read_without_the_log_lock_and_later_events_still_count(repo, monkeypatch):
+    """A fold takes seconds on a large log: claims and heartbeats must not queue behind it. What
+    is appended while it reads is applied under the lock before the file is written."""
+    assert run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.txt")[0] == 0
+    _drop_snapshot(repo)
+    locked, seen = [], []
+    real_fold, real_lock = SNAP.from_log, EventLog.transaction
+
+    @contextlib.contextmanager
+    def lock(self):
+        with real_lock(self) as log:
+            locked.append(True)
+            try:
+                yield log
+            finally:
+                locked.pop()
+
+    def fold(*args, **kwargs):
+        got = real_fold(*args, **kwargs)
+        seen.append(bool(locked))
+        if len(seen) == 1:  # a claim lands while the fold has read the log
+            assert run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")[0] == 0
+            _drop_snapshot(repo)  # its own append hook wrote one; the guard's build goes on
+        return got
+
+    monkeypatch.setattr(EventLog, "transaction", lock)
+    monkeypatch.setattr(SNAP, "from_log", fold)
+    assert _write(repo, "a.txt") == (0, "")
+    assert seen == [False], seen  # one fold, outside the lock

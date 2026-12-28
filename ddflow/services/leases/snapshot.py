@@ -27,6 +27,7 @@ from ...config import Config
 from ...core import leasesnap as H
 from ...core.admission import new_file_globs, shared_globs
 from ...core.model import DEFAULT_LEASE_TTL_S, fold
+from ...infra import fsio
 from ...infra.localstore import LocalStore, StoreUnreadable
 from ...infra.log import APPEND_HOOKS, EventLog
 from ...infra.log._catchup import since
@@ -212,12 +213,15 @@ def apply(
     agent: str,
     before: int | None = None,
     after: int | None = None,
+    built: dict[str, Any] | None = None,
 ) -> bool:
     """Bring the snapshot up to date with one event. True when it was written.
 
     ``before`` is the size of the event's shard before the append (the log hook passes it);
     without it the snapshot is trusted only if it is otherwise current. A write that fails
     removes the file, so the hook reads "missing" (fail open, said) rather than an old picture.
+    ``built`` is a fold made before the lock was taken (its ``marks`` and ``leases``): only what
+    was appended since is read here, and the whole log again only when that cannot be told.
     """
     store = LocalStore(Path(log.root) / ".ddflow" / "local")
     try:
@@ -241,6 +245,10 @@ def apply(
 
     def step(cur: Any) -> dict[str, Any]:
         now = H.CLOCK.wall()
+        if built is not None:
+            caught = _follow(built, log, "", 0)
+            if caught["marks"] == _sizes(log):
+                return _doc(cur, caught["leases"], cfg, now, log, stamp)
         if before is not None:
             cur = _follow(cur, log, shard, before)
         if (
@@ -300,15 +308,17 @@ _UNUSABLE = (H.MISSING, H.UNREADABLE)
 
 def build_if_missing(repo: Path) -> str:
     """Write the snapshot from the log when there is none to read: never a lease, a fresh clone or
-    container, or a torn or unreadable file (Q373058f934). So the per-edit guard judges from the first edit (Bf128a2319a;
-    operator, Q39f9e551ec). Under the log lock, and looked at again there: of many hooks arriving
-    at once one folds. Returns `BUILDING` when it timed out, so the caller refuses rather than
-    allows unchecked; "" otherwise, also when it could not be written (not a ddflow project,
-    the knob off, a store that cannot be written): the guard then says it did not check. A
-    stale or newer file is left as it is. Never raises.
+    container, or a torn or unreadable file (Q373058f934). So the per-edit guard judges from the
+    first edit (Bf128a2319a; operator, Q39f9e551ec). One hook folds (a build lock of its own) with
+    the log lock FREE, so claims and heartbeats do not queue behind a long read; the log lock is
+    held only to apply what came meanwhile. Returns `BUILDING` when it timed out, so the caller
+    refuses rather than allows unchecked; "" otherwise, also when it could not be written (not a
+    ddflow project, the knob off, a store that cannot be written): the guard then says it did not
+    check. A stale or newer file is left as it is. Never raises.
 
-    Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold) and the
-    snapshot store `apply` writes; this function is in the service layer beside `apply`."""
+    Ports and adapters: no new port. Reused: `infra.log.EventLog` (its lock and its fold),
+    `infra.fsio.file_lock` and the snapshot store `apply` writes; this function is in the service
+    layer beside `apply`."""
     try:
         cfg = Config.load(repo)
         if H.read(repo).status not in _UNUSABLE or not cfg.locks.snapshot:
@@ -319,9 +329,15 @@ def build_if_missing(repo: Path) -> str:
     except Exception:  # nothing was being built yet: a check that could not run
         return ""
     try:
-        with log.transaction():
+        lock = H.path_of(repo).with_suffix(".build.lock")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with fsio.file_lock(lock, cfg.lease.acquire_timeout_s):
             if H.read(repo).status in _UNUSABLE:
-                apply(log, "", "", {}, "")  # no `before`: a full fold, not one event
+                built = {"marks": _sizes(log) or {}}  # before the read: later lines are applied
+                built["leases"] = from_log(log, cfg, H.CLOCK.wall())
+                with log.transaction():
+                    if H.read(repo).status in _UNUSABLE:
+                        apply(log, "", "", {}, "", built=built)
     except TimeoutError:
         return BUILDING
     except Exception:
