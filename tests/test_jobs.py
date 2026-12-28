@@ -4,12 +4,16 @@ Most of the wall-clock on both projects ddflow is meant to take over is spent WA
 training runs, a 5M-record generation across an 8-replica model fleet -- and a queue that
 knew only about files could not say whether that process was alive, finished, or killed
 hours ago. Each test runs real processes.
+
+Ports and adapters: none new. Processes and signals are reached through `ddflow.adapters.proc`
+where this file starts or kills one; its own files are plain `pathlib` in `tmp_path`.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -43,15 +47,21 @@ def _jobs(repo: Path, *extra: str) -> list[dict]:
     return json.loads(out) if out.strip().startswith("[") else []
 
 
+def _hold(tmp_path: Path) -> Path:
+    """In a folder whose name has a space, so that every held job proves the command quotes it."""
+    return tmp_path / "hold here" / "hold-job"
+
+
 @pytest.fixture
 def held(tmp_path: Path):
     """A job command that runs until the test is over, however it ends: it holds on a file this
     removes, so a launch whose answer cannot be read leaves no job behind. A shorter sleep could
     end before a slow host had made the next call, and the test would judge a job that was no
     longer running. An hour is only the backstop for a test process that was killed."""
-    hold = tmp_path / "hold-job"
+    hold = _hold(tmp_path)
+    hold.parent.mkdir()
     hold.touch()
-    yield f"for i in $(seq 36000); do [ -e {hold} ] || break; sleep 0.1; done"
+    yield f"for i in $(seq 36000); do [ -e {shlex.quote(str(hold))} ] || break; sleep 0.1; done"
     hold.unlink(missing_ok=True)
 
 
@@ -125,7 +135,7 @@ def test_a_held_job_ends_once_its_hold_is_gone(repo, held, tmp_path):
     code, out, err = run_cli(repo, "--json", "job", "run", "T", held)
     assert code == OK, err
     assert J.alive(json.loads(out)["pid"])
-    (tmp_path / "hold-job").unlink()
+    _hold(tmp_path).unlink()
     assert _wait(lambda: _jobs(repo)[0]["status"] == "exited")
 
 
