@@ -170,7 +170,7 @@ def test_b2a16e34510_alive_does_not_hide_other_stat_errors(monkeypatch):
         alive(os.getpid())
 
 
-# -- the protocol -------------------------------------------------------------------------------
+# -- the protocol ---
 
 
 def test_the_decoder_yields_whole_packets_and_refuses_a_bad_length_or_type():
@@ -184,7 +184,7 @@ def test_the_decoder_yields_whole_packets_and_refuses_a_bad_length_or_type():
         W.Decoder(16).feed(b"?\x00\x00\x00\x00")
 
 
-# -- the headline behaviours --------------------------------------------------------------------
+# -- the headline behaviours ---
 
 LINES = """
 for i in range(5):
@@ -284,7 +284,7 @@ def test_the_lane_outlives_the_process_that_launched_it(repo, tmp_path, request)
     until(lambda: "line 4" in text_out(work), "output")
 
 
-# -- ownership ----------------------------------------------------------------------------------
+# -- ownership ---
 
 
 def test_a_stale_epoch_is_refused_and_an_adoption_fences_the_old_owner(start):
@@ -295,9 +295,13 @@ def test_a_stale_epoch_is_refused_and_an_adoption_fences_the_old_owner(start):
     # the adopter's writer hello (epoch 2) raises the floor, evicts the old writer and takes the lease
     assert CL.send(sock, CL.Hello(owner="new-session", epoch=2, name="new"), b"", 5).ok
     told = []
-    while (pk := old.packet(5)) is not None:  # the old writer is told why, then disconnected
-        told.append(pk)
-    assert any(k == W.REFUSE and b"fenced" in body for k, body in told)
+
+    def refused() -> bool:
+        if (pk := old.packet(1)) is not None:
+            told.append(pk)
+        return any(k == W.REFUSE and b"fenced" in body for k, body in told)
+
+    until(refused, "the old writer to be told why")
     late = CL.send(sock, CL.Hello(owner="old-session", epoch=1, name="old-again"), b"x", 5)
     assert not late.ok and "stale epoch" in late.reason
     assert CL.status(sock, 5).status["epoch"] == 2
@@ -317,7 +321,7 @@ def test_a_caller_with_no_owner_known_is_not_judged(start):
     assert CL.tail(SP.socket_path(work), CL.Hello(), 10, 5).ok  # a person at a shell
 
 
-# -- input and secrets --------------------------------------------------------------------------
+# -- input and secrets ---
 
 ECHO = "for line in sys.stdin:\n    print('got', line.strip(), flush=True)\n"
 
@@ -368,7 +372,7 @@ def test_a_secret_the_launcher_injected_is_redacted_in_the_log(
     assert "zz-injected-secret-value-123" not in raw and "[REDACTED]" in raw
 
 
-# -- never blocked, always bounded --------------------------------------------------------------
+# -- never blocked, always bounded ---
 
 FLOOD = """
 chunk = "x" * 1000
@@ -501,7 +505,7 @@ def test_the_client_cap_is_enforced_with_a_reason(repo, tmp_path, request):
         h.close()
 
 
-# -- placement and permissions ------------------------------------------------------------------
+# -- placement and permissions ---
 
 
 def test_the_socket_is_private_and_lives_in_the_durable_work_dir_not_tmp(start, repo):
@@ -526,7 +530,7 @@ def test_a_long_repository_path_still_binds(tmp_path):
     srv.close()
 
 
-# -- stopping and signals -----------------------------------------------------------------------
+# -- stopping and signals ---
 
 DEAF = """
 import signal
@@ -564,7 +568,7 @@ def test_a_supervisor_sigterm_stops_the_lane_and_leaves_no_zombie(start):
     assert SP.read_state(work)["status"] == "exited"
 
 
-# -- starting -----------------------------------------------------------------------------------
+# -- starting ---
 
 
 def test_a_second_start_of_a_running_lane_is_refused(start, repo, tmp_path):
@@ -602,7 +606,7 @@ def test_the_unit_plan_names_a_scope_of_its_own(repo, monkeypatch):
     assert plan.unit.startswith("ddflow-job-") and "--scope" in plan.argv and "--user" in plan.argv
 
 
-# -- the terminal: size, redraw and an interactive attach ---------------------------------------
+# -- the terminal: size, redraw and an interactive attach ---
 
 WINCH = """
 import signal
@@ -634,9 +638,7 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
 
     work = start(ECHO)
     sock = SP.socket_path(work)
-    user_master, user_tty = (
-        os.openpty()
-    )  # the person's terminal: we are the person on the master side
+    user_master, user_tty = os.openpty()  # we are the person, on the master side
     PT.set_nonblocking(user_master)
     seen = bytearray()
     done = threading.Event()
@@ -649,11 +651,17 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
             else:
                 time.sleep(0.02)
 
-    def person():
-        time.sleep(0.3)
+    def typed() -> bool:  # again each time: raw mode discards what came before it
         os.write(user_master, b"abc\r")
-        until(lambda: b"got abc" in seen, "the echo through the attach")
-        os.write(user_master, b"\x1c")  # the detach key
+        done.wait(0.5)
+        return b"got abc" in seen
+
+    def person():
+        try:
+            until(typed, "the echo through the attach")
+        finally:
+            while not done.wait(0.5):  # else `attach` never returns
+                os.write(user_master, b"\x1c")  # the detach key
 
     threads = [
         threading.Thread(target=watch, daemon=True),
@@ -670,6 +678,7 @@ def test_an_interactive_attach_pumps_both_ways_and_the_detach_key_ends_it(start)
         timeout=5,
     )
     done.set()
+    threads[1].join()  # before its terminal is closed
     assert got.ok and got.reason == "detached", got
     assert b"got abc" in seen
     until(lambda: not CL.status(sock, 5).status["writer"], "the writer lease to free")
@@ -694,7 +703,7 @@ def test_the_supervisor_runs_in_a_systemd_scope_of_its_own_when_systemd_can(
     assert "ddflow-job-" in theirs and theirs != mine
 
 
-# -- review findings (RS-pty-supervisor critic round 1) ------------------------------------------
+# -- review findings (RS-pty-supervisor critic round 1) ---
 
 
 def test_a_malformed_or_wrongly_shaped_hello_is_refused_and_the_lane_goes_on(start):
