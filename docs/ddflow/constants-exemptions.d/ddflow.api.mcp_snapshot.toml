@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/mcp_snapshot.py:LOCK_S" = 'internal timing of a cache file: a writer gives up rather than hold a handshake up, and the next worker writes it'
