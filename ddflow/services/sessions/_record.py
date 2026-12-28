@@ -9,17 +9,20 @@ in, not on the way out: the log is committed, so a secret written once is leaked
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Iterable
+from pathlib import Path
 
 from ...adapters import fs as FS
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
+from ...core.events import Event
 from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
-from ...infra.log import EventLog
+from ...infra.log import EventLog, _parse_lines, _sorted_unique
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
@@ -130,10 +133,31 @@ def process_started_at() -> float:
     return time.time() - max(0.0, age)
 
 
+def _lines_with(shard: Path, needle: bytes) -> bytes:
+    """The shard's lines that hold ``needle``."""
+    try:
+        data = shard.read_bytes()
+    except FileNotFoundError:
+        return b""
+    if needle not in data:
+        return b""
+    return b"\n".join(line for line in data.split(b"\n") if needle in line) + b"\n"
+
+
+def _events_of(log: EventLog, sid: str) -> list[Event]:
+    """The events of session ``sid``, as a whole read of the log has them. The prompt hook asks,
+    and a person waits for it: every shard is searched for the id, and only the lines that hold
+    it are parsed, which is what costs."""
+    needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
+    lines = b"".join(_lines_with(shard, needle) for shard in log.shards())
+    return _sorted_unique([e for e in _parse_lines(lines)[0] if e.subject == sid])
+
+
 def _recorded_recently(
     log: EventLog,
     clean: str,
     *,
+    events: Iterable[Event] | None = None,
     window: float = DEDUPE_WINDOW_S,
     subject: str = "",
     auto_only: bool = False,
@@ -142,6 +166,7 @@ def _recorded_recently(
     """True when `clean` was already recorded as a prompt inside the window around `now`
     (default: the current time).
 
+    ``events`` are those to look among (default: all of the log).
     `subject` restricts the match to one session (a hook that fired twice for one
     conversation). `auto_only` restricts it to hook-captured prompts, for an AGENT's own
     record of words the hook already took. The window is an absolute distance in EITHER
@@ -152,7 +177,7 @@ def _recorded_recently(
     capture within the window is treated as the copy; the capture holds the same words, so
     no text is lost.
     """
-    for ev in view_events(log):
+    for ev in view_events(log) if events is None else events:
         if ev.kind != "session.prompt" or ev.data.get("text") != clean:
             continue
         if abs(_age_s(ev.ts, now)) > window:
@@ -368,11 +393,14 @@ def capture_prompt(
     clean, n = redact(text, cfg)
     if not clean.strip():  # nothing but a <private> span: no record, no session
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool, opens=False)[0]
-    events = log.read_all()
+    if sid := harness_session_id(harness_id):
+        events = _events_of(log, sid)
+    else:  # whose it is takes the whole log, so that decides the rest too
+        sid = resolve(log, model=model, tool=tool, opens=False)[0]
+        events = [e for e in log.read_all() if e.subject == sid]
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
-    if _recorded_recently(log, clean, window=DOUBLE_FIRE_S, subject=sid, now=fired):
+    if _recorded_recently(log, clean, events=events, window=DOUBLE_FIRE_S, now=fired):
         return "duplicate"
     # Only a prompt that is accepted opens or reopens its session: a duplicate firing must not.
     _open(log, events, sid, model=model, tool=tool)
