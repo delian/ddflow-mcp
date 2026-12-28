@@ -11,6 +11,7 @@ import pytest
 from _cli_helpers import run_cli_here
 from _templates import installed_project
 from conftest import run_cli
+from helpers import git
 from test_main_deferred_full_ci import _suite_repo
 
 from ddflow.adapters import proc
@@ -18,9 +19,11 @@ from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.api import cirun
 from ddflow.api import schedule_tick as TICK
+from ddflow.api.lifecycle import merge
 from ddflow.config import Config
 from ddflow.services import deferred as D
 from ddflow.services.ci import deferred_run as DR
+from ddflow.services.gates import deferred_outcome as DO
 
 
 @pytest.fixture
@@ -56,6 +59,7 @@ def test_a_listing_that_cannot_say_whether_a_run_is_due_could_not_run(repo, due,
     monkeypatch.setattr(DR, "suite_idle", lambda cfg: (_ for _ in ()).throw(OSError("gone")))
     out = cirun.deferred(repo)
     assert out.exit == 2 and "cannot be read now (gone)" in out.reason, out
+    assert due == [] and not (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
 
 
 @pytest.mark.parametrize("via", ["brief", "session_start"])
@@ -83,6 +87,22 @@ def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
     assert TICK.lazy(repo, via="complete") == {}, "the next one has nothing to say"
     assert "whole-suite run" in said and str(proc.current_pid()) in said, said
     assert DR.RUN_LOG in said and "DDFLOW_SCHEDULER_TICK=off" in said
+
+
+def test_a_merge_that_starts_the_run_itself_says_so_in_its_outcome(repo, due, monkeypatch):
+    """Not through the tick, which finds that run going: with no one reading the progress lines."""
+    monkeypatch.setenv("DDFLOW_SCHEDULER_TICK", "off")
+    monkeypatch.setattr(DO, "leaves_suite_to_run", lambda it: True)
+    for argv in (("task", "add", "T2", "--title", "t", "--globs", "a.txt"), ("claim", "T2")):
+        code, out, err = run_cli_here(repo, *argv)
+        assert code == 0, out + err
+    tree = repo / ".ddflow" / "worktrees" / "T2"
+    (tree / "a.txt").write_text("a\n", encoding="utf-8")
+    git(tree, "add", "a.txt")
+    git(tree, "commit", "-qm", "a")
+    merged = merge(repo, "T2")
+    assert merged.ok and len(due) == 1, merged
+    assert DR.RUN_LOG in merged.data["deferred_run"], merged.data
 
 
 def test_the_switch_it_names_keeps_one_command_from_starting_anything(repo, due, monkeypatch):
@@ -118,8 +138,8 @@ def test_a_merge_whose_home_cannot_be_noted_leaves_no_request_and_says_so(repo, 
     assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
 
 
-def test_a_checkout_whose_name_ends_in_a_space_knows_itself(tmp_path):
-    repo = tmp_path / "work "
+def test_a_checkout_whose_name_begins_with_a_space_knows_itself(tmp_path):
+    repo = tmp_path / " work"
     (repo / ".ddflow" / "local").mkdir(parents=True)
     DR.mark_home(repo)
     assert DR.own_checkout(repo)
@@ -134,7 +154,9 @@ def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
 
 def _claim(repo, pid: int, at: float, **more) -> None:
     marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
-    marker.write_text(json.dumps({"pid": pid, "at": at, "start": proc.proc_start(pid), **more}))
+    marker.write_text(
+        json.dumps({"pid": pid, "at": at, "start": proc.proc_start(pid), **more}), encoding="utf-8"
+    )
 
 
 def test_a_run_by_hand_waits_for_none_and_doubles_none(repo, due, monkeypatch):
@@ -149,7 +171,7 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
     seen = []
 
     def execute(self, gate, tree):
-        seen.append(json.loads(marker.read_text())["pid"])
+        seen.append(json.loads(marker.read_text(encoding="utf-8"))["pid"])
         TICK.lazy(repo, via="complete")
         return "passed", {}, "ok 1 - a\n1..1\n"
 
@@ -162,7 +184,7 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
 def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkeypatch):
     """The claim names the shell that started it, not itself."""
     TICK.lazy(repo, via="complete")
-    held = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text())
+    held = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text(encoding="utf-8"))
     assert f"{DR.CLAIM_ENV}={held['token']} " in due[0], due
     ran = []
 
@@ -182,7 +204,7 @@ def test_the_detached_run_waits_for_its_launcher_whatever_the_queue_setting(repo
     its caller told of a start that never was."""
     TICK.lazy(repo, via="complete")
     marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
-    monkeypatch.setenv(DR.CLAIM_ENV, json.loads(marker.read_text())["token"])
+    monkeypatch.setenv(DR.CLAIM_ENV, json.loads(marker.read_text(encoding="utf-8"))["token"])
     cfg = Config.load(repo)
     cfg.ci.suite_queue_grace_s = 0
     waits: list[float] = []

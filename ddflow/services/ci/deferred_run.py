@@ -386,7 +386,7 @@ def _deadline_s(cfg: Any) -> float:
 
 #: Claims of runs that ended in this process and could not be given back: a server lives on, its run
 #: does not.
-_LEFT: list[dict[str, Any]] = []
+_LEFT: dict[str, dict[str, Any]] = {}  # by marker: the last one is the only one it can hold
 
 
 def _running(marker: Path, cfg: Any, now: float) -> str:
@@ -395,7 +395,7 @@ def _running(marker: Path, cfg: Any, now: float) -> str:
     if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
         return "not started: the claim marker cannot be read"
     held = held or {}
-    if held not in _LEFT and claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+    if held != _LEFT.get(str(marker)) and claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
         return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
     return ""
 
@@ -452,7 +452,7 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
             except (OSError, LockTimeout):
                 held = None
             if held is None:  # not known to be gone (an unreadable marker reads as none)
-                _LEFT.append(json.loads(mine))
+                _LEFT[str(marker)] = json.loads(mine)
 
 
 def start_if_due(
@@ -539,9 +539,10 @@ def tick_after_merge(
     spawn: Callable[..., int] | None = None,
     *,
     awaiting: bool = True,
-) -> None:
+) -> str:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
-    slot is idle. Never raises and never blocks: it rides a merge."""
+    slot is idle; what that came to ("" when nothing was asked). Never raises and never blocks: it
+    rides a merge."""
     lost: list[Exception] = []
     if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting, on_error=lost.append):
         if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
@@ -550,12 +551,9 @@ def tick_after_merge(
                 "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate, or "
                 "from its deferred_run record when its ci did not run"
             )
-        return
+        return ""
     try:
-        say(
-            "deferred whole-suite run: "
-            + start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
-        )
+        did = start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
     except (
         OSError,
         RuntimeError,
@@ -565,7 +563,9 @@ def tick_after_merge(
         AttributeError,
         LockTimeout,
     ) as err:
-        say(f"deferred whole-suite run: not started ({err})")
+        did = f"not started ({err})"
+    say(f"deferred whole-suite run: {did}")
+    return did
 
 
 def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) -> int:

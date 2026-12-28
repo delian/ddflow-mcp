@@ -33,6 +33,7 @@ from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
 from ..schedule_tick import lazy as _schedule_tick
+from ..schedule_tick import started as _started
 from ._common import _require
 from .merge_landing import (
     _ci_fields,
@@ -520,7 +521,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )
     _say_pins(repo, cfg, say)
-    DR.tick_after_merge(
+    direct = DR.tick_after_merge(
         repo,
         cfg,
         item,
@@ -532,7 +533,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     # lazy, never raises; its events ride the commit
-    ticked = _schedule_tick(repo, via="merge", agent=agent) or {}
+    ticked = _schedule_tick(repo, via="merge", agent=agent) or _started(repo, direct)
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
     return O.ok(
         "worktree.merged",

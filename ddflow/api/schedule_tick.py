@@ -82,6 +82,12 @@ def _notice(repo: Path, what: str) -> str:
     )
 
 
+def started(repo: Path, *did: str) -> dict[str, str]:
+    """``deferred_run`` for the outcome of a command one of whose starts (``did``) began a run."""
+    told = next(filter(None, (_notice(repo, d) for d in did)), "")
+    return {"deferred_run": told} if told else {}
+
+
 #: The automatic calls that may start the whole-suite run: what changed main, never a read
 #: (operator, Q57a9ffb8ff: "Only merges, completions, commands").
 STARTERS = ("merge", "complete")
@@ -199,5 +205,4 @@ def lazy(
             _tell(repo, did[-1])
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
-    told = next(filter(None, (_notice(repo, d) for d in did)), "")
-    return {"deferred_run": told} if told else {}
+    return started(repo, *did)
