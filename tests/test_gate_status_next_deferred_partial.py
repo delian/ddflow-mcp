@@ -5,6 +5,7 @@ them, then ran `ddflow ci run --full` against its brief."""
 from __future__ import annotations
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 
 from ddflow.infra.log import EventLog
@@ -17,7 +18,7 @@ SCOPE = {"scope": "selected", "deferred": True, "reached": 177, "selected": 114,
 @pytest.fixture
 def item(repo):
     """T1 with a required ci; its result is recorded as `gate run` records one."""
-    run_cli(repo, "init")
+    installed_project(repo)
     run_cli(repo, "workflow", "pipeline", "task", "implement,ci,unit_tests,merge")
     run_cli(repo, "config", "--set", "gates.required", "ci,unit_tests,merge")
     run_cli(repo, "task", "add", "T1", "--title", "T1", "--globs", "a.py")
