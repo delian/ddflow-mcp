@@ -32,7 +32,8 @@ def _raw(tree: Path, verb: str, *args: str) -> Iterator[tuple[str, str, str, str
 
 def _as_head_has_it(tree: Path, blobs: dict[str, str]) -> set[str]:
     """Those of ``blobs`` (path -> HEAD's blob, "" for a file HEAD does not have) that are on disk
-    just so. A link, or a name with a line break, is left out: not known."""
+    just so. A link, or a name with a line break, is left out: not known, and the refusal then says
+    only that it may be somebody's."""
     found = {p for p, blob in blobs.items() if not blob and not os.path.lexists(tree / p)}
     here = [
         p for p, blob in blobs.items()
@@ -69,6 +70,8 @@ def fell_behind(tree: Path) -> set[str]:
 
 
 def note(tree: Path, behind: list[str]) -> str:
+    """What to do about them, as one command that names each: it unstages nothing else. More names
+    than a command line holds (about 2 MB) would need `--pathspec-from-file`."""
     files = " ".join(shlex.quote(_literal(p)) for p in behind)
     return (
         f"The git index is behind HEAD for {len(behind)} file(s): each is on disk as HEAD has "

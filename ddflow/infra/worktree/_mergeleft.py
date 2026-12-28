@@ -507,8 +507,8 @@ def offer(tree: Path, source: str) -> str:
         )
     if other:
         said.append(
-            f"{len(other)} staged file(s) are somebody's own work, not leftovers of this merge, "
-            f"and were not touched: {_named(other, ', ')}"
+            f"{len(other)} staged file(s) are not leftovers of this merge and were not touched, as "
+            f"they may be somebody's own work: {_named(other, ', ')}"
         )
     return ". ".join(said)
 

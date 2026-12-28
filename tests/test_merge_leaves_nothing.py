@@ -499,7 +499,7 @@ def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
     assert (
         "1 staged file(s) are of this merge but were changed since" in r.err and "a_1.py" in r.err
     )
-    assert "1 staged file(s) are somebody's own work" in r.err and "draft.txt" in r.err
+    assert "1 staged file(s) are not leftovers of this merge" in r.err and "draft.txt" in r.err
 
 
 def _behind(repo: Path) -> None:
