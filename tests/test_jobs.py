@@ -8,9 +8,9 @@ hours ago. Each test runs real processes.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _cli_helpers import run_setup
 from conftest import run_cli
 
+from ddflow.adapters import proc as P
 from ddflow.core.model import Job
 from ddflow.services import jobs as J
 
@@ -63,9 +64,9 @@ def _project(repo: Path, item: str, claim: bool = True) -> None:
 
 
 def _kill(pid: int) -> None:
-    """Cleanup: a job that already ended is not a second failure."""
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, 9)
+    """Cleanup: a job that already ended is not a second failure (the adapter says so and
+    does not raise)."""
+    P.signal_pid(pid, signal.SIGKILL)
 
 
 def test_a_job_is_launched_detached_watched_and_its_exit_code_collected(repo):
@@ -195,7 +196,7 @@ def test_a_job_can_only_be_started_under_the_callers_own_claim(repo):
 
 def test_job_add_refuses_without_the_callers_claim_too(repo):
     _project(repo, "T", claim=False)
-    p = subprocess.Popen(["sleep", "600"])
+    p = P.popen(["sleep", "600"])
     try:
         code, _o, _e = run_cli(repo, "job", "add", "T", "--pid", str(p.pid))
         assert code == REFUSED, "job add registered a process under nobody's claim"

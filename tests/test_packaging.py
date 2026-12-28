@@ -8,8 +8,6 @@ catch that — the tree is exactly where it works.
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
 import os
 import re
@@ -21,6 +19,11 @@ import zipfile
 from pathlib import Path
 
 import pytest
+
+from ddflow.adapters import git as GIT
+from ddflow.adapters.env import DEFAULT as ENV
+from ddflow.adapters.fs import DEFAULT as FS
+from ddflow.adapters.fsio import file_lock
 
 #: What this checks, read by `ddflow tests --item` (B2a1eaa259e): a change under one of
 #: these paths selects this test, even where nothing it imports changed.
@@ -58,26 +61,18 @@ def _build_distribution(project: Path, out: Path) -> None:
 
 def _export(dst: Path) -> Path:
     """The files of this tree git knows or would take (not ignored ones): what a build ships,
-    without the worktrees, caches and logs a working checkout carries."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT,
-        capture_output=True,
-        check=True,
-    ).stdout
-    for name in filter(None, os.fsdecode(listed).split("\0")):
+    without the worktrees, caches and logs a working checkout carries.
+
+    Ports and adapters: none new. Git, the copy, the lock and the environment are reached
+    through `ddflow.adapters`, as product code reaches them."""
+    listed = GIT.files(ROOT, "all")
+    assert listed is not None, "git could not list this tree's files"
+    for name in listed:
         source = ROOT / name
         if not name.startswith(".ddflow/") and source.is_file():
             (dst / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dst / name)
+            FS.copy_file(source, dst / name)
     return dst
-
-
-@contextlib.contextmanager
-def _locked(path: Path):
-    with path.open("w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
-        yield
 
 
 @pytest.fixture(scope="module")
@@ -86,10 +81,10 @@ def wheel(tmp_path_factory) -> Path:
     if not shutil.which("uv"):
         pytest.skip("uv is not installed; cannot build the distribution")
     shared = tmp_path_factory.getbasetemp()
-    if os.environ.get("PYTEST_XDIST_WORKER"):
+    if ENV.get("PYTEST_XDIST_WORKER"):
         shared = shared.parent
     out = shared / "dist"
-    with _locked(shared / "dist.lock"):
+    with file_lock(shared / "dist.lock"):
         if not out.is_dir():  # renamed into place whole: a failed build is built again
             built = tmp_path_factory.mktemp("dist")
             _build_distribution(_export(tmp_path_factory.mktemp("export")), built)
