@@ -20,6 +20,7 @@ from .. import durations as DU
 from .. import suitelock as SL
 from ..cmdrunner import TIMEOUT
 from ..flakes import failure_evidence
+from ..gates.baseline import test_check
 from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
@@ -656,6 +657,9 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
             output=out,
             scope=_scope_evidence(scope, sha),
         )
+    ev = _scope_evidence(scope, sha)
+    if p.code == 0 and suite_passed(cmd, scope, checks):
+        ev["suite"] = "passed"
     return Result(
         "unavailable" if killed else "passed" if p.code == 0 else "failed",
         checks=checks,
@@ -668,8 +672,16 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
         output_tail=out[-TAIL_CHARS:],
         output=out,
         failures=failure_evidence(out, cfg) if p.code != 0 and not killed else {},
-        scope=_scope_evidence(scope, sha),
+        scope=ev,
     )
+
+
+def suite_passed(cmd: str, scope, checks: list[Check]) -> bool:
+    """Whether this whole-suite run shows that its tests hook passed. pre-commit prints nothing of a
+    hook that passed, so the record says it instead of a summary (Ba630a3fd6c)."""
+    named = [c for c in checks if test_check(c)]
+    full = scope is not None and scope.scope == "full" and "pre-commit run" in cmd
+    return full and bool(named) and all(c.ok for c in named)
 
 
 def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:
@@ -679,4 +691,4 @@ def _full_run_ran_no_test(cmd: str, scope, checks: list[Check]) -> bool:
     A selected scope and a non-pre-commit command are untouched."""
     if scope is None or scope.scope != "full" or "pre-commit run" not in cmd:
         return False
-    return not any("test" in c.id.lower() for c in checks)
+    return not any(test_check(c) for c in checks)
