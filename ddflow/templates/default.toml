@@ -182,6 +182,7 @@ user_mode = "inherit"
 max_consecutive = 10
 max_reoffers = 2
 max_waits = 10
+unfinished_lane = "off"
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"

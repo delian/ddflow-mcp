@@ -23,6 +23,7 @@ CANONICAL_EVENTS = (
     "post_tool",
     "pre_compact",
     "stop",
+    "subagent_stop",
     "session_end",
 )
 
