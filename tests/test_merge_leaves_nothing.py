@@ -526,21 +526,29 @@ def test_an_index_behind_head_is_named_with_the_command_that_brings_it_up(tmp_pa
     assert "index is behind HEAD for 2 file(s)" in r.err and "Do NOT commit" in r.err, r.err
     assert "somebody's own work" not in r.err
     command = r.err.split("touches no file: `")[1].split("`")[0]
-    subprocess.run(command, shell=True, check=True)
+    assert command.startswith(f"git -C {repo} ")  # it works from any folder
+    subprocess.run(command, shell=True, check=True, cwd="/")
     assert run(repo, "diff", "--cached", "--name-only") == ""
     assert snapshot(repo)[1] == left[1], "no file was touched"
     assert merge(repo, "b").ok and landed(repo, "b")
     assert run(repo, "show", "main:code.py") == "base\n# landed"
 
 
-def test_files_past_the_cap_are_said_to_be_unchecked(tmp_path, monkeypatch):
-    monkeypatch.setattr(W._mergeleft, "_BEHIND_ASKED", 1)
+def test_every_file_of_an_old_index_is_named_in_a_fixed_number_of_git_calls(tmp_path, monkeypatch):
     repo = make_repo(tmp_path, items=("a", "b"))
-    _behind(repo)
-    r = merge(repo, "b")
-    assert "index is behind HEAD for 1 file(s)" in r.err, r.err
-    assert "1 more staged file(s) were not looked at" in r.err
-    assert "somebody's own work" not in r.err and "changed since" not in r.err
+    names = [f"m {i}.txt" for i in range(120)]
+    for text in ("one", "two"):
+        for n in names:
+            (repo / n).write_text(f"{text} {n}\n")
+        run(repo, "add", *names)
+        run(repo, "commit", "-qm", text, "--", *names)
+        if text == "one":
+            (repo / ".git" / "old").write_bytes((repo / ".git" / "index").read_bytes())
+    (repo / ".git" / "old").replace(repo / ".git" / "index")
+    calls, real = [], W.git
+    monkeypatch.setattr(W, "git", lambda *a, **k: calls.append(a) or real(*a, **k))
+    assert W._mergebehind.fell_behind(repo) == set(names)
+    assert len(calls) == 4
 
 
 def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
