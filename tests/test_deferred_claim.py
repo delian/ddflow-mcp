@@ -63,7 +63,9 @@ def test_start_if_due_writes_host_time_and_the_run_pid(tmp_path):
     got = DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=lambda c, cwd, log: 4242)
     assert got.startswith("started")
     claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
-    assert claim == {
+    held = claim
+    assert held.pop("token"), "the word its own run knows the claim by"
+    assert held == {
         "pid": 4242,
         "host": jobs.host(),
         "at": 1e6,
