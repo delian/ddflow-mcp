@@ -489,6 +489,8 @@ def _index_fell_behind(tree: Path, path: str) -> bool:
         return False
     if not staged[1]:
         return True
+    if head[1] and head[0] != staged[0]:
+        return False  # a staged mode (an executable bit) is somebody's
     was = _W.git(
         tree, "log", "-1", "--format=%H", f"--find-object={staged[1]}", "HEAD", "--",
         RB._literal(path), timeout=G.LISTING_TIMEOUT,

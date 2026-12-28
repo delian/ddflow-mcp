@@ -543,3 +543,12 @@ def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
     r = merge(repo, "b")
     assert not r.ok and "behind HEAD" not in r.err
     assert "somebody's own work" in r.err and "code.py" in r.err
+
+
+def test_a_staged_executable_bit_is_not_called_an_old_index(tmp_path):
+    """Its content is a committed one; the mode is not, and the repair would drop it."""
+    repo = make_repo(tmp_path, items=("a", "b"))  # `a` changes code.py too
+    run(repo, "update-index", "--chmod=+x", "code.py")
+    r = merge(repo, "a")
+    assert not r.ok and "behind HEAD" not in r.err, r.err
+    assert "code.py" in r.err and run(repo, "ls-files", "-s", "code.py").startswith("100755")
