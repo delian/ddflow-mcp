@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 from test_config_guard_operator import _answer
 
@@ -21,7 +22,7 @@ SETTINGS = ".claude/settings.json"
 def proj(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home/.claude").mkdir(parents=True)
-    assert run_cli(repo, "init")[0] == OK
+    installed_project(repo)
     (repo / ".claude").mkdir(exist_ok=True)
     (repo / SETTINGS).write_text('{"model": "a"}\n')
     return repo
