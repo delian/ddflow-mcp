@@ -644,10 +644,16 @@ def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
     assert "somebody's own work" in r.err and "code.py" in r.err
 
 
-def test_a_staged_executable_bit_is_not_called_an_old_index(tmp_path):
+@pytest.mark.parametrize("content", ["HEAD's", "an older one"])
+def test_a_staged_executable_bit_is_not_called_an_old_index(tmp_path, content):
     """Its content is a committed one; the mode is not, and the repair would drop it."""
     repo = make_repo(tmp_path, items=("a", "b"))  # `a` changes code.py too
-    run(repo, "update-index", "--chmod=+x", "code.py")
+    old = run(repo, "rev-parse", "HEAD:code.py")
+    if content == "an older one":
+        (repo / "code.py").write_text("landed\n")
+        run(repo, "commit", "-qm", "landed", "--", "code.py")
+    run(repo, "update-index", "--cacheinfo", f"100755,{old},code.py")
+    assert W._mergebehind.fell_behind(repo, {"code.py"}) == (set(), set())
     r = merge(repo, "a")
     assert not r.ok and "behind HEAD" not in r.err, r.err
     assert "code.py" in r.err and run(repo, "ls-files", "-s", "code.py").startswith("100755")
