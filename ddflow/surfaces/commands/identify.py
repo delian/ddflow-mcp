@@ -8,11 +8,15 @@ identity a harness declared over MCP, or the working tree. This reports the winn
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 
 from ...api import identity as ID
-from ..context import OK, REFUSED, Ctx
+from ...core.outcome import OK, REFUSED
 from ..registry import Command, Param
 from ..render import emit_json
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 
 def _declare_alias(a, c: Ctx) -> int:

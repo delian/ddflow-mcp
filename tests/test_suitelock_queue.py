@@ -13,6 +13,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from ddflow.services import suitelock as SL
+from ddflow.services import suitetickets as TK
 
 
 def cfg(wait=10.0, stale=120, grace=120):
@@ -181,7 +182,7 @@ def test_a_ticket_not_yet_locked_by_its_owner_still_holds_its_place(tmp_path: Pa
     queue = tmp_path / "queue"
     queue.mkdir()
     (queue / "00000000000000000001-early.ticket").write_text("")  # created, not locked yet
-    live = SL._live(queue, 120, 120)
+    live = TK.live(queue, 120, 120)
     assert live == ["00000000000000000001-early.ticket"]
 
 
@@ -190,11 +191,11 @@ def test_a_scan_holding_a_new_tickets_lock_for_an_instant_does_not_abort_its_own
 
     queue = tmp_path / "queue"
     queue.mkdir()
-    ticket = SL._Ticket(queue, "agent-a", 120)
+    ticket = TK.Ticket(queue, "agent-a", 120)
     gate = threading.Event()
 
     def scanner():
-        with fsio.file_lock(ticket.path, 0):  # what `_live` does to an unlocked ticket
+        with fsio.file_lock(ticket.path, 0):  # what `live` does to an unlocked ticket
             gate.set()
             time.sleep(0.4)
 
@@ -210,9 +211,9 @@ def test_two_retries_racing_for_one_parked_ticket_get_it_once(tmp_path: Path, mo
     parked = queue / "00000000000000000001-agent_a.parked"
     parked.write_text("")
     # Both retries LOOK at the parked ticket before either renames it: the interleaving.
-    monkeypatch.setattr(SL, "_parked_for", lambda *_a: parked)
-    first = SL._Ticket(queue, "agent-a", 120)
-    second = SL._Ticket(queue, "agent-a", 120)  # its rename finds the file gone
+    monkeypatch.setattr(TK, "_parked_for", lambda *_a: parked)
+    first = TK.Ticket(queue, "agent-a", 120)
+    second = TK.Ticket(queue, "agent-a", 120)  # its rename finds the file gone
     assert first.name == "00000000000000000001-agent_a.ticket"
     assert second.name != first.name  # the loser queues anew, it does not share or clobber
 
@@ -231,19 +232,19 @@ def test_a_ticket_removed_between_the_stat_and_the_lock_is_not_brought_back(tmp_
         return real(path, *a, **kw)
 
     monkeypatch.setattr(SL.fsio, "file_lock", owner_leaves_first)
-    assert SL._live(queue, 120, 120) == []
+    assert TK.live(queue, 120, 120) == []
     assert list(queue.iterdir()) == []  # no ghost file
 
 
 def _race_once(queue: Path) -> list[str]:
     queue.mkdir()
-    (queue / "00000000000000000001-agent_a.parked").write_text("")
+    (queue / f"00000000000000000001-{TK.key('agent-a')}.parked").write_text("")
     barrier = threading.Barrier(2)
     names: list[str] = []
 
     def retry() -> None:
         barrier.wait()
-        names.append(SL._Ticket(queue, "agent-a", 120).name)
+        names.append(TK.Ticket(queue, "agent-a", 120).name)
 
     threads = [threading.Thread(target=retry) for _ in range(2)]
     for t in threads:
@@ -256,7 +257,7 @@ def _race_once(queue: Path) -> list[str]:
 def test_two_retries_racing_in_threads_take_a_parked_ticket_once(tmp_path):
     for round_ in range(40):
         names = _race_once(tmp_path / f"q{round_}")
-        kept = [n for n in names if n == "00000000000000000001-agent_a.ticket"]
+        kept = [n for n in names if n == f"00000000000000000001-{TK.key('agent-a')}.ticket"]
         assert len(names) == 2 and len(kept) == 1, names  # one wins the place, one queues anew
 
 
@@ -276,7 +277,7 @@ def test_a_ticket_unlinked_after_the_open_is_not_counted(tmp_path, monkeypatch):
             yield
 
     monkeypatch.setattr(SL.fsio, "file_lock", unlink_after_open)
-    assert SL._live(queue, 120, 120) == []
+    assert TK.live(queue, 120, 120) == []
 
 
 def test_an_expired_parked_ticket_removed_between_the_stat_and_the_lock_leaves_no_ghost(
@@ -298,7 +299,7 @@ def test_an_expired_parked_ticket_removed_between_the_stat_and_the_lock_leaves_n
         return real(path, *a, **kw)
 
     monkeypatch.setattr(SL.fsio, "file_lock", owner_took_it)
-    assert SL._live(queue, 120, 120) == []
+    assert TK.live(queue, 120, 120) == []
     assert list(queue.iterdir()) == []
 
 
@@ -328,7 +329,7 @@ def test_a_held_ticket_unlinked_after_the_open_is_not_counted(tmp_path, monkeypa
 
     with real(ticket, 0):  # the owner holds it
         monkeypatch.setattr(SL.fsio, "file_lock", unlink_after_the_open)
-        assert SL._live(queue, 120, 120) == []
+        assert TK.live(queue, 120, 120) == []
 
 
 def test_an_expired_held_parked_ticket_unlinked_after_the_open_is_not_counted(
@@ -361,4 +362,17 @@ def test_an_expired_held_parked_ticket_unlinked_after_the_open_is_not_counted(
     with real(parked, 0):  # a retry holds it
         os.utime(parked, (old, old))
         monkeypatch.setattr(SL.fsio, "file_lock", unlink_after_the_open)
-        assert SL._live(queue, 120, 120) == []
+        assert TK.live(queue, 120, 120) == []
+
+
+@pytest.mark.parametrize(
+    "one, other", [("a b", "a-b"), ("x" * 90 + "1", "x" * 90 + "2")], ids=["characters", "length"]
+)
+def test_a_parked_place_goes_back_to_its_own_holder_only(tmp_path, one, other):
+    queue = tmp_path / "queue"
+    with TK.Ticket(queue, one, 120) as first:
+        first.park = True
+    with TK.Ticket(queue, other, 120) as stranger:
+        assert stranger.name != first.name
+        with TK.Ticket(queue, f"{one} (pid 7)", 120) as again:  # a retry, another process
+            assert again.name == first.name

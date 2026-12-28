@@ -77,3 +77,4 @@
 
 # "path" = "why elapsed wall time is the behaviour under test"
 [about_time]
+"tests/test_suite_slots_weighted.py" = "How long a suite waits for a slot and for workers is the behaviour under test: each bound checks a wait the pool promised."

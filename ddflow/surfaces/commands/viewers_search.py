@@ -10,13 +10,17 @@ from __future__ import annotations
 import functools
 import sys
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from ...api import surf_reporting as R
-from ...api import view_read
 from ...api._base import load_scope, read_memo
-from ..context import NOTHING, OK, REFUSED, Ctx
+from ...api.viewers import view_read
+from ...core.outcome import NOTHING, OK, REFUSED
 from ..registry import Command, Param
 from ..render import emit_json, id_cell
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 
 def one_load(handler: Callable[..., int]) -> Callable[..., int]:
