@@ -218,6 +218,21 @@ def test_a_job_it_saw_the_end_of_is_no_wait():
     assert _lane(g, T0 + 60).no_waker == ""
 
 
+@pytest.mark.parametrize("ended", [False, True], ids=["runs", "ended unseen"])
+def test_a_job_on_another_open_item_counts_and_one_on_a_finished_item_does_not(ended):
+    g = _log()
+    g.task("Z", "z.py")
+    _job(g, T0 + 10, pid=os.getpid(), item="Z")
+    g.complete(ME, "X", T0 + 15)
+    g.add("session.ended", "s1", ME, T0 + 20, summary="X is done")
+    if ended:
+        g.add("job.ended", "J1", "someone-else", T0 + 40, exit_code=0)
+    lane = _lane(g, T0 + 60)
+    assert lane.state == S.STOPPED_DONE and "job J1" in lane.no_waker and lane.resume_step
+    g.complete("someone-else", "Z", T0 + 50)
+    assert _lane(g, T0 + 60).no_waker == ""
+
+
 def test_its_supervisor_is_recorded_as_a_job_and_is_not_a_wait():
     g = _log()
     _job(g, T0 + 10, pid=os.getpid(), role="lane-supervisor")

@@ -112,12 +112,13 @@ def _asks(st: State, lane: str, now: float) -> list[str]:
 
 
 def _jobs(st: State, lane: Lane, last: float) -> tuple[list[Job], list[str]]:
-    """Its own jobs for its item: the ones that run, and the ones that ended unseen."""
+    """Its own jobs for work that is still open, on whatever item: the ones that run, and the
+    ones that ended unseen. A job for no item counts only for a lane that has none either."""
     runs, over = [], []
-    if not _open_item(st, lane.item):
-        return runs, over
     for j in st.jobs.values():
-        if j.by != lane.name or j.item != lane.item or j.role == SUPERVISOR_ROLE:
+        if j.by != lane.name or j.role == SUPERVISOR_ROLE:
+            continue
+        if not _open_item(st, j.item) or (not j.item and lane.item):
             continue
         if j.ended_at:
             if epoch(j.ended_at) > last:
