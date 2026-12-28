@@ -37,7 +37,9 @@ _WALL = frozenset({"monotonic", "monotonic_ns", "perf_counter", "perf_counter_ns
 _CPU = frozenset({"process_time", "process_time_ns", "thread_time"})
 _ORDER = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
 #: What a counted assertion needs somewhere in its file; the rest is not worth parsing.
-_HINT = re.compile(r"monotonic|perf_counter|time_ns|time\.time|from time import|elapsed|\btook\b")
+_HINT = re.compile(
+    r"monotonic|perf_counter|time_ns|time\.time|\bimport time\b|from time import|elapsed|\btook\b"
+)
 #: Calls that give a duration back when they are given one.
 _SAME_UNIT = frozenset({"abs", "float", "int", "max", "min", "round", "sorted", "sum"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -62,21 +64,46 @@ def _constant(node: ast.AST) -> bool:
 class _Scope:
     """What the names of one function hold, as far as its assignments say."""
 
-    def __init__(self, clocks: set[str], outer: _Scope | None = None):
-        self.clocks = clocks  #: names that ARE a wall clock (`from time import monotonic`)
-        self.stamps: set[str] = set(outer.stamps) if outer else set()
-        self.durations: set[str] = set(outer.durations) if outer else set()
-        self.cpu: set[str] = set(outer.cpu) if outer else set()
+    def __init__(self, outer: _Scope | None = None):
+        held = ("clocks", "cpu_clocks", "modules", "stamps", "durations", "cpu")
+        for name in held:  # a function sees the names around it
+            setattr(self, name, set(getattr(outer, name)) if outer else set())
+        self.modules |= {"time"}
+
+    def imports(self, node: ast.Import | ast.ImportFrom) -> None:
+        """`import time as t`, `from time import monotonic as clock`."""
+        for alias in node.names:
+            name = alias.asname or alias.name
+            self.shadow([name])
+            if isinstance(node, ast.Import):
+                if alias.name == "time":
+                    self.modules.add(name)
+            elif node.module == "time" and (alias.name in _WALL or alias.name == "time"):
+                self.clocks.add(name)
+            elif node.module == "time" and alias.name in _CPU:
+                self.cpu_clocks.add(name)
+
+    def shadow(self, names: list[str]) -> None:
+        """``names`` mean something else from here on."""
+        for held in (self.clocks, self.cpu_clocks, self.stamps, self.durations, self.cpu):
+            held.difference_update(names)
 
     def reads_clock(self, node: ast.AST) -> bool:
         if not isinstance(node, ast.Call):
             return False
         f = node.func
         if isinstance(f, ast.Name):
-            return f.id in _WALL or f.id in self.clocks
+            return f.id in _WALL - self.cpu_clocks or f.id in self.clocks
         # `time.time()` only on the module: many objects have a method of that name.
         return isinstance(f, ast.Attribute) and (
-            f.attr in _WALL or (f.attr == "time" and getattr(f.value, "id", "") == "time")
+            f.attr in _WALL or (f.attr == "time" and getattr(f.value, "id", "") in self.modules)
+        )
+
+    def reads_cpu(self, value: ast.AST) -> bool:
+        """Does ``value`` come from the CPU clock, directly or through a name that did?"""
+        return any(
+            _called(n) in _CPU | self.cpu_clocks or (isinstance(n, ast.Name) and n.id in self.cpu)
+            for n in ast.walk(value)
         )
 
     def is_stamp(self, node: ast.AST) -> bool:
@@ -98,6 +125,8 @@ class _Scope:
             return _called(node) in _SAME_UNIT and any(self.is_duration(a) for a in node.args)
         if isinstance(node, ast.GeneratorExp | ast.ListComp):
             return self.is_duration(node.elt)
+        if isinstance(node, ast.NamedExpr):
+            return self.is_duration(node.value)
         if isinstance(node, ast.Name):
             if node.id in self.durations:
                 return True
@@ -109,19 +138,17 @@ class _Scope:
         return False
 
     def assign(self, names: list[str], value: ast.AST) -> None:
-        if self.is_stamp(value):
+        if self.reads_cpu(value):
+            into = self.cpu
+        elif self.is_stamp(value):
             into = self.stamps
         elif self.is_duration(value):
             into = self.durations
-        elif any(_called(n) in _CPU for n in ast.walk(value)):
-            into = self.cpu
         else:
             into = None
-        for name in names:
-            for held in (self.stamps, self.durations, self.cpu):
-                held.discard(name)
-            if into is not None:
-                into.add(name)
+        self.shadow(names)
+        if into is not None:
+            into.update(names)
 
     def bounds_a_time(self, test: ast.expr) -> bool:
         return any(
@@ -159,24 +186,24 @@ def _count(node: ast.AST, scope: _Scope) -> int:
         elif isinstance(n, ast.AnnAssign | ast.NamedExpr) and isinstance(n.target, ast.Name):
             if n.value is not None:
                 scope.assign([n.target.id], n.value)
+        elif isinstance(n, ast.Import | ast.ImportFrom):
+            scope.imports(n)
         elif isinstance(n, ast.Assert):
             found += scope.bounds_a_time(n.test)
-    return found + sum(_count(f, _Scope(scope.clocks, scope)) for f in inner)
+    for f in inner:
+        nested = _Scope(scope)
+        args = f.args
+        given = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+        nested.shadow([a.arg for a in given if a])
+        found += _count(f, nested)
+    return found
 
 
 def timed_asserts(source: str) -> int:
     """How many assertions of ``source`` order an elapsed wall time."""
     if "assert" not in source or not _HINT.search(source):
         return 0
-    tree = ast.parse(source)
-    clocks = {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "time"
-        for alias in node.names
-        if alias.name in _WALL or alias.name == "time"
-    }
-    return _count(tree, _Scope(clocks))
+    return _count(ast.parse(source), _Scope())
 
 
 def _fn(body: str) -> str:
@@ -203,6 +230,8 @@ def _fn(body: str) -> str:
         "duration: float = time.monotonic() - start; assert duration < 5",
         "from time import time; start = time(); assert time() - start < 5",
         "from time import monotonic as clock; assert clock() - start < 5",
+        "import time as t; start = t.time(); end = t.time(); assert end - start < 1",
+        "assert (elapsed := time.monotonic() - start) < 5",
     ],
 )
 def test_a_bound_on_elapsed_time_is_counted(body):
@@ -228,6 +257,9 @@ def test_a_bound_on_elapsed_time_is_counted(body):
         "a = time.monotonic(); b = time.monotonic(); assert b > a",
         "t0 = time.process_time(); elapsed = time.process_time() - t0; assert elapsed < 1",
         "start = time.monotonic(); start = 2; assert end - start < 1",
+        "a = time.process_time(); b = time.process_time(); elapsed = b - a; assert elapsed < 1",
+        "from time import process_time as cpu; a = cpu(); elapsed = cpu() - a; assert elapsed < 1",
+        "from time import process_time as clock; a = clock(); assert clock() - a < 5",
     ],
 )
 def test_other_assertions_are_not_counted(body):
@@ -253,6 +285,22 @@ def test_a_stamp_of_the_enclosing_test_is_known_inside():
     source = (
         "def test_a():\n    start = time.monotonic()\n    def check(end):\n"
         "        assert end - start < 5\n"
+    )
+    assert timed_asserts(source) == 1
+
+
+def test_a_parameter_hides_the_name_around_it():
+    source = (
+        "def test_a():\n    start = time.monotonic()\n    def check(start, end):\n"
+        "        assert end - start < 5\n"
+    )
+    assert timed_asserts(source) == 0
+
+
+def test_an_import_inside_one_test_names_nothing_in_the_next():
+    source = (
+        "def test_wall():\n    from time import monotonic as clock\n    assert clock() - a < 5\n"
+        "def test_cpu():\n    from time import process_time as clock\n    assert clock() - a < 5\n"
     )
     assert timed_asserts(source) == 1
 
