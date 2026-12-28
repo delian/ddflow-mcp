@@ -374,7 +374,7 @@ def _child(job: dict, stdio: list[int]) -> None:
     _kept.append(sys.modules["__main__"])
     main.__dict__.update(__builtins__=__builtins__, __loader__=importlib.machinery.BuiltinImporter)
     if sys.version_info < (3, 14):  # 3.14 makes a module's annotations when first asked
-        main.__dict__["__annotations__"] = {}
+        main.__dict__.update(__annotations__={})
     sys.modules["__main__"] = main
     if args[0] == "-c":
         if not safe:
