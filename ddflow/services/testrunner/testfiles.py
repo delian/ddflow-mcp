@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 _TEST_FILE = re.compile(
     r"(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|[^/]*_test\.go)$"
 )
 
 
-def is_test_file(path: str) -> bool:
-    return bool(_TEST_FILE.search(path))
+def is_test_file(path: str, testpaths: Sequence[str] = ()) -> bool:
+    """Whether ``path`` is called like a test. ``testpaths`` is where the project says pytest's
+    tests are (`pyproject.testpaths`): a Python file outside them is a product module with a
+    test's name (`adapters/test_runner.py`). Go and Jest tests live beside the code, so it says
+    nothing about them; none declared, the name alone decides."""
+    if not _TEST_FILE.search(path):
+        return False
+    if not testpaths or not path.endswith(".py"):
+        return True
+    return any(path == at or path.startswith(at + "/") for at in testpaths)
