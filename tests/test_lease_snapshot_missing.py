@@ -142,8 +142,17 @@ def test_the_log_is_read_without_the_log_lock_and_later_events_still_count(repo,
     is appended while it reads is applied under the lock before the file is written."""
     assert run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.txt")[0] == 0
     _drop_snapshot(repo)
-    locked, seen = [], []
+    locked, seen, sized, written = [], [], [], []
     real_fold, real_lock = SNAP.from_log, EventLog.transaction
+    real_sizes, real_apply = SNAP._sizes, SNAP.apply
+
+    def sizes(log):
+        sized.append(bool(locked))
+        return real_sizes(log)
+
+    def apply(*args, **kwargs):
+        written.append(bool(locked))
+        return real_apply(*args, **kwargs)
 
     @contextlib.contextmanager
     def lock(self):
@@ -164,5 +173,10 @@ def test_the_log_is_read_without_the_log_lock_and_later_events_still_count(repo,
 
     monkeypatch.setattr(EventLog, "transaction", lock)
     monkeypatch.setattr(SNAP, "from_log", fold)
+    monkeypatch.setattr(SNAP, "_sizes", sizes)
+    monkeypatch.setattr(SNAP, "apply", apply)
     assert _write(repo, "a.txt") == (0, "")
     assert seen == [False], seen  # one fold, outside the lock
+    assert sized[0] is True, sized  # positions taken under it: never inside a half-written line
+    assert written[-1] is True, written  # the catch-up and the write are under it
+    assert H.read(repo).leases["T1"]["holder"] == "bot"  # the claim that came meanwhile

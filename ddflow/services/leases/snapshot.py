@@ -334,7 +334,8 @@ def build_if_missing(repo: Path) -> str:
         lock.parent.mkdir(parents=True, exist_ok=True)
         with fsio.file_lock(lock, cfg.lease.acquire_timeout_s):
             if H.read(repo).status in _UNUSABLE:
-                built = {"marks": _sizes(log) or {}}  # before the read: later lines are applied
+                with log.transaction():  # no writer is inside a line at these positions
+                    built = {"marks": _sizes(log) or {}}  # later lines are applied below
                 built["leases"] = from_log(log, cfg, H.CLOCK.wall())
                 with log.transaction():
                     if H.read(repo).status in _UNUSABLE:
