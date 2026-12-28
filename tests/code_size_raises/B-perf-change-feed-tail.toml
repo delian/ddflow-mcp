@@ -1,2 +1,2 @@
-bytes = 4660
+bytes = 5496
 reason = "The push reads only the appended lines, and the whole log only when one of them can concern the reader."

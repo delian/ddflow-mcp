@@ -131,11 +131,53 @@ def test_a_shard_rewritten_at_its_own_length_is_read_when_another_grows(repo, cl
     assert "r-bb" in _push(repo)
 
 
-@pytest.mark.parametrize("ends", [None, "x", {"other.jsonl": "x"}, {"other.jsonl": [1]}])
+@pytest.mark.parametrize("grows", ["the same shard", "another one"])
+@pytest.mark.parametrize("ticks", [True, False], ids=["the clock moves", "a coarse clock"])
+def test_a_line_replaced_far_before_the_end_is_said(repo, clock, cost, monkeypatch, grows, ticks):
+    """As long as the one it replaces. A file system may count whole seconds: the times then say
+    nothing about a file that was written to just now."""
+    other, third = _started(repo, cost), EventLog(repo, "third")
+    for n in range(10):  # so that the clocks of all rules have two digits
+        third.append("task.added", f"X{n}", {"title": "two"})
+    _rule(other, "r-aa")
+    for n in range(20):
+        other.append("task.updated", "T1", {"title": f"t{n % 10}"})
+    assert "r-aa" in _push(repo)
+    if not ticks:
+        monkeypatch.setattr(HD, "_written_at", lambda *_: [HD.CLOCK.wall()] * 2)
+        third.append("task.updated", "X1", {"title": "a look with that clock"})
+        _push(repo)
+    _rule(other, "r-bb")
+    *lines, last = other.shard.read_bytes().splitlines(keepends=True)
+    at = next(i for i, line in enumerate(lines) if b"r-aa" in line)
+    assert len(last) == len(lines[at])
+    lines[at] = last
+    other.shard.write_bytes(b"".join(lines))
+    (other if grows == "the same shard" else third).append("task.updated", "T1", {"title": "x"})
+    assert "r-bb" in _push(repo)
+
+
+def test_a_step_of_a_lane_nobody_here_launched_reads_no_shard_from_its_start(
+    repo, clock, cost, monkeypatch
+):
+    _started(repo, cost)
+    lead, worker = EventLog(repo, "lead"), EventLog(repo, "worker")
+    lead.append("session.started", "s1", {"tool": "x"})
+    worker.append("task.updated", "T1", {"title": "x"})
+    _push(repo)
+    asked, real = [], HD.since
+    monkeypatch.setattr(HD, "since", lambda d, marks: asked.append(marks) or real(d, marks))
+    worker.append("item.completed", "T1", {})
+    cost.update(NOTHING)  # that append may read the log for itself
+    assert _push(repo) == "" and cost == NOTHING
+    assert asked and all(all(marks.values()) for marks in asked)
+
+
+@pytest.mark.parametrize("ends", [None, "x", {"other.jsonl": "x"}, {"other.jsonl": [1, [], "y"]}])
 def test_a_cursor_without_usable_ends_means_the_whole_read(repo, clock, cost, ends):
     """Moved by a door that keeps none, of an earlier version, or damaged."""
     other = _started(repo, cost)
-    SN.set_extra(repo, "lead", "ends", ends)
+    SN.set_extra(repo, "lead", "shards", ends)
     other.append("task.updated", "T1", {"title": "renamed"})
     assert _push(repo) == "" and cost["reads"] == 1
     other.append("task.updated", "T1", {"title": "again"})
