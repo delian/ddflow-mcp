@@ -4,12 +4,14 @@ Reads the spec, opens the lane's io log (`services/lane_iolog`: redacted, bounde
 forks the lane's command on a fresh pty, binds the private socket, writes ``state.json`` and serves
 until the lane ends. With ``--daemonize`` the process forks first and the parent returns at once,
 so a launcher that does not wait for it leaves no zombie behind. A supervisor that cannot start
-writes ``state.json`` with status ``failed`` and the reason (the launcher reads it) and exits 1.
+writes ``state.json`` with status ``failed`` and the reason (the launcher reads it) and exits 1;
+when a live supervisor serves the lane already, that one's state is left alone.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import signal
 import sys
 from dataclasses import fields, replace
@@ -17,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
+from ...adapters import fsio_beneath as FB
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.duplex import Listener
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
 from ...config import Config
@@ -63,8 +67,20 @@ def child_env(spec: SP.Spec, env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> None:
-    """Write ``state.json``: what a reader needs when the supervisor is not answering."""
+def _state(
+    sup: Supervisor | None,
+    spec: SP.Spec,
+    work: Path,
+    folder: int,
+    *,
+    new: bool = False,
+    **extra: Any,
+) -> None:
+    """Write ``state.json``: what a reader needs when the supervisor is not answering. ``folder`` is
+    the ``pty`` folder that its socket was put in (`_place`): one that was deleted is not made again, and one
+    that is at its path since is another supervisor's. ``new``: only when there is no state yet."""
+    if sup is not None and sup.lost():
+        return
     pid = current_pid()
     data: dict[str, Any] = {
         "lane": spec.lane,
@@ -89,7 +105,8 @@ def _state(sup: Supervisor | None, spec: SP.Spec, work: Path, **extra: Any) -> N
         )
     data.update(extra)
     with contextlib.suppress(OSError):
-        SP.write_json(SP.folder(work) / SP.STATE, data)
+        raw = json.dumps(data, indent=1, sort_keys=True) + "\n"
+        FB.write_beneath(folder, SP.STATE, raw.encode(), new=new)
 
 
 def _redirect(work: Path, ports: Ports) -> None:
@@ -154,13 +171,41 @@ def serve(spec_path: Path, *, daemonize: bool = False, ports: Ports | None = Non
     if daemonize:
         _redirect(work, ports)
     try:
+        # One that is just ending is waited for, within the time the launcher waits for this start.
+        with fsio.file_lock(work / SP.ALIVE, float(spec.settings.get("start_timeout_s", 2)) / 2):
+            return _serve_or_say(spec, work, ports)
+    except fsio.LockTimeout:  # the state is the other one's: the launcher quotes this log instead
+        sys.stderr.write(
+            f"ddflow pty supervisor: another supervisor of lane {spec.lane} is still running. When its "
+            "folder was deleted, it ends once nobody has been attached to it for "
+            "[pty_sup].stop_grace_s\n"
+        )
+    except _START_FAILURES as exc:  # the lock cannot be had by anybody
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
+    return 1
+
+
+def _serve_or_say(spec: SP.Spec, work: Path, ports: Ports) -> int:
+    """`_serve`; a start that fails says why in the state file, which the launcher reads. Whoever writes
+    the state holds the lane's lock."""
+    try:
         return _serve(spec, work, ports)
-    except (
-        _START_FAILURES
-    ) as exc:  # a start that fails says why in the state file the launcher reads
-        _state(None, spec, work, status="failed", reason=f"{type(exc).__name__}: {exc}"[:500])
-        sys.stderr.write(f"ddflow pty supervisor: {type(exc).__name__}: {exc}\n")
+    except _START_FAILURES as exc:
+        _failed(spec, work, f"{type(exc).__name__}: {exc}")
         return 1
+
+
+def _failed(spec: SP.Spec, work: Path, why: str) -> None:
+    """Say why the start failed: on stderr, and in the state file when there is none. The launcher
+    removes the last one before it starts a supervisor, so one that is there is this start's own
+    (`_serve`) or a live supervisor's, from before there was a lock."""
+    sys.stderr.write(f"ddflow pty supervisor: {why}\n")
+    with contextlib.suppress(OSError):
+        folder = FB.open_folder(SP.folder(work))
+        try:
+            _state(None, spec, work, folder, new=True, status="failed", reason=why[:500])
+        finally:
+            FB.close_fd(folder)
 
 
 def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
@@ -185,30 +230,37 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
         cols=int(cfg.pty_sup.cols),
     )
     try:
-        listener = ports.endpoint.listen(str(SP.socket_path(work)))
+        listener, folder = _place(ports, work)
     except OSError:
         _abandon(
             session, float(cfg.pty_sup.stop_grace_s)
         )  # no socket, no supervisor: the lane is not left unattended
         raise
-    sup = Supervisor(
-        spec=spec,
-        cfg=cfg,
-        work_dir=work,
-        session=session,
-        listener=listener,
-        poller=ports.poller,
-        clock=ports.clock,
-        io=io,
-        on_state=lambda s: _state(s, spec, work, io_note=note),
-    )
-    holder.append(sup)
-    if asked:
-        sup.note_stop(asked[0])
-    _state(sup, spec, work, io_note=note)
     try:
+        sup = Supervisor(
+            spec=spec,
+            cfg=cfg,
+            work_dir=work,
+            session=session,
+            listener=listener,
+            poller=ports.poller,
+            clock=ports.clock,
+            io=io,
+            on_state=lambda s: _state(s, spec, work, folder, io_note=note),
+        )
+        holder.append(sup)
+        if asked:
+            sup.note_stop(asked[0])
+        _state(sup, spec, work, folder, io_note=note)
         code = sup.run()
+    except _START_FAILURES as exc:  # nobody looks after the lane from here on
+        if listener.reachable():  # while the place is held: no other supervisor's state is there
+            why = f"{type(exc).__name__}: {exc}"
+            _state(None, spec, work, folder, status="failed", reason=why[:500])
+        _abandon(session, float(cfg.pty_sup.stop_grace_s))
+        raise
     finally:
+        listener.close()
         session.close()
         if io is not None:
             if note_head is not None:
@@ -216,8 +268,24 @@ def _serve(spec: SP.Spec, work: Path, ports: Ports) -> int:
                 if seq:
                     note_head(seq, h)
             io.close()
-    _state(sup, spec, work, io_note=note)
+        FB.close_fd(folder)
     return code
+
+
+def _place(ports: Ports, work: Path) -> tuple[Listener, int]:
+    """The listener on the lane's socket and the open folder it is in, where the state goes: opened
+    after it and seen to hold it, so they are the same one whatever was deleted meanwhile."""
+    listener = ports.endpoint.listen(str(SP.socket_path(work)))
+    try:
+        folder = FB.open_folder(SP.folder(work))
+        if (here := listener.reachable()) is not True:
+            FB.close_fd(folder)
+            why = "was replaced" if here is False else "could not be looked at"
+            raise FileNotFoundError(f"{SP.folder(work)} {why} while the lane started")
+    except OSError:
+        listener.close()
+        raise
+    return listener, folder
 
 
 def _abandon(session: Any, wait_s: float) -> None:
