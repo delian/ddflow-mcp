@@ -450,7 +450,7 @@ def start_if_due(
         return f"not due: {why}"
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     argv = [sys.executable, "-m", "ddflow", "--agent", RUN_AGENT, "ci", "deferred", "--run"]
-    token = ENTROPY.uuid4().hex
+    token = ENTROPY.uuid4()
     command = f"unset {' '.join(_LANE_ENV)}\n{CLAIM_ENV}={token} {shlex.join(argv)}"
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
