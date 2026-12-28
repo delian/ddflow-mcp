@@ -271,6 +271,7 @@ from .running import (  # noqa: F401
     span_s,
     start_lock,
     terminating,
+    unproven_run,
 )
 from .scoped import ScopeRefused, applies, contained, owner_of, run_contained  # noqa: F401
 from .skip_followup import (  # noqa: F401
