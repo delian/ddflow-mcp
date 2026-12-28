@@ -19,7 +19,12 @@ from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.review import lens as LENS
 from ...services.review import retry as RT
-from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
+from ...services.review.snapshot import (
+    _capture_review_edits,
+    _reviewer_snapshot,
+    being_written,
+    pause,
+)
 from .._base import _load
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
@@ -212,6 +217,17 @@ def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
         return run(snapshot)
 
 
+#: Times a review takes the head and the edits of a tree that moves under it. While git writes the tree it
+#: waits between them, in all at most as long as a command waits for a lock.
+_TRIES = 5
+_MOVING = (
+    "the item's tree is being merged or committed to and moved each of the "
+    f"{_TRIES} times the review read it: its files are not those of one commit. Finish that (a gate "
+    "run may be syncing the base; `git status` in the tree names a merge left open), then run the "
+    "review again"
+)
+
+
 def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     """Select the round and produce its diff and evidence from one capture."""
     item, gate = sargs["item"], sargs["gate"]
@@ -230,12 +246,23 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
     with ExitStack() as review_inputs:
         # The diff selector knows the effective round, including automatic deltas and fixes.
         def prepare_source(effective_delta: bool) -> _ReviewSource | None:
-            nonlocal review_edits, snapshot_error, snapshot
+            nonlocal review_edits, snapshot_error, snapshot, taken
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
-            review_edits = _review_edits(revs, tree, taken, source, use_delta)
-            frozen, snapshot_error = review_inputs.enter_context(
-                _frozen_review_source(revs, tree, taken, source, review_edits)
-            )
+            for _ in range(_TRIES):
+                review_edits = _review_edits(revs, tree, taken, source, use_delta)
+                frozen, snapshot_error = review_inputs.enter_context(
+                    _frozen_review_source(revs, tree, taken, source, review_edits)
+                )
+                # Head and edits of one moment: a base synced in between would read as the item's own
+                # edits (B-delta-review-races-base-sync).
+                now = _head_of(repo, it, "", "") if review_edits is not None else taken
+                busy = review_edits is not None and being_written(tree)
+                if now == taken and not busy:
+                    break
+                taken = now
+                pause(float(cfg.lease.acquire_timeout_s) / _TRIES if busy else 0)
+            else:
+                sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
             return frozen
