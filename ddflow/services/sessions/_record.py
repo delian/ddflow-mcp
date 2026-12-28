@@ -13,6 +13,7 @@ import json
 import os
 import time
 from collections.abc import Iterable
+from pathlib import Path
 
 from ...adapters import fs as FS
 from ...config import Config
@@ -132,20 +133,42 @@ def process_started_at() -> float:
     return time.time() - max(0.0, age)
 
 
-def _own_events(log: EventLog, sid: str) -> list[Event]:
-    """What this agent's own shard says of session ``sid``. For the prompt hook, which a person
-    waits for: both firings of one prompt write to that shard, and so does this agent's start of
-    the session. Not seen: a start in another agent's shard, which is then written once more and
-    merged by the fold, and an end that another agent wrote, after which a prompt does not say
-    that it resumes (none in the 11,429 hook prompts of ddflow's own log)."""
-    needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
+#: How far a file's time and an event's may lie apart (two clocks, coarse file times) and still
+#: be taken for the same moment.
+CLOCK_SLACK_S = 60
+
+
+def _written_at(shard: Path) -> float:
+    """When the shard was last written to or put in place; 0 when it is gone."""
     try:
-        with log.shard.open("rb") as fh:
-            lines = [line for line in fh if needle in line]
+        st = shard.stat()
+    except OSError:
+        return 0.0
+    return max(st.st_mtime, st.st_ctime)
+
+
+def _lines_with(shard: Path, needle: bytes) -> bytes:
+    """The shard's lines that hold ``needle``."""
+    try:
+        data = shard.read_bytes()
     except FileNotFoundError:
-        return []
-    events = [e for e in _parse_lines(b"".join(lines))[0] if e.subject == sid]
-    return sorted(events, key=Event.sort_key)  # a union merge can leave a shard out of order
+        return b""
+    if needle not in data:
+        return b""
+    return b"\n".join(line for line in data.split(b"\n") if needle in line) + b"\n"
+
+
+def _events_of(log: EventLog, sid: str) -> list[Event]:
+    """What the log says of session ``sid``, without parsing the log: the prompt hook asks, and a
+    person waits for it. This agent's own shard first; of the others those written to since its
+    last word on the session, for each of its prompts has looked at what was there before."""
+    needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
+    own = _parse_lines(_lines_with(log.shard, needle))[0]
+    since = max((clock.epoch(e.ts) for e in own if e.subject == sid), default=0.0) - CLOCK_SLACK_S
+    others = (p for p in log.shards() if p != log.shard and _written_at(p) >= since)
+    found = [*own, *_parse_lines(b"".join(_lines_with(p, needle) for p in others))[0]]
+    # in log order: a union merge can leave even one shard out of it
+    return sorted((e for e in found if e.subject == sid), key=Event.sort_key)
 
 
 def _recorded_recently(
@@ -389,7 +412,7 @@ def capture_prompt(
     if not clean.strip():  # nothing but a <private> span: no record, no session
         return "empty"
     if sid := harness_session_id(harness_id):
-        events = _own_events(log, sid)
+        events = _events_of(log, sid)
     else:  # whose it is takes the whole log, so that decides the rest too
         sid = resolve(log, model=model, tool=tool, opens=False)[0]
         events = [e for e in log.read_all() if e.subject == sid]

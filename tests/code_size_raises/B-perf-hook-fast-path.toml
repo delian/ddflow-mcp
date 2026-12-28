@@ -1,2 +1,2 @@
-bytes = 1284
-reason = "The prompt hook looks for its session in the agent's own shard, line by line, not in the whole log."
+bytes = 1992
+reason = "The prompt hook finds the lines that name its session without parsing the log."

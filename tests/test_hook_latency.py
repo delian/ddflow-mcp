@@ -1,6 +1,8 @@
-"""What the prompt hook of a named caller costs: its own shard, never the log (B-perf-hook-fast-path)."""
+"""What the prompt hook of a named caller costs: the lines that name the session, never the log (B-perf-hook-fast-path)."""
 
 from __future__ import annotations
+
+import time
 
 import pytest
 from _templates import installed_project
@@ -9,6 +11,7 @@ from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import sessions as S
+from ddflow.services.sessions import _record as SR
 
 GOVERNS = ("ddflow/services/sessions/_record.py",)
 
@@ -59,15 +62,36 @@ def test_an_ended_session_is_resumed(project):
     assert len([e for e in _of(project) if e.kind == "session.started"]) == 2
 
 
-def test_a_start_in_another_shard_is_said_once_more_and_folds_to_one(project):
+def test_a_session_another_agent_ended_is_resumed(project):
+    _capture(project, "one")
+    S.end(EventLog(project, "w2"), "h-abc")
+    assert _capture(project, "two") == "recorded"
+    assert _capture(project, "three") == "recorded"
+    starts = [e for e in _of(project) if e.kind == "session.started"]
+    assert [bool(e.data.get("resumed")) for e in starts] == [False, True]
+    assert not fold(_of(project), strict=False).sessions["h-abc"].ended_at
+
+
+def test_a_session_another_agent_started_is_not_started_again(project):
     _capture(project, "one", agent="w1")
-    _capture(project, "two", agent="w2")
-    _capture(project, "three", agent="w2")
-    assert [e.agent for e in _of(project) if e.kind == "session.started"] == ["w1", "w2"]
-    session = fold(EventLog(project, "w1").read_all(), strict=False).sessions["h-abc"]
-    assert [p["text"] for p in session.prompts] == ["one", "two", "three"]
-    first = next(e for e in _of(project) if e.kind == "session.started")
-    assert session.started_at == first.ts and not session.ended_at
+    assert _capture(project, "one", agent="w2") == "duplicate"
+    assert _capture(project, "two", agent="w2") == "recorded"
+    assert [e.agent for e in _of(project) if e.kind == "session.started"] == ["w1"]
+
+
+def test_only_what_was_written_since_the_last_prompt_is_looked_at(project, monkeypatch):
+    _capture(project, "one")
+    old, new = EventLog(project, "old"), EventLog(project, "new")
+    for log in (old, new):
+        log.append("session.note", "h-abc", {"text": "x"})
+    long_ago = time.time() - 9999
+    monkeypatch.setattr(
+        SR, "_written_at", lambda p: long_ago if p == old.shard else p.stat().st_mtime
+    )
+    seen, real = [], SR._lines_with
+    monkeypatch.setattr(SR, "_lines_with", lambda p, n: seen.append(p.stem) or real(p, n))
+    assert _capture(project, "two") == "recorded"
+    assert "new" in seen and "old" not in seen
 
 
 def test_words_that_name_another_session_are_not_of_it(project):
