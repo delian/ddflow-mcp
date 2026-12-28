@@ -210,6 +210,13 @@ def test_a_run_that_holds_the_suite_slot_has_drawn_already(ran):
     assert [(r.n, r.held) for r in ran] == [(96, 96)]
 
 
+def test_a_selected_run_inside_another_run_is_counted_and_does_not_wait(ran):
+    """Started in the same thread as a run that holds the whole pool: both may test at once."""
+    with WP.draw(_cfg(top=144), 144, "outer", SL.state_dir(), say=lambda _t: None):
+        p, _before, _spent = _stages(_cfg(wait=60), _scope(selected=99))
+    assert p.ran and [(r.n, r.held) for r in ran] == [(8, 144 + 8)]
+
+
 # -- the unit_tests gate ------------------------------------------------------
 
 

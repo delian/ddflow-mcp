@@ -412,11 +412,12 @@ def test_workers(
 ) -> Iterator[float | None]:
     """The workers of a run that takes no suite slot, held for all its ``commands``: one draw, for
     the widest of them, so that it never holds some while it waits for more. Yields the seconds it
-    waited; None when it draws nothing, because it holds a slot (and has drawn), or no command
-    leaves its worker count to ddflow, or the config has no schedule. `SuiteBusy` when none frees
+    waited; None when it draws nothing, because no command leaves its worker count to ddflow or the
+    config has no schedule. The holder of a slot has drawn already and passes no commands; a run
+    inside another run has a grant of its own. `SuiteBusy` when none frees
     within ``[ci].suite_wait_s``. ``on_tick`` is as in `hold`."""
     counted = [c for c in commands if WK.is_counted(c)]
-    if WK.granted() or not counted or not hasattr(cfg, "schedule"):
+    if not counted or not hasattr(cfg, "schedule"):
         yield None
         return
     most = WK.most(cfg)

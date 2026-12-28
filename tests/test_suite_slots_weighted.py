@@ -334,7 +334,9 @@ def _slot_only(cfg, base):
     """A suite of an older ddflow: it holds the slot and draws no workers."""
     from ddflow.services import slots
 
-    return slots.Slots(base, SL.NAME).hold(1, 0)
+    return slots.Slots(base, SL.NAME).hold(
+        1, 10
+    )  # a look at the slot takes its lock for an instant
 
 
 def test_the_wait_for_workers_renews_the_callers_lease(tmp_path):

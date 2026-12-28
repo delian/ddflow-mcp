@@ -257,7 +257,11 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     todo = [stage for stage in _stages(scope) if not stage.problem]
     try:
         with SL.test_workers(
-            cfg, [s.command for s in todo], _holder(tree, "HEAD"), on_tick=on_tick, tick_s=tick_s
+            cfg,
+            [] if holding_suite else [s.command for s in todo],
+            _holder(tree, "HEAD"),
+            on_tick=on_tick,
+            tick_s=tick_s,
         ) as waited:
             scope.queued_s = waited
             return _run_in_turn(
