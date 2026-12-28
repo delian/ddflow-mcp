@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/hookdoors.py:SETTLED_S" = 'how coarsely file systems count time (one or two seconds), not a preference: shorter would trust a file time that a later write can share, longer only reads a few more bytes'
