@@ -124,6 +124,10 @@ new = "UNPARSEABLE = (TypeError, OverflowError, OSError)"
 # Mutation (B-mut-ci-registry): `gate verify <item> ci` commits this to a scratch ref, so
 # `ddflow ci run` reads it at HEAD, and ruff must reject an unused import (F401).
 selected_lock_tests = 100
+# A change to these, or one cutting this many reached test files, takes the whole suite before it
+# merges (CI-wide-change-full-run; operator 2026-12-27: slower merges, busier machine).
+wide_change_paths = ["ddflow/api/setup/**", "ddflow/services/adopt/**", "ddflow/services/upgrade*", "ddflow/services/upgrade*/**", "ddflow/api/onboard.py", "ddflow/surfaces/commands/setup.py", "ddflow/api/gates/**", "ddflow/services/gates/runner.py", "ddflow/services/gates/defs.py", "ddflow/services/gates/outcomes.py", "tests/conftest.py"]
+wide_change_cut = 200
 [gate.ci]
 pycache_python = ".venv/bin/python"
 

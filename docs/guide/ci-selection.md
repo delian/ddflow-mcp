@@ -54,6 +54,22 @@ tested the change, so it is never recorded `passed`:
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.
 
+## A wide change takes the whole suite before it merges
+
+Some changes are too wide for a partial or a deferred run: if they break something, main is red
+until the scheduled run finds it. Two settings say which; both are off unless the project sets
+them, and only a person may change them.
+
+* `[ci].wide_change_paths`: globs of the widely used entry points (setup, upgrade, the gate
+  runner, the shared `conftest.py`).
+* `[ci].wide_change_cut`: a change that leaves this many or more reached test files past the
+  budget, or that reaches every test (a hub).
+
+For such a change `ddflow ci run` takes the whole suite, through the host's suite slot, and
+`ddflow merge` refuses the item until its `ci` gate has passed on the whole suite (or is partial
+there only because the base is red too). The refusal applies to items whose pipeline has a `ci`
+gate. Every other change is deferred as before.
+
 ## The guard tier: the contract tests every selected ci takes
 
 Some tests break on a change nothing they import shows: the README's line budget, a driver doc

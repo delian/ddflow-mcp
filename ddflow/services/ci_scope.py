@@ -21,6 +21,7 @@ from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
 from .ci.tree_guards import digest
+from .ci.wide_change import why_wide
 from .gates import deferred_outcome as DO
 from .suite_judge import no_later_run
 from .testscope import limits
@@ -287,6 +288,8 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
     changed = changed_files(tree, base)
     if changed is None:
         return Plan("full", f"git could not say what changed since {base}")
+    if wide := why_wide(cfg, tree, base, changed):  # never deferred: `merge` waits for it
+        return Plan("full", f"a wide change, judged by the whole suite before it merges: {wide}")
     if why := _infrastructure(changed):
         return _deferred_or_full(cfg, tree, entry, why, tier, tree_checks)
     sel = select(tree, base, changed=changed, **limits(cfg))

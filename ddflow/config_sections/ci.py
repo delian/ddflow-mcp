@@ -186,6 +186,15 @@ class CiConfig:
         choices=CI_TESTS_SCOPES,
         strictest=("full", "every item's ci run takes the whole suite"),
     )
+    wide_change_paths: list[str] = knob(
+        factory=list,
+        doc="Globs of the files so widely used that a change to one must be judged by the WHOLE suite before it merges (entry points such as setup, upgrade or the gate runner): `ddflow ci run` then takes the whole suite, never the selection or the deferred run, and `ddflow merge` refuses the item until its ci gate passed on the whole suite (it supersedes the deferral of D-deferred-full-suite-2026-12-01 for these changes only). Empty (default): no file is wide.",
+    )
+    wide_change_cut: int = knob(
+        0,
+        doc="The other measure of a wide change (see `wide_change_paths`): a change that leaves this many or more reached test files past the budget (`[gates].unit_tests_max_files`), or that reaches every test (a hub), must be judged by the whole suite before it merges. 0 (default): not measured. A small value makes many merges slower and the machine busier.",
+        check=int_between(0, 1_000_000),
+    )
     suite_scope: str = knob(
         "auto",
         doc="How each ci / unit_tests suite is contained on this host (DX-ci-suite-cgroup-scope): auto | off | required. auto runs each suite in a transient systemd USER scope when `systemd-run` is on PATH and the user bus (`$XDG_RUNTIME_DIR`) is present -- a cgroup with a hard wall-clock cap (`RuntimeMaxSec` = the run's budget) and kill-on-owner-exit (`KillMode=control-group`, `systemctl --user stop`), which reaches children that left the process group -- and otherwise runs under the process-group watcher alone. required refuses the run (never runs uncontained) rather than fall back. off is the watcher alone. The scope's unit name is recorded in the gate evidence (`suite_scope`: mode, scope); `ddflow doctor` names a scope that outlived its run. Never kills a live owner's suite: the scope's RuntimeMax is the run's own budget, and a stop is only issued by the run that owns it.",

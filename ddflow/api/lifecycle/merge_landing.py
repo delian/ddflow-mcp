@@ -27,6 +27,7 @@ from ...services import pause_note as HO
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
+from ...services.ci import wide_change as WC
 from ...services.ci.scratch import merge_tree
 from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
@@ -38,6 +39,7 @@ from ...services.gates import stale_head as SH
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 from ...services.pins import load_recipes, pin_files
 from ...services.pins import regenerate as regenerate_pins
+from ...services.pipeline_diff import effective_pipeline
 from .merge_refresh import _refresh_documents
 
 
@@ -233,6 +235,22 @@ def _pending_asks(repo: Path, cfg, st, item: str) -> str:
     )
 
 
+def _wide_change_blocker(repo: Path, cfg, st, item: str, wt: W.Worktree) -> str:
+    """Why a wide change (`services.ci.wide_change`) cannot land yet: its ci gate has not
+    judged the whole suite. Only for an item whose pipeline holds a ci gate; that the pass is
+    about this head is `[merge].fresh_gates`' check."""
+    it = st.items[item]
+    if "ci" not in effective_pipeline(repo, cfg, it) or WC.judged_whole(it.gates.get("ci")):
+        return ""
+    wide = WC.why_wide(cfg, wt.path, wt.base)
+    if not wide:
+        return ""
+    return (
+        f"a wide change needs the whole suite before it merges: {wide}. Run it with `ddflow "
+        f"gate run {item} ci` (it takes the whole suite for such a change), then merge."
+    )
+
+
 def _stale_gate_refusal(
     repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool | tuple[str, ...] = False
 ) -> O.Outcome | None:
@@ -243,6 +261,8 @@ def _stale_gate_refusal(
     caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
     requests are not re-run by a landing that re-ran ci."""
     found = [why] if (why := _pending_asks(repo, cfg, st, item)) else []
+    if why := _wide_change_blocker(repo, cfg, st, item, wt):
+        found.append(why)
     if cfg.merge.stale_gate_evidence == "refuse":
         fresh = SH.fresh_gates(repo, cfg)
         found += SH.stale_gate_blockers(
