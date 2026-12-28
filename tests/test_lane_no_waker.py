@@ -19,7 +19,9 @@ from _templates import installed_project
 from lanes_fixture import T0, Log, build_inputs, iso
 
 from ddflow.api.lane_views import lanes as lanes_view
+from ddflow.api.reporting.waitcycles import wait_moves
 from ddflow.config import Config
+from ddflow.core import leasewait as LW
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import inbox as IB
@@ -489,6 +491,17 @@ def test_a_stopped_lane_whose_supervisor_may_run_gets_a_check_not_a_resume(end_c
     assert lane.state in S.UNFINISHED
     (move,) = LN.advise([lane], None, max_moves=5)  # still listed: its work is not lost sight of
     assert (move.kind, move.lanes) == ("check", (ME,)) and "resume" not in move.command
+
+
+def test_a_full_advice_list_does_not_cut_a_check_behind_stuck_waits():
+    lane = _lane(_ended_with_ask(), T0 + 60, WK.Wakers(unreadable=("the lane registry",)))
+    (check,) = LN.advise([lane], None, max_moves=1)
+    cycles = [LW.Cycle(("agent-a", "agent-b"), (), (), (), "agent-a", "T1", ())]
+    alarms = [LW.Alarm("T2", "agent-c", 1200.0, (("T3", "agent-b", 1200.0),), ())]
+
+    moves = wait_moves([check], cycles, alarms, cap=2)
+
+    assert [m.kind for m in moves] == ["check", "deadlock"]
 
 
 def test_an_unreadable_registry_does_not_hide_that_a_live_wait_is_there(waiting):
