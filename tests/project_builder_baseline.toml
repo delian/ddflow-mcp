@@ -446,7 +446,6 @@ files = [
     "tests/test_intent_written_at.py",
     "tests/test_inventory.py",
     "tests/test_job_end_bulk.py",
-    "tests/test_jobs.py",
     "tests/test_json_body_on_every_exit.py",
     "tests/test_kind_pipeline.py",
     "tests/test_knowledge_lists.py",
