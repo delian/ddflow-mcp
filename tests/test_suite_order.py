@@ -96,11 +96,13 @@ def _tests_of(source: str) -> set[str]:
                 todo.append((f"{prefix}{node.name}::", node))
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 found.add(prefix + node.name)
+            else:  # an `if` or a `try` around it
+                todo.append((prefix, node))
     return found
 
 
 def test_a_listed_test_is_looked_up_with_its_class():
-    source = "class TestB:\n    def test_a(self): pass\ndef test_c(): pass\n"
+    source = "class TestB:\n    def test_a(self): pass\nif 1:\n    def test_c(): pass\n"
     assert _tests_of(source) == {"TestB::test_a", "test_c"}
 
 
