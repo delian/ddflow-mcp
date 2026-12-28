@@ -6,6 +6,8 @@ import re
 import sys
 from pathlib import Path
 
+from ..config_sections._loaded import outrun
+
 #: The checkout this code was imported from: `<tree>/ddflow/config/_tree.py` -> `<tree>`.
 #: For an installed ddflow it is site-packages, which is no project's root. The same
 #: answer as `infra.paths.package_parent()`, recomputed because `config` is the bottom
@@ -53,7 +55,8 @@ def _is_code_tree(root: Path) -> bool:
     shell's 0.2.11). The file and the code are then NOT one commit -- an unknown knob is
     the newer release's, not a typo -- so it must be reported, not raised. Only an EQUAL
     declared and running version stands for "one commit"; ANY mismatch (in practice: the
-    running code outlived the tree) is not that commit, and greys the knob.
+    running code outlived the tree) is not that commit, and greys the knob. So does code or
+    config that changed on disk since this process started (`outrun`).
 
     ``_CODE_TREE`` is read from `ddflow.config` at call time, not this module's copy, so
     a monkeypatch of ``ddflow.config._CODE_TREE`` (which re-exports the value from here)
@@ -70,4 +73,4 @@ def _is_code_tree(root: Path) -> bool:
     # strict -- an unknown key then can only be a typo, as it always was.
     declared = declared_version(_config._CODE_TREE)
     running = _running_version()
-    return not declared or not running or declared == running
+    return (not declared or not running or declared == running) and not outrun()
