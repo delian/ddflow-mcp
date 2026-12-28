@@ -97,6 +97,11 @@ def _children(monkeypatch) -> list[tuple[str, ...]]:
     return started
 
 
+def _no_wait_in_a_child(children: list[tuple[str, ...]]) -> None:
+    assert {Path(c[0]).name for c in children} <= {"git"}, "nor a program that waits for it"
+    assert len(children) <= MOST_GIT_CALLS, f"nor a poll through git: {children}"
+
+
 @pytest.fixture
 def git_that_ends_late(tmp_path, monkeypatch):
     """git closes its output and exits a moment later, as it does on a busy host."""
@@ -123,17 +128,21 @@ def test_a_refusal_returns_at_once_and_keeps_the_old_globs(
     )
     assert code == 3 and "waiting" in capsys.readouterr().err
     assert naps == [], "no private polling"
-    assert {Path(c[0]).name for c in children} <= {"git"}, "nor a program that waits for it"
-    assert len(children) <= MOST_GIT_CALLS, f"nor a poll through git: {children}"
+    _no_wait_in_a_child(children)
     assert _state(repo).items["T1"].lease.globs == ["src/a.py"]  # nothing taken, nothing lost
 
 
-def test_a_poll_through_git_is_seen(monkeypatch):
-    """Whatever it asks each time."""
+def test_a_wait_in_a_child_is_refused(monkeypatch):
+    """A poll through git, whatever it asks each time, and a program that waits."""
     children = _children(monkeypatch)
     for what in ("--version", "version") * MOST_GIT_CALLS:
         subprocess.run(["git", what], capture_output=True, timeout=30, check=True)
-    assert len(children) == 2 * MOST_GIT_CALLS
+    with pytest.raises(AssertionError, match="a poll through git"):
+        _no_wait_in_a_child(children)
+    children.clear()
+    subprocess.run(["sleep", "0"], timeout=30, check=True)
+    with pytest.raises(AssertionError, match="a program that waits"):
+        _no_wait_in_a_child(children)
 
 
 def test_a_sleep_of_ddflows_own_is_counted(monkeypatch):
