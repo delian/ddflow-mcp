@@ -123,21 +123,23 @@ def test_run_cli_uses_it_when_on_and_the_starts_are_counted(
     assert said == ["show T1", "status; next"]
 
 
+def no_host_units(where: Path) -> dict[str, str]:
+    """A child's environment whose `systemctl` lists no unit. `doctor` reports the suite scopes
+    the HOST has loaded, which come and go between the two runs compared."""
+    stub = where / "bin" / "systemctl"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.chmod(0o755)
+    return child_env(PATH=os.pathsep.join((str(stub.parent), os.environ["PATH"])))
+
+
 @pytest.mark.parametrize("argv", SMOKE, ids=" ".join)
-def test_each_verb_family_answers_alike(proj: Path, argv: list[str]) -> None:
-    real, forked = both(["-m", "ddflow", "--repo", str(proj), *argv], proj, child_env())
+def test_each_verb_family_answers_alike(proj: Path, tmp_path: Path, argv: list[str]) -> None:
+    words = ["-m", "ddflow", "--repo", str(proj), *argv]
+    real, forked = both(words, proj, no_host_units(tmp_path))
     assert forked.returncode == real.returncode
-    assert _ours(forked.stdout) == _ours(real.stdout)
-    assert _ours(forked.stderr) == _ours(real.stderr)
-
-
-#: What `doctor` says of the HOST, not of the project: a systemd scope of any suite run on this
-#: machine, which may end or start between the two runs compared.
-HOST_NOTE = "note: ddflow ci suite scope: "
-
-
-def _ours(text: str) -> list[str]:
-    return [line for line in text.splitlines(keepends=True) if HOST_NOTE not in line]
+    assert forked.stdout == real.stdout
+    assert forked.stderr == real.stderr
 
 
 def test_a_child_starts_as_a_new_interpreter_does(tmp_path: Path) -> None:
