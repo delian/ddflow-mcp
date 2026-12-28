@@ -12,7 +12,7 @@ from importlib import import_module
 from ..registry import Command, Param
 
 
-def _call(repo, a, agent):
+def _call(repo, a, agent, called_from=None):
     return import_module("ddflow.api.agent_settings").write_agent_settings(
         repo,
         a["file"],
@@ -20,6 +20,7 @@ def _call(repo, a, agent):
         reason=a.get("reason", "") or "",
         approval=a.get("approval", "") or "",
         agent=agent,
+        called_from=called_from,
     )
 
 
@@ -36,6 +37,7 @@ COMMANDS: tuple[Command, ...] = (
             "of this: `ddflow adopt` and `ddflow hooks install` put them right."
         ),
         call=_call,
+        wants_called_from=True,
         payload=("file", "path"),
         render=lambda out, _args: f"wrote {out.data['path']}" if "path" in out.data else "",
         params=(
