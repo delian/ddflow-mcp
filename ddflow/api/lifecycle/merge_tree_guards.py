@@ -274,15 +274,36 @@ def _run_checks(run: _Run, checks, tree: Path, suite: str, landing: str, source:
     return found
 
 
+def _moved(repo: Path, judged: str, now: str) -> bool:
+    """Whether the base is no longer the one judged, but for ddflow's own log; so is an unknown one."""
+    return now != judged and not _only_log(
+        CH.changed_paths(repo, judged, tip=now, include=("committed",), fork=False) if now else None
+    )
+
+
+def base_moved(repo: Path, cfg, item: str, base: str, judged: str, say) -> O.Outcome | None:
+    """Asked with the merge lock held, right before git acts: the refusal when ``base`` is not the
+    commit the checks ``judged`` ("" when none ran) any more. Another lane landed while this one
+    waited, so nobody checked what would land; the merge run again does (operator, Q069ec0f03a)."""
+    if not judged or not _moved(repo, judged, W.rev(repo, base)):
+        return None
+    why = f"{base} moved after the whole-tree checks, so they did not judge what would land"
+    if cfg.merge.tree_guards == "refuse":
+        return O.refused(
+            "worktree.merged",
+            f"cannot merge {item}: {why}; nothing was merged. Run `ddflow merge {item}` again: it "
+            "checks it with the new one.",
+            id=item,
+            sha="",
+            dirty=[],
+        )
+    say(f"{why}. It lands ([merge].tree_guards = warn; refuse stops it)")
+    return None
+
+
 def _still_the_base(run: _Run, base: str, found: _Found) -> None:
     """The base may have moved while the checks ran: what would land was then not judged."""
-    now = W.rev(run.repo, base)
-    moved = now != run.target and not _only_log(
-        CH.changed_paths(run.repo, run.target, tip=now, include=("committed",), fork=False)
-        if now
-        else None
-    )
-    if moved:
+    if _moved(run.repo, run.target, W.rev(run.repo, base)):
         found.note(UNAVAILABLE, f"{base} moved during the run, so what would land was not judged")
 
 
@@ -320,41 +341,46 @@ def _refusal(item: str, base: str, found: _Found) -> O.Outcome:
     )
 
 
-def _tree_guards(repo: Path, cfg, log, it, base: str, source: str, say) -> O.Outcome | None:
-    """The refusal `[merge].tree_guards` makes of landing ``source`` on ``base``, or None."""
+def _tree_guards(
+    repo: Path, cfg, log, it, base: str, source: str, say
+) -> tuple[O.Outcome | None, str]:
+    """The refusal `[merge].tree_guards` makes of landing ``source`` on ``base``, or None; and the
+    base commit it was judged against ("" when there was nothing to check)."""
     target = W.rev(repo, base)
     if cfg.merge.tree_guards == "off" or not target or not source:
-        return None
+        return None, ""
     every = max(1, cfg.lease.heartbeat_s)
     renew = LK.ticker(log, cfg, it, every)
     run = _Run(repo, cfg, target, (renew, every) if renew else None)
-    found = _judge(run, it, source) if _may_have_checks(run, source) else None
+    if not _may_have_checks(run, source):
+        return None, ""
+    found = _judge(run, it, source)
     if found is None:
-        return None
+        return None, target
     if found.evidence.get("covered"):
         say("whole-tree checks: passed by a recorded run on the same tree")
-        return None
+        return None, target
     _still_the_base(run, base, found)
     _record(log, repo, cfg, it, found, say)
     if found.already:
         say(f"whole-tree checks: already failing on {base}: {_some(found.already)}")
     if found.outcome == PASSED:
-        return None
+        return None, target
     if cfg.merge.tree_guards == "refuse":
-        return _refusal(it.id, base, found)
+        return _refusal(it.id, base, found), target
     say(
         f"whole-tree checks {found.outcome} on {it.id} merged with {base}: {found.why}. It lands "
         "([merge].tree_guards = warn; refuse stops it)"
     )
-    return None
+    return None, target
 
 
 def _before_landing(repo: Path, cfg, log, st, it, item: str, base: str, source: str, say):
     """What must hold before git lands ``source``: the whole-tree checks on the merge result, then
-    the red-main proof (`_proof_gate`, whose ``(proof, refusal)`` this returns). The merge queue's
+    the red-main proof (`_proof_gate`): ``(proof, refusal, base commit the checks judged)``. The merge queue's
     own run of the suite is recorded on the item, so it covers the checks while the base stands
     where that run found it, and only then."""
-    refused = _tree_guards(repo, cfg, log, it, base, source, say or (lambda _line: None))
+    refused, judged = _tree_guards(repo, cfg, log, it, base, source, say or (lambda _line: None))
     if refused is not None:
-        return None, refused
-    return _proof_gate(repo, cfg, log, st, it, item, base, source, say)
+        return None, refused, judged
+    return *_proof_gate(repo, cfg, log, st, it, item, base, source, say), judged
