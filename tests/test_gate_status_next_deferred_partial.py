@@ -55,8 +55,13 @@ def test_with_nothing_next_only_what_awaits_the_run_is_named(repo, item):
     accepted = {"red": True, "base": "main", "ids": ["t.py::t"], "auto": {"accepted": True}}
     accepted["auto"]["ids"] = accepted["ids"]
     item("unit_tests", {"baseline": accepted})
+    # and a gate the item's files do not call for
+    run_cli(repo, "workflow", "gate", "smoke", "--command", "true", "--into", "task")
+    code, _out, err = run_cli(repo, "config", "--set", "gate.smoke.applies_when", '["docs/**"]')
+    assert code == 0, err
     run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed")
     first = _status(repo).splitlines()[0]
+    assert "not applicable" in _status(repo)
     assert first == "T1: next = — (ci left to the scheduled whole-suite run)"
 
 

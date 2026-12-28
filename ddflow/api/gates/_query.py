@@ -257,8 +257,9 @@ def _header(item: str, it, s) -> str:
         return f"{item}: {it.state.upper()} -- finished; no gate is due"
     if s.complete:
         return f"{item}: COMPLETE"
-    # with no gate next, what is not settled is what the scheduled run settles
-    left = ", ".join(g for g in s.partial if not s.current and g not in s.done)
+    # with no gate next, every gate that is not settled is one the scheduled run settles
+    settled = {*s.done, *s.not_applicable}
+    left = ", ".join(g for g in s.pipeline if not s.current and g not in settled)
     return f"{item}: next = {s.current or '—'}" + (
         f" ({left} left to the scheduled whole-suite run)" if left else ""
     )
