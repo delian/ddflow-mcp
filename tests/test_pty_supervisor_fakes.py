@@ -7,15 +7,22 @@ and a real socket."""
 
 from __future__ import annotations
 
+import shutil
 import signal
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from ddflow.adapters import fsio
+from ddflow.adapters import fsio_beneath as FB
 from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.adapters.fakes.duplex import FakeEndpoint, FakeStream
 from ddflow.adapters.fakes.poller import FakePoller
-from ddflow.adapters.fakes.pty import FakePty, FakePtySession
+from ddflow.adapters.fakes.pty import FakeDetach, FakePty, FakePtySession
 from ddflow.config import Config
+from ddflow.services.ptysup import daemon
 from ddflow.services.ptysup import spec as SP
 from ddflow.services.ptysup import wire as W
 from ddflow.services.ptysup.server import Supervisor
@@ -360,3 +367,210 @@ def test_a_backend_is_swapped_by_passing_ports_not_by_editing_the_supervisor(tmp
     state = SP.read_state(work)
     assert state is not None and state["status"] == "exited" and state["exit_code"] == 0
     assert ("handle_stop",) in detach.calls  # the stop handlers went through the port
+
+
+# -- its socket is gone: nobody can reach the lane any more (Bpty-supervisor-orphan) --------------
+
+
+def test_a_lane_nobody_can_reach_is_stopped_after_the_grace(tmp_path):
+    log = FakeLog()
+    rig = Rig(tmp_path, log=log, exit_linger_s=0.0, stop_grace_s=10.0)
+    rig.step()
+    rig.listener.leads_here = False
+    rig.clock.advance(1.5)  # it looks once in a tenth of the grace
+    rig.step()
+    rig.clock.advance(9)
+    rig.step()
+    assert rig.session.signals == []
+    rig.clock.advance(2)
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM]
+    assert rig.step(2) is True
+    assert any("socket" in e[-1] for e in log.events if e[0] == "finish"), log.events
+
+
+def test_a_socket_lost_before_the_first_look_is_missed_too(tmp_path):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    rig.listener.leads_here = False
+    rig.step()
+    rig.clock.advance(11)
+    rig.step()
+    assert rig.session.signals == [signal.SIGTERM]
+
+
+def test_a_socket_that_can_be_reached_again_in_time_stops_nothing(tmp_path):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    for here, seconds in ((False, 0), (True, 9), (False, 9), (False, 9)):
+        rig.listener.leads_here = here
+        rig.clock.advance(seconds)
+        rig.step()
+    assert rig.session.signals == []
+
+
+@pytest.mark.parametrize(("before", "stopped"), [(False, True), (True, False)])
+def test_what_cannot_be_told_is_as_it_was(tmp_path, before, stopped):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    rig.listener.leads_here = before
+    rig.step()
+    rig.listener.leads_here = None
+    for _ in range(3):
+        rig.clock.advance(6)
+        rig.step()
+    assert bool(rig.session.signals) is stopped
+
+
+def test_a_lane_that_somebody_is_attached_to_goes_on_without_its_socket(tmp_path):
+    rig = Rig(tmp_path, stop_grace_s=10.0)
+    client = rig.connect(mode="ro")
+    rig.listener.leads_here = False
+    for _ in range(3):
+        rig.clock.advance(20)
+        rig.step()
+    assert rig.session.signals == []
+    client.close()
+    rig.step(2)
+    for seconds in (1.5, 11):  # it notices, then waits the grace
+        rig.clock.advance(seconds)
+        rig.step()
+    assert rig.session.signals == [signal.SIGTERM], "the last one left"
+
+
+def _write(rig, tmp_path, folder: int) -> dict | None:
+    daemon._state(rig.sup, rig.sup.spec, tmp_path, folder)
+    return SP.read_state(tmp_path)
+
+
+def test_the_last_state_is_written_before_the_socket_is_closed(tmp_path):
+    """While it answers, no replacement can have the folder's state file."""
+    rig = Rig(tmp_path, exit_linger_s=0.0)
+    seen = []
+    rig.sup.on_state = lambda _s: seen.append(rig.listener.closed)
+    rig.session.finish(0)
+    rig.sup.run()
+    assert rig.listener.closed and seen and not any(seen)
+
+
+def test_a_state_goes_into_the_folder_it_started_with_or_nowhere(tmp_path):
+    home = SP.folder(tmp_path)
+    home.mkdir()
+    rig = Rig(tmp_path)
+    folder = FB.open_folder(home)
+    try:
+        assert _write(rig, tmp_path, folder)
+        shutil.rmtree(home)
+        assert _write(rig, tmp_path, folder) is None and not home.exists()
+        home.mkdir()  # a replacement's
+        assert _write(rig, tmp_path, folder) is None
+    finally:
+        FB.close_fd(folder)
+
+
+def test_a_state_is_not_written_from_the_moment_the_socket_is_lost(tmp_path):
+    """Not only from the next look on: a client that leaves writes one, too."""
+    SP.folder(tmp_path).mkdir()
+    rig = Rig(tmp_path)
+    rig.step()
+    rig.listener.leads_here = False  # no look since
+    folder = FB.open_folder(SP.folder(tmp_path))
+    assert _write(rig, tmp_path, folder) is None
+    FB.close_fd(folder)
+
+
+class _Swapping(FakeEndpoint):
+    """The folder is replaced, or hidden, right after the socket was made in it."""
+
+    here: bool | None = False
+
+    def listen(self, address, backlog=16):
+        got = super().listen(address, backlog)
+        got.leads_here = self.here
+        return got
+
+
+@pytest.mark.parametrize(("here", "why"), [(False, "replaced"), (None, "could not be looked at")])
+def test_a_start_whose_folder_is_replaced_under_it_fails(tmp_path, here, why):
+    """Its state would go where no one looks for it, and a next start would remove a live socket."""
+    SP.folder(tmp_path).mkdir()
+    endpoint = _Swapping()
+    endpoint.here = here
+    with pytest.raises(FileNotFoundError, match=why):
+        daemon._place(SimpleNamespace(endpoint=endpoint), tmp_path)
+    assert all(x.closed for x in endpoint.listeners.values())
+
+
+def test_a_refused_start_leaves_the_state_that_is_there(tmp_path, monkeypatch):
+    """A supervisor from before there was a lock may write its state at any moment, also at the very
+    last one before this start would: whoever writes first is not replaced."""
+    SP.ensure_folder(tmp_path)
+    spec = SP.Spec(lane="l", repo=str(tmp_path), argv=["x"])
+    real = FB.os.link
+
+    def link(*a, **k):
+        SP.write_json(SP.folder(tmp_path) / SP.STATE, {"status": "running"})
+        return real(*a, **k)
+
+    monkeypatch.setattr(FB.os, "link", link)
+    daemon._failed(spec, tmp_path, "taken")
+    assert SP.read_state(tmp_path) == {"status": "running"}
+    assert [p.name for p in SP.folder(tmp_path).iterdir()] == [SP.STATE]  # and nothing is left over
+
+
+def test_a_start_that_fails_says_why_in_a_new_state(tmp_path):
+    SP.ensure_folder(tmp_path)
+    daemon._failed(SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]), tmp_path, "no such command")
+    state = SP.read_state(tmp_path)
+    assert (state["status"], state["reason"]) == ("failed", "no such command")
+
+
+class _Full(FakePoller):
+    """No descriptor can be watched (the table is full)."""
+
+    def register(self, *a, **k):
+        raise OSError(24, "too many open files")
+
+
+def _fails(monkeypatch, tmp_path, poller, clock):
+    """A whole start on fakes that fails after its socket was made: its exit code, endpoint, session."""
+    SP.ensure_folder(tmp_path)
+    path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
+    pty, endpoint = FakePty(), FakeEndpoint()
+    monkeypatch.setattr(daemon, "CLOCK", clock)
+    code = daemon.serve(path, ports=daemon.Ports(pty, endpoint, poller, FakeDetach(), clock))
+    return code, endpoint, pty.sessions[0]
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["before its state", "after it"])
+def test_a_start_that_fails_after_its_socket_was_made_says_why(tmp_path, monkeypatch, running):
+    """The socket, or the state, that is there then is its own: no other supervisor's to be kept."""
+    clock = FakeClock()
+    if running:
+        monkeypatch.setattr(
+            Supervisor, "run", lambda self: (_ for _ in ()).throw(OSError(5, "too many open files"))
+        )
+    poller = FakePoller(clock) if running else _Full(clock)
+    code, endpoint, session = _fails(monkeypatch, tmp_path, poller, clock)
+    state = SP.read_state(tmp_path)
+    assert code == 1 and state["status"] == "failed" and "too many open files" in state["reason"]
+    assert all(x.closed for x in endpoint.listeners.values())
+    assert signal.SIGKILL in session.signals, "the lane was left with nobody to look after it"
+
+
+def test_who_does_not_get_the_lanes_lock_writes_no_state(tmp_path, capsys):
+    """The one that holds it may be about to write its first."""
+    SP.ensure_folder(tmp_path)
+    spec = SP.Spec(lane="l", repo=str(tmp_path), argv=["x"], settings={"start_timeout_s": 0.1})
+    path = SP.write_spec(tmp_path, spec)
+    with fsio.file_lock(tmp_path / SP.ALIVE, 0):
+        assert daemon.serve(path, ports=SimpleNamespace()) == 1
+    assert SP.read_state(tmp_path) is None
+    assert "still running" in capsys.readouterr().err
+
+
+def test_a_lock_that_cannot_be_opened_is_said_at_once(tmp_path):
+    """The launcher would wait its whole time for a state that nobody writes."""
+    SP.ensure_folder(tmp_path)
+    path = SP.write_spec(tmp_path, SP.Spec(lane="l", repo=str(tmp_path), argv=["x"]))
+    (tmp_path / SP.ALIVE).mkdir()
+    assert daemon.serve(path, ports=SimpleNamespace()) == 1
+    state = SP.read_state(tmp_path)
+    assert state["status"] == "failed" and "IsADirectoryError" in state["reason"]

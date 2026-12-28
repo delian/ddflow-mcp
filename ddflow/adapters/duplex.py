@@ -29,12 +29,15 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import secrets
 import socket
 import struct
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from .fsio import file_lock
+from .fsio_beneath import open_folder
 from .ports import port
 from .registry import Registry
 
@@ -85,8 +88,13 @@ class Listener(Protocol):
     def fileno(self) -> int:
         """The descriptor a `Poller` waits on."""
 
+    def reachable(self) -> bool | None:
+        """Whether its address still leads here: False when the socket file is gone or is another
+        listener's, None when that cannot be told."""
+
     def close(self) -> None:
-        """Stop listening and remove what was made to listen (a socket file); harmless twice."""
+        """Stop listening and remove what was made to listen (a socket file, when it is still this
+        listener's); harmless twice."""
 
 
 @port
@@ -124,35 +132,106 @@ def _address(path: Path) -> Iterator[str]:
         os.close(dirfd)
 
 
-def listen_unix(path: Path, backlog: int = BACKLOG) -> socket.socket:
-    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under). A stale
-    socket file of a dead server at the same path is replaced; a live one is not (OSError)."""
-    if path.is_symlink():
-        raise OSError(errno.ELOOP, f"{path} is a symlink")
-    if path.exists():
-        if _answers(path):
-            raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
-        path.unlink()
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    old = os.umask(0o177)
+_ALONE_S = 5.0  #: how long a listener waits for another one to be made or closed
+#: Which file one is. The inode of a bound socket is not used again while the socket is open.
+FileId = tuple[int, int]
+
+
+def _file_at(name: Path | str, folder: int | None = None) -> FileId | None:
+    """The file ``name`` (in the open ``folder``), None for none. `OSError` when it cannot be looked at."""
     try:
-        with _address(path) as addr:
-            sock.bind(addr)
-        sock.listen(backlog)
-        sock.setblocking(False)
-    except OSError:
-        sock.close()
-        raise
-    finally:
-        os.umask(old)
+        st = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def listen_unix(path: Path, backlog: int = BACKLOG) -> socket.socket:
+    """The socket of `_listen` alone."""
+    sock, _made, folder = _listen(path, backlog)
+    os.close(folder)
     return sock
 
 
+def _listen(path: Path, backlog: int) -> tuple[socket.socket, FileId, int]:
+    """A listening, non-blocking Unix socket at ``path`` (mode 0600 by the umask 0177 it is bound under), its
+    file, and the open folder it is in. A stale socket file of a dead server at the same path is replaced; a
+    live one, or one that comes meanwhile, is not (OSError). It is bound under a name of its own and linked to
+    its place, which replaces nothing; all of it in ONE folder, whatever is at that path by then, and one
+    listener at a time (`_alone`)."""
+    if not path.name:
+        raise OSError(errno.EINVAL, f"{str(path)!r} names no socket file")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        folder = open_folder(path.parent)
+    except OSError:
+        sock.close()
+        raise
+    own, bound, done = path.with_name(f".{secrets.token_hex(4)}"), False, False
+    try:
+        with _alone(path.parent):
+            _make_room(path, folder)
+            old = os.umask(0o177)
+            try:
+                with _address(own) as addr:
+                    sock.bind(addr)
+                bound = True
+            finally:
+                os.umask(old)
+            sock.listen(backlog)
+            sock.setblocking(False)
+            made = _file_at(own.name, folder)
+            if made is None:  # it was bound in the folder that is there now
+                own.unlink(missing_ok=True)
+                raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
+            try:
+                os.link(
+                    own.name, path.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False
+                )
+            except FileExistsError as exc:
+                raise OSError(errno.EADDRINUSE, f"{path} was taken meanwhile") from exc
+            done = True
+    finally:
+        if bound:  # else a file of that name is not this one's
+            with contextlib.suppress(OSError):
+                os.unlink(own.name, dir_fd=folder)
+        if not done:
+            sock.close()
+            os.close(folder)
+    return sock, made, folder
+
+
+def _alone(folder: Path) -> contextlib.AbstractContextManager[None]:
+    """No other listener is made or closed in ``folder`` meanwhile: each looks at a name and then
+    removes it. The lock is on the folder itself, so there is no lock file."""
+    return file_lock(folder, _ALONE_S, create=False, read_only=True)
+
+
+def _make_room(path: Path, folder: int) -> None:
+    """Remove a dead server's socket file from the open ``folder``; a live one's is refused."""
+    if path.is_symlink():
+        raise OSError(errno.ELOOP, f"{path} is a symlink")
+    there = _file_at(path.name, folder)
+    if there is None:
+        return
+    if _answers(path):
+        raise OSError(errno.EADDRINUSE, f"{path} is served by a live supervisor")
+    if _file_at(path) != there:  # so another folder's was asked, and nothing is known of this one
+        raise OSError(errno.ENOENT, f"the folder of {path} was replaced")
+    os.unlink(path.name, dir_fd=folder)
+
+
+#: What a connection to a place nobody listens at ends with. Any other error is not known to be that: a
+#: live listener whose queue is full answers EAGAIN.
+_NOBODY = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTDIR)
+
+
 def _answers(path: Path) -> bool:
+    """Whether a listener may be there: False only when it is known that there is none."""
     try:
         probe = connect_unix(path, 0.5)
-    except OSError:
-        return False
+    except OSError as exc:
+        return exc.errno not in _NOBODY
     probe.close()
     return True
 
@@ -231,8 +310,14 @@ class UnixStream:
 class UnixListener:
     """A `Listener` on a Unix-domain socket; closing it removes the socket file."""
 
-    def __init__(self, sock: socket.socket, path: Path) -> None:
-        self._sock, self._path = sock, path
+    def __init__(self, sock: socket.socket, path: Path, made: FileId, folder: int) -> None:
+        self._sock, self._path, self._made, self._folder = sock, path, made, folder
+
+    def reachable(self) -> bool | None:
+        try:
+            return _file_at(self._path) == self._made
+        except OSError:
+            return None
 
     def accept(self) -> Stream | None:
         try:
@@ -247,9 +332,15 @@ class UnixListener:
         return self._sock.fileno()
 
     def close(self) -> None:
+        if self._folder < 0:
+            return
+        # In its own folder, and before the socket: nobody takes the place of one that answers.
+        with contextlib.suppress(OSError), _alone(self._path.parent):
+            if _file_at(self._path.name, self._folder) == self._made:
+                os.unlink(self._path.name, dir_fd=self._folder)
+        os.close(self._folder)
+        self._folder = -1
         self._sock.close()
-        with contextlib.suppress(OSError):
-            self._path.unlink()
 
 
 class UnixEndpoint:
@@ -265,7 +356,8 @@ class UnixEndpoint:
     def listen(self, address: str, backlog: int = BACKLOG) -> Listener:
         path = Path(address)
         try:
-            return UnixListener(listen_unix(path, backlog), path)
+            sock, made, folder = _listen(path, backlog)
+            return UnixListener(sock, path, made, folder)
         except OSError as exc:
             raise StreamError(exc.errno, exc.strerror or str(exc)) from exc
 

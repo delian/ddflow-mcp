@@ -19,6 +19,7 @@ from test_tree_guards import BAD, BIN, SIZE, SIZE_GUARD, _write, log, project  #
 from ddflow import api
 from ddflow.api.lifecycle import merge_tree_guards as MTG
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.cmdrunner import TIMEOUT, CommandRun, CommandRunner
@@ -109,6 +110,38 @@ def test_off_runs_nothing(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran"))
     out, _said, _before = _merge(project)
     assert out.exit == 0 and _record(project) == {}
+
+
+def _checked(repo: Path, tree: Path) -> None:
+    """The checks run and recorded as `merge` does it, with nothing landed after them."""
+    events = EventLog(repo)
+    it = fold(events.read_all(), strict=False).items["T1"]
+    head = _git(tree, "rev-parse", "HEAD")
+    assert MTG._tree_guards(repo, Config.load(repo), events, it, "main", head, print) is None
+
+
+@pytest.mark.parametrize("fixed", [True, False], ids=["main fixed it", "main has it still"])
+def test_a_pass_that_excused_mains_failure_counts_while_main_has_it(project, monkeypatch, fixed):  # noqa: F811
+    """Main fixes the failure and the branch brings it back: the tree is the one judged before, the
+    failure is now the branch's own (B-tree-guards-pass-reused-by-tree-alone)."""
+    big = "pkg/main_big.py"
+    _write(project, {big: "# long\n" * 80})
+    tree = _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    _checked(project, tree)
+    seen = _record(project)
+    assert seen["kind"] == "gate.passed" and seen["already_failing"], seen
+    if not fixed:
+        monkeypatch.setattr(MTG, "_run_checks", lambda *a: pytest.fail("it ran again"))
+        out, said, _before = _merge(project)
+        assert out.exit == 0 and "by a recorded run" in said, out.reason
+        return
+    (project / big).unlink()
+    _git(project, "add", "-A", "pkg")
+    _git(project, "commit", "-qm", "main fixes it")
+    _git(tree, "merge", "-q", "main", "-m", "sync")
+    _write(tree, {big: "# long\n" * 80})
+    out, said, _before = _merge(project)
+    assert out.exit == 3 and SIZE in out.reason, (out.reason, said)
 
 
 # ---- what main already fails ----------------------------------------------------------------
