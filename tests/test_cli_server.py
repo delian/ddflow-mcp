@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -126,13 +125,8 @@ def test_run_cli_uses_it_when_on_and_the_starts_are_counted(
 def test_each_verb_family_answers_alike(proj: Path, argv: list[str]) -> None:
     real, forked = both(["-m", "ddflow", "--repo", str(proj), *argv], proj, child_env())
     assert forked.returncode == real.returncode
-    assert _steady(forked.stdout) == _steady(real.stdout)
-    assert _steady(forked.stderr) == _steady(real.stderr)
-
-
-def _steady(text: str) -> str:
-    """``text`` without the figures two runs a moment apart differ in."""
-    return re.sub(r"\d+", "N", text)
+    assert forked.stdout == real.stdout
+    assert forked.stderr == real.stderr
 
 
 def test_a_child_starts_as_a_new_interpreter_does(tmp_path: Path) -> None:
@@ -244,8 +238,9 @@ def test_what_a_fork_would_not_do_alike_is_left_to_a_process(
     ) is None  # fmt: skip
 
 
-def test_a_ddflow_in_the_working_directory_is_left_to_a_process(tmp_path: Path) -> None:
-    (tmp_path / "ddflow").mkdir()
+@pytest.mark.parametrize("name", ["ddflow", "ddflow.py"])
+def test_a_ddflow_in_the_working_directory_is_left_to_a_process(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).touch()
     assert server.try_run(
         ["-m", "ddflow"], cwd=str(tmp_path), env=child_env(),
         pythonpath=seam.pythonpath(PACKAGE_PARENT), stdin=None, timeout=60,
@@ -279,6 +274,41 @@ def test_files_about_the_process_keep_real_ones(name: str) -> None:
     assert not server.real_process_file("test_view_search.py")
 
 
+@pytest.mark.parametrize(
+    "change",
+    [{"PYTHONIOENCODING": "ascii:strict"}, {"PYTHONIOENCODING": "ascii:backslashreplace"}, {"LC_ALL": "C"}],
+    ids=str,
+)
+def test_the_streams_are_those_of_the_jobs_environment(
+    tmp_path: Path, change: dict[str, str]
+) -> None:
+    code = "import sys; print(sys.stdout.encoding, sys.stdout.errors, flush=True); print('é')"
+    real, forked = both(["-c", code], tmp_path, child_env(**change))
+    assert (forked.returncode, forked.stdout) == (real.returncode, real.stdout)
+
+
+def test_stdin_is_written_in_the_locales_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server.locale, "getpreferredencoding", lambda *_: "latin-1")
+    assert server._encoded("é") == b"\xe9"
+
+
 @pytest.mark.real_process
 def test_the_marker_keeps_real_processes() -> None:
     assert not server.enabled()
+
+
+def test_without_the_marker() -> None:
+    if os.environ.get("DDFLOW_TEST_EXPECT_ON"):
+        assert server.enabled()
+
+
+def test_the_marker_and_no_other_test_turns_it_off() -> None:
+    """Run the two tests above with the server on, which only a run of their own can show."""
+    wanted = ["the_marker_keeps", "without_the_marker"]
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", __file__,
+         "-k", " or ".join(f"test_{name}" for name in wanted)],
+        capture_output=True, text=True, cwd=str(TESTS.parent),
+        env={**os.environ, server.ENABLE_ENV: "1", "DDFLOW_TEST_EXPECT_ON": "1"}, timeout=600,
+    )  # fmt: skip
+    assert done.returncode == 0 and "2 passed" in done.stdout, done.stdout + done.stderr

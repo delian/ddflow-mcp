@@ -114,6 +114,11 @@ def stop() -> None:
             proc.wait()
 
 
+def _shadows(cwd: str) -> bool:
+    """Would ``-m ddflow`` find a ``ddflow`` of the working directory first?"""
+    return any(os.path.exists(os.path.join(cwd, name)) for name in ("ddflow", "ddflow.py"))
+
+
 def try_run(
     args: list[str],
     *,
@@ -128,7 +133,7 @@ def try_run(
     path, or a ``ddflow`` in the working directory, which ``-m`` would import first."""
     if args[:2] != ["-m", "ddflow"] and args[:1] != ["-c"]:
         return None
-    if env.get("PYTHONPATH") != pythonpath or os.path.exists(os.path.join(cwd, "ddflow")):
+    if env.get("PYTHONPATH") != pythonpath or _shadows(cwd):
         return None
     control = _server(env)
     if control is None:
@@ -157,7 +162,7 @@ class _Call:
         else:
             in_r, self.into = os.pipe()
         self.child = [in_r, out_w, err_w]
-        self.left = memoryview(b"" if stdin is None else stdin.encode())
+        self.left = memoryview(b"" if stdin is None else _encoded(stdin))
         self.got = {self.out: bytearray(), self.err: bytearray()}
         self.said = bytearray()
         self.pid, self.code = 0, None
@@ -230,6 +235,11 @@ class _Call:
         for fd in (self.out, self.err, self.into):
             if fd >= 0:
                 os.close(fd)
+
+
+def _encoded(text: str) -> bytes:
+    """As ``text=True`` writes a pipe: the locale's encoding."""
+    return text.encode(locale.getpreferredencoding(False))
 
 
 def _call(
