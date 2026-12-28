@@ -119,12 +119,16 @@ def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkey
     held = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text())
     assert f"{DR.CLAIM_ENV}={held['token']} " in due[0], due
     ran = []
-    monkeypatch.setattr(
-        cirun.SuiteRun, "execute", lambda *a: ran.append(1) or ("passed", {}, "ok 1 - a\n1..1\n")
-    )
+
+    def execute(*_a):
+        ran.append(cirun.deferred(repo, run=True, agent=DR.RUN_AGENT))  # what the suite may call
+        return "passed", {}, "ok 1 - a\n1..1\n"
+
+    monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
     monkeypatch.setenv(DR.CLAIM_ENV, held["token"])
     cirun.deferred(repo, run=True, agent=DR.RUN_AGENT)
-    assert ran and (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
+    assert [o.exit for o in ran] == [2] and "running" in ran[0].reason, "the word is good once"
+    assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
 
 
 @pytest.mark.parametrize("token", ["", "of an earlier run"])

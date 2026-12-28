@@ -413,10 +413,11 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
     mine = _claim_of(proc.current_pid(), now)
     token = ENV.get(CLAIM_ENV)
     with file_lock(lock, wait_s):
-        given = bool(token) and (read_claim(marker) or {}).get("token") == token
+        held = read_claim(marker) or {}
+        given = bool(token) and held.pop("token", "") == token
         other = "" if given else _running(marker, cfg, now)
-        if not other and not given:
-            atomic_write(marker, mine)
+        if not other:  # a word given is used up: what this run starts inherits it
+            atomic_write(marker, json.dumps(held) if given else mine)
     try:
         yield other
     finally:
