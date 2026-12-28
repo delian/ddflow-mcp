@@ -95,9 +95,15 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="show it; write nothing",
             ),
         ),
-        call=lambda repo, a, agent: _api().workflow_pipeline(
-            repo, a["which"], a["gates"], dry_run=bool(a.get("dry_run")), agent=agent
+        call=lambda repo, a, agent, called_from=None: _api().workflow_pipeline(
+            repo,
+            a["which"],
+            a["gates"],
+            dry_run=bool(a.get("dry_run")),
+            agent=agent,
+            where=called_from,
         ),
+        wants_called_from=True,
         payload=("key", "gates", "applied"),
     ),
     Command(
@@ -179,7 +185,7 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="show it; write nothing",
             ),
         ),
-        call=lambda repo, a, agent: _api().workflow_gate(
+        call=lambda repo, a, agent, called_from=None: _api().workflow_gate(
             repo,
             _api().WorkflowGateEdit(
                 id=a["id"],
@@ -196,7 +202,9 @@ COMMANDS: tuple[Command, ...] = (
             ),
             dry_run=bool(a.get("dry_run")),
             agent=agent,
+            where=called_from,
         ),
+        wants_called_from=True,
         payload=("gate", "changed", "applied"),
     ),
     Command(
@@ -215,9 +223,10 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="show it; write nothing",
             ),
         ),
-        call=lambda repo, a, agent: _api().workflow_drop(
-            repo, a["id"], dry_run=bool(a.get("dry_run")), agent=agent
+        call=lambda repo, a, agent, called_from=None: _api().workflow_drop(
+            repo, a["id"], dry_run=bool(a.get("dry_run")), agent=agent, where=called_from
         ),
+        wants_called_from=True,
         payload=("gate", "removed_from", "applied"),
     ),
     Command(
@@ -290,7 +299,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("route", help="model_resolve: the catalog route id (see model_list)."),
             Param(
                 "event",
-                help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end.",
+                help="run: the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, subagent_stop, session_end.",
             ),
             Param(
                 "stdin",

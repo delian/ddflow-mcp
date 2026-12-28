@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.unfinished_lane"
+new = "\"off\""
+why = "A subagent lane that ends its turn with its item unfinished says nothing of what it waits for, and nobody sees that it stopped."
+effect = "once asks such a lane, once per item, to finish or to record what it waits for; run ddflow hooks install --claude after turning it on."
+impact = "additive"

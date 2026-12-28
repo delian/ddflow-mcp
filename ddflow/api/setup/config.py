@@ -24,6 +24,7 @@ from ...services.approvals.canon import Canon
 from ...services.config_shadow import shadow_report
 from ...views import default_toml as D
 from ...views import human
+from .. import mcp_snapshot
 from .._base import _load
 from ..knowledge import session_note
 
@@ -468,7 +469,7 @@ def configure(
             if refused is not None:  # an Outcome that refused is falsy
                 return refused
         write = _set_knob if edit.set else _append_blocks
-        return write(
+        done = write(
             repo,
             edit,
             defaulted=defaulted,
@@ -477,6 +478,9 @@ def configure(
             stamp=stamp,
             agent=agent,
         )
+        if done:  # the MCP shim reads its settings from there: the next connection has them
+            mcp_snapshot.refresh_limits(repo)
+        return done
 
     explained = cfg.explain()
     if edit.filter:

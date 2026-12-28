@@ -53,7 +53,8 @@ class Inputs:
     lane: str = ""
     #: The reason this agent recorded its decline with (`ddflow session decline`), "" = none in
     #: force. Folded by the caller: in force from the record until the operator's next prompt, or
-    #: until the agent takes an item. It silences only the READY offer, never held work.
+    #: until the agent takes an item. In `decide` it silences only the READY offer, never held work;
+    #: to `ask_unfinished` it is the lane's word for what it waits for, and ends the question.
     declined: str = ""
     #: Background subagents the harness's own stop payload reports still running (a descriptor
     #: capability, `[continuation] background_field`); 0 when none run or the harness declares none.
@@ -155,6 +156,30 @@ def _scoped(inp: Inputs) -> Decision:
     return Decision(
         STOP, f"{inp.scope} is not held by this lane and a lane is never offered other items"
     )
+
+
+def ask_unfinished(inp: Inputs) -> Decision:
+    """A subagent lane ends its turn: ask it once about ``held``, the items it holds, was not asked
+    about before and has recorded no wait for (the caller leaves the others out). The harness's loop
+    guard always holds here, whatever ``loop_guard`` says: this asks, it does not drive."""
+    if inp.mode != "auto":
+        return Decision(STOP, f"continuation is {inp.mode}")
+    if why := _limit(replace(inp, loop_guard="honor")):
+        return Decision(STOP, why)
+    if inp.declined:
+        return Decision(STOP, f"this lane said why it stops ({inp.declined})")
+    if not inp.held:
+        return Decision(STOP, "this lane holds nothing it was not asked about or does not wait for")
+    item, dd = inp.held[0], _ddflow(inp)
+    text = (
+        f"You are ending your turn, but {item} is still yours and unfinished, and nothing says what "
+        f"you wait for. ddflow asks this once. Do one of these: (1) go on: `{dd} gate status "
+        f"{item}` names the next gate. (2) If something will wake you (your own background "
+        f'command, a message), say what: `{dd} session decline "<what you wait for>"`, then end '
+        f'your turn. (3) If nothing will, hand it back: `{dd} pause {item} --note "<where it '
+        f'stands and what it needs>"`, and say so in your answer.'
+    )
+    return Decision(CONTINUE, f"{item} is unfinished", text, item)
 
 
 def decide(inp: Inputs) -> Decision:

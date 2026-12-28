@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1282 knobs across 110 sections, every one documented in place and listed, with its default
+1283 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -42,10 +42,12 @@ refuses a non-string element instead of casting it (`null` is not the string `"N
 A test asserts every knob carries documentation, so the reference cannot rot.
 
 **Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
-through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
-the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
-answer names the file written, and a write in a worktree says that it takes effect when that
-branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+through a branch, so `ddflow config --set`, `--append-toml`, `ddflow_configure`,
+`workflow pipeline|gate|drop` and `reviewers add|detect --shared` write it in
+the checkout the command runs in: the primary, or the linked worktree of a claimed item, whose
+own gates a pipeline is then judged by. The answer of a `config` write names the file, and in a
+worktree it says that the write takes effect when that branch lands; a `workflow` write names a
+worktree's file in its text answer. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
 refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
@@ -206,8 +208,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=a34f5ac478b4 -->
-<details><summary>All 1282 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=f853ba424d3b -->
+<details><summary>All 1283 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -363,6 +365,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
 | `continuation.max_waits` | `10` |  |
+| `continuation.unfinished_lane` | `"off"` | `off` \| `once` |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
