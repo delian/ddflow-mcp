@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import sys
@@ -19,7 +20,7 @@ PLUGIN = "_collect_selected"
 #: What pytest did, for each of its processes: the files it looked at in a folder, the order in which
 #: the test files were imported, and the tests it collected.
 CONFTEST = """
-import builtins, os
+import builtins, json, os
 from pathlib import Path
 collect_ignore = ["test_shy.py"]
 looked, builtins.imported = [], []
@@ -27,8 +28,8 @@ def pytest_collect_file(file_path):
     looked.append(file_path.name)
 def pytest_collection_finish(session):
     who = os.environ.get("PYTEST_XDIST_WORKER", "main")
-    said = [str(len(looked)), " ".join(builtins.imported), *(i.nodeid for i in session.items)]
-    Path(f"did-{who}.txt").write_text("\\n".join(said))
+    said = [len(looked), builtins.imported, [i.nodeid for i in session.items]]
+    Path(f"did-{who}.json").write_text(json.dumps(said))
 """
 
 
@@ -70,12 +71,11 @@ def _names(suite: Path) -> list[str]:
     return found
 
 
-def _did(suite: Path) -> dict[str, tuple[int, str, list[str]]]:
+def _did(suite: Path) -> dict[str, tuple[int, list[str], list[str]]]:
     """Of each process of the last run: files looked at, imports in order, tests in order."""
     out = {}
-    for f in sorted(suite.glob("did-*.txt")):
-        looked, imported, *ids = f.read_text().split("\n")
-        out[f.stem] = (int(looked), imported, ids)
+    for f in sorted(suite.glob("did-*.json")):
+        out[f.stem] = tuple(json.loads(f.read_text()))
         f.unlink()
     return out
 
@@ -91,7 +91,7 @@ def test_each_process_collects_the_same_in_the_same_order_and_looks_once(suite, 
     for who, (looked, imported, ids) in did[True].items():
         before, imported_before, ids_before = did[False][who]
         assert ids and ids == ids_before
-        assert len(imported.split()) == len(names) and imported == imported_before
+        assert len(imported) == len(names) and imported == imported_before
         assert any("test_shy.py" in i for i in ids), "a name outweighs what the project ignores"
         # the plain folders once each: ten test files, odd.py, conftest.py; the package, which is
         # pytest's own, once for each of the five names in it, with its __init__.py
@@ -120,6 +120,18 @@ def test_other_arguments_mean_what_they_did(suite, argv):
     plain, quick = (_pytest(suite, "--collect-only", *argv, plugin=p) for p in (False, True))
     assert _ids(plain) or "no_such_file" in plain.stderr
     assert (quick.returncode, _ids(quick)) == (plain.returncode, _ids(plain))
+
+
+def test_a_folder_another_plugin_ignores_is_collected_when_named(suite):
+    (suite / "conftest.py").write_text(
+        "def pytest_ignore_collect(collection_path):\n"
+        "    return True if collection_path.name == 'deep' else None\n"
+    )
+    names = _names(suite)
+    plain, quick = (_pytest(suite, "--collect-only", *names, plugin=p) for p in (False, True))
+    assert "tests/deep/" in plain.stdout and _ids(quick) == _ids(plain)
+    whole = [_ids(_pytest(suite, "--collect-only", plugin=p)) for p in (False, True)]
+    assert whole[0] == whole[1] and not any("deep" in i for i in whole[0])
 
 
 def test_a_file_that_does_not_import_is_an_error_as_before(suite):
