@@ -499,4 +499,163 @@ def test_somebody_elses_staged_file_is_reported_and_not_in_the_offer(tmp_path):
     assert (
         "1 staged file(s) are of this merge but were changed since" in r.err and "a_1.py" in r.err
     )
-    assert "1 staged file(s) are somebody's own work" in r.err and "draft.txt" in r.err
+    assert "1 staged file(s) are not leftovers of this merge" in r.err and "draft.txt" in r.err
+
+
+def _behind(repo: Path) -> None:
+    """Another lane landed a change and a new file; HEAD and the disk have them, the index has
+    neither (Bprimary-index-stale-after-merge). Not a deletion: git's autostash puts that file back
+    on disk, and then it may as well be somebody's."""
+    old = run(repo, "rev-parse", "HEAD:code.py")
+    (repo / "code.py").write_text("base\n# landed\n")
+    (repo / "new.py").write_text("landed\n")
+    run(repo, "add", "code.py", "new.py")
+    run(repo, "commit", "-qm", "another lane landed", "--", "code.py", "new.py")
+    run(repo, "update-index", "--cacheinfo", f"100644,{old},code.py")
+    run(repo, "rm", "-q", "--cached", "new.py")
+
+
+def test_an_index_behind_head_is_named_with_the_command_that_brings_it_up(tmp_path):
+    """It blocked every merge, and the refusal said to commit those files: that would have taken
+    the landed change back."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    _behind(repo)
+    left = snapshot(repo)
+    r = merge(repo, "b")
+    assert not r.ok and snapshot(repo) == left, "the refusal changes nothing"
+    assert "index is behind HEAD for 2 file(s)" in r.err and "Do NOT commit" in r.err, r.err
+    assert "somebody's own work" not in r.err
+    command = r.err.split("touches no file: `")[1].split("`")[0]
+    assert command.startswith(f"git -C {repo} ")  # it works from any folder
+    subprocess.run(command, shell=True, check=True, cwd="/")
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+    assert snapshot(repo)[1] == left[1], "no file was touched"
+    assert merge(repo, "b").ok and landed(repo, "b")
+    assert run(repo, "show", "main:code.py") == "base\n# landed"
+
+
+def test_every_file_of_an_old_index_is_named(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path, items=("a", "b"))
+    names = [f"m {i}.txt" for i in range(120)]
+    for text in ("one", "two"):
+        for n in names:
+            (repo / n).write_text(f"{text} {n}\n")
+        run(repo, "add", *names)
+        run(repo, "commit", "-qm", text, "--", *names)
+        if text == "one":
+            (repo / ".git" / "old").write_bytes((repo / ".git" / "index").read_bytes())
+    (repo / ".git" / "old").replace(repo / ".git" / "index")
+    monkeypatch.setattr(W._mergebehind, "_PER_CALL", 1000)  # what one command line holds
+    assert W._mergebehind.fell_behind(repo, set(names)) == (set(names), set())
+    said = W._mergebehind.note(repo, sorted(names))
+    commands = said.split("touches no file: `")[1][:-1]
+    assert len(commands.split(" && ")) > 2
+    assert all(len(c.split(" -- ")[1]) <= 1000 for c in commands.split(" && "))
+    subprocess.run(commands, shell=True, check=True)
+    assert run(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_an_old_index_is_known_through_the_filters_of_a_path(tmp_path):
+    """On disk CRLF, in the repository LF: that is HEAD's version all the same."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    (repo / ".gitattributes").write_text("*.crlf text eol=crlf\n")
+    for text in (b"one\r\n", b"two\r\n"):
+        (repo / "x.crlf").write_bytes(text)
+        run(repo, "add", ".gitattributes", "x.crlf")
+        run(repo, "commit", "-qm", "x", "--", ".gitattributes", "x.crlf")
+    assert run(repo, "cat-file", "-s", "HEAD:x.crlf") == "4", "stored with LF"
+    old = run(repo, "rev-parse", "HEAD~1:x.crlf")
+    run(repo, "update-index", "--cacheinfo", f"100644,{old},x.crlf")
+    assert W._mergebehind.fell_behind(repo, {"x.crlf"}) == ({"x.crlf"}, set())
+
+
+def test_an_old_index_of_a_link_is_known(tmp_path):
+    repo = make_repo(tmp_path, items=("a", "b"))
+    for target in ("one", "two"):
+        (repo / "link").unlink(missing_ok=True)
+        (repo / "link").symlink_to(target)
+        run(repo, "add", "link")
+        run(repo, "commit", "-qm", "link", "--", "link")
+    old = run(repo, "rev-parse", "HEAD~1:link")
+    run(repo, "update-index", "--cacheinfo", f"120000,{old},link")
+    assert W._mergebehind.fell_behind(repo, {"link"}) == ({"link"}, set())
+
+
+@pytest.mark.parametrize("fails", ["hash-object", "log", "diff"])
+def test_files_git_could_not_compare_are_said_to_be_that(tmp_path, monkeypatch, fails):
+    repo = make_repo(tmp_path, items=("a", "b"))
+    _behind(repo)
+    real = W.git
+
+    def git(tree, verb, *args, **kw):
+        if verb == fails and ("--raw" in args or fails == "hash-object"):
+            return G.GitResult(1, "", "it broke")
+        return real(tree, verb, *args, **kw)
+
+    monkeypatch.setattr(W, "git", git)
+    r = merge(repo, "b")
+    assert "could not be compared with HEAD" in r.err and "code.py" in r.err, r.err
+    assert "somebody's own work" not in r.err and "changed since" not in r.err
+
+
+def test_a_version_only_a_merge_made_is_a_committed_one(tmp_path):
+    """Two conflicts on one line, each resolved in its merge commit; the index is at the first."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    seen = []
+    for n in ("1", "2"):
+        base = run(repo, "rev-parse", "HEAD")
+        (repo / "code.py").write_text(f"mine {n}\n")
+        run(repo, "commit", "-qm", f"mine {n}", "--", "code.py")
+        blob = G.run(repo, "hash-object", "-w", "--stdin", input=f"theirs {n}\n").out
+        index = {"env": {**os.environ, "GIT_INDEX_FILE": str(repo / ".git" / "side")}}
+        G.run(repo, "read-tree", base, **index)
+        G.run(repo, "update-index", "--cacheinfo", f"100644,{blob},code.py", **index)
+        side = run(
+            repo, "commit-tree", "-p", base, "-m", "theirs", G.run(repo, "write-tree", **index).out
+        )
+        assert not G.run(repo, "merge", "--no-ff", "-m", "both", side).ok
+        (repo / "code.py").write_text(f"resolved {n}\n")
+        run(repo, "add", "code.py")
+        run(repo, "commit", "-qm", f"both {n}", "--no-edit")
+        seen.append(run(repo, "rev-parse", "HEAD:code.py"))
+    run(repo, "update-index", "--cacheinfo", f"100644,{seen[0]},code.py")
+    assert W._mergebehind.fell_behind(repo, {"code.py"}) == ({"code.py"}, set())
+    assert W._mergebehind.fell_behind(repo, {"notes.md"}) == (set(), set()), "only what was asked"
+
+
+def test_a_link_to_nowhere_is_a_file_that_is_there(tmp_path):
+    repo = make_repo(tmp_path, items=("a", "b"))
+    old = run(repo, "rev-parse", "HEAD:gone.py")
+    run(repo, "rm", "-q", "gone.py")
+    run(repo, "commit", "-qm", "gone", "--", "gone.py")
+    run(repo, "update-index", "--add", "--cacheinfo", f"100644,{old},gone.py")
+    assert W._mergebehind.fell_behind(repo, {"gone.py"}) == ({"gone.py"}, set())
+    (repo / "gone.py").symlink_to("nowhere")
+    assert W._mergebehind.fell_behind(repo, {"gone.py"}) == (set(), set())
+
+
+def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
+    """The file on disk is HEAD's, but what is staged was never committed: it is the only copy."""
+    repo = make_repo(tmp_path, items=("a", "b"))
+    kept = (repo / "code.py").read_bytes()
+    (repo / "code.py").write_text("staged, then put back on disk\n")
+    run(repo, "add", "code.py")
+    (repo / "code.py").write_bytes(kept)
+    r = merge(repo, "b")
+    assert not r.ok and "behind HEAD" not in r.err
+    assert "somebody's own work" in r.err and "code.py" in r.err
+
+
+@pytest.mark.parametrize("content", ["HEAD's", "an older one"])
+def test_a_staged_executable_bit_is_not_called_an_old_index(tmp_path, content):
+    """Its content is a committed one; the mode is not, and the repair would drop it."""
+    repo = make_repo(tmp_path, items=("a", "b"))  # `a` changes code.py too
+    old = run(repo, "rev-parse", "HEAD:code.py")
+    if content == "an older one":
+        (repo / "code.py").write_text("landed\n")
+        run(repo, "commit", "-qm", "landed", "--", "code.py")
+    run(repo, "update-index", "--cacheinfo", f"100755,{old},code.py")
+    assert W._mergebehind.fell_behind(repo, {"code.py"}) == (set(), set())
+    r = merge(repo, "a")
+    assert not r.ok and "behind HEAD" not in r.err, r.err
+    assert "code.py" in r.err and run(repo, "ls-files", "-s", "code.py").startswith("100755")
