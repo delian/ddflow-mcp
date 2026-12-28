@@ -85,6 +85,8 @@ def _server(env: dict[str, str]) -> socket.socket | None:
     # The owner's pid: a fork of the test process makes servers of its own.
     key = (os.getpid(), sys.executable, *sorted(start.items()))
     with _lock:
+        if key in _servers and _servers[key][0].poll() is not None:  # it died: another one
+            _servers.pop(key)[1].close()
         if key not in _servers:
             if sum(k[0] == os.getpid() for k in _servers) >= MAX_SERVERS:
                 return None

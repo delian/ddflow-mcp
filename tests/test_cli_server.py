@@ -276,7 +276,11 @@ def test_files_about_the_process_keep_real_ones(name: str) -> None:
 
 @pytest.mark.parametrize(
     "change",
-    [{"PYTHONIOENCODING": "ascii:strict"}, {"PYTHONIOENCODING": "ascii:backslashreplace"}, {"LC_ALL": "C"}],
+    [
+        {"PYTHONIOENCODING": "ascii:strict"},
+        {"PYTHONIOENCODING": "ascii:backslashreplace"},
+        {"LC_ALL": "C"},
+    ],
     ids=str,
 )
 def test_the_streams_are_those_of_the_jobs_environment(
@@ -312,3 +316,17 @@ def test_the_marker_and_no_other_test_turns_it_off() -> None:
         env={**os.environ, server.ENABLE_ENV: "1", "DDFLOW_TEST_EXPECT_ON": "1"}, timeout=600,
     )  # fmt: skip
     assert done.returncode == 0 and "2 passed" in done.stdout, done.stdout + done.stderr
+
+
+def test_a_dead_server_is_replaced(tmp_path: Path) -> None:
+    def call() -> int:
+        return server.try_run(
+            ["-c", "raise SystemExit(4)"], cwd=str(tmp_path), env=child_env(),
+            pythonpath=seam.pythonpath(PACKAGE_PARENT), stdin=None, timeout=600,
+        ).returncode  # fmt: skip
+
+    assert call() == 4
+    for proc, _ in server._servers.values():
+        proc.kill()
+        proc.wait()
+    assert call() == 4
