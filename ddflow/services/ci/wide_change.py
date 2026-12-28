@@ -17,7 +17,7 @@ from pathlib import Path
 from ...config import Config
 from ...core.bookkeeping import is_state
 from ...core.globs import match as globs_match
-from .. import logblobs as LB
+from ..ci_cover import judged_whole  # noqa: F401 -- the one rule, read here by `merge`
 from ..testscope import limits
 from ..testselect import changed_files, select
 
@@ -48,16 +48,3 @@ def why_wide(cfg: Config, tree: Path, base: str, changed: list[str] | None = Non
             f"([ci].wide_change_cut = {from_cut})"
         )
     return ""
-
-
-def judged_whole(record) -> bool:
-    """Whether the recorded ci gate judged the whole suite: passed on the full scope, or partial
-    there only because the base is red too (a red main must not block its own fix)."""
-    if record is None:
-        return False
-    scope = LB.value(record.evidence, "ci_scope")
-    if not isinstance(scope, dict) or scope.get("scope") != "full":
-        return False
-    baseline = LB.value(record.evidence, "baseline")
-    red = isinstance(baseline, dict) and baseline.get("red") is True
-    return record.outcome == "passed" or (record.outcome == "partial" and red)
