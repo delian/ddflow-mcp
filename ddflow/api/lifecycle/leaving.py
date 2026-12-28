@@ -427,7 +427,7 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     )
 
 
-def _report_exit(log, rows: list[dict[str, Any]]) -> None:
+def _report_exit(log, rows: list[dict[str, Any]], *, auto: bool = False) -> None:
     """Write the lane's `lane.exit_reported`: its decision per item, what each still owes and
     its last step. A lane that died before it could stop gets a derived report instead."""
     events = log.read_all()  # one snapshot for both the state and the last step
@@ -447,14 +447,21 @@ def _report_exit(log, rows: list[dict[str, Any]]) -> None:
                 **{k: str(r[k]) for k in ("backup", "merged_sha") if r.get(k)},
             }
         )
-    log.append(XR.EVENT, log.agent_id, {"lane": log.agent_id, "items": items, "last_step": last})
+    data = {"lane": log.agent_id, "items": items, "last_step": last}
+    log.append(XR.EVENT, log.agent_id, {**data, "auto": True} if auto else data)
 
 
-def _leave_nothing(log, cfg, st) -> O.Outcome:
+def _leave_nothing(log, cfg, st, *, auto: bool = False) -> O.Outcome:
     """`stop` of a caller that holds nothing. An agent that only files records (a planner, a
     researcher) still has its own event log to commit; one that merely wears a holder's name has
     not."""
     why, somebody_else = _nothing_held(log, cfg, st)
+    # A lane says it stopped, holding nothing too, or `lanes` offers it work forever.
+    if not (auto or somebody_else) and any(
+        e.agent == log.agent_id and e.kind.startswith(("session.", "lease."))
+        for e in log.read_all()
+    ):
+        _report_exit(log, [])
     done = {} if somebody_else else _commit_events(log, cfg, "stop", "stop")
     if sha := done.get("events_committed"):
         why += f"; its event log committed as {sha[:10]}"
@@ -481,14 +488,14 @@ def stop(
     log, cfg, st = _load_fresh(repo, agent)
     held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
-        return _leave_nothing(log, cfg, st)
+        return _leave_nothing(log, cfg, st, auto=auto)
     ctx = Leaving(note.strip(), agent, auto, called_from, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 
     def did(what: str) -> list[str]:
         return [r["item"] for r in rows if r["did"] == what]
 
-    _report_exit(log, rows)
+    _report_exit(log, rows, auto=auto)
     body = {
         "actions": rows,
         "completed": did("completed"),

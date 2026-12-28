@@ -327,6 +327,11 @@ class ScheduleConfig:
         "DX-",
         doc='An id starting with this makes a task a DX task for dx_priority (default `DX-`, the convention for ddflow defects and developer-experience tasks); "" turns the id rule off and leaves dx_tags alone. A task that is both a DX task and a bug fix takes dx_priority.',
     )
+    blocked_after_s: int = knob(
+        600,
+        doc="Seconds an approval or question must wait for a person before its lane counts as BLOCKED (default 600; 0: at once); a recorded wait on another item or locked file blocks at once. `lanes`, `status` and `brief` show a blocked lane as waiting. A silent lane, a lane running a gate or a job, a quota pause and a parked item are never blocked.",
+        check=int_at_least(0),
+    )
     #: `name=capacity` for each physical resource items may declare.
     resources: list[str] = knob(
         factory=list,

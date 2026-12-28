@@ -170,6 +170,7 @@ COMMANDS: tuple[Command, ...] = (
             "cursor",
             "next_item",
             "foreign_ids",
+            "not_visible",
         ),
         render=_text,
         params=(

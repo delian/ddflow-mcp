@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "lanes-report-only-what-is-true"
+why = "`ddflow lanes` showed finished lanes as waiting on other lanes' items, stopped lanes as idle with work ready, a shared identity under another harness's name with weeks-old item and heartbeat, and could not show work, a live run or a lane that only renewed its lease."
+effect = "A lane waits only for its own asks, waits and item; `ddflow stop` marks the lane stopped, holding nothing too; a WORK column and a live run time are shown; a working lane that only heartbeats is said to; the output names what ddflow cannot see. JSON rows add last_work_age_s, last_work, run_s, run_lost and quiet, and the answer adds not_visible. A row's mid_gate is now its own item's."
+impact = "additive"
