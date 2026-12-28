@@ -91,10 +91,10 @@ def test_a_failure_after_the_ci_run_is_run_again_not_covered(tree, monkeypatch):
         ("unavailable", "selected"),
         ("skipped", "selected"),
         ("passed", "covered"),
-        ("partial", "covered"),
+        ("partial", "selected"),
     ],
 )
-def test_a_retry_that_ran_nothing_does_not_settle_the_failure(tree, monkeypatch, then, scope):
+def test_a_retry_that_did_not_pass_does_not_settle_the_failure(tree, monkeypatch, then, scope):
     failed, retry = _unit(failed_tests=[BAD]), _unit(then, at="2026-12-24T07:40:00Z")
     sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=retry, before=[failed, retry])
     assert sc.scope == scope, sc
