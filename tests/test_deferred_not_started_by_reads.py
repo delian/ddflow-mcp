@@ -137,10 +137,11 @@ def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
 def _asked_elsewhere(repo) -> str:
     """What another process, which knows only the files, is told of a run going on."""
     say = (
-        "import sys, time; from pathlib import Path\n"
+        "import sys; from pathlib import Path\n"
+        "from ddflow.adapters.clock import DEFAULT as CLOCK\n"
         "from ddflow.config import Config; from ddflow.services.ci import deferred_run as DR\n"
         "repo = Path(sys.argv[1]); cfg = Config.load(repo); cfg.ci.suite_queue_grace_s = 0\n"
-        "with DR.claimed(repo, cfg, now=time.time()) as other: print(other)\n"
+        "with DR.claimed(repo, cfg, now=CLOCK.wall()) as other: print(other)\n"
     )
     env = {**ENV.snapshot(), "PYTHONPATH": str(Path(DR.__file__).resolve().parents[3])}
     got = proc.capture([sys.executable, "-c", say, str(repo)], timeout=120, cwd=repo, env=env)
