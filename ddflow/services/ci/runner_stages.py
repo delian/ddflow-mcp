@@ -255,6 +255,39 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     env_extra=None,
     suite=None,
 ):
+    """`_run_in_turn`, on test workers drawn from the host's pool for all the stages together
+    (`suitelock.test_workers`; a run that holds the suite slot has them). ``scope.queued_s`` is the
+    wait, which is no part of the run's own seconds. With no workers no test ran: unavailable."""
+    on_tick, tick_s = tick or (None, 0)
+    todo = [stage for stage in _stages(scope) if not stage.problem]
+    try:
+        with SL.test_workers(
+            cfg, [s.command for s in todo], _holder(tree, "HEAD"), on_tick=on_tick, tick_s=tick_s
+        ) as waited:
+            scope.queued_s = waited
+            return _run_in_turn(
+                cfg, tree, scope, budget, used, tick, hooks, unran, holding_suite, env_extra, suite
+            )
+    except SL.SuiteBusy as busy:
+        scope.queued_s = busy.waited_s
+        unran.update(stage.id for stage in todo)
+        _say_what_ran(scope, unran)
+        return CommandRun("unavailable", reason=str(busy)), hooks[0].output, hooks[1]
+
+
+def _run_in_turn(  # noqa: PLR0913, PLR0917
+    cfg: Config,
+    tree: Path,
+    scope,
+    budget: int,
+    used,
+    tick,
+    hooks,
+    unran: set[str],
+    holding_suite,
+    env_extra=None,
+    suite=None,
+):
     """Run the stages after the hooks passed, or after a whole suite whatever it said (the selected tests, the always-run guards, then the
     whole-tree checks) and fold the verdict into ``scope``. ``hooks`` is the hook stage's
     ``(run, elapsed seconds)``. A stage that ran and failed does not stop the next one; a stage
@@ -389,12 +422,13 @@ def _verdict(red, dark, last):
 
 def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None):
     """``(scope, last run, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
-    runs, for a caller that has a tree and no selection. ``scope.ok`` and ``scope.unran`` say how
+    runs, for a caller that has a tree and no selection. That caller is a merge, so these few files do
+    not queue for test workers: a landing never waits for other agents' tests. ``scope.ok`` and ``scope.unran`` say how
     each ended."""
     scope = CS.Plan("tree", "the whole-tree checks", tree_checks=list(checks))
     scope.unran = set()
     start = (CommandRun("ran", code=0), 0.0)
-    p, before, _spent = _run_test_stages(
+    p, before, _spent = _run_in_turn(
         cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False
     )
     return scope, p, before + p.output

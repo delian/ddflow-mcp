@@ -32,7 +32,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -388,34 +388,44 @@ def _forget(note: Path) -> None:
 
 
 @contextlib.contextmanager
-def _workers(
-    cfg: Any,
-    holder: str,
-    directory: Path,
-    wait_s: float,
-    cores: int | None,
-    say: Callable[[str], None],
-    tick: Callable[[], None],
-    queued_from: float,
-) -> Iterator[None]:
-    """The suite's share of the host's test workers (`workerpool`), for what is left of its wait:
-    it waits for half of what it wants. A refusal names who holds the workers and counts the time
-    since ``queued_from`` (monotonic), the wait for the slot included. A config with no schedule has no budget to draw from."""
-    if not hasattr(cfg, "schedule"):
-        yield
-        return
-    want = WK.most(cfg)
-    pool = WP.draw(
-        cfg, want, holder, directory, least=(want + 1) // 2, cores=cores, wait_s=wait_s, say=say,
-        tick=tick,
-    )  # fmt: skip
+def _drawn(cfg: Any, want: int, holder: str, directory: Path, queued_from: float, **kw: Any):
+    """``want`` workers of the host's pool (`workerpool.draw`, whose options ``kw`` are) for the
+    block. A refusal names who holds the workers and counts the time since ``queued_from``
+    (monotonic), a wait for the slot included."""
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(pool)
+            grant = stack.enter_context(WP.draw(cfg, want, holder, directory, **kw))
         except WP.PoolBusy as busy:
             waited = CLOCK.monotonic() - queued_from
             raise SuiteBusy(busy.holder, waited, reason=str(busy)) from busy
-        yield
+        yield grant
+
+
+@contextlib.contextmanager
+def test_workers(
+    cfg: Any,
+    commands: Iterable[str],
+    holder: str,
+    *,
+    on_tick: Callable[[], None] | None = None,
+    tick_s: float = 0,
+) -> Iterator[float | None]:
+    """The workers of a run that takes no suite slot, held for all its ``commands``: one draw, for
+    the widest of them, so that it never holds some while it waits for more. Yields the seconds it
+    waited; None when it draws nothing, because it holds a slot (and has drawn), or no command
+    leaves its worker count to ddflow, or the config has no schedule. `SuiteBusy` when none frees
+    within ``[ci].suite_wait_s``. ``on_tick`` is as in `hold`."""
+    counted = [c for c in commands if WK.is_counted(c)]
+    if WK.granted() or not counted or not hasattr(cfg, "schedule"):
+        yield None
+        return
+    most = WK.most(cfg)
+    want = max(min(most, WK.count_test_files(c) or most) for c in counted)
+    with _drawn(
+        cfg, want, holder, state_dir(), CLOCK.monotonic(), say=_say_default,
+        tick=_ticker(on_tick, tick_s),
+    ) as grant:  # fmt: skip
+        yield grant.waited_s
 
 
 @contextlib.contextmanager
@@ -528,7 +538,14 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
         _write_holder_note(note, holder, CLOCK.wall(), mine, effective_run_id)
         stack.callback(_forget, note)
         left = max(0.0, wait - (CLOCK.monotonic() - anchor))
-        stack.enter_context(_workers(cfg, holder, directory, left, cores, say, tick, start))
+        if hasattr(cfg, "schedule"):  # without one there is no budget to draw from
+            want = WK.most(cfg)
+            stack.enter_context(
+                _drawn(
+                    cfg, want, holder, directory, start, least=(want + 1) // 2, cores=cores,
+                    wait_s=left, say=say, tick=tick,
+                )
+            )  # fmt: skip
         ran_from = CLOCK.monotonic()  # the wait for workers is no part of the run's cost
         sample = SQ.SuiteSample()
         yield sample

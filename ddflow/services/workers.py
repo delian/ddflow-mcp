@@ -181,6 +181,11 @@ def uses(command: str) -> bool:
     return any(f in command for f in _FORMS)
 
 
+def is_counted(command: str) -> bool:
+    """Whether ddflow says how many workers ``command`` starts: `resolve` or `localize_auto` does."""
+    return uses(command) or bool(_AUTO.search(command))
+
+
 def resolve(command: str, cfg: Any, files: int | None = None, *, source: Any = None,
             cores: int | None = None, holding_suite: bool = False
             ) -> tuple[str, Workers | None]:  # fmt: skip

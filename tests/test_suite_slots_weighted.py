@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.adapters.fakes.host_resources import FakeHostResources
 from ddflow.adapters.host_resources import Resources
 from ddflow.config import Config
@@ -30,6 +31,33 @@ CORES = 192
 def _no_quota(monkeypatch):
     """The quota of the machine that runs these tests is no part of them."""
     monkeypatch.setattr(WK, "HostProbe", lambda: FakeHostResources(Resources(cpu_cores=None)))
+
+
+class _Ticks:
+    """A clock that moves only when somebody sleeps: a wait is counted, not timed."""
+
+    def __init__(self) -> None:
+        self.now, self.naps, self.on_nap = 100.0, 0, {}
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.naps += 1
+        self.on_nap.get(self.naps, lambda: None)()
+
+    def __getattr__(self, name):  # wall time stays the machine's
+        return getattr(CLOCK, name)
+
+
+@pytest.fixture
+def ticks(monkeypatch) -> _Ticks:
+    clock = _Ticks()
+    monkeypatch.setattr(WP, "CLOCK", clock)
+    monkeypatch.setattr(SL, "CLOCK", clock)
+    monkeypatch.setattr(SL, "time", clock)
+    return clock
 
 
 def _cfg(*, high=0.75, top=96, wait=0.0, slots=9) -> Config:
@@ -110,14 +138,16 @@ def test_a_run_that_finds_no_room_for_its_floor_waits_and_says_who_holds_the_wor
     assert "144 of 144" in str(busy.value) and "other-0" in str(busy.value)
 
 
-def test_a_suite_waits_for_half_of_what_it_wants_and_takes_less_when_its_wait_is_over(tmp_path):
+def test_a_suite_waits_for_half_of_what_it_wants_and_takes_less_when_its_wait_is_over(
+    tmp_path, ticks
+):
     cfg = _cfg()
     with ExitStack() as stack:
         _others(stack, cfg, tmp_path, 96, 48)  # 96 + 24: 24 of 144 are free
-        started = time.monotonic()
-        with _draw(cfg, tmp_path, 96, least=48, wait_s=0.6) as grant:
-            assert grant.n == 24 and grant.waited_s >= 0.5
-        assert time.monotonic() - started < 10
+        with _draw(cfg, tmp_path, 96, least=48, wait_s=3 * WP.POLL_S) as grant:
+            assert (grant.n, ticks.naps) == (24, 3)
+        with _draw(cfg, tmp_path, 96, wait_s=3 * WP.POLL_S) as grant:  # no more than its floor
+            assert (grant.n, ticks.naps) == (12, 3)
 
 
 def test_a_heavy_head_is_not_starved_by_light_arrivals(tmp_path):
@@ -195,13 +225,11 @@ def test_a_run_inside_a_run_never_waits_and_is_counted_beside_it(tmp_path):
     assert _in_use(tmp_path) == 0
 
 
-def test_a_run_inside_a_run_gets_its_floor_from_a_full_pool(tmp_path):
+def test_a_run_inside_a_run_gets_its_floor_from_a_full_pool(tmp_path, ticks):
     """The outer run may wait for the inner one, so the inner one must not wait for workers."""
     cfg = _cfg(top=200, wait=60)
-    began = time.monotonic()
     with _draw(cfg, tmp_path, 144, "outer"), _draw(cfg, tmp_path, 150, "inner") as inner:
-        assert (inner.n, _in_use(tmp_path)) == (8, 152)
-        assert time.monotonic() - began < 30
+        assert (inner.n, _in_use(tmp_path), ticks.naps) == (8, 152, 0)
 
 
 CHILD = f"""
@@ -276,9 +304,9 @@ def test_a_suite_that_gets_no_workers_is_busy_and_gives_its_slot_back(tmp_path):
         assert SL.running(cfg, tmp_path)[0] == []
 
 
-def test_the_refusal_names_the_holder_of_the_workers_and_the_whole_wait(tmp_path):
+def test_the_refusal_names_the_holder_of_the_workers_and_the_whole_wait(tmp_path, ticks):
     """Its own slot note is on disk by then: a suite must not be said to block itself."""
-    cfg = _cfg(top=200, slots=1, wait=1.0)
+    cfg = _cfg(top=200, slots=1, wait=4 * SL.QUEUE_POLL_S)
     with ExitStack() as stack:
         _others(stack, cfg, tmp_path, 200)
         gate = threading.Event()
@@ -292,14 +320,13 @@ def test_the_refusal_names_the_holder_of_the_workers_and_the_whole_wait(tmp_path
         stack.callback(first.join)
         stack.callback(gate.set)
         _until(lambda: SL._held(tmp_path, 0))
-        threading.Timer(0.8, gate.set).start()  # it queues for the slot first, then for workers
-        started = time.monotonic()
+        # It queues three looks for the slot, then one for workers.
+        ticks.on_nap[3] = lambda: (gate.set(), first.join())
         with pytest.raises(SL.SuiteBusy) as busy, _suite(cfg, tmp_path, "suite"):
             pass
-        took = time.monotonic() - started
     assert busy.value.holder["holder"] == "other-0" and busy.value.holder["at_iso"]
     assert "blocked on" in str(busy.value) and "/ suite since" not in str(busy.value)
-    assert took - 0.2 <= busy.value.waited_s <= took and took >= 0.8  # the 0.8 s for the slot too
+    assert ticks.naps == 4 and busy.value.waited_s == pytest.approx(4 * SL.QUEUE_POLL_S)
 
 
 def _slot_only(cfg, base):
