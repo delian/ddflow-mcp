@@ -182,7 +182,7 @@ def uses(command: str) -> bool:
 
 
 def is_counted(command: str) -> bool:
-    """Whether ddflow says how many workers ``command`` starts: `resolve` or `localize_auto` does."""
+    """Whether ddflow says how many workers ``command`` starts: see `settle`."""
     return uses(command) or bool(_AUTO.search(command))
 
 
@@ -230,3 +230,13 @@ def localize_auto(text: str, cfg: Any, *, source: Any = None, cores: int | None 
         return text, None
     w = compute(cfg, files, source=source, cores=cores, holding_suite=holding_suite)
     return _AUTO.sub(f"-n {w.n}", text), w
+
+
+def settle(command: str, cfg: Any, *, holding_suite: bool = False) -> tuple[str, Workers | None]:
+    """``command`` with the worker count ddflow gives it, where it leaves one open (`is_counted`):
+    ``{workers}``, and ``-n auto``, which would be one per core whatever else runs."""
+    command, w = resolve(command, cfg, holding_suite=holding_suite)
+    command, more = localize_auto(
+        command, cfg, holding_suite=holding_suite, files=count_test_files(command)
+    )
+    return command, more or w

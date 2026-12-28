@@ -156,7 +156,9 @@ def test_a_run_that_gets_no_workers_is_unavailable_and_no_test_ran(ran):
     with _Beside(144):
         p, _before, _spent = _stages(_cfg(), scope)
     assert (p.ran, ran) == (False, []) and "test workers" in p.reason and "beside" in p.reason
-    assert scope.unran == {"selected", "always"}
+    assert scope.unran == {"selected", "always"} and scope.ok["hooks"]
+    said = "the selected tests could not run, so the always-run guards did not run"
+    assert said in scope.why
     res = R._unfinished(p, "ddflow ci run", "abc", None)
     assert res.status == "unavailable", (res.status, res.reason)
 
@@ -207,6 +209,15 @@ def test_a_selected_unit_tests_gate_draws_too(ran, tmp_path):
     assert outcome == "passed", ev
     assert [(r.n, r.held) for r in ran] == [(24, 120)]
     assert ev["workers"]["granted"] == 24 and "waited_s" in ev
+
+
+@pytest.mark.parametrize("command, n", [("-n auto", 24), ("-n 4", 4)])
+def test_a_gate_that_says_auto_gets_what_was_granted_and_a_number_stays(ran, tmp_path, command, n):
+    """`-n auto` is one worker per core: beside a grant of 24 it would start 192."""
+    with _Beside(96):
+        outcome, ev = _run_gate(_cfg(), f"pytest {command} {_files(40)}", tmp_path)
+    assert outcome == "passed", ev
+    assert [(r.n, r.held) for r in ran] == [(n, 120 if n == 24 else 96)]
 
 
 def test_a_selected_gate_without_workers_is_unavailable(ran, tmp_path):

@@ -881,7 +881,8 @@ A run that takes no suite slot (an item's selected tests with the always-run gua
 files, beside others at most half of what is free, and it starts with `[ci].suite_min_workers`. When
 even those are not free it waits in the same line, up to `[ci].suite_wait_s`; the gate is then
 `unavailable`, never failed. The wait is recorded as `waited_s` and is no part of the run's timeout.
-Not counted: a `pytest` typed by hand, the few whole-tree files a merge checks, and reruns that
+A command gets its count through `{workers}` or `-n auto`; one that names a number keeps it.
+Not counted: a `pytest` typed by hand, what `[ci].tree_guards_command` starts by itself, the few whole-tree files a merge checks, and reruns that
 ddflow starts with one or two workers.
 
 The demos invent whole projects and drive them for real — real git worktrees, real

@@ -202,7 +202,7 @@ def _run_holding_the_suite_lock(
         SL.test_workers(cfg, counted, who, on_tick=on_tick, tick_s=tick_s) as queued,
     ):
         lock_wait = round(time.monotonic() - queued_at, 6) if holds else queued
-        command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
+        command, auto = WK.settle(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
         if timeout_s > 0 and _runs_nested_ci(command):
             # Nested CI takes the suite lock itself and budgets only its post-queue run.

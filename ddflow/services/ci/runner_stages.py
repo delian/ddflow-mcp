@@ -75,13 +75,8 @@ def _with_workers(
     cmd: str, cfg: Config, used: dict[str, dict], stage: str, holding_suite: bool = False
 ) -> str:
     """``cmd`` with ``{workers}`` replaced, the count and its inputs noted under ``stage``."""
-    cmd, auto = WK.resolve(cmd, cfg, holding_suite=holding_suite)
-    # the hook entry a selection is cut from says `-n auto` (one per core), with or without a
-    # `{workers}` beside it
-    cmd, more = WK.localize_auto(
-        cmd, cfg, holding_suite=holding_suite, files=WK.count_test_files(cmd)
-    )
-    auto = more or auto  # what the command ends up with
+    # the hook entry a selection is cut from says `-n auto`, with or without a `{workers}` beside it
+    cmd, auto = WK.settle(cmd, cfg, holding_suite=holding_suite)
     if auto:
         used[stage] = {"n": auto.n, **auto.inputs}
     return cmd
@@ -271,6 +266,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     except SL.SuiteBusy as busy:
         scope.queued_s = busy.waited_s
         unran.update(stage.id for stage in todo)
+        scope.ok[todo[0].id] = False  # the first that could not run; the others follow it
         _say_what_ran(scope, unran)
         return CommandRun("unavailable", reason=str(busy)), hooks[0].output, hooks[1]
 
