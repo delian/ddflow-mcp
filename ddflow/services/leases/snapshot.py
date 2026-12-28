@@ -247,7 +247,7 @@ def apply(
         now = H.CLOCK.wall()
         if built is not None:
             caught = _follow(built, log, "", 0)
-            if caught["marks"] == _sizes(log):
+            if caught["marks"] == _sizes(log) and caught["config_stamp"] == stamp:
                 return _doc(cur, caught["leases"], cfg, now, log, stamp)
         if before is not None:
             cur = _follow(cur, log, shard, before)
@@ -321,6 +321,7 @@ def build_if_missing(repo: Path) -> str:
     `infra.fsio.file_lock` and the snapshot store `apply` writes; this function is in the service
     layer beside `apply`."""
     try:
+        stamp = H.config_stamp(repo)  # before the load: a change in between folds again
         cfg = Config.load(repo)
         if H.read(repo).status not in _UNUSABLE or not cfg.locks.snapshot:
             return ""
@@ -335,7 +336,7 @@ def build_if_missing(repo: Path) -> str:
         with fsio.file_lock(lock, cfg.lease.acquire_timeout_s):
             if H.read(repo).status in _UNUSABLE:
                 with log.transaction():  # no writer is inside a line at these positions
-                    built = {"marks": _sizes(log) or {}}  # later lines are applied below
+                    built = {"marks": _sizes(log) or {}, "config_stamp": stamp}
                 built["leases"] = from_log(log, cfg, H.CLOCK.wall())
                 with log.transaction():
                     if H.read(repo).status in _UNUSABLE:

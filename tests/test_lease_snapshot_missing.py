@@ -180,3 +180,25 @@ def test_the_log_is_read_without_the_log_lock_and_later_events_still_count(repo,
     assert sized[0] is True, sized  # positions taken under it: never inside a half-written line
     assert written[-1] is True, written  # the catch-up and the write are under it
     assert H.read(repo).leases["T1"]["holder"] == "bot"  # the claim that came meanwhile
+
+
+def test_a_config_changed_while_the_log_is_read_folds_again(repo, monkeypatch):
+    """The file is stamped with the settings in force; a fold made under other ones (another
+    grace) is not written under that stamp."""
+    _drop_snapshot(repo)
+    folds = []
+    real = SNAP.from_log
+
+    def fold(*args, **kwargs):
+        got = real(*args, **kwargs)
+        folds.append(1)
+        if len(folds) == 1:
+            local = repo / ".ddflow" / "local" / "config.toml"
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_text("[lease]\ngrace_s = 4321\n")
+        return got
+
+    monkeypatch.setattr(SNAP, "from_log", fold)
+    assert _write(repo, "a.txt")[0] == CK.REFUSE
+    assert len(folds) == 2
+    assert H.read(repo).grace_s == 4321
