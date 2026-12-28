@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.wide_change_cut"
+new = "0"
+why = "A change reaching far past the test budget merged before most of the tests it reaches had run."
+effect = "0 (the default) changes nothing. With a number set, a change that leaves that many reached test files past the budget, or reaches every test, takes the whole suite and `ddflow merge` waits for it. Only a person changes it."
+impact = "additive"
