@@ -11,6 +11,7 @@ import shutil
 import time
 
 import pytest
+from _cli_helpers import run_cli_here
 from _templates import installed_project
 from conftest import run_cli
 from test_main_deferred_full_ci import _suite_repo
@@ -59,9 +60,12 @@ def test_a_read_starts_no_due_run_however_overdue(repo, due, capsys, via):
 
 
 @pytest.mark.parametrize("argv", [("brief",), ("session", "start")])
-def test_the_read_commands_start_none(repo, due, argv):
-    code, _out, err = run_cli(repo, *argv)
+def test_the_read_commands_start_none(repo, due, monkeypatch, argv):
+    code, _out, err = run_cli_here(repo, *argv)  # in this process: `due` sees what it launches
     assert code == 0 and due == [] and "whole-suite" not in err, err
+    monkeypatch.setattr(TICK, "STARTERS", ("brief", "session_start"))
+    run_cli_here(repo, *argv)
+    assert len(due) == 1, "this test would not see a start"
 
 
 def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
