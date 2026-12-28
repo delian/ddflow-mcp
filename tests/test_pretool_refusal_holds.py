@@ -247,7 +247,9 @@ def test_a_write_the_lease_check_could_not_judge_says_so(proj, tree):
     """Allowed by design; what was missing is the sentence that nothing was checked."""
     snapshot = proj / ".ddflow" / "local" / "lease-snapshot.json"
     assert snapshot.is_file()
-    snapshot.write_text("not json")
+    snapshot.write_text(
+        '{"schema": 99, "data": {"leases": {}}}'
+    )  # a torn one is rebuilt; a newer one is left
     write = {"file_path": str(tree / "L-2/a")}
     code, out, err = _hook(proj, tree, "Write", write)
     assert (code, out) == (0, "") and "not checked here" in err, out + err
