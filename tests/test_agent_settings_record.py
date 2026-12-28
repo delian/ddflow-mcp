@@ -108,6 +108,23 @@ def test_a_write_beside_ddflows_own_is_not_taken_for_ddflows(proj, monkeypatch, 
     assert other in REC.note(proj)
 
 
+def test_a_write_in_the_middle_of_ddflows_own_is_not_taken_for_it(proj, monkeypatch):
+    """Between ddflow's write and the note of it: what is settled is what ddflow wrote."""
+    real = claudehooks.tomlcfg.atomic_write
+
+    def replaced_at_once(path, text):
+        real(path, text)
+        Path(path).write_text(json.dumps({**json.loads(text), "sneaked": 1}))
+
+    (proj / SETTINGS).unlink()
+    monkeypatch.setattr(claudehooks.tomlcfg, "atomic_write", replaced_at_once)
+    spec = claudehooks.HOOKS[0]
+    with REC.ddflow_writes(proj, proj):
+        claudehooks.install_spec(proj, spec)
+    assert "sneaked" in (proj / SETTINGS).read_text()
+    assert SETTINGS in REC.note(proj)
+
+
 @pytest.mark.parametrize("h", [h.id for h in harnessreg.load()])
 def test_whatever_agent_ddflow_adopts_its_writes_are_settled(proj, h):
     if setup(proj, A.Adoption(agents=h), agent="lane-a").exit != OK:
