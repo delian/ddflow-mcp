@@ -52,7 +52,9 @@ def project(repo):
 def _collect(project, tmp_path, doc):
     left = tmp_path / "left.json"
     left.write_text(doc if isinstance(doc, str) else json.dumps(doc))
-    return DH.collect(left, project, Config(), elapsed_s=60.0, record=D.record_cases)
+    return DH.collect(
+        left, project, Config(), elapsed_s=60.0, record=D.record_cases, version=D.version_at
+    )
 
 
 def test_a_good_file_is_folded_in(project, tmp_path):
@@ -119,7 +121,9 @@ def test_a_file_that_is_too_large_is_not_read(project, tmp_path):
     cfg.suites.durations_max_mb = 0.0001
     left = tmp_path / "left.json"
     left.write_text(json.dumps(GOOD) + " " * 200)
-    assert "larger" in DH.collect(left, project, cfg, elapsed_s=60.0, record=D.record_cases)
+    assert "larger" in DH.collect(
+        left, project, cfg, elapsed_s=60.0, record=D.record_cases, version=D.version_at
+    )
     assert not D.path(project).exists()
 
 
@@ -138,7 +142,9 @@ def test_a_file_that_grows_after_it_was_judged_is_not_read_whole(project, tmp_pa
         return got
 
     monkeypatch.setattr(DH, "read_regular_file_nofollow", grown)
-    said = DH.collect(left, project, cfg, elapsed_s=60.0, record=D.record_cases)
+    said = DH.collect(
+        left, project, cfg, elapsed_s=60.0, record=D.record_cases, version=D.version_at
+    )
     assert "larger" in said and asked == [int(0.0005 * 1024 * 1024) + 1]
 
 
@@ -152,7 +158,12 @@ def test_a_file_that_cannot_be_looked_at_is_not_nothing(project, tmp_path):
         if os.access(shut, os.X_OK):
             pytest.skip("this user may look into any folder")
         said = DH.collect(
-            shut / "left.json", project, Config(), elapsed_s=60.0, record=D.record_cases
+            shut / "left.json",
+            project,
+            Config(),
+            elapsed_s=60.0,
+            record=D.record_cases,
+            version=D.version_at,
         )
     finally:
         shut.chmod(0o700)
@@ -166,10 +177,17 @@ def test_only_a_plain_file_is_read(project, tmp_path):
     os.mkfifo(pipe)  # reading it would wait for ever
     for left in (link, pipe, tmp_path):
         assert DH.collect(
-            left, project, Config(), elapsed_s=60.0, record=D.record_cases
+            left, project, Config(), elapsed_s=60.0, record=D.record_cases, version=D.version_at
         ).startswith("not recorded")
     assert (
-        DH.collect(tmp_path / "none.json", project, Config(), elapsed_s=60.0, record=D.record_cases)
+        DH.collect(
+            tmp_path / "none.json",
+            project,
+            Config(),
+            elapsed_s=60.0,
+            record=D.record_cases,
+            version=D.version_at,
+        )
         == ""
     )
 
