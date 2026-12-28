@@ -50,6 +50,16 @@ def test_next_is_the_first_gate_still_owed_and_says_nothing_of_ci(repo, item):
     assert _status(repo).startswith("T1: next = merge")
 
 
+def test_with_nothing_next_only_what_awaits_the_run_is_named(repo, item):
+    item("ci", {"ci_scope": SCOPE})
+    accepted = {"red": True, "base": "main", "ids": ["t.py::t"], "auto": {"accepted": True}}
+    accepted["auto"]["ids"] = accepted["ids"]
+    item("unit_tests", {"baseline": accepted})
+    run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed")
+    first = _status(repo).splitlines()[0]
+    assert first == "T1: next = — (ci left to the scheduled whole-suite run)"
+
+
 def test_a_partial_ci_that_awaits_no_run_is_still_owed(repo, item):
     item("ci", {"ci_scope": {**SCOPE, "deferred": False}})
     assert _status(repo).startswith("T1: next = ci")
