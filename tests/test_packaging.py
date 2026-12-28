@@ -8,6 +8,8 @@ catch that — the tree is exactly where it works.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -54,12 +56,44 @@ def _build_distribution(project: Path, out: Path) -> None:
     assert build.returncode == 0, f"uv build failed:\n{build.stdout}\n{build.stderr}"
 
 
+def _export(dst: Path) -> Path:
+    """The files of this tree git knows or would take (not ignored ones): what a build ships,
+    without the worktrees, caches and logs a working checkout carries."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    for name in filter(None, os.fsdecode(listed).split("\0")):
+        source = ROOT / name
+        if not name.startswith(".ddflow/") and source.is_file():
+            (dst / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dst / name)
+    return dst
+
+
+@contextlib.contextmanager
+def _locked(path: Path):
+    with path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the file closes
+        yield
+
+
 @pytest.fixture(scope="module")
 def wheel(tmp_path_factory) -> Path:
+    """Built once a run, not once an xdist worker: the workers' temp folders share a parent."""
     if not shutil.which("uv"):
         pytest.skip("uv is not installed; cannot build the distribution")
-    out = tmp_path_factory.mktemp("dist")
-    _build_distribution(ROOT, out)
+    shared = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        shared = shared.parent
+    out = shared / "dist"
+    with _locked(shared / "dist.lock"):
+        if not out.is_dir():  # renamed into place whole: a failed build is built again
+            built = tmp_path_factory.mktemp("dist")
+            _build_distribution(_export(tmp_path_factory.mktemp("export")), built)
+            built.rename(out)
     wheels = list(out.glob("*.whl"))
     assert len(wheels) == 1, f"expected one wheel, got {wheels}"
     return wheels[0]
