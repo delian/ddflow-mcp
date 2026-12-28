@@ -1,2 +1,2 @@
-bytes = 1992
+bytes = 1251
 reason = "The prompt hook finds the lines that name its session without parsing the log."

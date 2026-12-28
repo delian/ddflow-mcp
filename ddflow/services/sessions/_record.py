@@ -22,7 +22,7 @@ from ...core import ids as IDS
 from ...core.events import Event
 from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
-from ...infra.log import EventLog, _parse_lines
+from ...infra.log import EventLog, _parse_lines, _sorted_unique
 from .. import harnessreg as HR
 from ..jobs import proc_start
 from ..logview import view_events
@@ -133,20 +133,6 @@ def process_started_at() -> float:
     return time.time() - max(0.0, age)
 
 
-#: How far a file's time and an event's may lie apart (two clocks, coarse file times) and still
-#: be taken for the same moment.
-CLOCK_SLACK_S = 60
-
-
-def _written_at(shard: Path) -> float:
-    """When the shard was last written to or put in place; 0 when it is gone."""
-    try:
-        st = shard.stat()
-    except OSError:
-        return 0.0
-    return max(st.st_mtime, st.st_ctime)
-
-
 def _lines_with(shard: Path, needle: bytes) -> bytes:
     """The shard's lines that hold ``needle``."""
     try:
@@ -159,16 +145,12 @@ def _lines_with(shard: Path, needle: bytes) -> bytes:
 
 
 def _events_of(log: EventLog, sid: str) -> list[Event]:
-    """What the log says of session ``sid``, without parsing the log: the prompt hook asks, and a
-    person waits for it. This agent's own shard first; of the others those written to since its
-    last word on the session, for each of its prompts has looked at what was there before."""
+    """The events of session ``sid``, as a whole read of the log has them. The prompt hook asks,
+    and a person waits for it: every shard is searched for the id, and only the lines that hold
+    it are parsed, which is what costs."""
     needle = json.dumps(sid, ensure_ascii=False)[1:-1].encode()
-    own = _parse_lines(_lines_with(log.shard, needle))[0]
-    since = max((clock.epoch(e.ts) for e in own if e.subject == sid), default=0.0) - CLOCK_SLACK_S
-    others = (p for p in log.shards() if p != log.shard and _written_at(p) >= since)
-    found = [*own, *_parse_lines(b"".join(_lines_with(p, needle) for p in others))[0]]
-    # in log order: a union merge can leave even one shard out of it
-    return sorted((e for e in found if e.subject == sid), key=Event.sort_key)
+    lines = b"".join(_lines_with(shard, needle) for shard in log.shards())
+    return _sorted_unique([e for e in _parse_lines(lines)[0] if e.subject == sid])
 
 
 def _recorded_recently(

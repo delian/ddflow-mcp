@@ -2,6 +2,3 @@
 "ddflow/services/sessions/_record.py:DEDUPE_WINDOW_S" = 'sessions.dedupe_window_s'
 "ddflow/services/sessions/_record.py:DOUBLE_FIRE_S" = 'sessions.double_fire_s'
 "ddflow/services/sessions/_record.py:HOOK_START_MAX_S" = 'sessions.hook_start_max_s'
-
-[exempt]
-"ddflow/services/sessions/_record.py:CLOCK_SLACK_S" = 'the error allowed between two clocks and a file time, not a preference: shorter could miss what another agent wrote, longer only looks at a few more files'

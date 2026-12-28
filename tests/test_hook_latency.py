@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import time
+import os
+import random
+from pathlib import Path
 
 import pytest
 from _templates import installed_project
@@ -79,19 +81,37 @@ def test_a_session_another_agent_started_is_not_started_again(project):
     assert [e.agent for e in _of(project) if e.kind == "session.started"] == ["w1"]
 
 
-def test_only_what_was_written_since_the_last_prompt_is_looked_at(project, monkeypatch):
-    _capture(project, "one")
-    old, new = EventLog(project, "old"), EventLog(project, "new")
-    for log in (old, new):
-        log.append("session.note", "h-abc", {"text": "x"})
-    long_ago = time.time() - 9999
-    monkeypatch.setattr(
-        SR, "_written_at", lambda p: long_ago if p == old.shard else p.stat().st_mtime
-    )
-    seen, real = [], SR._lines_with
-    monkeypatch.setattr(SR, "_lines_with", lambda p, n: seen.append(p.stem) or real(p, n))
-    assert _capture(project, "two") == "recorded"
-    assert "new" in seen and "old" not in seen
+def test_nor_long_after_it_did(project, monkeypatch):
+    """The files of the others may be old by then, and their times mean nothing."""
+    _capture(project, "one", agent="w1")
+    _capture(project, "two", agent="w2")
+    real = Path.stat
+
+    def long_ago(self, **kw):
+        st = real(self, **kw)
+        if self.name != "w1.jsonl":
+            return st
+        return os.stat_result((*st[:7], 0, 0, 0))
+
+    monkeypatch.setattr(Path, "stat", long_ago)
+    assert _capture(project, "three", agent="w2") == "recorded"
+    assert [e.agent for e in _of(project) if e.kind == "session.started"] == ["w1"]
+
+
+def test_it_finds_what_the_whole_read_finds(project):
+    """Of several agents' shards, some out of order, with ids that lie in each other."""
+    rng, sids = random.Random(5), ("h-a", "h-ab", 'h-"q"', "h-é")
+    logs = [EventLog(project, f"w{n}") for n in range(3)]
+    for n in range(60):
+        kind = rng.choice(("session.started", "session.prompt", "session.ended", "session.note"))
+        rng.choice(logs).append(kind, rng.choice(sids), {"text": f"{n} {rng.choice(sids)}"})
+    lines = logs[0].shard.read_bytes().splitlines(keepends=True)
+    rng.shuffle(lines)
+    logs[0].shard.write_bytes(b"".join(lines))
+    whole = EventLog(project, "reader").read_all()
+    for sid in sids:
+        found = SR._events_of(logs[1], sid)
+        assert found and found == [e for e in whole if e.subject == sid]
 
 
 def test_words_that_name_another_session_are_not_of_it(project):
