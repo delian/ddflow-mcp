@@ -396,13 +396,15 @@ def _workers(
     cores: int | None,
     say: Callable[[str], None],
     tick: Callable[[], None],
+    queued_from: float,
 ) -> Iterator[None]:
     """The suite's share of the host's test workers (`workerpool`), for what is left of its wait:
-    it waits for half of what it wants. A config with no schedule has no budget to draw from."""
+    it waits for half of what it wants. A refusal names who holds the workers and counts the time
+    since ``queued_from`` (monotonic), the wait for the slot included. A config with no schedule has no budget to draw from."""
     if not hasattr(cfg, "schedule"):
         yield
         return
-    want, asked = WK.most(cfg), CLOCK.monotonic()
+    want = WK.most(cfg)
     pool = WP.draw(
         cfg, want, holder, directory, least=(want + 1) // 2, cores=cores, wait_s=wait_s, say=say,
         tick=tick,
@@ -411,10 +413,8 @@ def _workers(
         try:
             stack.enter_context(pool)
         except WP.PoolBusy as busy:
-            waited = CLOCK.monotonic() - asked
-            raise SuiteBusy(
-                _holders(directory, limit(cfg, cores)), waited, reason=str(busy)
-            ) from busy
+            waited = CLOCK.monotonic() - queued_from
+            raise SuiteBusy(busy.holder, waited, reason=str(busy)) from busy
         yield
 
 
@@ -528,7 +528,7 @@ def hold(  # noqa: PLR0913  -- an entry point with many documented keyword-only 
         _write_holder_note(note, holder, CLOCK.wall(), mine, effective_run_id)
         stack.callback(_forget, note)
         left = max(0.0, wait - (CLOCK.monotonic() - anchor))
-        stack.enter_context(_workers(cfg, holder, directory, left, cores, say, tick))
+        stack.enter_context(_workers(cfg, holder, directory, left, cores, say, tick, start))
         ran_from = CLOCK.monotonic()  # the wait for workers is no part of the run's cost
         sample = SQ.SuiteSample()
         yield sample

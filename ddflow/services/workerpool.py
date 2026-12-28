@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,12 @@ POLL_S = 0.25
 
 
 class PoolBusy(RuntimeError):
-    """No room for this run's workers for the whole wait. It could not run; it did not fail."""
+    """No room for this run's workers for the whole wait. It could not run; it did not fail.
+    ``holder`` is the note of the run that has held workers longest, as the suite lock words one."""
+
+    def __init__(self, why: str, held: list[_Held]) -> None:
+        super().__init__(why)
+        self.holder: dict[str, Any] = held[0].note() if held else {}
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,11 @@ class _Held:
     pid: int
     units: int
     holder: str
+    since: float  #: epoch seconds
+
+    def note(self) -> dict[str, Any]:
+        at_iso = datetime.fromtimestamp(self.since).astimezone().strftime("%H:%M:%S")
+        return {"holder": self.holder, "pid": self.pid, "at": self.since, "at_iso": at_iso}
 
 
 def _held(base: Path, *, sweep: bool = False) -> list[_Held]:
@@ -65,8 +76,8 @@ def _held(base: Path, *, sweep: bool = False) -> list[_Held]:
     rows = []
     for path in sorted(base.glob("*.grant")):
         try:
-            _at, pid, units = path.name.removesuffix(".grant").split("-")
-            row = _Held(int(pid), int(units), "")
+            at, pid, units = path.name.removesuffix(".grant").split("-")
+            row = _Held(int(pid), int(units), "", int(at) / 1e9)
         except ValueError:
             continue
         try:
@@ -78,7 +89,7 @@ def _held(base: Path, *, sweep: bool = False) -> list[_Held]:
             who = ""
             with contextlib.suppress(OSError):
                 who = path.read_text(encoding="utf-8", errors="replace").strip()
-            rows.append(_Held(row.pid, row.units, who))
+            rows.append(replace(row, holder=who))
         except FileNotFoundError:
             continue
     return rows
@@ -153,7 +164,7 @@ def draw(
                     break
             why = _full(held, total, need)
             if last:
-                raise PoolBusy(why)
+                raise PoolBusy(why, held)
             if why != said:
                 said = why
                 say(why)

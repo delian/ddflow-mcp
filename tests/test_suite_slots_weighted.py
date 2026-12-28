@@ -229,6 +229,39 @@ def test_a_suite_that_gets_no_workers_is_busy_and_gives_its_slot_back(tmp_path):
         assert SL.running(cfg, tmp_path)[0] == []
 
 
+def test_the_refusal_names_the_holder_of_the_workers_and_the_whole_wait(tmp_path):
+    """Its own slot note is on disk by then: a suite must not be said to block itself."""
+    cfg = _cfg(top=200, slots=1, wait=1.0)
+    with ExitStack() as stack:
+        _others(stack, cfg, tmp_path, 200)
+        gate = threading.Event()
+
+        def earlier():
+            with _slot_only(cfg, tmp_path):
+                gate.wait(30)
+
+        first = threading.Thread(target=earlier)
+        first.start()
+        stack.callback(first.join)
+        stack.callback(gate.set)
+        _until(lambda: SL._held(tmp_path, 0))
+        threading.Timer(0.8, gate.set).start()  # it queues for the slot first, then for workers
+        started = time.monotonic()
+        with pytest.raises(SL.SuiteBusy) as busy, _suite(cfg, tmp_path, "suite"):
+            pass
+        took = time.monotonic() - started
+    assert busy.value.holder["holder"] == "other-0" and busy.value.holder["at_iso"]
+    assert "blocked on" in str(busy.value) and "/ suite since" not in str(busy.value)
+    assert took - 0.2 <= busy.value.waited_s <= took and took >= 0.8  # the 0.8 s for the slot too
+
+
+def _slot_only(cfg, base):
+    """A suite of an older ddflow: it holds the slot and draws no workers."""
+    from ddflow.services import slots
+
+    return slots.Slots(base, SL.NAME).hold(1, 0)
+
+
 def test_the_wait_for_workers_renews_the_callers_lease(tmp_path):
     cfg = _cfg(top=200, wait=1.0)
     beats = []
