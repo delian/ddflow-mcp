@@ -36,6 +36,25 @@ Switch it off for the project with `ddflow config gates.unit_tests_reads_index o
 machine with `--local`, per run with `DDFLOW_GATES_UNIT_TESTS_READS_INDEX`, or over MCP with
 `ddflow_configure`. Prompt example: "do not select tests by the files they read" is that command.
 
+## The first checks
+
+A change that breaks a static rule (a file one line too long, a constant nobody listed) fails its
+run whatever the other tests say. `[ci].preflight` names the test files of such rules, by glob, and
+every `ddflow ci run` runs them first, on the branch merged with its base:
+
+```toml
+[ci]
+preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
+```
+
+- A failure the base does not have ends the run there: ci is failed, and no other test has run.
+- A failure the base has too, with the same text, is named and stops nothing.
+- A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
+- Files that passed are not run again by the later stages.
+
+Name only what is quick: these files run in every ci run, before anything else. The list is empty by
+default. A project whose cheap checks are no test files keeps them in `tree_guards_command`.
+
 ## A selection over the budget is not a pass
 
 `[gates].unit_tests_max_files` (default 100; 0 = no bound) bounds how many of the reached test

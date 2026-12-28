@@ -1,0 +1,139 @@
+"""The cheap static checks a ci run begins with (CI-static-preflight): a new failure ends the run,
+one the base has stops nothing, and what passed is not run again."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from test_tree_guards import (  # noqa: F401 -- `project` is a fixture
+    SIZE,
+    SIZE_GUARD,
+    _git,
+    _write,
+    project,
+)
+
+from ddflow.config import Config
+from ddflow.services import ci_scope as CS
+from ddflow.services.ci import static_preflight as SP
+from ddflow.services.ci import tree_guards as TG
+from ddflow.services.ci import tree_judge as TJ
+
+LONG = {"pkg/long.py": "# long\n" * 500}
+OTHER = "tests/test_names.py"
+
+
+@pytest.fixture(autouse=True)
+def _outside_xdist(monkeypatch):
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+
+
+def _cfg(repo: Path, *globs: str) -> Config:
+    cfg = Config.load(repo)
+    cfg.ci = replace(cfg.ci, preflight=list(globs))
+    return cfg
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    _write(repo, files)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _check(repo: Path, *globs: str, base: str) -> SP.Said:
+    cfg = _cfg(repo, *(globs or (SIZE,)))
+    return SP.check(repo, cfg, repo, sha=_git(repo, "rev-parse", "HEAD"), base=base)
+
+
+def test_there_are_none_by_default(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(TJ, "run_checks", lambda *a: pytest.fail("something ran"))
+    assert Config().ci.preflight == []
+    assert SP.check(project, Config.load(project), project, sha="x", base="y") == SP.Said()
+
+
+def test_a_clean_tree_goes_on_and_its_files_are_done(project):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    said = _check(project, base=base)
+    assert (said.stop, said.lines, said.done) == ("", (), frozenset({SIZE}))
+    assert said.evidence["outcome"] == "passed" and said.evidence["tests"]
+
+
+def test_a_new_failure_ends_the_run_and_names_the_check(project):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    said = _check(project, base=base)
+    assert SIZE in said.stop and "no other test ran" in said.stop, said
+    assert said.done == frozenset()
+
+
+def test_a_failure_of_the_base_is_named_and_stops_nothing(project):  # noqa: F811
+    base = _commit(project, LONG)
+    _commit(project, {"pkg/fine.py": "A = 1\n"})
+    said = _check(project, base=base)
+    assert said.stop == "" and SIZE in said.lines[0] and "already failing" in said.lines[0]
+    assert said.done == frozenset(), "it runs again, so that the run records it as before"
+
+
+def test_the_same_test_failing_for_another_reason_ends_the_run(project):  # noqa: F811
+    base = _commit(project, LONG)
+    _commit(project, {"pkg/longer.py": "# also\n" * 600, "pkg/long.py": "A = 1\n"})
+    assert SIZE in _check(project, base=base).stop
+
+
+@pytest.mark.parametrize("why", ["it does not import", "it holds no test", "the suite is unknown"])
+def test_a_check_without_an_answer_is_said_and_stops_nothing(project, monkeypatch, why):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    if why == "the suite is unknown":
+        monkeypatch.setattr(TJ, "suite_command", lambda *a: "")
+    else:
+        _commit(project, {SIZE: "import no_such_module\n" if "import" in why else "A = 1\n"})
+    said = _check(project, base=base)
+    assert said.stop == "" and said.done == frozenset()
+    assert "no verdict" in said.lines[0], said
+
+
+def test_a_name_that_matches_no_file_is_said(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(TJ, "run_checks", lambda *a: pytest.fail("something ran"))
+    said = _check(project, "tests/test_gone_*.py", base="HEAD")
+    assert said.stop == "" and "tests/test_gone_*.py" in said.lines[0]
+
+
+# --- the later stages -------------------------------------------------------------------------------
+
+
+def _planned(cfg: Config, tree: Path, suite: str) -> CS.Plan:
+    """A plan whose three stages each hold the size guard and another file."""
+    both = [SIZE, OTHER]
+    checks = [TG.tests_check(cfg, tree, suite, both)]
+    named = f"pytest -q {' '.join(both)}"
+    return CS.Plan(
+        "selected", "x", command=named, always_command=named, tests=list(both), always=list(both),
+        tree_checks=checks, tree_digest=TG.digest(checks),
+    )  # fmt: skip
+
+
+def test_what_passed_is_in_no_later_stage(project):  # noqa: F811
+    _commit(project, {OTHER: "def test_names(): pass\n"})
+    cfg, suite = _cfg(project, SIZE), "pytest tests/ -q"
+    scope = _planned(cfg, project, suite)
+    digest, files = scope.tree_digest, scope.tree_checks[0].files
+    SP.spare(cfg, project, scope, suite, frozenset({SIZE}))
+    for command in (scope.command, scope.always_command, scope.tree_checks[0].command):
+        assert SIZE not in command and OTHER in command
+    # what the merge compares to know that ci checked this very tree is as planned: all passed
+    assert (scope.tree_digest, scope.tree_checks[0].files) == (digest, files)
+    assert scope.tests == scope.always == [SIZE, OTHER], "the record counts them as covered"
+
+
+@pytest.mark.parametrize("done", [frozenset(), frozenset({SIZE, OTHER})], ids=["none", "all"])
+def test_a_stage_is_left_as_it_is_when_nothing_or_all_of_it_passed(project, done):  # noqa: F811
+    _commit(project, {OTHER: "def test_names(): pass\n"})
+    cfg, suite = _cfg(project, SIZE), "pytest tests/ -q"
+    scope, before = _planned(cfg, project, suite), _planned(cfg, project, suite)
+    SP.spare(cfg, project, scope, suite, done)
+    assert scope == before
+
+
+def test_a_whole_suite_run_has_no_stage_to_spare(project):  # noqa: F811
+    SP.spare(_cfg(project, SIZE), project, None, "pytest", frozenset({SIZE}))
