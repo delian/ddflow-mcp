@@ -12,11 +12,14 @@ import json
 import os
 import re
 import subprocess
+import time
+from datetime import timedelta
 from pathlib import Path
 
 from _cli_helpers import one_parser
 from conftest import append_config, run_cli, write_config
 
+from ddflow.core import clock
 from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
 from ddflow.surfaces.registry import Notices
@@ -246,10 +249,21 @@ def run_inproc(repo: Path, *words: str, agent: str) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+#: What the brief's waiting lines and lease states depend on is the age of the transcript's own
+#: records, which is the time the host took to run it: past 300 s the refused claim's place in
+#: line lapsed and one "has waited" line went, past 600 s a wait alarm appeared, past 1800 s the
+#: leases expired (bug B-loop-transcript-resume-under-load). Windows no run reaches keep the pin.
+NO_AGEING = (
+    ("lease.ttl_s", "86400"),
+    ("lease.waiter_reservation_s", "86400"),
+    ("loops.wait_alarm_s", "86400"),
+)
+
+
 def transcript(repo: Path, run=run_inproc) -> list[tuple[tuple[str, ...], int, str, str]]:
     out = []
     # The parallelism limit adapts to the machine's load; a fixed one keeps the pin stable.
-    err, _ = write_config(repo, [("schedule.parallel", "fixed")])
+    err, _ = write_config(repo, [("schedule.parallel", "fixed"), *NO_AGEING])
     assert not err, err
     for argv in SCRIPT:
         if argv[0] == "!commit":
@@ -302,15 +316,41 @@ def _agree(repo):
 EXPECTED = Path(__file__).with_suffix(".json")
 
 
-def test_the_loop_cli_transcript_is_unchanged(repo, monkeypatch):
-    """The recorded transcript is `test_uc_surf_loop_transcript.json`, re-recorded on purpose
-    only, by `ddflow pins regenerate` (which sets DDFLOW_UPDATE_GOLDEN=1): the rows that differ
-    are replaced and every other row is kept byte for byte."""
+def _steady_surface(monkeypatch) -> None:
     # argparse wraps at the terminal width; a piped child never has one, so pin it to 80 for
     # this process and the children alike, whatever terminal runs pytest.
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("DDFLOW_RESOURCES_SURFACE_LINE", "false")
     one_parser(monkeypatch)
+
+
+def test_bloop_transcript_slow_host_says_the_same(repo, monkeypatch):
+    """The first brief comes two hours after the records before it, as on a host that needed
+    that long to run the steps between: the briefs still read as the pin does."""
+    _steady_surface(monkeypatch)
+    late = [0.0]
+    wall, wall_ns, utc = time.time, time.time_ns, clock.now_utc
+    monkeypatch.setattr(time, "time", lambda: wall() + late[0])
+    monkeypatch.setattr(time, "time_ns", lambda: wall_ns() + int(late[0] * 1e9))
+    monkeypatch.setattr(clock, "now_utc", lambda: utc() + timedelta(seconds=late[0]))
+
+    def run(where, *words, agent):
+        if words[:1] == ("brief",):
+            late[0] = 7200.0
+        return run_inproc(where, *words, agent=agent)
+
+    want = {tuple(w[0]): w for w in json.loads(EXPECTED.read_text("utf-8"))}
+    briefs = [[list(w), c, o, e] for (w, c, o, e) in transcript(repo, run) if "brief" in w[:2]]
+    assert len(briefs) == 6
+    for got in briefs:
+        assert stable(got) == stable(want[tuple(got[0])]), got[0]
+
+
+def test_the_loop_cli_transcript_is_unchanged(repo, monkeypatch):
+    """The recorded transcript is `test_uc_surf_loop_transcript.json`, re-recorded on purpose
+    only, by `ddflow pins regenerate` (which sets DDFLOW_UPDATE_GOLDEN=1): the rows that differ
+    are replaced and every other row is kept byte for byte."""
+    _steady_surface(monkeypatch)
     got = [[list(w), c, o, e] for (w, c, o, e) in transcript(repo)]
     _agree(repo)
     want = json.loads(EXPECTED.read_text("utf-8"))
