@@ -45,7 +45,6 @@
 ["env", "DDFLOW_LAUNCH_ROOT", "ddflow/infra/paths.py", 2]
 ["env", "DDFLOW_MCP_HANDOFF", "ddflow/surfaces/mcp_upgrade.py", 1]
 ["env", "DDFLOW_NO_UPDATE_CHECK", "ddflow/services/upgrade_check.py", 1]
-["env", "DDFLOW_REPO", "ddflow/surfaces/cli.py", 2]
 ["env", "DDFLOW_REPO", "ddflow/surfaces/context.py", 1]
 ["env", "DDFLOW_REPO", "ddflow/surfaces/mcp/_serve.py", 1]
 ["env", "DDFLOW_RUNNING_GATE", "ddflow/api/cirun.py", 2]
