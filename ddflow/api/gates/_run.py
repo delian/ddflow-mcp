@@ -514,7 +514,7 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
 
 
 def _covered_by_ci(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
-    """Record ``gate`` without a run: ci ran its tests here (D-test-economy-r2)."""
+    """Record ``gate`` without a run: ci ran its tests on this tree."""
     ev: dict[str, Any] = {
         **scope.evidence(),
         "note": f"covered by {scope.covered_by}",

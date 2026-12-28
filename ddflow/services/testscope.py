@@ -207,7 +207,7 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     failed_sel = _ci_failed_selected(it)
     # measured baseline-red, or a partial whole-suite ci that ran on this very tree (a red
     # main): the gate runs its own selection, it does not wait for a ci that cannot pass
-    red = _ci_baseline_red(it, tree) or _ci_partial_here(it, tree)
+    red = any((_ci_baseline_red(it, tree), _ci_partial_here(it, tree)))
     why, excused = _ci_excused(cfg, it, tree, failed_sel, red)
     if why:
         return Scope("full", why, needs_ci="ci" in _pipeline(cfg, it, tree))
