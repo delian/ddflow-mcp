@@ -268,6 +268,17 @@ def _by_name(
                 pick.led.add(t)
 
 
+def _changed_code(
+    tree: Path, changed: list[str], where: tuple[str, ...], pick: _Picks
+) -> list[str]:
+    """Pick the changed tests that are still there; the changed files that are no test."""
+    code = [c for c in changed if not is_test_file(c, where)]
+    for c in changed:
+        if c not in code and (tree / c).exists():
+            pick.route(c, "changed", RANK_CHANGED)
+    return code
+
+
 def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int) -> str:
     """Pick every test under a changed conftest; the reason the whole suite is the only
     safe answer when that is more than the budget, else ""."""
@@ -338,11 +349,8 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     py = [p for p in listed if p.endswith(".py") and (tree / p).is_file()]
     where = PP.testpaths(tree)
     tests = [p for p in listed if is_test_file(p, where) and (tree / p).is_file()]
-    code = [c for c in changed if not is_test_file(c, where)]
     pick = _Picks()
-    for c in changed:
-        if c not in code and (tree / c).exists():
-            pick.route(c, "changed", RANK_CHANGED)
+    code = _changed_code(tree, changed, where, pick)
     sel.full = _by_conftest(changed, tests, pick, max_files)
 
     graph = TR.build(tree, py, changed)
@@ -483,9 +491,7 @@ def _data_readers(
     for c in changed:
         if is_test_file(c, where) or PurePosixPath(c).name == "conftest.py":
             continue  # each has its own rule above
-        dirs = _dirs_below(c, homes)
-        if dirs is None and not c.endswith(".py"):
-            dirs = _dirs_below(c, _package_of(tree, c))
+        dirs = _data_dirs(tree, c, homes)
         if dirs is None:
             continue
         name = PurePosixPath(c).name
@@ -499,10 +505,14 @@ def _data_readers(
     return out
 
 
-def _package_of(tree: Path, path: str) -> set[str]:
-    """The outermost Python package ``path`` lies in (none: empty)."""
-    above = [d for d in PurePosixPath(path).parents if (tree / d / "__init__.py").is_file()]
-    return {str(above[-1])} if above else set()
+def _data_dirs(tree: Path, path: str, homes: set[str]) -> list[str] | None:
+    """`_dirs_below` one of ``homes``; else, for what is no Python code, below the outermost package
+    it lies in; None when it is no data file a test reads by its path."""
+    dirs = _dirs_below(path, homes)
+    if dirs is not None or path.endswith(".py"):
+        return dirs
+    above = [str(d) for d in PurePosixPath(path).parents if (tree / d / "__init__.py").is_file()]
+    return _dirs_below(path, set(above[-1:]))
 
 
 def _dirs_below(path: str, homes: set[str]) -> list[str] | None:
