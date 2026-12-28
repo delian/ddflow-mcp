@@ -51,6 +51,12 @@ def test_the_listing_of_a_due_run_starts_nothing(repo, due, monkeypatch):
     assert due == [] and DR.store_for(repo).last_start() == 0.0
 
 
+def test_a_listing_that_cannot_say_whether_a_run_is_due_could_not_run(repo, due, monkeypatch):
+    monkeypatch.setattr(DR, "suite_idle", lambda cfg: (_ for _ in ()).throw(OSError("gone")))
+    out = cirun.deferred(repo)
+    assert out.exit == 2 and "cannot be read now (gone)" in out.reason, out
+
+
 @pytest.mark.parametrize("via", ["brief", "session_start"])
 def test_a_read_starts_no_due_run_however_overdue(repo, due, capsys, via):
     """The request is from 1970: past every wait."""

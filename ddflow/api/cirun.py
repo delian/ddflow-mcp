@@ -488,6 +488,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     try:
         DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record
         pending = store.requests()
+        why = "" if run else DR.due_line(store, cfg, now)
     except (OSError, ValueError) as err:  # could not run, not "nothing awaits": exit 2
         return O.nothing(
             "ci.deferred",
@@ -502,8 +503,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "max_wait_s": wait,
     }
     if not run:  # the listing: it starts nothing, due or not
-        data = {"ran": False, "why": DR.due_line(store, cfg, now), **info}
-        return O.Outcome("ci.deferred", data, reason=data["why"] if pending else "")
+        data = {"ran": False, "why": why, **info}
+        return O.Outcome("ci.deferred", data, reason=why if pending else "")
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
     head = W.rev(repo, MW.base_branch(repo, cfg))
