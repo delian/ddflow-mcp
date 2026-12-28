@@ -103,6 +103,14 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     return ev.get("scope") == "deferred" or ev.get("deferred") is True
 
 
+def settled_by_run(cfg: Any, item: Any, gate: str) -> bool:
+    """Whether the scheduled whole-suite run, and nobody else, settles ``item``'s partial ``gate``: it
+    awaits that run, and one is still scheduled (with the deferral off nothing would ever settle it).
+    `complete` excuses such a gate, and `gate status` does not name it as the next step."""
+    ours = gate in ("ci", "unit_tests")  # the only ones it settles (`gates_to_settle`)
+    return ours and cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(item, gate)
+
+
 def leaves_suite_to_run(item: Any) -> bool:
     """Whether ``item`` needs the scheduled whole-suite run: its ci or its unit_tests gate was left
     to it. The merge requests the run for such an item; without it nothing would settle the gate."""

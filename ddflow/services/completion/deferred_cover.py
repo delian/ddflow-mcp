@@ -15,14 +15,8 @@ from .. import gate_accept as GA
 from ..gates import deferred_outcome as DO
 
 
-def deferred_ci_settles(cfg: Config, it: Item, gate: str) -> bool:
-    """A deferred `ci` partial (its whole suite left to the scheduled run) is settled while that
-    run is still scheduled: with the deferral off nothing would ever settle it."""
-    return (
-        gate in ("ci", "unit_tests")
-        and cfg.ci.full_suite_interval_s > 0
-        and DO.awaits_deferred_run(it, gate)
-    )
+#: One rule with `gate status`: what a completion excuses is not the next step either.
+deferred_ci_settles = DO.settled_by_run
 
 
 def deferred_covered(cfg: Config, it: Item, s, required, state: State | None) -> list[str]:
