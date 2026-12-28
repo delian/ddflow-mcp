@@ -33,6 +33,7 @@ from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
 from ..schedule_tick import lazy as _schedule_tick
+from . import merge_settings as MS
 from ._common import _require
 from .merge_landing import (
     _ci_fields,
@@ -269,6 +270,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     stranded, refusal = landable(
         repo, cfg, log, st, it, wt, dirty, item, allow_dirty, allow_empty, on_progress
     )
+    if refusal is None and not stranded:
+        refusal = MS.refusal(repo, wt, item, agent)
     if refusal is not None:
         return refusal
     # The require_gates check runs for EVERY integration mode (Bc6c07dfe52): under `pr` it

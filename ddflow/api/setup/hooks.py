@@ -17,6 +17,7 @@ from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import agent_settings_record as ASR
 from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
@@ -641,7 +642,8 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     _log, cfg, _st = _load(repo, agent)
     if action in ("install", "uninstall") and (claude or harness):
         tree = W.files_tree(repo, where)
-        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
+        with ASR.ddflow_writes(repo, tree):
+            return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

@@ -4,7 +4,7 @@ The pre-tool hook refuses an agent's own edit (`services.forbidden_settings`); t
 is open to it. A person's run writes at once. An agent files a request that shows the operator the
 change; the approval is of this file going from its present content to exactly the new one, once.
 
-Ports and adapters: composes the approval service, `services.agent_settings` and `adapters.fsio`,
+Ports and adapters: composes the approval service, `services.agent_settings`, its record and `adapters.fsio`,
 `adapters.toml` and `adapters.platform`; no new port.
 """
 
@@ -21,7 +21,9 @@ from ..adapters.toml import DEFAULT as TOML
 from ..core import outcome as O
 from ..core.digest import content_digest
 from ..infra.fsio import file_lock
+from ..infra.worktree import files_tree
 from ..services import agent_settings as AS
+from ..services import agent_settings_record as ASR
 from ..services import identity as ID
 from ..services.approvals import consume as CN
 from ..services.approvals.canon import Canon
@@ -40,26 +42,43 @@ _SECRET = re.compile(
 
 
 def write_agent_settings(
-    repo: Path, file: str, source: str, *, reason: str = "", approval: str = "", agent: str = ""
+    repo: Path,
+    file: str,
+    source: str,
+    *,
+    reason: str = "",
+    approval: str = "",
+    agent: str = "",
+    called_from: Path | None = None,
 ) -> O.Outcome:
-    """Put the text of ``source`` in the settings file ``file`` (from the project, or `~/...`)."""
-    host, repo = Posix(), Path(repo)
-    home = host.home_dir()
-    target = home / file[2:] if file.startswith("~/") else repo / file
-    if AS.which(target, AS.guarded(repo, home)) is None:
+    """Put the text of ``source`` in the settings file ``file`` (from the project, or `~/...`), and
+    that content on record as settled. From a lane's own worktree the file is the lane's, judged
+    against the one in force: what is approved there is what its merge may bring. A file that
+    already holds the content is settled as it is."""
+    repo, tree = Path(repo), files_tree(repo, called_from)
+    home = Posix().home_dir()
+    ours = not file.startswith("~/")
+    target, force = (tree / file, repo / file) if ours else (home / file[2:],) * 2
+    guarded = AS.which(force, AS.guarded(repo, home))
+    if guarded in (None, AS.record_of(repo)):
         why = f"{file} holds no agent settings ddflow guards: edit it as any other file"
         return O.failed(KIND, why, file=file)
     try:
-        new = fsio.read_text(Path(source), encoding="utf-8")
+        given = Path(source)
+        given = given if given.is_absolute() or given.exists() else tree / given
+        new = fsio.read_text(given, encoding="utf-8")
     except (OSError, ValueError) as exc:
         return O.failed(KIND, f"cannot read the new content from {source}: {exc}", file=file)
     try:
-        old = fsio.read_text(target, encoding="utf-8")
-    except FileNotFoundError:
-        old = ""
+        old, there = _text(force), _text(target)
     except (OSError, ValueError) as exc:
         return O.failed(KIND, f"cannot read {file}: {exc}", file=file)
-    if new == old:
+    now = {ASR.key(AS.absolute(force), AS.absolute(repo)): content_digest(new.encode())}
+    try:
+        settled = there == new and not ASR.unsettled(repo, now)
+    except ASR.SOFT as exc:
+        return O.failed(KIND, f"the record {ASR.path_of(repo)} cannot be read: {exc}", file=file)
+    if settled:
         return O.nothing(KIND, f"{file} already holds exactly that", file=file)
     if (not old.strip() or _parses(target, old)) and not _parses(target, new):
         why = f"{source} is not valid {target.suffix[1:].upper()}: every agent would lose its settings"
@@ -88,13 +107,17 @@ def write_agent_settings(
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(target):  # the lock ddflow's own hook writers take
-            now = fsio.read_text(target, encoding="utf-8") if target.exists() else ""
-            if now != old:
+            if _text(target) != there:
                 return O.refused(KIND, f"{file} changed just now: nothing was written", file=file)
             fsio.replace_text(target, new)
-    except (OSError, ValueError) as exc:
+        ASR.settle(repo, now)
+    except ASR.SOFT as exc:
         return O.failed(KIND, f"cannot write {file}: {exc}", file=file)
     return O.ok(KIND, file=file, path=str(target))
+
+
+def _text(path: Path) -> str:
+    return fsio.read_text(path, encoding="utf-8") if path.exists() else ""
 
 
 def shown(old: str, new: str) -> list[str]:
