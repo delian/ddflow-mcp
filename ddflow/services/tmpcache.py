@@ -5,15 +5,17 @@ A trim that emptied them under another lane's ci made that run fail after its wh
 (B-cache-trim-removes-running-ci-hook-envs). So they are emptied only while no ci run and no test run is
 alive in any lane's folder, by the markers those runs leave there. What the caches hold is moved aside
 first, which is instant, and removed after, which can take long: a run that starts meanwhile makes its own.
+The look and the move happen under one lock (`door`), and a ci run leaves its marker under it: it is seen,
+or it begins after the move.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from ..adapters import fs
+from ..adapters import fs, fsio
 from ..adapters import proc as P
 from ..adapters.entropy import DEFAULT as ENTROPY
 
@@ -21,6 +23,23 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 _OWNERS = "*.owner"
 #: What was moved aside, inside the caches so that it counts in their size until it is gone.
 _ASIDE = ".aside-"
+
+
+#: Beside the caches: held to look for runs and move the caches, and to leave the marker of a ci run.
+_DOOR = "cache.lock"
+
+
+@contextlib.contextmanager
+def door(root: Path, wait_s: float) -> Iterator[bool]:
+    """Hold the caches' lock; False when it cannot be had within ``wait_s``. The holder only looks and
+    renames, so a run waits for it but is never held up by a removal."""
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(fsio.file_lock(root / _DOOR, wait_s))
+        except (OSError, fsio.LockTimeout):
+            yield False
+        else:
+            yield True
 
 
 def _owned(marker: Path) -> bool:

@@ -600,31 +600,54 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     )
 
 
-def _live_runs(lane: Path) -> list[str]:
-    """The test runs of ``lane`` that are alive, and the folders that cannot be listed: a run may be."""
+def _live_runs(lane: Path, since: float) -> list[str]:
+    """The test runs of ``lane`` that are alive or may be: a folder that cannot be listed, and a run
+    without any marker (another project's pytest leaves none) that changed after ``since``."""
     runs, unreadable = _pytest_runs(lane)
-    return [*(d.name for d in runs if run_in_progress(d)), *unreadable]
+    unmarked = [d for d in runs if not any(d.glob(RUN_MARK + "*"))]
+    live = [d for d in runs if run_in_progress(d) or (d in unmarked and _changed_within(d, since))]
+    return [*(d.name for d in live), *unreadable]
 
 
-def _cache_kept(cache: Path, held: int) -> str:
+def _cache_kept(cache: Path, held: int, since: float) -> str:
     """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is)."""
-    user = TC.user_of(cache.parent, _live_runs)
+    user = TC.user_of(cache.parent, lambda lane: _live_runs(lane, since))
     return user and (
         f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept while a run "
         f"uses it ({user})"
     )
 
 
-def _cache_moved(cache: Path, held: int) -> str:
-    """Move the cache aside; why it is not ("" when it is). A run leaves its marker before it uses the
-    caches: one that began after the first look and before the move is found by the second, and gets
-    them back."""
-    if kept := _cache_kept(cache, held):
+def _cache_moved(cache: Path, held: int, cfg: Config) -> str:
+    """Move the cache aside; why it is not ("" when it is). A ci run leaves its marker under the same
+    lock. A test run does not: one that began after the first look is found by the second and gets the
+    caches back."""
+    # a run that changed nothing for as long as a whole ci may take has ended
+    quiet_s = float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
+    since = CLOCK.wall() - quiet_s
+    with TC.door(cache.parent, float(cfg.lease.acquire_timeout_s)) as mine:
+        if not mine:
+            return (
+                "the temporary cache is past [tmp].cache_max_bytes; another command is emptying it"
+            )
+        if kept := _cache_kept(cache, held, since):
+            return kept
+        aside = TC.move_aside(cache)
+        if kept := _cache_kept(cache, held, since):
+            TC.put_back(cache, aside)
         return kept
-    aside = TC.move_aside(cache)
-    if kept := _cache_kept(cache, held):
-        TC.put_back(cache, aside)
-    return kept
+
+
+@contextlib.contextmanager
+def before_the_caches_move() -> Iterator[None]:
+    """For the marker of a run in the open `active` scope: it is left before the shared caches are looked at
+    and moved, or after. A lock that cannot be had holds no run up."""
+    if not _OPEN:
+        yield
+        return
+    path, _cap, _repo, cfg = _OPEN[-1]
+    with TC.door(path.parent, float(cfg.lease.acquire_timeout_s)):
+        yield
 
 
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
@@ -647,7 +670,7 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    if kept := _cache_moved(cache, got.bytes):
+    if kept := _cache_moved(cache, got.bytes, cfg):
         (warnings if warnings is not None else []).append(kept)
         return 0
     hard: OSError | None = None

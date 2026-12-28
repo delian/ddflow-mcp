@@ -1,2 +1,2 @@
-bytes = 5084
+bytes = 7090
 reason = "the shared caches are not emptied under a run of another lane"
