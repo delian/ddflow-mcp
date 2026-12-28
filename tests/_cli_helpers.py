@@ -5,13 +5,20 @@ Anything a ``multiprocessing`` *spawn* worker imports must come from here, never
 ``sys.path``, where ``conftest`` is the root file, not ``tests/conftest.py``.
 """
 
+import contextlib
+import contextvars
+import functools
+import io
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import marked_ancestors_seam as seam
+import pytest
 from _wait import slow_factor
 
 #: The quiet-machine ceiling of one CLI call; `run_cli` multiplies it by `_wait.slow_factor()`.
@@ -68,6 +75,51 @@ def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str
     p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
     assert p.returncode == 0, f"{said}: exit {p.returncode}: {p.stdout}{p.stderr}"
     return [(code, out, err) for code, out, err in json.loads(p.stdout)]
+
+
+def one_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build the CLI's parser once for all the in-process `cli.main` calls of this test. A real
+    command builds it once per process; 168 commands in one process built the same one 168 times,
+    half of what the transcripts cost. For a test that does not replace a command's handler."""
+    from ddflow.surfaces import cli
+
+    monkeypatch.setattr(cli, "build_parser", functools.cache(cli.build_parser))
+
+
+@functools.cache
+def _shared_parser() -> Any:
+    from ddflow.surfaces import cli
+
+    return cli.build_parser()
+
+
+def run_cli_here(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
+    """`run_cli` without a process of its own: the same words through the CLI's `main`, standing in
+    ``repo``, with an empty stdin and nobody named yet, as a new process starts. A start costs 1.4 s
+    of CPU, this a tenth of it. For a test of what a command does; one about the process itself
+    (its streams, its exit, what it imports) or that replaces a handler keeps `run_cli`."""
+    from ddflow.surfaces import cli
+
+    root, parser = Path(repo).resolve(), _shared_parser()
+    words = ["--repo", str(root), *(["--agent", agent] if agent else []), *map(str, argv)]
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        mock.patch.object(cli, "build_parser", lambda: parser),
+        mock.patch.object(cli, "_NOTICES", type(cli._NOTICES)()),
+        mock.patch.object(cli, "_guard_foreign_launch", lambda: cli.OK),
+        mock.patch.object(sys, "stdin", io.StringIO("")),
+        mock.patch.dict(os.environ),  # what the command sets ends with it
+        contextlib.chdir(root),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(err),
+    ):
+        try:
+            code = contextvars.Context().run(cli.main, words)
+        except SystemExit as exc:  # argparse's own usage errors, as the interpreter takes them
+            code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
+            if isinstance(exc.code, str):
+                err.write(exc.code + "\n")
+    return int(code or 0), out.getvalue(), err.getvalue()
 
 
 def run_setup(repo: Path, *calls: list[str]) -> None:
