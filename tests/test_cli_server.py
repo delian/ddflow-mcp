@@ -127,8 +127,17 @@ def test_run_cli_uses_it_when_on_and_the_starts_are_counted(
 def test_each_verb_family_answers_alike(proj: Path, argv: list[str]) -> None:
     real, forked = both(["-m", "ddflow", "--repo", str(proj), *argv], proj, child_env())
     assert forked.returncode == real.returncode
-    assert forked.stdout == real.stdout
-    assert forked.stderr == real.stderr
+    assert _ours(forked.stdout) == _ours(real.stdout)
+    assert _ours(forked.stderr) == _ours(real.stderr)
+
+
+#: What `doctor` says of the HOST, not of the project: a systemd scope of any suite run on this
+#: machine, which may end or start between the two runs compared.
+HOST_NOTE = "note: ddflow ci suite scope: "
+
+
+def _ours(text: str) -> list[str]:
+    return [line for line in text.splitlines(keepends=True) if HOST_NOTE not in line]
 
 
 def test_a_child_starts_as_a_new_interpreter_does(tmp_path: Path) -> None:
