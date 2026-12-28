@@ -10,7 +10,7 @@ import pytest
 from helpers import git as _git
 
 from ddflow.config import Config
-from ddflow.core.model import GateRecord, Item
+from ddflow.core.model import GateRecord, GateRun, Item
 from ddflow.services import ci_scope as CS
 from ddflow.services import testscope as TSC
 from ddflow.services.ci import runner as CR
@@ -60,7 +60,7 @@ def _unit(outcome="failed", *, at=LATE, **ev) -> GateRecord:
     return GateRecord("unit_tests", outcome=outcome, evidence=ev, at=at)
 
 
-def _scope(repo, monkeypatch, *, ci, unit=None, command=SUITE):
+def _scope(repo, monkeypatch, *, ci, unit=None, command=SUITE, before=()):
     monkeypatch.setattr(TSC, "_pipeline", lambda *a: ["ci", "unit_tests"])
     monkeypatch.setattr(
         TSC, "select", lambda *a, **k: Selection("main", tests=[Selected("tests/test_a.py", "")])
@@ -68,6 +68,7 @@ def _scope(repo, monkeypatch, *, ci, unit=None, command=SUITE):
     it = Item(id="T1", kind="task", title="t", fixes=[], base="main")
     it.branch = "ddflow/T1"
     it.gates["ci"] = ci
+    it.gate_history = [GateRun("unit_tests", r.outcome, r.at, r.evidence) for r in before]
     if unit is not None:
         it.gates["unit_tests"] = unit
     return TSC.unit_tests_scope(Config(), NS(bugs={}, items={}), it, command, repo)
@@ -80,6 +81,17 @@ def test_a_failure_after_the_ci_run_is_run_again_not_covered(tree, monkeypatch):
     sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=_unit(failed_tests=[BAD]))
     assert sc.scope == "selected" and BAD in sc.command, sc
     assert [t.path for t in sc.tests] == [BAD] and "failed after" in sc.why, sc
+
+
+@pytest.mark.parametrize(
+    ("then", "scope"),
+    [("unavailable", "selected"), ("passed", "covered"), ("partial", "covered")],
+)
+def test_a_retry_that_could_not_run_does_not_settle_the_failure(tree, monkeypatch, then, scope):
+    failed, retry = _unit(failed_tests=[BAD]), _unit(then, at="2026-12-24T07:40:00Z")
+    sc = _scope(tree, monkeypatch, ci=_ci(tree), unit=retry, before=[failed, retry])
+    assert sc.scope == scope, sc
+    assert scope == "covered" or BAD in sc.command, sc
 
 
 @pytest.mark.parametrize("ev", [{}, {"failed_tests": [BAD], "failed_tests_more": 7}])

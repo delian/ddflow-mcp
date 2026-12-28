@@ -48,12 +48,25 @@ def suite_ran(it: Any) -> bool:
     return bool(ev.get("summary")) or (ev.get("ci_scope") or {}).get("suite") == "passed"
 
 
+def _unsettled(it: Any) -> Any:
+    """The gate's last failure that no later run has answered, or None. A run that could not finish
+    (`unavailable`) answers nothing, so the failure before it stands."""
+    runs = [r for r in getattr(it, "gate_history", None) or () if r.gate == GATE]
+    now = (getattr(it, "gates", None) or {}).get(GATE)
+    for run in reversed([*runs, *([now] if now is not None else [])]):
+        if run.outcome == "failed":
+            return run
+        if run.outcome in ("passed", "partial", "skipped"):
+            return None
+    return None
+
+
 def failed_since(scope: Scope, it: Any, command: str, tree: Path) -> Scope:
     """``scope``, unless it is covered by a run that is older than a failure of this gate: a failure is not
     settled by what ran before it (Becacc5e96b). Its tests run again; when they cannot be named, or
     the command cannot be narrowed to them, a new ci has to say."""
-    unit = (getattr(it, "gates", None) or {}).get(GATE)
-    if scope.scope != "covered" or unit is None or unit.outcome != "failed":
+    unit = _unsettled(it) if scope.scope == "covered" else None
+    if unit is None:
         return scope
     ci = it.gates.get("ci") if scope.covered_by.startswith("ci ") else None
     ran = str(scope.via.get("covering_at") or (ci.at if ci is not None else ""))
