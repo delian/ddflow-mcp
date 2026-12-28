@@ -52,6 +52,7 @@ def test_a_listed_test_means_all_its_cases():
     ids = [*_ids(6), "tests/test_b.py::test_c[x]", "tests/test_b.py::test_c[y::z]"]
     got = SO.dealt(ids, ["tests/test_b.py::test_c", "tests/gone.py::test_gone"], 2)
     assert {b[0] for b in _blocks(got, 2)} == set(ids[6:])
+    assert sorted(got) == sorted(ids), "each test once"
 
 
 class _Item:
@@ -84,19 +85,32 @@ def test_only_a_whole_run_on_workers_is_reordered(monkeypatch, tests, workers, f
     assert (items[0] is last) is moved and len(items) == tests
 
 
+def _tests_of(source: str) -> set[str]:
+    """The ids, without the file, of the functions a test module defines, in classes or not."""
+    found = set()
+    todo: list[tuple[str, ast.AST]] = [("", ast.parse(source))]
+    while todo:
+        prefix, at = todo.pop()
+        for node in ast.iter_child_nodes(at):
+            if isinstance(node, ast.ClassDef):
+                todo.append((f"{prefix}{node.name}::", node))
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                found.add(prefix + node.name)
+    return found
+
+
+def test_a_listed_test_is_looked_up_with_its_class():
+    source = "class TestB:\n    def test_a(self): pass\ndef test_c(): pass\n"
+    assert _tests_of(source) == {"TestB::test_a", "test_c"}
+
+
 def test_every_listed_test_exists():
     """A renamed test would silently start last again."""
-    names: dict[str, set[str]] = {}
-    gone = []
-    for one in SO.long_tests():
-        file, _, name = one.partition("::")
-        if file not in names:
-            path = ROOT / file
-            tree = ast.parse(path.read_text("utf-8")) if path.is_file() else ast.Module([], [])
-            names[file] = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-        if name.rpartition("::")[2] not in names[file]:
-            gone.append(one)
-    assert SO.long_tests() and not gone, f"rename or remove them in {SO.LIST.name}: {gone}"
+    listed = [one.partition("::") for one in SO.long_tests()]
+    files = {file for file, _, _ in listed}
+    there = {f: _tests_of((ROOT / f).read_text("utf-8")) for f in files if (ROOT / f).is_file()}
+    gone = [f"{f}::{name}" for f, _, name in listed if name not in there.get(f, ())]
+    assert listed and not gone, f"rename or remove them in {SO.LIST.name}: {gone}"
 
 
 def test_the_suite_loads_it(request):
