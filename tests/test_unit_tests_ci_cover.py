@@ -215,9 +215,16 @@ def test_the_gate_is_then_partial_as_ci_is_and_never_passed(tree, monkeypatch):
     """It is accepted, or not, on the measurement ci made."""
     kept = []
     monkeypatch.setattr(LEFT.R, "record_measured", lambda *a, **k: kept.append((a[5], k)))
+    told = []
+    monkeypatch.setattr(LEFT, "notify_auto", lambda *a: told.append((len(kept), *a[1:])))
     sc = _scope(tree, monkeypatch, ci=_red_ci(tree))
-    out = RUN._covered_by_ci(None, Config(), tree, NS(id="T1"), "unit_tests", tree, sc, [], False)
+    out = RUN._covered_by_ci(
+        NS(agent_id="me"), Config(), tree, NS(id="T1"), "unit_tests", tree, sc, [], False
+    )
     assert [o for o, _ in kept] == ["partial"] and out.data["outcome"] == "partial", out
+    assert told == [(1, "me", "T1", "unit_tests")], (
+        "its automatic acceptance is told, once recorded"
+    )
     assert out.exit == 2 and kept[0][1]["reason"].startswith("baseline-red"), kept
     it = Item(id="T1", kind="task", title="t", fixes=[], base="main")
     it.gates["unit_tests"] = GateRecord(
