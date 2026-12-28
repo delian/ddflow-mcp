@@ -6,9 +6,6 @@ holds by hand too."""
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import time
 
 import pytest
 from _cli_helpers import run_cli_here
@@ -17,6 +14,8 @@ from conftest import run_cli
 from test_main_deferred_full_ci import _suite_repo
 
 from ddflow.adapters import proc
+from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.api import cirun
 from ddflow.api import schedule_tick as TICK
 from ddflow.config import Config
@@ -31,7 +30,9 @@ def due(repo, monkeypatch):
     sha = _suite_repo(repo, "echo 'ok 1 - a'\necho '1..1'\n")
     launched: list[str] = []
     monkeypatch.setattr(DR, "suite_idle", lambda cfg: True)
-    monkeypatch.setattr(DR.jobs, "launch", lambda c, cwd, log: launched.append(c) or os.getpid())
+    monkeypatch.setattr(
+        DR.jobs, "launch", lambda c, cwd, log: launched.append(c) or proc.current_pid()
+    )
     left = DR.request_after_merge(repo, Config.load(repo), "T1", sha, 1.0, awaiting=True)
     assert left, "the merge left no request"
     return launched
@@ -80,7 +81,7 @@ def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
     said = capsys.readouterr().err
     assert told["deferred_run"] in said, "an MCP client reads the outcome, not stderr"
     assert TICK.lazy(repo, via="complete") == {}, "the next one has nothing to say"
-    assert "whole-suite run" in said and str(os.getpid()) in said, said
+    assert "whole-suite run" in said and str(proc.current_pid()) in said, said
     assert DR.RUN_LOG in said and "DDFLOW_SCHEDULER_TICK=off" in said
 
 
@@ -92,7 +93,7 @@ def test_the_switch_it_names_keeps_one_command_from_starting_anything(repo, due,
 
 def test_a_copy_of_the_checkout_starts_nothing(repo, due, tmp_path, capsys):
     copy = tmp_path / "scratch copy"
-    shutil.copytree(repo, copy, symlinks=True)
+    FS.copy_tree(repo, copy)
     TICK.lazy(copy, via="complete")
     assert due == [] and "whole-suite" not in capsys.readouterr().err
     TICK.lazy(repo, via="complete")
@@ -138,9 +139,9 @@ def _claim(repo, pid: int, at: float, **more) -> None:
 
 def test_a_run_by_hand_waits_for_none_and_doubles_none(repo, due, monkeypatch):
     _suite_never_runs(monkeypatch)
-    _claim(repo, os.getppid(), time.time())
+    _claim(repo, proc.parent_pid(), CLOCK.wall())
     out = cirun.deferred(repo, run=True)
-    assert out.exit == 2 and "running" in out.reason and str(os.getppid()) in out.reason, out
+    assert out.exit == 2 and "running" in out.reason and str(proc.parent_pid()) in out.reason, out
 
 
 def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due, monkeypatch):
@@ -154,7 +155,7 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
 
     monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
     cirun.deferred(repo, run=True)
-    assert seen == [os.getpid()] and due == [], "a tick started a second run beside it"
+    assert seen == [proc.current_pid()] and due == [], "a tick started a second run beside it"
     assert not marker.exists()
 
 
@@ -179,7 +180,7 @@ def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkey
 @pytest.mark.parametrize("token", ["", "of an earlier run"])
 def test_the_name_of_the_detached_run_opens_nothing(repo, due, monkeypatch, token):
     _suite_never_runs(monkeypatch)
-    _claim(repo, os.getppid(), time.time(), token="another")
+    _claim(repo, proc.parent_pid(), CLOCK.wall(), token="another")
     monkeypatch.setenv(DR.CLAIM_ENV, token)
     out = cirun.deferred(repo, run=True, agent=DR.RUN_AGENT)
     assert out.exit == 2 and "running" in out.reason, out
@@ -206,8 +207,22 @@ def test_a_claim_that_cannot_be_given_back_hides_no_result(repo, due, monkeypatc
     assert out.data["ran"] and out.data["state"] == "passed", out
     monkeypatch.undo()
     assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists(), "the claim is still there"
-    with DR.claimed(repo, Config.load(repo), now=time.time()) as other:
+    with DR.claimed(repo, Config.load(repo), now=CLOCK.wall()) as other:
         assert other == "", "and holds up no later run of this process"
+
+
+def test_a_claim_that_cannot_be_read_when_the_run_ends_holds_up_no_later_one(
+    repo, due, monkeypatch
+):
+    """The marker stays, and is readable again afterwards."""
+    cfg = Config.load(repo)
+    with DR.claimed(repo, cfg, now=CLOCK.wall()) as other:
+        assert other == ""
+        monkeypatch.setattr(DR, "read_claim", lambda _marker: None)
+    monkeypatch.undo()
+    assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
+    with DR.claimed(repo, cfg, now=CLOCK.wall()) as other:
+        assert other == ""
 
 
 def test_the_request_store_is_what_it_was(repo, due):

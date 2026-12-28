@@ -439,9 +439,12 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
         if not other and not given:
             try:
                 with file_lock(lock, wait_s):
-                    if read_claim(marker) == json.loads(mine):
+                    held = read_claim(marker)
+                    if held == json.loads(mine):
                         fsio.unlink(marker, missing_ok=True)
             except (OSError, LockTimeout):
+                held = None
+            if held is None:  # not known to be gone (an unreadable marker reads as none)
                 _LEFT.append(json.loads(mine))
 
 
