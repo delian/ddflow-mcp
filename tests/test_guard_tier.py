@@ -322,18 +322,26 @@ def test_a_command_run_here_answers_as_one_in_its_own_process(tmp_path, words):
     def answer(run, name):
         proj = tmp_path / name / "proj"
         installed_project(proj)
-        said = run(proj, *words, agent="a1")
-        text = "\x00".join(map(str, said)).replace(str(proj), "<proj>")
-        return re.sub(r"\bB?[0-9a-f]{8,}\b|\d{4}-\d\d-\d\dT[\d:.]+Z?|\d+(\.\d+)?", "<n>", text)
+        code, *said = run(proj, *words, agent="a1")
+        # only what differs between any two runs is masked: a record's id and the time of day
+        ids_and_times = r"\bB?[0-9a-f]{8,}\b|\d{4}-\d\d-\d\dT[\d:.]+Z?"
+        return code, *(re.sub(ids_and_times, "<n>", s.replace(str(proj), "<proj>")) for s in said)
 
     assert answer(run_cli_here, "here") == answer(run_cli, "own")
 
 
-def test_a_command_run_here_leaves_nothing_of_itself_behind(repo):
-    before = (Path.cwd(), sys.stdin, dict(os.environ), ID._CLI_ASKED.get())
+@pytest.mark.parametrize(
+    "words", [("next",), ("session", "prompt"), ("nosuchcommand",)], ids=" ".join
+)
+def test_a_command_run_here_leaves_nothing_of_itself_behind(repo, words):
+    def around():
+        streams = (sys.stdin, sys.stdout, sys.stderr)
+        return Path.cwd(), streams, dict(os.environ), ID._CLI_ASKED.get()
+
     installed_project(repo)
-    assert run_cli_here(repo, "next", agent="somebody")[0] in (0, 2)
-    assert before == (Path.cwd(), sys.stdin, dict(os.environ), ID._CLI_ASKED.get())
+    before = around()
+    run_cli_here(repo, *words, agent="somebody")
+    assert before == around()
     assert ID.agent_marker() == "", "the next test is a person's"
 
 
