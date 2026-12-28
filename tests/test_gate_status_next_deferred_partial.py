@@ -65,6 +65,16 @@ def test_a_partial_ci_that_awaits_no_run_is_still_owed(repo, item):
     assert _status(repo).startswith("T1: next = ci")
 
 
+def test_a_gate_the_scheduled_run_does_not_record_is_still_owed(repo, item):
+    """Whatever its evidence says: that run settles ci and unit_tests only."""
+    run_cli(repo, "workflow", "gate", "smoke", "--command", "true", "--into", "task", "--required")
+    item("ci", {"ci_scope": SCOPE})
+    item("unit_tests", {"deferred": True})
+    item("smoke", {"deferred": True})
+    run_cli(repo, "gate", "record", "T1", "merge", "--outcome", "passed")
+    assert _status(repo).startswith("T1: next = smoke")
+
+
 def test_it_is_owed_again_when_no_run_is_scheduled(repo, item):
     item("ci", {"ci_scope": SCOPE})
     run_cli(repo, "config", "--set", "ci.full_suite_interval_s", "0")

@@ -360,7 +360,8 @@ def _settled(
 
 def _awaited(it, gate: str, cfg: Config) -> bool:
     """Whether the scheduled whole-suite run, and nobody else, settles this partial `gate`."""
-    return cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(it, gate)
+    ours = gate in ("ci", "unit_tests")  # the only ones it settles (`gates_to_settle`)
+    return ours and cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(it, gate)
 
 
 def status(
