@@ -10,9 +10,13 @@ from __future__ import annotations
 import re
 
 #: Text about a test that ran out of time, in the words of the common runners and of people.
-_TIME = re.compile(r"\btime[ds]?[ -]?out|\btime limit\b|\bdeadline exceeded\b|\btoo slow\b", re.I)
-#: A test's id or a file: its name may hold any word.
-_ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b")
+_TIME = re.compile(
+    r"\b(?:time[ds]?[ -]?outs?|timeout(?:error|exception|expired)|time limit|deadline exceeded|too slow)\b",
+    re.I,
+)
+
+#: A test's id or name, a file: it may hold any word.
+_ID = re.compile(r"\S*::\S*|\S*/\S*|\b\w+\.\w{1,4}\b|\b\w*_\w+")
 
 
 def _of_time(text: str) -> bool:

@@ -51,6 +51,22 @@ def test_a_word_in_a_tests_name_says_nothing_about_its_failure():
     assert not another_kind(named, ASSERTION) and another_kind(named, TIMEOUT)
 
 
+@pytest.mark.parametrize(
+    ("text", "timed"),
+    [
+        ("test_timeout: expected 2, got 3", False),
+        ("it reports the wrong time output", False),
+        ("two timeouts under load", True),
+        ("subprocess.TimeoutExpired after 5 s", True),
+        ("panic: test timed out after 10m0s", True),
+        ("Exceeded timeout of 5000 ms for a test.", True),
+    ],
+)
+def test_what_reads_as_running_out_of_time(text, timed):
+    """pytest, Python, Go and Jest say it in their own words; a name or a longer word does not."""
+    assert another_kind(text, ASSERTION) is timed
+
+
 def test_the_real_failure_gets_a_bug_of_its_own_linked_to_the_other(repo, named):
     """The two share the test's name, which reads like a duplicate; it is filed all the same, once."""
     named(SLOW_BUG)
