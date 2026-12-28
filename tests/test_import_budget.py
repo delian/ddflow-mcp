@@ -20,6 +20,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 
 from ddflow.core import light_start
 
@@ -96,11 +97,7 @@ def _start_of(repo: Path, argv: list[str]) -> dict:
 
 @pytest.fixture
 def proj(repo: Path) -> Path:
-    from conftest import run_cli
-
-    run_cli(repo, "init")
-    run_cli(repo, "task", "add", "T1", "--title", "one", "--globs", "a.py")
-    return repo
+    return installed_project(repo, ["task", "add", "T1", "--title", "one", "--globs", "a.py"])
 
 
 # --- the ceilings --------------------------------------------------------------------------------
@@ -140,6 +137,48 @@ def test_a_light_start_answers_what_the_full_one_answers(proj, name, flags):
     strip = [r["out"].rpartition("\n@@")[0] for r in (light, full)]
     assert strip[0] == strip[1]
     assert (light["code"], light["err"]) == (full["code"], full["err"])
+
+
+#: Every command's `--help` and a usage error of each, by the one parser of a process begun light or
+#: whole. (What the entry point does around the parser is compared above.)
+EVERY = """
+import argparse, contextlib, io, json, sys
+from ddflow.core import light_start
+light = sys.argv[1] == "light"
+if light:
+    light_start.begin()
+else:
+    import ddflow.surfaces.cli
+from ddflow.surfaces import cli_parser
+
+def commands(parser, path=()):
+    yield path
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in {id(p): (n, p) for n, p in action.choices.items()}.values():
+                yield from commands(sub, (*path, name))
+
+said, parser = {}, cli_parser.build_parser()
+for path in commands(parser):
+    for tail in ("--help", "--no-such-flag"):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = parser.parse_args([*path, tail])
+            except SystemExit as exc:
+                code = exc.code
+        said[" ".join([*path, tail])] = [code, out.getvalue(), err.getvalue()]
+print("@@" + json.dumps({"said": said, "modules": sorted(sys.modules)}))
+"""
+
+
+def test_every_command_says_the_same_of_itself_in_a_light_start(proj):
+    light, whole = (_run(EVERY, kind, cwd=proj) for kind in ("light", "whole"))
+    assert len(light["said"]) > 500
+    assert light["said"] == whole["said"]
+    assert "ddflow.surfaces.cli" not in light["modules"]
+    ran = [m for m in light["modules"] if m.startswith("ddflow.surfaces.commands.")]
+    assert not {m.rpartition(".")[2] for m in ran} & {"lifecycle", "queue", "review", "setup"}, ran
 
 
 def test_a_projects_own_help_page_wins_in_a_light_start(proj):
