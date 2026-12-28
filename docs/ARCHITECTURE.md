@@ -97,7 +97,10 @@ unoptimised path's.
   guard that fails on a new bare read of `ci_scope`, `baseline` or `reviewed_paths`. Existing
   events are never rewritten (the event id hashes the body, and a shard is shared by every
   clone), so turning the knob on shrinks the log from then on, not what is already in it.
-- **One fold per command.** `status` folds once and hands the State down.
+- **One read and one fold per command** is the target, not yet true of every verb.
+  `tests/perf/verb_counters_baseline.toml` has what each one costs in reads, folds and planner
+  runs; the rows only go down, and `tests/perf/test_verb_counters.py` fails a verb that costs
+  more. `services/perfcounters.py` counts one command line in a fresh interpreter.
 - **Measured.** `scripts/logbench.py` times the commands on a copied or generated
   (`services/logfixture.py`) log.
 

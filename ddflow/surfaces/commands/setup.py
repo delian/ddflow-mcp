@@ -20,8 +20,10 @@ from typing import Any
 
 from ...api import setup as A
 from ...api import surf_setup as SS
+from ...api.upgrade_live import provide_client_view
 from ...config import RENAMED
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx, _wrap
+from ..ifaceview import client_view
 from ..render import emit_json
 from .help_page import print_help
 from .hook_run import reply
@@ -235,6 +237,9 @@ def _upgrade_payload(a, out, selfup: bool) -> tuple[str, ...]:
     if "applied" in out.data or getattr(a, "resume", False):
         return A.UPGRADE_APPLY_PAYLOAD
     return A.UPGRADE_PAYLOAD
+
+
+provide_client_view(client_view)  # `upgrade`, `doctor` and the session start judge by it
 
 
 def cmd_upgrade(a, c: Ctx) -> int:
@@ -592,9 +597,9 @@ def cmd_adopt(a, c: Ctx) -> int:
         agent=c.requested_agent,
         called_from=c.called_from,
     )
-    if out.exit == FAIL and not out.data.get("actions"):
+    if out.exit != OK and not out.data.get("actions"):  # nothing was written
         print(out.reason, file=sys.stderr)
-        return FAIL
+        return out.exit
     # A REFUSAL with actions is a partial adoption: everything else WAS written, so init
     # and the report still happen -- and then the exit code says it is not done.
     # `setup` already wrote the init files -- the same call `ddflow_setup` makes -- so

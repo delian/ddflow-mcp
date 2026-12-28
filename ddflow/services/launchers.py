@@ -25,11 +25,14 @@ from typing import Any
 
 from ..infra import git as G
 from ..infra.fsio import Unreadable, read_json
+from ..infra.paths import SAFE_PATH
 from . import enforce as E
 from . import hookwriters as HW
-from .adopt import AGENT_TARGETS, get_server, has_been_adopted
+from .adopt import AGENT_TARGETS, MCP_MODULE, _launch_entry, has_been_adopted
 from .claudehooks import _ours
+from .harness import project_servers
 from .harnessreg import load as _harnesses
+from .mcpconfig import SHAPE_CORDIS_PATCH, _launch_of, server_entry_for
 
 #: Written by `command_line`: the probe that decides whether the recorded launcher runs.
 _PROBE = re.compile(r'\[ -([xf]) "((?:\\.|[^"\\])+)" \]')
@@ -162,27 +165,94 @@ def _entry_parts(entry: Any) -> tuple[str, dict[str, str]]:
 
 
 def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
-    """`(config path, ddflow server entry)` of every agent config the project has."""
+    """`(config path, ddflow server entry)` of every agent config the project has, each read by
+    its declared shape (JSON, Codex TOML, the Cordis overlay); an unreadable one is skipped."""
+    for rel, entry, _shape in _shaped_entries(repo):
+        yield rel, entry
+
+
+def _shaped_entries(repo: Path) -> Iterator[tuple[str, Any, str]]:
+    """`mcp_entries`, each with the shape its file stores servers in."""
     seen: set[str] = set()
     for target in AGENT_TARGETS.values():
         rel = target.config
         if not rel or rel in seen:
             continue
         seen.add(rel)
-        data = read_json(Path(repo) / rel)
-        if isinstance(data, Unreadable):
-            continue
         try:
-            yield rel, get_server(data, target.shape, "ddflow")
-        except (ValueError, AttributeError):
+            entry = project_servers(repo, mcp_rel=rel, shape=target.shape).get("ddflow")
+        except (ValueError, AttributeError):  # HarnessError is a ValueError
             continue
+        yield rel, entry, target.shape
+
+
+#: The interpreter by the names it is started with; `py` is the Windows launcher.
+_PYTHON = re.compile(r"(py|pypy|python)[\d.]*[tdmw]*(_d)?(-dbg)?(\.exe)?$", re.I)
+
+
+def _module_run(args: list[str]) -> tuple[str, str]:
+    """(the module Python's own ``args`` run with `-m`, the one-letter options before it);
+    ("", "") when they run something else. For a `-c` text, whatever it says, the module is "-c"."""
+    flags, rest = "", iter(args)
+    for word in rest:
+        if word in ("-", "--") or not word.startswith("-"):
+            break  # a script, or its standard input
+        if word.startswith("--"):
+            if word == "--check-hash-based-pycs":
+                next(rest, "")
+            continue
+        for at, letter in enumerate(word[1:], 2):
+            if letter in "mcWX":  # takes the rest of the word, or the next one
+                value = word[at:] or next(rest, "")
+                if letter == "c":
+                    return "-c", flags
+                if letter == "m":
+                    return value, flags
+                break
+            flags += letter
+    return "", ""
+
+
+def runs_cwd_code(entry: Any) -> bool:
+    """Whether ddflow's own MCP entry starts Python without keeping the working directory off
+    its path: the server then runs whatever `ddflow` lies in the folder the agent stands in
+    (bug B466060d8a2). `-P`, `-I` or PYTHONSAFEPATH keep it off. Every `-c` line counts: Python
+    puts the working directory first for all of them, and what a text imports cannot be told
+    from reading it."""
+    argv = _launch_of(entry)
+    if argv is None or not _PYTHON.match(argv[0].replace("\\", "/").rpartition("/")[2]):
+        return False
+    module, flags = _module_run(argv[1])
+    if module.partition(".")[0] not in ("ddflow", "-c") or set(flags) & {"P", "I"}:
+        return False
+    # With `-E` Python reads none of its environment variables, this one included.
+    return "E" in flags or not _entry_parts(entry)[1].get(SAFE_PATH)
+
+
+def _before_safe_path(shape: str) -> dict:
+    """The entry `adopt` would write here for an agent of ``shape``, as it did before `-P`."""
+    entry = {**_launch_entry("python"), "args": ["-m", MCP_MODULE]}
+    if shape == SHAPE_CORDIS_PATCH:
+        return server_entry_for(shape, {**entry, "serverName": "ddflow"})["config"]
+    return server_entry_for(shape, entry)
+
+
+def cwd_code_by_hand(repo: Path) -> list[str]:
+    """The agent configs whose unsafe `ddflow` entry somebody wrote: named, never replaced,
+    since the standard line would start another server than theirs, or drop what they added. An
+    entry is `adopt`'s own only when it is, to the letter, what `adopt` would have written."""
+    return [
+        rel
+        for rel, entry, shape in _shaped_entries(repo)
+        if runs_cwd_code(entry) and entry != _before_safe_path(shape)
+    ]
 
 
 def check_mcp(repo: Path) -> list[Dangling]:
     """The `ddflow` server entry of every agent config the project has."""
 
     out: list[Dangling] = []
-    for rel, entry in mcp_entries(repo):
+    for rel, entry, shape in _shaped_entries(repo):
         cmd, env = _entry_parts(entry)
         if not cmd:
             continue
@@ -204,6 +274,14 @@ def check_mcp(repo: Path) -> list[Dangling]:
                     f"the ddflow MCP entry in {rel}", tuple(missing), False, "ddflow adopt", rel
                 )
             )
+        elif runs_cwd_code(entry) and entry == _before_safe_path(shape):
+            where = f"the ddflow MCP entry in {rel}"
+            why = (
+                f"{where} has no `-P`: the server runs whatever `ddflow` lies in the folder the "
+                "agent stands in, in a worktree of ddflow a branch's unmerged code -- run "
+                "`ddflow upgrade --apply` or `ddflow adopt`, then reconnect the server"
+            )
+            out.append(Dangling(where, (), True, "ddflow adopt", rel, text=why))
     return out
 
 

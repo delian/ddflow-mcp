@@ -26,7 +26,7 @@ from ..api import identity as ID
 from ..api import surf_context as surf
 from ..api._base import first_load, folded, forget_first_load, missing_item_hint
 from ..api.harness import HR
-from ..config import Config, csv_list
+from ..config import Config, csv_list, repairing
 from ..core.ids import auto_id
 from ..core.outcome import (  # noqa: F401  (the commands import these from here)
     FAIL,
@@ -52,16 +52,13 @@ UNAVAILABLE_EXIT = NOTHING
 GIT_REFUSED = W.GIT_REFUSED
 
 
-#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
-#: lane's tree names the holder for every other command; for these the caller keeps the
-#: tree-derived identity, which holds nothing.
-_ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",)})
-
-
 def _may_need_no_name(args: argparse.Namespace) -> bool:
     """The pre-tool hook runs before every tool call of an agent, and most calls are allowed
-    without asking who makes them: it names its caller only for a lease check or a refusal."""
-    return parsed_path(args)[:1] == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    without asking who makes them: it names its caller only for a lease check or a refusal. `help`
+    never asks; naming the caller first read the whole log, 18 s on a long one."""
+    path = parsed_path(args)[:1]
+    pre_tool = path == ("hooks",) and getattr(args, "hook_event", "") == "pre_tool"
+    return pre_tool or path == ("help",)
 
 
 class _UnnamedLog(EventLog):
@@ -105,7 +102,8 @@ class Ctx:
         #: The identity whose working tree the caller stands in, when it is not the
         #: caller's own -- see `called_from`. Known once `called_from` has been read.
         self.tree_owner = ""
-        self.cfg = Config.load(self.repo)
+        with repairing(parsed_path(args)[:1] == ("config",)):  # the way out of a bad file
+            self.cfg = Config.load(self.repo)
         if why := PK.declare(self.repo):
             print(f"ddflow: {why}", file=sys.stderr)
         # `DDFLOW_AGENT` is the short alias documented in server.json and used by MCP
@@ -143,7 +141,7 @@ class Ctx:
         # An unnamed process in a lane's tree acts as the lane for most commands
         # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a hook
         # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
-        ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
+        ID.allow_tree_identity(not ID.ENDS_A_HOLD.intersection(parsed_path(args)[:1]))
         forget_first_load()
         self._harness = bool(harness)
         self._identity: ID.AgentId | None = None

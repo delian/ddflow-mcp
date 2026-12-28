@@ -477,12 +477,13 @@
           never granted (r-consent-outward); an org bundle layer can pre-approve or
           forbid a kind and lock it.
       adapters.managed_files_consent = {}   [default]
-          Consent for the `ManagedFile` adapter to merge one shared file kind
-          (`settings.json`, `.mcp.json`, `opencode.json`, `hooks.toml`, the
-          AGENTS.md/README regions), once per kind (D-adapters-answers-2): a table
-          `[adapters.managed_files]`-style map keyed by file kind whose true value
-          records consent. A kind with no recorded consent is refused, never silently
-          written.
+          Consent to write a file ddflow shares with other tools, once per kind of
+          file (D-adapters-answers-2): a map from the file's name (`settings.json`,
+          `.mcp.json`, `opencode.json`, `AGENTS.md`) to true. It is asked for at the
+          first write: a person who runs `adopt` or `hooks install` has consented and
+          is recorded here, an agent is refused until the operator approves this
+          setting, and a file that already holds ddflow's entries is accepted. False
+          refuses the first write to everybody.
       adapters.managed_files_backup = True   [default]
           Whether the `ManagedFile` adapter writes a one-time `.ddflow-bak` beside a
           shared file before its first write (D-adapters-answers-2). True by default;
@@ -791,8 +792,12 @@
       approvals.standing_window_s = 3600   [default]
           How long, in seconds, the STANDING AUTO-APPROVE WINDOW stays open (default
           3600, one hour; capped at 86400, 24 hours -- a value above it is refused).
-          The operator pre-authorises the generic T2 class for this bounded time so
-          overnight pile-ups proceed unattended: every standing rule
+          Only the operator opens it, by the choice `Approve <id> + standing window`
+          in a chat answer (`ddflow approvals attest` or `settle`), and it ends this
+          long after that choice: an automatic approval neither opens nor extends it,
+          so until you open it every standing rule is silent, the one that is on by
+          default included. The operator pre-authorises the generic T2 class for this
+          bounded time so overnight pile-ups proceed unattended: every standing rule
           (`skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
           `accept_baseline_red`, `complete_unavailable`, `claim_unavailable`) auto-
           approves only while the window is outstanding, and the instant it lapses
@@ -808,11 +813,11 @@
           `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all
           fire only while the window is outstanding, so auto-approval of the whole
           class stops the instant it lapses. `pins.regenerate` is also accepted here,
-          off by default: it scopes the standing rule `pins_regenerate` (it has a
-          standing window of its own: its uses never open or extend the window of the
-          generic rules). A site without a standing rule has none, so listing one of
-          its verbs here does nothing. An agent's edit of this knob is a `config.set`,
-          which needs a person's approval.
+          off by default: it scopes the standing rule `pins_regenerate` (inside the
+          same window, which your choice on a generic request opens). A site without a
+          standing rule has none, so listing one of its verbs here does nothing. An
+          agent's edit of this knob is a `config.set`, which needs a person's
+          approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
@@ -930,17 +935,19 @@
           the code are one commit.
       baseline.max_behind = 150   [default]
           How many commits behind a gated sha a recorded baseline may be and still
-          answer for it (B2520186988). A gate whose sha has no record reads the NEWEST
-          complete record of an ANCESTOR of that sha at most this many commits back
-          and compares failing tests by name: a test red there and red now is
-          baseline-red, a test red now and not red there is new and still fails; the
-          gate evidence names the sha the record came from and how far behind it was.
-          A record of a commit that is not an ancestor is never read. The same number
-          caps a measurement: a sha more than this many commits behind its branch's
-          tip is not measured (it is obsolete before it would finish). 0 reads exact-
-          sha records only and measures every sha. Change it for the project (`ddflow
-          config baseline.max_behind 0`), for this machine (add --local), per run
-          (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
+          stand in for its own (B2520186988). A gate whose sha has no record looks for
+          the NEWEST complete record of an ANCESTOR of that sha at most this many
+          commits back. With one, no whole-suite measurement is started and the
+          failing tests run once more on the sha itself: a test red there too is
+          baseline-red, one that passes there is new and still fails, whatever the
+          older record says; the gate evidence names the sha the record came from and
+          how far behind it was. A record of a commit that is not an ancestor is never
+          read. The same number caps a measurement: a sha more than this many commits
+          behind its branch's tip is not measured (it is obsolete before it would
+          finish). 0 reads exact-sha records only and measures every sha. Change it
+          for the project (`ddflow config baseline.max_behind 0`), for this machine
+          (add --local), per run (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with
+          `ddflow_configure`.
       baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
           Literal patterns from the start of a failure headline, such as '{count}
           offenders' or '{count} of {total} failed'. The recognized {count} may stay
@@ -974,6 +981,16 @@
           whose check id contains a pytest node (`::`), or matches none of these,
           still needs its regression test. Default: ruff, (CI: Lint), format, bandit,
           (CI: Static security scan).
+      bugs.close_after_passes = 3   [default]
+          How many separate deferred whole-suite runs must pass every test a bug filed
+          by such a run names, since it last failed, before the bug is closed as
+          `stopped_failing` (default 3): it failed at one commit, passes at another,
+          and no fix was identified. A run that is red elsewhere counts for the files
+          that passed in it; a skipped, deselected or uncollected test is no pass. A
+          bug that fails again after a pass, or passes on the very commit it failed
+          at, is marked flaky and stays open; a closed one is reopened by the next
+          failure. 1 is refused: one pass is what a flaky test does. 0 closes none
+          automatically (`ddflow bug stopped-failing <id>` still can, on 3 runs).
       bugs.named_scope_at = 20   [default]
           How many files a bug's text may name (a `path/name.ext` token in its
           summary) before the fix task's default globs fall back to the inherited item
@@ -1375,10 +1392,20 @@
           `full_suite_interval_s`). The max wait does not override it: an overdue
           request never starts the next whole suite back to back.
       ci.full_suite_probe_max = 40   [default]
-          At most this many probe runs the member search of a failed deferred run may
-          spend narrowing the failing test ids over the covered merges (default 40; 0
-          = no search: every covered merge stays awaiting and is named a suspect). A
-          runner that cannot narrow by test id never searches.
+          At most this many test runs a failed deferred run may spend on finding the
+          merge each failing test starts to fail at, on commits of main (default 40;
+          about 7 runs place a failure among 120 merges, and 3 more confirm it; 0 = no
+          search: every covered merge stays awaiting and is named a suspect). A runner
+          that cannot narrow by test id never searches.
+      ci.full_suite_flaky_max = 5   [default]
+          How many flaky tests a deferred whole-suite run may have and still settle
+          the merges it covered (default 5; 0 = none: one flaky test leaves every
+          merge waiting). A failing test of the run is run again at the same commit:
+          one that then passes twice alone is flaky, named in the record and filed as
+          a bug of its own; one that fails again is a real failure and keeps main red.
+          More flaky tests than this settle nothing. A merge that added or changed one
+          of the flaky tests keeps waiting whatever the number. It decides what counts
+          as green, so an agent needs a person's approval to change it.
       ci.full_suite_bug_max = 5   [default]
           At most this many bugs one failed deferred whole-suite run files (default
           5), one per failing test file; the failures of the files left out are named
@@ -1413,6 +1440,17 @@
           for the project (`ddflow config ci.guard_budget_s 600`), for this machine
           (add --local), per run (DDFLOW_CI_GUARD_BUDGET_S), or over MCP with
           `ddflow_configure`.
+      ci.guard_throttled_from = 0.005   [default]
+          From which throttled share on (0 to 1; default 0.005) a run's times do not
+          count toward `guard_budget_s`: the share of the run in which the processes
+          together had used up the CPU quota of their cgroup. Such a run takes several
+          times as long and says nothing about what a test costs. A guard is judged by
+          its unthrottled samples; one that has none keeps the throttled ones, and
+          `ddflow ci run --list-guards` counts what was left out. 0 = every run
+          counts. On a host without a CPU quota nothing is throttled. A higher value
+          lets slower runs in; only a person may change it (`ddflow config
+          ci.guard_throttled_from 0.02`; add --local for this machine), an agent asks
+          with --approval request.
       ci.guard_test_max_s = 1.0   [default]
           The longest ONE test may take (seconds, newest measured run; default 1.0)
           for its module to join the guard tier by itself (see `guard_budget_s`). A
@@ -1544,6 +1582,20 @@
           ddflow goes on and offers the ready work again; the count resets when the
           operator speaks and when none is reported. Bounds the wait so a hung
           subagent never silences the queue.
+      continuation.unfinished_lane = 'off'   [default]
+          What a subagent lane is told when it ends its turn while it still holds an
+          open item and has recorded nothing it waits for (no question to the
+          operator, no queued claim, no running gate, no `session decline`): `off`
+          (default) nothing; `once` asks it, once per item, to finish or to record
+          what it waits for. Needs a harness whose subagent-stop hook reaches the
+          subagent (Claude Code), and its hook: run `ddflow hooks install --claude`
+          after turning it on. A subagent is matched by the `--agent` name it claimed
+          or renewed its lease with; one that cannot be matched is never asked. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (a lane is never pushed past its own
+          stop); `config --set`, `ddflow_configure` and the environment refuse it, and
+          so does loading ddflow's own source tree, where the file and the code are
+          one commit.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
@@ -2597,13 +2649,16 @@
           tests-gate-defaults-to-whole-suite): with no such ci the gate refuses and
           says to rerun ci, and where only a fallback would take the whole suite (a
           larger task, a failed ci, a changed hub module, no test reaches the change,
-          git cannot say what changed, a command that cannot be narrowed) the tests
-          the change reaches run now, a pass is recorded PARTIAL, never passed, and
-          the whole suite is left to the scheduled run. It runs here only for 'full',
-          for a phase or a promotion, with `[ci].full_suite_interval_s = 0` (no
-          scheduled run) or for a caller's recorded --force, and says so before it
-          starts. Change it for the project (`ddflow config gates.unit_tests_scope
-          full`), for this machine (add --local), per run
+          git cannot say what changed, a command that cannot be narrowed) and the
+          scheduled run can judge the suite, the tests the change reaches run now, a
+          pass is recorded PARTIAL, never passed, and the whole suite is left to the
+          scheduled run. It runs here only for 'full', for a phase or a promotion,
+          with `[ci].full_suite_interval_s = 0` (no scheduled run), for a suite the
+          scheduled run cannot judge (no `[test_runner]` adapter reads the command,
+          such as `make check` or `npm test`; a command or test config that leaves
+          tests out; an item with no branch to merge) or for --force on the run, and
+          says so before it starts. Change it for the project (`ddflow config
+          gates.unit_tests_scope full`), for this machine (add --local), per run
           (DDFLOW_GATES_UNIT_TESTS_SCOPE), or over MCP with `ddflow_configure`. An
           unrecognised value in a config file is warned about, reported by `doctor`
           and falls back to 'full', the strictest (runs the whole suite at the gate,
@@ -2620,9 +2675,10 @@
           The most test files a selected unit_tests run (and `ddflow tests --item`)
           takes (default 100; 0 = no bound). Past it the farthest tests are cut --
           two-hop importers first, then direct importers, never a test the change
-          itself touches -- and the cut set is recorded in the gate evidence. The
-          whole suite still runs in the merge queue, on the integration cadence and at
-          phase end (D-test-economy-r2).
+          itself touches or one that declares `GOVERNS` for a changed path (those run
+          on top of the bound) -- and the cut set is recorded in the gate evidence.
+          The whole suite still runs in the merge queue, on the integration cadence
+          and at phase end (D-test-economy-r2).
       gates.unit_tests_hub_importers = 100   [default]
           A module imported by this many files or more (default 100; 0 = no hubs) is a
           HUB: the selection's import walk does not continue through it (a test that
@@ -2754,6 +2810,20 @@
           `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling
           agent. Empty by default. `[ci].keep_env` does the same for the CI command
           alone.
+      gates.pycache_warm = ['pytest']   [default]
+          Modules a command gate that names its interpreter
+          (`gate.<id>.pycache_python`) precompiles into its private bytecode cache
+          before the command, with hash-checked pycs, so that each Python process the
+          command starts does not compile them again. A module of the tree is never
+          imported: its whole package is compiled, together with what those sources
+          import from outside the tree. Installed modules are imported once to learn
+          what they load, so their top-level code runs before the command. Name your
+          project's main packages and the test runner here. A command that mentions
+          `check-hash-based-pycs` is left cold. Recorded in the gate evidence
+          (`pycache_warm`); never changes the outcome. Empty turns it off.
+      gates.pycache_warm_timeout_s = 180   [default]
+          The longest the precompiling of `[gates].pycache_warm` may take, in seconds,
+          before it is cut and the command runs as without it. 0 turns it off.
       gates.scrub_secret_names = 'warn'   [default]
           What a gate command and the CI command do about secret-shaped variables in
           the caller's environment (names matching `[gates].secret_name_patterns`:
@@ -3503,9 +3573,9 @@
           strictest (the smallest pack); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      intake.sections = ['done', 'open', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
+      intake.sections = ['done', 'open', 'feature', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
           The sections `plan request` returns, in its own fixed order: done, open,
-          guidance, direction, bugs, code, gaps, placement, milestone, ids,
+          feature, guidance, direction, bugs, code, gaps, placement, milestone, ids,
           agent_part. A project drops the ones it has no use for; `--section` narrows
           one call.
       intake.max_chars = 6000   [default]
@@ -3516,6 +3586,16 @@
       intake.section_rows = 5   [default]
           The most rows one section of the pack shows; the rest are counted in its
           `left out` line. `--rows` sets it for one call.
+      intake.feature_rows = 60   [default]
+          The most tasks of the matched phase the pack's feature section lists; the
+          rest are counted in its `left out` line. Tasks that are left come first.
+      intake.feature_share = 8   [default]
+          How many lines the feature section keeps for one of another section's when
+          the pack is over its budget: it is the one that says what is left. 1 treats
+          it like the others.
+      intake.landing_items = 200   [default]
+          The most finished tasks whose recorded commit the feature section looks up
+          in git, in one batch; the rest read 'not checked' and say why.
       intake.line_chars = 72   [default]
           The most characters of a record's title a pack row quotes; `ddflow show
           <id>` has the whole record.
@@ -3741,6 +3821,12 @@
       lanes.stop_grace_s = 10   [default]
           Seconds a lane driver waits after SIGTERM to a lane's process group before
           SIGKILL (`Lane.stop`, process-headless). 0 kills at once.
+      lanes.guard_grace_s = 60   [default]
+          Seconds after the first tool call that a spawned lane's guard (its blocking
+          hook) must be asked about, within which the guard has to have run. After
+          that the lane counts as not guarded: one with full access is stopped (class
+          `unguarded`), any other goes on and `ddflow spawn status` says so. Raise it
+          on a host where starting a process takes longer than this; it cannot be 0.
       lanes.event_buffer = 1000   [default]
           How many canonical events a lane driver keeps unread per lane; when a reader
           falls behind, the oldest are dropped and counted in the lane status
@@ -4628,7 +4714,7 @@
           advertised, as without the knob); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
+      mcp.rare_tools = ['ddflow_hooks', 'ddflow_metrics', 'ddflow_perf', 'ddflow_vigil', 'ddflow_digest', 'ddflow_dispatch', 'ddflow_restart', 'ddflow_kill', 'ddflow_bug_duplicate', 'ddflow_bug_stopped_failing', 'ddflow_paths', 'ddflow_archdeps', 'ddflow_constellation', 'ddflow_watch', 'ddflow_render', 'ddflow_correct', 'ddflow_spawn', 'ddflow_checkpoint', 'ddflow_submodules', 'ddflow_handoff', 'ddflow_scan']   [default]
           The rarely used tools: out of the flat `all` tier of `tools/list` (`full`
           lists them) and their OPTIONAL arguments out of their family's union schema,
           so the always-on list stays inside its byte budget. Tool names, with or
@@ -4637,10 +4723,10 @@
           name and by its family `action` (`ddflow_view action=perf`), takes the same
           arguments, and `ddflow_help` names what a tier hides. The default is the
           measured tail (hooks, metrics, perf, vigil, digest, dispatch, restart, kill,
-          bug_duplicate, paths, archdeps, constellation, watch, render, correct,
-          spawn, checkpoint, submodules, handoff, scan: one MCP call of 5,826 in 1,335
-          transcripts); `[]` makes none rare, and a tool you use daily belongs out of
-          the list. Read once at server start, like `tools`.
+          bug_duplicate, bug_stopped_failing, paths, archdeps, constellation, watch,
+          render, correct, spawn, checkpoint, submodules, handoff, scan: one MCP call
+          of 5,826 in 1,335 transcripts); `[]` makes none rare, and a tool you use
+          daily belongs out of the list. Read once at server start, like `tools`.
       mcp.worker_tools = 'core'   [default]
           The tool tier of the MCP config `ddflow adopt` writes for lane workers
           (`.ddflow/local/worker-mcp.json`, started with `claude --mcp-config <file>
@@ -4861,6 +4947,33 @@
           that serves nothing gets `shim_drain_timeout_s` to exit. The default is that
           of `[gates].max_run_timeout_s`, the longest a gate run may ask for (ceiling
           86400, floor 1). Read by the shim from the interface snapshot.
+      mcp.shim_stale_check_every_s = 2.0   [default]
+          The least seconds between two looks of the shim at ddflow's python files on
+          disk, made before it forwards a request: when they changed since its worker
+          started, the worker is replaced first, so the call runs on the new code. A
+          look costs one stat per file (a few milliseconds). 0 looks before every
+          request; `on_upgrade = off` turns the look off (ceiling 3600). Not
+          `stale_check_every_s`, which is the server's look at the installed version.
+          Read by the shim from the interface snapshot, once per connection.
+      mcp.shim_hard_restart = 'off'   [default]
+          Whether the shim may replace ITSELF when its own code changed on disk (a
+          worker swap never does that). `off` (default): it never does; the shim log
+          and `ddflow doctor` say to restart the agent. `on_upgrade`: once `ddflow
+          upgrade --apply` ran after the change, at one of the coming calls of the
+          agent; code that came later waits for the next `ddflow upgrade --apply`.
+          `auto`: whenever its code changed. The process and the client's connection
+          stay, with the negotiated protocol, the client, the declared agent and the
+          listen streams; the next call is slower by one worker start. It waits until
+          no call runs, first tries the new shim in a separate process, and on any
+          doubt keeps the old one serving and says why. Tries are bounded by
+          `shim_restart_max` per `shim_restart_window_s`. Not possible on Windows,
+          which cannot replace a process in place. Read by the shim from the interface
+          snapshot, once per connection. An unrecognised value in a config file is
+          warned about, reported by `doctor` and falls back to 'off', the strictest
+          (the process is never replaced; the agent is told to restart); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
       mcp.shim_max_line_bytes = 16777216   [default]
           The longest line, in bytes, the shim accepts from the client or from a
           worker (ceiling 64 MiB, floor 1024). A client line over it is refused whole
@@ -6508,11 +6621,23 @@
           2: a small fix spent 2.9 rounds of each gate, most failing on findings later
           refuted). A larger change keeps one review per gate, one after the other.
           Not for --chunk, --delta, --commit or --base, nor when either gate is out of
-          rounds, the two are served by different reviewers, or a gate is not
-          rubber_duck or critic; the combined review is a full round of each gate.
-          Change it for the project (`ddflow config review.combined_under_lines 100`),
-          for this machine (add --local), per run
-          (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with `ddflow_configure`.
+          rounds, the two are served by different reviewers, a gate is not rubber_duck
+          or critic, or the change touches a high-risk file ([review].risk_globs); the
+          combined review is a full round of each gate. Change it for the project
+          (`ddflow config review.combined_under_lines 100`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_COMBINED_UNDER_LINES), or over MCP with
+          `ddflow_configure`.
+      review.risk_globs = ['*guard*', '*enforce*', '*approv*', '**/enforce/**', '**/approvals/**', '**/gates/**', '*hook*', '**/hooks/**', 'lease*', '*_lease*', '*merge*']   [default]
+          Globs of high-risk files: a change that touches one always gets a review of
+          its own for each gate, however small it is, never one combined review for
+          rubber_duck and critic (see [review].combined_under_lines). A bare pattern
+          matches at any depth; the old and the new name of a renamed file both count,
+          and so does a deleted file. Default: files that guard, enforce or approve,
+          hooks, leases, merges and gates, by name. An empty list makes no file high-
+          risk. It decides how a gate is judged, so an agent's change of it needs a
+          person's approval. Change it for the project (`ddflow config
+          review.risk_globs ...`), for this machine (add --local), per run
+          (DDFLOW_REVIEW_RISK_GLOBS), or over MCP with `ddflow_configure`.
       review.triage_ignore_globs = ['tests/**', '**/test_*.py', '**/*_test.py', '**/conftest.py']   [default]
           Globs of files whose change after a review round does not void a triage pass
           (bugs B-review-pass-on-refutation-invalidated-by-test-only-commit,
@@ -8599,13 +8724,19 @@
       worktree.stash_retries = 4   [default]
           How many times a real merge into a tree with uncommitted tracked work is
           retried when git reports a transient pre-merge failure that merged nothing
-          (`fatal: stash failed`, or a lost `MERGE_MSG` read -- B-merge-stash-failed-
-          transient). Each retry is the identical command; a merge already begun is
-          never repeated.
+          (`fatal: stash failed`, or an index another process holds -- B-merge-stash-
+          failed-transient). Each retry is the identical command; a merge already
+          begun is never repeated.
       worktree.stash_retry_pause_s = 0.25   [default]
           The first pause (seconds) before retrying a transient pre-merge failure that
-          merged nothing (`fatal: stash failed`, or a lost `MERGE_MSG` read); the nth
-          retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-transient).
+          merged nothing (`fatal: stash failed`, or an index another process holds);
+          the nth retry pauses `stash_retry_pause_s * 2**n` (B-merge-stash-failed-
+          transient).
+      worktree.merge_wait_s = 600.0   [default]
+          Seconds a merge waits for another ddflow merge or event-log commit in the
+          same checkout. They run one at a time, because a second one in the middle of
+          a merge deletes its state. Past the wait the merge is refused, nothing is
+          merged, and the same command can be run again. 0 tries once.
       worktree.max_parallel = 0   [default]
           Ceiling on simultaneously active task worktrees. Guards disk and CPU; the
           scheduler queues beyond it rather than refusing. 0 (the default) means

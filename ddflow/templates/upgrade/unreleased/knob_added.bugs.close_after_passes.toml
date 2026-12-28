@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "bugs.close_after_passes"
+new = "3"
+why = "How many separate deferred whole-suite runs must pass a bug's tests before it is closed as stopped failing, no fix identified."
+impact = "additive"

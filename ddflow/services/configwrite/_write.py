@@ -18,6 +18,7 @@ from .. import reviewer_trust as RT
 from .. import shared_files as SF
 from .. import workflow as WF
 from ..approvals import config_guard as AG
+from ..approvals import config_record as CR
 from ..identity import agent_marker
 from ._edits import (
     DEFAULT_GUARDS,
@@ -128,7 +129,9 @@ def _schema_problem(edit: Edit, text: str, path: Path, *, layer: str = "file") -
     return ""
 
 
-def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> str:
+def _human_removed(
+    repo: Path, edit: Edit, prev: str, text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for an edit that REMOVES a human-approval gate from a pipeline, or "".
 
     Refusing the FLAG was not enough. `workflow drop <human-gate>` took the checkpoint out
@@ -136,11 +139,15 @@ def _human_removed(repo: Path, edit: Edit, prev: str, text: str, layer: str) -> 
     by omission, and the local file is read after the committed `gates.toml`, so an
     appended `[gates] task_pipeline` there could drop it on this machine with nothing in
     any diff to show it. Checked on the RESULT, for every kind of edit, at the choke point.
+    A gate is human when the primary or the ``tree`` being written says so.
     """
-    local = layer == "local"
     removed = sorted(
-        _guarded_human_gates(repo, prev, local=local)
-        - _guarded_human_gates(repo, text, local=local)
+        {
+            gate
+            for where in (None, tree)
+            for gate in _guarded_human_gates(repo, prev, local=local, tree=where)
+            - _guarded_human_gates(repo, text, local=local, tree=where)
+        }
     )
     if not removed:
         return ""
@@ -172,7 +179,9 @@ def _gate_problem(prev: str, text: str) -> str:
     return (KeyRefused if any(isinstance(m, KeyRefused) for m in said) else str)("; ".join(said))
 
 
-def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> str:
+def _workflow_refusal(
+    repo: Path, before: set[str], text: str, *, local: bool, tree: Path | None
+) -> str:
     """The refusal for problems an edit INTRODUCES into the workflow (`workflow.check`), or "".
 
     `workflow.check` is the MEANING; `Config.check` the SCHEMA. Without it
@@ -180,7 +189,7 @@ def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> st
     requirement `ddflow workflow` then reports as a problem. Only NEW problems are
     refused, so a config already broken can still be repaired by the tool that reports it."""
 
-    introduced = sorted(_workflow_problems(repo, text, local=layer == "local") - before)
+    introduced = sorted(_workflow_problems(repo, text, local=local, tree=tree) - before)
     if not introduced:
         return ""
     return (
@@ -219,13 +228,15 @@ def _result_problem(
             return str(exc)
         return ""
     local = layer == "local"
-    before = _workflow_problems(repo, prev, local=local) if guards.workflow else set()
+    tree = None if local else path.parent.parent
+    before = _workflow_problems(repo, prev, local=local, tree=tree) if guards.workflow else set()
     if problem := _schema_problem(edit, text, path, layer=layer):
         return problem
     if new_range := _new_range_problems(repo, prev, text, local):
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
+        or _human_removed(repo, edit, prev, text, local=local, tree=tree)
         or KeyRefused(
             AG.problem(
                 _parsed(prev),
@@ -234,8 +245,9 @@ def _result_problem(
                 operator=operator,
             )
         )
-        or _human_removed(repo, edit, prev, text, layer)
-        or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
+        or (
+            _workflow_refusal(repo, before, text, local=local, tree=tree) if guards.workflow else ""
+        )
     )
 
 
@@ -248,6 +260,27 @@ def _checkout(repo: Path, layer: str, tree: Path | None) -> tuple[Path, Path | N
     if tree is None or layer == "local" or Path(tree).resolve() == repo.resolve():
         return repo, None
     return Path(tree), Path(tree)
+
+
+def _settle(
+    repo: Path,
+    edit: Edit,
+    path: Path,
+    prev: str,
+    text: str,
+    operator: bool,
+    *,
+    elsewhere: bool,
+) -> None:
+    """Record that this judged write is where its values come from (`approvals.config_record`)."""
+    if elsewhere:
+        old, new = CR.said_by([_parsed(prev)]), CR.said_by([_parsed(text)])
+        CR.will_land(repo, {k: v for k, v in new.items() if old.get(k) != v})
+        return
+    before, now, own = CR.states(repo, path, prev, text)
+    pairs = edit.pairs if operator and isinstance(edit, SetPairs) else ()
+    named = {".".join(_key_parts(k) or [k]) for k, _v in pairs}
+    CR.wrote(repo, before, now, named & own)
 
 
 def apply_edit(
@@ -269,8 +302,8 @@ def apply_edit(
     file reaches the project through the caller's branch, so writing the primary's copy from
     a worktree dirtied the primary and left that branch with nothing (B542ea15064). The
     machine-local layer is one per machine and is always ``repo``'s. Every judgement is the
-    one a write in the primary gets: the result is judged from its text, against ``repo``'s
-    gate table and local layer, and reviewer trust reads the tree being written.
+    one a write in the primary gets: the result is judged from its text, against the gates of
+    the tree being written and ``repo``'s local layer; reviewer trust reads that tree too.
 
     ``layer`` is `"file"` (the committed `.ddflow/config.toml`, which every clone gets) or
     `"local"` (the git-ignored `.ddflow/local/config.toml`: this machine's endpoints, hosts
@@ -325,6 +358,7 @@ def apply_edit(
                 RT.write(repo, path, text, agent=agent, **trust)
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
+            _settle(repo, edit, path, prev, text, operator, elsewhere=committed is not None)
     added: list[str] = []
     if layer == "file" and own == "config.toml" and not dry_run:
         added = SF.sync_attributes(home)

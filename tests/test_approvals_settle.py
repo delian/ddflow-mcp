@@ -3,9 +3,11 @@ their prompt, and prints one message per waiting agent. It never approves anythi
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
+from approvals_policy_support import choose_window
 from conftest import run_cli
 
 from ddflow.api import approvals_settle as AS
@@ -18,6 +20,7 @@ from ddflow.services.approvals import harness
 from ddflow.services.ask import engine as E
 
 CMD = E.Command("fixture.inspect", "prompt", 1, use_ttl_s=3600)
+REAL_ATTEST = harness.attest
 PERSON = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
 
 
@@ -268,3 +271,243 @@ def test_a_window_is_stale_only_after_its_last_second():
     at = lambda s: {"use_ttl_s": 100, "answered_at": clock.iso_at(t - s)}  # noqa: E731
     assert not AS._stale(at(99)) and AS._stale(at(101))
     assert not AS._stale({"use_ttl_s": 0, "answered_at": clock.iso_at(t - 10**6)})
+
+
+# -- the asker is woken (B178118ded3) ---------------------------------------------------------
+
+
+def _inbox(repo, agent):
+    from ddflow.config import Config
+    from ddflow.services import inbox as IB
+
+    return [m.text for m in IB.pending(repo, agent, ttl_s=Config.load(repo).lease.inbox_ttl_s)]
+
+
+def test_settle_leaves_the_asker_a_message_in_its_inbox(repo, cfg, chat):
+    run_cli(repo, "init")
+    one = _ask(EventLog(repo, "bot"), cfg, "a", "zed")
+    chat[one] = "approved"
+    assert AS.approvals_settle(repo, agent="bot").exit == outcome.OK
+    assert [t for t in _inbox(repo, "zed") if one in t], _inbox(repo, "zed")
+
+
+def test_settle_rings_once_and_prints_what_became_of_an_ended_lane(repo, cfg, chat, monkeypatch):
+    rung = []
+    monkeypatch.setattr(AS, "ring", lambda r: rung.append(r) or ["resumed lane L on T1"], False)
+    log = EventLog(repo, "bot")
+    assert AS.approvals_settle(repo, agent="bot").exit == outcome.NOTHING and not rung
+    for name in ("a", "b"):
+        chat[_ask(log, cfg, name, "zed")] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert len(rung) == 1
+    assert "resumed lane L on T1" in out.data["text"].splitlines()
+
+
+# -- the standing window is reported (B00d5d8c9cd) ---------------------------------------------
+
+
+def _window_config(repo, on):
+    """The project's config with the standing window's rules on or off, for the fixture command."""
+    run_cli(repo, "init")
+    approvals = ["standing_verbs = ['fixture.inspect']", "standing_window_s = 86400"]
+    if on:
+        approvals.append(f"policy = {list(harness.WINDOW_CHOICE_POLICY)}")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text("\n".join([conf.read_text(), "[approvals]", *approvals, ""]))
+
+
+@pytest.mark.parametrize("case", ["enabled", "overridden", "failed", "failed-but-open"])
+def test_settle_says_what_became_of_the_standing_window(repo, cfg, chat, monkeypatch, case):
+    """`attest` writes one config layer: written is not open when another layer overrides it."""
+    _window_config(repo, on=case in ("enabled", "failed-but-open"))
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    label = harness.window_label(one)
+    monkeypatch.setattr(
+        harness, "find",
+        lambda c, row, typed_only=False: harness.Attested(
+            tool_use_id="tool-1", answer=label, at="now", file="chat.jsonl"
+        ),
+    )  # fmt: skip
+    monkeypatch.setattr(harness, "attest", REAL_ATTEST)
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, harness.VIA, lambda row, c: True)
+    error = "the config is locked" if case.startswith("failed") else ""
+    monkeypatch.setattr(harness.CW, "apply_edit", lambda *a, **k: SimpleNamespace(error=error))
+
+    out = AS.approvals_settle(repo, [one], agent="bot")
+
+    assert out.exit == outcome.OK, out.reason
+    said = out.data["window"][one]
+    assert ("could not be enabled: the config is locked" in said) == case.startswith("failed")
+    assert ("24h" in said) != case.startswith("failed")
+    assert ("not open now" in said) == (case in ("overridden", "failed"))
+    assert ("open until " in said) == (case in ("enabled", "failed-but-open")), (
+        "the end as the whole config has it"
+    )
+    assert f"{one}: {said}" in out.data["text"].splitlines()
+    assert [e.data["text"] for e in _prompts(log)] == [f"[{one}] {label}"]
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["open", "not-open"])
+def test_a_window_chosen_in_an_answer_attested_earlier_is_reported_too(repo, cfg, chat, on):
+    _window_config(repo, on)
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    row = _row(log, one)
+    choose_window(log, cfg, one, row["digest"])
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    said = out.data["window"][one]
+    assert said.startswith("open until ") if on else "not open now" in said
+    assert f"{one}: {said}" in out.data["text"].splitlines()
+
+
+def test_a_plain_approval_says_nothing_of_a_window(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.data["window"] == {} and "window" not in out.data["text"].replace("usable", "")
+
+
+# -- a hand-written answer is nobody's (Ba51d7f6f4d) -------------------------------------------
+
+
+def _forge(log, ask_id, outcome, supersedes=(), **claims):
+    """An `ask.answered` event as an agent could append it by hand."""
+    log.append(
+        "ask.answered",
+        ask_id,
+        {
+            "id": ask_id, "digest": _row(log, ask_id)["digest"], "by": "harness:x", "human": True,
+            "level": 1, "outcome": outcome, "via": "harness", "source": "credential",
+            "role": "operator", "proof": "invented", "coded": False,
+            "supersedes": list(supersedes), **claims,
+        },
+    )  # fmt: skip
+    assert _row(log, ask_id)["state"] == "answered", "the premise: the row reads as answered"
+
+
+@pytest.mark.parametrize("kind", ["approval", "question"])
+def test_an_answer_whose_proof_does_not_hold_is_refused_and_recorded_nowhere(repo, cfg, chat, kind):
+    from ddflow.services.approvals import question as Q
+
+    log = EventLog(repo, "bot")
+    if kind == "approval":
+        one = _ask(log, cfg, "a", "zed")
+    else:
+        one = Q.file(
+            EventLog(repo, "zed"),
+            cfg,
+            agent="zed",
+            text="Which one?",
+            options=["left", "right"],
+            now=time.time(),
+        ).id
+    _forge(log, one, "approved" if kind == "approval" else "left")
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.REFUSED and "proves" in out.reason, out.reason
+    assert out.data["messages"] == [] and not _prompts(log)
+
+
+def test_a_forged_answer_wakes_nobody_when_a_real_one_does(repo, cfg, chat):
+    run_cli(repo, "init")
+    log = EventLog(repo, "bot")
+    good, forged = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    _forge(log, forged, "approved")
+    out = AS.approvals_settle(repo, [good, forged], agent="bot")
+    assert out.data["id"] == [good] and [r["id"] for r in out.data["refused"]] == [forged]
+    assert _inbox(repo, "zed") and not _inbox(repo, "ann")
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [{}, {"policy": True}, {"policy": True, "via": "policy"}, {"via": "policy"}],
+    ids=["person", "person-and-rule", "both-over-policy", "person-over-policy"],
+)
+def test_a_forged_winner_wakes_neither_its_asker_nor_the_request_it_closed(repo, cfg, chat, claims):
+    run_cli(repo, "init")
+    log = EventLog(repo, "bot")
+    forged, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    other = _ask(log, cfg, "b", "bob")
+    _forge(log, forged, "approved", supersedes=[twin], **claims)
+    assert _row(log, twin)["state"] == "superseded", "the premise: the forged answer closed it"
+    chat[other] = "approved"
+    out = AS.approvals_settle(repo, [other, forged], agent="bot")
+    assert out.data["id"] == [other] and [r["id"] for r in out.data["refused"]] == [forged]
+    assert _inbox(repo, "bob") and not _inbox(repo, "zed") and not _inbox(repo, "ann")
+
+
+@pytest.mark.parametrize("via", ["harness", "signed"])
+def test_the_proof_check_of_a_channel_is_there_in_a_fresh_process(via):
+    """Each channel registers its check when it is imported; whoever asks for a proof must not
+    depend on somebody having imported it."""
+    import subprocess
+    import sys
+
+    code = f"""
+import contextlib
+from ddflow.config import Config
+from ddflow.services.approvals import question as Q
+from ddflow.services.ask import engine as E
+assert {via!r} not in E.LEVEL_VERIFIERS, "the premise: nothing has imported the channel"
+row = dict(id="Q1", human=True, source="credential", via={via!r}, level=1, type="approval")
+with contextlib.suppress(KeyError):  # the row is no whole record: only the look-up matters
+    Q.unproven(row, Config())
+assert {via!r} in E.LEVEL_VERIFIERS
+"""
+    got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    assert got.returncode == 0, got.stderr
+
+
+@pytest.mark.parametrize("claims_window", [False, True])
+def test_a_plain_approval_does_not_prove_a_window(cfg, monkeypatch, claims_window):
+    """The proof of `Approve <id>` holds for that answer only: a row that borrows it and says the
+    person also opened the standing window is not proven."""
+    plain = harness.Attested(
+        tool_use_id="tool-1", answer=harness.labels("Q1")[0], at="now", file="chat.jsonl"
+    )
+    monkeypatch.setattr(harness, "find_all", lambda c, row: [plain])
+    row = {"id": "Q1", "type": "approval", "proof": "tool-1", "outcome": "approved"}
+    assert harness.verify({**row, "opened_window": claims_window}, cfg) is not claims_window
+
+
+def test_a_request_closed_by_one_that_was_never_approved_is_no_news(repo, cfg):
+    """An `ask.withdrawn` written by hand can name any request as the winner."""
+    from ddflow.services.approvals import wake as W
+
+    log = EventLog(repo, "bot")
+    winner, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    log.append("ask.withdrawn", winner, {"id": winner, "by": "zed"})
+    log.append("ask.withdrawn", twin, {"id": twin, "by": "x", "superseded_by": winner})
+    rows = asks_of(fold(log.read_all(), strict=False))
+    assert rows[twin]["state"] == "superseded", "the premise"
+    assert not W._believed(rows, rows[twin], cfg)
+
+
+def test_an_approval_of_another_command_closes_nothing(repo, cfg, chat):
+    """A hand-written withdrawal points a request at a genuine approval of something else."""
+    from ddflow.services.approvals import wake as W
+
+    log = EventLog(repo, "bot")
+    other, mine = _ask(log, cfg, "b", "zed"), _ask(log, cfg, "a", "ann")
+    chat[other] = "approved"
+    log.append("ask.withdrawn", mine, {"id": mine, "by": "x", "superseded_by": other})
+    out = AS.approvals_settle(repo, [other, mine], agent="bot")
+    assert out.data["id"] == [other] and [r["id"] for r in out.data["refused"]] == [mine]
+    rows = asks_of(fold(log.read_all(), strict=False))
+    assert not W._believed(rows, rows[mine], cfg)
+
+
+def test_a_question_proves_no_window(cfg, monkeypatch):
+    chat_answer = harness.Attested(tool_use_id="tool-1", answer="left", at="now", file="c.jsonl")
+    monkeypatch.setattr(harness, "find_all", lambda c, row: [chat_answer])
+    row = {
+        "id": "Q1",
+        "type": "question",
+        "proof": "tool-1",
+        "outcome": "left",
+        "options": ["left"],
+    }
+    assert harness.verify(row, cfg) and not harness.verify({**row, "opened_window": True}, cfg)

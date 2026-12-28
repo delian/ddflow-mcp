@@ -17,7 +17,6 @@ import time
 from typing import Any
 
 from ..api import mcp_snapshot
-from ..config import Config
 from ..core.version import running as running_version
 from ..mcpshim import snapshot as S
 from . import ifacedigest as D
@@ -25,34 +24,15 @@ from . import mcp_protocol as proto
 
 
 def limits(server: Any) -> dict[str, Any]:
-    """The shim's limits as the `[mcp]` knobs give them (the shim clamps what it reads)."""
-    try:
-        cfg = Config.load(server.repo)
-        mcp = cfg.mcp
-        return {
-            "restart_max": mcp.shim_restart_max,
-            "restart_window_s": mcp.shim_restart_window_s,
-            "hello_timeout_s": mcp.shim_hello_timeout_s,
-            "drain_timeout_s": mcp.shim_drain_timeout_s,
-            "retiring_max": mcp.shim_retiring_max,
-            "retire_max_s": mcp.shim_retire_max_s,
-            "max_line_bytes": mcp.shim_max_line_bytes,
-            "init_max_age_s": mcp.init_snapshot_max_age_s,
-            "announce": int(mcp.announce_list_changed),
-            "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
-            "observe_timeout_s": mcp.observe_timeout_s,
-            "observe_silent_sessions": mcp.observe_silent_sessions,
-            "observe_cache_rows": mcp.observe_cache_rows,
-            "observe_cache_days": mcp.observe_cache_days,
-            "tools_list_ttl_ms": mcp.tools_list_ttl_ms,  # for the worker; the shim ignores it
-        }
-    except (OSError, ValueError, LookupError, AttributeError, TypeError):
-        return {}  # an unreadable config: the shim falls back to its defaults
+    """The shim's limits as the `[mcp]` knobs give them (`mcp_snapshot.limits`)."""
+    return mcp_snapshot.limits(server.repo)
 
 
 def build(server: Any, *, instructions: str) -> dict[str, Any]:
     """The snapshot of `server`'s tier with `instructions` as its initialize text, the client
-    it was written for (the tier follows the client) and the shim's limits."""
+    it was written for (the tier follows the client) and the shim's limits. `digest` is of this
+    tier; `interface` is of all, as in a worker's hello, for the shim to compare: of a server of
+    its own, because taking it switches the tier and `server` may be answering a request."""
     info = getattr(server, "client_info", None)
     name = info.get("name", "") if isinstance(info, dict) else ""
     return {
@@ -69,6 +49,7 @@ def build(server: Any, *, instructions: str) -> dict[str, Any]:
         "instructions": instructions,
         "tools": server._m_tools_list({"id": 0}, False)["result"]["tools"],
         "prompts": server._m_prompts_list({"id": 0}, False)["result"]["prompts"],
+        "interface": D.surfaces_digest(type(server)(server.repo)),
     }
 
 
@@ -109,6 +90,7 @@ def write(server: Any, *, instructions: str) -> bool:
         raise ValueError(f"the interface snapshot would not reproduce: {', '.join(wrong)}")
     data["written_at"] = round(time.time(), 3)
     mcp_snapshot.write(server.repo, S.dumps(data))
+    mcp_snapshot.refresh_limits(server.repo)  # a setting may have changed since `build`
     return True
 
 

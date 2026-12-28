@@ -453,6 +453,57 @@ def test_a_one_shot_fires_once_through_the_tick_and_switches_itself_off(proj, ru
     assert tick(proj, clk).rows == [] and len(runs) == 1, "never again"
 
 
+def _utc(instant: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(instant))
+
+
+def _run_by_hand(repo: Path, clk: FakeClock, jid: str) -> ST.Row:
+    st = fold(events(repo), strict=False)
+    defs = ST.SV.definitions(repo, Config.load(repo), st)
+    return ST.fire_now(env_for(repo, clk), defs.jobs[jid], st, defs, ST.RUNNERS.get("note"))
+
+
+def test_a_run_by_hand_leaves_the_scheduled_one_shot_due(proj, runs):
+    """Bdc924ba3c6 (a)."""
+    clk = now_clock()
+    _one_shot(proj, "once", _utc(clk.wall() + 3600))
+    assert _run_by_hand(proj, clk, "once").state == "ran"
+    assert _enabled(proj, "once") is True, "its own time is still ahead"
+    clk.advance(3660)
+    assert [r.state for r in tick(proj, clk).rows] == ["ran"] and len(runs) == 2
+    assert _enabled(proj, "once") is False
+    assert _run_by_hand(proj, clk, "once").state == "ran"  # by hand it runs whenever asked
+
+
+def test_a_one_shot_with_two_times_runs_at_both_and_then_switches_off(proj, runs):
+    """Bdc924ba3c6 (b)."""
+    clk = now_clock()
+    times = [{"kind": "time", "at": _utc(clk.wall() + h * 3600)} for h in (1, 2)]
+    spec = {"triggers": times, "action": NOTE, "misfire": "run_once"}
+    assert A.schedule_define(proj, "twice", spec).exit == 0
+    clk.advance(3660)
+    assert [r.state for r in tick(proj, clk).rows] == ["ran"]
+    assert _enabled(proj, "twice") is True, "its second time is still ahead"
+    clk.advance(3600)
+    assert [r.state for r in tick(proj, clk).rows] == ["ran"] and len(runs) == 2
+    assert _enabled(proj, "twice") is False
+    clk.advance(DAY)
+    assert tick(proj, clk).rows == []
+
+
+def test_a_one_shot_given_a_new_time_after_its_run_fires_again(proj, runs):
+    """Bdc924ba3c6 (c)."""
+    clk = now_clock()
+    _one_shot(proj, "again", _utc(clk.wall() - 60))
+    tick(proj, clk)
+    assert len(runs) == 1 and _enabled(proj, "again") is False
+    later = {"triggers": [{"kind": "time", "at": _utc(clk.wall() + 3600)}], "enabled": True}
+    assert A.schedule_update(proj, "again", later).exit == 0
+    clk.advance(3660)
+    assert [r.state for r in tick(proj, clk).rows] == ["ran"] and len(runs) == 2
+    assert _enabled(proj, "again") is False
+
+
 def test_a_one_shot_in_the_future_waits_and_a_recurring_job_stays_enabled(proj, runs):
     clk = now_clock()
     _one_shot(proj, "later", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clk.wall() + 3600)))

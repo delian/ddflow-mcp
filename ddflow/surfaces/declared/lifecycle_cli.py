@@ -15,7 +15,7 @@ from typing import Any
 
 from ...core import clock
 from ...core import outcome as O
-from ...core.outcome import FAIL, NOTHING, OK, REFUSED
+from ...core.outcome import EXIT_NAMES, FAIL, NOTHING, OK, REFUSED
 from ...core.progress import new_reports_line
 from ..tools._common import _api
 from .lifecycle_cli_text import next_text  # noqa: F401  (the `next` text: read here as `L.next_text`)
@@ -259,6 +259,32 @@ def run_text(out, a) -> str:
 def record_notes(out, a, ctx) -> Iterator[str]:
     if out.exit == OK and out.data.get("warning"):
         yield out.data["warning"]
+
+
+def cancel_body(out, _a) -> dict:
+    """The JSON body: with the reason, as over MCP, also when there was nothing to cancel."""
+    body = out.body(("gate", "outcome", "pids", "killed", "left", "others"))
+    if out.exit == OK:
+        return body
+    lead = {"reason": out.reason, "outcome": EXIT_NAMES[out.exit], "exit": int(out.exit)}
+    return {"refusal": lead, **body}
+
+
+def cancel_text(out, a) -> str:
+    lines = [
+        f"{a['id']}: the review was cancelled; each gate it was for keeps what reviewers finished"
+        if out.data["outcome"] == "cancelled"
+        else f"{a['id']}.{a['gate']}: the run was cancelled and is recorded unavailable"
+    ]
+    if out.data["killed"]:
+        lines.append(f"  processes it left behind, killed: {out.data['killed']}")
+    if out.data["left"]:
+        lines.append(
+            f"  still there, not identified or not ended by the signal: {out.data['left']}"
+        )
+    if out.data["others"]:
+        lines.append(f"  other runs of this gate, not cancelled: {out.data['others']}")
+    return "\n".join(lines)
 
 
 def record_text(out, a) -> str:

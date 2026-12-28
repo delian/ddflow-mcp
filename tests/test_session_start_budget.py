@@ -9,6 +9,7 @@ import json
 import re
 
 import pytest
+from _cli_helpers import run_cli_here
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -37,13 +38,13 @@ START_COST_CEILING = 34_350
 
 
 def _adopted(repo):
-    run_cli(repo, "init")
+    run_cli_here(repo, "init")
     return repo
 
 
 def test_doctor_shows_the_session_start_cost(repo):
     _adopted(repo)
-    _code, out, err = run_cli(repo, "doctor")
+    _code, out, err = run_cli_here(repo, "doctor")
     line = next((x for x in out.splitlines() if "session start cost:" in x), "")
     assert re.search(r"session start cost: \d+ tokens \(budget \d+\)", line), out + err
 
@@ -63,7 +64,7 @@ def test_doctor_over_the_mcp_tool_shows_the_same_line(repo):
 
 def test_the_json_report_carries_the_numbers(repo):
     _adopted(repo)
-    _, out, _ = run_cli(repo, "--json", "doctor")
+    _, out, _ = run_cli_here(repo, "--json", "doctor")
     assert json.loads(out)["notes"], out
     assert any("session start cost:" in n for n in json.loads(out)["notes"])
 
@@ -105,7 +106,7 @@ def test_the_start_cost_stays_under_its_ceiling(repo):
 def test_the_start_cost_with_all_tools_stays_under_its_ceiling(repo):
     """B7270cd9569: [mcp].tools = all must stay under START_COST_CEILING even when auto defaults to lean."""
     _adopted(repo)
-    code, _out, err = run_cli(repo, "config", "mcp.tools", "all")
+    code, _out, err = run_cli_here(repo, "config", "mcp.tools", "all")
     assert code == 0, err
     cfg = Config.load(repo)
     assert cfg.mcp.tools == "all"
@@ -168,11 +169,11 @@ def test_a_pending_notice_is_covered_by_a_reserve_so_the_first_session_fits():
 
 def test_doctor_counts_the_notice_reserve(repo):
     _adopted(repo)
-    _, out, _ = run_cli(repo, "--json", "doctor")
+    _, out, _ = run_cli_here(repo, "--json", "doctor")
     note = next(n for n in json.loads(out)["notes"] if "session start cost:" in n)
     assert "upgrade notice (reserve) 100" in note, note
-    run_cli(repo, "config", "session.start_notice_reserve_tokens", "0")
-    _, out, _ = run_cli(repo, "--json", "doctor")
+    run_cli_here(repo, "config", "session.start_notice_reserve_tokens", "0")
+    _, out, _ = run_cli_here(repo, "--json", "doctor")
     note = next(n for n in json.loads(out)["notes"] if "session start cost:" in n)
     assert "reserve" not in note, note
 

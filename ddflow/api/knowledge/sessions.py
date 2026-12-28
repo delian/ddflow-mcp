@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from .self_assessment import auto_file
 def session_start(
     repo: Path, *, model: str = "", tool: str = "", mailbox: bool = False, agent: str = ""
 ) -> O.Outcome:
-    log, cfg, _st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     data = {"address": "", "mailbox_token": ""}
     if mailbox:
         try:
@@ -40,7 +41,8 @@ def session_start(
     if mailbox:
         data["address"] = SM.Directory(log, cfg, lanes=False).resolve(f"session:{started}").instance
         data["mailbox_token"] = token
-    _schedule_tick(repo, via="session_start", agent=agent)  # lazy, never raises
+    # lazy, never raises
+    _schedule_tick(repo, via="session_start", agent=agent, loaded=(log, cfg, st))
     return O.ok("session.started", session=started, **data)
 
 
@@ -51,6 +53,7 @@ _EMPTY_SESSION_TEXT = (
 )
 
 
+@log_view()  # one load: what is appended here and meanwhile is applied to it
 def session_prompt(
     repo: Path,
     session: str,
@@ -79,10 +82,12 @@ def session_prompt(
     if not cfg.session.log_prompts:
         # Nothing is recorded, so no session is opened for it either.
         return O.ok("session.prompt", redactions=0, session=session, how="off")
-    sid, how = S.resolve(log, session)
+    sid, how = S.resolve(log, session, opens=False)
     return O.ok(
         "session.prompt",
-        redactions=S.prompt(log, cfg, sid, text, item=item, relayed_by=relayed_by),
+        redactions=S.prompt(
+            log, cfg, sid, text, item=item, relayed_by=relayed_by, opens=how == "harness"
+        ),
         session=sid,
         how=how,
         **({"private_spans": spans} if spans else {}),
@@ -96,6 +101,7 @@ def session_known(repo: Path, session: str, *, agent: str = "") -> bool:
     return S.is_started(log.read_all(), session)
 
 
+@log_view()
 def session_note(
     repo: Path, session: str, text: str, *, item: str = "", agent: str = ""
 ) -> O.Outcome:
@@ -116,6 +122,7 @@ def session_note(
     )
 
 
+@log_view()
 def session_decline(repo: Path, session: str, reason: str, *, agent: str = "") -> O.Outcome:
     """Record that this agent declines to continue, with its reason: ddflow's Stop-hook offers of
     new work then stop until the operator's next prompt or until the agent takes an item
@@ -417,8 +424,11 @@ def session_redact(
     field: str = "text",
     reason: str = "",
     agent: str = "",
+    spend: Callable[[Any], O.Outcome | None] | None = None,
 ) -> O.Outcome:
-    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+    """Redact one free-text field of an uncommitted event in place, keeping log validity.
+    ``spend`` is asked under the log's lock when nothing else stands in the way of the rewrite:
+    its refusal is the answer, and an approval is spent only on a rewrite that follows."""
 
     log, _cfg, _st = _load(repo, agent)
     # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
@@ -455,6 +465,8 @@ def session_redact(
         refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
         if refusal is not None:
             return refusal
+        if spend is not None and (refused := spend(log)) is not None:
+            return refused
         redacted = None
         for _ in range(len(shards)):
             if log._find_event(event_id) is None:

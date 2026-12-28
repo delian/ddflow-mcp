@@ -19,6 +19,7 @@ from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import durations as DU
 from .. import hostline as HL
 from .. import inflight as INF
 from .. import logblobs as LB
@@ -35,6 +36,7 @@ from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
+from .pycache_warm import _warm_for_gate
 from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
@@ -399,9 +401,8 @@ def _run_command_gate_uncached(
     # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
     # is insufficient: an empty PYTHONPYCACHEPREFIX also prevents reading one (see
     # tests/test_gates.py::test_a_gate_never_runs_a_stale_pyc_someone_else_wrote). Defaults
-    # override the ambient shell but yield to the gate's deliberate env override. Compiling
-    # every import has a cost, and installers may record this temporary prefix; setting the
-    # gate override to empty accepts that stale-cache hazard knowingly.
+    # override the ambient shell but yield to the gate's deliberate env override. Installers
+    # may record the prefix; an empty gate override accepts the stale-cache hazard.
     head = W.rev(cwd, "HEAD") or ""  # before the command can move it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
@@ -410,13 +411,13 @@ def _run_command_gate_uncached(
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
         }
-        full_env |= {**gdef.env, **(env or {})}
-        # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
-        # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
-        # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
+        full_env |= {**gdef.env, **(env or {}), **DU.offer(no_cache)}
+        # `ddflow ...` in a gate command is THIS tree's code, not the primary checkout's on PATH:
+        # a branch's gate runs exercise its own gate logic (B627636de73).
         full_env = TB.with_shim_on_path(full_env, cwd)
         if gdef.id == "regression_check":
             isolate_regression_code_roots(full_env, cwd)
+        warmed = _warm_for_gate(conf, gdef, cwd, full_env, str(no_cache))  # evidence only
         # CommandRunner tells a missing binary from a suite's exit 127, ticks on this thread
         # (unlocked process bookkeeping; roborev 827), kills the group on timeout (Bed0f5b6d99).
         try:
@@ -437,13 +438,15 @@ def _run_command_gate_uncached(
                 "command": gdef.command,
                 "waited_s": round(busy.waited_s, 6),
             }
+        warmed |= DU.taken(no_cache, cwd, conf, p.elapsed_s)
     if not p.ran:
-        ev = _unavailable_evidence(gdef, p, conf)
+        ev = {**_unavailable_evidence(gdef, p, conf), **warmed}
         if p.kind == cmdrunner.TIMEOUT:
             _keep_output_log(ev, p.output, keep_output, log_host)
         return "unavailable", ev
     out = p.output
     ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait, conf)
+    ev.update(warmed)
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)

@@ -119,6 +119,20 @@ class HostProbe:
                     best = c if best is None else min(best, c)
         return best
 
+    def throttle_counts(self) -> dict[str, tuple[int, int]]:
+        """``(quota periods so far, how many of them ran out of quota)`` of each cgroup level that
+        has a CPU quota, the process's own and every one above; empty without one."""
+        out: dict[str, tuple[int, int]] = {}
+        for d in self._cgroup_dirs():
+            try:
+                lines = (d / "cpu.stat").read_text(encoding="utf-8").splitlines()
+                stat = {k: int(v) for k, _, v in (line.partition(" ") for line in lines)}
+            except (OSError, ValueError):
+                continue
+            if stat.get("nr_periods", 0) > 0:
+                out[str(d)] = (stat["nr_periods"], stat.get("nr_throttled", 0))
+        return out
+
     def _effective_cores(self) -> float:
         quota = self._quota_cores()
         if quota is not None and quota > 0:
@@ -292,6 +306,26 @@ class HostProbe:
                 out.reasons.setdefault(name, "unknown")
         known = {k: v for k, v in out.vals.items() if v is not None}
         return Resources(**known, filesystems=filesystems, reasons=out.reasons)  # type: ignore[arg-type]
+
+
+def throttled_share(
+    before: Mapping[str, tuple[int, int]], after: Mapping[str, tuple[int, int]]
+) -> float | None:
+    """The share (0 to 1) of the quota periods between two `HostProbe.throttle_counts` in which the
+    CPU quota ran out, at the level where it ran out most; None when no quota was counted."""
+    shares = [
+        (after[level][1] - ran_out) / (after[level][0] - periods)
+        for level, (periods, ran_out) in before.items()
+        if level in after and after[level][0] > periods
+    ]
+    return min(1.0, max(0.0, *shares)) if shares else None
+
+
+def usable_cores() -> float:
+    """The cores this process may use, as `cpu_pct` counts them: the tightest cgroup quota, else the
+    scheduler affinity, else the machine's count. The one figure for the pressure level and the
+    parallelism governor (operator, Q298af1e21f: "both use the usable cores"; B7f61ec637e)."""
+    return HostProbe()._effective_cores()
 
 
 def default_probe(repo: Path | str, worktrees: Path | str | None = None) -> HostProbe:

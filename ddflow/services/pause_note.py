@@ -51,12 +51,15 @@ def pending_pin_requests(state, holder: str, now: float) -> list[str]:
     )
 
 
-def owed(state, cfg, item_id: str, now: float) -> list[str]:
+def owed(state, cfg, item_id: str, now: float, **change: Any) -> list[str]:
     """What ``item_id`` still owes: the pending approvals as ``approval <id>`` (a person's, so
-    first and never cut by a listing cap), then its unsettled gates in pipeline order."""
+    first and never cut by a listing cap), then its unsettled gates in pipeline order. ``change``
+    is what `gates.status` needs to judge the item by the paths it changed (``defs``, ``diff``,
+    ``repo``), as `show` does: a documents-only item owes no code gate (Bab8e8521c4). Without it
+    the gates are those of the declared pipeline."""
     gates: list[str] = []
     if item_id in state.items:
-        gs = G.status(state, cfg, item_id)
+        gs = G.status(state, cfg, item_id, **change)
         gates = [g for g in gs.pipeline if g not in gs.done and g not in gs.not_applicable]
     return [*(f"approval {a}" for a in pending_approvals(state, item_id, now)), *gates]
 

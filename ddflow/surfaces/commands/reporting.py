@@ -302,16 +302,28 @@ def contest_block(it) -> str:
     return "\n".join(lines)
 
 
+def _one_line(text: str, limit: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
 def _compact_line(r: dict) -> str:
     if r.get("error"):
         return f"{r['id']} UNREADABLE: {' '.join(str(r['error']).split())[:160]}"
     if not r.get("found"):
         return f"{r['id']} UNKNOWN"
     needs = ",".join(r["needs"]) or "-"
+    more = ""
+    if r["unmet"]:
+        more += f" unmet={','.join(r['unmet'])}"
+    if r["blocker"]:
+        more += f" blocker={_one_line(r['blocker'], 120)!r}"
+    if r["landed"]:
+        more += f" landed={r['landed'][:10]}"
     return (
         f"{r['id']} [{r['kind']}] {r['state']} phase={r['phase'] or '-'} needs={needs} "
-        f"holder={r['holder'] or '-'} step={r['step'] or '-'}"
-    )
+        f"holder={r['holder'] or '-'} step={r['step'] or '-'}{more} {_one_line(r['title'], 72)}"
+    ).rstrip()
 
 
 def cmd_show(a, c: Ctx) -> int:
@@ -507,6 +519,14 @@ def _bug_closure(b: dict) -> list[str]:
         lines.append(f"  {was} {b['invalid_at']} as invalid: {b['invalid_reason']}{tail}")
         if b["evidence"]:
             lines.append(f"    evidence: {b['evidence']}")
+    if b["state"] == "stopped_failing":
+        lines.append(
+            f"  closed {b['stopped_at']} as stopped failing: failed at {b['failed_sha'][:12]}, "
+            f"passes at {b['passed_sha'][:12]}; no fix identified"
+        )
+    if b.get("flaky"):
+        lines.append("  flaky: it failed again after a pass, or passed on the commit it failed at")
+    lines += [f"    passed on {p['sha'][:12]} (run {p['run']})" for p in b.get("passes", [])]
     return lines
 
 

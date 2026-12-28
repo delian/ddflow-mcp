@@ -3,8 +3,11 @@
 Merges stay fast and do not wait for the whole suite. Each merge that skipped it leaves a
 `Request`; one scheduled run tests the head once for every merge awaiting it, at the first idle
 moment (`[ci].full_suite_interval_s` since the last run, the suite slot free) and at the latest
-`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge; a
-failure is attributed to a merge only by the member search, narrowed by test id; anything the run
+`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge (one
+that changed a flaky test excepted); a
+failure that passes twice alone at the same commit is flaky, and up to `[ci].full_suite_flaky_max` of
+those let the merges settle; a real one is attributed to a merge only by the walk through main's
+history (`ci.history_walk`); anything the run
 or the search could not say leaves the merges awaiting and names every suspect: nobody is passed
 on a guess.
 
@@ -12,10 +15,10 @@ Nothing here assumes a language. The suite is the project's configured test comm
 the `TestRunner` port (`ddflow.adapters.test_runner`): whether the full run may stop at its first
 failure, which test ids failed and whether the runner can narrow a run by id are the adapter's
 answers. The run itself and the member search come in as functions (`execute`, `search`), so the
-rule is pure and tests drive it without a process; `default_search` is the real one.
+rule is pure and tests drive it without a process; `history_search` is the real one.
 
 Ports and adapters: the test runner port, the command-gate runner (`execute`, built by the
-caller), the member probe, and one local JSON store (`Store`) written atomically.
+caller), the history walk, and one local JSON store (`Store`) written atomically.
 """
 
 from __future__ import annotations
@@ -29,8 +32,14 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.fsio import atomic_write, file_lock
+from ..infra import worktree as W
+from .ci import landing_order as LO
 from .ci import member_probe as MP
+from .ci.alone import Look
+from .ci.flaky_rerun import Rerun
+from .ci.history_walk import TreeOf, Walk, walk
 from .ci.member_probe import FOUND, Culprit
+from .ci.member_report import UNRUN, Probe
 
 PASSED = "passed"
 FAILED = "failed"
@@ -70,6 +79,8 @@ class Verdict:
     evidence: Mapping[str, Any] | None = None
     #: The member search's probes (`member_report.Probe`); `why` names the blocked ones.
     probes_run: tuple[Any, ...] = ()
+    #: Failing tests that passed twice alone at the same commit: named and filed, never hidden.
+    flaky: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -166,12 +177,16 @@ def run_full(
     runner: Any,
     execute: Execute,
     search: Search,
+    rerun: Callable[[list[str]], Rerun] | None = None,
+    touched: Callable[[Sequence[str]], set[str]] | None = None,
 ) -> Verdict:
     """Run the whole suite once for ``requests`` (oldest first) and say what each merge got.
 
     ``runner`` is the `TestRunner` that reads ``command`` (None: no adapter does, so nothing is
     run). ``execute(command, env)`` runs it once and answers ``(outcome, evidence, output)``;
-    ``search(failing_ids)`` is the member search over the covered merges."""
+    ``rerun(failing_ids)`` tells the flaky ones from the real (None: every failure is real),
+    ``search(failing_ids)`` finds the merges that broke the real ones, and ``touched(test_ids)`` the
+    items whose merge added or changed one of those tests: they do not settle on its flakiness."""
     items = _awaiting(requests)
     names = tuple(items)
     if runner is None:
@@ -198,23 +213,68 @@ def run_full(
             FAILED, items, failing=failing, suspects=names, evidence=evidence,
             why="the runner cannot narrow a run by test id, so no merge can be cleared or blamed",
         )  # fmt: skip
-    found = search(list(failing))
-    if found.state != FOUND:
+    said = rerun(list(failing)) if rerun else Rerun(again=failing)
+    held = touched(said.flaky) if touched and said.flaky and not said.why else set()
+    return _judged(items, failing, said, held, search, evidence)
+
+
+def _judged(
+    items: dict[str, str],
+    failing: tuple[str, ...],
+    said: Rerun,
+    held: set[str],
+    search: Search,
+    evidence: Any,
+) -> Verdict:
+    """The verdict of a run that failed on ``failing``, once ``said`` told the flaky ones from the
+    real. The merges in ``held`` do not settle as passed."""
+    if said.why:
         return Verdict(
-            FAILED, items, failing=failing, suspects=found.suspects or names, evidence=evidence,
-            why=f"{found.state}: {found.why}", probes_run=found.probes_run,
+            FAILED, items, failing=said.again or tuple(i for i in failing if i not in said.flaky),
+            suspects=tuple(items), evidence=evidence, why=said.why, flaky=said.flaky,
         )  # fmt: skip
+    if not said.again:
+        settled = {i: AWAITING if i in held else PASSED for i in items}
+        note = _flaky_note(said.flaky, sorted(held & set(items)))
+        return Verdict(PASSED, settled, evidence=evidence, why=note, flaky=said.flaky)
+    return _attributed(items, said, search(list(said.again)), held, evidence)
+
+
+def _flaky_note(flaky: Sequence[str], held: Sequence[str]) -> str:
+    """What the records of a run say of its flaky tests ("" for none)."""
+    if not flaky:
+        return ""
+    note = (
+        f"{len(flaky)} flaky test(s) failed in the run and passed twice alone: {', '.join(flaky)}"
+    )
+    return note + (f"; still waiting, for changing one of them: {', '.join(held)}" if held else "")
+
+
+def _attributed(
+    items: dict[str, str], said: Rerun, found: Culprit, held: set[str], evidence: Any
+) -> Verdict:
+    """The verdict of a run with real failures: what the search for their merges found."""
+    decided = found.state == FOUND
     verdicts = dict(items)
-    for name in found.cleared:
-        if name in verdicts:
+    for name in found.cleared if decided else ():
+        if name in verdicts and name not in held:
             verdicts[name] = PASSED
-    for name in found.culprits:
+    for name in found.culprits if decided else ():
         if name in verdicts:
             verdicts[name] = FAILED
+    note = _flaky_note(said.flaky, sorted(i for i in held if verdicts.get(i) == AWAITING))
+    why = found.why if decided else f"{found.state}: {found.why}"
     return Verdict(
-        FAILED, verdicts, failing=failing, culprits=tuple(found.culprits), evidence=evidence,
-        why=found.why, probes_run=found.probes_run,
-    )  # fmt: skip
+        FAILED,
+        verdicts,
+        failing=said.again,
+        culprits=tuple(found.culprits) if decided else (),
+        suspects=found.suspects or (() if decided else tuple(items)),
+        evidence=evidence,
+        why="; ".join(filter(None, [why, note])),
+        probes_run=found.probes_run,
+        flaky=said.flaky,
+    )
 
 
 def bug_plans(
@@ -267,24 +327,60 @@ def open_bug_of(file: str, bugs: Iterable[Any], file_of: Callable[[str], str]) -
     return None
 
 
-def default_search(
-    repo: Path,
-    base_sha: str,
-    requests: Sequence[Request],
-    cap: int,
-    run: Any,
-    report_chars: int = MP.MR.REPORT_CHARS,
-):
-    """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
-    `member_probe.command_runner(...)`, which narrows by id through the adapter."""
-    members = [MP.Member(r.item, r.sha) for r in requests]
+def history_search(
+    repo: Path, head: str, requests: Sequence[Request], look: Look, tree_of: TreeOf
+) -> Search:
+    """The search for the merges that broke a failing test: `ci.history_walk` over the landings of
+    ``requests`` in the first-parent history of ``head``. The merges before the first failure are
+    cleared, the ones a test starts to fail at are blamed, the rest are suspects and wait."""
 
     def search(failing: list[str]) -> Culprit:
-        return MP.probe_members(
-            repo, base_sha, members, failing, run, max_probes=cap, report_chars=report_chars
-        )
+        everyone = tuple(dict.fromkeys(r.item for r in requests))
+        line, lost = LO.landings(repo, head, requests)
+        if lost or not line:
+            who = ", ".join(r.item for r in lost)
+            why = f"{who} cannot be placed in the history of the tested commit"
+            return Culprit(MP.UNAVAILABLE, why, suspects=everyone, failing=tuple(failing))
+        got = walk(head, [at.sha for at in line], failing, look, tree_of)
+        probes = tuple(Probe((commit,), UNRUN, why) for commit, why in got.lost)
+        if not got.decided:
+            return Culprit(
+                MP.UNDECIDED, got.why, suspects=everyone, failing=tuple(failing), probes_run=probes
+            )
+        blamed, cleared = _by_item(line, got)
+        waiting = tuple(i for i in everyone if i not in blamed and i not in cleared)
+        return Culprit(
+            FOUND, got.why, culprits=blamed, cleared=cleared, suspects=waiting,
+            failing=tuple(failing), probes_run=probes,
+        )  # fmt: skip
 
     return search
+
+
+def _by_item(line: Sequence[LO.Landing], got: Walk) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(blamed items, cleared items)`` of a walk over ``line``. An item is cleared only when every
+    landing of it is. A guilty commit that landed several items cannot say which of them it was:
+    they are neither."""
+
+    def items(ats: Iterable[LO.Landing]) -> list[str]:
+        return list(dict.fromkeys(r.item for at in ats for r in at.requests))
+
+    blamed = [i for n in got.guilty if len(own := items([line[n]])) == 1 for i in own]
+    late = set(items(line[got.cleared :]))
+    cleared = [i for i in items(line[: got.cleared]) if i not in late]
+    return tuple(dict.fromkeys(blamed)), tuple(cleared)
+
+
+def touched_by(repo: Path, head: str, requests: Sequence[Request], files: set[str]) -> set[str]:
+    """The items of ``requests`` whose merge added or changed one of ``files``; one whose changes git
+    cannot list counts as having done so."""
+    line, lost = LO.landings(repo, head, requests)
+    out = {r.item for r in lost}
+    for at in line:
+        got = W.git_paths(repo, "diff", "--name-only", "--no-renames", f"{at.sha}^1", at.sha)
+        if got is None or files & set(got):
+            out |= {r.item for r in at.requests}
+    return out
 
 
 # --- the store ----------------------------------------------------------------------------
@@ -353,29 +449,34 @@ class Store:
         self._change(edit)
 
     def add_missing(self, requests: Sequence[Request]) -> int:
-        """Add the requests of items the store holds none for, in one locked change; how many."""
+        """Add the requests of landings the store holds none for, in one locked change; how many. An
+        older landing's request does not stand for a newer one."""
         added = 0
 
         def edit(data: dict[str, Any]) -> dict[str, Any]:
             nonlocal added
             rows = self._rows(data)
-            held = {r.get("item") for r in rows}
+            held = {(r.get("item"), r.get("sha")) for r in rows}
             for request in requests:
-                if request.item not in held:
+                if (request.item, request.sha) not in held:
                     rows.append({"item": request.item, "sha": request.sha, "at": request.at})
-                    held.add(request.item)
+                    held.add((request.item, request.sha))
                     added += 1
             return {**data, "requests": rows} if added else data
 
         self._change(edit)
         return added
 
-    def settle(self, items: Sequence[str]) -> None:
-        gone = set(items)
+    def settle(self, requests: Iterable[Request]) -> None:
+        """Remove ``requests``, each by its item AND its landing: an item that landed again while the
+        run was going keeps the request of the landing that run did not hold (Bd0c8c45346)."""
+        gone = {(r.item, r.sha) for r in requests}
         self._change(
             lambda data: {
                 **data,
-                "requests": [r for r in self._rows(data) if r.get("item") not in gone],
+                "requests": [
+                    r for r in self._rows(data) if (r.get("item"), r.get("sha")) not in gone
+                ],
             }
         )
 
@@ -387,6 +488,18 @@ class Store:
 
     def last_end(self) -> float:
         return float(self._peek().get("last_end", 0.0) or 0.0)
+
+    def last_result(self) -> tuple[float, str]:
+        """When the last run that said something ended, and what it said ("" for none yet)."""
+        row = self._peek().get("last_result")
+        try:
+            at = float(row["at"])
+            return (at, str(row["said"])) if math.isfinite(at) else (0.0, "")
+        except (KeyError, TypeError, ValueError):  # none yet, or a damaged row
+            return 0.0, ""
+
+    def note_result(self, at: float, said: str) -> None:
+        self._change(lambda data: {**data, "last_result": {"at": at, "said": said}})
 
     def note_end(self, at: float) -> None:
         """A run that did not settle every merge ended at ``at``: the backoff counts from here."""

@@ -47,16 +47,22 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
     with `retiring_max` old workers still serving calls, a busy worker stays current and serves
     this request too, until one of them is gone (ending a running call loses work). The look is
     bounded: at most every `stale_check_every_s`, and the swap by the shim's hello timeout."""
-    if not shim.lim["stale_swap"]:
-        return None
     now = time.monotonic()
-    if now - shim.src_checked < shim.lim["stale_check_every_s"]:
+    looked = now - shim.src_checked < shim.lim["stale_check_every_s"]
+    if not shim.lim["stale_swap"]:
+        if not looked:  # the shim's own code is another matter: `shim_hard_restart` decides
+            shim.src_checked = now
+            ST.note_own(shim)
+        return None
+    if looked:
         cached = shim.stale_refusal  # (refusal, the worker it was about): void once that is gone
         return cached[0] if cached and shim.worker is cached[1] else None
     shim.src_checked, shim.stale_refusal = now, None
     old = shim.worker
-    if old is None or old.dead or not (files := ST.changed(old.src, ST.scan(shim.src_root))):
+    if old is None or old.dead or not (files := old.src.changed()):
+        shim.restart.look()
         return None
+    ST.note_own(shim)
     log(f"the worker's source changed ({len(files)} file(s)): swapping")
     done, out = threading.Event(), {}
     end = time.monotonic() + shim.lim["hello_timeout_s"] * 2 + 5

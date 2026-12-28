@@ -127,31 +127,6 @@ def until(pred, secs: float = 15) -> None:
     assert pred(), "the awaited state never came"
 
 
-def in_flight(c, n: int = 1):
-    return lambda: len(c.shim.pending) >= n
-
-
-def test_a_call_in_flight_finishes_on_the_old_worker_and_the_next_goes_to_the_new(conn):
-    c = conn("slow:x/slow", env={"FAKE_SLOW_S": "1.0"})
-    old_pid = c.pid(1)
-    c.rpc("x/slow", 2)
-    until(in_flight(c))
-    out: dict = {}
-    old = c.shim.worker
-    t = threading.Thread(target=lambda: out.update(SW.hot_swap(c.shim)))
-    t.start()
-    until(lambda: c.shim.worker is not old)  # the new worker is current; the slow call drains
-    new_pid = c.pid(3)  # a call made during the drain is served by the new worker
-    assert new_pid != old_pid
-    slow = c.recv()
-    assert slow["id"] == 2 and slow["result"]["pid"] == old_pid, "the in-flight call is answered"
-    t.join(15)
-    assert out["ok"] is True and out["swapped"] is True and out["killed"] is False
-    assert out["old_pid"] == old_pid and out["new_pid"] == new_pid
-    assert wait_dead(old_pid), "the old worker exits once drained"
-    assert c.pid(4) == new_pid
-
-
 def test_a_new_worker_that_fails_leaves_the_old_one_serving(conn):
     c = conn()
     old_pid = c.pid(1)
@@ -185,6 +160,29 @@ class Held:
 
     def release(self):
         self.gate.write_text("")
+
+
+def test_a_call_in_flight_finishes_on_the_old_worker_and_the_next_goes_to_the_new(conn, tmp_path):
+    """The call ends when the test says so: one of a fixed length was over before a busy host had
+    started the new worker (B416516c416)."""
+    h = Held(conn, tmp_path, drain_timeout_s=30.0, hello_timeout_s=30.0)
+    c = h.c
+    old_pid = c.pid(1)
+    old = h.hold(2)
+    out: dict = {}
+    t = threading.Thread(target=lambda: out.update(SW.hot_swap(c.shim)))
+    t.start()
+    until(lambda: c.shim.worker is not old, 30)  # the new worker is current; the held call drains
+    new_pid = c.pid(3)  # a call made during the drain is served by the new worker
+    assert new_pid != old_pid
+    h.release()
+    held = c.recv()
+    assert held["id"] == 2 and held["result"]["pid"] == old_pid, "the in-flight call is answered"
+    t.join(30)
+    assert out["ok"] is True and out["swapped"] is True and out["killed"] is False
+    assert out["old_pid"] == old_pid and out["new_pid"] == new_pid
+    assert wait_dead(old_pid), "the old worker exits once drained"
+    assert c.pid(4) == new_pid
 
 
 def test_a_call_past_the_drain_time_survives_two_source_changes_and_returns_its_result(

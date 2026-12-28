@@ -125,7 +125,7 @@ def _worker_command(repo: Path, job_file: Path) -> str:
     root = str(Path(__file__).resolve().parents[2])
     code = "from ddflow.surfaces.mcp import _worker_main as m; m()"
     return (
-        f"PYTHONPATH={shlex.quote(root)} {shlex.quote(sys.executable)} -c {shlex.quote(code)} "
+        f"PYTHONPATH={shlex.quote(root)} {shlex.quote(sys.executable)} -P -c {shlex.quote(code)} "
         f"< {shlex.quote(str(job_file))}"
     )
 

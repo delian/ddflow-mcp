@@ -39,6 +39,15 @@ INFRASTRUCTURE: dict[str, int] = {
     # A refusal with NO approval route: an agent may not merge an item a same-clone peer holds
     # live (the operator recovering a crashed item is not an agent), so there is no verb to digest.
     "ddflow/api/lifecycle/merge.py:merge": 1,
+    # `gate cancel` reads the marker only to let a person end any lane's run; an agent ends its own
+    # and is refused for another's, with no approval route: the owner or the operator does it.
+    "ddflow/api/gates/_cancel.py:cancel": 1,
+    # `hooks install` reads the marker to choose: a person's widens the matcher of a hook already
+    # there, an agent's names what it misses. Nothing is refused, so nothing to approve.
+    "ddflow/api/setup/hooks_agents.py:_matcher_lines": 1,
+    # The runners' command check asks whether the caller is an agent, as the shell hook only sees
+    # agents; a refused command has no approval route: the operator runs it in their own shell.
+    "ddflow/services/forbidden_runners.py:refused": 1,
     # Record verbs with no approval route either. `record ack` is the operator's act alone (the kind
     # declares it `operator_only`; an agent is refused, over MCP naming the marker): there is no
     # verb an agent could be approved for, so nothing to digest. `_weakening` only reads the marker
@@ -68,6 +77,8 @@ INFRASTRUCTURE: dict[str, int] = {
 #: this map, so the test fails until the author decides which verb it gates and amends the row
 #: that names the function in `Site.functions`.
 MARKER_CALLS: dict[str, int] = {
+    "ddflow/api/lifecycle/merge_settings.py:unapproved_settings": 1,
+    "ddflow/api/agent_settings.py:write_agent_settings": 1,
     "ddflow/api/gates/_vet.py:_agent_skip_refusal": 1,
     "ddflow/api/gates/_run.py:record": 1,
     "ddflow/services/grants.py:_agent_approval": 1,
@@ -82,6 +93,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/services/cleanup/force.py:authorise": 1,
     "ddflow/services/phase_complete.py:complete_phase": 1,
     "ddflow/api/record_correct.py:_permission": 1,
+    "ddflow/api/knowledge/event_redact.py:redact_recorded": 1,
     "ddflow/services/gate_accept.py:approve": 1,
     "ddflow/services/approval.py:grant": 1,  # approve.partial and chore.approve share it
     "ddflow/services/reviewer_trust.py:approve": 1,
@@ -462,6 +474,27 @@ SITES: tuple[Site, ...] = (
         "the record, the fields replaced, the reason and the new text (for --secret only its length and the choice, so the ask never carries a digest of a possible secret)",
         ("ddflow/api/record_correct.py:_permission",),
         "ddflow correct <id> --field NAME --text TEXT --reason WHY --approval request|ID",
+    ),
+    Site(
+        "agent-settings.write",
+        "C",
+        T2,
+        L1,
+        "the settings file, what it holds now and exactly what it is to hold",
+        (
+            "ddflow/api/agent_settings.py:write_agent_settings",
+            "ddflow/api/lifecycle/merge_settings.py:unapproved_settings",  # it names that command
+        ),
+        "ddflow agent-settings FILE --from NEWFILE --approval request|ID",
+    ),
+    Site(
+        "session.redact",
+        "C",
+        T2,
+        L1,
+        "the event and the field to blank (the ask names the event's kind, never the text)",
+        ("ddflow/api/knowledge/event_redact.py:redact_recorded",),
+        "ddflow session redact <event-id> --reason WHY --approval request|ID",
     ),
     Site(
         "review.force",

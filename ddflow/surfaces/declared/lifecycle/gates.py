@@ -16,6 +16,9 @@ from ._shared import (
     argparse,
 )
 
+#: The help names `approvals approve ID --digest DIGEST`: the operator's own command.
+_ANOTHERS_FLAG = "not a flag of this command: its help names the operator's `approvals approve`"
+
 _GATE_RUN_EPILOG = (
     "The ci gate takes the tests a change reaches; this command has no per-run flag for the\n"
     "whole suite. `ddflow ci run --ref <id> --full` runs it and records the same gate: see\n"
@@ -173,11 +176,8 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_gate_verify",
         description="Break what a gate guards and require it to NOTICE: applies each mutation "
         "registered on the gate, runs it, requires a non-zero exit, restores the "
-        "file. A gate that cannot fail reports success on every change. Exit 1: "
-        "the gate did NOT catch its mutation, or none is registered. Exit 3 on a "
-        "HUMAN-approval gate (nothing to mutate). A mutation whose `old` text is "
-        "absent or ambiguous is a FAILURE, not a skip: the gate ran on pristine "
-        "source.",
+        "file. Exit 1: uncaught, none registered, or `old` text absent or ambiguous. Exit 3: a "
+        "HUMAN-approval gate.",
         call=lambda repo, a, agent: _api().gate_verify(repo, a["id"], a["gate"], agent=agent),
         payload=("gate", "reason", "results", "verified"),
         render=L.verify_text,
@@ -188,13 +188,30 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("gate", "cancel"),
+        summary="end your own running gate run; it is recorded unavailable, never passed or failed",
+        tool="ddflow_gate_cancel",
+        tier="all",
+        family="ddflow_gate",
+        action="cancel",
+        description="End YOUR OWN live gate run (a superseded ci, say) so it frees its suite slot. "
+        "Recorded `unavailable`. Exit 2: no run, or not ended yet. Exit 3: not yours.",
+        call=lambda repo, a, agent: _api().gate_cancel(repo, a["id"], a["gate"], agent=agent),
+        payload=("gate", "outcome", "pids", "killed", "left", "others"),
+        render=L.cancel_text,
+        cli=CliPolicy(shown=(OK,), body_always=True, body=L.cancel_body),
+        params=(
+            Param("id", help="Item id.", cli_help="", positional=True),
+            Param("gate", help="Gate id.", cli_help="", positional=True),
+        ),
+    ),
+    Command(
         path=("gate", "record"),
         tool="ddflow_gate_record",
-        flag_exempt={"--force": _OVERRIDE},
+        flag_exempt={"--force": _OVERRIDE, "--digest": _ANOTHERS_FLAG},
         description="Record the outcome of a gate you performed (research, a review, a bug hunt). "
-        "outcome is one of passed/failed/unavailable/partial/skipped. "
         "If a reviewer or tool could not run, record 'unavailable' with a reason, "
-        "never 'passed'. Pass the reviewer's model for the family check.",
+        "never 'passed'.",
         call=lambda repo, a, agent, called_from=None: _api().gate_record(
             repo,
             a["id"],
@@ -280,7 +297,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "approval",
                 help="An operator approval id (Q...) for this exact override; a refusal names it.",
-                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve`",
+                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve ID --digest DIGEST`",
                 default="",
             ),
             Param(
@@ -309,6 +326,7 @@ COMMANDS: tuple[Command, ...] = (
         path=("gate", "skip"),
         tool="ddflow_gate_skip",
         flag_exempt={
+            "--digest": _ANOTHERS_FLAG,
             "--force": _OVERRIDE,
             "--outcome": "a skip IS the outcome",
             "--evidence": "a skipped gate produced none; that is what skipped means",
@@ -317,7 +335,7 @@ COMMANDS: tuple[Command, ...] = (
             "--output-file": "nothing ran",
             "--model": "no reviewer performed it",
         },
-        description="Skip a gate ON THE RECORD, with a mandatory reason: the auditable escape hatch. `gates.require_outcome` means a silent gate BLOCKS completion, so the alternative to a skip is forcing past everything at once; a skip names the single step dropped and why, permanently in the log. A gate in `gates.required` still blocks when skipped.",
+        description="Skip a gate ON THE RECORD, with a mandatory reason: the auditable escape hatch. A silent gate BLOCKS completion (`gates.require_outcome`); a skip names the one step dropped and why. A gate in `gates.required` still blocks when skipped.",
         call=lambda repo, a, agent: _api().gate_record(
             repo,
             a["id"],
@@ -370,7 +388,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "approval",
                 help="An operator approval id (Q...) for this exact override; a refusal names it.",
-                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve`",
+                cli_help="the id of the operator's approval of this exact override: a refused call files the request and names the id; a person answers it with `ddflow approvals approve ID --digest DIGEST`",
                 default="",
             ),
             Param(

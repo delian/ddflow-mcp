@@ -297,6 +297,7 @@ environment variable — the config file is committed, and a key in git is a lea
 
 To not export the variable in every shell, a reviewer in the git-ignored
 `.ddflow/local/reviewers.toml` may also name `api_key_file = "~/.config/me/gemini.key"`.
+The `~` is your home, also in a lane that ddflow launched with a private home of its own.
 The order is an explicit `api_key_env`, then a valid `api_key_file`, then the kind's
 standard variable when `api_key_env` is unset (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`).
 The file must be a regular file you own with no group or other access (`chmod 600`, as ssh
@@ -726,12 +727,73 @@ Nothing in the check names a gate: one you add with `[gate.<id>]` is resolved fr
 own `command` or `reviewer`, the reviewers and the companions that list it, like a
 shipped one.
 
+## Unreviewed code and the real project
+
+A lane works on ddflow in a git worktree of this repository, and every worktree finds the
+project's one `.ddflow`. So a branch's code, before anybody has reviewed it, could write to the
+real project. It may read it, and write nothing: ddflow refuses, from the moment it is imported
+from a linked worktree.
+
+What such code may write: its own worktree, its lane's folder below `.ddflow/local/tmp`, and
+temporary git worktrees inside that folder (`git worktree add --detach`). `ci` of a lane needs no
+more. The lane is the one that holds the worktree's lease. This is fixed in the code: no setting
+and no environment variable widens it or turns it off.
+
+- **A read works**, `brief` and `recall` included. The search index of such code lies in its own
+  worktree, so the first search there takes longer.
+- **A write ends with exit code 3** and names the same command for the installed ddflow. Use that:
+  the `ddflow` on `PATH` is the installed one, `<worktree>/.ddflow/local/bin/ddflow` and
+  `uv run ddflow` in a worktree are the branch's.
+- **There is no exception yet.** The operator allows one for a single command, asked for and
+  recorded (Q30940d07f6). Until that is built (`B273-one-write-exception`) every write is refused,
+  which is stricter than the answer.
+- **A test uses a project of its own.** One that opens the real project's data fails.
+- **A gate still records test times.** The branch's `ci` run leaves them in the gate's scratch folder;
+  the installed ddflow checks them and adds those of test files the project has. A `ddflow ci run`
+  you start yourself in a branch records none, and says so.
+
+It guards against accidents, not intent. It does not see what a program other than git does that
+the code starts, nor code in C, and a branch made before this check has it only after a sync.
+
 ## Testing
 
 ```sh
 uv run pytest tests/ -q -n auto      # unit/integration tests, in parallel (pytest-xdist)
 python3 demos/run_all.py             # 6 end-to-end scenarios, 219 assertions
 ```
+
+### The source-size ratchet
+
+**A change may not make `ddflow/**/*.py` bigger** unless it says why
+(`tests/test_code_size_ratchet.py`, part of every selected run). It compares the change with
+its fork from `main`, in bytes; comments and docstrings count, tests, docs, TOML and templates
+do not. Moving, merging or deleting code needs nothing.
+
+To raise it on purpose, add one new file named after your item,
+`tests/code_size_raises/<item id>.toml`, with exactly these two lines:
+
+```toml
+bytes = 4200
+reason = "why this code has to exist"
+```
+
+The refusal names that file and gives the number to write; you write the reason (at least two
+words). `bytes` is all the change may add. Only raise files that are new in the change count,
+and each item has its own, so parallel branches never conflict. If the change already has its
+file and grows further, set `bytes` to the new number the refusal gives.
+
+By hand, from the repository root:
+
+```sh
+scripts/ci/code-size total     # bytes now, on the base, and the difference
+scripts/ci/code-size check     # the ratchet; exit 1 refused, 2 could not measure
+scripts/ci/code-size clones    # near-clone functions
+scripts/ci/code-size unused    # modules, functions and settings nothing reaches
+```
+
+The two reports are candidates to read, not proof that something can go.
+
+### Tests of a change
 
 While working on an item, `ddflow tests --item <id>` (MCP: `ddflow_tests`) lists the
 tests the change reaches — changed test files, tests importing a changed module directly
@@ -775,7 +837,10 @@ changed, a command that cannot be narrowed -- the gate runs the tests it can nam
 `partial`, never `passed`: the scheduled whole-suite run settles it
 ([deferred full suite](deferred-full-suite.md)). The whole suite runs in `unit_tests` only for
 `gates.unit_tests_scope = "full"`, a phase or a promotion, `ci.full_suite_interval_s = 0` (no
-scheduled run), or a caller's recorded `--force`, and the gate says so before it starts.
+scheduled run), `gate run <id> unit_tests --force`, or a suite the scheduled run cannot judge, and
+the gate says so before it starts. That run cannot judge a command no `[test_runner]` adapter reads
+(`make check`, `npm test`), a command or test config that leaves tests out (`--ignore`), or an item
+with no branch to merge: the gate then runs the project's own command, because nothing else would.
 `scope_why` names the reason.
 
 A new failure is judged against the base by running only the failing tests there. Measuring the
@@ -789,7 +854,8 @@ whole base suite is off by default; `ddflow config baseline.measure auto` switch
 **Running the whole suite in ci.** An item's `ci` gate takes only the tests its change reaches
 plus the always-run guards (`[ci].tests_scope = "selected"`, the default). For a hub, a conftest or
 a change nothing selects it leaves the whole suite to the scheduled run when a guard can run in its
-place, and widens itself to the whole suite when none can. To ask for the whole suite
+place and that run can judge the suite (as for `unit_tests` above), and widens itself to the whole
+suite when not. To ask for the whole suite
 yourself there are three ways, safest first:
 
 | way | reaches | note |

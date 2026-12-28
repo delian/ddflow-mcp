@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import marked_ancestors_seam as seam
 import pytest
 from _cli_helpers import run_cli
 
@@ -33,7 +34,7 @@ def _person(monkeypatch):
 
 
 def _run(repo, *argv, stdin="", **env):
-    full = {**os.environ, "PYTHONPATH": str(ROOT), **env}
+    full = {**os.environ, "PYTHONPATH": seam.pythonpath(str(ROOT)), **env}
     p = subprocess.run(
         [sys.executable, "-m", "ddflow", "--repo", str(repo), *argv],
         capture_output=True, text=True, cwd=repo, env=full, input=stdin, timeout=300,
@@ -88,12 +89,12 @@ LOOSENING = {
     "premerge.enabled": "false",
     "enforce.commit_without_lease": "off",
     "review.max_rounds": "1",
+    "review.on_exceed": "warn",
     "gates.task_pipeline": "research",
 }
 FREE = {
     "hooks.allowed_commands": "[]",
     "enforce.commit_without_lease": "block",
-    "review.max_rounds": "0",
     "review.converge_floor": "HIGH",
     "ci.tests_scope": "full",
     "lease.ttl_s": "77",

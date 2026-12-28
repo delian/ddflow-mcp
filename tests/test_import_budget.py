@@ -51,13 +51,18 @@ FULL = {
 
 #: Runs one command line as the console script does, then prints what was imported and registered.
 PROBE = """
-import json, sys
+import json, sys, threading
 sys.argv = ["ddflow", *json.loads(sys.argv[1])]
+# A short command ends the process itself unless something is still running (`surfaces.oneshot`).
+done = threading.Event()
+threading.Thread(target=done.wait).start()
 from ddflow.surfaces.startup import main
 try:
     code = main()
 except SystemExit as exc:
     code = exc.code
+finally:
+    done.set()
 mods = sorted(m for m in sys.modules if m.partition(".")[0] == "ddflow")
 seen = {}
 if "ddflow.infra.log" in sys.modules:
@@ -152,8 +157,8 @@ def test_a_projects_own_help_page_wins_in_a_light_start(proj):
 def test_a_command_that_acts_has_every_registration_the_whole_api_makes(proj, name):
     """The guards a module installs when it is imported: missing, they would say nothing."""
     whole = _run(
-        "import ddflow.api, ddflow.surfaces.cli\n" + PROBE.partition("try:")[0] + "code = 0\n"
-        + PROBE.partition("code = exc.code\n")[2],
+        "import ddflow.api, ddflow.surfaces.cli\n" + PROBE.partition("try:")[0] + "code = 0\ndone.set()\n"
+        + PROBE.partition("done.set()\n")[2],
         "[]", cwd=proj,
     )  # fmt: skip
     got = _start_of(proj, FULL[name])

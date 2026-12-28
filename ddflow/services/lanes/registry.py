@@ -74,6 +74,7 @@ class Entry:
     task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
     harness: str = ""  #: the harness the lane started on (a resume must stay on it)
     resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
+    guard: str = ""  #: did the client run ddflow's guard: loaded | not loaded, "" = not known yet
     events_offset: int = 0  #: bytes of the events file earlier runs wrote (this run follows them)
 
     def to_dict(self) -> dict[str, Any]:
@@ -196,12 +197,20 @@ def _lane_names(repo: Path | str) -> list[str]:
 
 def entries(repo: Path | str) -> list[Entry]:
     """Every lane's entry, oldest first (at most ``MAX_ENTRIES``)."""
+    return entries_checked(repo)[0]
+
+
+def entries_checked(repo: Path | str) -> tuple[list[Entry], bool]:
+    """``(entries, whole)``: `entries`, and whether that is every lane there is. False when the
+    directory or a file in it cannot be read, or the listing was cut: a lane may be missing."""
     try:
-        names = sorted(_lane_names(repo))[:MAX_ENTRIES]
+        names = sorted(_lane_names(repo))
     except OSError:
-        return []
-    got = [read(repo, name) for name in names]
-    return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
+        return [], False
+    got = [read_checked(repo, name) for name in names[:MAX_ENTRIES]]
+    whole = len(names) <= MAX_ENTRIES and all(e is not None or not there for e, there in got)
+    found = [e for e, _there in got if e is not None]
+    return sorted(found, key=lambda e: (e.started_at, e.lane)), whole
 
 
 def all_entries(repo: Path | str) -> list[Entry]:
@@ -378,6 +387,12 @@ def live(e: Entry, now: float = 0.0, grace_s: float = STARTING_GRACE_S) -> bool:
     if e.supervisor_pid:
         return supervisor_alive(e)
     return not now or now - e.started_at <= grace_s
+
+
+def settled(e: Entry) -> bool:
+    """Its last run is over and recorded as over: what a resume, by a person or by an answer,
+    asks for first. A lane still `running` whose supervisor died is neither live nor settled."""
+    return e.state in (ENDED, FAILED)
 
 
 @dataclass(frozen=True)

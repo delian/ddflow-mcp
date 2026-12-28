@@ -115,7 +115,49 @@ def refusal(srv, exc: Exception) -> dict[str, Any] | None:
     return {"content": [{"type": "text", "text": body}], "isError": False, "_meta": meta}
 
 
+#: connection -> (when its server was last looked at, what was said of it). Of the process, not of a
+#: `Server`: behind the shim each request has a `Server` of its own.
+_SAID: dict[str, tuple[float, str]] = {}
+_SAYING = threading.Lock()
+
+
 def footer(srv, fallback_every_s: float = 60.0) -> str:
+    """What a tool result adds about an upgrade: a newer version, else this server's own state."""
+    return _version_note(srv, fallback_every_s) or _server_note(srv, fallback_every_s)
+
+
+def _server_row(srv) -> dict[str, Any] | None:
+    return _api().upgrade_live.server_of(srv.repo, srv.connection)
+
+
+def _server_note(srv, fallback_every_s: float) -> str:
+    """Behind the shim: what `ddflow upgrade` says of this connection's server, when the agent has to
+    be restarted for it (or for new tools). Each reason once; looked for at most every
+    `[mcp].stale_check_every_s`, never with `on_upgrade` off."""
+    if not srv.connection or srv.controller_client:
+        return ""  # no shim; or a call in a process of its own, which cannot know what was said
+    mode, every = settings(srv.repo, fallback_every_s)
+    with _SAYING:  # requests run in threads: one of them takes the look that is due
+        now = time.monotonic()  # in here: an earlier reading may lie before the other's look
+        at, said = _SAID.get(srv.connection, (None, ""))
+        if mode == "off" or (at is not None and now - at < every):
+            return ""
+        if at is None:
+            _SAID.clear()  # a process serves one connection: nothing of another is kept
+        _SAID[srv.connection] = (now, said)
+    try:
+        row = _server_row(srv)
+        text = _api().upgrade_live.own_line(row) if row else ""
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError):
+        return ""
+    with _SAYING:  # ... and the first to find a reason says it
+        if not text or text == _SAID.get(srv.connection, (now, ""))[1]:
+            return ""
+        _SAID[srv.connection] = (now, text)
+    return f"note: {text}"
+
+
+def _version_note(srv, fallback_every_s: float) -> str:
     """The periodic check (`[mcp].stale_check_every_s`) after a successful call, only when a
     newer package is installed: ``notify`` returns the note (once), ``reexec`` flags the server
     to replace itself (and says nothing), ``off`` does nothing."""
@@ -180,7 +222,7 @@ def execute(srv, replace: Callable[[str, list[str], dict[str, str]], None]) -> N
     }
     env = dict(os.environ)
     env[HANDOFF_ENV] = json.dumps(state)
-    argv = [sys.executable, "-m", "ddflow.surfaces.mcp", "--repo", str(srv.repo)]
+    argv = [sys.executable, "-P", "-m", "ddflow.surfaces.mcp", "--repo", str(srv.repo)]
     try:
         sys.stdout.flush()
         sys.stderr.flush()

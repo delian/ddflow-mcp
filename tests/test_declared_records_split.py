@@ -29,6 +29,7 @@ PATHS = [
     ("bug", "duplicate"),
     ("bug", "fixed"),
     ("bug", "invalid"),
+    ("bug", "stopped-failing"),
     ("bug", "tag"),
     ("bug", "reopen"),
     ("session", "start"),
@@ -40,6 +41,7 @@ PATHS = [
     ("session", "note"),
     ("session", "assign"),
     ("session", "decline"),
+    ("session", "redact"),
     ("session", "adopt-orphans"),
     ("session", "end"),
 ]

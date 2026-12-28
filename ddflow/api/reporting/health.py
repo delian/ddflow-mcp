@@ -33,6 +33,7 @@ from ...services import flakes as FK
 from ...services import flowstate as FL
 from ...services import gateenv as GENV
 from ...services import harness_suspend as HSUS
+from ...services import hook_matcher as HM
 from ...services import hostline as HL
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
@@ -411,8 +412,9 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes.extend(LOWNER.unowned_notes(events, st, cfg))
     notes += [*export_select.doctor_notes(repo, cfg, st), *_export_target_notes(repo, cfg)]
     notes.extend(RULEVIEW.notes(repo, cfg, st))
-    notes.extend(OVR.notes(events, st, cfg))  # forced completions, skips, typed-chat T3 uses ...
-    notes.extend(AUD.findings(st, cfg))  # an approved answer without proof, an expiring approval
+    with OVR.one_read():  # both read the transcript stores once (bug B64e4ac13f4)
+        notes.extend(OVR.notes(events, st, cfg))  # forced completions, skips, chat T3 uses
+        notes.extend(AUD.findings(st, cfg))  # unproven answers, expiring approvals
     with _check(timings, "embed"):
         notes.extend(EMB.doctor_notes(cfg))  # the [rag] extra: present or not, never silent
 
@@ -538,6 +540,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes += CH.hook_drift_lines(
         repo, set(AD.adopted_agents(repo))
     )  # stale or missing harness hooks
+    notes += [f"hooks: {line}" for h in CH.HOOKS if (line := HM.lag(repo, h))]
     notes += AD.adopt_notes(repo, cfg)
     notes += HSUS.doctor_notes(repo, cfg)  # a config an earlier adopt wrote for a suspended agent
     notes += _unknown_author_notes(repo, log, repair_ctx)

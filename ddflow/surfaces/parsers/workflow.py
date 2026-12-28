@@ -300,7 +300,7 @@ def register(s: argparse._SubParsersAction) -> None:
         default="",
         # No `choices`: argparse would exit 2 on an event a newer or older agent config names,
         # and exit 2 BLOCKS in Claude Code and Codex. The handler says it is unknown on stderr.
-        help="the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, session_end",
+        help="the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact, stop, subagent_stop, session_end",
     )
     hkr.add_argument(
         "--harness",

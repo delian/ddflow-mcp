@@ -13,6 +13,7 @@ from typing import Any
 from ...core import clock
 from ...core import outcome as O
 from ...infra.log import running_version
+from ...services import agent_settings_record as ASR
 from ...services import backups as BK
 from ...services import selfupgrade as SU
 from ...services import upgrade_apply as UA
@@ -20,12 +21,16 @@ from ...services import upgrade_check as UC
 from ...services import upgrade_plan as UP
 from ...services import upgrade_status as UST
 from .._base import _load
+from ..upgrade_live import ask as ask_servers
+from ..upgrade_live import render as render_servers
+from ..upgrade_live import servers as running_servers
 from .session import _START_REPORTS
 
 #: The wire fields of the plan: the body of `ddflow upgrade --json` and of `ddflow_upgrade`.
 UPGRADE_PAYLOAD = ("running", "project_version", "up_to_date", "total", "categories")
-#: ... and of an apply, which adds what it did (`applied`) to the plan that is left.
-UPGRADE_APPLY_PAYLOAD = (*UPGRADE_PAYLOAD, "applied")
+#: ... and of an apply, which adds what it did (`applied`) to the plan that is left, and whether
+#: each running MCP server needs a restart for it (`servers`).
+UPGRADE_APPLY_PAYLOAD = (*UPGRADE_PAYLOAD, "applied", "servers")
 #: ... and of a restore, which adds what it put back (`restored`).
 UPGRADE_RESTORE_PAYLOAD = (*UPGRADE_PAYLOAD, "restored")
 #: ... of `--status` and `--history` (`services.upgrade_status`).
@@ -41,6 +46,7 @@ UPGRADE_STATUS_PAYLOAD = (
     "backups",
     "behind",
     "last_upgrade",
+    "servers",
     "text",
 )
 UPGRADE_HISTORY_PAYLOAD = ("upgrades", "text")
@@ -201,6 +207,8 @@ def _upgrade_status(repo: Path, agent: str) -> O.Outcome:
     """`ddflow upgrade --status`: where the upgrade stands (`upgrade_status.status`)."""
     log, cfg, st = _load(repo, agent)
     data = UST.status(repo, cfg, st, log=log)
+    data["servers"] = running_servers(repo)  # after an upgrade: which of them need a restart
+    data["text"] = "\n".join([data["text"], *render_servers(data["servers"])])
     pending = not data["up_to_date"] or bool(data["run"])  # an open run is never a finished one
     return O.Outcome(
         kind="upgrade",
@@ -336,17 +344,18 @@ def _upgrade_apply(
         )
     log, cfg, st = _load(repo, agent)
     try:
-        done = UA.apply(
-            repo,
-            log,
-            cfg,
-            st,
-            categories=categories,
-            confirm=dict.fromkeys(keys, reason.strip()),
-            backup=backup or cfg.upgrade.backup,
-            agent=agent,
-            watch=UA.Watch(resume=resume, progress=on_progress),
-        )
+        with ASR.ddflow_writes(repo, repo):
+            done = UA.apply(
+                repo,
+                log,
+                cfg,
+                st,
+                categories=categories,
+                confirm=dict.fromkeys(keys, reason.strip()),
+                backup=backup or cfg.upgrade.backup,
+                agent=agent,
+                watch=UA.Watch(resume=resume, progress=on_progress),
+            )
     except ValueError as exc:
         return O.failed("upgrade", str(exc))
     _START_REPORTS.pop(str(Path(repo).resolve()), None)  # the proposal it made is stale now
@@ -354,7 +363,10 @@ def _upgrade_apply(
     data = UP.build(repo, log, cfg, st)
     data["applied"] = {k: done[k] for k in _APPLIED_FIELDS}
     left = "Up to date." if data["up_to_date"] else f"{data['total']} item(s) remain in the plan."
-    data["text"] = f"{done['text']}\n{left}".strip()
+    if not (done["failed"] or done["refused"]):  # else it is not the upgrade that was wanted
+        ask_servers(repo)
+    data["servers"] = running_servers(repo)
+    data["text"] = "\n".join([f"{done['text']}\n{left}".strip(), *render_servers(data["servers"])])
     return O.Outcome(kind="upgrade", data=data, exit=done["exit"], reason=_apply_reason(done))
 
 

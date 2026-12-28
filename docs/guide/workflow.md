@@ -107,9 +107,10 @@ as data in `.ddflow/pins.toml` (`[pins].recipes_file`), one `[[pin]]` per kind w
 
 `--install` (also run by `ddflow adopt` when the recipes file exists) writes
 `<file> merge=pinsregen` to `.gitattributes`, sets `merge.pinsregen.driver` and installs a
-`post-merge` hook: on a conflict in a pin file the driver keeps our side, the hook then
+`post-merge` hook: a pin file's generated tables are merged row by row, the hook then
 regenerates the stale pins and folds them into the merge commit (`[pins].after_merge` =
-`amend`, `leave` or `off`). List the pin files in `[lease].shared_globs` so a lease on them is
+`amend`, `leave` or `off`). Generated text that both sides reworded is left a conflict: settle any
+other conflict in the file, then `ddflow pins regenerate` writes it. The merge queue does that itself. List the pin files in `[lease].shared_globs` so a lease on them is
 not exclusive. A recipe never runs under xdist.
 
 The hook never makes a merge wait for a test suite. It runs only the recipes that allow it
@@ -186,6 +187,7 @@ placement: 1 shown, left out: 0
 |---|---|---|
 | `done` | Finished items that overlap, with their landed paths | the item table |
 | `open` | Open, running and blocked items that overlap: phase, wave, holder, and a proposed relation (`duplicate?`, `depend-on?`, `extend?`, `neighbour`) | the item table, live leases |
+| `feature` | For the phase the request matches (or `--phase`): all its tasks, what is left first; what can start as far as needs, leases and files go (free lanes are `ddflow next`'s to say); what each waits for, blockers in other phases too; the decisions the tasks cite; for finished tasks the recorded commit, whether the base holds it, whether it was reverted, and whether its files are still there. A commit shows that something landed, not that it works. `[intake].feature_rows` caps the tasks and `landing_items` the commits looked up; what is over a cap is counted or reads "not checked" | the item table, live leases, git once for all commits |
 | `guidance` | Binding rules and decisions first, then lessons, memories and research notes | the retrieval call `claim` and `recall --item` use, given the neighbours' globs |
 | `direction` | Goals and intent | `unavailable` until a project has such records |
 | `bugs` | Open and recently fixed bugs on the text or filed against a neighbour | the bug table |
@@ -367,7 +369,7 @@ in `.ddflow/local/models.toml`). A person approves a template at its current dig
 has the approval route: `ddflow lanes approve NAME --approval request` (MCP: `ddflow_lanes`
 with `view=approve`, `lane=NAME`, `approval=request`) files a request that shows the template's
 name, digest, harness, route, family, budget and trust; the operator answers it in chat
-(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID`, and the
+(`ddflow approvals ask ID` prints the question) or with `ddflow approvals approve ID --digest DIGEST`, and the
 same call with `--approval ID` records the approval as theirs, once, and only while the
 template still has that digest. The login pass-through consents take the same route
 (`auth:<harness>`, whose request lists the exact files, and `revoke-auth:<harness>`), so
@@ -1581,11 +1583,21 @@ part that matters.
   directory or node-id argument, which is also what `pytest "${files[@]}"` becomes when the
   array is empty (the hook cannot expand a variable, so a bare `$var` is no target), and
   what `-k`/`-m` alone leave, since they narrow what runs, not what is collected. The
-  refusal names `ddflow tests` (what your change reaches), `ddflow ci run` and
-  `ddflow gate run <item> unit_tests`. An explicit target is never refused: `pytest tests/`
+  refusal names `ddflow tests --item <item>` (what your change reaches) and the item's own
+  `ci` and `unit_tests` gates, and says that the whole suite is not an item's to run. An explicit target is never refused: `pytest tests/`
   (the gate runner's own command, or a deliberate whole-suite run), any file, `file::node`,
   `--collect-only`, `--help`, `xargs -r pytest`. `DDFLOW_HOOKS_ALLOW=pytest` lifts it for a
   session (`all` lifts every guard). It guards agents' Bash, not the operator's terminal.
+* **Ending your own gate run.** The hook refuses `kill` on a live gate run. A lane ends its own
+  superseded one with `ddflow gate cancel <item> <gate>` (MCP: `ddflow_gate action=cancel`): the
+  run's process alone is signalled, it ends its children, frees its suite slot and records
+  `unavailable` with who cancelled it, never a pass or a failure. Refused: another lane's run, one
+  whose owner is not known, a call from inside the run. A process that cannot be identified again
+  is listed, never signalled. A review is ended the same way with `ddflow gate cancel <item>
+  review`, under the same refusals: it ends the whole review, for every gate it is for, and keeps
+  what its reviewers finished (a gate whose reviewer had finished some of it is recorded
+  `partial`, one with nothing finished `unavailable`). `ddflow review --detach` prints this
+  command.
 * **What the guard's refusal looks like per agent.** `hooks run pre_tool` exits 0 and prints
   the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
   read from the vendor's documentation and **none was observed to block a live client** by
@@ -1601,8 +1613,8 @@ part that matters.
   not judged as a write.
 * **One hook entry point for every agent**: `ddflow hooks run <event> --harness <id>`,
   where `<event>` is one of the canonical lifecycle events (`session_start`, `prompt`,
-  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `session_end`) and `<id>` is an agent's
-  descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
+  `pre_tool`, `post_tool`, `pre_compact`, `stop`, `subagent_stop`, `session_end`) and `<id>`
+  is an agent's descriptor in `ddflow/harnesses/`. The agent's JSON goes in on stdin and is read in that
   agent's own dialect (Claude's `session_id`, Copilot's `sessionId`, Cursor's
   `conversation_id`, Cline's `taskId`...); the reply is shaped the way that agent's hook
   contract accepts it (plain stdout for Claude Code and Codex, `additionalContext` JSON for

@@ -44,7 +44,7 @@ def _ask_id(text: str) -> str:
     return found.group(1)
 
 
-def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo):
+def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo, monkeypatch):
     run_cli(repo, "init")
     command = ["{python}", "-c", "from pathlib import Path\nPath('recipe-ran').touch()"]
     recipe = json.dumps(command)
@@ -85,7 +85,7 @@ def test_a_pending_request_lists_its_digest_and_answer_form(repo):
     rows = json.loads(out)["approvals_pending"]
     assert [r["id"] for r in rows] == [filed.id]
     assert rows[0]["digest"] == filed.digest
-    assert rows[0]["answer"] == f"ddflow approvals approve {filed.id}"
+    assert rows[0]["answer"] == f"ddflow approvals approve {filed.id} --digest DIGEST"
 
     code, out, err = run_cli(repo, "approvals", "pending")
     assert filed.digest[:12] in out, out

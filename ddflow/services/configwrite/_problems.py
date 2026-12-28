@@ -62,23 +62,34 @@ def _effective(repo: Path, text: str, local: bool):
     return data, cfg
 
 
-#: The sections `approvals.config_guard` compares.
-_GUARDED_SECTIONS = ("gates", "enforce", "approvals", "agent", "hooks", "merge", "review")
+def _committed(repo: Path) -> bool:
+    return config_file(repo).is_file()
 
 
 def _guarded_values(repo: Path, prev: str, text: str, local: bool) -> tuple[dict, dict] | None:
-    """The guarded sections' values in force before and after the edit, judged as `_effective`
+    """Every section's values in force before and after the edit, judged as `_effective`
     judges them, or None when either side does not load (the guard then reads the file alone)."""
 
     def values(candidate: str) -> dict:
-        cfg = _effective(repo, candidate, local)[1]
-        held = {name: asdict(getattr(cfg, name)) for name in _GUARDED_SECTIONS}
+        data, cfg = _effective(repo, candidate, local)
+        held = {name: asdict(getattr(cfg, name)) for name in cfg._sections()}
         # Per kind, the pipeline it RUNS: an override replaces its base, no override is it.
         gates = held["gates"]
         gates["kind_pipelines"] = {
             kind: gates["kind_pipelines"].get(kind, gates[spec.base])
             for kind, spec in KINDS.items()
         }
+        below = (
+            _parsed(config_file(repo).read_text(encoding="utf-8"))
+            if local and _committed(repo)
+            else {}
+        )
+        tables = [t.get("gate") for t in (below, data)]
+        held["gate"] = {}
+        for table in (t for t in tables if isinstance(t, dict)):
+            for gid, spec in table.items():
+                if isinstance(spec, dict):
+                    held["gate"][gid] = {**held["gate"].get(gid, {}), **spec}
         return held
 
     try:
@@ -130,8 +141,11 @@ def _range_refusal(problems: set[tuple[str, str]]) -> str:
     )
 
 
-def _workflow_problems(repo: Path, text: str, *, local: bool = False) -> set[str]:
-    """The workflow problems a given config TEXT would have. Never raises.
+def _workflow_problems(
+    repo: Path, text: str, *, local: bool = False, tree: Path | None = None
+) -> set[str]:
+    """The workflow problems a given config TEXT would have. Never raises. ``tree``: the checkout
+    it is the committed config of, when that is a worktree of ``repo``.
 
     Loaded from the text rather than from disk, so the result can be judged before it
     becomes the state. A text that will not even load has no workflow problems to
@@ -141,7 +155,7 @@ def _workflow_problems(repo: Path, text: str, *, local: bool = False) -> set[str
 
     try:
         data, cfg = _effective(repo, text, local)
-        gates = load_gates(repo, cfg)
+        gates = load_gates(repo, cfg, committed=tree)
         # `load_gates` overlays `[gate.*]` from the FILE, and this text is not on disk
         # yet -- so a gate being defined in the very same call was invisible, and
         # defining `lint` and piping it in one command refused itself for naming an
@@ -192,8 +206,11 @@ def _render_gate_problem(kind: str, gid: str, name: str) -> str:
     return f"[gate.{gid}] has no field {name!r}"
 
 
-def _guarded_human_gates(repo: Path, text: str, *, local: bool = False) -> set[str]:
-    """Human gates that a given config TEXT places in a pipeline. Never raises.
+def _guarded_human_gates(
+    repo: Path, text: str, *, local: bool = False, tree: Path | None = None
+) -> set[str]:
+    """Human gates that a given config TEXT places in a pipeline. Never raises. ``tree``: as for
+    `_workflow_problems`.
 
     Used to refuse an edit that would REMOVE one. Blocking `gate.<id>.human` was not
     enough: `workflow drop plan_approved` took the checkpoint out of the pipeline
@@ -204,7 +221,7 @@ def _guarded_human_gates(repo: Path, text: str, *, local: bool = False) -> set[s
 
     try:
         data, cfg = _effective(repo, text, local)
-        gates = load_gates(repo, cfg)
+        gates = load_gates(repo, cfg, committed=tree)
         WF.apply_gate_table(gates, data.get("gate") or {}, only=("human",))
         # Every `gates.*_pipeline` (gates.pipelined), derived rather than listed: naming
         # task and phase missed `promotion_pipeline` -- where a deploy sign-off belongs.

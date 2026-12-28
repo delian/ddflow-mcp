@@ -109,13 +109,22 @@ def _launch(cfg: Config, work: Path, folder: Path, spec: SP.Spec) -> Started:
     """The start itself, under the lane's start lock."""
     if running(work) is not None:
         return Started(False, f"lane {spec.lane} already has a running pty supervisor", work=work)
-    for stale in (SP.STATE, SP.SOCKET):
-        (folder / stale).unlink(missing_ok=True)
+    # The socket stays: a live supervisor whose state is gone would miss it and end its lane. The
+    # listener of the new one replaces a dead one's.
+    (folder / SP.STATE).unlink(missing_ok=True)
     path = SP.write_spec(work, spec)
     plan = UNIT.plan(cfg, owner=spec.owner or spec.lane, item=spec.lane)
     if plan.refusal:
         return Started(False, plan.refusal, work=work)
-    cmd = [*plan.argv, sys.executable, "-m", "ddflow.services.ptysup", str(path), "--daemonize"]
+    cmd = [
+        *plan.argv,
+        sys.executable,
+        "-P",
+        "-m",
+        "ddflow.services.ptysup",
+        str(path),
+        "--daemonize",
+    ]
     unit = plan.evidence()
     if plan.fallback:
         unit["fallback"] = plan.fallback

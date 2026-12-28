@@ -206,6 +206,7 @@
     "scope": ["str"],
     "score": ["float"],
     "severity": ["str"],
+    "suite_run": ["dict"],
     "summary": ["str"],
     "tags": ["list"],
     "title": ["str"]
@@ -229,6 +230,26 @@
   },
   "bug.reported_upstream": {
    "fields": {},
+   "v": 1
+  },
+  "bug.run_passed": {
+   "fields": {
+    "failed_run": ["str"],
+    "failed_sha": ["str"],
+    "reopened_at": ["str"],
+    "run": ["str"],
+    "sha": ["str"]
+   },
+   "v": 1
+  },
+  "bug.stopped_failing": {
+   "fields": {
+    "failed_run": ["str"],
+    "failed_sha": ["str"],
+    "passed_sha": ["str"],
+    "reopened_at": ["str"],
+    "runs": ["list"]
+   },
    "v": 1
   },
   "bug.tagged": {
@@ -1294,6 +1315,7 @@
     "action": ["dict"],
     "cadence": ["dict"],
     "concurrency_group": ["str"],
+    "due": ["dict"],
     "enabled": ["bool"],
     "expires_at": ["str"],
     "grace_s": ["int"],
@@ -1344,6 +1366,14 @@
   "schedule.removed": {
    "fields": {
     "reason": ["str"]
+   },
+   "v": 1
+  },
+  "schedule.seen": {
+   "fields": {
+    "digest": ["str"],
+    "due": ["dict"],
+    "now": ["float"]
    },
    "v": 1
   },

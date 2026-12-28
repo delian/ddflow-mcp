@@ -14,6 +14,7 @@ from ...services import reviewer_trust as RT
 from ...services.gates import measured as GR
 from ...services.gates.failed_review import _cleared_after_delta
 from ...services.gates.review_author import _author_identity
+from ...services.review import lens as LENS
 from ..gates import item_tree
 
 PROGRESS_EVERY_S = 60
@@ -388,18 +389,18 @@ def _blocking_findings(
     results, it, gate: str, converging: bool, cfg, author_model: str = ""
 ) -> tuple[list, list, bool]:
     """(blocking, discounted, converged_round) for this round -- the findings that keep the
-    gate open, the findings a same-family/unrecognized reviewer raised that do NOT, and
+    gate open, the findings a reviewer of the author's own family raised that do NOT, and
     whether this is a converged full re-review; computed in ONE place so the caller can name
     the reviewer that found a blocking finding and `_gate_outcome` shares this round's
     ``converged_round`` with it (bug B3113b1f522: one prior/converged value, not two drifted
     copies). ``converged_round`` is False when this round raised no finding.
 
     ``discounted`` is the rubric of bug B7dbf432caa: a finding raised only by a reviewer of
-    the author's OWN family (or one whose family cannot be told, which ``review_tier`` calls
-    "establishes nothing") is not independent evidence, so when a cross-family reviewer came
-    back clean (``_cross_family_clean``) those findings are recorded but do not hold the
-    pass open -- otherwise the author's own family would veto a clean cross-family review
-    forever by never converging to a clean delta round."""
+    the author's OWN family is not independent evidence, so when a cross-family reviewer came
+    back clean (``_cross_family_clean``) those findings are recorded but do not hold the pass
+    open -- otherwise the author's own family would veto a clean cross-family review forever by
+    never converging to a clean delta round. A reviewer whose family cannot be told is not shown
+    to be the author's, so its findings block (B4e4f93646a; operator, Qe6ded0c7a2)."""
     heard = [r for r in results if getattr(r, "status", None) in _HEARD]
     author_fam = _author_single_family(cfg, author_model)
     cross_clean = _cross_family_clean(heard, cfg, author_fam)
@@ -409,8 +410,7 @@ def _blocking_findings(
         fs = list(getattr(r, "findings", []) or [])
         if not fs:
             continue
-        is_cross = bool(_rev_family(r, cfg)) and _rev_family(r, cfg) != author_fam
-        if cross_clean and not is_cross:
+        if cross_clean and _rev_family(r, cfg) == author_fam:
             discounted.extend(fs)
         else:
             found.extend(fs)
@@ -502,7 +502,7 @@ def _gate_outcome(  # noqa: PLR0913 -- the identifying pass + results + item + c
         if malformed:
             extra["malformed_findings"] = len(malformed)
         say(
-            f"→ {len(discounted)} finding(s) from a same-family/unrecognized reviewer "
+            f"→ {len(discounted)} finding(s) from a reviewer of the author's family "
             "recorded but not blocking: a cross-family reviewer passed clean"
         )
         return "passed", extra
@@ -532,8 +532,10 @@ def _gate_outcome(  # noqa: PLR0913 -- the identifying pass + results + item + c
 def _panel_evidence(results, root) -> dict[str, Any]:
     """What a review record carries about its whole panel (`_record_review` writes it): the
     distinct families (`reviewer_families`, the older form readers still accept) and each
-    member with its entry digest (`reviewer_panel`, B28cca10042)."""
+    member with its entry digest (`reviewer_panel`, B28cca10042), and what each was asked and
+    answered (`review_sources`, Bf9a9fe4848)."""
     return {
         "reviewer_families": _reviewer_families_of(results),
         "reviewer_panel": _reviewer_panel_of(results, lambda name: RT.digest_of(root, name)),
+        "review_sources": LENS.sources([r for r in results or [] if r.status in _HEARD]),
     }

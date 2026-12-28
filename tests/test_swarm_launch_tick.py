@@ -10,6 +10,7 @@ gated on ``[swarm] launch_enabled`` (off by default), and starts a lane only thr
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
 from ddflow.config import Config
 from ddflow.services.ticks import TickCtx, registered
@@ -66,6 +67,8 @@ def test_launch_due_starts_the_first_idle_approved_lane(monkeypatch):
             return []
 
     class _State:
+        items: ClassVar[dict] = {}
+
         def active_leases(self, *_a, **_k):
             return {}  # no lane holds an item
 
@@ -81,7 +84,7 @@ def test_launch_due_starts_the_first_idle_approved_lane(monkeypatch):
 
     monkeypatch.setattr(P, "_load", lambda repo, agent="": (_Log(), cfg, _State()))
     monkeypatch.setattr(P, "plan_for_offer", lambda *a, **k: object())
-    monkeypatch.setattr(P.FL, "limit_for", lambda *a, **k: _Reason())
+    monkeypatch.setattr(P, "limit_now", lambda *a, **k: _Reason())
     monkeypatch.setattr(P, "caps", lambda *a, **k: object())
     monkeypatch.setattr(P, "_candidates", lambda *a, **k: ["A-1"])
     monkeypatch.setattr(P, "_slots", lambda *a, **k: P.D.Slots(0, 1))
@@ -114,6 +117,8 @@ def test_a_refused_lane_does_not_block_the_next_lane(monkeypatch):
             return []
 
     class _State:
+        items: ClassVar[dict] = {}
+
         def active_leases(self, *_a, **_k):
             return {}
 
@@ -131,7 +136,7 @@ def test_a_refused_lane_does_not_block_the_next_lane(monkeypatch):
 
     monkeypatch.setattr(P, "_load", lambda repo, agent="": (_Log(), cfg, _State()))
     monkeypatch.setattr(P, "plan_for_offer", lambda *a, **k: object())
-    monkeypatch.setattr(P.FL, "limit_for", lambda *a, **k: _Reason())
+    monkeypatch.setattr(P, "limit_now", lambda *a, **k: _Reason())
     monkeypatch.setattr(P, "caps", lambda *a, **k: object())
     monkeypatch.setattr(P, "_candidates", lambda *a, **k: ["A-1"])
     monkeypatch.setattr(P, "_slots", lambda *a, **k: P.D.Slots(0, 1))

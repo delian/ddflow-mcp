@@ -24,7 +24,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from ..api import cap_blas_threads
+from ..api import cap_blas_threads, deleted_cwd
 from ..api import items as A_ITEMS
 from ..api import loops as _loops
 from ..api import progress as _progress
@@ -38,8 +38,16 @@ from ..config_sections._layers import tolerating_conflicts
 from ..core import clock
 from ..core import progress as PR
 from ..core.model import fold
+from . import oneshot
 from .cli_commands import cmd_approve, cmd_item_update, cmd_loops, cmd_progress
-from .cli_parser import _remember_command, answer, build_parser, parse
+from .cli_parser import (
+    _remember_command,
+    answer,
+    approval_noted,
+    build_parser,
+    from_deleted_cwd,
+    parse,
+)
 from .cli_pipe import PIPE_CLOSED, run_quietly
 from .commands.hook_run import refused_without_context
 from .commands.setup import _hook_stdin
@@ -86,9 +94,11 @@ CONFLICT_SAFE = {("doctor",), ("help",)}
 def main(argv: list[str] | None = None, *, parser: argparse.ArgumentParser | None = None) -> int:
     """Run the CLI. A reader that stops reading (`ddflow list task | head -1`) is normal
     shell use: it ends quietly with `PIPE_CLOSED`, not with a traceback (B9834dabc40).
-    ``parser``: the one `cli_parser.main` built, and checked ``argv`` with, in this process."""
+    ``parser``: the one `cli_parser.read` built, and checked ``argv`` with, in this process."""
     cap_blas_threads()
-    return run_quietly(lambda args: _main(args) if parser is None else _go(args, parser), argv)
+    typed = list(sys.argv[1:] if argv is None else argv)
+    with approval_noted(typed):
+        return run_quietly(lambda args: _main(args) if parser is None else _go(args, parser), argv)
 
 
 def _guard_foreign_launch() -> int:
@@ -101,6 +111,9 @@ def _guard_foreign_launch() -> int:
 
 
 def _main(argv: list[str] | None = None) -> int:
+    # Before anything else: the guard below and half the commands ask for the working directory.
+    if deleted_cwd.gone() and (code := from_deleted_cwd(argv)) != OK:
+        return code
     guarded = _guard_foreign_launch()
     if guarded != OK:
         return guarded
@@ -113,6 +126,7 @@ def _go(argv: list[str] | None, parser: argparse.ArgumentParser) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
+    oneshot.begin(parsed_path(args), getattr(args, "hook_event", "") or "")
     with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
         try:
             ctx = Ctx(args)

@@ -34,7 +34,7 @@ def _entry_of(repo: Path, agent: str) -> REG.Entry | None:
 
 def _stopped(repo: Path, st, log, e: REG.Entry) -> str | None:
     """How ``e``'s last run ended, when it has ended and its item is still open; else None."""
-    if e.state not in (REG.ENDED, REG.FAILED) or REG.live(e, CLOCK.wall()):
+    if not REG.settled(e) or REG.live(e, CLOCK.wall()):
         return None
     item = st.items.get(e.item)
     if item is None or not item.is_work or item.terminal:
@@ -69,7 +69,7 @@ def _wake_lane(repo: Path, cfg, st, log, who: str) -> str:
     """Resume the ended lane ``who`` writes as if it has not seen an outcome; "" when there is
     nothing to say."""
     messages = _unseen(repo, cfg, who)
-    late = W.unsent(repo, W.owed(st, cfg, agent=who))
+    late = W.unsent(repo, W.owed(st, cfg, agent=who), st, cfg)
     if not (messages or late):
         return ""
     e = _entry_of(repo, who)

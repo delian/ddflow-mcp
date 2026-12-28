@@ -633,7 +633,7 @@
   ],
   2,
   "",
-  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json]\n              [--allow-older-version] [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}\n              ...\nddflow: error: unrecognized arguments: --item T1\n"
+  "usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json]\n              [--allow-older-version] [--reason SKEW_REASON] [--version]\n              {init,phase,task,split,resolve,update,batch,rename,chore,agent-settings,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}\n              ...\nddflow: error: unrecognized arguments: --item T1\n"
  ],
  [
   [
@@ -850,9 +850,9 @@
    "merge",
    "T3"
   ],
-  3,
-  "{\n  \"refusal\": {\n    \"reason\": \"T3 was claimed without a worktree, so it has no branch of its own. Name the branch that holds its commits -- `ddflow merge T3 --branch <branch>` -- or run merge from the worktree it was worked in.\",\n    \"outcome\": \"refused\",\n    \"exit\": 3\n  },\n  \"schema\": \"merge@1\"\n}\n",
-  "T3 was claimed without a worktree, so it has no branch of its own. Name the branch that holds its commits -- `ddflow merge T3 --branch <branch>` -- or run merge from the worktree it was worked in.\n"
+  2,
+  "{\n  \"refusal\": {\n    \"reason\": \"T3 is already merged into main as <hex>: nothing to merge. What is left is `ddflow complete T3` (`ddflow gate status T3` shows what it still needs). To land another branch for it, name that with --branch.\",\n    \"outcome\": \"nothing\",\n    \"exit\": 2\n  },\n  \"schema\": \"merge@1\"\n}\n",
+  "T3 is already merged into main as <hex>: nothing to merge. What is left is `ddflow complete T3` (`ddflow gate status T3` shows what it still needs). To land another branch for it, name that with --branch.\n"
  ],
  [
   [

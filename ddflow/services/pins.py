@@ -45,7 +45,7 @@ from .cmdrunner import TIMEOUT, CommandRunner, Declared
 from .gateenv import REPO_VARS, without_git_identity
 from .install_info import FOREIGN_LAUNCH_REFUSAL
 from .pins_conflict import apply as apply_settled
-from .pins_conflict import settle_files, take_side
+from .pins_conflict import as_written, settle_files, take_side
 
 
 @dataclass(frozen=True)
@@ -204,7 +204,7 @@ def _run(
     re-record what it is checking."""
     # Not the caller's git repository: run by the post-merge hook this inherits GIT_DIR and
     # GIT_INDEX_FILE, and the tests it runs then commit "init" to the worktree (B683c75d7b3).
-    env = {k: v for k, v in without_git_identity().items() if k not in REPO_VARS}
+    env = {k: v for k, v in without_git_identity(repo).items() if k not in REPO_VARS}
     env.pop(ROUTE_ENV, None)
     env.update({**dict(r.env), ROUTE_ENV: "1"} if write else {})
     if not write:
@@ -245,7 +245,7 @@ def _tail(c: P.Captured) -> str:
     return text[-1500:] if c.error is None else f"{c.error}"
 
 
-def regenerate(
+def regenerate(  # noqa: PLR0913 -- one keyword for each way of running it
     repo: Path,
     cfg: Config,
     *,
@@ -257,6 +257,7 @@ def regenerate(
     after_merge: bool = False,
     bounded: bool = False,
     spend: Callable[[], str] | None = None,
+    alone: bool = False,
 ) -> Report:
     """Check every pin (or `only`), and unless `check`, re-record the stale ones.
 
@@ -274,7 +275,9 @@ def regenerate(
     ``spend`` (a callback returning "" once it has spent the caller's single-use approval, else
     the refusal) runs INSIDE the lock, after a stale recipe was found and before any recipe
     re-records: the use is spent only once the caller may re-record, and a run refused at the
-    lock never reaches it (B91ec37faa1)."""
+    lock never reaches it (B91ec37faa1).
+
+    ``alone``: nobody else knows this tree (the throwaway one of a ci run), so no lock is taken."""
     rep = Report()
     if os.environ.get("PYTEST_XDIST_WORKER"):
         rep.problem = (
@@ -307,7 +310,7 @@ def regenerate(
     soft = after_merge or bounded
     held = contextlib.ExitStack()
     try:
-        held.enter_context(_exclusive(repo, write=not check))
+        held.enter_context(_exclusive(repo, write=not check and not alone))
     except LockTimeout:
         why = "another pins regeneration is running in this tree; nothing was run"
         rep.pins.extend(PinState(r.name, r.files, unavailable=why) for r in chosen)
@@ -614,7 +617,7 @@ def _decided_by_generators(
     owners = [r for r in chosen if s.file is not None and _owns(r, s.path)]
     if not owners or s.file is None:
         return False
-    original = s.file.read_text("utf-8")
+    original = as_written(s.file)
     result: dict[str, str] = {}
     snaps = [(r, _snapshot(repo, r)) for r in owners]
 
@@ -632,7 +635,7 @@ def _decided_by_generators(
             if _run(repo, r.regen, r, limit, write=True, tick=tick).returncode != 0:
                 put_back()
                 return False
-        result[side] = s.file.read_text("utf-8")
+        result[side] = as_written(s.file)
     if result["ours"] == result["theirs"]:
         replace_text(s.file, result["ours"])
         return True

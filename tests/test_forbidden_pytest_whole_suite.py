@@ -108,8 +108,9 @@ def test_a_pytest_with_no_target_is_refused(cmd):
     r = _check(cmd)
     assert r is not None, f"{cmd!r} would run the whole suite and was let through"
     msg = r.message()
-    assert "whole suite" in msg.lower() and "ddflow ci run" in msg and "gate run" in msg, msg
-    assert "DDFLOW_HOOKS_ALLOW=pytest" in msg and "pytest tests/" in msg, msg
+    assert "whole suite" in msg.lower() and "ddflow tests --item" in msg and "gate run" in msg, msg
+    # nor how to run it all the same: a lane read that as leave to (Bccb3adbd24)
+    assert "DDFLOW_HOOKS_ALLOW" not in msg and "pytest tests/" not in msg, msg
 
 
 @pytest.mark.parametrize("cmd", ALLOWED)
@@ -145,5 +146,5 @@ def test_the_pre_tool_hook_denies_a_target_less_pytest_and_lets_an_explicit_one_
 
     denied = verdict('pytest "${files[@]}"')
     assert denied["permissionDecision"] == "deny", denied
-    assert "ddflow ci run" in denied["permissionDecisionReason"], denied
+    assert "ddflow tests --item" in denied["permissionDecisionReason"], denied
     assert verdict("uv run pytest tests/ -q -n 4").get("permissionDecision") != "deny"

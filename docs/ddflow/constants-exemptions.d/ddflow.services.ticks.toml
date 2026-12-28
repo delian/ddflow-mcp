@@ -3,3 +3,4 @@
 
 [exempt]
 "ddflow/services/ticks.py:LOCK_WAIT_S" = 'internal timing of a lock or poll loop (tested contract of the lock itself), not a workload setting'
+"ddflow/services/ticks.py:STOP_GRACE_S" = 'internal timing: how long a tick already cut gets to reach its next check; the budget itself is each tick own'

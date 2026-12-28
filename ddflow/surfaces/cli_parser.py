@@ -13,17 +13,18 @@ import argparse
 import contextlib
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from importlib import import_module
 from pathlib import Path
 
+from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
-from ..api.identity import token_presented
+from ..api.identity import note_approval_route, token_presented
 from ..config import Config
 from ..config_sections._layers import tolerating_conflicts
-from ..core import light_start
 from ..core.outcome import EXIT_NAMES, INTERRUPTED, NOTHING, OK, REFUSED, exit_for
+from ..core.redact import PRIVATE_LEFT_OUT, noting_private
 from .cli_pipe import run_quietly
 from .commands.help_page import print_help
 from .exemptions import COVERING_TOOLS, ROUTED_PATHS
@@ -148,6 +149,24 @@ def _cli_vocabulary(parser: argparse.ArgumentParser) -> tuple[set[str], set[str]
     return verbs, flags
 
 
+def named_project(args: argparse.Namespace) -> str:
+    """The project the caller named with `--repo` or DDFLOW_REPO, "" for none."""
+    return getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or ""
+
+
+@contextlib.contextmanager
+def approval_noted(typed: list[str]) -> Iterator[None]:
+    """Whether this command line gives `--approval`, for as long as the command runs. Read off the
+    words, before any config is loaded: an EMPTY value or a shortened spelling (`--appro=`) is the
+    flag all the same."""
+    words = (word.split("=", 1)[0] for word in typed)
+    note_approval_route(any(len(w) > len("--a") and "--approval".startswith(w) for w in words))
+    try:
+        yield
+    finally:
+        note_approval_route(False)  # `--approval` marks its own command only
+
+
 def parse(
     parser: argparse.ArgumentParser, typed: list[str], argv: list[str] | None
 ) -> argparse.Namespace:
@@ -161,6 +180,18 @@ def parse(
         if exc.code == NOTHING and "--json" in typed:
             emit_json(refusal_body(NOTHING, "usage error", EXIT_NAMES.get(NOTHING, "failed")))
         raise
+
+
+def from_deleted_cwd(argv: list[str] | None) -> int:
+    """Settle a working directory that is gone (`api.deleted_cwd`): OK to go on, else the refusal."""
+    args = parse(build_parser(), list(sys.argv[1:] if argv is None else argv), argv)
+    why = deleted_cwd.leave(named_project(args))
+    if not why:
+        return OK
+    print(f"ddflow: {why}", file=sys.stderr)
+    if getattr(args, "json", False):
+        emit_json(refusal_body(NOTHING, why, EXIT_NAMES.get(NOTHING, "failed")))
+    return NOTHING
 
 
 def answer(
@@ -182,9 +213,9 @@ def answer(
     # The schema every object body of this run is tagged with (D-compat-json-views).
     tagged = set_command(
         command_for_path(parsed_path(args), ROUTED_PATHS, COVERING_TOOLS, args),
-        getattr(args, "repo", None) or os.environ.get("DDFLOW_REPO") or Path.cwd(),
+        named_project(args) or Path.cwd(),
     )
-    with remembered_streams() as (out, said):
+    with remembered_streams() as (out, said), noting_private() as left_out:
         try:
             code = run(args)
         except BaseException as exc:
@@ -202,6 +233,8 @@ def answer(
         # nothing to do without printing one still answers the reason (Bac9d773a44).
         if getattr(args, "json", False) and code != 0 and not out.wrote:
             emit_json(refusal_body(code, said.text, EXIT_NAMES.get(code, "failed")))
+        if left_out:  # a write stripped a `<private>` span and the command did not say so
+            print(f"ddflow: {PRIVATE_LEFT_OUT}", file=sys.stderr)
         _remember_command(args, typed, code, said.text, verbs, flags)
         reset_command(tagged)
         return code
@@ -262,6 +295,8 @@ def _repo(args: argparse.Namespace) -> Path:
 
 def _light(typed: list[str]) -> int | argparse.ArgumentParser:
     """The exit of a command line that ends here, or the parser for `cli.main` to go on with."""
+    if deleted_cwd.gone() and (code := from_deleted_cwd(typed)) != OK:
+        return code
     guarded = guard_foreign_launch()
     if guarded != OK:
         return guarded
@@ -278,9 +313,9 @@ def _light(typed: list[str]) -> int | argparse.ArgumentParser:
     )
 
 
-def main(typed: list[str]) -> int:
-    """The console script, in the light start `startup.main` began: what ends here, or `cli.main` for
-    every command that acts."""
+def read(typed: list[str]) -> int | argparse.ArgumentParser:
+    """The console script in the light start `startup.main` began: the exit of what ends here, or the
+    parser for `cli.main`, for every command that acts."""
     ready: list[argparse.ArgumentParser] = []
 
     def light(argv: list[str] | None) -> int:
@@ -290,8 +325,6 @@ def main(typed: list[str]) -> int:
         ready.append(got)
         return OK
 
-    code = run_quietly(light, typed)
-    if not ready:
-        return code
-    light_start.full()
-    return import_module("ddflow.surfaces.cli").main(typed, parser=ready[0])
+    with approval_noted(typed):
+        code = run_quietly(light, typed)
+    return ready[0] if ready else code

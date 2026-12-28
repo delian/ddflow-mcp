@@ -103,6 +103,7 @@ if not light_start.light:
         version_show,
     )
     from .gates import Evidence as GateEvidence
+    from .gates import cancel as gate_cancel
     from .gates import list_gates as gate_list
     from .gates import record as gate_record
     from .gates import run as gate_run
@@ -131,6 +132,7 @@ if not light_start.light:
         bug_fixed,
         bug_found,
         bug_invalid,
+        bug_stopped_failing,
         bug_tag,
         dedupe_bugs,
         dupes,
@@ -144,6 +146,7 @@ if not light_start.light:
         memory_forget,
         memory_list,
         recall,
+        redact_recorded,
         research_add,
         session_adopt_orphans,
         session_decline,
@@ -306,6 +309,7 @@ __all__ = [
     "bug_fixed",
     "bug_found",
     "bug_invalid",
+    "bug_stopped_failing",
     "bug_tag",
     "cadence",
     "cap_blas_threads",
@@ -345,6 +349,7 @@ __all__ = [
     "first_call_preamble",
     "flow_choose",
     "flow_show",
+    "gate_cancel",
     "gate_list",
     "gate_record",
     "gate_run",
@@ -419,6 +424,7 @@ __all__ = [
     "record_resource_listing",
     "record_resource_read",
     "recover",
+    "redact_recorded",
     "refuse_local_from_worktree",
     "refuse_sweep_args",
     "release_item",

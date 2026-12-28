@@ -1,0 +1,2 @@
+bytes = 1885
+reason = "size test workers within the CPU quota and read ancestor cgroup limits"

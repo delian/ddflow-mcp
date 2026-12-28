@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.config import Config
@@ -33,6 +34,7 @@ def _a_person(monkeypatch):
 def proj(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")
+    open_window(repo)
     return repo
 
 

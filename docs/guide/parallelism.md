@@ -361,6 +361,13 @@ never left mid-merge (`doctor` flags one that was left, with the `git merge --ab
 clears it). A branch with nothing ahead of its target is refused — it would record the item
 merged with nothing landed — unless `--allow-empty`.
 
+Where the installed ddflow runs from that checkout, a command that starts while a merge writes it can
+load modules of two versions. It then says that ddflow's own code is being updated and exits 2 ("could
+not run"): run it again a few seconds later. The same error with no file of ddflow written in the last
+seconds is a fault in the code and shows its traceback; a hook keeps its exit code 1. Two versions that
+happen to fit together are not noticed, nor is an error in the few modules loaded before the command
+itself starts.
+
 A second agent is refused, and told what to take instead:
 
 ```console
@@ -444,7 +451,16 @@ footer, listed by `ddflow lanes --all`; the table is cut at `[output].max_rows` 
 footer, working lanes first); `stopped (done)`, `stopped (session ended, item unfinished)` and
 `stopped (reason unknown)`. The last is what a lapsed lease with no `session.ended` reads:
 the log does not say whether the context ran out or the process died, and `lanes` does not
-guess. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
+guess. A lane is `working`, not stopped, while it does something although its lease ran out or its
+session ended: work it wrote within the stale time (after an ended session only what an agent starts,
+not the outcome of a gate left running), or a process recorded for its item that still runs. After a
+run end that its supervisor recorded, only what started later counts. The detail then names the
+command that renews the lease. `--watch` redraws when the log changes or every `lanes.watch_interval_s`.
+
+In the `--json` and MCP form of these views a waiting lane carries the blocked items as `stalls`,
+`[output].max_rows` rows shared by all waiting lanes, but at least one for each (one of every
+blocking lane first); `stalls_total`
+is the full count, and `ddflow lanes --all` lifts the cap unless `[output].allow_full` is false.
 
 `ddflow lanes fleet` is the durable registry: every agent the log has seen, past the lane
 window, with role, harness, model, items, lease and last stop reason, classed `failed`,
@@ -562,7 +578,7 @@ The shipped marks (decisions D-adaptive-flow-accepted and D-unify 8); `high` shr
 
 | Signal | `low` | `high` | `critical` | In words |
 |---|---|---|---|---|
-| `load_per_core` | 0.15 | 0.75 | -- | load average per core |
+| `load_per_core` | 0.15 | 0.75 | -- | load average per usable core (the cgroup quota, else the affinity, else the cpus) |
 | `memory_pressure` | 0.75 | 0.85 | 0.95 | free memory under 15% shrinks, under 5% pauses |
 | `disk_pressure` | 0.85 | 0.90 | 0.97 | free disk under 10% shrinks, under 3% pauses |
 | `reviewer_latency_ratio` | 1.5 | 2.0 | -- | reviews taking over twice the project's usual time shrink |

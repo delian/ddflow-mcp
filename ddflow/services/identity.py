@@ -45,9 +45,11 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config, env_judged_by, settle_env
@@ -177,16 +179,32 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     return AgentId(default_agent_id(root), "derived")
 
 
-#: Whether this CLI invocation resolves the lane-tree rule. Every invocation sets it (`Ctx`), so
-#: nothing leaks from one in-process command to the next. A command that ENDS the caller's own
-#: hold (`stop`, `pause`, `release`) turns it off: standing in a lane's tree must not make the
-#: caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` still applies.
+#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
+#: lane's tree names the holder for every other command; for these the caller keeps the
+#: tree-derived identity, which holds nothing unless the claim itself was made without a name: then
+#: the unnamed caller IS the recorded holder, and may end its own claim. The CLI (`Ctx`) and the MCP server both read it.
+ENDS_A_HOLD = frozenset({"stop", "pause", "release"})
+
+#: Whether this call resolves the lane-tree rule. Every CLI invocation sets it (`Ctx`) and every
+#: MCP call holds it for itself (`tree_identity`), so nothing leaks from one in-process command
+#: to the next. A command of `ENDS_A_HOLD` turns it off: standing in a lane's tree must not make
+#: the caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` applies.
 _TREE_RULE: ContextVar[bool] = ContextVar("ddflow_tree_identity_rule", default=True)
 
 
 def allow_tree_identity(allowed: bool) -> None:
     """Decide, for the rest of this CLI invocation, whether the lane-tree rule applies."""
     _TREE_RULE.set(allowed)
+
+
+@contextmanager
+def tree_identity(command: str) -> Iterator[None]:
+    """The lane-tree rule as ``command`` has it, for the calls made inside: one MCP tool call."""
+    token = _TREE_RULE.set(command not in ENDS_A_HOLD)
+    try:
+        yield
+    finally:
+        _TREE_RULE.reset(token)
 
 
 def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
@@ -336,6 +354,24 @@ def _named_marker(requested_agent: str) -> str:
     return ""
 
 
+@lru_cache(maxsize=8)  # a parent's start environment never changes
+def _marked_above(parent: int) -> str:
+    found = PROC.marked_ancestor(parent, ("DDFLOW_AGENT", *HARNESS_MARKERS))
+    if not found:
+        return ""
+    return (
+        f"{found[1]} is set in a parent process (pid {found[0]}): a shell whose own markers were "
+        "removed is still an agent's"
+    )
+
+
+def _ancestor_marker() -> str:
+    """Why a marker-free process is still an agent's: a process above it carries a marker, which
+    ``env -i`` or ``unset`` cannot take away (operator, Qd56fd8b120). The walk has no bound a
+    caller could set: no environment variable, file or interpreter attribute."""
+    return _marked_above(PROC.parent_pid())
+
+
 def _marker(requested_agent: str) -> str:
     if requested_agent and (why := _named_marker(requested_agent)):
         return why
@@ -344,18 +380,41 @@ def _marker(requested_agent: str) -> str:
     for var in HARNESS_MARKERS:
         if os.environ.get(var):
             return f"{var} is set (an agent harness's shell)"
+    if why := _ancestor_marker():
+        return why
     # Last: the more specific marker names the agent; this is the one that cannot be unset.
     return "the MCP surface" if _MCP_CALL.get() else ""
 
 
-def agent_marker(requested_agent: str = "") -> str:
-    """Why this invocation is not the operator's, or ``""`` when nothing says so.
+#: Whether this CLI invocation gave `--approval`, with any value (`note_approval_route`).
+_APPROVAL_ROUTE: ContextVar[bool] = ContextVar("ddflow_approval_route", default=False)
 
-    A verified token decides first, whatever else is set: its role is the operator's or it is
+
+def note_approval_route(given: bool) -> None:
+    """The CLI says whether this invocation gave ``--approval``. That is an agent's route
+    (ask a person, or spend their answer), never a person's own act: a call that gives it is judged
+    as an agent's, so ``--approval request`` only ever files a request. Without this a process with
+    no marker (``env -i``) was taken for a person, the flag was dropped and the act was GRANTED
+    (B-approve-request-grants-without-marker)."""
+    _APPROVAL_ROUTE.set(given)
+
+
+def _route_marker() -> str:
+    return "--approval was given (an agent's route)" if _APPROVAL_ROUTE.get() else ""
+
+
+def agent_marker(requested_agent: str = "") -> str:
+    """Why this invocation is not the operator's, or ``""`` when nothing says so. In order: a given
+    ``--approval`` (`note_approval_route`), then a token, then the markers.
+
+    A verified token decides next, whatever else is set: its role is the operator's or it is
     not. Without one: an explicit `--agent`, `DDFLOW_AGENT`, or a harness's own marker. A person
-    at their own terminal sets none of them; an agent that unsets all three is the shell edit
-    the decision accepts it cannot stop, unless `[agent].require_operator_token` asks for proof.
+    at their own terminal sets none of them; a shell that unsets all three is still an agent's
+    when a parent process carries a marker (`_ancestor_marker`). What is left (a process detached
+    from the agent's tree) is stopped only by `[agent].require_operator_token`.
     """
+    if route := _route_marker():
+        return route
     if (proof := _CREDENTIAL.get()) is not None:
         return "" if proof.operator else f"token {proof.name}, role {proof.role}"
     if why := _marker(requested_agent):
@@ -366,7 +425,11 @@ def agent_marker(requested_agent: str = "") -> str:
 def lacks_only_proof(requested_agent: str = "") -> bool:
     """`agent_marker` refuses this call for the missing operator token alone: no marker says
     it is an agent's, so it may mint the first operator token."""
-    return _CREDENTIAL.get() is None and _PROOF_REQUIRED.get() and not _marker(requested_agent)
+    return (
+        _CREDENTIAL.get() is None
+        and _PROOF_REQUIRED.get()
+        and not (_route_marker() or _marker(requested_agent))
+    )
 
 
 def is_agent(requested_agent: str = "", via_mcp: bool = False) -> str:

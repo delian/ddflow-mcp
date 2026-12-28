@@ -24,6 +24,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock
 from ..core import jobwhen as JW
 from ..core import outcome as O
+from ..core import schedule_fields as SF
 from ..core import schedule_spec as SS
 from ..core.cli_words import WHEN_FORM
 from ..core.model import SCHEDULE_FIELDS, Schedule
@@ -240,13 +241,19 @@ def schedule_define(
     job, errors = SV.build(jid, dict(spec), author=author)
     if job is None:
         return O.failed("schedule.defined", f"{jid}: " + "; ".join(errors), id=jid, errors=errors)
-    log, _cfg, _st, defs = _defs(repo, agent)
+    log, _cfg, st, defs = _defs(repo, agent)
+    cur = st.schedules.get(jid)
     refusal = _graph_refusal("schedule.defined", jid, defs, job)
     if refusal is not None:
         return refusal
     data = {name: getattr(job, name) for name in SCHEDULE_FIELDS if name in spec}
     if author == "agent":
         data["enabled"] = False  # an agent proposes; a person enables (SJ-fields)
+    now = CLOCK.wall()
+    after = Schedule(**{**asdict(job), "enabled": bool(data.get("enabled", job.enabled))})
+    restarts = SF.starts_clock(cur, after)
+    if restarts and (due := SP.due_of(after, now)):
+        data["due"] = due
     log.append("schedule.defined", jid, data)
     shadowed = defs.jobs.get(jid)
     return O.ok(
@@ -254,7 +261,8 @@ def schedule_define(
         id=jid,
         replaced=bool(shadowed and shadowed.source == SV.SOURCE_LOG),
         shadows=[shadowed.source] if shadowed and shadowed.source != SV.SOURCE_LOG else [],
-        **SP.preview_job(job, CLOCK.wall()),  # the next fire times in the job zone and UTC
+        # the next fire times in the job zone and UTC, counted from when the job's clock started
+        **SP.preview_job(job, now, created=now if restarts else JD.clock_start(st, jid)),
         **_when_echo(job),  # the condition as it was understood
     )
 
@@ -282,12 +290,15 @@ def schedule_update(
     refusal = _graph_refusal("schedule.updated", jid, defs, job)
     if refusal is not None:
         return refusal
-    log.append("schedule.updated", jid, changed)
+    now = CLOCK.wall()
+    restarts = SF.starts_clock(cur, job)
+    due = SP.due_of(job, now) if restarts else {}
+    log.append("schedule.updated", jid, {**changed, **({"due": due} if due else {})})
     return O.ok(
         "schedule.updated",
         id=jid,
         changed=sorted(changed),
-        **SP.preview_job(job, CLOCK.wall()),
+        **SP.preview_job(job, now, created=now if restarts else JD.clock_start(st, jid)),
         **_when_echo(job),
     )
 
@@ -432,6 +443,15 @@ def trigger_evaluate(
     if not decisions:
         return O.nothing("trigger.evaluated", "no trigger condition is met", **data)
     return O.ok("trigger.evaluated", **data)
+
+
+def triggers_idle(repo: Path, cfg, st, events: list, now: str) -> bool:
+    """Would a quiet `trigger_evaluate` at ``now`` decide nothing, judged from a load somebody
+    already made? Read-only. A quiet pass says nothing of a trigger file that does not load."""
+    trigs, _errors = TR.load(repo, SV.definitions(repo, cfg, st).jobs)
+    if (at := TR.ts(now)) is None:
+        return False
+    return not TR.evaluate(st, events, trigs, at, max_per_hour=cfg.triggers.max_fires_per_hour)
 
 
 def _apply(log, cfg, st, defs, trigs, decisions, at, errors) -> None:

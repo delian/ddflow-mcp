@@ -5,13 +5,14 @@ Stdlib only. The reader hands every frame to the shim and reports the child's ex
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import threading
 from collections.abc import Mapping
 from typing import Any, Protocol
 
 from . import proto as WP
-from .stale import scan
+from .stale import Source
 from .wire import log, read_line
 
 
@@ -33,7 +34,7 @@ class Worker:
 
     def __init__(self, shim: Shim, argv: list[str], env: Mapping[str, str] | None):
         self.shim = shim
-        self.src = scan(shim.src_root)  # what the source looked like BEFORE the child imports it
+        self.src = Source(shim.src_root)  # what the source held BEFORE the child imports it
         self.proc = subprocess.Popen(  # fixed argv, no shell, stderr is the client's log
             argv,
             stdin=subprocess.PIPE,
@@ -133,3 +134,35 @@ class Worker:
             except subprocess.TimeoutExpired:
                 self.kill()
         log("a worker did not exit after it was killed")
+
+
+class Check:
+    """One run of `launch` (a fixed argv, no shell) that is asked one thing and must end by itself.
+    Whoever started it may `end` it at any time, from any thread."""
+
+    def __init__(self, launch: list[str], env: Mapping[str, str]):
+        self.proc = subprocess.Popen(
+            launch,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=dict(env),
+        )
+
+    def ask(self, text: str, timeout: float) -> tuple[int, str, str] | None:
+        """`text` is its whole input: its exit code, output and error output. None: it did not end
+        in `timeout` seconds and was ended."""
+        try:
+            out, err = self.proc.communicate(text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.end()
+            with contextlib.suppress(subprocess.TimeoutExpired):  # a child of it holds the pipe
+                self.proc.communicate(timeout=5)
+            return None
+        return self.proc.returncode, out, err
+
+    def end(self) -> None:
+        self.proc.kill()

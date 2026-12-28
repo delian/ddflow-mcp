@@ -61,6 +61,11 @@ and `owner` (SJ-fields; [schedule-fields.md](schedule-fields.md)). `layer`, `loc
 of a scheduled job: claimed BEFORE it runs, finished with an outcome. See
 [schedule-tick.md](schedule-tick.md).
 
+`schedule.seen` (same owner, fold and writer) says when a tick first saw a job that a file in
+`.ddflow/schedules` defines, or that file with other triggers: `now`, the due instant of each `in`
+trigger (`due`), and, as the event's agent, whose tick it was. Such a job has no other creation time.
+`schedule.defined` and `schedule.updated` carry `due` as well when they start a job's clock.
+
 ## Lane run records
 
 `ddflow/templates/events/lane.toml` (owner `lane`, fold in `core/handlers/lane.py`, writer
@@ -86,6 +91,7 @@ The `class` is a closed vocabulary (`ended.CLASSES`): `ok`, `launch_failed` (bin
 missing), `refused` (admission said no), `auth`, `quota_limit` (limit and reset text kept),
 `model_unavailable` (an error event matching `[lanes] end_model_patterns`, e.g. a 404), `crash`,
 `idle_timeout` (a lane silent past `[lanes] run_idle_s` or running past `run_wall_s`: the supervisor's watchdog stops it), `lease_lost`, `budget_stopped`, `permission_stall`, `operator_stopped`,
+`unguarded` (a full-access lane whose client did not run ddflow's guard: the supervisor stops it),
 `no_result` (exit 0 with no settled event), `unchecked` (the end could not be read) and
 `transient` (exit 75, sysexits EX_TEMPFAIL, the convention Hermes uses for "requeue me": the
 code is `[lanes].transient_exit_code`, a descriptor can add more with `transient` in its

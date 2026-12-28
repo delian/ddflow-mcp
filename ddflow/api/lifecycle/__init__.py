@@ -36,7 +36,16 @@ from .complete import abandon, block, complete, fold, remove, unblock  # noqa: F
 from .heartbeat import heartbeat, release
 from .leaving import Leaving, Saved, pause, stop  # noqa: F401
 from .merge import dispose_tree, merge, record_item_removed  # noqa: F401
-from .planning import PURPOSES, alternatives_offer, plan_for, plan_for_offer  # noqa: F401
+from .merge_pins import before_landing, landable, landed_unapproved, unapproved_pins  # noqa: F401
+from .merge_settings import unapproved_settings  # noqa: F401
+from .merge_tree_guards import base_moved  # noqa: F401
+from .planning import (  # noqa: F401
+    PURPOSES,
+    alternatives_offer,
+    limit_now,
+    plan_for,
+    plan_for_offer,
+)
 from .pull import next_lane
 from .ready import DEFAULT_CHECK_RECOVERY, DEFAULT_NEXT_KIND, next_
 from .reservations import WAITABLE

@@ -38,11 +38,47 @@ def _minute(iso: str) -> str:
     return clock.fmt_minute(iso) if iso else "-"
 
 
+def _who(e: dict[str, Any]) -> str:
+    """`<minute> by <who> (<what>)` of a creation or a change; the words alone when no time is known."""
+    what = ", ".join([*(e.get("fields") or []), *([e["how"]] if e.get("how") else [])])
+    if not e.get("at"):
+        return what or "-"
+    return f"{_minute(e['at'])} by {e.get('by') or '-'}" + (f" ({what})" if what else "")
+
+
+def _span(seconds: float) -> str:
+    """A duration a person reads at a glance: seconds up to two minutes, then minutes, then hours."""
+    minute, hour = clock.AGE_UNITS["m"][0], clock.AGE_UNITS["h"][0]
+    if seconds < 2 * minute:
+        return f"{seconds:g}s"
+    return clock.fmt_age(seconds, "m" if seconds < 2 * hour else "h", places=1)
+
+
+def _fire(h: dict[str, Any]) -> str:
+    """A fire in words: its outcome, who ran it and for how long; a claim's age against its limit."""
+    text = f"{h.get('state', '')} by {h.get('by') or '-'}"
+    if "age_s" in h:
+        age, limit = (_span(h[k]) for k in ("age_s", "limit_s"))
+        what = "running for" if h.get("running") else "no outcome after"
+        return f"{text}, {what} {age} (limit {limit})"
+    return text + (f", took {_span(h['took_s'])}" if "took_s" in h else "")
+
+
 def _tail(o: dict[str, Any]) -> str:
     """The observed columns of a list line: last run, next run, how late, the failure streak, the pause."""
     if not o:
         return ""
     parts = [f"last {_minute(o.get('last_run', ''))}", f"next {_minute(o.get('next_run', ''))}"]
+    if o.get("last_fire"):
+        parts.append(_fire(o["last_fire"]))
+    # a job in a file: a tick saw it, which says nothing about who wrote it
+    for key, wrote, saw in (
+        ("created", "made", "first seen"),
+        ("changed", "changed", "new triggers first seen"),
+    ):
+        e = o.get(key) or {}
+        if e.get("by"):
+            parts.append(f"{saw if e.get('how') else wrote} by {e['by']}")
     if o.get("late_by_s"):
         parts.append(f"late {clock.fmt_age(o['late_by_s'], 'h', places=1)}")
     if o.get("failures_in_a_row"):
@@ -66,8 +102,11 @@ def _observed_lines(o: dict[str, Any]) -> list[str]:
     if not o:
         return []
     lines = [
+        f"  created   {_who(o.get('created') or {})}",
+        *([f"  changed   {_who(o['changed'])}"] if o.get("changed") else []),
         f"  state     {o.get('state', '')}",
-        f"  last run  {o.get('last_run') or '-'}",
+        f"  last run  {o.get('last_run') or '-'}"
+        + (f" by {o['last_run_by']}" if o.get("last_run_by") else ""),
         f"  next run  {o.get('next_run') or '-'}",
     ]
     if o.get("late_by_s"):
@@ -87,7 +126,9 @@ def _observed_lines(o: dict[str, Any]) -> list[str]:
     if history:
         lines.append(f"  history   {len(history)} (newest last)")
         lines += [
-            f"    {_minute(h.get('at', ''))}  {h.get('state', ''):<12} {h.get('reason', '')}".rstrip()
+            f"    {_minute(h.get('started') or h.get('at', ''))}  {_fire(h)}"
+            f"  due {_minute(h.get('scheduled', ''))}  via {h.get('via') or '-'}"
+            f"  {h.get('reason', '')}".rstrip()
             for h in history
         ]
     return lines

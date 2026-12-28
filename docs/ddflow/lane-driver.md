@@ -194,6 +194,15 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   the tool and success shapes were probed through the LAN DeepSeek endpoint only, and an unknown line is skipped, never fatal.
   A rule's `emit` may be a list of distinct events (`emit = ["usage", "settled"]`): one line then gives
   each, in order, with the same fields (`stream_map.map_line_all`; the lane reader records them all).
+  A rule that emits `settled` may `carry = { text = "progress" }`: for an agent whose turn-end line
+  has no answer of its own (codex `turn.completed`), `settled` gets the newest `progress` text since
+  the last turn end (`stream_map.Mapper`, one per stream). Codex's packaged rules use it. A line too
+  long to read drops what is held: no final text rather than an older message.
+  A rule that emits `tool` may `expand = { path = "...", fields = { name = "tool" } }`: a line whose
+  tool ran other tools (opencode 2.x's `execute`) lists them at `path`, and each follows as its own
+  `tool` event marked `nested`. Such a call has no output of its own, so conformance and smoke match
+  results in the outer output by their schema; a claim, heartbeat or gate record whose result was not
+  returned grades `unavailable`, never passed.
   `progress` is an event with no other meaning than activity, so the idle watchdog sees the lane work.
   Claude ships rules for `-p --verbose --output-format stream-json` (AA-claude-stream-rules), checked
   against a recorded, redacted run (2026-11-26, claude 2.1.330, operator-consented; without `--verbose`

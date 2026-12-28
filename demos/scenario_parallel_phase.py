@@ -242,6 +242,17 @@ def run(sc: Scenario) -> None:
         sc.ddflow(
             "gate", "record", "P1.T1", gate, "--outcome", "passed", "--evidence", "done", quiet=True
         )
+    # By default a gate never starts a whole suite unasked: the tests the change reaches run now,
+    # the rest is owed to the scheduled whole-suite run, and that is PARTIAL, not a pass.
+    code, out, _ = sc.ddflow("gate", "run", "P1.T1", "unit_tests", expect=2)
+    ev = sc.jddflow("show", "P1.T1")["gates"]["unit_tests"]["evidence"]
+    sc.check(
+        "unasked, unit_tests runs the named tests and leaves the whole suite to the scheduled run",
+        code == 2 and "PARTIAL" in out.upper() and ev.get("deferred") and ev["exit"] == 0,
+        out[-300:],
+    )
+    sc.step("The operator asks for the whole suite at the gate")
+    sc.operator_config("gates.unit_tests_scope", "full")
     code, out, _ = sc.ddflow("gate", "run", "P1.T1", "unit_tests")
     sc.check(
         "the real pytest run passed and was recorded with evidence",

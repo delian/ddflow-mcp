@@ -365,7 +365,9 @@ under `.ddflow/backups/`) or `snapshot` (a git tag); `--restore` puts either bac
 asked, this project's stamp, the plan with each step's state (`pending`, `running`, `done`,
 `failed`, `unavailable`, `needs operator confirmation`, `waived`), the backups, and the agents and MCP servers
 last seen on an older ddflow, which must restart (from the `ddflow.seen` stamps and
-`skew.overridden` events). It exits 0 when nothing is pending and 1 otherwise. `--history` lists
+`skew.overridden` events). `--status` and `--apply` also say of each MCP server of this project
+that runs now whether its agent must be restarted; see "Does my agent have to be restarted?" below.
+`--status` exits 0 when nothing is pending and 1 otherwise. `--history` lists
 the upgrades the log records. Both only read.
 
 **Orchestrate and resume.** Every step of an `--apply` is an `upgrade.applied` event (a `run` id
@@ -403,6 +405,71 @@ stops the release check, `upgrade.on_start off` the check at server or container
 `upgrade.auto off` the notice after an upgrade, `upgrade.self operator` keeps an agent from
 installing, and `upgrade.backup none` skips the originals. `ddflow help upgrade` is the same
 for an agent.
+
+### Does my agent have to be restarted?
+
+Mostly not. An agent starts ddflow's MCP server once and keeps the connection for as long as it
+runs. The server is two processes: a small one that holds the connection (the shim, `ddflow-mcp`)
+and one behind it that does the work (the worker). When ddflow's code changes, the shim replaces the
+worker before one of the next calls. The agent notices nothing, or one slower call.
+
+Ask with `ddflow upgrade --status`. It lists each running server with one word:
+
+| It says | Meaning | What you do |
+|---|---|---|
+| `current` | it runs the code on disk | nothing |
+| `soft` | it takes the new code by itself | nothing; when the line says that new tools appear after a restart, restart the agent if you want them |
+| `hard` | its agent must be restarted, or its MCP server reconnected | the line says why; do it when the agent is between two pieces of work |
+| `unknown` | its record could not be read | restart the agent to be sure |
+
+`ddflow doctor` prints the same lines for every server that is not `current`. A session that starts
+says in one line how many agents have to be restarted. An agent whose own server is `hard` reads it
+once at the end of a tool result, so it can tell you. None of these restarts anything.
+A server that has not worked yet, or one that runs without the shim, is not listed.
+
+**Why is it `hard`?** One of these, and the line names it:
+
+* **A tool the agent has was removed or now demands something else, and the agent will not notice.**
+  At its start an agent is given the list of ddflow's tools. Most agents ask for a new list when they
+  are told that it changed; some never do; Claude Code does, but goes on using the old form of a tool
+  that it already knew. ddflow keeps the list each agent was given and compares it with the new code.
+* **The shim's own code changed.** Replacing the worker does not replace the shim. It can restart
+  itself on the same connection: `[mcp].shim_hard_restart` (below).
+* **The replacing is switched off** (`[mcp].on_upgrade = "off"`).
+* **The server was started by an older ddflow** that did not write down what it runs. This one goes
+  away with the restart.
+
+"The tools its client holds were not compared" is not a fault: the agent has not asked for its tools
+yet, or the server is of an older or another copy of ddflow.
+
+**Reconnect or restart.** In Claude Code `/mcp`, then ddflow, then Reconnect is enough. In other
+agents look for the same in their MCP settings, or restart the agent. Never end the server's process
+from outside while an agent works: the call that runs is lost.
+
+**Letting the shim restart itself.** `[mcp].shim_hard_restart` is `off`. `on_upgrade` lets a shim
+replace itself after `ddflow upgrade --apply`; `auto` whenever its code changed. It waits until no
+call runs, tries the new code beside the old one first, and on any doubt keeps the old one and says
+why. Connection, agent and declared identity stay. It does not help an agent that holds an old tool
+list. Not possible on Windows. So far this was tested with scripted clients, not with a real agent.
+
+**When does a changed setting count?** One that you change with `ddflow config` counts for the next
+connection; turning `shim_hard_restart` off also stops a restart of a connection that runs. Turning it
+on needs a new connection.
+
+| You see | Do this |
+|---|---|
+| `soft`, but the agent does not know a new tool | restart the agent; it does not ask for a new list |
+| "it could not restart itself: ..." | the reason is in the line, often new code that does not start; fix that, or restart the agent |
+| doctor: a client "was told ... and did not list it again" | restart that agent after upgrades, and report it: ddflow's table of agents may be out of date |
+| `worker_stale` in an answer | the new code could not be started, so the call was not run: fix the code, then repeat the call |
+
+The words are used twice. The MCP tools `ddflow_restart` ("soft") and `ddflow_kill` ("hard") act on the
+one connection they are called on: the first reloads the server's code, the second ends the server so
+that the agent starts another. They do not make an agent forget an old tool list.
+
+What ddflow knows of each agent, and how it was found out: `ddflow harness show <agent>` and
+[the client matrix](../ddflow/research/mcp-client-matrix.md). How it works inside:
+[the design](../ddflow/mcp-soft-upgrade.md).
 
 ### Upgrading a project: the whole picture
 

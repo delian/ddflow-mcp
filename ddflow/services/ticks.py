@@ -16,7 +16,8 @@ What the primitive promises, and the tests pin:
   it, and the lock is not held while the tick runs. A tick that dies mid-run is not
   retried before its next due time: this is opportunistic work, not a job queue.
 - **Budgeted.** Each tick has a time budget and the whole pass has one. A tick runs in a
-  worker thread; one that overruns is CUT -- the command goes on without it -- and the
+  worker thread; one that overruns is CUT: it is told to stop, the command waits up to
+  `STOP_GRACE_S` more for it to end and then goes on without it, and the
   overrun is recorded (`status: cut`, with what it took) where `status()` and a later
   doctor line can show it. A tick not reached before the pass budget is spent is
   DEFERRED (not marked as run), so the next command picks it up.
@@ -80,6 +81,8 @@ class TickCtx:
     events: Callable[[], list[Any]] = lambda: []
     deadline: float | None = None
     mono: Callable[[], float] = time.monotonic
+    #: `expired` has answered True: whatever the tick returns then, it is cut, not done.
+    told_to_stop: bool = False
 
     def log_events(self) -> list[Any]:
         return self.events()
@@ -90,7 +93,8 @@ class TickCtx:
 
     def expired(self) -> bool:
         """A tick that loops checks this between steps and stops cleanly when True."""
-        return self.remaining() <= 0
+        self.told_to_stop = self.told_to_stop or self.remaining() <= 0
+        return self.told_to_stop
 
 
 @dataclass(frozen=True)
@@ -259,6 +263,10 @@ def _record(path: Path, t: Tick, result: TickResult, *, live_at: float | None = 
         _write(path, rows)
 
 
+#: How long a tick that was cut may take to reach its next `expired` check.
+STOP_GRACE_S = 1.0
+
+
 @dataclass
 class _Run:
     note: str | None = None
@@ -267,7 +275,8 @@ class _Run:
 
 
 def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
-    """Run ``t`` in a worker thread for at most ``wait_s``: (status, detail)."""
+    """Run ``t`` in a worker thread: (status, detail). Waits ``wait_s`` for it, then up to
+    `STOP_GRACE_S` more for one that is stopping; returns as soon as it ends."""
     run = _Run()
 
     def work() -> None:
@@ -283,12 +292,17 @@ def _call(t: Tick, ctx: TickCtx, wait_s: float) -> tuple[str, str]:
         worker.start()
     except RuntimeError as exc:  # no thread to be had on this host
         return FAILED, f"RuntimeError: {exc}"
-    if not run.done.wait(max(0.0, wait_s)):
+    # A tick that asks `expired` between its steps ends within the grace: wait for that, so that no
+    # tick thread runs beside what the command does next (an append took 4 s beside one).
+    if not (run.done.wait(max(0.0, wait_s)) or run.done.wait(STOP_GRACE_S)):
         return CUT, f"still running after {wait_s:g}s; the command went on without it"
-    if isinstance(run.error, TickUnavailable):
-        return UNAVAILABLE, str(run.error)
-    if run.error is not None:
+    unavailable = isinstance(run.error, TickUnavailable)
+    if run.error is not None and not unavailable:
         return FAILED, f"{type(run.error).__name__}: {run.error}"
+    if ctx.told_to_stop:  # it left the rest
+        return CUT, str(run.error or run.note or f"stopped at its next step after {wait_s:g}s")
+    if unavailable:
+        return UNAVAILABLE, str(run.error)
     return RAN, run.note or ""
 
 
@@ -429,9 +443,17 @@ def flow_sample(ctx: TickCtx) -> str | None:
     imported here, by name, so registering this tick costs no import on a command that
     never samples."""
     signals = importlib.import_module("ddflow.infra.signals")
+    hostprobe = importlib.import_module("ddflow.infra.hostprobe")
     flowstate = importlib.import_module("ddflow.services.flowstate")
-    fctx = flowstate.FlowCtx(repo=Path(ctx.repo), cfg=ctx.cfg, state=ctx.state, events=ctx.events)
-    result = flowstate.sample_if_due(fctx, signals.HostSignals(ctx.repo))
+    fctx = flowstate.FlowCtx(
+        repo=Path(ctx.repo),
+        cfg=ctx.cfg,
+        state=ctx.state,
+        events=ctx.events,
+        out_of_time=ctx.expired,
+    )
+    source = signals.HostSignals(ctx.repo, cores=hostprobe.usable_cores)
+    result = flowstate.sample_if_due(fctx, source)
     if result.unavailable:
         raise TickUnavailable(result.reason)
     return None if result.written else (result.reason or None)

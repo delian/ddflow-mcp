@@ -15,9 +15,12 @@ from typing import Any
 from ...core.clock import parse_ts
 from .. import logblobs as LB
 
+#: What the one who reads a deferred result does: a lane took it for a request to run the suite
+#: (Bccb3adbd24).
+GO_ON = "nothing more to run here: go on with the next gate"
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
-    "passed the guards and the tests it could name, and awaits that run"
+    f"passed the guards and the tests it could name, and awaits that run; {GO_ON}"
 )
 
 
@@ -35,7 +38,7 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     return (
         f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
         "tests it ran passed, the cut ones await the scheduled whole-suite run "
-        "([ci].full_suite_interval_s)"
+        f"([ci].full_suite_interval_s); {GO_ON}"
     )
 
 
@@ -52,12 +55,33 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     return outcome, ""
 
 
+#: Evidence of a unit_tests partial that is not covered by the scheduled run, but still owes it the
+#: tests that did not run.
+SUITE_OWED = "suite_owed"
+
+
+def _owes_suite(item: Any) -> bool:
+    rec = getattr(item, "gates", {}).get("unit_tests")
+    return (
+        rec is not None
+        and rec.outcome == "partial"
+        and (rec.evidence or {}).get(SUITE_OWED) is True
+    )
+
+
 def settle_unit_tests(outcome: str, scope: Any, evidence: dict[str, Any]) -> tuple[str, str]:
     """``(outcome, reason)`` of a unit_tests run of ``scope`` (`testscope.Scope`, None for a gate
     without one). A pass of tests that stood in for the whole suite is partial and marked
-    ``deferred`` in ``evidence``: the scheduled run settles it. Every other outcome is kept and
-    not marked, a baseline-red partial included (that one is a person's to accept)."""
-    if outcome != "passed" or scope is None or not getattr(scope, "deferred", False):
+    ``deferred`` in ``evidence``: the scheduled run settles it. A baseline-red partial of them is
+    marked `SUITE_OWED`: the acceptance of its red tests says nothing of the tests that did not
+    run, so the merge still requests the run (Bd169c036a9), and the mark accepts nothing itself.
+    Every other outcome is kept."""
+    if scope is None or not getattr(scope, "deferred", False):
+        return outcome, ""
+    if outcome == "partial":
+        evidence[SUITE_OWED] = True
+        return outcome, "the whole suite is still owed to the scheduled run"
+    if outcome != "passed":
         return outcome, ""
     evidence["deferred"] = True
     return (
@@ -79,10 +103,18 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
     return ev.get("scope") == "deferred" or ev.get("deferred") is True
 
 
+def settled_by_run(cfg: Any, item: Any, gate: str) -> bool:
+    """Whether the scheduled whole-suite run, and nobody else, settles ``item``'s partial ``gate``: it
+    awaits that run, and one is still scheduled (with the deferral off nothing would ever settle it).
+    `complete` excuses such a gate, and `gate status` does not name it as the next step."""
+    ours = gate in ("ci", "unit_tests")  # the only ones it settles (`gates_to_settle`)
+    return ours and cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(item, gate)
+
+
 def leaves_suite_to_run(item: Any) -> bool:
     """Whether ``item`` needs the scheduled whole-suite run: its ci or its unit_tests gate was left
     to it. The merge requests the run for such an item; without it nothing would settle the gate."""
-    return any(awaits_deferred_run(item, gate) for gate in ("ci", "unit_tests"))
+    return _owes_suite(item) or any(awaits_deferred_run(item, g) for g in ("ci", "unit_tests"))
 
 
 #: The record of a red-main proof that deferred the suite of an item whose ci did not run: not
@@ -110,13 +142,16 @@ def awaits_red_proof_run(item: Any) -> bool:
 
 def gates_to_settle(item: Any) -> list[str]:
     """The gates the scheduled run records for ``item`` (None: an item it cannot look up): the
-    ones left to it. A ci that passed its own selection keeps that record when only unit_tests
-    was left; with nothing marked, ci is what the run speaks for, as before."""
-    unit = item is not None and awaits_deferred_run(item, "unit_tests")
-    if not unit:
+    ones left to it. A ci that passed keeps its record: with nothing left any more (the request
+    outlived the gate it was for, B98716017cf) nothing is recorded. An item with no ci verdict and
+    nothing marked gets the run's as its ci."""
+    if item is None:
         return ["ci"]
-    own_ci = awaits_deferred_run(item) or awaits_red_proof_run(item)
-    return ["ci", "unit_tests"] if own_ci else ["unit_tests"]
+    unit = ["unit_tests"] if awaits_deferred_run(item, "unit_tests") or _owes_suite(item) else []
+    if awaits_deferred_run(item) or awaits_red_proof_run(item):
+        return ["ci", *unit]
+    ci = getattr(item, "gates", {}).get("ci")
+    return unit or ([] if ci is not None and ci.outcome == "passed" else ["ci"])
 
 
 def _when(text: str) -> datetime | None:

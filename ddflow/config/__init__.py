@@ -105,6 +105,7 @@ from ._decls import (  # noqa: F401
 from ._env import judged_by as env_judged_by  # noqa: F401
 from ._env import settle as settle_env  # noqa: F401
 from ._errors import InvalidValue  # noqa: F401
+from ._repair import repairing  # noqa: F401
 from ._tree import _CODE_TREE, _is_code_tree  # noqa: F401
 from ._warn import _WARNED, _warn_unknown  # noqa: F401
 

@@ -17,13 +17,16 @@ from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import agent_settings_record as ASR
 from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
+from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
 from ...services import harnessreg as HR
+from ...services import hook_callers as HC
 from ...services import hookdoors as HD
 from ...services import hookio as HI
 from ...services import hookwriters as HW
@@ -40,11 +43,13 @@ from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
     _hook_remedy,
     _hook_spec,
     _hooks_status,
+    _matcher_lines,
     _precompact_line,
     _pretool_line,
     _prompt_hook_line,
     _state_line,
 )
+from .hooks_continuation import _asked_unfinished
 from .hooks_continuation import _continuation as _decide_continuation
 from .hooks_continuation import _other_open_session as _sib
 from .hooks_continuation import _stop_at_end as _decide_stop_at_end
@@ -61,18 +66,23 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
     msgs: list[str] = []
     # The descriptor decides which rows are this agent's and where they live, as for --harness.
     for h in (s for agent, on in want.items() if on for s in HW.specs(HR.get(agent))):
-        if action != "install":
-            msgs.append(CH.uninstall_spec(repo, h))
-            continue
-        msgs.append(CH.install_spec(repo, h))
+        add = action == "install"
+        if msg := (CH.install_spec if add else CH.uninstall_spec)(repo, h):
+            msgs.append(msg)
         # Said once, after the first hook: every line points where this one does.
-        if h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
+        if add and h.name == "session-start" and (note := E.redirect_note(CH.command(h))):
             msgs.append(note)
     return msgs
 
 
 def _agent_hooks_outcome(
-    repo: Path, action: str, claude: bool, harness: str, *, tree: Path | None = None
+    repo: Path,
+    action: str,
+    claude: bool,
+    harness: str,
+    *,
+    tree: Path | None = None,
+    agent: str = "",
 ) -> O.Outcome:
     """`hooks install|uninstall` for the agents' own hooks: the Claude flag and any
     harness the descriptors name, all of them when given together (the first problem
@@ -99,6 +109,8 @@ def _agent_hooks_outcome(
         if got.exit != O.OK:
             return got
         msgs.append(got.data["message"])
+    if action == "install":
+        msgs += _matcher_lines(tree, agent, claude, harness)
     return O.ok(
         "hooks",
         message="\n".join(msgs),
@@ -242,6 +254,30 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
     return _HookResult(result=result, note=note and f"ddflow pre-compact: {note}")
 
 
+def _config_guard(repo: Path, p, plan, cfg: Config) -> _HookResult | None:
+    """The refusal of an edit tool's call that would loosen a person-only setting in a config file
+    in force, whatever the lease covers."""
+    why = FC.tool_problem(
+        repo,
+        p.args or CK.tool_args(p.raw),
+        _written(p, plan, cfg),
+        Path(p.cwd or Path.cwd()),
+    )
+    return _HookResult(result="denied", deny=why, note=why) if why else None
+
+
+def _written(p, plan, cfg: Config) -> list[str]:
+    """The file paths the tool call may write."""
+    return CK.paths_of(
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
+    )
+
+
 def _lease_guard(
     repo: Path, who: Callable[[], ID.AgentId], p, plan, cfg: Config, said: list[_HookResult]
 ) -> _HookResult | None:
@@ -250,17 +286,13 @@ def _lease_guard(
     holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
     the repo root remains the fallback for no-tree leases and legacy hook callers. What it has to
     say of a call it allows goes to ``said``."""
-    paths = CK.paths_of(
-        p.raw,
-        cfg.locks.write_tools,
-        args=p.args,
-        tool=p.tool,
-        write_paths=plan.write_paths,
-        read_tools=plan.read_tools,
-    )
+    paths = _written(p, plan, cfg)
     if not paths or cfg.locks.mode == "off":
         return None
     me = who()
+    launched = me.source in ("env", "explicit")  # named from outside, as a launcher does
+    if me.source == "derived" and (known := HC.name_of(repo, HC.sub_id(p.raw))):
+        me = ID.AgentId(known, "explicit")  # the name this subagent holds its lease under
     code, text = CK.verdict(
         repo,
         me.id,
@@ -270,6 +302,7 @@ def _lease_guard(
         # Provenance, not comparison with a name, distinguishes an actually derived
         # identity from an explicit/ambient name that merely has the same string.
         derived_identity=me.source == "derived",
+        project_only=not launched,
     )
     if code != CK.REFUSE:
         if text:  # allowed without having been checked (B-pretool-drops-not-checked-note)
@@ -299,6 +332,8 @@ def _command_guard(
         return None
     refusal = FB.check(command, cfg, cwd=p.cwd or Path.cwd())
     if refusal is None:
+        if not dry_run:
+            HC.learn(repo, HC.sub_id(p.raw), command)
         return None
     msg = refusal.message() + (FB.built_in_note(unread) if unread else "")
     with GR.Attempt() as noted:  # an unrecorded refusal is still a refusal
@@ -344,7 +379,11 @@ def _on_pre_tool(
         if no_input:
             GR.unchecked("the tool call, because its hook input is missing or not a JSON object")
         refused = GR.first_refusal(
-            (lease, lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run))
+            (
+                lambda: _config_guard(repo, p, plan, cfg),
+                lease,
+                lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run),
+            )
         )
     if refused is not None:
         return refused
@@ -371,7 +410,7 @@ def _on_lifecycle(
     events = log.read_all()
     st = fold(events, strict=False)
     if sid not in st.sessions:
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
         events = log.read_all()
         st = fold(events, strict=False)
     if ending:
@@ -400,6 +439,10 @@ def _on_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _Hook
         text, why = "", f"ddflow hooks: continuation not decided: {type(exc).__name__}: {exc}"
     note = "\n".join(x for x in (res.note, why) if x)
     return _HookResult(context=res.context, note=note, result=res.result, proceed=text)
+
+
+def _on_subagent_stop(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+    return _HookResult(**_asked_unfinished(repo, p, plan, dry_run=dry_run))
 
 
 def _on_session_end(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
@@ -448,6 +491,7 @@ _HOOK_HANDLERS = {
     "pre_tool": _on_pre_tool,
     "post_tool": _on_nothing,
     "stop": _on_stop,
+    "subagent_stop": _on_subagent_stop,
     "session_end": _on_session_end,
 }
 
@@ -598,7 +642,8 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     _log, cfg, _st = _load(repo, agent)
     if action in ("install", "uninstall") and (claude or harness):
         tree = W.files_tree(repo, where)
-        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree)
+        with ASR.ddflow_writes(repo, tree):
+            return _agent_hooks_outcome(repo, action, claude, harness, tree=tree, agent=agent)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

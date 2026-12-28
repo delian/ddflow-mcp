@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from conftest import run_cli
+from _cli_helpers import run_cli_here as run_cli
 from readme_corpus import readme_corpus
 
 from ddflow.core.tier import tier_of, unknown_tiers

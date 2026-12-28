@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,11 +27,12 @@ from ..core import continuation as C
 from ..core.events import Event
 from ..core.schedule import plan as schedule_plan
 from ..infra.fsio import Unreadable, atomic_write, read_json
-from . import meters, quota
+from . import meters, quota, waiting
 from . import meters_base as B
 from . import quota_eval as QE
 from .approvals import view as AV
-from .lanes import reuse
+from .gates import running
+from .lanes import jobwait, reuse
 
 STATE_DIR = Path(".ddflow") / "local" / "continuation"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -485,6 +486,43 @@ def gather(
         waited=session.waited,
     )
     return inp, session
+
+
+def unfinished(
+    repo: Path, cfg: Config, st: Any, *, agent: str, sub: str, named: Collection[str], harness: str, guard: bool,
+    events: Sequence[Event],
+) -> tuple[C.Inputs, SessionState]:  # fmt: skip
+    """What `core.continuation.ask_unfinished` needs of the lane ``agent``, which is the subagent
+    ``sub``: the items it holds and ``named`` itself, without those it was asked about before (`SessionState.offers` of
+    the subagent's own state), those a live gate run or a job of its own works on and those whose claim is
+    queued behind another's files."""
+    session = load_state(repo, sub_state(sub))
+    since = running.running_since(repo)
+    queued = {w.item for w in waiting.waiters(st, cfg, CLOCK.wall()) if w.holder == agent}
+    held = tuple(
+        i
+        for i in _held(st, cfg, agent)
+        if i in named
+        and i not in session.offers
+        and i not in queued
+        and not since(i)
+        and not jobwait.own_live_jobs(st.jobs, i, agent)
+    )
+    inp = C.Inputs(
+        mode=mode_for(cfg, harness, session),
+        held=held,
+        quota_pause=quota_pause(cfg, harness),
+        waiting=_waiting(st, agent),
+        loop_guard_active=guard,
+        lane=agent,
+        declined=declined(events, agent),
+    )
+    return inp, session
+
+
+def sub_state(sub: str) -> str:
+    """The name of a subagent's own state: no session's, whose id never starts so."""
+    return f"subagent-{sub}"
 
 
 def relatch(session: SessionState, blocked: str, gen: str) -> SessionState:

@@ -68,6 +68,13 @@ def _warn_unknown(
     )
 
 
+def warn_not_in_effect(why: str) -> None:
+    """Say, once per process, that `ddflow config` reads a file without a value it cannot hold."""
+    if ("repair", why) not in _WARNED:
+        _WARNED.add(("repair", why))
+        _say(f"{why}. It is not in effect here, and other commands refuse it until it is repaired")
+
+
 def warn_ignored_env(key: str, name: str) -> None:
     """Say, once per process, that an agent's environment value was dropped."""
     if ("env", key) in _WARNED:

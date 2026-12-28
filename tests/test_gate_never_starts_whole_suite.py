@@ -45,6 +45,7 @@ def scope_of(monkeypatch, tmp_path):
         cfg.gates.unit_tests_scope = knob
         cfg.ci.full_suite_interval_s = interval
         it = Item(id="T1", kind=item.pop("kind", "task"), title="t", fixes=list(fixes), base="main")
+        it.branch = "ddflow/T1"  # its merge requests the scheduled run
         if ci is not None:
             it.gates["ci"] = ci
         st = NS(bugs={"B1": NS(regression_tests=["tests/test_reg.py::test_r"])}, items={})
@@ -96,7 +97,7 @@ CIS = {
 
 
 @pytest.mark.parametrize("fixes", [("B1",), ()], ids=["bug-fix", "larger-task"])
-@pytest.mark.parametrize("command", [SUITE, "make check"])
+@pytest.mark.parametrize("command", [SUITE, "go test ./..."])
 @pytest.mark.parametrize("sel", SELECTIONS)
 @pytest.mark.parametrize("ci", CIS)
 def test_no_ci_state_and_no_selection_leads_to_an_unasked_whole_suite(
@@ -112,6 +113,15 @@ def test_no_ci_state_and_no_selection_leads_to_an_unasked_whole_suite(
 def test_with_no_test_to_name_nothing_runs_and_the_gate_awaits_the_run(scope_of):
     sc = scope_of(_ci("failed"), _hub(), fixes=())
     assert sc.scope == "deferred" and "scheduled run" in sc.why and not sc.command
+
+
+@pytest.mark.parametrize("ci", [_ci("failed", deferred=True), _ci("partial", deferred=True)])
+@pytest.mark.parametrize("tests", [(), ("tests/test_a.py",)])
+def test_the_reason_of_a_left_suite_offers_no_way_to_run_it(scope_of, ci, tests):
+    """The gate's status prints it, and a lane took such words for leave to (Bccb3adbd24)."""
+    sc = scope_of(ci, _hub(*tests))
+    assert "go on with the next gate" in sc.why, sc
+    assert "unit_tests_scope" not in sc.why and "--full" not in sc.why, sc
 
 
 def test_a_failed_ci_over_the_budget_does_not_run_the_cut_tests_too(scope_of):
@@ -139,7 +149,10 @@ def test_only_a_pass_of_the_named_tests_becomes_partial_and_awaits_the_run():
     ev: dict = {}
     outcome, reason = DO.settle_unit_tests("passed", part, ev)
     assert outcome == "partial" and "scheduled" in reason and ev["deferred"] is True
-    for other in ("failed", "unavailable", "partial"):  # a baseline-red partial is a person's
+    ev = {}  # a baseline-red partial: accepted on its own terms, the suite still owed beside it
+    assert DO.settle_unit_tests("partial", part, ev)[0] == "partial"
+    assert ev == {DO.SUITE_OWED: True}
+    for other in ("failed", "unavailable"):
         ev = {}
         assert DO.settle_unit_tests(other, part, ev) == (other, "") and not ev
     whole = TSC.Scope("selected", "x", command="pytest a.py")
@@ -305,7 +318,9 @@ def test_the_scheduled_run_settles_only_the_gates_left_to_it(monkeypatch, state,
     st = NS(items={"T1": _landed(ci)})
     monkeypatch.setattr(CD, "_load", lambda *a: (None, None, st))
     monkeypatch.setattr(
-        CD, "record", lambda r, i, gate, *, outcome, **k: wrote.append((gate, outcome))
+        CD,
+        "record",
+        lambda r, i, gate, *, outcome, **k: wrote.append((gate, outcome)) or NS(ok=True),
     )
     CD.record_deferred_outcome(Path("."), "T1", state, NS(why="", failing=(), evidence={}))
     assert wrote == [(gate, state) for gate in settled]

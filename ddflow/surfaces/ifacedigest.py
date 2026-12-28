@@ -40,8 +40,7 @@ does).
 
 Accepted limits: an unreadable instructions template is reported as a changed one (the
 digest still diverges, so no verdict is wrong); schema compatibility is the conservative subset check of `ifaceschema` (see
-its limits); `classify_surfaces` and `live_surfaces` have no caller until SU-upgrade-integration
-and SU-announce; the facade tools do not exist yet (MTD-search-call).
+its limits); `classify` is called by `ifacelive`, `classify_surfaces` by nothing; the facade tools do not exist yet (MTD-search-call).
 
 Pure functions over plain data; only `live_snapshot` touches a running `Server`.
 """
@@ -57,7 +56,8 @@ from ..core import digest as DG
 from ..mcpshim.proto import PROTO_MAJOR
 from . import mcp_protocol as proto
 from .ifaceschema import output_problems, schema_problems
-from .tools.tiers import TIERS
+from .tools.profiles import PROFILES
+from .tools.tiers import FULL, TIERS
 
 #: Bumped when the canonical form changes, so a digest of one form is never compared to another.
 FORM = 1
@@ -159,12 +159,13 @@ def live_snapshot(
 
 
 def live_surfaces(server: Any) -> dict[str, dict[str, Any]]:
-    """Every surface a server can expose, by name: one per tool tier and the facade. The
-    server's own tier is restored; the result is what `classify_surfaces` compares."""
+    """Every surface a server can expose, by name: one per tool list `[mcp].tools` can choose (the
+    flat tiers, `full`, and the profiles, whose family tools no flat tier holds) and the facade.
+    The server's own tier is restored; the result is what `classify_surfaces` compares."""
     own = server.tier
     try:
         out = {}
-        for tier in TIERS:
+        for tier in (*TIERS, FULL, *PROFILES):
             server.tier = tier
             out[tier] = live_snapshot(server)
         server.tier = "all"  # the facade lists its two tools whatever tier the server runs at
@@ -172,6 +173,11 @@ def live_surfaces(server: Any) -> dict[str, dict[str, Any]]:
     finally:
         server.tier = own
     return out
+
+
+def surfaces_digest(server: Any) -> str:
+    """The digest of all of them: what a worker names in its hello and a snapshot as `interface`."""
+    return digest({"surfaces": {k: digest(v) for k, v in sorted(live_surfaces(server).items())}})
 
 
 # -- classification ---------------------------------------------------------------------
@@ -269,9 +275,11 @@ def classify(
     *,
     facade: bool = False,
     schema_grace: bool = False,
+    adopts_schema: bool = True,
 ) -> Verdict:
     """Soft or hard, by the five rungs, for a client that `honours`, `ignores` or is of
-    `unknown` capability (treated as ignoring: the safe reading)."""
+    `unknown` capability (treated as ignoring: the safe reading). One that honours but keeps the
+    old schema of a tool it already has (``adopts_schema`` false) is hard for a changed one."""
     eo, en = _exposed(old, facade), _exposed(new, facade)
     d = _diff(eo, en)
     note: list[str] = []
@@ -283,6 +291,10 @@ def classify(
         return Verdict("soft", 1, ("interface digest unchanged", *note))
     changes = [*d["incompatible"], *d["schema"], *d["additive"]]
     pending = tuple(sorted(c for c in d["additive"] if not c.startswith("protocol")))
+    if client == HONOURS and not adopts_schema and not schema_grace:
+        form = [*(c for c in d["incompatible"] if ": output " in c), *d["schema"]]
+        if form:
+            return Verdict("hard", 5, ("the client keeps the old schema", *form))
     if client == HONOURS:
         return Verdict("soft", 2, ("client honours list_changed", *changes), True)
     if not d["incompatible"] and not d["schema"]:

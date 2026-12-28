@@ -41,6 +41,8 @@ LEASE_LOST = "lease_lost"
 BUDGET_STOPPED = "budget_stopped"
 PERMISSION_STALL = "permission_stall"
 OPERATOR_STOPPED = "operator_stopped"
+#: A full-access lane whose guard the client did not run: the supervisor stopped it (B478b52204e).
+UNGUARDED = "unguarded"
 TRANSIENT = (
     "transient"  #: exit 75 (EX_TEMPFAIL), a descriptor's transient code, or a recorded restart
 )
@@ -65,6 +67,7 @@ CLASSES = (
     BUDGET_STOPPED,
     PERMISSION_STALL,
     OPERATOR_STOPPED,
+    UNGUARDED,
     NO_RESULT,
     REFUSED,
     UNCHECKED,
@@ -113,6 +116,12 @@ MOVES: dict[str, tuple[str, str]] = {
         "it went silent past the idle bound: resume it, or give the item to another lane",
         "ddflow lanes brief {lane}",
     ),
+    UNGUARDED: (
+        "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
+        "whether the client (its version, its hook settings) or an unusable mark file is the "
+        "cause; it stops again until that is repaired. Give the item to another client meanwhile",
+        "ddflow spawn status {lane}",
+    ),
     LEASE_LOST: (
         "its lease lapsed while it ran: check its worktree, then claim the item again",
         "ddflow lanes brief {lane}",
@@ -149,6 +158,7 @@ SIGNAL_ORDER = (
     ("refused", REFUSED),
     ("launch_failed", LAUNCH_FAILED),
     ("operator_stopped", OPERATOR_STOPPED),
+    ("unguarded", UNGUARDED),
     ("budget_stopped", BUDGET_STOPPED),
     ("lease_lost", LEASE_LOST),
     ("permission_stall", PERMISSION_STALL),
@@ -196,10 +206,20 @@ def _matches(patterns: Iterable[str], text: str) -> bool:
 #: separately and additively: ``input_tokens`` excludes the cache reads and writes, so the total
 #: the model processed is all four (the packaged claude rules name the cache ones cache_read and
 #: cache_write).
-TOKEN_PARTS = ("input_tokens", "output_tokens", "cache_read", "cache_write")
+#: opencode 2.x adds ``reasoning_tokens``, which is not part of its ``output``.
+TOKEN_PARTS = ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read", "cache_write")
+#: Where a ``step_finish`` line of the opencode family keeps them (Kilo and 1.x also a total).
+STEP_TOKEN_PATHS = {
+    "tokens": "part.tokens.total",
+    "input_tokens": "part.tokens.input",
+    "output_tokens": "part.tokens.output",
+    "reasoning_tokens": "part.tokens.reasoning",
+    "cache_read": "part.tokens.cache.read",
+    "cache_write": "part.tokens.cache.write",
+}
 
 
-def _tokens(fields: Mapping[str, Any]) -> float | None:
+def token_count(fields: Mapping[str, Any]) -> float | None:
     """A usage event's token count: its ``tokens`` total, else the sum of its readable
     ``TOKEN_PARTS`` (AA-lane-ended-token-parts), else None (unavailable, never 0)."""
     total = _num(fields.get("tokens"))
@@ -221,7 +241,7 @@ def usage_of(events: Iterable[Any], model_patterns: Iterable[str] = ()) -> Usage
         fields = getattr(ev, "fields", None)
         fields = fields if isinstance(fields, Mapping) else {}
         if name == "usage":
-            c, t = _num(fields.get("cost")), _tokens(fields)
+            c, t = _num(fields.get("cost")), token_count(fields)
             if c is not None:
                 cost = (cost or 0.0) + c
             if t is not None:

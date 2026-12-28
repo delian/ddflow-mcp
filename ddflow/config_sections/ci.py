@@ -216,8 +216,13 @@ class CiConfig:
     )
     full_suite_probe_max: int = knob(
         40,
-        doc="At most this many probe runs the member search of a failed deferred run may spend narrowing the failing test ids over the covered merges (default 40; 0 = no search: every covered merge stays awaiting and is named a suspect). A runner that cannot narrow by test id never searches.",
+        doc="At most this many test runs a failed deferred run may spend on finding the merge each failing test starts to fail at, on commits of main (default 40; about 7 runs place a failure among 120 merges, and 3 more confirm it; 0 = no search: every covered merge stays awaiting and is named a suspect). A runner that cannot narrow by test id never searches.",
         check=int_between(0, 10000),
+    )
+    full_suite_flaky_max: int = knob(
+        5,
+        doc="How many flaky tests a deferred whole-suite run may have and still settle the merges it covered (default 5; 0 = none: one flaky test leaves every merge waiting). A failing test of the run is run again at the same commit: one that then passes twice alone is flaky, named in the record and filed as a bug of its own; one that fails again is a real failure and keeps main red. More flaky tests than this settle nothing. A merge that added or changed one of the flaky tests keeps waiting whatever the number. It decides what counts as green, so an agent needs a person's approval to change it.",
+        check=int_between(0, 1000),
     )
     full_suite_bug_max: int = knob(
         5,
@@ -233,6 +238,11 @@ class CiConfig:
         1200,
         doc="The guard tier's budget in SERIAL test seconds as the durations store measured them (`.ddflow/local/durations.json`; default 1200, about 75 s of wall clock at 48 workers; 0 = no automatic joiners and no cap). The tier is every test file a selected `ddflow ci run` takes for EVERY item: the declared guards (`always_tests`, `ALWAYS = True`) plus the cheap contract tests that join by themselves: a module that reads a generated or shared file (the README, docs, templates, goldens, fixtures) with every test at most `guard_test_max_s`, cheapest first, until this budget is used. A declared module costing more than the whole budget alone is left out with the message. `ddflow ci run --list-guards` prints the tier, what it cost and what was left out; tests/test_guard_tier.py fails when the declared tier alone outgrows the budget and names what to move to the slow tier. Change it for the project (`ddflow config ci.guard_budget_s 600`), for this machine (add --local), per run (DDFLOW_CI_GUARD_BUDGET_S), or over MCP with `ddflow_configure`.",
         check=int_between(0, 100000),
+    )
+    guard_throttled_from: float = knob(
+        0.005,
+        doc="From which throttled share on (0 to 1; default 0.005) a run's times do not count toward `guard_budget_s`: the share of the run in which the processes together had used up the CPU quota of their cgroup. Such a run takes several times as long and says nothing about what a test costs. A guard is judged by its unthrottled samples; one that has none keeps the throttled ones, and `ddflow ci run --list-guards` counts what was left out. 0 = every run counts. On a host without a CPU quota nothing is throttled. A higher value lets slower runs in; only a person may change it (`ddflow config ci.guard_throttled_from 0.02`; add --local for this machine), an agent asks with --approval request.",
+        check=float_between(0, 1),
     )
     guard_test_max_s: float = knob(
         1.0,

@@ -323,8 +323,8 @@ def test_write_refuses_a_snapshot_that_would_not_reproduce(tmp_path, monkeypatch
     srv = _server(_git(tmp_path / "r"))
     real = ifacesnap.build
 
-    def bad(server, *, instructions):
-        d = real(server, instructions=instructions)
+    def bad(server, **kw):
+        d = real(server, **kw)
         d["tools"] = []
         return d
 
@@ -476,6 +476,8 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "retire_max_s",
         "max_line_bytes",
         "stale_swap",
+        "stale_check_every_s",
+        "hard_restart",
         "init_max_age_s",
         "announce",
         "observe_timeout_s",
@@ -485,6 +487,38 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "observe_cache_days",
     }
     assert S.problems(snap) == []
+
+
+def test_the_source_look_interval_is_a_setting_of_its_own(tmp_path):
+    """`[mcp].stale_check_every_s` is the server's look at the installed version, not this one."""
+    from ddflow.mcpshim.limits import DEFAULTS, limits_for
+    from ddflow.surfaces import ifacesnap
+
+    repo = _git(tmp_path / "r")
+    assert ifacesnap.limits(_server(repo))["stale_check_every_s"] == DEFAULTS["stale_check_every_s"]
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text("[mcp]\nshim_stale_check_every_s = 7.5\nstale_check_every_s = 1.0\n")
+    srv = _server(repo)
+    assert ifacesnap.limits(srv)["stale_check_every_s"] == 7.5
+    ifacesnap.write(srv, instructions="x")
+    assert limits_for(repo)["stale_check_every_s"] == 7.5, "the shim reads it"
+
+
+def test_the_hard_restart_setting_reaches_the_shim_and_is_off_by_default(tmp_path):
+    from ddflow.config_sections.mcp import MCP_HARD_RESTART
+    from ddflow.mcpshim import restart as RS
+    from ddflow.surfaces import ifacesnap
+
+    repo = _git(tmp_path / "r")
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    assert ifacesnap.limits(_server(repo))["hard_restart"] == RS.OFF
+    limits = {"off": RS.OFF, "on_upgrade": RS.ON_UPGRADE, "auto": RS.AUTO}
+    assert set(limits) == set(MCP_HARD_RESTART)
+    for name, limit in limits.items():
+        cfg.write_text(f'[mcp]\nshim_hard_restart = "{name}"\n')
+        assert ifacesnap.limits(_server(repo))["hard_restart"] == limit
 
 
 def test_a_connection_without_a_client_name_records_an_empty_client(tmp_path):

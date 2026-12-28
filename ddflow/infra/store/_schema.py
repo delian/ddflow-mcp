@@ -10,6 +10,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from ...adapters.unreviewed import own_home
 from ...config import Config
 from ...core import textsim
 from ..log import EventLog
@@ -18,6 +19,7 @@ from ._fingerprint import (
     SCHEMA,
     _capability_tables,
 )
+from ._shardmarks import META_SIGNATURES, Confirmed, from_meta, moved
 
 #: SQLite VM steps between two checks of a `read_only_rows` time budget.
 PROGRESS_STEPS = 1000
@@ -64,7 +66,8 @@ class _SchemaMixin:
         pkg = sys.modules[__package__]
         # One index per code fingerprint: `index.db-<fingerprint>` (covered by the
         # `index.db-*` line every adopted project's `.ddflow/.gitignore` already has).
-        self.path = self.root / ".ddflow" / f"index.db-{pkg.code_fingerprint()}"
+        # Unreviewed code keeps its index in its own worktree: it writes nothing in the project's.
+        self.path = own_home(self.root) / ".ddflow" / f"index.db-{pkg.code_fingerprint()}"
         self.fts = pkg._has_fts5() and self.cfg.lessons.search_backend == "fts5"
         #: The trigram index beside each FTS5 table; without it the same ranking is
         #: computed in Python (`rank.substring_bm25`), over the same candidates.
@@ -83,12 +86,18 @@ class _SchemaMixin:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def connect(self) -> sqlite3.Connection:
-        self._ensure_dir()
-        con = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
+        """Open the published index to read it; `sqlite3.OperationalError` when there is none.
+
+        ``immutable``: no lock, no `-wal` and no `-shm`, neither made nor looked at, so a reader
+        leaves no trace, works in a folder it may not write, and cannot meet the side files of
+        another generation. That is right because a published index is never changed: every
+        writer builds a file of its own and renames it over this one (`_publish`), and an open
+        connection keeps the file it opened. (Up to schema 12 every search wrote to it, and one
+        that did so during the swap left the new file "malformed" for everybody.)"""
+        con = sqlite3.connect(
+            f"{self.path.absolute().as_uri()}?immutable=1", uri=True, isolation_level=None
+        )
         con.row_factory = sqlite3.Row
-        con.execute("pragma journal_mode=WAL")
-        con.execute("pragma synchronous=NORMAL")
-        con.execute("pragma busy_timeout=30000")
         return con
 
     # -- schema ---------------------------------------------------------------------
@@ -116,7 +125,8 @@ class _SchemaMixin:
         create table if not exists bugs(
             id text primary key, item text, summary text, found_at text,
             fixed_at text, regression_test text, lesson text,
-            invalid_at text, invalid_reason text, evidence text);
+            invalid_at text, invalid_reason text, evidence text,
+            stopped_at text, failed_sha text, passed_sha text);
         create table if not exists prompts(
             session text, seq integer, at text, item text, text text,
             role text default 'prompt',
@@ -165,11 +175,9 @@ class _SchemaMixin:
         con.execute("insert or replace into meta values('schema', ?)", (str(SCHEMA),))
 
     def stale(self, log: EventLog) -> bool:
-        """Is the index behind the log? Compared by (schema, shard count, byte total,
-        last lamport) — four cheap numbers, any of which changing means re-derive.
-
-        Bytes and shards, not an event count: two agents can append concurrently, so
-        the highest Lamport can stay put while a second agent's shard grows.
+        """Is the index behind the log? Any other schema or capability is; and any shard that is
+        not, byte for byte, the one it was built from (`_shardmarks.moved`: a `stat` per shard,
+        and a look inside only those that were written to but kept their size).
         """
         if not self.path.exists():
             return True
@@ -194,14 +202,11 @@ class _SchemaMixin:
             or not cap_ok
         ):
             return True
-        # `EventLog.mark()` is O(shards); the old comparison called `read_all()` to
-        # decide whether `read_all()` was needed, which is the shape of the problem
-        # rather than a solution to it.
-        mark = log.mark()
+        marks = from_meta(row)
         behind = (
-            row.get("lamport") != str(mark.lamport)
-            or row.get("bytes") != str(mark.bytes)
-            or row.get("shards") != str(mark.count)
+            marks is None
+            or META_SIGNATURES not in row
+            or moved(marks, log.shards(), Confirmed(self.path))
         )
         if not behind:
             self._touch_if_old()

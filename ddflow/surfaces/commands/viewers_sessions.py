@@ -11,7 +11,7 @@ from ...core import clock
 from ...core.outcome import NOTHING, OK, REFUSED
 from ..registry import Command, Param
 from ..render import emit_json, id_cell
-from .viewers_search import view_head
+from .viewers_search import one_load, view_head
 
 if TYPE_CHECKING:
     from ..context import Ctx
@@ -21,6 +21,7 @@ def _day(ts: str) -> str:
     return clock.fmt_minute(ts) if ts else "-"
 
 
+@one_load
 def cmd_session_list(a, c: Ctx) -> int:
     out = view_read(c.repo, "session", state=a.state, owner=a.owner, since=a.since, limit=a.limit)
     # --json is the shape `task|phase|bug|research list --json` prints, so a consumer tells a

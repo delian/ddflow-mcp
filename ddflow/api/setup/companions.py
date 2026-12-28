@@ -14,6 +14,7 @@ from typing import Any
 
 from ...config import csv_list
 from ...core import outcome as O
+from ...services import agent_settings_record as ASR
 from ...services import companions as CO
 from ...services import harnessreg as HR
 from ...services.configwrite import bare_id_problem
@@ -273,11 +274,12 @@ def companions_add(repo: Path, reg: Registration | None = None, *, agent: str = 
         return stopped
     by_id = {st.companion.id: st for st in statuses}
     agents = csv_list(reg.agents) or [HR.default_id()]
-    results = [
-        CO.register(repo, by_id[w].companion, ag, dry_run=reg.dry_run)
-        for w in wanted
-        for ag in agents
-    ]
+    with ASR.ddflow_writes(repo, repo):
+        results = [
+            CO.register(repo, by_id[w].companion, ag, dry_run=reg.dry_run)
+            for w in wanted
+            for ag in agents
+        ]
     actions = [msg for _st, msg in results]
     # A REFUSAL is not a success. `register` used to return only the message, so an
     # unparseable `.mcp.json` printed "SKIPPED ... not valid JSON", reported

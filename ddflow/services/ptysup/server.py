@@ -10,7 +10,7 @@ refused, a higher one raises the floor and evicts the clients of the old epoch.
 
 When the child exits the supervisor drains what is left, writes the exit frame and the state file,
 tells the clients, lingers so an attached client can read the tail, and ends. It never outlives
-its lane.
+its lane, and it ends the lane when its socket is deleted (`_look_at_door`).
 """
 
 from __future__ import annotations
@@ -110,6 +110,10 @@ class Supervisor:
             ""  #: set by a signal handler (flag only); the loop acts on it in `_tick`
         )
         self.last_output = self.clock.monotonic()
+        #: `_look_at_door`: when to look next, and since when no one can come in (None: they can).
+        self._next_look = self.last_output
+        self._shut_since: float | None = None
+        self._closed = self._lost = False
         self.on_state = on_state or (lambda _s: None)
         self.seen_at_exit: set[int] = set()
         self.poller.register(session, READ, "pty")
@@ -173,6 +177,8 @@ class Supervisor:
             self.request_stop(why)
         if not self.ended and self.session.poll() is not None:
             self._on_exit()
+        if now >= self._next_look and not self.ended:
+            self._look_at_door(now)
         if self.stopping and not self.ended and self.stop_deadline and now >= self.stop_deadline:
             self._log(
                 "meta", "marker", f"no exit {self.cfg.stop_grace_s:g}s after SIGTERM: SIGKILL"
@@ -185,6 +191,29 @@ class Supervisor:
         for c in list(self.clients.values()):
             if not c.attached and now >= c.deadline:
                 self._drop(c, "no hello in time")
+
+    def lost(self) -> bool:
+        """Whether its socket was deleted or replaced: the folder is not this supervisor's any more.
+        Looked at each time; what cannot be told is as it was, and so is a closed listener."""
+        here = None if self._closed else self.listener.reachable()
+        if here is not None:
+            self._lost = not here
+        return self._lost
+
+    def _look_at_door(self, now: float) -> None:
+        """Stop the lane once its socket has been gone for the stop grace with nobody attached: its
+        folder was deleted, and no one can attach or stop it any more, also not when the folder, or a
+        new supervisor's socket, is there again. The death of its owner is no reason: to outlive
+        that is what it is for."""
+        grace = float(self.cfg.stop_grace_s)
+        self._next_look = now + grace / 10
+        if not self.lost() or any(c.attached for c in self.clients.values()):
+            self._shut_since = None
+            return
+        if self._shut_since is None:
+            self._shut_since = now
+        elif now - self._shut_since >= grace:
+            self.request_stop(f"its socket {SP.socket_path(self.work_dir)} is gone")
 
     def _finished(self) -> bool:
         if not self.ended:
@@ -284,6 +313,8 @@ class Supervisor:
             self.poller.unregister(self.listener)
         except KeyError:
             pass
+        self.on_state(self)  # the last one, while the socket still keeps a replacement out
+        self._closed = True
         self.listener.close()
         self.poller.close()
 

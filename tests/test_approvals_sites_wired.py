@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import open_window
 from conftest import run_cli
 
 from ddflow.core.handlers.asks import asks_of
@@ -110,7 +111,8 @@ def test_a_person_keeps_force_and_an_approval_is_an_agents_route(proj):
     code, _o, err = run_cli(
         proj, "complete", "T1", "--model", "claude-opus-4", "--approval", "request"
     )
-    assert code == 3 and "agent's route" in err
+    assert code == 3 and "approvals ask" in err  # filed for the person, nothing done
+    assert _state(proj).items["T1"].state != "done"
     code, out, err = run_cli(proj, "complete", "T1", "--model", "claude-opus-4", "--force")
     assert code == 0, (out, err)
 
@@ -223,6 +225,7 @@ def test_a_standing_policy_claim_force_over_an_empty_approval_still_lands(proj, 
         "T1",
         {"holder": "gone", "at": 0.0, "ttl_s": 1, "globs": ["t.py"]},
     )
+    open_window(proj)
 
     calls = []
 

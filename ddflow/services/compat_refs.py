@@ -18,8 +18,8 @@ surfaces, and a service must not import them (``surfaces.vocabulary`` builds it)
 
 A reference is **managed** when it sits inside a region ddflow wrote and a person has not
 edited (`infra.fsio.Managed`): `rewrite` replaces the deprecated ones there, re-stamps the
-region and backs the file up first. Anywhere else it is the project's own text, which is
-never edited silently: `Finding.proposal` says what the change would be.
+region and backs the file up first. Anywhere else it is the project's own text, never
+edited: `Finding.proposal` says what would change.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from ..infra.fsio import Managed, NewerContent, RegionError, replace_text
 from . import harnessreg
 from .backups import make_backup
 from .enforce import HOOK_MARKER, UnreadableYaml, hooks_dir, read_precommit_yaml
+from .settings_recording import recording
 
 OK, DEPRECATED, UNKNOWN, UNCHECKED = "ok", "deprecated", "unknown", "unchecked"
 #: The longest command path: `group command`.
@@ -50,6 +51,8 @@ _CLI = re.compile(r"(?<![\w.$-])(?:[\w./~-]*/)?ddflow[\"']?(?=[ \t])")
 _POSITION = re.compile(
     r"(?:^|[;&|(`:$\"'-]|(?<!\w)(?:then|else|do|exec|run|sudo|xargs|command|-m))\s*(?:\w+=\S*\s+)*$"
 )
+#: A quoted folder `.../ddflow` after `X=`, `--opt=` or `-C`: a value, not the program.
+_FOLDER = re.compile(r"(?:\w=|(?<!\S)-C\s+)([\"'])(?:(?!\1).)*\1$")
 _TOOL = re.compile(r"(?<![\w./-])ddflow_[a-z][a-z0-9_]*(?![\w*]|\.\w)")
 #: A shell word: a quoted string is one, so an option's value with spaces is skipped whole.
 _TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
@@ -243,7 +246,7 @@ def refs_in(line: str, vocab: Vocabulary, *, code: bool) -> Iterator[Ref]:
         spans = [(m.start(1), m.group(1)) for m in _BACKTICK.finditer(line)]
     for base, chunk in spans:
         for m in _CLI.finditer(chunk):
-            if not _POSITION.search(chunk[: m.start()]):
+            if not _POSITION.search(chunk[: m.start()]) or _FOLDER.search(chunk[: m.end()]):
                 continue
             ref = _command_at(line, base + m.end(), vocab)
             if ref is not None:
@@ -671,7 +674,8 @@ def rewrite(
             except OSError as exc:
                 done.append(f"kept {rel}: could not back it up ({exc})")
                 continue
-        replace_text(path, new)
+        with recording(path, new):
+            replace_text(path, new)
         done.append(f"rewrote {len(wanted)} reference(s) in {rel}")
     return done
 

@@ -44,6 +44,27 @@
   
   '''
 # ---
+# name: test_help[ddflow agent-settings]
+  '''
+  usage: ddflow agent-settings [-h] --from SOURCE [--reason REASON] [--approval APPROVAL] file
+  
+  positional arguments:
+    file                 the settings file: from the project's root, or ~/...
+  
+  options:
+    -h, --help           show this help message and exit
+    --from SOURCE        a file that holds the whole new content
+    --reason REASON      why, shown to the operator with the change
+    --approval APPROVAL  an agent: 'request' files an operator approval; their approval id applies
+                         it
+  
+  The pre-tool hook refuses an agent's own edit of these files. Write the new content
+  to another file and name it with --from: the operator sees the change and approves
+  exactly that. A person's run writes at once. ddflow's own hooks and servers need none
+  of this: `ddflow adopt` and `ddflow hooks install` put them right.
+  
+  '''
+# ---
 # name: test_help[ddflow approvals answer]
   '''
   usage: ddflow approvals answer [-h] [--text TEXT] id
@@ -325,7 +346,7 @@
   needs its own approval. The gate stays `partial`; completion only stops counting it.
   agent route: re-run with `--approval request` to file the request, a person answers it,
   then re-run with `--approval ID`. Pending requests: `ddflow approvals list`; a person
-  answers with `ddflow approvals approve ID` (see `ddflow approvals --help`).
+  answers with `ddflow approvals approve ID --digest DIGEST` (see `ddflow approvals --help`).
   
   '''
 # ---
@@ -630,6 +651,18 @@
   
   '''
 # ---
+# name: test_help[ddflow bug stopped-failing]
+  '''
+  usage: ddflow bug stopped-failing [-h] [id]
+  
+  positional arguments:
+    id
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow bug tag]
   '''
   usage: ddflow bug tag [-h] [--add ADD] [--remove REMOVE] id
@@ -646,10 +679,10 @@
 # ---
 # name: test_help[ddflow bug]
   '''
-  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show} ...
+  usage: ddflow bug [-h] {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,stopped-failing,tag,reopen,list,show} ...
   
   positional arguments:
-    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,tag,reopen,list,show}
+    {found,file-tasks,search,dedupe,status,duplicate,fixed,invalid,stopped-failing,tag,reopen,list,show}
       file-tasks          file the fix task of one open bug that has none (--all: every such bug)
       search              full-text search of bug text (summary, title, scope, globs, tags) to
                           dedupe before filing
@@ -658,6 +691,8 @@
       status              how many open bugs: totals by severity and blocked vs unblocked
       duplicate           close a bug as a duplicate of a bug that is already FIXED (cites its test)
       invalid             close a bug as a FALSE finding (never as fixed), with why and the probe
+      stopped-failing     close a bug whose tests stopped failing (no fix identified), on recorded
+                          full runs
       tag                 add or remove tags on an existing bug, open or closed
       reopen              reopen a bug closed by mistake (fixed or invalid), saying why
       list                list bugs: the open ones unless --all or --state
@@ -1415,6 +1450,19 @@
   
   '''
 # ---
+# name: test_help[ddflow gate cancel]
+  '''
+  usage: ddflow gate cancel [-h] id gate
+  
+  positional arguments:
+    id
+    gate
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow gate list]
   '''
   usage: ddflow gate list [-h] [--refuted] [--overrides] [--since SINCE]
@@ -1456,7 +1504,7 @@
     --output-file OUTPUT_FILE
     --approval APPROVAL   the id of the operator's approval of this exact override: a refused call
                           files the request and names the id; a person answers it with `ddflow
-                          approvals approve`
+                          approvals approve ID --digest DIGEST`
     --force               override ANOTHER CLONE's live lease on the item (needs --reason; recorded
                           on the event)
   
@@ -1511,7 +1559,7 @@
     --output-file OUTPUT_FILE
     --approval APPROVAL   the id of the operator's approval of this exact override: a refused call
                           files the request and names the id; a person answers it with `ddflow
-                          approvals approve`
+                          approvals approve ID --digest DIGEST`
     --force               override ANOTHER CLONE's live lease on the item (needs --reason; recorded
                           on the event)
   
@@ -1544,13 +1592,15 @@
 # ---
 # name: test_help[ddflow gate]
   '''
-  usage: ddflow gate [-h] {status,list,run,verify,record,skip} ...
+  usage: ddflow gate [-h] {status,list,run,verify,cancel,record,skip} ...
   
   positional arguments:
-    {status,list,run,verify,record,skip}
+    {status,list,run,verify,cancel,record,skip}
       list                the gates this project defines; --refuted: passed on refutation;
                           --overrides: set aside
       verify              break what this gate guards and require it to notice (exit 1 = it cannot)
+      cancel              end your own running gate run; it is recorded unavailable, never passed or
+                          failed
   
   options:
     -h, --help            show this help message and exit
@@ -1895,7 +1945,7 @@
   
   positional arguments:
     event              the lifecycle event: session_start, prompt, pre_tool, post_tool, pre_compact,
-                       stop, session_end
+                       stop, subagent_stop, session_end
   
   options:
     -h, --help         show this help message and exit
@@ -4245,6 +4295,26 @@
   
   '''
 # ---
+# name: test_help[ddflow session redact]
+  '''
+  usage: ddflow session redact [-h] [--field FIELD] [--reason REASON] [--approval APPROVAL] id
+  
+  positional arguments:
+    id                   the event's id
+  
+  options:
+    -h, --help           show this help message and exit
+    --field FIELD        the field to blank (default: text)
+    --reason REASON      why, for the note in the log; never the text
+    --approval APPROVAL  an agent: 'request' files an operator approval; their approval id applies
+                         it
+  
+  The event's id: `ddflow --json history --kind session.prompt` (or another kind) lists
+  the newest first. Once the event is committed only a rewrite of git history removes
+  it: rotate the secret. An agent needs the operator's approval (`--approval request`).
+  
+  '''
+# ---
 # name: test_help[ddflow session show]
   '''
   usage: ddflow session show [-h] id
@@ -4271,10 +4341,10 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,redact,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,decline,redact,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
@@ -4283,6 +4353,7 @@
       assign              record the lane's ordered item chain
       decline             decline to continue, with a reason: the Stop hook stops offering new work
                           until the operator speaks or you claim an item
+      redact              blank a leaked text in a recorded event that is not committed yet
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -4923,8 +4994,9 @@
     --asks {mine,all}    a control session's watch: return when a lane you started (mine) or any
                          agent (all) has a new question or approval for the operator; run it in the
                          background, its exit is the wake
-    --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
-                         or approval: until its process is over and its round is recorded
+    --job JOB            wait for a job instead of an item, lease or approval, until it is over: a
+                         detached review's run handle (ready once its round is recorded) or any
+                         other job id
     --token TOKEN        resume token from an earlier wait
     --notify NOTIFY      how to reach this waiter when its wake fires: empty (poll ddflow wait),
                          `send_message:<session-id>` (harness session to resume) or `watch:<url>`
@@ -5099,13 +5171,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,agent-settings,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,agent-settings,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,procs,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -5117,6 +5189,8 @@
       batch               apply many item edits in one all-or-nothing transaction
       rename              move an item to a new id (and phase), re-pointing every needs edge
       chore               commit or approve chore files (no reviewer)
+      agent-settings      change a coding agent's settings file (hooks, MCP servers, permissions)
+                          with the operator's consent
       grant               record or list the operator's grants (extra review rounds)
       approvals           approval requests for operator-gated commands (a person answers)
       plan                check a proposed plan, filed it PROPOSED, confirm it, or lint the whole
@@ -5307,6 +5381,7 @@
     'ddflow',
     'ddflow abandon',
     'ddflow adopt',
+    'ddflow agent-settings',
     'ddflow approvals',
     'ddflow approvals answer',
     'ddflow approvals approve',
@@ -5343,6 +5418,7 @@
     'ddflow bug search',
     'ddflow bug show',
     'ddflow bug status',
+    'ddflow bug stopped-failing',
     'ddflow bug tag',
     'ddflow cadence',
     'ddflow changes',
@@ -5384,6 +5460,7 @@
     'ddflow flow choose',
     'ddflow flow show',
     'ddflow gate',
+    'ddflow gate cancel',
     'ddflow gate list',
     'ddflow gate record',
     'ddflow gate run',
@@ -5561,6 +5638,7 @@
     'ddflow session note',
     'ddflow session prompt',
     'ddflow session receipt',
+    'ddflow session redact',
     'ddflow session show',
     'ddflow session start',
     'ddflow show',

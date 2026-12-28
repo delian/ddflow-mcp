@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree
+from ...config import RENAMED, SECTION_CLASSES, ReviewConfig, is_source_tree, repairing
 from ...core import outcome as O
 from ...core.handlers.asks import asks_of
 from ...infra import tomlcfg as TC
@@ -24,6 +24,7 @@ from ...services.approvals.canon import Canon
 from ...services.config_shadow import shadow_report
 from ...views import default_toml as D
 from ...views import human
+from .. import mcp_snapshot
 from .._base import _load
 from ..knowledge import session_note
 
@@ -425,6 +426,7 @@ def _unwritable(repo: Path, edit: ConfigEdit, target: _Target, agent: str) -> O.
     return _write_refused(res.error, edit) if res.error else None
 
 
+@repairing()
 def configure(
     repo: Path,
     edit: ConfigEdit | None = None,
@@ -467,7 +469,7 @@ def configure(
             if refused is not None:  # an Outcome that refused is falsy
                 return refused
         write = _set_knob if edit.set else _append_blocks
-        return write(
+        done = write(
             repo,
             edit,
             defaulted=defaulted,
@@ -476,6 +478,9 @@ def configure(
             stamp=stamp,
             agent=agent,
         )
+        if done:  # the MCP shim reads its settings from there: the next connection has them
+            mcp_snapshot.refresh_limits(repo)
+        return done
 
     explained = cfg.explain()
     if edit.filter:
@@ -516,9 +521,8 @@ def report_budget_change(
 ) -> O.Outcome:
     """Tell the operator when an AGENT (the MCP surface) changed the review budget.
 
-    The cap is the operator's: `ddflow_configure` accepts `review.max_rounds`,
-    `review.on_exceed` and `review.delta_default` on either layer, so an operator without a shell can tune it, but
-    an agent raising or disabling it to get more review rounds must not do so silently.
+    The cap and what happens past it are the operator's to approve (`approvals.config_guard`,
+    Qc2b66dc53e); whatever change of the budget does go through is never silent.
     The change is returned as a NOTE and recorded as a session note the operator reads
     in `session show` and the brief; a per-item exception is `ddflow review --force
     --reason`, which is recorded on the gate instead.

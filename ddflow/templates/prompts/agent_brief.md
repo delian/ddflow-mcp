@@ -30,7 +30,7 @@ Note from the coordinator: {{ note }}
 <!-- section: tests -->
 ## Tests
 
-`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. Run the full suite at most once, right before merge (`ddflow cadence` says who else runs it); never start a second full run while one of yours is running.
+`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
 <!-- section: reviews -->
 ## Reviews
 

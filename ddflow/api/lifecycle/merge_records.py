@@ -97,9 +97,11 @@ def _record_reconciled(
         # A file the branch already carries exactly as `main` had it (main merged into the
         # branch, then this landing fast-forwarded) was reconciled before landing, not by it.
         # Only a file whose branch tip still differs from `main` before the landing counts.
-        diverging = W.git(repo, "diff", "--name-only", landed_before, branch_head, "--", *files)
-        if diverging.ok:
-            files = sorted(set(files) & set(diverging.out.splitlines()))
+        # `git_paths` names a file as it is on disk; None: git could not tell, so all of them count.
+        names = ("diff", "--name-only", "--no-renames", landed_before, branch_head)
+        diverging = W.git_paths(repo, *names)
+        if diverging is not None:
+            files = sorted(set(files) & set(diverging))
     if files:
         log.append(
             "merge.reconciled",

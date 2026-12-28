@@ -15,14 +15,15 @@ from typing import TYPE_CHECKING
 
 from ...core.schedule import plan
 from ...services import flowstate as FL
-from .._base import events_of
-from .reservations import _reservation_hold
+from .._base import events_or_read
+from .reservations import _reservation_hold, _with_running
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from ...config import Config
+    from ...core.flowcontrol import Decision
     from ...core.model import Event, State
     from ...core.schedule import Plan
 
@@ -32,6 +33,21 @@ if TYPE_CHECKING:
 #: ready what `next` withholds. ``structure``: the queue's shape only (`doctor`'s cycles
 #: and blockers), with no reservations and no parallelism limit.
 PURPOSES: tuple[str, ...] = ("offer", "view", "structure")
+
+
+def limit_now(
+    repo: Path,
+    log,
+    cfg: Config,
+    st: State,
+    events: Callable[[], Sequence[Event]] | Sequence[Event] | None = None,
+) -> Decision:
+    """The parallelism limit in force for ``st``, its rates taken from the events ``st`` was
+    folded from: the same loaded version, and never a read of the log of its own. Only a State
+    folded elsewhere, with no ``events`` given, reads it, and only when a rate is asked for."""
+    return FL.limit_for(
+        repo, cfg, st, (lambda: events_or_read(log, st)) if events is None else events
+    )
 
 
 def plan_for(  # noqa: PLR0913 -- each keyword is one planner facet `next`/`brief`/`wait` share
@@ -56,19 +72,15 @@ def plan_for(  # noqa: PLR0913 -- each keyword is one planner facet `next`/`brie
     me = agent or cfg.agent.id or log.agent_id
     if purpose == "structure":
         return plan(st, cfg, kind=kind, phase=phase, now=now, agent=me)
-    if events is None:
-        # Adaptive flow rates describe the same loaded version as this plan, not a newer
-        # second log read. States folded outside `_load` keep the explicit lazy-read fallback.
-        events = events_of(st)
     return plan(
-        st,
+        _with_running(repo, st, cfg, now),
         cfg,
         kind=kind,
         phase=phase,
         now=now,
         agent=me,
         hold=_reservation_hold(repo, st, cfg, me, now),
-        parallel=FL.limit_for(repo, cfg, st, log.read_all if events is None else events),
+        parallel=limit_now(repo, log, cfg, st, events),
         with_deps=bool(phase) and not phase_only,
         tags=tags,
     )

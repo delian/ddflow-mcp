@@ -32,9 +32,11 @@ from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates import skip_followup as SF
 from ...services.identity import agent_marker
+from ...services.settlement import is_settlement
 from .._base import _load
 from ..gate_guard import guard_record
 from . import skip_findings as SKF
+from ._cancel import may_be_cancelled
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -244,7 +246,10 @@ def run(
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
             return refused
-        scope, gdef, covered = _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced)
+        scope, gdef, covered = _scoped(
+            # the caller's own ask, also when it overrode no lease (Bbd731962d3)
+            log, cfg, repo, st, it, gdef, cwd, gates, forced or force
+        )  # fmt: skip
         if covered is not None:
             return covered
         _announce_whole_suite(gdef, scope, _say_progress)
@@ -415,6 +420,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
     try:
         with (
             RUN.terminating(KF.enabled(cfg)),
+            may_be_cancelled(marker, log, cfg),
             _run_identity(gate == "ci"),
             _progress_watch(cfg, _effective_caller(log, it, agent))
             if gate == "ci"
@@ -422,7 +428,7 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         ):
             return _execute(log, cfg, repo, agent, it, item, gate, **run)
     except RUN.RunTerminated as stop:
-        reason = f"the run was terminated by {stop.signame} before its command finished"
+        reason = G.why_ended(marker, stop.signame)
         _log, _cfg, now = _load(repo, agent)
         rec = now.items[item].gates.get(gate) if item in now.items else None
         if _recorded_since(rec, started_at):
@@ -477,17 +483,25 @@ def _guarded(log, cfg, repo, agent, it, item, gate, **run):
         RUN.clear_started(marker)
 
 
+#: What a unit_tests run would have done without ``--force``, by its scope.
+_UNFORCED = {
+    "covered": "the ci gate covered it",
+    "deferred": "its suite was left to the scheduled run",
+    "selected": "it would run the selected tests",
+    "full": "it would refuse until ci passed on this tree",
+}
+
+
 def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
     """(the unit_tests scope or None, the gate to run, the outcome when ci covered it or None)."""
     if gdef.id != "unit_tests":
         return None, gdef, None
     scope = TSC.unit_tests_scope(cfg, st, it, gdef.command, cwd)
-    if scope.scope == "covered" and forced:  # forcing a gate asks for it to run
-        scope = TSC.Scope("full", "forced: this gate ran although the ci gate covered it")
-    # left whole, or run in part: a caller who forces the gate asks for the suite itself
-    if forced and (scope.scope == "deferred" or getattr(scope, "deferred", False)):
-        scope = TSC.Scope("full", "forced: this gate ran although its suite was left to the run")
-    if scope.needs_ci and not forced:  # never the whole suite unasked: refuse, say rerun ci
+    if forced and (scope.scope != "full" or scope.needs_ci):  # --force asks for the suite itself
+        scope = TSC.Scope(
+            "full", f"forced: the whole suite was asked for ({_UNFORCED[scope.scope]})"
+        )
+    if scope.needs_ci:  # never the whole suite unasked: refuse, say rerun ci
         refusal = O.refused(
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )
@@ -599,8 +613,9 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     # Recording over another clone's live lease replaces what its holder recorded (last
     # event wins): `--force` with the reason the record carries anyway (B90b43dd2d8).
     refusal, forced_by = guard_record(
-        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate
-    )
+        log, cfg, st, it, force=force, reason=reason, what=f"recording {gate}", gate=gate,
+        settles=is_settlement(it, gate, evidence.ran_by, evidence.ci_scope),
+    )  # fmt: skip
     if refusal:
         return O.refused("gate.record", refusal, id=item, gate=gate, outcome="")
 

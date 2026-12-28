@@ -29,6 +29,7 @@ from ddflow.api.knowledge import bug_void as VOID
 from ddflow.api.knowledge import sessions as SESS
 from ddflow.config import Config
 from ddflow.core import watch as W
+from ddflow.infra import worktree as WT
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as APPROVAL
 from ddflow.services import correct_batch as CB
@@ -115,11 +116,11 @@ def _bug_invalid(repo, monkeypatch):
 
 def _landed_close(repo, monkeypatch):
     _log(repo).append("bug.found", "B1", {"summary": "something"})
+    head = WT.rev(repo, "HEAD")
 
     def run():
-        CLOSE._record_fixed(
-            _log(repo), "B1", {"regression_test": "t"}, ("abc1234", ""), chain_ledger=True
-        )
+        cfg = Config.load(repo)
+        CLOSE._record_fixed(repo, cfg, _log(repo), "B1", {"regression_test": "t"}, (head, ""))
         return True
 
     return run
@@ -156,9 +157,8 @@ def _tick_claim(repo, monkeypatch):
 
 
 def _tick_resume(repo, monkeypatch):
-    job = SimpleNamespace(removed=False, paused_until="2000-01-01T00:00:00Z", paused_by="a")
+    job = SimpleNamespace(removed=False, paused_until="1970-01-01T00:00:00Z", paused_by="a")
     _log(repo).append("schedule.defined", "j1", {"cadence": "every 1d"})
-    monkeypatch.setattr(ST, "paused_until", lambda job, now: "")
     pass_ = SimpleNamespace(
         env=_tick_env(repo), st=SimpleNamespace(schedules={"j1": job}), now=1000.0
     )

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 from ._kinds import kind_pipelines_problem
 
 
@@ -129,7 +129,7 @@ class GatesConfig:
     )
     unit_tests_scope: str = knob(
         "selected",
-        doc="What the unit_tests gate of a BUG FIX or SMALL task runs (decision D-gate-economy 1): 'selected' (default) runs only the tests its change reaches -- `ddflow tests --item <id>`, plus the regression tests of the bugs it fixes -- and lists in the evidence which ran and why; 'full' runs the whole suite for every item. Selected only once the item's `ci` gate -- the whole suite, or with `[ci].tests_scope = 'selected'` its own selection (this gate then runs only the tests of ITS selection that ci did not take, normally none; with a scoped ci any item, not only a bug fix or small task), on the branch merged with the base -- has PASSED on the clean commit its tree holds now (ci tests the committed HEAD) (a fix spent about 2.1 full-suite runs of 12 minutes each before this). The whole suite is never started unasked (B-unit-tests-gate-defaults-to-whole-suite): with no such ci the gate refuses and says to rerun ci, and where only a fallback would take the whole suite (a larger task, a failed ci, a changed hub module, no test reaches the change, git cannot say what changed, a command that cannot be narrowed) the tests the change reaches run now, a pass is recorded PARTIAL, never passed, and the whole suite is left to the scheduled run. It runs here only for 'full', for a phase or a promotion, with `[ci].full_suite_interval_s = 0` (no scheduled run) or for a caller's recorded --force, and says so before it starts. Change it for the project (`ddflow config gates.unit_tests_scope full`), for this machine (add --local), per run (DDFLOW_GATES_UNIT_TESTS_SCOPE), or over MCP with `ddflow_configure`.",
+        doc="What the unit_tests gate of a BUG FIX or SMALL task runs (decision D-gate-economy 1): 'selected' (default) runs only the tests its change reaches -- `ddflow tests --item <id>`, plus the regression tests of the bugs it fixes -- and lists in the evidence which ran and why; 'full' runs the whole suite for every item. Selected only once the item's `ci` gate -- the whole suite, or with `[ci].tests_scope = 'selected'` its own selection (this gate then runs only the tests of ITS selection that ci did not take, normally none; with a scoped ci any item, not only a bug fix or small task), on the branch merged with the base -- has PASSED on the clean commit its tree holds now (ci tests the committed HEAD) (a fix spent about 2.1 full-suite runs of 12 minutes each before this). The whole suite is never started unasked (B-unit-tests-gate-defaults-to-whole-suite): with no such ci the gate refuses and says to rerun ci, and where only a fallback would take the whole suite (a larger task, a failed ci, a changed hub module, no test reaches the change, git cannot say what changed, a command that cannot be narrowed) and the scheduled run can judge the suite, the tests the change reaches run now, a pass is recorded PARTIAL, never passed, and the whole suite is left to the scheduled run. It runs here only for 'full', for a phase or a promotion, with `[ci].full_suite_interval_s = 0` (no scheduled run), for a suite the scheduled run cannot judge (no `[test_runner]` adapter reads the command, such as `make check` or `npm test`; a command or test config that leaves tests out; an item with no branch to merge) or for --force on the run, and says so before it starts. Change it for the project (`ddflow config gates.unit_tests_scope full`), for this machine (add --local), per run (DDFLOW_GATES_UNIT_TESTS_SCOPE), or over MCP with `ddflow_configure`.",
         choices=("selected", "full"),
         strictest=(
             "full",
@@ -142,7 +142,7 @@ class GatesConfig:
     )
     unit_tests_max_files: int = knob(
         100,
-        doc="The most test files a selected unit_tests run (and `ddflow tests --item`) takes (default 100; 0 = no bound). Past it the farthest tests are cut -- two-hop importers first, then direct importers, never a test the change itself touches -- and the cut set is recorded in the gate evidence. The whole suite still runs in the merge queue, on the integration cadence and at phase end (D-test-economy-r2).",
+        doc="The most test files a selected unit_tests run (and `ddflow tests --item`) takes (default 100; 0 = no bound). Past it the farthest tests are cut -- two-hop importers first, then direct importers, never a test the change itself touches or one that declares `GOVERNS` for a changed path (those run on top of the bound) -- and the cut set is recorded in the gate evidence. The whole suite still runs in the merge queue, on the integration cadence and at phase end (D-test-economy-r2).",
     )
     unit_tests_hub_importers: int = knob(
         100,
@@ -211,6 +211,15 @@ class GatesConfig:
     keep_env: list[str] = knob(
         factory=list,
         doc='Variables a gate command keeps although `scrub_env` removes them, e.g. `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling agent. Empty by default. `[ci].keep_env` does the same for the CI command alone.',
+    )
+    pycache_warm: list[str] = knob(
+        factory=lambda: ["pytest"],
+        doc="Modules a command gate that names its interpreter (`gate.<id>.pycache_python`) precompiles into its private bytecode cache before the command, with hash-checked pycs, so that each Python process the command starts does not compile them again. A module of the tree is never imported: its whole package is compiled, together with what those sources import from outside the tree. Installed modules are imported once to learn what they load, so their top-level code runs before the command. Name your project's main packages and the test runner here. A command that mentions `check-hash-based-pycs` is left cold. Recorded in the gate evidence (`pycache_warm`); never changes the outcome. Empty turns it off.",
+    )
+    pycache_warm_timeout_s: int = knob(
+        180,
+        doc="The longest the precompiling of `[gates].pycache_warm` may take, in seconds, before it is cut and the command runs as without it. 0 turns it off.",
+        check=int_at_least(0),
     )
     scrub_secret_names: str = knob(
         "warn",

@@ -20,7 +20,7 @@ from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
-from ..mcpshim import clients
+from ..mcpshim import clients, observe
 from ..services import adopt as AD
 from ..services import claudehooks as CH
 from ..services import harness_suspend as HS
@@ -190,6 +190,16 @@ def _list_changed_line(harness_id: str) -> str:
     return f"{'list_changed':<13} {row.list_changed} ({row.source}{version}, {row.key}; {trust})"
 
 
+def _observed_line(repo: Path, harness_id: str, cfg: Config) -> str:
+    """What the shims of this project saw this agent do, which counts before the table; "" when
+    nothing was seen. Per version, as each is learned afresh."""
+    rows = observe.read(
+        repo, max_rows=cfg.mcp.observe_cache_rows, max_age_days=cfg.mcp.observe_cache_days
+    )
+    said = observe.line(harness_id, rows)
+    return f"  {'observed':<13} {said}" if said else ""
+
+
 def harness_show(repo: Path, which: str) -> O.Outcome:
     found = {h.id: h for h in HR.load_in(repo)}
     h = found.get(which)
@@ -202,11 +212,13 @@ def harness_show(repo: Path, which: str) -> O.Outcome:
         "subagents": _feature(h.subagents),
     }
     lines = [f"{h.id} ({h.family}), adopted: {h.id in AD.adopted_agents(repo)}"]
-    if h.id in HS.suspended_ids(Config.load(repo)):
+    cfg = Config.load(repo)
+    if h.id in HS.suspended_ids(cfg):
         lines.append("  " + HS.note(h.id))
     lines += [f"  {e:<13} {lv[e]}" for e in HR.CANONICAL_EVENTS]
     lines += [f"  {k:<13} {v}" for k, v in feats.items()]
     lines.append("  " + _list_changed_line(h.id))
+    lines += filter(None, [_observed_line(repo, h.id, cfg)])
     if h.verified.unverified:
         lines.append("  not verified: " + ", ".join(h.verified.unverified))
     return O.ok("harness_show", id=h.id, levels=lv, features=feats, message="\n".join(lines))

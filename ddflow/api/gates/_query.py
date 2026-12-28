@@ -21,6 +21,7 @@ from ...services import prompts as P
 from ...services.approvals import overrides as OVR
 from ...services.completion import changed_paths, readme_report
 from ...services.completion import review_fresh as RF
+from ...services.gates import cancel as CAN
 from ...services.gates import measured as R
 from ...services.gates import running as RUN
 from ...services.gates.testcmd import coverage_of
@@ -85,8 +86,10 @@ def sweep_dead_runs(repo: Path, agent: str, item: str = "", gate: str = "") -> l
         if it is None or it.removed or it.terminal or m.gate not in known or newer:
             RUN.clear_started(m)  # nothing to record, now or ever
             continue
+        by = CAN.cancelled_by(m)
+        how = f"cancelled by {by} (`ddflow gate cancel`)" if by else "killed"
         reason = (
-            f"the run of {m.gate} started {m.at} (pid {m.pid}) was killed before it "
+            f"the run of {m.gate} started {m.at} (pid {m.pid}) was {how} before it "
             f"recorded an outcome: its process is gone. Not a pass and not a failure; "
             f"run `ddflow gate run {m.item} {m.gate}` again."
         )
@@ -252,7 +255,14 @@ def _header(item: str, it, s) -> str:
     """The first line: the item's state when it is finished, else COMPLETE or the next gate."""
     if it.terminal:
         return f"{item}: {it.state.upper()} -- finished; no gate is due"
-    return f"{item}: {'COMPLETE' if s.complete else 'next = ' + (s.current or '—')}"
+    if s.complete:
+        return f"{item}: COMPLETE"
+    # with no gate next, every gate that is not settled is one the scheduled run settles
+    settled = {*s.done, *s.not_applicable}
+    left = ", ".join(g for g in s.pipeline if not s.current and g not in settled)
+    return f"{item}: next = {s.current or '—'}" + (
+        f" ({left} left to the scheduled whole-suite run)" if left else ""
+    )
 
 
 def _glob_notes(cfg, st, item: str, repo: Path, s) -> list[str]:

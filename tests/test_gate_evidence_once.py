@@ -69,7 +69,7 @@ def test_a_command_gate_records_exactly_that_evidence(tmp_path: Path) -> None:
 
 
 def test_record_with_an_output_file_keeps_the_same_evidence_and_its_own_extras(repo: Path) -> None:
-    from conftest import run_cli
+    from _cli_helpers import run_cli_here as run_cli
 
     assert run_cli(repo, "init")[0] == 0
     assert run_cli(repo, "phase", "add", "P0", "--title", "p")[0] == 0

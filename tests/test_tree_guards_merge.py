@@ -18,7 +18,9 @@ from test_tree_guards import BAD, BIN, SIZE, SIZE_GUARD, _write, log, project  #
 
 from ddflow import api
 from ddflow.api.lifecycle import merge_tree_guards as MTG
+from ddflow.api.lifecycle import merge_turn as MT
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.cmdrunner import TIMEOUT, CommandRun, CommandRunner
@@ -109,6 +111,38 @@ def test_off_runs_nothing(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: pytest.fail("it ran"))
     out, _said, _before = _merge(project)
     assert out.exit == 0 and _record(project) == {}
+
+
+def _checked(repo: Path, tree: Path) -> None:
+    """The checks run and recorded as `merge` does it, with nothing landed after them."""
+    events = EventLog(repo)
+    it = fold(events.read_all(), strict=False).items["T1"]
+    head = _git(tree, "rev-parse", "HEAD")
+    assert MTG._tree_guards(repo, Config.load(repo), events, it, "main", head, print)[0] is None
+
+
+@pytest.mark.parametrize("fixed", [True, False], ids=["main fixed it", "main has it still"])
+def test_a_pass_that_excused_mains_failure_counts_while_main_has_it(project, monkeypatch, fixed):  # noqa: F811
+    """Main fixes the failure and the branch brings it back: the tree is the one judged before, the
+    failure is now the branch's own (B-tree-guards-pass-reused-by-tree-alone)."""
+    big = "pkg/main_big.py"
+    _write(project, {big: "# long\n" * 80})
+    tree = _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    _checked(project, tree)
+    seen = _record(project)
+    assert seen["kind"] == "gate.passed" and seen["already_failing"], seen
+    if not fixed:
+        monkeypatch.setattr(MTG, "_run_checks", lambda *a: pytest.fail("it ran again"))
+        out, said, _before = _merge(project)
+        assert out.exit == 0 and "by a recorded run" in said, out.reason
+        return
+    (project / big).unlink()
+    _git(project, "add", "-A", "pkg")
+    _git(project, "commit", "-qm", "main fixes it")
+    _git(tree, "merge", "-q", "main", "-m", "sync")
+    _write(tree, {big: "# long\n" * 80})
+    out, said, _before = _merge(project)
+    assert out.exit == 3 and SIZE in out.reason, (out.reason, said)
 
 
 # ---- what main already fails ----------------------------------------------------------------
@@ -261,6 +295,66 @@ def test_the_merge_queues_landing_is_checked_when_main_moved_past_its_run(projec
     _write(project, {SIZE: SIZE_GUARD.replace("> 400", "> 300")})
     out = api.merge_item(project, "T1", agent="bot", rechecked=True)
     assert out.exit == 3 and SIZE in out.reason, out.reason
+
+
+def _another_lands_first(repo: Path, monkeypatch, files: dict[str, str]) -> None:
+    """While the merge waits for its turn, after its checks, another lane lands ``files``."""
+    real, done = MT._commit_shards_before_merge, []
+
+    def commit(*args):
+        if not done:
+            done.append(1)
+            _write(repo, files)
+        return real(*args)
+
+    monkeypatch.setattr(MT, "_commit_shards_before_merge", commit)
+
+
+TIGHTER = {SIZE: SIZE_GUARD.replace("> 400", "> 300")}
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["checked now", "covered by a ci run"])
+def test_a_main_that_moved_before_the_landing_refuses_and_the_rerun_judges_it(
+    project,  # noqa: F811
+    monkeypatch,
+    recorded,
+):
+    """The check ran on the main of before the wait; what lands is the branch on the newer one."""
+    _claimed(project, "refuse", {"pkg/grow.py": "# long\n" * 50})
+    if recorded:
+        _ci_passed(project)
+    _another_lands_first(project, monkeypatch, TIGHTER)
+    out, _said, _before = _merge(project)
+    assert out.exit == 3 and "main moved" in out.reason, out.reason
+    assert "ddflow merge T1" in out.reason and "nothing was merged" in out.reason
+    assert "pkg/grow.py" not in _git(project, "ls-tree", "-r", "--name-only", "main")
+    again, _said, _before = _merge(project)
+    assert again.exit == 3 and SIZE in again.reason, "the rerun judges the main there is now"
+
+
+def test_a_main_that_moved_before_the_landing_is_said_under_warn(project, monkeypatch):  # noqa: F811
+    _claimed(project, "warn", {"pkg/mod.py": "A = 2\n"})
+    _another_lands_first(project, monkeypatch, {"pkg/landed.py": "B = 1\n"})
+    out, said, _before = _merge(project)
+    assert out.exit == 0, out.reason
+    assert "main moved" in said and "[merge].tree_guards = warn" in said, said
+
+
+@pytest.mark.parametrize("mode", ["off", "refuse"])
+def test_a_main_that_moved_stops_nothing_where_nothing_was_checked(project, monkeypatch, mode):  # noqa: F811
+    _claimed(project, mode, {"pkg/mod.py": "A = 2\n"})
+    if mode == "refuse":  # a project that declares no such checks
+        monkeypatch.setattr(MTG, "_may_have_checks", lambda *a: False)
+    _another_lands_first(project, monkeypatch, {"pkg/landed.py": "B = 1\n"})
+    out, said, _before = _merge(project)
+    assert out.exit == 0 and "main moved" not in said, (out.reason, said)
+
+
+def test_a_main_that_moved_only_in_the_event_log_is_the_same(project, monkeypatch):  # noqa: F811
+    _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    _another_lands_first(project, monkeypatch, {".ddflow/events/peer.jsonl": "{}\n"})
+    out, _said, _before = _merge(project)
+    assert out.exit == 0, out.reason
 
 
 # ---- each answer weighs what it says --------------------------------------------------------

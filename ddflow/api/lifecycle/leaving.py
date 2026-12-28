@@ -29,6 +29,7 @@ from __future__ import annotations
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +38,11 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import gates as GD
 from ...services import leases as L
 from ...services import orchestrator as ORCH
 from ...services import pause_note as HO
+from ...services.completion import changed_paths
 from ...services.lanes import exit_report as XR
 from ...services.logview import transaction_state
 from .._base import _load_fresh
@@ -152,7 +155,9 @@ def _record(
     nothing and comes back as ``{"stopped": row}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
-    owing = HO.owed(fold(log.read_all(), strict=False), cfg, it.id, CLOCK.wall())
+    state = fold(log.read_all(), strict=False)
+    change = {"defs": GD.load_gates(repo, cfg), "diff": partial(changed_paths, repo, it)}
+    owing = HO.owed(state, cfg, it.id, CLOCK.wall(), repo=repo, **change)
     step = next_step.strip() or HO.default_next(it.id, owing)
     lease = it.lease
     with transaction_state(log):
@@ -445,6 +450,22 @@ def _report_exit(log, rows: list[dict[str, Any]]) -> None:
     log.append(XR.EVENT, log.agent_id, {"lane": log.agent_id, "items": items, "last_step": last})
 
 
+def _leave_nothing(log, cfg, st) -> O.Outcome:
+    """`stop` of a caller that holds nothing. An agent that only files records (a planner, a
+    researcher) still has its own event log to commit; one that merely wears a holder's name has
+    not."""
+    why, somebody_else = _nothing_held(log, cfg, st)
+    done = {} if somebody_else else _commit_events(log, cfg, "stop", "stop")
+    if sha := done.get("events_committed"):
+        why += f"; its event log committed as {sha[:10]}"
+    if note := done.get("events_note"):
+        why += f"; event log: {note}"
+    empty: dict[str, list] = {
+        k: [] for k in ("actions", "completed", "parked", "paused", "left", "lost", "kept")
+    }
+    return O.nothing("stop", why, **empty, **done)
+
+
 def stop(
     repo: Path,
     *,
@@ -460,17 +481,7 @@ def stop(
     log, cfg, st = _load_fresh(repo, agent)
     held = _held(repo, cfg, st, log, _tree_of(called_from or repo))
     if not held:
-        return O.nothing(
-            "stop",
-            _nothing_held(log, cfg, st),
-            actions=[],
-            completed=[],
-            parked=[],
-            paused=[],
-            left=[],
-            lost=[],
-            kept=[],
-        )
+        return _leave_nothing(log, cfg, st)
     ctx = Leaving(note.strip(), agent, auto, called_from, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 

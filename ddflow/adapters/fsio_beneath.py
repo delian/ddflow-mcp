@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .digest import hasher
+from .unreviewed import check_at
 
 #: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
 _UNSIZED_READ_CEILING = 16 << 20
@@ -58,8 +59,13 @@ _EXEC_DIR_FLAGS = (
 _SYNC_DIR_FLAGS = _DIR_FLAGS
 
 
+def open_folder(path: Path | str) -> int:
+    """A descriptor that stays with this very folder: `write_beneath` takes it as its root."""
+    return os.open(path, _DIR_FLAGS)
+
+
 def _walk_beneath(
-    root: Path | str,
+    root: Path | str | int,
     parts: tuple[str, ...],
     *,
     make: bool,
@@ -70,7 +76,7 @@ def _walk_beneath(
     O_NOFOLLOW: a component that is (or becomes) a symlink is ELOOP, never followed. ``make``
     creates missing components with the caller's mode through umask (private default 0700).
     The caller closes the returned fd."""
-    fd = os.open(str(root), flags)
+    fd = os.dup(root) if isinstance(root, int) else os.open(str(root), flags)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:
@@ -88,7 +94,13 @@ def _walk_beneath(
 
 
 def write_beneath(
-    root: Path | str, rel: Path | str, data: bytes, *, mode: int = 0o600, refuse_same: Any = None
+    root: Path | str | int,
+    rel: Path | str,
+    data: bytes,
+    *,
+    mode: int = 0o600,
+    refuse_same: Any = None,
+    new: bool = False,
 ) -> None:
     """Write ``data`` as ``root``/``rel`` without following any symlink below ``root``: every
     directory is opened relative to its parent's fd (O_NOFOLLOW), the file is created beside its
@@ -96,7 +108,8 @@ def write_beneath(
     symlink mid-write is refused (ELOOP), never written through. An existing symlink or file in
     the final place is replaced as an entry (rename never follows it); a directory there is
     IsADirectoryError. ``refuse_same`` (an ``os.stat_result``): refuse when the final entry IS
-    that file (same device and inode), so a hard link to the source is never replaced in place."""
+    that file (same device and inode), so a hard link to the source is never replaced in place. ``new``: replace
+    nothing at all (FileExistsError), whoever came first."""
     parts = Path(rel).parts
     if not parts or Path(rel).is_absolute():
         raise OSError(errno.EINVAL, f"not a relative path: {rel}")
@@ -124,7 +137,11 @@ def write_beneath(
             os.fsync(fd)
         finally:
             os.close(fd)
-        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        if new:
+            os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+            os.unlink(tmp, dir_fd=dfd)
+        else:
+            os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp, dir_fd=dfd)
@@ -146,6 +163,7 @@ def _restore_from_quarantine(dfd: int, qfd: int, qdir: str, name: str, is_dir: b
     ``qdir``. Uses ``renameat2(RENAME_NOREPLACE)`` when supported, or ``os.link`` + ``os.unlink``
     for non-directories; never falls back to a replacing ``os.rename``."""
     if _LIBC is not None:
+        check_at(dfd, name)
         rc = _LIBC.renameat2(qfd, os.fsencode(name), dfd, os.fsencode(name), _RENAME_NOREPLACE)
         if rc == 0:
             return None
@@ -300,6 +318,18 @@ def write_all(fd: int, data: bytes) -> int:
             break
         done += n
     return done
+
+
+def append_line(path: Path | str, line: str) -> None:
+    """One whole line appended to an O_APPEND descriptor (parents created); a short write is
+    retried so a torn tail cannot glue onto the next line."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+    try:
+        write_all(fd, (line + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def fd_size(fd: int) -> int:

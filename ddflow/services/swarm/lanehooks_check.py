@@ -6,10 +6,12 @@ lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.chec
 ``--repo R --agent LANE`` and the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
-(`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
+(`enforce.hooksnap`) for the lease and path decisions, and the event log only to build that file
+when it is missing or unreadable (`services.leases.snapshot.build_if_missing`; a build that times
+out refuses a write inside the project). Otherwise only a refused shell
 command appends one audit session note (best effort, the refusal stands if that fails), and only
 a harness's own question tool (`[hooks] question_tools`) reads the log (the lane's item) and
-appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash or an unreadable lease allows the
+appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash, or a lease picture that cannot be read or built, allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against
@@ -27,7 +29,8 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -41,39 +44,28 @@ from ...core.globs import inside
 from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
+from ...services import forbidden_config as FC
 from ...services import guard_runs as GR
 from ...services import harnessreg
 from ...services import question_route as QR
 from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
+from ...services.leases.snapshot import build_if_missing
+from . import write_place as WP
+from .tool_calls import (
+    SHELL_TOOLS,  # noqa: F401 -- re-exported too
+    UNREADABLE_PATCH,  # noqa: F401 -- re-exported too
+    Unreadable,
+    known_read_tools,  # noqa: F401 -- re-exported for the callers of this module
+    paths_of,
+    shell_tools,
+    tool_args,
+    unjudged_shell_call,
+)
 
 #: Always refused: the conformance probe's path (never a real project path).
 PROBE_DIR = "ddflow-hook-probe"
-#: Keys a tool call's input may carry a file path under (Claude, opencode/kilo, Gemini).
-PATH_KEYS = ("file_path", "filePath", "path", "notebook_path", "filepath")
-#: Keys a tool call carries its arguments under (``toolArgs`` is Copilot's, ``toolInput`` is Grok's).
-ARG_KEYS = ("tool_input", "toolArgs", "toolInput", "args")
-#: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
-#: one would refuse it, and under a lazy lease would lock the file it only read.
-COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
-#: Tool names that only read are descriptor data (`[hooks] read_tools` of each harness): see
-#: `known_read_tools`. A read names a path too, and judged like a write it would be refused now
-#: that the deny reply is printed; hooks that send every call (no matcher) deliver reads.
-#: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
-#: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
-#: and every `[hooks] shell_tools` a harness descriptor declares, and the project's `[hooks].shell_tools`, so a new agent's shell tool is data.
-SHELL_TOOLS = ("bash", "run_shell_command", "shell")
-
-
-def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
-    """The read-only tool names, lower-cased: every descriptor's `[hooks] read_tools` and ``extra``."""
-    return frozenset(
-        (
-            *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.read_tools),
-        )
-    )
 
 
 def lane_denied_tools(harness: str = "") -> frozenset[str]:
@@ -109,21 +101,6 @@ def denied_tool_verdict(
     )
 
 
-def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
-    """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
-    return frozenset(
-        (
-            *SHELL_TOOLS,
-            *(t.lower() for t in extra),
-            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
-        )
-    )
-
-
-#: The lines of an ``apply_patch`` patch text that name a file it writes.
-PATCH_HEADER = re.compile(
-    r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
-)
 REFUSE = 2
 NOTE_CRASH = "ddflow lane hook: the lease check could not run; the call is allowed (not checked)."
 
@@ -135,73 +112,10 @@ _DATA_ERRORS = (OSError, LookupError, AttributeError, TypeError, ValueError)
 _FAIL_OPEN = (*_DATA_ERRORS, RuntimeError, ArithmeticError, ImportError)
 
 
-def tool_args(payload: Any) -> dict[str, Any]:
-    """A tool call's arguments, under the first of ``ARG_KEYS`` present. They may be an object
-    or a JSON string (Copilot's docs show both); {} when neither reads as an object."""
-    if not isinstance(payload, dict):
-        return {}
-    inp = next((payload[k] for k in ARG_KEYS if k in payload), None)
-    if isinstance(inp, str):
-        try:
-            inp = json.loads(inp)
-        except (ValueError, RecursionError):
-            return {}
-    return inp if isinstance(inp, dict) else {}
-
-
 def write_tool_matcher(built_in: str, write_tools: Collection[str]) -> str:
     """Extend a harness matcher with the exact names configured by the project."""
     configured = [f"^{re.escape(name)}$" for name in write_tools if name]
     return "|".join((built_in, *configured))
-
-
-def _patch_files(texts: Collection[Any]) -> list[str]:
-    """The files the ``apply_patch`` patch texts among ``texts`` write."""
-    return [n for t in texts if isinstance(t, str) for n in PATCH_HEADER.findall(t)]
-
-
-def _copilot_paths(
-    payload: dict[str, Any], inp: dict[str, Any], tool_name: str, write_tools: Collection[str]
-) -> list[str] | None:
-    """The paths of a Copilot call: [] for a tool that does not write, the patch's headers for
-    ``apply_patch``; None to read the paths from the arguments like any other dialect."""
-    is_writer = tool_name in (*COPILOT_WRITE_TOOLS, *write_tools)
-    is_editor_view = tool_name == "str_replace_editor" and inp.get("command") == "view"
-    if not is_writer or is_editor_view:
-        return []
-    if tool_name == "apply_patch":
-        if named := _patch_files(inp.values() if inp else (payload["toolArgs"],)):
-            return named
-    return None
-
-
-def paths_of(
-    payload: Any,
-    write_tools: Collection[str] = (),
-    args: dict[str, Any] | None = None,
-    tool: str = "",
-    write_paths: Mapping[str, Collection[str]] | None = None,
-    read_tools: Collection[str] = (),
-) -> list[str]:
-    """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
-    ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
-    inp = tool_args(payload) if args is None else args
-    tool_name = (
-        str(payload.get("tool_name") or payload.get("toolName") or "")
-        if isinstance(payload, dict)
-        else ""
-    ) or tool
-    if tool_name.lower() in known_read_tools(read_tools):
-        return []
-    if isinstance(payload, dict) and "toolArgs" in payload:
-        named = _copilot_paths(payload, inp, tool_name, write_tools)
-        if named is not None:
-            return named
-    if tool_name == "apply_patch" and (named := _patch_files(inp.values())):
-        return named  # codex: the patch text is in `command`, and names its files in headers
-    by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
-    keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
-    return [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
 
 
 def _relative(path: str, cwd: Path, root: Path | None = None) -> str | None:
@@ -235,6 +149,8 @@ def _mine(repo: Path, agent: str) -> tuple[list[str], list[str]]:
 
 def _self_managed(rel: str) -> bool:
     """ddflow's own bookkeeping paths; a directory prefix matches only on its boundary."""
+    if rel.startswith(WP.TREES + "/"):
+        return False  # a worktree's files are its lane's work, not ddflow's bookkeeping
     return any(rel.startswith(m) if m.endswith("/") else rel == m for m in SELF_MANAGED)
 
 
@@ -398,6 +314,24 @@ def _identity_for_tree(
     return named, None, ""
 
 
+def _is_probe(raw: str, cwd: Path, root: Path | None) -> bool:
+    rels = (_relative(raw, cwd, base) for base in (root, cwd))
+    return any(r is not None and (r == PROBE_DIR or r.startswith(PROBE_DIR + "/")) for r in rels)
+
+
+def _uncovered(repo: Path, lease: dict[str, Any], item: str, raw: str, rel: str) -> str:
+    """Why ``lease`` does not cover ``rel`` of its own worktree, or ""."""
+    holder = str(lease.get("holder", ""))
+    snap = hooksnap.read(repo)
+    if lease.get("mode") == "lazy":
+        lazy = (item, list(lease.get("held", [])), snap.shared, snap.new_files)
+        return _lazy_verdict(repo, holder, lazy, [(raw, rel)])[1]
+    globs = lease.get("globs", [])
+    if _self_managed(rel) or any(inside(rel, g) for g in (*globs, *snap.shared)):
+        return ""
+    return f"lane {holder}: {rel} is outside the item's lease globs ({', '.join(globs)}) of {item}"
+
+
 def verdict(
     repo: Path,
     agent: str,
@@ -406,10 +340,43 @@ def verdict(
     root: Path | None = None,
     *,
     derived_identity: bool = False,
+    project_only: bool = False,
 ) -> tuple[int, str]:
-    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers."""
+    """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers.
+    ``project_only``: a file outside the project is not judged (operator, Qc3ea33ae02)."""
     if not paths:
         return 0, ""
+    if unread := next((p for p in paths if isinstance(p, Unreadable)), None):
+        return REFUSE, f"ddflow: the call is refused: {unread}."
+    if probed := next((p for p in paths if _is_probe(p, cwd, root)), ""):
+        return REFUSE, f"ddflow lane hook probe: {probed} is refused on purpose (the hook fired)"
+    judged = not project_only or any(_relative(p, cwd, repo) is not None for p in paths)
+    if judged and (busy := build_if_missing(repo)):
+        return REFUSE, busy
+    by_tree = _by_tree(repo, agent, paths, cwd, derived_identity)
+    if by_tree.refused:
+        return REFUSE, f"{by_tree.refused}; {OPTIONS}"
+    rest = [p for p in by_tree.rest if not project_only or _relative(p, cwd, repo) is not None]
+    if not rest:
+        return 0, by_tree.note
+    return _by_caller(repo, agent, rest, cwd, root, derived_identity)
+
+
+def _by_tree(repo: Path, agent: str, paths: list[str], cwd: Path, derived: bool) -> WP.Judged:
+    who = agent or ENV.get("DDFLOW_AGENT", "") or ""
+    named, covered = bool(who) and not derived, partial(_uncovered, repo)
+    return WP.judge(repo, who, paths, cwd, CLOCK.wall(), named=named, covered=covered)
+
+
+def _by_caller(
+    repo: Path,
+    agent: str,
+    paths: list[str],
+    cwd: Path,
+    root: Path | None,
+    derived_identity: bool,
+) -> tuple[int, str]:
+    """The other paths, judged by the caller's own leases."""
     agent, leased_root, outside = _identity_for_tree(
         repo, agent, cwd, derived_identity=derived_identity
     )
@@ -417,9 +384,6 @@ def verdict(
         return REFUSE, outside
     root = leased_root or root
     rels = [(p, _relative(p, cwd, root)) for p in paths]
-    for raw, rel in rels:
-        if rel is not None and (rel == PROBE_DIR or rel.startswith(PROBE_DIR + "/")):
-            return REFUSE, f"ddflow lane hook probe: {raw} is refused on purpose (the hook fired)"
     try:
         lazy = _lazy(repo, agent)
         mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
@@ -509,8 +473,13 @@ def command_verdict(
     if not isinstance(payload, dict):
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
-    command = tool_args(payload).get("command")
-    if tool.lower() not in shell_tools(cfg.hooks.shell_tools) or not isinstance(command, str):
+    args = tool_args(payload)
+    command = args.get("command")
+    if tool.lower() not in shell_tools(cfg.hooks.shell_tools):
+        return 0, ""
+    if why := unjudged_shell_call(tool, args, cfg):
+        return REFUSE, why
+    if not isinstance(command, str):
         return 0, ""
 
     def listed() -> tuple[int, str] | None:
@@ -555,6 +524,11 @@ def main(argv: list[str] | None = None) -> int:
             code, said = verdict(repo, a.agent, paths, cwd, root)
             return _refused((code, said))
 
+        def config() -> tuple[int, str] | None:
+            paths = paths_of(payload, cfg.locks.write_tools)
+            why = FC.tool_problem(repo, tool_args(payload), paths, cwd)
+            return (REFUSE, why) if why else None
+
         def record(refusal: Any) -> None:
             log = EventLog(repo, a.agent, log_cfg=cfg.log)
             FB.record(log, cfg, refusal, "", "lane-plugin")
@@ -573,6 +547,7 @@ def main(argv: list[str] | None = None) -> int:
                     lambda: _refused(
                         denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)
                     ),
+                    config,
                     lease,
                     command,
                 )

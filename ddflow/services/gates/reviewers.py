@@ -92,6 +92,15 @@ def is_reviewer_gate(gate: str, gdef: GateDef | None) -> bool:
     return gate in REVIEWER_GATES
 
 
+def is_review(gate: str, gdef: GateDef | None) -> bool:
+    """Does somebody's review stand behind ``gate``, so that a failure of it is a failed REVIEW? Its
+    definition names a reviewer (of any family), or it is one by `is_reviewer_gate`: `standards`,
+    which names none. Asked of the definition alone, a failed standards review was no failed review:
+    an agent skipped it unasked (B71a2c96488) and merge landed over it (Bcd35fd2ec6)."""
+    gdef = gdef if gdef is not None else DEFAULT_GATES.get(gate)
+    return bool(gdef and gdef.reviewer) or is_reviewer_gate(gate, gdef)
+
+
 def reviewer_gates(gates: Mapping[str, GateDef] | None) -> list[str]:
     """Every reviewer gate among `gates` (a built-in one they leave undefined included);
     with no definitions to read, among the built-in ones."""
