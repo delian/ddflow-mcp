@@ -75,9 +75,11 @@ def test_the_read_commands_start_none(repo, due, monkeypatch, argv):
 
 
 def test_a_command_that_starts_the_run_says_so(repo, due, capsys):
-    TICK.lazy(repo, via="complete")
+    told = TICK.lazy(repo, via="complete")
     assert len(due) == 1
     said = capsys.readouterr().err
+    assert told["deferred_run"] in said, "an MCP client reads the outcome, not stderr"
+    assert TICK.lazy(repo, via="complete") == {}, "the next one has nothing to say"
     assert "whole-suite run" in said and str(os.getpid()) in said, said
     assert DR.RUN_LOG in said and "DDFLOW_SCHEDULER_TICK=off" in said
 

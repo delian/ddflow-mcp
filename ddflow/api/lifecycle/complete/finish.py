@@ -359,9 +359,8 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # A split task "completes when its children do" (B651a63e574): the last sub-task's
     # completion completes its umbrella, and that one's, up the chain.
     extra.update(_complete_umbrellas_above(repo, log, cfg, item, agent))
-    _schedule_tick(
-        repo, via="complete", agent=agent
-    )  # lazy, never raises; its events ride the commit
+    # lazy, never raises; its events ride the commit
+    extra.update(_schedule_tick(repo, via="complete", agent=agent) or {})
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     extra.update(CM.deferred_fields(v))

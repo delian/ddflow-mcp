@@ -531,7 +531,8 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         awaiting=DO.leaves_suite_to_run(it) or getattr(proof, "result", "") == "deferred",
     )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
-    _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
+    # lazy, never raises; its events ride the commit
+    ticked = _schedule_tick(repo, via="merge", agent=agent) or {}
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
     return O.ok(
         "worktree.merged",
@@ -557,4 +558,5 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         **_when(refreshed, export_refresh=refreshed),
         **({"red_proof": proof.evidence()} if proof else {}),
         **committed,
+        **ticked,
     )
