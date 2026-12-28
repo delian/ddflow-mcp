@@ -273,6 +273,8 @@ def test_the_coordinators_own_work_in_the_primary_is_as_before(proj):
 def test_when_the_leases_cannot_be_read_the_call_is_allowed_and_that_is_said(proj):
     for snap in (proj / ".ddflow").rglob("*lease*snap*"):
         if snap.is_file():
-            snap.write_text("{ torn")
+            snap.write_text(
+                '{"schema": 99, "data": {"leases": {}}}'
+            )  # a torn one is rebuilt; a newer one is left
     why, note = _write(proj, _tree(proj, "L-1") / "other.py")
     assert why == "" and "not checked" in note, note

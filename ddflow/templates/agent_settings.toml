@@ -1,0 +1,16 @@
+# Agent settings no harness descriptor names (services/agent_settings.py): files an agent may not
+# change by itself, beside the hook and MCP files the descriptors list.
+
+# In the project: what a person keeps out of git, read over the committed file.
+project = [".claude/settings.local.json"]
+
+# In the home folder: user-level files kept elsewhere than their project twin.
+home = [
+  ".claude.json",
+  ".claude/settings.local.json",
+  ".config/opencode/opencode.json",
+  ".config/kilo/kilo.json",
+]
+
+# Directories whose project twin belongs to a forge, an editor or ddflow: not looked for at home.
+project_only = [".github", ".vscode", ".ddflow"]
