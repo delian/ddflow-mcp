@@ -16,6 +16,7 @@ from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.config_sections import _loaded as TREE
 
+ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = Path(ddflow.__file__).resolve().parent
 
 #: One process: loads the config, has the files changed under it, loads the config again. Its
@@ -119,8 +120,8 @@ def test_one_changed_time_or_size_is_enough(field):
 def test_every_reader_that_asks_is_watched():
     """`_is_code_tree` decides for these readers too: what each one knows is its own source."""
     asks = [
-        f.relative_to(PACKAGE).as_posix()
-        for f in (PACKAGE / "services").rglob("*.py")
+        f.relative_to(ROOT / "ddflow").as_posix()
+        for f in (ROOT / "ddflow" / "services").rglob("*.py")
         if "_is_code_tree(" in f.read_text(encoding="utf-8")
     ]
     unwatched = [a for a in asks if a not in TREE._READERS]
