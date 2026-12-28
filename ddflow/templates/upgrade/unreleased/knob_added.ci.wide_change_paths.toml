@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.wide_change_paths"
+new = "[]"
+why = "A change to a widely used entry point was judged by part of the suite or deferred, merged, and left main red."
+effect = "Empty (the default) changes nothing. With globs set, `ddflow merge` refuses a change to a matching file until one whole-suite run passed on it (`ddflow gate run <id> ci --full`); other ci runs keep their selection. Only a person changes it."
+impact = "additive"
