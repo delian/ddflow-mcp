@@ -9,6 +9,7 @@ from pathlib import Path
 from ..core.bookkeeping import STATE_EXCLUDE, is_state
 from ..infra import git as GIT
 from ..infra import worktree as W
+from . import ci_cover as COVER
 from . import covering_run as COV
 from . import gates as G
 from . import logblobs as LB
@@ -80,7 +81,7 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     the tests the change reaches run now and the gate is partial
     (B-unit-tests-gate-defaults-to-whole-suite) -- unless that run could never judge it
     (`suite_judge`): then the project's own command runs here (B3467436066)."""
-    scope = _unit_tests_scope(cfg, st, it, command, tree)
+    scope = COVER.failed_since(_unit_tests_scope(cfg, st, it, command, tree), it, command, tree)
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     whole = scope.scope == "full" and not scope.needs_ci
@@ -283,8 +284,7 @@ def _ci_baseline_red(it, tree: Path | None = None) -> bool:
     ):
         return False
     # measured on THIS tree: a baseline-red ci of another commit proves nothing about this one
-    ran = G.normal_fingerprint((ci.evidence or {}).get("tree_sha", ""))
-    return tree is None or (bool(ran) and ran == G.normal_fingerprint(G.tree_identity(tree)))
+    return tree is None or COVER.ran_here(it, tree, clean=False)
 
 
 def _ci_partial_here(it, tree: Path | None) -> bool:
@@ -295,10 +295,7 @@ def _ci_partial_here(it, tree: Path | None) -> bool:
     ci = it.gates.get("ci")
     if tree is None or ci is None or ci.outcome != "partial":
         return False
-    ran = G.normal_fingerprint((ci.evidence or {}).get("tree_sha", ""))
-    return (
-        bool(ran) and ran.endswith("+clean") and ran == G.normal_fingerprint(G.tree_identity(tree))
-    )
+    return COVER.ran_here(it, tree)
 
 
 def _ci_failed_selected(it) -> bool:
@@ -341,7 +338,7 @@ def _ci_not_passed_here(cfg, it, tree: Path) -> str:
             "the ci gate passed on a tree with uncommitted changes, and ci tests only the "
             "committed HEAD: commit, then rerun ci"
         )
-    if ran != G.normal_fingerprint(G.tree_identity(tree)):
+    if not COVER.ran_here(it, tree):
         return "the tree changed since the ci gate passed (another commit, or uncommitted edits): rerun ci"
     return ""
 
@@ -510,22 +507,13 @@ def _passed_over_a_cut(ran: dict) -> bool:
     return ran.get("scope") == "selected" and int(ran.get("cut") or 0) > 0
 
 
-def _pytest_summary(it) -> list[str]:
-    """The pytest summary the item's ci gate recorded ([] when no pytest ran, e.g. a "full"
-    ci whose pre-commit range held no file the `tests` hook reaches)."""
-    gates = getattr(it, "gates", None) or {}
-    ci = gates.get("ci") if isinstance(gates, dict) else None
-    evidence = getattr(ci, "evidence", None) if ci is not None else None
-    return list((evidence or {}).get("summary") or ())
-
-
 def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict) -> Scope:
     """The scope when the item's ci gate passed HERE and recorded which tests it took
     (D-test-economy-r2): nothing when ci's scope is this gate's or wider, else only the
     difference -- the tests this gate's selection holds that ci did not run."""
     sha = str(ran.get("sha", ""))[:12]
     if ran.get("scope") == "full":
-        if not _pytest_summary(it):
+        if not COVER.suite_ran(it):
             # A "full" ci whose pre-commit range held no file the `tests` hook reaches ran no
             # pytest at all (only the lint/scan hooks), so it covers nothing: the whole suite
             # must run HERE (B847e0494de).
