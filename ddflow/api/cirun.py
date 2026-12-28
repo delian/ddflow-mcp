@@ -531,7 +531,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     covered = D.covered(pending, is_ancestor)
     record_item = item_recorder(repo, head, [*pending, *covered], agent)
 
-    with DR.claimed(repo, cfg, now=now, agent=agent) as other:
+    with DR.claimed(repo, cfg, now=now) as other:
         if other:
             return O.nothing("ci.deferred", other, **info)
         result = DR.tick(

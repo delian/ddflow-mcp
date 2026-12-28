@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio, proc
+from ...adapters.entropy import DEFAULT as ENTROPY
+from ...adapters.env import DEFAULT as ENV
 from ...adapters.fsio import LockTimeout, atomic_write, file_lock
 from .. import deferred as D
 from .. import jobs
@@ -392,28 +394,33 @@ def _running(marker: Path, cfg: Any, now: float) -> str:
     return ""
 
 
-def _claim_of(pid: int, now: float) -> str:
-    return json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)})
+#: How the detached run knows the claim made for it: the marker holds the same word. The name it runs
+#: under (`RUN_AGENT`) proves nothing, anyone may pass it.
+CLAIM_ENV = "DDFLOW_DEFERRED_CLAIM"
+
+
+def _claim_of(pid: int, now: float, token: str = "") -> str:
+    row = {"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)}
+    return json.dumps({**row, "token": token} if token else row)
 
 
 @contextmanager
-def claimed(repo: Path, cfg: Any, *, now: float, agent: str) -> Iterator[str]:
+def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
     """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
-    detached run (`RUN_AGENT`) was given its claim by `start_if_due`."""
-    if agent == RUN_AGENT:
-        yield ""
-        return
+    detached run was given its claim by `start_if_due` (`CLAIM_ENV`), which ends with its process."""
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
     mine = _claim_of(proc.current_pid(), now)
+    token = ENV.get(CLAIM_ENV)
     with file_lock(lock, wait_s):
-        other = _running(marker, cfg, now)
-        if not other:
+        given = bool(token) and (read_claim(marker) or {}).get("token") == token
+        other = "" if given else _running(marker, cfg, now)
+        if not other and not given:
             atomic_write(marker, mine)
     try:
         yield other
     finally:
-        if not other:
+        if not other and not given:
             with file_lock(lock, wait_s):
                 if read_claim(marker) == json.loads(mine):
                     fsio.unlink(marker, missing_ok=True)
@@ -443,7 +450,8 @@ def start_if_due(
         return f"not due: {why}"
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     argv = [sys.executable, "-m", "ddflow", "--agent", RUN_AGENT, "ci", "deferred", "--run"]
-    command = f"unset {' '.join(_LANE_ENV)}\n{shlex.join(argv)}"
+    token = ENTROPY.uuid4().hex
+    command = f"unset {' '.join(_LANE_ENV)}\n{CLAIM_ENV}={token} {shlex.join(argv)}"
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
     with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
@@ -457,7 +465,7 @@ def start_if_due(
         except (OSError, RuntimeError):
             fsio.unlink(marker, missing_ok=True)
             raise
-        atomic_write(marker, _claim_of(pid, now))
+        atomic_write(marker, _claim_of(pid, now, token))
 
     return f"started (pid {pid}): {why}"
 

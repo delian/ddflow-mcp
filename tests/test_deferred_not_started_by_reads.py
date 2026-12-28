@@ -86,9 +86,9 @@ def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
     assert out.ok and len(due) == 1, out
 
 
-def _claim(repo, pid: int, at: float) -> None:
+def _claim(repo, pid: int, at: float, **more) -> None:
     marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
-    marker.write_text(json.dumps({"pid": pid, "at": at, "start": proc.proc_start(pid)}))
+    marker.write_text(json.dumps({"pid": pid, "at": at, "start": proc.proc_start(pid), **more}))
 
 
 def test_a_run_by_hand_waits_for_none_and_doubles_none(repo, due, monkeypatch):
@@ -113,15 +113,27 @@ def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due
     assert not marker.exists()
 
 
-def test_the_detached_run_is_not_refused_over_its_own_claim(repo, due, monkeypatch):
-    """Its claim names the shell that started it, not itself."""
+def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkeypatch):
+    """The claim names the shell that started it, not itself."""
+    TICK.lazy(repo, via="brief")
+    held = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text())
+    assert f"{DR.CLAIM_ENV}={held['token']} " in due[0], due
     ran = []
     monkeypatch.setattr(
         cirun.SuiteRun, "execute", lambda *a: ran.append(1) or ("passed", {}, "ok 1 - a\n1..1\n")
     )
-    _claim(repo, os.getppid(), time.time())
+    monkeypatch.setenv(DR.CLAIM_ENV, held["token"])
     cirun.deferred(repo, run=True, agent=DR.RUN_AGENT)
     assert ran and (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
+
+
+@pytest.mark.parametrize("token", ["", "of an earlier run"])
+def test_the_name_of_the_detached_run_opens_nothing(repo, due, monkeypatch, token):
+    _suite_never_runs(monkeypatch)
+    _claim(repo, os.getppid(), time.time(), token="another")
+    monkeypatch.setenv(DR.CLAIM_ENV, token)
+    out = cirun.deferred(repo, run=True, agent=DR.RUN_AGENT)
+    assert out.exit == 2 and "running" in out.reason, out
 
 
 def test_the_request_store_is_what_it_was(repo, due):
