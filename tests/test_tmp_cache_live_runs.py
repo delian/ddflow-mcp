@@ -86,6 +86,36 @@ def test_a_run_that_starts_while_the_old_cache_is_removed_keeps_what_it_makes(fu
     assert [p.name for p in (TR.shared_root(repo, cfg) / "cache").iterdir()] == ["xdg"]
 
 
+def test_a_run_that_starts_between_the_look_and_the_move_gets_its_tools_back(full, monkeypatch):
+    repo, cfg, tool = full
+    from ddflow.services import tmpcache as TC
+
+    real = TC.move_aside
+
+    def begins_then_moved(cache):
+        _ci_run(repo, cfg, scratch.owner_line())
+        return real(cache)
+
+    monkeypatch.setattr(TC, "move_aside", begins_then_moved)
+    assert TR.trim_cache(repo, cfg) == 0 and tool.read_bytes() == b"x" * 100
+    assert [p.name for p in (TR.shared_root(repo, cfg) / "cache").iterdir()] == ["xdg"]
+
+
+def test_a_folder_of_test_runs_that_cannot_be_listed_may_hold_one(full, monkeypatch):
+    repo, cfg, tool = full
+    runs = TR.lane_dir(repo, cfg, "other", create=True) / "pytest-of-me"
+    runs.mkdir()
+    real = Path.iterdir
+
+    def denied(path):
+        if path == runs:
+            raise PermissionError(13, "denied")
+        return real(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
+
+
 def test_what_a_cut_short_trim_left_aside_goes_with_the_next(full):
     from ddflow.services import tmpcache as TC  # new with the fix: the others run without it
 

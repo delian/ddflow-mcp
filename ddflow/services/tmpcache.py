@@ -40,9 +40,9 @@ def _owned(marker: Path) -> bool:
     return len(said) == 1 or not now or now == said[1]
 
 
-def user_of(root: Path, runs: Callable[[Path], list[Path]]) -> str:
-    """The ci run or test run alive under ``root``, in any lane's folder, "" for none. ``runs`` lists the
-    live test runs of one lane."""
+def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
+    """The ci run or test run alive under ``root``, in any lane's folder, "" for none. ``runs`` names the
+    test runs of one lane that are alive or cannot be judged."""
     with contextlib.suppress(FileNotFoundError):
         for lane in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
             if lane.name == "cache":
@@ -51,12 +51,12 @@ def user_of(root: Path, runs: Callable[[Path], list[Path]]) -> str:
                 if _owned(marker):
                     return f"{lane.name}/{marker.stem}"
             if live := runs(lane):
-                return f"{lane.name}/{live[0].name}"
+                return f"{lane.name}/{live[0]}"
     return ""
 
 
-def move_aside(cache: Path) -> None:
-    """Move what ``cache`` holds aside, each entry in one step."""
+def move_aside(cache: Path) -> Path:
+    """Move what ``cache`` holds aside, each entry in one step; where to."""
     aside = cache / f"{_ASIDE}{ENTROPY.uuid4()}"
     with contextlib.suppress(FileNotFoundError):  # no cache, or an entry another trim took first
         for child in sorted(cache.iterdir()):
@@ -65,6 +65,17 @@ def move_aside(cache: Path) -> None:
             aside.mkdir(exist_ok=True)
             with contextlib.suppress(FileNotFoundError):
                 fs.DEFAULT.replace_path(child, aside / child.name)
+    return aside
+
+
+def put_back(cache: Path, aside: Path) -> None:
+    """Undo `move_aside`; an entry a run has made anew meanwhile stays, and the old one goes with the
+    next trim."""
+    with contextlib.suppress(FileNotFoundError):
+        for child in sorted(aside.iterdir()):
+            if not (cache / child.name).exists():
+                fs.DEFAULT.replace_path(child, cache / child.name)
+    sweep(cache)
 
 
 def set_aside(cache: Path) -> list[Path]:

@@ -600,8 +600,10 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     )
 
 
-def _live_runs(lane: Path) -> list[Path]:
-    return [d for d in _pytest_runs(lane)[0] if run_in_progress(d)]
+def _live_runs(lane: Path) -> list[str]:
+    """The test runs of ``lane`` that are alive, and the folders that cannot be listed: a run may be."""
+    runs, unreadable = _pytest_runs(lane)
+    return [*(d.name for d in runs if run_in_progress(d)), *unreadable]
 
 
 def _cache_kept(cache: Path, held: int) -> str:
@@ -611,6 +613,18 @@ def _cache_kept(cache: Path, held: int) -> str:
         f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept while a run "
         f"uses it ({user})"
     )
+
+
+def _cache_moved(cache: Path, held: int) -> str:
+    """Move the cache aside; why it is not ("" when it is). A run leaves its marker before it uses the
+    caches: one that began after the first look and before the move is found by the second, and gets
+    them back."""
+    if kept := _cache_kept(cache, held):
+        return kept
+    aside = TC.move_aside(cache)
+    if kept := _cache_kept(cache, held):
+        TC.put_back(cache, aside)
+    return kept
 
 
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
@@ -633,10 +647,9 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    if kept := _cache_kept(cache, got.bytes):
+    if kept := _cache_moved(cache, got.bytes):
         (warnings if warnings is not None else []).append(kept)
         return 0
-    TC.move_aside(cache)
     hard: OSError | None = None
     for child in TC.set_aside(cache):
         try:
