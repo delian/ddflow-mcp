@@ -75,8 +75,8 @@ def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
     return ""
 
 
-def move_aside(cache: Path) -> Path:
-    """Move what ``cache`` holds aside, each entry in one step; where to."""
+def move_aside(cache: Path) -> None:
+    """Move what ``cache`` holds aside, each entry in one step."""
     aside = cache / f"{_ASIDE}{ENTROPY.uuid4()}"
     with contextlib.suppress(FileNotFoundError):  # no cache, or an entry another trim took first
         for child in sorted(cache.iterdir()):
@@ -85,16 +85,16 @@ def move_aside(cache: Path) -> Path:
             aside.mkdir(exist_ok=True)
             with contextlib.suppress(FileNotFoundError):
                 fs.DEFAULT.replace_path(child, aside / child.name)
-    return aside
 
 
-def put_back(cache: Path, aside: Path) -> None:
-    """Undo `move_aside`; an entry a run has made anew meanwhile stays, and the old one goes with the
-    next trim."""
-    with contextlib.suppress(FileNotFoundError):
-        for child in sorted(aside.iterdir()):
-            if not (cache / child.name).exists():
-                fs.DEFAULT.replace_path(child, cache / child.name)
+def put_back(cache: Path) -> None:
+    """Under the `door`: undo every `move_aside`, one that was cut short too; an entry a run has made anew
+    meanwhile stays. An entry that will not move is left for the next trim."""
+    for aside in sorted(cache.glob(f"{_ASIDE}*")):
+        with contextlib.suppress(OSError):
+            for child in sorted(aside.iterdir()):
+                if not (cache / child.name).exists():
+                    fs.DEFAULT.replace_path(child, cache / child.name)
     sweep(cache)
 
 

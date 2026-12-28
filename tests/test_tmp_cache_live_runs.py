@@ -139,13 +139,42 @@ def test_a_trim_removes_nothing_another_one_may_still_give_back(full):
 
     repo, cfg, tool = full
     cache = TR.shared_root(repo, cfg) / "cache"
-    other = TC.move_aside(cache)
+    TC.move_aside(cache)
     assert TC.given_up(cache) == []
-    TC.put_back(cache, other)
+    TC.put_back(cache)
     assert tool.exists() and [p.name for p in cache.iterdir()] == ["xdg"]
     TC.move_aside(cache)
     TC.give_up(cache)
     assert [p.name for p in TC.given_up(cache)] == ["xdg"] and not tool.exists()
+
+
+def test_an_entry_that_will_not_move_is_said_and_nothing_is_lost(full, monkeypatch):
+    """A `TmpError`, as for any cache that cannot be emptied: a ci run reports it and does not crash."""
+    from ddflow.adapters import fs
+
+    repo, cfg, tool = full
+    other = TR.shared_root(repo, cfg) / "cache" / "a-first"
+    other.mkdir()
+    real = fs.LocalFs.replace_path
+
+    def busy(self, src, dst):
+        if Path(src).name == "xdg":
+            raise PermissionError(13, "Permission denied")
+        real(self, src, dst)
+
+    monkeypatch.setattr(fs.LocalFs, "replace_path", busy)
+    with pytest.raises(TR.TmpError, match="could not be emptied: Permission denied"):
+        TR.trim_cache(repo, cfg)
+    assert tool.exists() and other.is_dir(), "what had moved is back"
+
+
+def test_what_a_cut_short_trim_moved_comes_back_for_a_run(full):
+    from ddflow.services import tmpcache as TC
+
+    repo, cfg, tool = full
+    TC.move_aside(TR.shared_root(repo, cfg) / "cache")
+    _ci_run(repo, cfg, scratch.owner_line())
+    assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
 
 
 def test_a_folder_of_test_runs_that_cannot_be_listed_may_hold_one(full, monkeypatch):

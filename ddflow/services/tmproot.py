@@ -630,13 +630,20 @@ def _cache_moved(cache: Path, held: int, cfg: Config) -> str:
             return (
                 "the temporary cache is past [tmp].cache_max_bytes; another command is emptying it"
             )
-        if kept := _cache_kept(cache, held, since):
-            return kept
-        aside = TC.move_aside(cache)
-        if kept := _cache_kept(cache, held, since):
-            TC.put_back(cache, aside)
-        else:
-            TC.give_up(cache)
+        try:
+            kept = _cache_kept(cache, held, since)
+            if not kept:
+                TC.move_aside(cache)
+                kept = _cache_kept(cache, held, since)
+            if not kept:
+                TC.give_up(cache)
+        except OSError as exc:
+            TC.put_back(cache)
+            raise TmpError(
+                f"the temporary cache could not be emptied: {exc.strerror or exc}"
+            ) from exc
+        if kept:  # also what a trim that was cut short had moved: the run may need it
+            TC.put_back(cache)
         return kept
 
 
