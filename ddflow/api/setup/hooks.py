@@ -409,7 +409,7 @@ def _on_lifecycle(
     events = log.read_all()
     st = fold(events, strict=False)
     if sid not in st.sessions:
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
         events = log.read_all()
         st = fold(events, strict=False)
     if ending:

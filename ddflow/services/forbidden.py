@@ -687,7 +687,7 @@ def record(log: EventLog, cfg: Config, refusal: Refusal, session_id: str, harnes
     """The refusal as a session note, so `ddflow report` can list it. Best effort."""
     sid = S.harness_session_id(session_id) or S.resolve(log)[0]
     if not any(e.kind == "session.started" and e.subject == sid for e in log.read_all()):
-        log.append("session.started", sid, {"tool": "hook", "cwd": str(Path.cwd())})
+        log.append("session.started", sid, S.start_data(cfg, tool="hook"))
     text, _ = S.redact(f"Refused `{refusal.command}` (forbidden: {refusal.entry})", cfg)
     data: dict[str, Any] = {"text": text, "item": "", "source": f"{SOURCE}:{harness}"}
     log.append("session.note", sid, data)

@@ -82,10 +82,12 @@ def session_prompt(
     if not cfg.session.log_prompts:
         # Nothing is recorded, so no session is opened for it either.
         return O.ok("session.prompt", redactions=0, session=session, how="off")
-    sid, how = S.resolve(log, session)
+    sid, how = S.resolve(log, session, opens=False)
     return O.ok(
         "session.prompt",
-        redactions=S.prompt(log, cfg, sid, text, item=item, relayed_by=relayed_by),
+        redactions=S.prompt(
+            log, cfg, sid, text, item=item, relayed_by=relayed_by, opens=how == "harness"
+        ),
         session=sid,
         how=how,
         **({"private_spans": spans} if spans else {}),
