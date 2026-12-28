@@ -56,7 +56,9 @@ COST_STOP = ("opencode-run", "opencode-sse")
 #: step_finish, so a step that never finishes is not stopped by cost (the wall cap bounds it).
 MID_STEP_COST = ("opencode-sse",)
 GRACE = 1.5  # generous: the suite runs these on a loaded machine
-SLACK = 1.0
+#: How a stop may go, in order. Not how long it took: a busy host carries it out late (B69097926e7).
+HONOURED = ("interrupt", "ended")
+FORCED = ("interrupt", "stop", "ended")  # the grace was over first
 EVERY = pytest.mark.parametrize("name", FAMILIES)
 
 
@@ -319,7 +321,7 @@ def test_a_runaway_stops_within_grace_by_cost_or_by_wall(name, control, tmp_path
     wall = 10 if name in MID_STEP_COST else 0.6
     d = run(control, name, "runaway", tmp_path, cap_usd=1.0, wall_s=wall)
     assert d.status == "cancelled" and d.stopped_by == ("cost" if name in MID_STEP_COST else "wall")
-    assert d.stop_elapsed <= GRACE + SLACK and d.exit_code not in (None, 0)
+    assert d.stop_steps in (HONOURED, FORCED) and d.exit_code not in (None, 0)
     if name in MID_STEP_COST:
         assert d.cap_verdict == "stopped" and d.usage["cost"] >= 1.0
     else:  # no cost per step: the cap says so, and the wall cap bounded the run
@@ -330,12 +332,39 @@ def test_a_runaway_stops_within_grace_by_cost_or_by_wall(name, control, tmp_path
 def test_cancel_is_honoured_and_a_deaf_agent_is_stopped_at_the_grace(name, control, tmp_path):
     polite = run(control, name, "cancel", tmp_path)
     assert (polite.status, polite.stopped_by, polite.escalated) == ("cancelled", "cancel", False)
-    assert polite.stop_elapsed <= GRACE
+    assert polite.stop_steps == HONOURED
     deaf = run(control, name, "cancel_stubborn", tmp_path)
     assert (deaf.status, deaf.stopped_by, deaf.escalated) == ("cancelled", "cancel", True)
-    assert (
-        GRACE <= deaf.stop_elapsed <= GRACE + 2 * SLACK
-    )  # it ignored SIGINT, then the stop landed
+    # it ignored SIGINT for the whole grace, then the stop landed
+    assert deaf.stop_steps == FORCED and deaf.stop_elapsed >= GRACE
+
+
+def _patch_stop(monkeypatch, before=lambda: None, really=True):
+    """The driver's own stop, late or without effect."""
+    cls = type(L.ld.driver_for("process-headless"))
+    real, asked = cls.stop, []
+
+    def stop(self, h, grace_s=None):
+        asked.append(grace_s)
+        before()
+        # the lab's last clean-up names no grace: it always stops the process
+        return real(self, h, grace_s) if really or grace_s is None else None
+
+    monkeypatch.setattr(cls, "stop", stop)
+    return asked
+
+
+def test_a_stop_that_a_busy_host_carries_out_late_is_still_a_stop(control, tmp_path, monkeypatch):
+    """B69097926e7: 3.11 s against a limit of 2.5 s, with every step in its place."""
+    asked = _patch_stop(monkeypatch, before=lambda: time.sleep(2.1))
+    test_cancel_is_honoured_and_a_deaf_agent_is_stopped_at_the_grace("claude", control, tmp_path)
+    assert 0.3 in asked  # the grace of the stop itself is short, whatever the host does
+
+
+def test_a_stop_that_does_not_end_the_lane_is_not_called_one(control, tmp_path, monkeypatch):
+    _patch_stop(monkeypatch, really=False)
+    deaf = run(control, "claude", "cancel_stubborn", tmp_path)
+    assert deaf.stop_steps == ("interrupt", "stop")
 
 
 # --- the worker's claim against the host's own gate -----------------------------------------
@@ -458,7 +487,7 @@ def test_a_firehose_is_stopped_by_the_wall_cap(name, control, tmp_path):
     # long enough for a late start to have begun flooding: the wall is what stops it
     d = run(control, name, "flood", tmp_path, wall_s=scaled(1))
     assert d.stopped_by == "wall" and d.status == "cancelled"
-    assert d.stop_elapsed <= GRACE + SLACK and d.dropped > 0 and len(d.events) <= 1000
+    assert d.stop_steps in (HONOURED, FORCED) and d.dropped > 0 and len(d.events) <= 1000
 
 
 # --- usage arithmetic -----------------------------------------------------------------------

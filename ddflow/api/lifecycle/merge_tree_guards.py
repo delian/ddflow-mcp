@@ -129,13 +129,18 @@ def _judged(rec, checks: list[TG.Check]) -> str:
 
 
 def _covered(run: _Run, it, checks: list[TG.Check], landing: str) -> bool:
-    """Whether a recorded run already passed ``checks`` on the tree ``landing``."""
+    """Whether a recorded run already passed ``checks`` on the tree ``landing``. One that passed
+    because the base failed too says nothing of another base, which may not fail any more."""
     if _same_tree(run.repo, _judged(it.gates.get("ci"), checks), landing):
         return True
     rec = it.gates.get(GATE_ID)
     if rec is None or rec.outcome != PASSED:
         return False
     seen = rec.evidence or {}
+    if LB.value(seen, "already_failing") and not _same_tree(
+        run.repo, str(LB.value(seen, "base_sha") or ""), run.target
+    ):
+        return False
     same_set = LB.value(seen, "digest") == TG.digest(checks)
     return same_set and _same_tree(run.repo, str(LB.value(seen, "tree") or ""), landing)
 
