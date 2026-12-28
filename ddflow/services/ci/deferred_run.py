@@ -256,7 +256,7 @@ def own_checkout(repo: Path) -> bool:
         said = fsio.read_text(Path(repo) / ".ddflow" / "local" / HOME, encoding="utf-8")
     except (OSError, ValueError):
         return False
-    return said.strip() == str(Path(repo).resolve())
+    return said == str(Path(repo).resolve())
 
 
 @dataclass(frozen=True)

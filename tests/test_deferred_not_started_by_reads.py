@@ -109,6 +109,13 @@ def test_a_merge_whose_home_cannot_be_noted_leaves_no_request_and_says_so(repo, 
     assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
 
 
+def test_a_checkout_whose_name_ends_in_a_space_knows_itself(tmp_path):
+    repo = tmp_path / "work "
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    DR.mark_home(repo)
+    assert DR.own_checkout(repo)
+
+
 def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
     """An external cron on a machine that only tests asked for it."""
     (repo / ".ddflow" / "local" / DR.HOME).unlink()
