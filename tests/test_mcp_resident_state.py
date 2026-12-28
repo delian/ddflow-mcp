@@ -294,3 +294,26 @@ def test_a_shard_that_vanishes_while_the_log_is_first_read_is_left_out(project, 
         assert "T1" in items and "T9" not in items
     with resident.scope():
         assert "T9" not in logview.view_state(log).items
+
+
+def test_a_shard_that_came_and_went_while_the_log_was_read_leaves_nothing(project, monkeypatch):
+    """Neither look at the shards, before the read and after it, saw the one it read."""
+    log, passing = EventLog(project, "w1"), EventLog(project, "w2")
+    resident, real, reads = logview.Resident(), EventLog.read_all, []
+
+    def meanwhile(self):
+        reads.append(1)
+        if len(reads) > 1:
+            return real(self)
+        passing.append("task.added", "T9", {"title": "of a shard that goes"})
+        reads[:] = [1]  # that append may have read the log for itself
+        try:
+            return real(self)
+        finally:
+            passing.shard.unlink()
+
+    monkeypatch.setattr(EventLog, "read_all", meanwhile)
+    with resident.scope():
+        logview.view_state(log)
+    with resident.scope():
+        assert "T9" not in logview.view_state(log).items
