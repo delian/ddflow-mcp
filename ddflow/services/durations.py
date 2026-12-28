@@ -13,7 +13,8 @@ the share of the run in which the lanes together were out of their CPU quota (nu
 known): a throttled run takes several times as long (B769cac51b6), so :func:`usable` judges by the
 others, they are the first to go when a row is full, and ``out`` counts the ones that went. A
 file's row also has ``landed``: the version of the file the project has (``of``, `version_of`) and
-the runs of it since it landed there, which :func:`cost` judges by. A report that is missing or unreadable
+the runs of it since it landed there, which :func:`cost` judges by, with the figure ``held`` until
+they are enough. A report that is missing or unreadable
 records ``unavailable`` and leaves the store untouched: a missing time is never a zero.
 
 The ``ci`` run wraps itself in :func:`capturing`; each test stage asks :func:`stage_env` for the
@@ -64,17 +65,22 @@ class Cost:
 def cost(row: Any, version: str, cut: float) -> Cost:
     """The cost of the file whose content is ``version`` (Bfin0durmix; operator, Q91edc60318): the
     median of the unthrottled runs since that version landed in the project, once there are
-    `ENOUGH_RUNS`. Until then the figure of all versions together stands, and a dearer run counts at
-    once. So nothing but that many runs brings a cost down: not an edit, a lucky run, a throttled
-    one, nor what was timed before the file landed or went back to an earlier version."""
+    `ENOUGH_RUNS`. Until then the figure at the last run stands, and a dearer one, of a run or of
+    all versions together, counts at once. So nothing but that many runs brings a cost
+    down: not an edit, a lucky run, a throttled one, nor what was timed before the file landed or
+    went back to an earlier version."""
     everyone = usable(row, cut)
-    old = statistics.median(everyone.seconds) if everyone.seconds else None
-    landed = (row.get("landed") or {}) if isinstance(row, dict) else {}
-    mine = usable(landed if landed.get("of") == version else None, cut)
+    if not everyone.seconds:
+        return Cost(None, everyone)
+    old = statistics.median(everyone.seconds)
+    landed = row.get("landed") or {}
+    mine = usable(landed, cut)
     good = [] if mine.only_throttled else mine.seconds
-    if len(good) >= ENOUGH_RUNS:
-        return Cost(statistics.median(good), mine)
-    return Cost(max([old, *good]) if old is not None else None, everyone, older=old is not None)
+    here = landed.get("of") == version
+    if len(good) < ENOUGH_RUNS:
+        return Cost(max(old, landed.get("held", old), *good), everyone, older=True)
+    own = statistics.median(good)
+    return Cost(own, mine) if here else Cost(max(old, own), everyone, older=True)
 
 
 def version_of(content: bytes) -> str:
@@ -126,7 +132,10 @@ def _clean_rows(rows: dict[str, Any]) -> dict[str, Any]:
             landed = row.get("landed")
             if isinstance(landed, dict) and isinstance(of := landed.get("of"), str):
                 if clean := _clean_rows({of: landed}):
-                    out[str(key)]["landed"] = {"of": of, **clean[of]}
+                    held = landed.get("held")
+                    number = isinstance(held, int | float) and not isinstance(held, bool)
+                    held = {"held": held} if number else {}
+                    out[str(key)]["landed"] = {"of": of, **clean[of], **held}
     return out
 
 
@@ -235,11 +244,19 @@ def _with_sample(
     return got
 
 
-def _since_landed(row: dict[str, Any], projects: str) -> dict[str, Any]:
-    """The runs of ``row`` since the project's file became what it is, ``projects``: none when it
-    was something else at the last run, though it may have been this before."""
+def _since_landed(row: dict[str, Any], projects: str, cut: float) -> dict[str, Any]:
+    """The runs of ``row`` since the project's file became what it is, ``projects``: none yet when
+    it was something else at the last run, though it may have been this before."""
     landed = row.get("landed") or {}
-    return landed if landed.get("of") == projects else {"of": projects, "s": [], "at": 0}
+    if landed.get("of") == projects:
+        return landed
+    return {"of": projects, "s": [], "at": 0, **_held(row, projects, cut)}
+
+
+def _held(row: dict[str, Any], projects: str, cut: float) -> dict[str, float]:
+    """The figure that stands until enough runs bring it down; throttled runs alone are none."""
+    stood = cost(row, projects, cut)
+    return {} if stood.seconds is None or stood.by.only_throttled else {"held": stood.seconds}
 
 
 def record_cases(
@@ -280,12 +297,13 @@ def record_cases(
             data["tests"][key] = _with_sample(row, data["run"], seconds, *sample)
         for key, seconds in per_file.items():
             row = data["files"].get(key, new)
-            landed = _since_landed(row, projects := version_at(repo, key))
+            landed = _since_landed(row, projects := version_at(repo, key), cut)
             if versions.get(key, projects) == projects:  # a run that names none may be of this one
-                landed = {"of": projects, **_with_sample(landed, data["run"], seconds, *sample)}
+                own = (max(keep, ENOUGH_RUNS), throttled, cut)
+                landed = landed | _with_sample(landed, data["run"], seconds, *own)
             data["files"][key] = _with_sample(row, data["run"], seconds, *sample)
-            if projects:
-                data["files"][key]["landed"] = landed
+            data["files"][key]["landed"] = landed
+            landed |= _held(data["files"][key], projects, cut)
         _trim(data, max_bytes)
         fsio.replace_text(target, json.dumps(data, separators=(",", ":")), fsync=False)
     return {"status": "recorded", "tests": len(per_test), "files": len(per_file)}

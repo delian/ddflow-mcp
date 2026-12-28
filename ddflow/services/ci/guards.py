@@ -308,7 +308,7 @@ def tier(
 
 def _note_samples(cfg, tree: Path, data: dict, got: Tier) -> None:
     """Which guards had samples left out as throttled, which have no others, and which were judged
-    with the runs of other versions of the file."""
+    with the runs of all versions of the file."""
     for g in got.guards:
         cost = _cost(cfg, tree, data, g.path)
         said = cost.by
@@ -345,7 +345,7 @@ def _samples_said(got: Tier) -> list[str]:
         shown = got.older[:MOVE_SHOWN]
         more = " ..." if len(got.older) > len(shown) else ""
         lines.append(
-            f"judged with the runs of other versions of the file, for fewer than {DU.ENOUGH_RUNS} "
+            f"judged with the runs of all versions of the file, for fewer than {DU.ENOUGH_RUNS} "
             f"usable runs since this version landed ({len(got.older)}): {', '.join(shown)}{more}"
         )
     return lines

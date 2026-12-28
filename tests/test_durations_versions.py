@@ -152,15 +152,37 @@ def test_an_edit_does_not_clear_the_cost_and_the_listing_says_what_judged_it(tre
     assert _cost(tree, cfg) == 100 and got.older == [GUARD] and not got.unmeasured
     said = "\n".join(GD.listing(got))
     assert f"fewer than 3 usable runs since this version landed (1): {GUARD}" in said, said
+    assert "judged with the runs of all versions" in said
     assert got.evidence()["other_versions"] == 1
 
 
-def test_a_store_that_keeps_fewer_runs_than_it_takes_stays_with_the_old_figure(tree, cfg):
-    cfg.suites.durations_keep = 2
+def test_a_short_history_does_not_let_one_run_bring_the_cost_down(tree, cfg):
+    _runs(tree, cfg, OLD, (100, 0.0), (1, 0.0))
+    assert _cost(tree, cfg) == 100
+    _runs(tree, cfg, NEW, *_slow(5, 1))
+    assert _cost(tree, cfg) == 100, "nor do the runs of a version the project does not have"
+    _runs(tree, cfg, OLD, (1, 0.0))
+    assert _cost(tree, cfg) == 1, "three runs of its own do: 100, 1 and 1"
+
+
+def test_a_store_that_keeps_fewer_runs_than_it_takes_still_needs_three(tree, cfg):
+    cfg.suites.durations_keep = 1
     _runs(tree, cfg, OLD, *_slow(2))
     _lands(tree, cfg, NEW)
-    _runs(tree, cfg, NEW, (10, 0.0))
-    assert _cost(tree, cfg) == 55, "the median of all runs, as before"
+    _runs(tree, cfg, NEW, *_slow(2, 10))
+    assert _cost(tree, cfg) == 100
+    _runs(tree, cfg, NEW, *_slow(1, 10))
+    assert _cost(tree, cfg) == 10
+
+
+def test_a_file_that_goes_back_keeps_the_figure_before_its_first_run_too(tree, cfg):
+    _lands(tree, cfg, NEW)
+    _runs(tree, cfg, NEW, *_slow(3, 90))
+    _runs(tree, cfg, OLD, *_slow(5, 10))
+    _lands(tree, cfg, OLD)
+    assert _cost(tree, cfg) == 90
+    _runs(tree, cfg, OLD, *_slow(2, 10))
+    assert _cost(tree, cfg) == 90
 
 
 def test_no_history_puts_the_cost_under_the_old_rule_without_three_runs_to_show_for_it(tree, cfg):
@@ -170,7 +192,7 @@ def test_no_history_puts_the_cost_under_the_old_rule_without_three_runs_to_show_
     texts = [f"{OLD}{n}" for n in range(3)]
     for _ in range(60):
         DU.path(tree).unlink(missing_ok=True)
-        landed, since, everyone = rnd.choice(texts), [], []
+        landed, since, everyone, stood = rnd.choice(texts), [], [], 0.0
         _lands(tree, cfg, landed)
         for _ in range(12):
             if rnd.random() < 0.2 and (now := rnd.choice(texts)) != landed:
@@ -185,9 +207,11 @@ def test_no_history_puts_the_cost_under_the_old_rule_without_three_runs_to_show_
             before = statistics.median(DU.usable(row, cfg.ci.guard_throttled_from).seconds)
             cost = _cost(tree, cfg)
             if len(since) < 3:
-                assert cost >= before, (everyone, since)
+                assert cost >= max(before, stood), (everyone, since)
             else:
                 assert cost == statistics.median(since[-5:]), (everyone, since)
+            if any(share == 0.0 for _, share in everyone):
+                stood = cost  # throttled runs alone are no figure to hold on to
 
 
 def test_a_malformed_record_of_the_landed_version_is_dropped_and_the_row_stays(tree, cfg):
@@ -196,6 +220,8 @@ def test_a_malformed_record_of_the_landed_version_is_dropped_and_the_row_stays(t
     for bad in (5, {}, {"s": [1]}, {"of": 7, "s": [1]}, {"of": "x", "s": ["1"]}):
         got = DU._clean_rows({GUARD: {**row, "landed": bad}})[GUARD]
         assert "landed" not in got and got["s"] == row["s"]
+    odd = {**row, "landed": {**row["landed"], "held": "9"}}
+    assert "held" not in DU._clean_rows({GUARD: odd})[GUARD]["landed"]
 
 
 # -- which version a run timed ------------------------------------------------------------------
