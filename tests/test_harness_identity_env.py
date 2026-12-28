@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import pytest
 
+from ddflow.services import agentdetect
 from ddflow.services import harnessreg as HR
 from ddflow.services import sessions as S
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    """The suite may itself run inside an agent that sets its session variable."""
+    """The suite may itself run inside an agent that sets its session variable, and is its process."""
+    monkeypatch.setattr(agentdetect, "ancestry_names", lambda pid, depth: [])
     for var in HR.session_env_vars():
         monkeypatch.delenv(var, raising=False)
 
