@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _cli_helpers import run_setup
 from conftest import run_cli
@@ -40,9 +42,16 @@ def _jobs(repo: Path, *extra: str) -> list[dict]:
     return json.loads(out) if out.strip().startswith("[") else []
 
 
-#: A job no test outlives: each one kills it. A shorter sleep could end before a slow host had
-#: made the next call, and the test would judge a job that was no longer running.
-FOREVER = "sleep 600"
+@pytest.fixture
+def held(tmp_path: Path):
+    """A job command that runs until the test is over, however it ends: it holds on a file this
+    removes, so a launch whose answer cannot be read leaves no job behind. A shorter sleep could
+    end before a slow host had made the next call, and the test would judge a job that was no
+    longer running. An hour is only the backstop for a test process that was killed."""
+    hold = tmp_path / "hold-job"
+    hold.touch()
+    yield f"for i in $(seq 36000); do [ -e {hold} ] || break; sleep 0.1; done"
+    hold.unlink(missing_ok=True)
 
 
 def _project(repo: Path, item: str, claim: bool = True) -> None:
@@ -87,26 +96,36 @@ def test_a_job_is_launched_detached_watched_and_its_exit_code_collected(repo):
     assert _jobs(repo, "--all")[0]["status"] == "ended"
 
 
-def test_a_killed_job_is_GONE_not_running_and_not_exited(repo):
+def test_a_killed_job_is_GONE_not_running_and_not_exited(repo, held):
     _project(repo, "GEN")
-    _c, out, _e = run_cli(repo, "--json", "job", "run", "GEN", FOREVER)
+    _c, out, _e = run_cli(repo, "--json", "job", "run", "GEN", held)
     pid = json.loads(out)["pid"]
     os.kill(pid, 9)
     assert _wait(lambda: _jobs(repo)[0]["status"] == "gone")
     assert "killed" in _jobs(repo)[0]["detail"]
 
 
-def test_the_job_survives_the_process_that_launched_it(repo):
+def test_the_job_survives_the_process_that_launched_it(repo, held):
     """Launched from a CLI process that has since exited -- the shape of a remote-control
     session being restarted mid-run."""
     _project(repo, "T")
-    _c, out, _e = run_cli(repo, "--json", "job", "run", "T", FOREVER)
+    _c, out, _e = run_cli(repo, "--json", "job", "run", "T", held)
     pid = json.loads(out)["pid"]
     try:
         assert J.alive(pid), "the job died with the process that launched it"
         assert os.getsid(pid) == pid, "the job is not in a session of its own"
     finally:
         _kill(pid)
+
+
+def test_a_held_job_ends_once_its_hold_is_gone(repo, held, tmp_path):
+    """What the fixture's teardown relies on."""
+    _project(repo, "T")
+    code, out, err = run_cli(repo, "--json", "job", "run", "T", held)
+    assert code == OK, err
+    assert J.alive(json.loads(out)["pid"])
+    (tmp_path / "hold-job").unlink()
+    assert _wait(lambda: _jobs(repo)[0]["status"] == "exited")
 
 
 def test_a_zombie_is_not_alive():
@@ -147,9 +166,9 @@ def test_registering_a_process_requires_it_to_be_running(repo):
     assert code == FAIL
 
 
-def test_the_brief_tells_the_next_session_to_wait(repo):
+def test_the_brief_tells_the_next_session_to_wait(repo, held):
     _project(repo, "TRAIN")
-    _c, out, _e = run_cli(repo, "--json", "job", "run", "TRAIN", FOREVER)
+    _c, out, _e = run_cli(repo, "--json", "job", "run", "TRAIN", held)
     pid = json.loads(out)["pid"]
     try:
         _c, brief, _e = run_cli(repo, "brief")
