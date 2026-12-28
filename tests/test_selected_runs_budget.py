@@ -176,6 +176,24 @@ def test_the_wait_is_no_part_of_the_runs_time_renews_the_lease_and_is_recorded(r
     assert scope.queued_s >= 0.5
 
 
+@pytest.mark.parametrize("frees", [True, False], ids=["workers free in time", "none free"])
+def test_the_wait_reaches_the_result_of_the_ci_run(ran, tmp_path, frees):
+    """`waited_s` of the gate's evidence: the rate that predicts a run's cost takes it out."""
+    scope = _scope(selected=20)
+    scope.skip, scope.ok = "tests", {}
+    with _Beside(144) as other:
+        if frees:
+            threading.Timer(0.9, other.done.set).start()
+        cfg = _cfg(wait=30 if frees else 0.3)
+        p, _prefix, waited, elapsed = R._run_locked(
+            cfg, "me", tmp_path, "true", scope, 100, None, {}, False
+        )
+    assert waited == pytest.approx(scope.queued_s, abs=1e-5) and waited >= 0.25
+    assert [r.timeout_s for r in ran] == ([100, 98] if frees else [100])
+    assert elapsed == (4.0 if frees else 2.0)  # what the commands took, not the line
+    assert p.ran is frees
+
+
 def test_a_stage_that_names_its_own_worker_count_draws_nothing(ran):
     scope = _scope()
     scope.command = "pytest -n 1 tests/test_a.py"
