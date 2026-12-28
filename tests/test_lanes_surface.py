@@ -49,7 +49,7 @@ def test_cli_json_and_the_mcp_tool_are_one_declaration(busy):
         == pick(mcp)
         == [
             ("holder", "X", "working"),
-            ("waiter", "Z", "waiting-on-glob"),
+            ("waiter", "Z", "idle"),  # Z is abandoned: it waits for nothing of its own
         ]
     )
     assert set(cli) == set(mcp)

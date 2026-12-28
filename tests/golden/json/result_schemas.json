@@ -2559,7 +2559,8 @@
    "chain",
    "cursor",
    "next_item",
-   "foreign_ids"
+   "foreign_ids",
+   "not_visible"
   ],
   "output_schema": {
    "type": "object",
@@ -2595,6 +2596,7 @@
     "cursor": {},
     "next_item": {},
     "foreign_ids": {},
+    "not_visible": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
