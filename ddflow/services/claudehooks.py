@@ -35,6 +35,7 @@ from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_js
 from ..infra.log import running_version
 from . import harnessreg as HR
 from .enforce import backup_edited, command_line
+from .settings_recording import recording
 from .swarm.lanehooks_check import write_tool_matcher
 
 #: What identifies OUR hook among the operator's: the subcommand it runs. Matched as a
@@ -620,4 +621,6 @@ def _write(path: Path, data: dict[str, Any]) -> None:
     file, which `_read` takes as `{}` -- the operator's permissions and hooks gone, and
     the next install reporting success over the loss (roborev 826)."""
 
-    tomlcfg.atomic_write(path, json.dumps(data, indent=2) + "\n")
+    text = json.dumps(data, indent=2) + "\n"
+    with recording(path, text):
+        tomlcfg.atomic_write(path, text)

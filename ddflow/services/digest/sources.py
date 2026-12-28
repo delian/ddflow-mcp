@@ -348,6 +348,7 @@ EXEMPT_SITES: dict[str, str] = {
     "lanes.plugin_revoke": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "lanes.project_plugin_consent": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "lanes.project_plugin_revoke": "a pending request for it is an 'approval' entry; nothing else pends in State",
+    "agent-settings.write": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "session.redact": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "record.correct": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "review.force": "a pending request for it is an 'approval' entry; nothing else pends in State",

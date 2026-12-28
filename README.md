@@ -535,8 +535,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=3c37b60b2e97 -->
-<details><summary>All 129 commands</summary>
+<!-- ddflow:begin README/commands sha=b0dc023f9c66 -->
+<details><summary>All 130 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -549,6 +549,7 @@ needs a line written by hand here.
 | `ddflow batch` | apply many item edits in one all-or-nothing transaction |
 | `ddflow rename` | move an item to a new id (and phase), re-pointing every needs edge |
 | `ddflow chore` | commit or approve chore files (no reviewer) |
+| `ddflow agent-settings` | change a coding agent's settings file (hooks, MCP servers, permissions) with the operator's consent |
 | `ddflow grant` | record or list the operator's grants (extra review rounds) |
 | `ddflow approvals` | approval requests for operator-gated commands (a person answers) |
 | `ddflow plan` | check a proposed plan, filed it PROPOSED, confirm it, or lint the whole open queue |
