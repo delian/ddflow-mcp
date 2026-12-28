@@ -16,6 +16,10 @@ roborev's queue ("position 3 of 6 queued, 1 running, ETA ~12 min"), and the resu
 queued/running/done job is never enqueued again (its job is reused), so the re-run path
 for a standards gate left `unavailable` is simply to run this again once the queue has
 drained -- it collects the same job -- or `--job N` to collect that job by id.
+
+The author's own model never reviews (D-reviewer-independence-soft). Where it is the only model roborev
+is configured with, nothing is enqueued; a job it ran all the same is `unavailable`, with the review
+shown and no line to record it (B-roborev-reviews-with-author-model).
 """
 
 from __future__ import annotations
@@ -26,16 +30,22 @@ import re
 import shlex
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..config_sections.agent import family_for, family_name_of
 from ..core import clock
 from ..core.digest import content_digest
+from ..core.model import fold
 from ..infra import fsio, proc
 from ..infra import worktree as W
+from ..infra.log import EventLog
+from . import leases as L
 from . import roborev as RR
+from . import roborev_routes as ROUTES
+from .gates.reviewers import is_author_model
 
 
 @dataclass
@@ -157,10 +167,51 @@ def _enqueue_lock(where: Path):
         yield
 
 
-def run(where: Path, base: str, wait_s: int) -> Result:
+#: What to do instead: `ddflow review` leaves the author's model out and asks the others.
+_INSTEAD = (
+    "the author never reviews itself. Review through `ddflow review <id> --gate standards`, which asks a "
+    "reviewer of another model, or have a person name another model in .roborev.toml"
+)
+
+
+def _author(where: Path, cfg: Config) -> str:
+    """The model the caller declared for its session, "" when none is known. A family configured in its
+    place names no weights, so nothing is known to be the author's own model."""
+    agent = ENV.get("DDFLOW_AGENT") or ""
+    if cfg.agent.family or not agent:
+        return ""
+    try:
+        state = fold(EventLog(W.repo_root(where)).read_all(), strict=False)
+    except (OSError, ValueError, W.GitError):
+        return ""  # not known here: the gate's own check at the record stands
+    return L.open_session_model(state, agent)
+
+
+def _only_author(where: Path, author: str, cfg: Config) -> bool:
+    """Is every model roborev is configured to review with here the author's own?"""
+    models = ROUTES.configured(where).models if author else set()
+    return bool(models) and all(is_author_model(m, author, cfg.agent.families) for m in models)
+
+
+def _not_own(r: Result, author: str, cfg: Config) -> Result:
+    """``r``, or no verdict at all when the author's own model gave it."""
+    own = author and r.reviewer and is_author_model(r.reviewer, author, cfg.agent.families)
+    if not own or r.outcome == "unavailable":
+        return r
+    why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
+    return replace(r, outcome="unavailable", reason=why, reviewer="")
+
+
+def run(where: Path, base: str, wait_s: int, author: str = "", cfg: Config | None = None) -> Result:
     exe = shutil.which("roborev")
     if not exe:
         return Result("unavailable", "roborev is not on PATH")
+    if author and _only_author(where, author, cfg or Config()):
+        return Result(
+            "unavailable",
+            f"nothing was sent: {author}, the author's own model, is the only one roborev is configured "
+            f"with, and {_INSTEAD}",
+        )
     head = _git(where, "rev-parse", "HEAD")
     mb = _git(where, "merge-base", base, "HEAD")
     if not head or not mb:
@@ -318,7 +369,13 @@ def main(argv: list[str] | None = None) -> int:
     if wait_s is None or not base:
         wait_s = cfg.gates.standards_wait_s if wait_s is None else wait_s
         base = base or cfg.worktree.base_ref or W.default_branch(W.repo_root(where))
-    r = run_job(where, a.job, wait_s) if a.job is not None else run(where, base, wait_s)
+    author = _author(where, cfg)
+    found = (
+        run_job(where, a.job, wait_s)
+        if a.job is not None
+        else run(where, base, wait_s, author, cfg)
+    )
+    r = _not_own(found, author, cfg)
     print(f"standards: {r.outcome}" + (f" -- {r.reason}" if r.reason else ""))
     if r.sha:
         print(f"reviewed_sha: {r.sha} (record with `gate record --reviewed-sha {r.sha}`)")

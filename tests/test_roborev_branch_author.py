@@ -1,0 +1,68 @@
+"""The branch review never offers the author's own review for the record (B-roborev-reviews-with-author-model):
+in an opencode lane roborev reviewed with the lane's model and printed the command that records a pass."""
+
+from __future__ import annotations
+
+import pytest
+from test_roborev_branch import _setup
+
+from ddflow.adapters.env import DEFAULT as ENV
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
+from ddflow.services import roborev_branch as RB
+from ddflow.services import sessions
+
+MINE, SERVED, OTHER = "Kimi-K3.1-Pro", "elmkimi/moonshotai/Kimi-K3.1-Pro", "glm-5.2"
+
+
+@pytest.fixture
+def lane(tmp_path, monkeypatch):
+    """A lane whose session declared `MINE`; ``lane(models)`` configures roborev and runs the review."""
+    repo, log = _setup(tmp_path, monkeypatch)
+    (repo / ".ddflow").mkdir()
+    monkeypatch.setenv("ROBOREV_DATA_DIR", (tmp_path / "store").as_posix())
+    monkeypatch.setenv("DDFLOW_AGENT", "lane-1")
+    sessions.start(EventLog(repo, "lane-1"), Config(), model=MINE)
+
+    def review(configured: list[str], ran: str, *more: str) -> tuple[int, str]:
+        lines = [
+            f'{k} = "{m}"' for k, m in zip(("model", "backup_model"), configured, strict=False)
+        ]
+        text = "\n".join(['agent = "kilo"', *lines]) + "\n"
+        (repo / ".roborev.toml").write_text(text, encoding="utf-8")
+        monkeypatch.setenv("FAKE_AGENT", "kilo")
+        monkeypatch.setenv("FAKE_MODEL", ran)
+        code = RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "20", *more])
+        return code, log.read_text(encoding="utf-8") if log.exists() else ""
+
+    return review
+
+
+def test_nothing_is_sent_where_only_the_authors_model_is_configured(lane, capsys):
+    code, calls = lane([SERVED], SERVED)
+    said = capsys.readouterr().out
+    assert code == 2 and "review" not in calls, calls
+    assert "nothing was sent" in said and "ddflow review <id> --gate standards" in said
+    assert "record:" not in said
+
+
+@pytest.mark.parametrize("more", [(), ("--job", "7")])
+def test_a_review_the_authors_model_ran_is_shown_and_never_offered(lane, capsys, more):
+    """Another model is configured, roborev used the author's all the same."""
+    code, _calls = lane([SERVED, OTHER], SERVED, *more)
+    said = capsys.readouterr().out
+    assert code == 2 and "standards: unavailable" in said and "author's own model" in said, said
+    assert "record: ddflow gate record" not in said and "Review for job 7" in said
+
+
+def test_another_models_review_is_offered_as_before(lane, capsys):
+    code, _calls = lane([OTHER], OTHER)
+    said = capsys.readouterr().out
+    assert code == 0 and "--outcome passed --reviewed-sha" in said and f"--model {OTHER}" in said
+
+
+def test_with_no_author_known_nothing_is_judged(lane, capsys, monkeypatch):
+    monkeypatch.delenv("DDFLOW_AGENT")
+    assert ENV.get("DDFLOW_AGENT") is None
+    code, _calls = lane([SERVED], SERVED)
+    assert code == 0 and "record: ddflow gate record" in capsys.readouterr().out
