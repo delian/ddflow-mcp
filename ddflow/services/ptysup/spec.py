@@ -4,7 +4,8 @@ Everything lives in ``<work dir>/<lane>/pty/`` (0700, never /tmp): ``spec.json``
 no secret VALUES: environment variables are named, and the supervisor reads their values from its
 own environment), ``pty.sock`` (the private socket), ``state.json`` (what a reader needs when the
 supervisor is gone: pid, child pid, owner and epoch, exit code, log head) and ``supervisor.log``
-(the supervisor's own stderr, bounded by what it writes: lines about starts and failures only).
+(the supervisor's own stderr, bounded by what it writes: lines about starts and failures only). Beside
+``pty``, in ``<work dir>/<lane>/``: ``supervisor.lock``, which the one supervisor holds as long as it runs.
 """
 
 from __future__ import annotations
@@ -20,6 +21,10 @@ from ...adapters import proc as P
 DIR = "pty"
 SOCKET = "pty.sock"
 SPEC = "spec.json"
+#: In the lane's work directory, not in ``pty``: held by its supervisor as long as it runs, so that a
+#: work directory has one, also after ``pty`` was deleted. Two would write its one io log, each its own
+#: chain. When the whole directory was deleted, the new one has its own lock and its own log.
+ALIVE = "supervisor.lock"
 STATE = "state.json"
 LOG = "supervisor.log"
 LOCK = (
