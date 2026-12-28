@@ -533,6 +533,16 @@ def test_an_index_behind_head_is_named_with_the_command_that_brings_it_up(tmp_pa
     assert run(repo, "show", "main:code.py") == "base\n# landed"
 
 
+def test_files_past_the_cap_are_said_to_be_unchecked(tmp_path, monkeypatch):
+    monkeypatch.setattr(W._mergeleft, "_BEHIND_ASKED", 1)
+    repo = make_repo(tmp_path, items=("a", "b"))
+    _behind(repo)
+    r = merge(repo, "b")
+    assert "index is behind HEAD for 1 file(s)" in r.err, r.err
+    assert "1 more staged file(s) were not looked at" in r.err
+    assert "somebody's own work" not in r.err and "changed since" not in r.err
+
+
 def test_a_version_that_is_only_staged_is_not_called_an_old_index(tmp_path):
     """The file on disk is HEAD's, but what is staged was never committed: it is the only copy."""
     repo = make_repo(tmp_path, items=("a", "b"))

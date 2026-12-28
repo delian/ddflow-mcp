@@ -498,8 +498,11 @@ def _index_fell_behind(tree: Path, path: str) -> bool:
     return was.ok and bool(was.out.strip())
 
 
-def _behind(tree: Path, staged: set[str]) -> list[str]:
-    return [p for p in sorted(staged)[:_BEHIND_ASKED] if _index_fell_behind(tree, p)]
+def _behind(tree: Path, staged: set[str]) -> tuple[list[str], list[str]]:
+    """Those of ``staged`` whose index fell behind HEAD, and those that were not looked at."""
+    asked = sorted(staged)
+    found = [p for p in asked[:_BEHIND_ASKED] if _index_fell_behind(tree, p)]
+    return found, asked[_BEHIND_ASKED:]
 
 
 def _behind_note(tree: Path, behind: list[str]) -> str:
@@ -526,12 +529,11 @@ def offer(tree: Path, source: str) -> str:
         return ""
     mine = [p for p in own if p in staged]
     same = [p for p in mine if RB._is_merge_output(tree, p, result, False, start)]
-    behind = _behind(tree, staged - set(same))
-    edited = [p for p in mine if p not in same and p not in behind]
-    other = sorted(staged - set(mine) - set(behind))
-    said = []
-    if behind:
-        said.append(_behind_note(tree, behind))
+    behind, unasked = _behind(tree, staged - set(same))
+    known = staged - {*same, *behind, *unasked}
+    edited = [p for p in mine if p in known]
+    other = sorted(known - set(mine))
+    said = [_behind_note(tree, behind)] if behind else []
     if same:
         files = " ".join(shlex.quote(RB._literal(p)) for p in same)
         said.append(
@@ -549,6 +551,7 @@ def offer(tree: Path, source: str) -> str:
             f"{len(other)} staged file(s) are somebody's own work, not leftovers of this merge, "
             f"and were not touched: {_named(other, ', ')}"
         )
+    said += [f"{len(unasked)} more staged file(s) were not looked at"] * bool(unasked)
     return ". ".join(said)
 
 
