@@ -4,88 +4,90 @@ meets the new knob in the config file of its own tree. It is newer than the proc
 
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 
 import ddflow
+from ddflow.adapters import proc
+from ddflow.adapters.fs import DEFAULT as FS
 from ddflow.config import _tree as TREE
 
 PACKAGE = Path(ddflow.__file__).resolve().parent
-LEASE = "ddflow/config_sections/lease.py"
 
-#: Loads the config, waits for the "merge", loads it again in the same process.
+#: One process: loads the config, has the files changed under it, loads the config again. Its
+#: arguments are the tree, the text the merge adds to the code ("" for none) and the merged config.
 PROCESS = """
 import sys
 from pathlib import Path
 from ddflow.config import Config
-root = Path(sys.argv[1])
+root, code, config = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 Config.load(root)
-print("loaded", flush=True)
-sys.stdin.readline()
+lease = root / "ddflow/config_sections/lease.py"
+if code:
+    lease.write_text(lease.read_text() + code)
+(root / ".ddflow/config.toml").write_text(config)
 cfg = Config.load(root)
 print(cfg.lease.ttl_s, cfg.unknown_knobs)
 """
 
 
-@pytest.fixture(scope="module")
-def package(tmp_path_factory) -> Path:
-    """A tree of its own holding the code: what a merge changes under a running process."""
-    tree = tmp_path_factory.mktemp("outrun") / "tree"
-    skip = shutil.ignore_patterns("__pycache__", "upgrade", "surfaces", "harnesses")
-    shutil.copytree(PACKAGE, tree / "ddflow", ignore=skip)
-    (tree / ".ddflow").mkdir()
-    return tree
+@pytest.fixture
+def tree(tmp_path) -> Path:
+    """A tree of its own holding the config code: what a merge changes under a running process."""
+    root = tmp_path / "tree"
+    for name in ("adapters", "config", "config_sections", "core", "templates"):
+        FS.copy_tree(PACKAGE / name, root / "ddflow" / name)
+    FS.copy_file(PACKAGE / "__init__.py", root / "ddflow" / "__init__.py")
+    (root / ".ddflow").mkdir()
+    (root / ".ddflow" / "config.toml").write_text("[lease]\nttl_s = 77\n", encoding="utf-8")
+    return root
 
 
-def _config(tree: Path, text: str) -> None:
-    (tree / ".ddflow" / "config.toml").write_text(text, encoding="utf-8")
+def _merged(tree: Path, code: str, config: str) -> proc.Captured:
+    argv = [sys.executable, "-c", PROCESS, str(tree), code, config]
+    return proc.capture(argv, timeout=120, cwd=tree, env={"PYTHONPATH": str(tree)}).unwrap()
 
 
-def _start(tree: Path) -> subprocess.Popen:
-    _config(tree, "[lease]\nttl_s = 77\n")
-    p = subprocess.Popen(
-        [sys.executable, "-c", PROCESS, str(tree)], cwd=tree, text=True, env={"PYTHONPATH": str(tree)},
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    )  # fmt: skip
-    assert p.stdout is not None and p.stdout.readline() == "loaded\n", p.communicate()
-    return p
+def test_a_process_survives_the_merge_of_a_new_knob(tree):
+    code = "\n# the merged code, which declares the new knob\n"
+    got = _merged(tree, code, "[lease]\nttl_s = 78\nfrom_the_merge = true\n")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout == "78 ['lease.from_the_merge']\n"
+    assert "lease.from_the_merge" in got.stderr and "started before" in got.stderr, "it says so"
 
 
-@pytest.mark.timeout(120)  # a child that hangs before its first line fails here
-def test_a_process_survives_the_merge_of_a_new_knob(package):
-    p = _start(package)
-    with (package / LEASE).open("a", encoding="utf-8") as fh:
-        fh.write("\n# the merged code, which declares the new knob\n")
-    _config(package, "[lease]\nttl_s = 78\nfrom_the_merge = true\n")
-    out, err = p.communicate("\n", timeout=60)
-    assert p.returncode == 0, err
-    assert out == "78 ['lease.from_the_merge']\n"
-    assert "lease.from_the_merge" in err and "started before" in err, "it says what it skipped"
+def test_a_typo_is_refused_while_the_code_is_what_it_was(tree):
+    got = _merged(tree, "", "[lease]\nttl_s = 78\nttl_secs = 1\n")
+    assert got.returncode != 0 and "unknown knob 'lease.ttl_secs'" in got.stderr
 
 
-@pytest.mark.timeout(120)
-def test_an_edit_that_keeps_size_and_modification_time_is_seen(package, monkeypatch):
-    monkeypatch.setattr(TREE, "_CODE_TREE", package)
-    monkeypatch.setattr(TREE, "_LOADED", TREE._stamp(package))
-    assert not TREE.outrun()
-    at, was = package / LEASE, (package / LEASE).stat()
-    at.write_bytes(at.read_bytes().replace(b"lease", b"LEASE", 1))
-    os.utime(at, ns=(was.st_atime_ns, was.st_mtime_ns))
-    now = at.stat()
-    assert (now.st_mtime_ns, now.st_size) == (was.st_mtime_ns, was.st_size) and TREE.outrun()
+class _Files:
+    """A tree in which each file reads as ``stat``: no disk, so any pair of times can be told."""
+
+    suffix = ".py"
+
+    def __init__(self, **stat: int) -> None:
+        self._stat = NS(**stat)
+
+    def __truediv__(self, _name: str) -> _Files:
+        return self
+
+    def stat(self) -> NS:
+        return self._stat
+
+    def __str__(self) -> str:
+        return "a.py"
 
 
-@pytest.mark.timeout(120)
-def test_a_typo_is_refused_while_the_code_is_what_it_was(package):
-    p = _start(package)
-    _config(package, "[lease]\nttl_s = 78\nttl_secs = 1\n")
-    _out, err = p.communicate("\n", timeout=60)
-    assert p.returncode != 0 and "unknown knob 'lease.ttl_secs'" in err
+@pytest.mark.parametrize("field", ["st_mtime_ns", "st_ctime_ns", "st_size"])
+def test_one_changed_time_or_size_is_enough(field):
+    """The change time alone too: a copy may set the modification time back and keep the size."""
+    was = {"st_mtime_ns": 1, "st_ctime_ns": 1, "st_size": 1}
+    assert TREE._stamp(_Files(**was)) == TREE._stamp(_Files(**was))
+    assert TREE._stamp(_Files(**was)) != TREE._stamp(_Files(**{**was, field: 2}))
 
 
 def test_every_reader_that_asks_is_watched():
