@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 
 from .. import cliexec
-from ..commands.grants import cmd_grant_add, cmd_grant_list
+from ..commands import cmd_grant_add, cmd_grant_list
 from ..declared import grants as declared
 from ..registry import add_commands
 

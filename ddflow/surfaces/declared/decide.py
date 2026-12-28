@@ -3,7 +3,8 @@ decide task from its decision record -- writes the document, commits, lands, com
 
 from __future__ import annotations
 
-from ...api.decide import decide
+from importlib import import_module
+
 from ..registry import CliPolicy, Command, Param
 
 PAYLOAD = (
@@ -12,7 +13,7 @@ PAYLOAD = (
 
 
 def _call(repo, a, agent, called_from=None, shell_cwd=None):
-    return decide(
+    return import_module("ddflow.api.decide").decide(
         repo,
         a["id"],
         decision_id=a.get("decision_id") or "",

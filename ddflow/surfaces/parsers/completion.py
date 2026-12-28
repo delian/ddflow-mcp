@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 from ...adapters.env import DEFAULT as _ENV
 from ...adapters.fsio import replace_text
-from ...api import completion_scripts
-from ...api.completion import install as _install
-from ..context import Ctx
+
+if TYPE_CHECKING:
+    from ..context import Ctx
 
 
 def _say(c: Ctx | None, message: str, **data: object) -> None:
@@ -24,12 +26,18 @@ def _cmd_completion(a: argparse.Namespace, c: Ctx) -> int:
         return _do_install(a, c)
     if a.cmd == "uninstall":
         return _do_uninstall(a, c)
-    script = completion_scripts.for_shell(a.cmd)
+    script = import_module("ddflow.api").completion_scripts.for_shell(a.cmd)
     if c.json:
         c.out("", {"shell": a.cmd, "script": script})
     else:
         print(script, end="")
     return 0
+
+
+def _installer() -> Any:
+    """The module that edits a shell's start-up file, found when it is needed: this one is imported on
+    every start (B31990d1aa8)."""
+    return import_module("ddflow.api.completion").install
 
 
 def _home() -> str:
@@ -38,9 +46,9 @@ def _home() -> str:
 
 def _do_install(a: argparse.Namespace, c: Ctx | None = None) -> int:
     sh = a.shell or "bash"
-    path = _install.target_file(sh, _home())
+    path = _installer().target_file(sh, _home())
     current = path.read_text() if path.is_file() else ""
-    text = _install.install_text(sh, current)
+    text = _installer().install_text(sh, current)
     if not a.yes:
         _say(
             c,
@@ -62,12 +70,12 @@ def _do_install(a: argparse.Namespace, c: Ctx | None = None) -> int:
 
 def _do_uninstall(a: argparse.Namespace, c: Ctx | None = None) -> int:
     sh = a.shell or "bash"
-    path = _install.target_file(sh, _home())
+    path = _installer().target_file(sh, _home())
     if not path.is_file():
         _say(c, f"no completion block in {path} (nothing to remove)", path=str(path), written=False)
         return 0
     current = path.read_text()
-    text = _install.uninstall_text(sh, current)
+    text = _installer().uninstall_text(sh, current)
     if text == current:
         _say(c, f"no completion block in {path} (nothing to remove)", path=str(path), written=False)
         return 0

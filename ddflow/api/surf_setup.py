@@ -12,7 +12,6 @@ from ..adapters.env import DEFAULT as ENV
 from ..core.model import State
 from ..infra import worktree as W
 from ..services import gates as G
-from ..services import help as H
 from ..services import importer as IM
 from ..services import review as R
 from ..services import reviewer_trust as RT
@@ -68,10 +67,6 @@ def caller_tree(repo: Path, called_from: Path, foreign: bool, agent: str, events
 def rules_needing_attention(tree: Path) -> list[Any]:
     """The project-rules surface findings that want an operator's eye."""
     return [r for r in rules_status(tree) if r.needs_attention]
-
-
-def help_topics() -> list[str]:
-    return list(H.TOPICS)
 
 
 def approve_gate(*args: Any, **kwargs: Any) -> str:
