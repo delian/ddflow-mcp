@@ -8,7 +8,7 @@ pytest's own ``tmp_path`` lives: TMP-root) finds this file through its ancestors
 suite of this repository, so the plugin that watches the real repository is not loaded for it.
 
 ``tests/_suite_order.py`` starts the longest tests of a full run first; ``tests/_collect_selected.py``
-collects the files a selected run names by one walk.
+reads a folder once, however many of its files a run names.
 """
 
 import sys
