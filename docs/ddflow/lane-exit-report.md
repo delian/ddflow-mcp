@@ -13,6 +13,30 @@ older log has neither and renders as before. The listing is capped by `lease.pau
 No knob and no new MCP tool: the event is data-declared (templates/events/lane.toml), the view
 is derived (services/lanes/exit_report.py, pure).
 
+## A lane that waits with nothing to wake it
+
+`ddflow lanes` adds `needs resume: ...` with the command to run under a lane that waits and has no
+registered waker, and `ddflow lanes advise` lists it as a `resume` move. The JSON row has the same
+two texts as `no_waker` and `resume_step`. ddflow only shows it: it starts nothing.
+
+- It waits for: the answer to its ask, its own detached job, files another lane holds. An answer it
+  has not read, a job that ended after its last event and files that are free by now count as well.
+- A waker is: a live `ddflow wait` of that lane, a gate run on its item that still goes, a live lane
+  supervisor, a resume on answer (`[wake].resume_ended`), or a park whose condition still stands.
+- A stopped lane is listed at once. One that still has its lease is listed after `[lanes].idle_s` of
+  silence, or half of `[lease].ttl_s` when that is shorter. A harness can stop a background command
+  after a limit of its own; the wait it ran is then gone, and the lane is listed before its lease lapses.
+
+How a run ended still decides: a lane stopped by the operator, a quota or a missing login keeps its
+remedy, and the wait is only added to it. A finished item is never listed for its old job or message.
+
+When the lane registry or the wait register cannot be read, the line says `cannot tell what wakes
+it: ...` and names no command, and `advise` lists a `check` move, not a `resume`: a supervisor or a
+wait may still run. The JSON row then has `waker_unknown`.
+
+ddflow sees only what is registered with it. A lane woken by a monitor or reminder of its harness
+is listed too: look before you start a second session for it.
+
 ## Ports and adapters
 
 No port. The writer is `api/lifecycle/leaving.py` (the imperative shell, event log); the reader

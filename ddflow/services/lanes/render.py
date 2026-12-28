@@ -62,6 +62,17 @@ def _foreign_line(ln: Lane) -> list[str]:
     return [f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"]
 
 
+def _waker_line(ln: Lane) -> list[str]:
+    """What the lane waits for with nothing to wake it (`wakers.flag`), or nothing."""
+    if not ln.no_waker:
+        return []
+    if ln.waker_unknown:
+        return [f"  {safe(ln.name)}: cannot tell what wakes it: {ln.no_waker}"]
+    if not ln.resume_step:  # how its run ended decides what to do: the remedy above says it
+        return [f"  {safe(ln.name)}: {ln.no_waker}"]
+    return [f"  {safe(ln.name)}: needs resume: {ln.no_waker}: {ln.resume_step}"]
+
+
 def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
     """One line per lane: name, harness, model, item, step, last heartbeat, state, how long.
 
@@ -84,6 +95,7 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
         if ln.claim:
             lines.append(f"  {safe(ln.name)}: {safe(ln.claim)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
+        lines += _waker_line(ln)
         lines += _foreign_line(ln)
     text = "\n".join(lines) if lanes else "no lanes active in the window"
     return f"{text}\n{footer}" if footer else text

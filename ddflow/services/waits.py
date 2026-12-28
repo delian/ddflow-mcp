@@ -310,29 +310,43 @@ def _well_formed(w: Waiter) -> bool:
 
 def live_waiters(repo: Path, now: float | None = None) -> list[Waiter]:
     """Every wait still in progress. Dead registrations are pruned as they are found."""
+    return live_waiters_checked(repo, now)[0]
+
+
+def live_waiters_checked(repo: Path, now: float | None = None) -> tuple[list[Waiter], bool]:
+    """``(waiters, whole)``: `live_waiters`, and whether every registration could be read. False:
+    a wait may be in progress that is not listed. A file removed meanwhile is a wait that ended."""
     now = time.time() if now is None else now
-    d = _dir(repo)
-    if not d.is_dir():
-        return []
+    try:
+        files = list(_dir(repo).iterdir())
+    except FileNotFoundError:
+        return [], True
+    except OSError:
+        return [], False
     out: list[Waiter] = []
-    for path in sorted(d.glob("*.json")):
+    whole = True
+    for path in sorted(f for f in files if f.suffix == ".json"):
         try:
             raw = json.loads(path.read_text("utf-8"))
             if not isinstance(raw, dict):
-                continue  # foreign: valid JSON, but not a registration
+                continue  # foreign: valid JSON, but no registration, so no wait is missed
             w = Waiter(**{k: v for k, v in raw.items() if k in Waiter.__dataclass_fields__})
-            if not _well_formed(w):
-                continue  # mistyped (an older format, a hand-written file): skipped whole
+            if not _well_formed(w):  # an older format, a hand-written file: skipped whole
+                whole = False
+                continue
             live = w.live(now)
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError, TypeError):
-            continue  # torn or foreign; not ours to delete
+            whole = False  # torn or foreign; not ours to delete
+            continue
         w.path = str(path)
         if live:
             out.append(w)
         else:
             with contextlib.suppress(OSError):
                 path.unlink()
-    return sorted(out, key=lambda x: x.since)
+    return sorted(out, key=lambda x: x.since), whole
 
 
 def waiting_on(repo: Path, item: str, now: float | None = None) -> list[dict[str, object]]:
