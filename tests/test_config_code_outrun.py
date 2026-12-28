@@ -64,6 +64,19 @@ def test_a_typo_is_refused_while_the_code_is_what_it_was(tree):
     assert got.returncode != 0 and "unknown knob 'lease.ttl_secs'" in got.stderr
 
 
+def test_the_code_is_stamped_before_any_of_it_is_imported(tree):
+    """A merge that ends while the sections are being imported is seen, too."""
+    say = (
+        "import sys, ddflow.config as C\n"
+        "names = list(sys.modules)\n"
+        "print(names.index('ddflow.config._tree') < names.index('ddflow.config_sections'))"
+    )
+    got = proc.capture(
+        [sys.executable, "-c", say], timeout=120, cwd=tree, env={"PYTHONPATH": str(tree)}
+    )
+    assert got.unwrap().stdout == "True\n", got.stderr
+
+
 class _Files:
     """A tree in which each file reads as ``stat``: no disk, so any pair of times can be told."""
 
