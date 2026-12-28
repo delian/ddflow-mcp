@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from ddflow.adapters.fakes.host_resources import FakeHostResources
+from ddflow.adapters.host_resources import Resources
 from ddflow.config import Config
 from ddflow.infra.signals import FakeSource
 from ddflow.services import suitelock as SL
@@ -22,6 +24,12 @@ from ddflow.services import workers as WK
 
 ROOT = Path(__file__).resolve().parents[1]
 CORES = 192
+
+
+@pytest.fixture(autouse=True)
+def _no_quota(monkeypatch):
+    """The quota of the machine that runs these tests is no part of them."""
+    monkeypatch.setattr(WK, "HostProbe", lambda: FakeHostResources(Resources(cpu_cores=None)))
 
 
 def _cfg(*, high=0.75, top=96, wait=0.0, slots=9) -> Config:
@@ -71,6 +79,17 @@ def test_the_budget_is_the_share_of_the_cores_that_the_worker_count_aims_at():
     assert WK.budget(_cfg(), CORES) == 144
     assert WK.budget(_cfg(high=0.5), 8) == 4
     assert WK.budget(_cfg(high=0.1), 1) == 1
+
+
+def test_the_budget_is_never_above_the_cpu_quota_of_the_host(tmp_path, monkeypatch):
+    """A container with two cores of a big machine: its runs share two, not two each."""
+    monkeypatch.setattr(WK, "HostProbe", lambda: FakeHostResources(Resources(cpu_cores=2.0)))
+    cfg = _cfg()
+    assert WK.budget(cfg, CORES) == 2
+    with ExitStack() as stack:
+        assert _others(stack, cfg, tmp_path, 96) == [2]
+        with pytest.raises(WP.PoolBusy), _draw(cfg, tmp_path, 96):
+            raise AssertionError("two runs of two workers on two cores")
 
 
 def test_one_run_alone_gets_what_it_asks_for_and_several_share(tmp_path):
@@ -148,6 +167,7 @@ def test_the_workers_of_a_killed_run_come_back(tmp_path):
         sys.path.insert(0, {str(ROOT)!r})
         from ddflow.config import Config
         from ddflow.services import workerpool as WP
+        WP.WK.budget = lambda *_a: 144
         cfg = Config(); cfg.ci.max_workers = 96
         with WP.draw(cfg, 96, "doomed", {str(tmp_path)!r}, cores={CORES}, say=print):
             print("held", flush=True); time.sleep(60)
@@ -189,6 +209,7 @@ import sys, time
 sys.path.insert(0, {str(ROOT)!r})
 from ddflow.config import Config
 from ddflow.services import workerpool as WP
+WP.WK.budget = lambda *_a: 144
 cfg = Config(); cfg.ci.max_workers = 96
 with WP.draw(cfg, 96, "child", sys.argv[1], cores={CORES}, wait_s=0, say=print) as g:
     print(g.n, g.nested, flush=True)

@@ -76,9 +76,16 @@ def most(cfg: Any) -> int:
     return fixed or max(1, int(cfg.ci.min_workers), int(cfg.ci.max_workers))
 
 
-def budget(cfg: Any, cores: int | None = None) -> int:
+def _busy_cores(cfg: Any, cores: int, quota: float | None) -> float:
+    """How many cores may be busy: the share `load_high` of them, never above the CPU quota."""
+    share = cores * load_high(cfg)
+    return share if quota is None else min(share, quota)
+
+
+def budget(cfg: Any, cores: int | None = None, host: HostResources | None = None) -> int:
     """How many test workers the runs of this host carry together (`workerpool`)."""
-    return max(1, math.floor((cores or os.cpu_count() or 1) * load_high(cfg)))
+    quota = (host or HostProbe()).read().cpu_cores
+    return max(1, math.floor(_busy_cores(cfg, cores or os.cpu_count() or 1, quota)))
 
 
 def _mark(cfg: Any, signal: str, name: str, default: float | None) -> float | None:
@@ -138,8 +145,7 @@ def compute(cfg: Any, files: int | None = None, *, source: S.SignalSource | None
         loadavg = load * cores
         inputs["loadavg"] = round(loadavg, 2)
         # The quota caps what may be busy; the load stays the host's raw load, over all cores.
-        budget = cores * high if quota is None else min(cores * high, quota)
-        n = max(held, min(hi, math.floor(budget - loadavg)))
+        n = max(held, min(hi, math.floor(_busy_cores(cfg, cores, quota) - loadavg)))
         inputs["rule"] = "floor(min(cores * load_high, quota) - loadavg), clamped"
         inputs["quota_cores"] = quota
         if held > lo:
