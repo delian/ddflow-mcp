@@ -177,6 +177,24 @@ def test_the_detached_run_knows_the_claim_that_was_made_for_it(repo, due, monkey
     assert (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
 
 
+def test_the_detached_run_waits_for_its_launcher_whatever_the_queue_setting(repo, due, monkeypatch):
+    """The launcher holds the lock until the claim names the run; a run that gave up there would leave
+    its caller told of a start that never was."""
+    TICK.lazy(repo, via="complete")
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    monkeypatch.setenv(DR.CLAIM_ENV, json.loads(marker.read_text())["token"])
+    cfg = Config.load(repo)
+    cfg.ci.suite_queue_grace_s = 0
+    waits: list[float] = []
+    real = DR.file_lock
+    monkeypatch.setattr(DR, "file_lock", lambda at, wait: waits.append(wait) or real(at, wait))
+    with DR.claimed(repo, cfg, now=CLOCK.wall()) as other:
+        assert other == "" and waits == [Config().ci.suite_queue_grace_s] != [0]
+    monkeypatch.delenv(DR.CLAIM_ENV)
+    with DR.claimed(repo, cfg, now=CLOCK.wall()):
+        assert waits[1] == 0, "a run by hand keeps the project's setting"
+
+
 @pytest.mark.parametrize("token", ["", "of an earlier run"])
 def test_the_name_of_the_detached_run_opens_nothing(repo, due, monkeypatch, token):
     _suite_never_runs(monkeypatch)

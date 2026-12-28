@@ -25,6 +25,7 @@ from ...adapters import fsio, proc
 from ...adapters.entropy import DEFAULT as ENTROPY
 from ...adapters.env import DEFAULT as ENV
 from ...adapters.fsio import LockTimeout, atomic_write, file_lock
+from ...config import Config
 from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
@@ -428,6 +429,12 @@ def claimed(repo: Path, cfg: Any, *, now: float) -> Iterator[str]:
     claim that cannot be given back holds nobody up (`_LEFT`), and the result stands."""
     marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
     lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
+    if ENV.get(
+        CLAIM_ENV
+    ):  # its launcher holds the lock until the claim names it, and has announced it:
+        wait_s = max(
+            wait_s, float(Config().ci.suite_queue_grace_s)
+        )  # at least the default, even for 0
     mine = _claim_of(proc.current_pid(), now)
     try:
         other, given = _take(marker, lock, wait_s, cfg, now, mine)
