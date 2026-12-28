@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.digest import content_digest
 from ..config import Config
 from ..core import provenance as PV
 from ..core import redact as R
@@ -33,7 +34,7 @@ from ..core.defs import key as def_key
 from ..core.events import Event
 from ..core.model import fold
 from ..core.secret_shapes import session_secret_patterns
-from ..infra.log._catchup import since
+from ..infra.log._catchup import ANCHOR_BYTES, since
 from . import changefeed as CF
 from . import seen as SN
 from .spawn import notify as NT
@@ -177,6 +178,7 @@ def _ack(
     text: str,
     mark: int,
     sizes: tuple[tuple[str, int], ...],
+    ends: dict[str, Any] | None = None,
 ) -> None:
     """Acknowledge delivered entries, leaving every entry cut for length pending.
 
@@ -206,7 +208,8 @@ def _ack(
         SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)
         return
     clear = {key: None for key in ("lane_after", "shown_after") if cur.extra.get(key) is not None}
-    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear or None)
+    extra = {**clear, **(ends or {})}
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=extra or None)
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
@@ -443,37 +446,80 @@ def claim_section(repo: Path, log, cfg: Config, st, item: str, reader: str) -> s
     )
 
 
+def _end_of(log, name: str, size: int) -> str:
+    """A digest of the last bytes before ``size``; "" when they cannot be read. Every line has an
+    id of its own, so a line put in anywhere before them (a union merge does) changes it."""
+    try:
+        with (log.dir / name).open("rb") as fh:
+            fh.seek(max(0, size - ANCHOR_BYTES))
+            return content_digest(fh.read(min(size, ANCHOR_BYTES)), length=16)
+    except OSError:
+        return ""
+
+
+def _ends(log, sizes: tuple[tuple[str, int], ...], cur: SN.Seen) -> dict[str, Any]:
+    """The cursor's extra that says how each shard ended at ``sizes``; only one that changed is
+    read for it."""
+    old = cur.extra.get("ends")
+    old = old if isinstance(old, dict) else {}
+    was = dict(cur.sizes)
+    return {
+        "ends": {
+            n: old[n] if n in old and was.get(n) == size else _end_of(log, n, size)
+            for n, size in sizes
+        }
+    }
+
+
+def _appended(log, cur: SN.Seen, sizes: tuple[tuple[str, int], ...]) -> list[Event] | None:
+    """The events written since the cursor; None unless every shard was only appended to."""
+    was, now, ends = dict(cur.sizes), dict(sizes), cur.extra.get("ends")
+    if not was or not was.keys() <= now.keys() or not isinstance(ends, dict):
+        return None  # a backlog is being drained, a shard is gone, or a door kept no ends
+    grew = {name: was.get(name, 0) for name, size in sizes if was.get(name, 0) != size}
+    tail = since(log.dir, grew)
+    # asked after the read, so that a merge meanwhile shows too
+    held = all(
+        not n or (ends.get(name) or "?") == _end_of(log, name, n) for name, n in grew.items()
+    )
+    return tail if held else None
+
+
+def _launched_by(repo: Path, log, reader: str, actors: set[str]) -> bool:
+    """Whether ``reader`` may have launched one of ``actors``. Its launch notes stand in its own
+    shard; a log opened under another name cannot say."""
+    if not actors:
+        return False
+    if log.agent_id != reader:
+        return True
+    own = since(log.dir, {log.shard.name: 0}) if log.shard.exists() else []
+    masters = NT.masters_of(repo, own or [], actors)
+    return own is None or bool({reader, NT.UNREADABLE} & set(masters.values()))
+
+
 def _nothing_for(
     repo: Path, log, cfg: Config, reader: str, cur: SN.Seen, sizes: tuple[tuple[str, int], ...]
 ) -> int | None:
     """The mark to move to when no line appended since the last look can be a change for
     ``reader``; None when one may be, or when that cannot be told from those lines alone (the
     log is then read whole). The price is a read of what was appended, not of the log."""
-    was, now = dict(cur.sizes), dict(sizes)
-    if not was or not was.keys() <= now.keys():
-        return None  # a backlog is being drained, or a shard is gone
-    grew = {name: was.get(name, 0) for name, size in sizes if was.get(name, 0) != size}
-    if (tail := since(log.dir, grew)) is None:
+    if (tail := _appended(log, cur, sizes)) is None:
         return None
     seen = int(cur.mark or 0)
-    if any(
-        e.binding or not cfg.changes.inject_binding_only
-        for e in CF.changes(
-            tail,
-            seen,
-            exclude_agent=reader,
-            relevant_to=_masters_lanes(repo, reader, None),
-            binding_kinds=_binding_kinds(),
-            clean=_clean(cfg),
-        )
-    ) or NT.milestones(repo, tail, reader, seen):
+    found = CF.changes(
+        tail,
+        seen,
+        exclude_agent=reader,
+        relevant_to=_masters_lanes(repo, reader, None),
+        binding_kinds=_binding_kinds(),
+        clean=_clean(cfg),
+    )
+    if any(e.binding or not cfg.changes.inject_binding_only for e in found):
         return None
-    # A step of a lane is news to who launched it, and that note may be older than the tail. It
-    # stands in the launcher's own shard.
-    if actors := {e.agent for e in tail if e.kind in NT._MILESTONES}:
-        own = since(log.dir, {log.shard.name: 0}) if log.shard.name in now else []
-        if own is None or {reader, NT.UNREADABLE} & set(NT.masters_of(repo, own, actors).values()):
-            return None
+    # a step of a lane is news to who launched it, by a note that may be older than these lines
+    actors = {e.agent for e in tail if e.kind in NT._MILESTONES}
+    if NT.milestones(repo, tail, reader, seen) or _launched_by(repo, log, reader, actors):
+        return None
     return max(seen, _mark_of(tail))
 
 
@@ -492,15 +538,12 @@ def push(
     sizes = _sizes(log)
     if not cur.fresh and cur.sizes == sizes:
         return ""
+    ends = _ends(log, sizes, cur)  # before any read: a line written after it is then met again
     if cur.fresh:  # first call of a reader the brief never met: start now, push nothing
-        ends = log.mark()  # the clock on each shard's last line: no whole read for it
-        SN.advance(
-            repo, reader, max((c for _n, _s, c in ends.shards), default=0),
-            tuple((n, s) for n, s, _c in ends.shards),
-        )  # fmt: skip
+        SN.advance(repo, reader, _mark_of(log.read_all()), sizes, extra=ends)
         return ""
     if (mark := _nothing_for(repo, log, cfg, reader, cur, sizes)) is not None:
-        SN.advance(repo, reader, mark, sizes)
+        SN.advance(repo, reader, mark, sizes, extra=ends)
         return ""
     events = log.read_all()
     mark = _mark_of(events)
@@ -521,14 +564,13 @@ def push(
     found.extend(lane_milestones(repo, events, cfg, reader, int(cur.mark or 0)))
     found = _unshown(found, cur)
     if not found:
-        SN.advance(
-            repo, reader, mark, sizes
-        )  # nothing to deliver: the mark moves, the throttle does not
+        # nothing to deliver: the mark moves, the throttle does not
+        SN.advance(repo, reader, mark, sizes, extra=ends)
         return ""
     n = sum(e.binding for e in found)
     head = f"ddflow: {len(found)} change{'s' if len(found) != 1 else ''} since your last look ({n} binding). {PV.DATA_RULE}"
     text = _cut(_lines(found, cfg.changes.brief_max_lines), head, cfg.changes.hook_max_tokens)
-    _ack(repo, reader, cur, found, text, mark, sizes)
+    _ack(repo, reader, cur, found, text, mark, sizes, ends)
     return text
 
 

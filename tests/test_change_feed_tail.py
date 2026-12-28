@@ -65,11 +65,12 @@ def _push(repo, reader="lead"):
     return HD.push(repo, EventLog(repo, reader, log_cfg=cfg.log), cfg, reader)
 
 
-def _started(repo):
-    """A log with one other writer, and a reader who has looked."""
+def _started(repo, cost):
+    """A log with one other writer, and a reader who has looked; counted from here."""
     other = EventLog(repo, "other")
     other.append("task.added", "T1", {"title": "one"})
     _push(repo)
+    cost.update(NOTHING)
     return other
 
 
@@ -78,18 +79,44 @@ def _rule(log, rid, **more):
     log.append("def.recorded", f"rule:{rid}", {"kind": "rule", "id": rid, "fields": fields})
 
 
-def test_the_first_look_of_a_reader_reads_only_the_ends_of_the_shards(repo, clock, cost):
+def test_nothing_from_before_the_first_look_is_said(repo, clock):
+    """Also of a shard a union merge left out of order: its last line is not its latest."""
     other = EventLog(repo, "other")
+    other.append("task.added", "T1", {"title": "one"})
     _rule(other, "r-old")
-    assert _push(repo) == "" and cost == NOTHING
-    assert _push(repo) == ""  # nothing from before it looked
+    lines = other.shard.read_bytes().splitlines(keepends=True)
+    other.shard.write_bytes(b"".join([*lines[:-2], lines[-1], lines[-2]]))
+    assert _push(repo) == ""
     _rule(other, "r-new")
     text = _push(repo)
     assert "r-new" in text and "r-old" not in text
 
 
+def test_a_line_that_a_merge_put_before_the_last_one_is_said(repo, clock, cost):
+    """The old end is a line's end again, for the new line is as long as the last one."""
+    other = _started(repo, cost)
+    _rule(other, "r-aa")
+    assert "r-aa" in _push(repo)
+    _rule(other, "r-bb")
+    lines = other.shard.read_bytes().splitlines(keepends=True)
+    assert len(lines[-1]) == len(lines[-2])
+    other.shard.write_bytes(b"".join([*lines[:-2], lines[-1], lines[-2]]))
+    spent = cost["reads"]
+    assert "r-bb" in _push(repo) and cost["reads"] == spent + 1
+
+
+def test_a_log_opened_under_another_name_does_not_tell_who_launched_whom(repo, clock):
+    """The launch note stands in the reader's shard, which is then not the log's own."""
+    lead, worker, cfg = EventLog(repo, "lead"), EventLog(repo, "worker"), Config.load(repo)
+    worker.append("task.added", "T1", {"title": "one"})
+    LD.record(lead, cfg, "lead", "worker", "do it", item="T1", agent_id="h1")
+    _push(repo)
+    worker.append("item.completed", "T1", {})
+    assert "completed" in HD.push(repo, EventLog(repo, "door", log_cfg=cfg.log), cfg, "lead")
+
+
 def test_lines_that_concern_nobody_cost_no_whole_read(repo, clock, cost):
-    other = _started(repo)
+    other = _started(repo, cost)
     other.append("task.updated", "T1", {"title": "renamed"})
     other.append("item.started", "T1", {})
     EventLog(repo, "a-new-writer").append("session.started", "s1", {"tool": "x"})
@@ -101,7 +128,7 @@ def test_lines_that_concern_nobody_cost_no_whole_read(repo, clock, cost):
 
 
 def test_a_rule_of_another_agent_is_said_once(repo, clock, cost):
-    other = _started(repo)
+    other = _started(repo, cost)
     _rule(other, "r-new")
     assert "r-new" in _push(repo) and cost["reads"] == 1
     assert _push(repo) == "" and cost["reads"] == 1
@@ -126,7 +153,7 @@ def test_the_master_of_a_lane_hears_of_its_steps(repo, clock, launch):
 
 
 def test_a_log_that_was_rewritten_or_lost_a_shard_is_read_whole(repo, clock, cost):
-    other = _started(repo)
+    other = _started(repo, cost)
     _rule(other, "r-new")
     raw = other.shard.read_bytes()
     other.shard.write_bytes(raw.replace(b'"one"', b'"another"'))  # the old end is no line's end
