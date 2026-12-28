@@ -6,11 +6,12 @@ One test (or more) for each fault reproduced from this project's own log on 2026
 from __future__ import annotations
 
 import json
-import time
 from datetime import UTC, datetime, timedelta
 
 from conftest import run_cli
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.core import clock
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.services import lane_blocked as LBL
@@ -18,6 +19,11 @@ from ddflow.services import lanes as LN
 from ddflow.services import waiting as WG
 from ddflow.services.gates import running as RUN
 from ddflow.services.lanes import states as S
+
+
+def _now() -> float:
+    """The wall clock, through its port."""
+    return CLOCK.wall()
 
 
 def _task(log, item: str, **data) -> None:
@@ -30,7 +36,7 @@ def _claim(log, item: str, holder: str = "", ttl: float = 100_000.0) -> None:
         item,
         {
             "holder": holder or log.agent_id,
-            "at": time.time(),
+            "at": _now(),
             "ttl_s": ttl,
             "globs": [f"{item}.py"],
         },
@@ -45,7 +51,7 @@ def _release(log, item: str) -> None:
 def _lanes(log, cfg, later: float = 1.0, probe=None) -> dict:
     events = log.read_all()
     st = fold(events)
-    now = time.time() + later
+    now = _now() + later
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now), probe=probe)
     return {ln.name: ln for ln in rows}
 
@@ -60,7 +66,7 @@ def _ask(log, ask_id: str, item: str) -> None:
             "subject": item,
             "verb": "review.force",
             "canon": json.dumps({"item": item}),
-            "expires_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+            "expires_at": (clock.now_utc() + timedelta(days=2)).isoformat(),
         },
     )
 
@@ -86,7 +92,7 @@ def test_a_lane_with_its_own_recorded_wait_is_shown_waiting(log, cfg):
     _task(log, "Wanted", needs=[])
     log.append("session.started", "s1", {"tool": "t", "model": "m"})
     _claim(log, "Held", "other")
-    WG.register(log, cfg, fold(log.read_all()), "Wanted", log.agent_id, ["Held.py"], time.time())
+    WG.register(log, cfg, fold(log.read_all()), "Wanted", log.agent_id, ["Held.py"], _now())
     lane = _lanes(log, cfg)[log.agent_id]
     assert lane.state == S.WAIT_GLOB and "Held" in lane.detail, lane
 
@@ -129,14 +135,14 @@ def test_a_free_lane_shows_no_item_or_heartbeat_older_than_the_window(log, cfg):
     _task(log, "Old")
     log.append("session.started", "s1", {"tool": "t", "model": "m"})
     _claim(log, "Old", ttl=1.0)
-    log.append("lease.renewed", "Old", {"holder": log.agent_id, "at": time.time()})
+    log.append("lease.renewed", "Old", {"holder": log.agent_id, "at": _now()})
     _release(log, "Old")
     log.append("session.prompt", "s1", {"text": "hello"})
     cfg.lanes.window_s = 100
     cfg.lanes.ghost_after_s = 0
     events = log.read_all()
     st = fold(events)
-    now = time.time() + 1000
+    now = _now() + 1000
     # the lane spoke just now, long after it last had to do with the item
     late = [e if e.kind != "session.prompt" else _shifted(e, 999) for e in events]
     rows = LN.build(late, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
@@ -147,7 +153,7 @@ def test_a_free_lane_shows_no_item_or_heartbeat_older_than_the_window(log, cfg):
 def _shifted(event, seconds: float):
     from dataclasses import replace
 
-    ts = datetime.fromtimestamp(time.time() + seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    ts = datetime.fromtimestamp(_now() + seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     return replace(event, ts=ts)
 
 
@@ -161,7 +167,7 @@ def test_a_live_run_is_shown(log, cfg, repo):
     RUN.mark_started(repo, "A", "ci")
     lane = _lanes(log, cfg, later=600, probe=RUN.running_since(repo))[log.agent_id]
     assert lane.run_s >= 599 and not lane.run_lost
-    assert "ci (running 10m)" in LN.render_ledger([lane], time.time() + 600)
+    assert "ci (running 10m)" in LN.render_ledger([lane], _now() + 600)
     assert lane.quiet == ""
 
 
@@ -173,7 +179,7 @@ def test_heartbeats_without_work_are_said_to_be_only_heartbeats(log, cfg):
     events = log.read_all()
     events.append(_shifted(_renewal(log, "A"), later))
     st = fold(events)
-    now = time.time() + later + 1
+    now = _now() + later + 1
     st.items["A"].lease.renewed_at = now - 1
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
@@ -183,7 +189,7 @@ def test_heartbeats_without_work_are_said_to_be_only_heartbeats(log, cfg):
 
 
 def _renewal(log, item: str):
-    log.append("lease.renewed", item, {"holder": log.agent_id, "at": time.time()})
+    log.append("lease.renewed", item, {"holder": log.agent_id, "at": _now()})
     return log.read_all()[-1]
 
 
@@ -207,7 +213,7 @@ def test_a_run_with_no_live_process_says_so(log, cfg, repo):
     log.append("gate.started", "A", {"gate": "ci"})
     lane = _lanes(log, cfg, probe=RUN.running_since(repo))[log.agent_id]
     assert lane.run_lost
-    assert "ci (no live run)" in LN.render_ledger([lane], time.time())
+    assert "ci (no live run)" in LN.render_ledger([lane], _now())
 
 
 # 7: a lane that paused on its ask waits
@@ -221,7 +227,7 @@ def test_a_lane_that_paused_on_its_ask_is_shown_waiting(log, cfg, repo):
     log.append("item.paused", "A", {"note": "waiting", "by": log.agent_id})
     _release(log, "A")
     cfg.schedule.blocked_after_s = 0
-    now = time.time() + 1
+    now = _now() + 1
     st = fold(log.read_all())
     assert LBL.blocked(repo, st, cfg, now) == {}  # it holds no slot
     found = LBL.shown(repo, st, cfg, now)
@@ -260,7 +266,7 @@ def test_a_repeated_request_of_one_ask_is_named_once(log, cfg, repo):
     log.append("item.paused", "A", {"note": "waiting", "by": log.agent_id})
     _release(log, "A")
     cfg.schedule.blocked_after_s = 0
-    assert LBL.shown(repo, fold(log.read_all()), cfg, time.time() + 1)["A"].on == ("Q1",)
+    assert LBL.shown(repo, fold(log.read_all()), cfg, _now() + 1)["A"].on == ("Q1",)
 
 
 def test_a_lane_that_only_ever_heartbeats_is_said_to(log, cfg):
@@ -270,7 +276,7 @@ def test_a_lane_that_only_ever_heartbeats_is_said_to(log, cfg):
     events = log.read_all()
     events.append(_shifted(_renewal(log, "A"), later))
     st = fold(events)
-    now = time.time() + later + 1
+    now = _now() + later + 1
     st.items["A"].lease.renewed_at = now - 1
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
@@ -308,7 +314,7 @@ def test_a_renewal_stamped_after_the_stop_does_not_unstop_a_free_lane(log, cfg, 
     events.append(_shifted(_renewal(log, "Mine"), 30))  # a trailing beat of the released lease
     st = fold(events, strict=False)
     st.items["Mine"].lease = None
-    now = time.time() + 60
+    now = _now() + 60
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
     assert lane.state == S.STOPPED_DONE, lane
@@ -322,7 +328,7 @@ def test_a_paused_item_that_still_has_a_lease_is_shown_waiting(log, cfg, repo):
     cfg.schedule.blocked_after_s = 0
     st = fold(log.read_all())
     assert st.items["A"].lease is not None and st.items["A"].paused
-    assert LBL.shown(repo, st, cfg, time.time() + 1)["A"].on == ("Q1",)
+    assert LBL.shown(repo, st, cfg, _now() + 1)["A"].on == ("Q1",)
 
 
 def test_heartbeats_are_said_of_a_lane_that_wrote_no_work_at_all(log, cfg):
@@ -332,11 +338,11 @@ def test_heartbeats_are_said_of_a_lane_that_wrote_no_work_at_all(log, cfg):
     log.append(
         "lease.acquired",
         "A",
-        {"holder": "quiet-lane", "at": time.time(), "ttl_s": 100_000, "globs": ["A.py"]},
+        {"holder": "quiet-lane", "at": _now(), "ttl_s": 100_000, "globs": ["A.py"]},
     )
     events = log.read_all()
     st = fold(events)
-    now = time.time() + later
+    now = _now() + later
     st.items["A"].lease.renewed_at = now - 1
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == "quiet-lane")
@@ -355,7 +361,7 @@ def test_a_hidden_old_item_takes_its_step_with_it(log, cfg):
     log.append("session.prompt", "s1", {"text": "hello"})
     events.append(_shifted(log.read_all()[-1], 999))
     st = fold(events, strict=False)
-    now = time.time() + 1000
+    now = _now() + 1000
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
     lane = next(ln for ln in rows if ln.name == log.agent_id)
     assert (lane.item, lane.mid_gate) == ("", "") and lane.step != "unit_tests", lane
@@ -369,7 +375,7 @@ def test_a_lane_with_another_item_it_can_work_on_is_not_waiting(log, cfg, repo):
     _ask(log, "Q1", "A")
     cfg.schedule.blocked_after_s = 0
     st = fold(log.read_all())
-    now = time.time() + 1
+    now = _now() + 1
     found = LBL.shown(repo, st, cfg, now)
     assert list(found) == ["A"]
     lane = LN.Lane(name=log.agent_id, item="A", state=S.WORKING)
@@ -388,7 +394,7 @@ def test_heartbeats_far_apart_are_still_only_heartbeats(log, cfg):
     limit = cfg.lanes.idle_s
     events = log.read_all()
     st = fold(events)
-    now = time.time() + 6 * limit
+    now = _now() + 6 * limit
     st.items["A"].lease.renewed_at = now - 2 * limit  # beat after the work, then none for a while
     st.items["A"].lease.ttl_s = 100_000
     rows = LN.build(events, st, cfg, now, plan(st, cfg, agent="\0lanes", now=now))
@@ -401,5 +407,5 @@ def test_a_stopped_lane_with_other_leases_still_names_its_stop():
     lane = LN.Lane(
         name="x", item="A", state=S.STOPPED_ENDED, blocked="A: waiting", also_working=True
     )
-    text = LN.render_ledger([lane], time.time())
+    text = LN.render_ledger([lane], _now())
     assert f"{S.STOPPED_ENDED}; waiting" in text and "partly waiting" not in text

@@ -8,11 +8,12 @@ locked file. Silence, a running gate, a parked item or a lapsed lease say nothin
 from __future__ import annotations
 
 import json
-import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from conftest import run_cli
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
+from ddflow.core import clock
 from ddflow.core.model import fold
 from ddflow.services import lane_blocked as LBL
 from ddflow.services import waiting as WG
@@ -25,6 +26,11 @@ from ddflow.services.lanes.render import render_ledger
 LATER = 3600.0
 
 
+def _now() -> float:
+    """The wall clock, through its port."""
+    return CLOCK.wall()
+
+
 def _lease(log, item: str, holder: str = "", ttl: float = 100_000.0) -> None:
     log.append("task.added", item, {"globs": [f"{item}.py"]})
     log.append(
@@ -32,7 +38,7 @@ def _lease(log, item: str, holder: str = "", ttl: float = 100_000.0) -> None:
         item,
         {
             "holder": holder or log.agent_id,
-            "at": time.time(),
+            "at": _now(),
             "ttl_s": ttl,
             "globs": [f"{item}.py"],
         },
@@ -50,14 +56,14 @@ def _ask(log, ask_id: str, item: str, *, kind: str = "approval", verb: str = "re
             "subject": item,
             "verb": verb if kind == "approval" else "",
             "canon": json.dumps({"item": item}),
-            "expires_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+            "expires_at": (clock.now_utc() + timedelta(days=2)).isoformat(),
             **kw,
         },
     )
 
 
 def _blocked(log, cfg, repo, later: float = LATER):
-    return LBL.blocked(repo, fold(log.read_all()), cfg, time.time() + later)
+    return LBL.blocked(repo, fold(log.read_all()), cfg, _now() + later)
 
 
 def test_the_default_delay_is_ten_minutes(cfg):
@@ -108,7 +114,7 @@ def test_a_recorded_wait_for_a_locked_file_blocks(log, cfg, repo):
     _lease(log, "B", "someone-else")
     st = fold(log.read_all())
     WG.register(
-        log, cfg, st, "A", log.agent_id, ["A.py", "B.py"], time.time(), lease=st.items["A"].lease
+        log, cfg, st, "A", log.agent_id, ["A.py", "B.py"], _now(), lease=st.items["A"].lease
     )
     got = _blocked(log, cfg, repo)
     assert got["A"].kind == "wait" and got["A"].on == ("B",)
@@ -125,8 +131,8 @@ def test_a_ddflow_wait_for_another_item_blocks(log, cfg, repo):
             agent=log.agent_id,
             item="B",
             waiting_on=["B"],
-            since=time.time(),
-            until=time.time() + 100_000,
+            since=_now(),
+            until=_now() + 100_000,
         ),
     )
     got = _blocked(log, cfg, repo)
@@ -142,8 +148,8 @@ def test_a_recorded_wait_blocks_at_once_only_an_ask_is_delayed(log, cfg, repo):
             agent=log.agent_id,
             item="B",
             waiting_on=["B"],
-            since=time.time(),
-            until=time.time() + 100_000,
+            since=_now(),
+            until=_now() + 100_000,
         ),
     )
     assert list(_blocked(log, cfg, repo, later=1.0)) == ["A"]
@@ -151,7 +157,7 @@ def test_a_recorded_wait_blocks_at_once_only_an_ask_is_delayed(log, cfg, repo):
 
 def test_a_stopped_blocked_lane_keeps_its_stop_and_says_it_waits():
     lane = Lane(name="x", item="A", state=S.STOPPED_ENDED, blocked="waiting on approval Q for 1m")
-    assert f"{S.STOPPED_ENDED}; waiting" in render_ledger([lane], time.time())
+    assert f"{S.STOPPED_ENDED}; waiting" in render_ledger([lane], _now())
 
 
 def test_a_lane_running_a_gate_is_not_blocked(log, cfg, repo):
@@ -172,10 +178,7 @@ def test_silence_parking_and_a_lapsed_lease_are_not_blocked(log, cfg, repo):
 
 
 def _cli_queue(log, repo) -> None:
-    (repo / ".ddflow").mkdir(exist_ok=True)
-    cfg_file = repo / ".ddflow" / "config.toml"
-    old = cfg_file.read_text() if cfg_file.exists() else ""
-    cfg_file.write_text(old + "\n[schedule]\nblocked_after_s = 0\n")
+    assert run_cli(repo, "config", "--set", "schedule.blocked_after_s", "0")[0] == 0
     log.append("session.started", "s1", {"tool": "t", "model": "m"})
     _lease(log, "A")
 
