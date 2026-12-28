@@ -479,7 +479,7 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
 
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
-    with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
+    only with ``run``, the run itself (CI-main-deferred-full). The suite is the
     project's own unit_tests command, read through the `[test_runner]` adapter."""
     _log, cfg, _st = _load(repo, agent)
     store = DR.store_for(repo)
@@ -501,8 +501,9 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "interval_s": interval,
         "max_wait_s": wait,
     }
-    if not run and not pending:
-        return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
+    if not run:  # the listing: it starts nothing, due or not
+        data = {"ran": False, "why": DR.due_line(store, cfg, now), **info}
+        return O.Outcome("ci.deferred", data, reason=data["why"] if pending else "")
     suite = DR.suite_of(repo, cfg)
     command, gdef, runner = suite.command, suite.gate, suite.runner
     head = W.rev(repo, MW.base_branch(repo, cfg))
@@ -530,30 +531,33 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     covered = D.covered(pending, is_ancestor)
     record_item = item_recorder(repo, head, [*pending, *covered], agent)
 
-    result = DR.tick(
-        now=now,
-        store=store,
-        interval_s=interval,
-        max_wait_s=wait,
-        idle=DR.suite_idle(cfg),
-        command=command,
-        env=suite.env,
-        runner=runner,
-        is_ancestor=is_ancestor,
-        execute=execute,
-        search=suite_run.history_search(suite, covered),
-        rerun=suite_run.flaky_rerun(suite),
-        touched=lambda ids: suite_run.touched(ids, covered),
-        file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
-        record=record_item,
-        file_bug=lambda plan: suite_run.file_bug(plan, agent),
-        absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
-        bug_cap=cfg.ci.full_suite_bug_max,
-        force=run,
-        backoff_s=cfg.ci.full_suite_backoff_s,
-        clock=CLOCK.wall,
-        credit=lambda: suite_run.credit(agent),
-    )
+    with DR.claimed(repo, cfg, now=now, agent=agent) as other:
+        if other:
+            return O.nothing("ci.deferred", other, **info)
+        result = DR.tick(
+            now=now,
+            store=store,
+            interval_s=interval,
+            max_wait_s=wait,
+            idle=DR.suite_idle(cfg),
+            command=command,
+            env=suite.env,
+            runner=runner,
+            is_ancestor=is_ancestor,
+            execute=execute,
+            search=suite_run.history_search(suite, covered),
+            rerun=suite_run.flaky_rerun(suite),
+            touched=lambda ids: suite_run.touched(ids, covered),
+            file_flaky=lambda ids: suite_run.file_flaky(ids, agent),
+            record=record_item,
+            file_bug=lambda plan: suite_run.file_bug(plan, agent),
+            absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
+            bug_cap=cfg.ci.full_suite_bug_max,
+            force=run,
+            backoff_s=cfg.ci.full_suite_backoff_s,
+            clock=CLOCK.wall,
+            credit=lambda: suite_run.credit(agent),
+        )
     state = result.verdict.state if result.verdict else ""
     after = store.requests()  # what still awaits a run now, not before this one
     info = {
@@ -585,11 +589,15 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
     if result.ran:  # the detached run is no lane: no later door of its own commits its events
         data |= EC.commit_at(_log, cfg, "complete", "scheduled whole-suite run")
-    # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
+    return _ended(state, result.why, data)
+
+
+def _ended(state: str, why: str, data: dict) -> O.Outcome:
+    """Exit codes mean what they say: a run that failed is 1, one that could not tell is 2."""
     if state == D.FAILED:
-        return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
+        return O.failed("ci.deferred", why or "the deferred whole-suite run failed", **data)
     if state == D.UNAVAILABLE:
-        return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
+        return O.nothing("ci.deferred", why or "the deferred run was unavailable", **data)
     return O.ok("ci.deferred", **data)
 
 

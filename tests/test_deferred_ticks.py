@@ -25,6 +25,7 @@ def _suite_repo(repo) -> None:
     (repo / "suite.sh").write_text("echo 'ok 1 - a'\n", "utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "suite"], check=True)
+    DR.mark_home(repo)  # as a merge made here does
 
 
 @pytest.fixture

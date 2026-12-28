@@ -15,7 +15,8 @@ import json
 import math
 import shlex
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,21 @@ def due_now(
         last_end=store.last_end(),
         backoff_s=backoff_s,
     )
+
+
+def due_line(store: D.Store, cfg: Any, now: float) -> str:
+    """For the listing: whether the run is due now, and why. It starts nothing."""
+    if not store.requests():
+        return "no merge awaits a full run"
+    go, why = due_now(
+        store,
+        now=now,
+        interval_s=cfg.ci.full_suite_interval_s,
+        max_wait_s=cfg.ci.full_suite_max_wait_s,
+        idle=suite_idle(cfg),
+        backoff_s=cfg.ci.full_suite_backoff_s,
+    )
+    return f"{'due' if go else 'not due'}: {why}. `ddflow ci deferred --run` runs it now"
 
 
 def _settle(
@@ -215,7 +231,30 @@ def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiti
     if suite_of(repo, cfg).runner is None:
         return False
     store_for(repo).add(D.Request(item, sha, now))
+    mark_home(repo)
     return True
+
+
+#: The path of the checkout whose own merges left the requests here. A copy of it holds another path,
+#: and a clone, whose store is rebuilt from the log's gates, none.
+HOME = "deferred.home"
+
+
+def mark_home(repo: Path) -> None:
+    """Note that a merge of this very checkout awaits the run."""
+    home, path = Path(repo) / ".ddflow" / "local" / HOME, str(Path(repo).resolve())
+    if not own_checkout(repo):
+        atomic_write(home, path)
+
+
+def own_checkout(repo: Path) -> bool:
+    """Whether a merge made in THIS checkout awaits, or awaited, the run: only there may a read start
+    it (B-read-starts-whole-suite-via-tick)."""
+    try:
+        said = fsio.read_text(Path(repo) / ".ddflow" / "local" / HOME, encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return said.strip() == str(Path(repo).resolve())
 
 
 @dataclass(frozen=True)
@@ -342,6 +381,44 @@ def _deadline_s(cfg: Any) -> float:
     return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
+def _running(marker: Path, cfg: Any, now: float) -> str:
+    """Which run holds ``marker`` ("" for none). Asked with its lock held."""
+    held = read_claim(marker)
+    if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
+        return "not started: the claim marker cannot be read"
+    held = held or {}
+    if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+        return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
+    return ""
+
+
+def _claim_of(pid: int, now: float) -> str:
+    return json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)})
+
+
+@contextmanager
+def claimed(repo: Path, cfg: Any, *, now: float, agent: str) -> Iterator[str]:
+    """Hold the claim for a run made in this process; the text is why not ("" when it is held). The
+    detached run (`RUN_AGENT`) was given its claim by `start_if_due`."""
+    if agent == RUN_AGENT:
+        yield ""
+        return
+    marker = Path(repo) / ".ddflow" / "local" / RUN_MARKER
+    lock, wait_s = marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)
+    mine = _claim_of(proc.current_pid(), now)
+    with file_lock(lock, wait_s):
+        other = _running(marker, cfg, now)
+        if not other:
+            atomic_write(marker, mine)
+    try:
+        yield other
+    finally:
+        if not other:
+            with file_lock(lock, wait_s):
+                if read_claim(marker) == json.loads(mine):
+                    fsio.unlink(marker, missing_ok=True)
+
+
 def start_if_due(
     repo: Path,
     cfg: Any,
@@ -370,12 +447,8 @@ def start_if_due(
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
     with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
-        held = read_claim(marker)
-        if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
-            return "not started: the claim marker cannot be read"
-        held = held or {}
-        if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
-            return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
+        if other := _running(marker, cfg, now):
+            return other
         atomic_write(
             marker, json.dumps({"pid": proc.current_pid(), "host": jobs.host(), "at": now})
         )
@@ -384,10 +457,7 @@ def start_if_due(
         except (OSError, RuntimeError):
             fsio.unlink(marker, missing_ok=True)
             raise
-        atomic_write(
-            marker,
-            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)}),
-        )
+        atomic_write(marker, _claim_of(pid, now))
 
     return f"started (pid {pid}): {why}"
 

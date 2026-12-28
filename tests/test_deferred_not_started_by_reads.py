@@ -1,0 +1,129 @@
+"""Nothing starts the scheduled whole-suite run without being asked or without saying so: the listing
+never does (B-ci-deferred-list-starts-whole-suite), a read does only in the checkout whose merges await
+it and says it (B-read-starts-whole-suite-via-tick), and one run at a time holds by hand too."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+
+import pytest
+from _templates import installed_project
+from conftest import run_cli
+from test_main_deferred_full_ci import _suite_repo
+
+from ddflow.adapters import proc
+from ddflow.api import cirun
+from ddflow.api import schedule_tick as TICK
+from ddflow.config import Config
+from ddflow.services import deferred as D
+from ddflow.services.ci import deferred_run as DR
+
+
+@pytest.fixture
+def due(repo, monkeypatch):
+    """A project one of whose merges awaits a run that is due; what was launched."""
+    installed_project(repo)
+    sha = _suite_repo(repo, "echo 'ok 1 - a'\necho '1..1'\n")
+    launched: list[str] = []
+    monkeypatch.setattr(DR, "suite_idle", lambda cfg: True)
+    monkeypatch.setattr(DR.jobs, "launch", lambda c, cwd, log: launched.append(c) or os.getpid())
+    left = DR.request_after_merge(repo, Config.load(repo), "T1", sha, 1.0, awaiting=True)
+    assert left, "the merge left no request"
+    return launched
+
+
+def _suite_never_runs(monkeypatch):
+    monkeypatch.setattr(cirun.SuiteRun, "execute", lambda *a: pytest.fail("the suite was started"))
+
+
+def test_the_listing_of_a_due_run_starts_nothing(repo, due, monkeypatch):
+    _suite_never_runs(monkeypatch)
+    out = cirun.deferred(repo)
+    assert out.ok and out.data["ran"] is False and out.data["pending"] == ["T1"], out
+    assert out.data["why"].startswith("due"), out.data
+    code, said, _err = run_cli(repo, "ci", "deferred")
+    assert code == 0 and "ddflow ci deferred --run" in said, said
+    assert due == [] and DR.store_for(repo).last_start() == 0.0
+
+
+def test_a_read_that_starts_the_run_says_so(repo, due, capsys):
+    TICK.lazy(repo, via="brief")
+    assert len(due) == 1
+    said = capsys.readouterr().err
+    assert "whole-suite run" in said and str(os.getpid()) in said, said
+    assert DR.RUN_LOG in said and "DDFLOW_SCHEDULER_TICK=off" in said
+
+
+def test_the_switch_it_names_keeps_one_command_from_starting_anything(repo, due, monkeypatch):
+    monkeypatch.setenv("DDFLOW_SCHEDULER_TICK", "off")
+    TICK.lazy(repo, via="brief")
+    assert due == []
+
+
+def test_a_copy_of_the_checkout_starts_nothing(repo, due, tmp_path, capsys):
+    copy = tmp_path / "scratch copy"
+    shutil.copytree(repo, copy, symlinks=True)
+    TICK.lazy(copy, via="brief")
+    assert due == [] and "whole-suite" not in capsys.readouterr().err
+    TICK.lazy(repo, via="brief")
+    assert len(due) == 1, "the checkout itself still does"
+
+
+def test_a_clone_that_rebuilt_the_request_starts_nothing(repo, due):
+    """Its store is made from the gates in the log: no merge of its own awaits the run."""
+    (repo / ".ddflow" / "local" / DR.HOME).unlink()
+    TICK.lazy(repo, via="brief")
+    assert due == []
+
+
+def test_the_explicit_tick_starts_it_wherever_it_is_called(repo, due):
+    """An external cron on a machine that only tests asked for it."""
+    (repo / ".ddflow" / "local" / DR.HOME).unlink()
+    out = TICK.schedule_tick(repo)
+    assert out.ok and len(due) == 1, out
+
+
+def _claim(repo, pid: int, at: float) -> None:
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    marker.write_text(json.dumps({"pid": pid, "at": at, "start": proc.proc_start(pid)}))
+
+
+def test_a_run_by_hand_waits_for_none_and_doubles_none(repo, due, monkeypatch):
+    _suite_never_runs(monkeypatch)
+    _claim(repo, os.getppid(), time.time())
+    out = cirun.deferred(repo, run=True)
+    assert out.exit == 2 and "running" in out.reason and str(os.getppid()) in out.reason, out
+
+
+def test_a_run_by_hand_holds_the_claim_while_it_runs_and_gives_it_back(repo, due, monkeypatch):
+    marker = repo / ".ddflow" / "local" / DR.RUN_MARKER
+    seen = []
+
+    def execute(self, gate, tree):
+        seen.append(json.loads(marker.read_text())["pid"])
+        TICK.lazy(repo, via="brief")
+        return "passed", {}, "ok 1 - a\n1..1\n"
+
+    monkeypatch.setattr(cirun.SuiteRun, "execute", execute)
+    cirun.deferred(repo, run=True)
+    assert seen == [os.getpid()] and due == [], "a tick started a second run beside it"
+    assert not marker.exists()
+
+
+def test_the_detached_run_is_not_refused_over_its_own_claim(repo, due, monkeypatch):
+    """Its claim names the shell that started it, not itself."""
+    ran = []
+    monkeypatch.setattr(
+        cirun.SuiteRun, "execute", lambda *a: ran.append(1) or ("passed", {}, "ok 1 - a\n1..1\n")
+    )
+    _claim(repo, os.getppid(), time.time())
+    cirun.deferred(repo, run=True, agent=DR.RUN_AGENT)
+    assert ran and (repo / ".ddflow" / "local" / DR.RUN_MARKER).exists()
+
+
+def test_the_request_store_is_what_it_was(repo, due):
+    assert [r.item for r in DR.store_for(repo).requests()] == ["T1"]
+    assert isinstance(DR.store_for(repo), D.Store)

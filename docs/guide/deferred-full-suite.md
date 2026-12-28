@@ -73,8 +73,9 @@ runner that has neither; at most `[ci].tail_chars` characters, redacted), the he
 load average, so a load flake can be told from a real red. These bugs carry no repro bundle: it
 would describe the filing process, not the failed suite.
 
-`ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
-action `deferred`, `full`) runs it now.
+`ddflow ci deferred` lists what awaits a run and says whether it is due; it never starts it.
+`ddflow ci deferred --run` (MCP: `ddflow_ci` action `deferred`, `full`) runs it now, or says which
+run is already going (exit 2).
 
 **What defers.** Where a change would take the whole suite only because the selector cannot narrow
 it (test infrastructure, suite configuration, an unknown file type, a hub) and the deferral is on,
@@ -91,7 +92,12 @@ partial and awaiting.
 
 **What starts the run.** The lazy tick that brief, session start, merge and complete already make
 starts it, detached, when one is due and the suite slot is idle; `ddflow ci deferred --run` starts
-it by hand or from cron. One run at a time per checkout: a claim marker names the run's pid, host,
+it by hand or from cron. A command that starts it says so on stderr, with the process and its output
+file; `DDFLOW_SCHEDULER_TICK=off ddflow ...` keeps one command from starting anything. The tick starts
+it only in the checkout whose own merges await it: never in a copy of that checkout, nor in a clone
+that only read the requests from the log. On a machine that only runs tests, call
+`ddflow ci deferred --run` or `ddflow schedule tick`, which start it anywhere.
+One run at a time per checkout, one started by hand included: a claim marker names the run's pid, host,
 start time and the process's start identity. A claim of a live process on this host holds for as
 long as it lives (a recycled pid has another start identity); a damaged marker, or a claim whose
 process cannot be checked, holds only for the CI command's budget (`[ci].timeout_s`, or the longest

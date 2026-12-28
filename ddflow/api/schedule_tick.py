@@ -11,6 +11,7 @@ dispatch (`STAGES`); wake-up delivery and bound moments register theirs the same
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -68,16 +69,31 @@ def triggers_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
 ST.STAGES.register(triggers_stage, "triggers")
 
 
+def _said(repo: Path, what: str) -> str:
+    """``what`` `DR.start_if_due` did, told to the caller of the command when it started a run: the
+    command did not ask for one, and its own output is about something else."""
+    if what.startswith("started"):
+        log = Path(repo) / ".ddflow" / "local" / DR.RUN_LOG
+        sys.stderr.write(
+            f"ddflow: the scheduled whole-suite run was due and this command {what}. It runs in the "
+            f"background, output in {log}. DDFLOW_SCHEDULER_TICK=off keeps a command from starting "
+            "anything.\n"
+        )
+    return what
+
+
 def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """Start the deferred whole-suite run when one is due and the suite slot is idle: the tick of
-    brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits."""
-    if env.dry_run:
+    brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits, or
+    when the automatic tick is of a checkout no merge of which awaits it (a scratch copy, a clone)."""
+    if env.dry_run or not (env.force or DR.own_checkout(env.repo)):
         return
     try:
         if not DR.store_for(env.repo).requests():
             return
-        rep.stages["deferred"] = DR.start_if_due(
-            env.repo, env.cfg, now=rep.now, idle=DR.suite_idle(env.cfg)
+        idle = DR.suite_idle(env.cfg)
+        rep.stages["deferred"] = _said(
+            env.repo, DR.start_if_due(env.repo, env.cfg, now=rep.now, idle=idle)
         )
     except ST.NONFATAL as exc:  # a tick never raises
         ST.SF.raise_if_fatal(exc)
@@ -160,7 +176,8 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
-        DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall())  # not held back by the tick's budget
+        if DR.own_checkout(repo):  # not held back by the tick's budget
+            _said(repo, DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall()))
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
         return
