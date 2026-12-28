@@ -14,6 +14,7 @@ from pathlib import Path
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core import outcome as O
+from ..core.cli_words import ONBOARD_STAGES
 from ..services import adopt as AD
 from ..services import agent_settings_record as ASR
 from ..services import harness as HS
@@ -32,7 +33,7 @@ from .harness import best_level
 #: The stages that probe the project through `ddflow` itself and so need a git repository.
 _NEEDS_GIT = ("status", "preflight", "verify")
 #: The stages in the prompt's own order; the CLI choices and MCP enum come from here.
-STAGES = ("status", "preflight", "legacy", "memory", "test-gate", "verify", "harness")
+STAGES = ONBOARD_STAGES
 
 
 def preflight(

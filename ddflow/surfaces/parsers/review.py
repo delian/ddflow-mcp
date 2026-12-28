@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import argparse
 
-from ..commands.review import cmd_review, cmd_reviewers
-from ..commands.setup import cmd_adopt
+from ..commands import cmd_adopt, cmd_review, cmd_reviewers
 from ..declared.review import COMMANDS
 from ..declared.setup import COMMANDS as SETUP_COMMANDS
 from ..registry import add_commands

@@ -8,7 +8,7 @@ surfaces reach services and infra only through this package (`.importlinter`
 
 from __future__ import annotations
 
-from ..infra.worktree import repo_root
+from ..infra.worktree import GitError, repo_root
 from ..services import cmdlog
 
-__all__ = ["cmdlog", "repo_root"]
+__all__ = ["GitError", "cmdlog", "repo_root"]
