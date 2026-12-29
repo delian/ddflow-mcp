@@ -76,7 +76,7 @@ def set_aside(cache: Path) -> None:
     """Under the `door`: take the caches out of use, in one step."""
     with contextlib.suppress(FileNotFoundError):  # nothing to take
         fs.DEFAULT.replace_path(cache, cache.with_name(f"{_GONE}{ENTROPY.uuid4()}"))
-        cache.mkdir()
+        cache.mkdir(exist_ok=True)  # a writer may have made it already
 
 
 def out_of_use(cache: Path) -> list[Path]:

@@ -89,6 +89,20 @@ def test_a_run_that_starts_while_the_old_cache_is_removed_keeps_what_it_makes(fu
     assert [p.name for p in TR.shared_root(repo, cfg).glob("cache*") if p.is_dir()] == ["cache"]
 
 
+def test_a_writer_that_makes_the_cache_anew_at_once_is_no_error(full, monkeypatch):
+    from ddflow.adapters import fs
+
+    repo, cfg, tool = full
+    real = fs.LocalFs.replace_path
+
+    def then_written(self, src, dst):
+        real(self, src, dst)
+        tool.parent.mkdir(parents=True)
+
+    monkeypatch.setattr(fs.LocalFs, "replace_path", then_written)
+    assert TR.trim_cache(repo, cfg) == 100 and tool.parent.is_dir()
+
+
 def test_a_ci_run_cannot_begin_between_the_look_and_the_rename(full, monkeypatch):
     """Its marker waits for the caches' lock: it is seen, or it begins after."""
     from ddflow.services import tmpcache as TC
