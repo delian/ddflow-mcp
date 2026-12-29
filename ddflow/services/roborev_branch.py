@@ -247,10 +247,7 @@ def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
         why = f"the roborev configuration {routes.unread}, so who reviewed is not known"
     elif r.reviewer and _is_own(r.reviewer, author, cfg):
         why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
-    elif not r.model_said and (
-        any(_is_own(m, author, cfg) for m in routes.first)
-        or not _another_family(r.reviewer, author, cfg)  # nor is today's configuration a proof
-    ):
+    elif not r.model_said and not _another_family(r.reviewer, author, cfg):  # the job's word alone
         why = f"the job does not say which model reviewed; it may be the author's own: {_INSTEAD}"
     else:
         return r

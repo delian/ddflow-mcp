@@ -131,6 +131,15 @@ def test_a_job_of_an_agent_configured_no_more_still_names_no_model(lane, capsys,
     assert "does not say which model" in said and "record: ddflow" not in said, said
 
 
+def test_todays_configuration_does_not_taint_another_familys_older_job(lane, capsys, monkeypatch):
+    lane([SERVED], SERVED)  # the author's model is configured now
+    capsys.readouterr()
+    monkeypatch.setenv("FAKE_AGENT", "codex")
+    monkeypatch.setenv("FAKE_MODEL", "")
+    assert RB.main(["--repo", str(lane.repo), "--base", "main", "--job", "7"]) == 0
+    assert "--outcome passed" in capsys.readouterr().out
+
+
 def test_an_agent_told_by_its_name_needs_no_configured_model(lane, capsys, monkeypatch):
     code, _calls = lane([], "", agent="codex")
     assert code == 0 and "--model codex" in capsys.readouterr().out
