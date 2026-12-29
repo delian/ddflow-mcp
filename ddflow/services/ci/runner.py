@@ -38,6 +38,7 @@ from .runner_stages import (  # noqa: F401  (the names this module's callers and
     _run_stages,
     _run_test_stages,
     _say_what_ran,
+    _stage_checks,
     _with_workers,
     _worker_log,
     localize_hooks,
@@ -340,12 +341,16 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         facts["scope"] = _run_scope(override, planned[1])
         return planned
 
+    left = SP.Left(budget)
+
     def merged(tree):
-        planned = plan(tree)
-        return _ends_early(repo, cfg, tree, sha, base, override, tick, budget, *planned) or planned
+        cmd, scope = plan(tree)
+        ended, scope = _ends_early(repo, cfg, tree, sha, base, override, tick, left, cmd, scope)
+        return ended or (cmd, scope)
 
     def without_slot(tree, cmd, scope):
-        if ended := _ends_early(repo, cfg, tree, sha, base, override, tick, budget, cmd, scope):
+        ended, scope = _ends_early(repo, cfg, tree, sha, base, override, tick, left, cmd, scope)
+        if ended:
             return ended
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -353,7 +358,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             tree,
             cmd,
             scope,
-            budget,
+            left.seconds,
             tick,
             used,
             False,
@@ -398,7 +403,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             sha,
             base,
             cmd,
-            budget,
+            left,
             tick,
             used,
             plan=_noting(facts, merged),
@@ -421,7 +426,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     sha,
     base,
     cmd,
-    budget,
+    left,
     tick,
     used,
     *,
@@ -436,8 +441,8 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
     returns the tree's (scoped command, scope) or the Result that refuses it. Returns
     ``(run, out_prefix, waited, cmd, scope, elapsed)``: ``run`` is the process, or None with
     ``out_prefix`` the Result that refused the fresh merge and ``elapsed`` None (no command ran).
-    The queue wait (`[ci].suite_wait_s`) is separate from ``budget``: the run keeps its whole
-    budget however long it queued (B4f35548c0a)."""
+    The queue wait (`[ci].suite_wait_s`) is not ``left``'s: the run keeps its whole time however long
+    it queued (B4f35548c0a)."""
     waited = None
     queued_at = CLOCK.monotonic()
     with SL.hold(cfg, holder, scope=suite_scope, klass=klass):
@@ -458,7 +463,7 @@ def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter 
                 return None, planned, waited, cmd, None, None
             cmd, scope = planned
             p, out_prefix, elapsed = _execute(
-                cfg, tree, cmd, scope, budget, tick, holding_suite=True, used=used,
+                cfg, tree, cmd, scope, left.seconds, tick, holding_suite=True, used=used,
                 **_extra(env_extra),
             )  # fmt: skip
             return p, out_prefix, waited, cmd, scope, elapsed
@@ -539,11 +544,14 @@ def _stale_pins(
     )
 
 
-def _ends_early(repo, cfg, tree, sha, base, custom, tick, budget, cmd, scope):
-    """What ends the run before a stage of it starts, or None. A custom command runs as written."""
+def _ends_early(repo, cfg, tree, sha, base, custom, tick, left, cmd, scope):
+    """``(what ends the run before a stage of it starts, the scope)``; a custom command runs as
+    written."""
     if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
-        return Result("failed", command=cmd, sha=sha, reason=stale)
-    return None if custom else SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, budget)
+        return Result("failed", command=cmd, sha=sha, reason=stale), scope
+    if custom:
+        return None, scope
+    return SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, left)
 
 
 def _default_on_the_diff(
@@ -626,16 +634,6 @@ def _scope_evidence(scope, sha: str) -> dict:
         unran = getattr(scope, "unran", set())
         ev["ran"] = {k: ("unavailable" if k in unran else v) for k, v in scope.ok.items()}
     return ev
-
-
-def _stage_checks(scope) -> list[Check]:
-    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
-    guards and each whole-tree check."""
-    unran = getattr(scope, "unran", set())
-    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
-    counts = {"selected": len(scope.tests), "always": len(scope.always)}
-    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
-    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]
 
 
 def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:

@@ -33,6 +33,20 @@ from .types import Result
 STAGE = "preflight"
 
 
+#: The least any later stage is given, as `runner_stages` has it.
+FLOOR_S = 60
+
+
+@dataclass
+class Left:
+    """The seconds a run has left."""
+
+    seconds: int
+
+    def take(self, spent: float) -> None:
+        self.seconds = max(min(self.seconds, FLOOR_S), self.seconds - int(spent))
+
+
 @dataclass(frozen=True)
 class Said:
     """What the first checks said of a tree."""
@@ -41,6 +55,7 @@ class Said:
     lines: tuple[str, ...] = ()  #: what is to be said although the run goes on
     done: frozenset[str] = frozenset()  #: the files that passed: no later stage runs them
     evidence: dict[str, Any] = field(default_factory=dict)
+    again: TG.Check | None = None  #: the stage, when the run goes on although it did not pass
 
 
 def check(
@@ -60,9 +75,7 @@ def check(
     if not globs:
         return Said()
     suite = TJ.suite_command(repo, cfg, tree)
-    stage = TG.tests_check(
-        cfg, tree, suite, globs, stage=STAGE, label="first checks", setting="[ci].preflight"
-    )
+    stage = _check_of(cfg, tree, suite, globs)
     if stage is None:
         return Said(
             lines=(f"first checks: no test file matches [ci].preflight ({TJ.some(globs)})",)
@@ -72,8 +85,10 @@ def check(
     if found.already:
         lines.append(f"first checks: already failing on the base: {TJ.some(found.already)}")
     if found.outcome == TJ.UNAVAILABLE:
-        lines.append(f"first checks: no verdict, so they stop nothing: {found.why}")
+        named = TJ.some(list(stage.files))
+        lines.append(f"first checks: no verdict of {named}, so they stop nothing: {found.why}")
     clean = found.outcome == TJ.PASSED and not found.already
+    goes_on = found.outcome != TJ.FAILED
     evidence = {
         "outcome": found.outcome,
         "files": len(stage.files),
@@ -85,6 +100,7 @@ def check(
         lines=tuple(lines),
         done=frozenset(stage.files) if clean else frozenset(),
         evidence=evidence,
+        again=stage if goes_on and not clean else None,
     )
 
 
@@ -97,23 +113,54 @@ def settle(
     cmd: str,
     scope: Any,
     tick: Any,
-    budget: int,
-) -> Result | None:
-    """The first checks as a step of `runner.run`: the run ended by one that fails newly; else None,
-    with what they said added to ``scope``'s why (the line the gate records), what they took of
-    ``budget`` noted on it, and the files that passed taken out of its stages."""
+    left: Left,
+) -> tuple[Result | None, Any]:
+    """The first checks as a step of `runner.run`: ``(the run ended by one that fails newly, else
+    None; the scope the run goes on with)``. They run within ``left`` and it pays for them. The scope
+    says what they said; what passed is out of its stages, and what did not is in one."""
+    if not cfg.ci.preflight:
+        return None, scope
     began = CLOCK.monotonic()
-    said = check(repo, cfg, tree, sha=sha, base=W.rev(repo, base) or base, tick=tick, budget=budget)
+    said = check(
+        repo, cfg, tree, sha=sha, base=W.rev(repo, base) or base, tick=tick, budget=left.seconds
+    )
+    spent = CLOCK.monotonic() - began
+    left.take(spent)
     if said.stop:
         ended = {"scope": STAGE, "why": said.stop, "sha": sha, STAGE: said.evidence}
         return Result(
             "failed", command=cmd, sha=sha, merged_with=base, reason=said.stop, scope=ended
-        )
-    if scope is not None and cfg.ci.preflight:
-        scope.first_s = CLOCK.monotonic() - began
-        scope.why += "".join(f"; {line}" for line in said.lines)
-        spare(cfg, tree, scope, CS.tests_entry(tree) or cfg.ci.command, said.done)
-    return None
+        ), scope
+    if scope is None and said.again:  # the suite's command alone cannot show that it ran them
+        scope = CS.Plan("full", "the whole suite")
+    if scope is None:
+        return None, None
+    scope.first_s = spent
+    scope.why += "".join(f"; {line}" for line in said.lines)
+    entry = CS.tests_entry(tree) or cfg.ci.command
+    spare(cfg, tree, scope, entry, said.done)
+    if said.again:
+        _again(cfg, tree, scope, said.again, TJ.suite_command(repo, cfg, tree))
+    return None, scope
+
+
+def _again(cfg: Config, tree: Path, scope: Any, stage: TG.Check, suite: str) -> None:
+    """Plan the first checks once more as the last stage, for the files no other stage holds: the
+    run records and weighs a check that did not pass as it does any other."""
+    held = {*scope.tests, *scope.always, *(f for c in scope.tree_checks for f in c.files)}
+    files = [f for f in stage.files if f not in held]
+    if stage.problem or len(files) == len(stage.files):
+        scope.tree_checks = [*scope.tree_checks, stage]
+    elif files:
+        rest = _check_of(cfg, tree, suite, files)
+        scope.tree_checks = [*scope.tree_checks, rest or stage]
+
+
+def _check_of(cfg: Config, tree: Path, suite: str, globs: list[str]) -> TG.Check | None:
+    """The stage of the first checks for the files ``globs`` name."""
+    return TG.tests_check(
+        cfg, tree, suite, globs, stage=STAGE, label="first checks", setting="[ci].preflight"
+    )
 
 
 def _stopped(why: str, stage: TG.Check) -> str:

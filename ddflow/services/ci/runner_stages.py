@@ -25,7 +25,7 @@ from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
-from .types import Result
+from .types import Check, Result
 
 
 @contextmanager
@@ -134,8 +134,6 @@ def _execute(
     elapsed seconds summed across its stages): the command as written, or -- for a selected
     scope -- the hooks without the suite, then the selected tests on the same tree."""
     selected = scope is not None and scope.scope == "selected"
-    first = int(getattr(scope, "first_s", 0))  # the first checks took it off the run's time
-    budget = max(min(budget, 60), budget - first)  # 60 s at least, as every later stage
     used = _worker_log(scope) if scope is not None else (used if used is not None else {})
     cmd = _with_workers(cmd, cfg, used, "command", holding_suite=holding_suite)
     suite = SUITE_SCOPE.plan(cfg, owner=_holder(tree, "HEAD"))
@@ -463,3 +461,13 @@ def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
         if later in scope.ok:
             said = "passed" if scope.ok[later] else "failed"
             scope.why += f"; {names[later]} {'gave no verdict' if later in unran else said}"
+
+
+def _stage_checks(scope) -> list[Check]:
+    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
+    guards and each whole-tree check."""
+    unran = getattr(scope, "unran", set())
+    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
+    counts = {"selected": len(scope.tests), "always": len(scope.always)}
+    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
+    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]

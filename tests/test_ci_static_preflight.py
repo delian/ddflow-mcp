@@ -22,6 +22,7 @@ from test_tree_guards import (  # noqa: F401 -- `project` is a fixture
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import ci_scope as CS
+from ddflow.services.ci import runner
 from ddflow.services.ci import static_preflight as SP
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.ci import tree_judge as TJ
@@ -217,3 +218,46 @@ def test_they_run_within_the_time_of_this_run_and_it_pays_for_them(project, monk
     res = CI.run(project, cfg, base="main", for_item=True, timeout_s=900)
     assert res.ok, res.output
     assert asked[:3] == [900, 800, 700] and res.scope["preflight_s"] == 100.0
+
+
+ALONE = "tests/test_alone.py"
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [("import no_such_module\n", "unavailable"), ("def test_x(): assert False\n", "failed")],
+    ids=["no answer", "red on the base too"],
+)
+@pytest.mark.parametrize("full", [False, True], ids=["selected", "whole suite"])
+def test_a_first_check_without_a_pass_is_in_the_verdict(project, monkeypatch, text, status, full):  # noqa: F811
+    """A file no other stage holds: the others run, and the run is no pass."""
+    _write(project, {ALONE: text})
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    if full:  # the suite's own command, green: it may leave the file out
+        monkeypatch.setattr(runner, "_needs_suite_slot", lambda *a, **k: False)
+        monkeypatch.setattr(runner, "resolve_command", lambda *a: ("true", ""))
+    cfg = Config.load(project)
+    cfg.ci.preflight = [ALONE]
+    cfg.ci.tree_guards = [SIZE]
+    res = CI.run(project, cfg, base="main", for_item=not full, full=full)
+    assert res.status == status, (res.status, res.reason, res.output)
+    assert ALONE in res.scope["why"] + res.output + res.reason
+    assert full or res.scope["ran"][TG.TESTS] is True, "the later stages ran"
+
+
+def test_a_whole_suite_pays_for_them_too(project, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runner, "_needs_suite_slot", lambda *a, **k: False)
+    monkeypatch.setattr(runner, "resolve_command", lambda *a: ("true", ""))
+    real, asked, now = CommandRunner.run, [], [0.0]
+
+    def run(self, command, **kw):
+        asked.append(kw["timeout_s"])
+        now[0] += 100
+        return replace(real(self, command, **kw), elapsed_s=100.0)
+
+    monkeypatch.setattr(SP, "CLOCK", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(CommandRunner, "run", run)
+    cfg = Config.load(project)
+    cfg.ci.preflight = [SIZE]
+    assert CI.run(project, cfg, base="main", full=True, timeout_s=900).ok
+    assert asked == [900, 800]

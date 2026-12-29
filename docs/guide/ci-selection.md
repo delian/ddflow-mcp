@@ -50,6 +50,8 @@ preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
 - A failure the base does not have ends the run there: ci is failed, and no other test has run.
 - A failure the base has too, with the same text, is named and stops nothing.
 - A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
+- Neither is a pass: such a file runs once more among the later stages, and the run's outcome counts
+  it as it counts any other check.
 - Files that passed are not run again by the later stages of a selected run. (A whole-suite run is
   one command, and runs them with all the rest.)
 - They run within the time of the run (`[ci].timeout_s`, or `--timeout`), and it pays for them.
