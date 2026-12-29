@@ -327,6 +327,17 @@ def _tail(output: str, count: int) -> list[str]:
     return output.rstrip().splitlines()[-count:] if count else []
 
 
+def _where(body: list[str], name: str) -> int | None:
+    """The first line that names the test: the whole id, else its last part, and either only
+    where it stands alone, so that `test_a` takes no output of `test_ab` or `x[test_a-1]`."""
+    for said in (name, name.rsplit("::", maxsplit=1)[-1]):
+        alone = re.compile(rf"(?:^|(?<=\s)|(?<=::)){re.escape(said)}(?=$|\s|:|\()")
+        for i, line in enumerate(body):
+            if alone.search(line):
+                return i
+    return None
+
+
 def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
     """The output of the named failures (all of them without ``ids``), bounded."""
     chosen = [f for f in run.failures if not ids or f["id"] in ids]
@@ -335,9 +346,7 @@ def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
     body = output.rstrip().splitlines()
     missing = False
     for name in ids:
-        # The whole name: `test_a` must not stop at the output of `test_ab`.
-        short = re.compile(rf"(?<!\w){re.escape(name.split('::')[-1])}(?![\w\[])")
-        at = next((i for i, line in enumerate(body) if short.search(line)), None)
+        at = _where(body, name)
         if at is not None:
             lines += [f"--- {name}", *body[at : at + cfg.test.tail_lines * 2]]
         else:

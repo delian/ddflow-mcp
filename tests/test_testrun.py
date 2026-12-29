@@ -239,3 +239,14 @@ def test_show_does_not_take_a_longer_name_for_the_asked_one() -> None:
     assert "here-ab" not in text and "here-a" in text
     one = "t.py::test_u[10] FAILED ten\nt.py::test_u[1] FAILED one\n"
     assert " ten" not in T.details(cfg, run, one, ["t.py::test_u[1]"])
+
+
+def test_show_takes_a_name_only_where_it_stands_alone() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = "t.py::test_x[test_a-legacy] FAILED other\nt.py::test_y-test_a FAILED more\nt.py::test_a FAILED mine\n"
+    text = T.details(cfg, run, out, ["t.py::test_a"])
+    assert "mine" in text and "other" not in text and "more" not in text
+    for said in ("--- FAIL: TestAdd (0.00s)", "test math::TestAdd ... FAILED", "___ TestAdd ___"):
+        assert said in T.details(cfg, run, f"noise\n{said}\n", ["TestAdd"])
