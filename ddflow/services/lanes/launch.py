@@ -458,8 +458,9 @@ def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
     )
     if req.session and req.resume_prompt:
         return seed, req.resume_prompt
-    task = req.resume_prompt.strip()
-    return seed, SP.render(seed) + (f"\n## task from your coordinator\n{task}" if task else "")
+    task = req.resume_prompt
+    told = f"\n## task from your coordinator\n{task}" if task.strip() else ""
+    return seed, SP.render(seed) + told
 
 
 def _decision_note(req: Request, prep: Any, seed: Any, undeclared: str) -> str:

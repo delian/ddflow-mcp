@@ -27,7 +27,7 @@ from test_spawn_run import _nothing_started
 
 from ddflow.services.lanes import registry as REG
 
-TASK = "File every surprise as a bug.\nEnd with a report of five parts."
+TASK = "    ddflow bug found  # an indented first line\nFile every surprise as a bug.\nEnd with a report of five parts."
 RUN = ("--run", "--template", "cl", "--item", "X-1")
 
 
@@ -48,7 +48,7 @@ def test_the_task_of_a_run_is_in_the_agents_prompt_and_in_the_kept_brief(proj, t
     prompt = _starts(tmp_path)[0]["prompt"]
     assert TASK in prompt, "the agent never saw the task"
     assert "X-1" in prompt.split(TASK)[0], "the item's own seed still comes first"
-    assert TASK in _brief(proj, lane)
+    assert TASK.strip() in _brief(proj, lane), "a line of the brief: only its outer blanks go"
 
 
 def test_a_run_without_a_task_says_nothing_of_one(proj, tmp_path):  # noqa: F811
