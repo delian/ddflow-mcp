@@ -21,6 +21,7 @@ from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from ..gates.pycache_warm import _warm_for_ci_tree
+from . import conditions as CD
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
@@ -149,6 +150,7 @@ def _execute(
             0.0,
         )
     warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
+    CD.note(scope, tree)  # the load before anything runs
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite
@@ -208,6 +210,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
             suite_scope=unit,
         )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
+    CD.note(scope, tree, "hooks", p)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     more = selected or bool(_tree_checks(scope))
     if more:
@@ -309,6 +312,7 @@ def _run_in_turn(  # noqa: PLR0913, PLR0917
             left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
             p = _run_stage(cfg, tree, stage, cmd_, left, tick, holding_suite, env_extra, suite)
             spent += p.elapsed_s
+            CD.note(scope, tree, stage.id, p)
             p = _counted(stage, p, scope, cfg, tree)
         scope.ok[stage.id] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)

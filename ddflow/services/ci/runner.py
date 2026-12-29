@@ -25,6 +25,7 @@ from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from . import conditions as CD
 from . import guards as GD
 from . import tree_guards as TG
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
@@ -360,6 +361,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             env_extra,
             klass=klass,
         )
+        facts.update(CD.of(scope))
         return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
     def scoped_run(tree):
@@ -411,6 +413,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     if p is None:  # the fresh merge refused the run: a conflict, or stale pins
         out_prefix.waited_s = waited
         return out_prefix
+    facts.update(CD.of(scope))
     return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
 

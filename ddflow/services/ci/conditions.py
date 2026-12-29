@@ -1,0 +1,65 @@
+"""What a `ci run` ran under (TS-fullrun-conditions): the interpreter of the tree's venv, the
+host's load before and after, and the wall and CPU seconds of each stage.
+
+Kept in the run record (`ci_run`), passing runs included: two runs whose cost differs can then be
+compared. A figure that cannot be read is left out, never guessed.
+
+Ports and adapters: the load through `infra.signals.HostSignals` (as the worker count reads it),
+the venv's file through `adapters.fsio`; the stage cost is what the command runner measured.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from ...adapters import fsio
+from ...infra import signals as S
+
+_VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
+
+
+def python_of(tree: Path) -> str:
+    """The version of the interpreter of ``tree``'s `.venv` (where `uv run` puts one), or ""."""
+    try:
+        text = fsio.read_text(Path(tree) / ".venv" / "pyvenv.cfg")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    found = _VERSION.search(text)
+    return found[1] if found else ""
+
+
+def load(source: Any = None) -> float | None:
+    """The one-minute load average of the host, or None when it cannot be read."""
+    per_core = (source or S.HostSignals()).sample().get("load")
+    return None if per_core is None else round(per_core * (os.cpu_count() or 1), 1)
+
+
+def of(scope: Any) -> dict[str, Any]:
+    """The conditions noted on ``scope`` as the run record's keyword, or nothing."""
+    got = getattr(scope, "conditions", None)
+    return {"conditions": got} if got else {}
+
+
+def note(scope: Any, tree: Path, stage: str = "", run: Any = None) -> None:
+    """Note on ``scope`` the load now and, after ``stage``, what its ``run`` cost and which
+    interpreter the tree has by then. Without a scope there is nowhere to note it."""
+    if scope is None:
+        return
+    got = getattr(scope, "conditions", None)
+    if got is None:
+        got = scope.conditions = {}
+    if (now := load()) is not None:
+        got.setdefault("load_start", now)
+        got["load_end"] = now
+    if run is None:
+        return
+    cost: dict[str, Any] = {"wall_s": round(run.elapsed_s, 1)}
+    used = getattr(run, "resources", None)
+    if used is not None:
+        cost.update(cpu_user_s=used.cpu_user_s, cpu_sys_s=used.cpu_sys_s)
+    got.setdefault("stages", {})[stage] = cost
+    if version := python_of(tree):
+        got["python"] = version
