@@ -212,7 +212,7 @@ ddflow/core/progress/totals.py
 ddflow/core/progress/tracking.py
   4f302cec8addd755
 ddflow/core/provenance.py
-  9678fb7e7fc3232a
+  6610b308c3e88bc4
 ddflow/core/rank.py
   d9108637f8251447
 ddflow/core/record_fields.py
@@ -354,7 +354,7 @@ ddflow/infra/store/_projection.py
 ddflow/infra/store/_schema.py
   84e9e59afc7ce41b
 ddflow/infra/store/_search.py
-  c7f656cb39344869
+  04d7b186bf27401f
 ddflow/infra/store/_shardmarks.py
   cc87deab4cc72677
 ddflow/infra/store/_store.py
