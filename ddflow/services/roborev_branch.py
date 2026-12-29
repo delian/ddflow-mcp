@@ -197,7 +197,7 @@ def _author(where: Path, cfg: Config) -> str:
     `api.review.tier`): nothing is then known to be the author's own model."""
     try:
         repo = W.repo_root(where)
-        state = fold(EventLog(repo).read_all(), strict=False)
+        state = fold(EventLog(repo, log_cfg=cfg.log).read_all(), strict=False)
         agent = ENV.get("DDFLOW_AGENT") or _holder(state, repo, where)
     except (OSError, ValueError, W.GitError):
         return ""  # not known here: the gate's own check at the record stands
