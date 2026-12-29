@@ -12,12 +12,14 @@ import test_ratchet_no_dead_knobs as ratchet
 
 
 def test_the_allowlist_is_checked_against_one_scan(monkeypatch):
+    entries = {"a.one": "why", "a.two": "why", "b.three": "why"}
     scans: list[int] = []
 
     def scan(*_args):
         scans.append(1)
-        return list(ratchet.KNOWN_UNREAD)
+        return list(entries)
 
+    monkeypatch.setattr(ratchet, "KNOWN_UNREAD", entries)
     monkeypatch.setattr(ratchet, "dead_knobs", scan)
     ratchet.test_the_allowlist_only_shrinks()
-    assert len(ratchet.KNOWN_UNREAD) > 1 and len(scans) == 1
+    assert len(scans) == 1
