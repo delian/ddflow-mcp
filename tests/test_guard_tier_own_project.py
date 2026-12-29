@@ -30,7 +30,7 @@ def _is_checkout(at: ast.expr) -> bool:
     known = {"__builtins__": {}, "str": str, "Path": Path, "os": NS(path=os.path, fspath=os.fspath)}
     known |= dict.fromkeys(CHECKOUT, TESTS.parent)
     try:
-        value = eval(compile(ast.Expression(at), "<argument>", "eval"), known)  # noqa: S307
+        value = eval(compile(ast.Expression(at), "<argument>", "eval"), known)
         return Path(value).resolve() == TESTS.parent
     except Exception:  # a name, a call or a type that is not a path of the checkout
         return False
