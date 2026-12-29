@@ -221,6 +221,30 @@ def test_only_a_plain_no_of_git_means_that_the_code_stays(monkeypatch, answer, r
     assert OC._replaces_this_code(ROOT) is replaces
 
 
+RELOADED = """
+import importlib, sys
+from pathlib import Path
+from ddflow.services import own_code as OC
+import ddflow.services.eventcommit as loaded
+repo = Path(sys.argv[1])
+OC.load_rest(repo)
+(repo / "ddflow" / "services" / "eventcommit.py").write_text("NEW = True\\n")
+try:
+    importlib.reload(loaded)
+except ImportError:
+    print("refused")
+import ddflow.services.eventcommit as again
+print(again is loaded, hasattr(again, "NEW"))
+"""
+
+
+def test_a_loaded_module_is_not_read_again_from_the_new_file(_copy, tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(_copy, repo)
+    done = _run(RELOADED, repo)
+    assert done.stdout.split() == ["refused", "True", "False"], done.stdout + done.stderr[-800:]
+
+
 def test_every_module_is_found_without_running_one():
     import pkgutil
 

@@ -47,12 +47,12 @@ def _silent(_line: str) -> None:
 
 
 class _Closed(MetaPathFinder):
-    """Refuses to load any module of the package from its files. One that is loaded is not asked for
-    here, and other packages, and entry points (a program of its own), are not ours to refuse."""
+    """Refuses to read any module of the package from its files, a reload too. An import of one that is
+    loaded never comes here; other packages, and entry points (a program of its own), may go on."""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
         ours = fullname.startswith(f"{PACKAGE}.") and not fullname.endswith("__main__")
-        if ours and fullname not in sys.modules:
+        if ours:
             raise ModuleNotFoundError(
                 f"{fullname} was not loaded before a merge that may have replaced it", name=fullname
             )
