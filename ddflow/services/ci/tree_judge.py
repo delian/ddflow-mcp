@@ -3,7 +3,11 @@ merge's guard, api/lifecycle/merge_tree_guards.py, so that ci's first checks ask
 
 A failure the base shows too, with the same text, is named and does not count. One that the base
 passes, or fails in another way, is the change's own. One that could not be compared proves
-nothing, and is no pass: ``unavailable``."""
+nothing, and is no pass: ``unavailable``.
+
+Ports and adapters: a service, with no port of its own. The checks run through `runner_stages` (the
+command runner port), the base's trees come from `scratch.merge_tree` (git, through its adapter),
+and the base's answers from `gates.baseline_red` with its store of recorded ones."""
 
 from __future__ import annotations
 
