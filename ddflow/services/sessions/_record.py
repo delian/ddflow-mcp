@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...adapters import fs as FS
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
@@ -246,10 +247,10 @@ def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> No
 def _of_the_caller(log: EventLog, events: list) -> tuple[str, str, bool]:
     """(session, how it was found, whether it is open) of a caller that gave no id; "" = none."""
     live = open_sessions(events, log.agent_id)
-    literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
+    literal = (ENV.get("DDFLOW_SESSION_ID") or "").strip()
     if literal and literal in live:
         return literal, "harness", True
-    return of_the_caller(_cfg_of(log), events, live, os.environ)
+    return of_the_caller(_cfg_of(log), events, live, ENV.snapshot())
 
 
 def to_end(log: EventLog, session_id: str = "") -> str:
@@ -286,7 +287,7 @@ def resolve(
         sid,
         {
             **start_data(_cfg_of(log), model=model),
-            "tool": tool or HR.detect(os.environ),
+            "tool": tool or HR.detect(ENV.snapshot()),
             "implicit": True,
         },
     )
