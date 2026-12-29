@@ -95,7 +95,7 @@ def _modules(tree: Path) -> dict[str, str]:
     return found
 
 
-def _named(modules: dict[str, str], plugins: set[str]) -> list[str]:
+def _plugin_files(modules: dict[str, str], plugins: set[str]) -> list[str]:
     """The files that may be one of ``plugins``: any whose path ends in the name. Where a plugin lies
     depends on what the conftest does to ``sys.path``; one file too many is the same on both trees."""
     ends = tuple(f".{name}" for name in plugins)
@@ -124,7 +124,7 @@ def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bo
         rel = todo.pop()
         if plugins := _plugin_names(tree, rel):
             modules = modules or _modules(tree)
-        by_text = _named(modules, plugins) if plugins else []
+        by_text = _plugin_files(modules, plugins) if plugins else []
         for found in (*_around(tree, rel), *_imported(tree, rel), *by_text):
             if found not in seen and is_test_file(found):
                 seen.add(found)
