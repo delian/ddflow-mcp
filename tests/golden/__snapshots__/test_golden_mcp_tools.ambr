@@ -451,19 +451,19 @@
          },
          "run": {
           "type": "boolean",
-          "description": "Run them and answer briefly."
+          "description": "Run them."
          },
          "failed": {
           "type": "boolean",
-          "description": "Rerun only the last failures."
+          "description": "Rerun the failures."
          },
          "show": {
           "type": "string",
-          "description": "A stored run's detail."
+          "description": "A run's detail."
          },
          "ids": {
           "type": "string",
-          "description": "With `show`: these tests."
+          "description": "`show`: which tests."
          },
          "action": {
           "type": "string",
