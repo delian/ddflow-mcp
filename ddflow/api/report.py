@@ -9,6 +9,7 @@ from ..services import prompts as P
 from ..services import report as R
 from ..services import report_brief as RB
 from ..services import report_render as RT
+from ..services import session_note_report as FNR
 from ._base import _load
 
 
@@ -33,6 +34,19 @@ def item_report(
     except P.TemplateError as exc:
         return O.failed("report", str(exc), text="")
     return O.ok("report", text=text, **data)
+
+
+def keep_report(repo: Path, item: str, *, agent: str = "") -> str:
+    """Keep the report of ``item`` as a session note, when a lane completes, releases or stops:
+    the lane's closing report, whatever its model says or does not say. Best effort, a report that
+    cannot be built never makes the act look failed (AM-final-report-note). Returns why nothing
+    was kept, else ""."""
+    try:
+        rep = item_report(repo, item=item, agent=agent)
+        kept = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
+    except FNR.SOFT_ERRORS as exc:  # informational only; say so instead of staying silent
+        return f"no final report recorded ({type(exc).__name__})"
+    return kept.reason if kept.exit and kept.kind == "final.report" else ""
 
 
 def show_report(repo: Path, item: str, *, agent: str = "", brief: bool = False) -> O.Outcome:

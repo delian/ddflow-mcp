@@ -16,14 +16,13 @@ from ....services import leases as L
 from ....services import ledger as LG
 from ....services import phase_release as PR
 from ....services import progress_line as PL
-from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
 from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
-from ...report import item_report
+from ...report import keep_report
 from ...schedule_tick import lazy as _schedule_tick
 from .._common import _chore_base, _chore_event, _require
 from ..author import (
@@ -326,7 +325,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     )
     L.release(log, item, note="completed")
     SF.settle_completed(log, st, cfg, item)
-    said = _final_report_note(repo, item, agent)
+    said = keep_report(repo, item, agent=agent)
     extra: dict[str, Any] = {"bugs_refiled": refiled}
     if said:
         # AM-final-report-note: "a crashed agent with no report records nothing and says
@@ -366,18 +365,6 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
     extra.update(CM.deferred_fields(v))
     return O.ok("item.completed", forced=forced, woke=waiting, **who, **base, **extra)
-
-
-def _final_report_note(repo: Path, item: str, agent: str) -> str:
-    """Record the final report as a session note, best-effort: a report that cannot be built
-    must never make the completion look failed (AM-final-report-note). Returns the text the
-    completion says when NOTHING was recorded (a crashed agent), else ""."""
-    try:
-        rep = item_report(repo, item=item, agent=agent)
-        fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
-    except FNR.SOFT_ERRORS as exc:  # informational only; say so instead of staying silent
-        return f"no final report recorded ({type(exc).__name__})"
-    return fr.reason if fr.exit and fr.kind == "final.report" else ""
 
 
 def _complete_umbrellas_above(repo: Path, log, cfg, item: str, agent: str) -> dict[str, Any]:

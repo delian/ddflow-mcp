@@ -27,6 +27,7 @@ from ..services.lanes import registry as REG
 from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
+from .report import item_report
 
 
 def _git(repo: Path, cfg: Any, item: Any) -> RS.Git:
@@ -73,6 +74,7 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     item = st.items.get(data.get("item", ""))
     rows, whole = REG.read_events_checked(repo, lane)
+    rep = item_report(repo, item=item.id, agent=agent) if item else None
     res = RS.build(
         data,
         rows,
@@ -82,6 +84,8 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
         result_chars=cfg.spawn.result_chars,
         dropped=_dropped(data.get("detail", "")),
         events_readable=whole,
+        report=(rep.data.get("text") or "") if rep else "",
+        report_why="the lane has no item" if rep is None else rep.reason,
     )
     return st_out, res
 

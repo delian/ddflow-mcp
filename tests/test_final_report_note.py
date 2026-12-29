@@ -97,11 +97,11 @@ def test_an_uncrappable_report_records_nothing(repo):
 def test_a_soft_failure_building_the_report_is_said_not_swallowed(repo, monkeypatch):
     # The completion survives a report that cannot be built, and SAYS nothing was recorded
     # (a crashed agent with no report "records nothing and says so").
-    from ddflow.api.lifecycle.complete import finish
+    from ddflow.api import report
 
     def boom(*a, **k):
         raise OSError("disk gone")
 
-    monkeypatch.setattr(finish, "item_report", boom)
-    said = finish._final_report_note(repo, "T1", "alice")
+    monkeypatch.setattr(report, "item_report", boom)
+    said = report.keep_report(repo, "T1", agent="alice")
     assert "no final report recorded" in said and "OSError" in said
