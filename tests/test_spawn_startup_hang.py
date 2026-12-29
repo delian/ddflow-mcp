@@ -397,7 +397,7 @@ def test_a_fifo_named_like_a_log_never_blocks_the_evidence(tmp_path):
 
 def test_a_sign_of_life_while_the_stop_is_being_made_withdraws_it():
     now, asked = [0.0], []
-    wd = W.Watchdog(idle_s=0, wall_s=0, start=0.0, start_s=50.0)
+    wd = W.Watchdog(idle_s=100, wall_s=0, start=0.0, start_s=50.0)
 
     class Done:
         def wait(self, every_s):
@@ -405,7 +405,7 @@ def test_a_sign_of_life_while_the_stop_is_being_made_withdraws_it():
             return now[0] > 200
 
     W.run(wd, lambda: now[0], lambda kind: bool(asked.append(kind)), Done(), every_s=10.0)
-    assert asked == ["start"] and wd.seen  # it answered False: watched on, under the other bounds
+    assert asked == ["start", "idle"] and wd.seen  # it answered False: watched on, then silent
 
 
 @pytest.mark.parametrize("keep_fails", [True, False])
