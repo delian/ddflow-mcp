@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.preflight"
+new = '[]'
+why = "The cheap static checks a ci run begins with: a run that fails on one of them says so in seconds and not after its selected tests. Empty: none, as before."
+impact = "additive"
