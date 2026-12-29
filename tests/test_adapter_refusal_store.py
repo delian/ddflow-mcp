@@ -92,6 +92,31 @@ def test_a_writer_that_gave_up_on_the_lock_leaves_a_count(tmp_path, monkeypatch)
     assert list(kept.rows) == [] and kept.unread == 1
 
 
+def test_the_count_of_rows_that_were_given_up_is_bounded_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(RS, "LOCK_WAIT_S", 0.0)
+    monkeypatch.setattr(RS, "CAP_BYTES", 3)
+    store = LocalRefusals(tmp_path)
+    store.begin()
+    with fsio.file_lock(store.path.with_suffix(".lock")):
+        for n in range(5):
+            store.add(_row(n))
+    assert store.read().unread == 3
+
+
+def test_a_row_that_was_written_is_not_counted_as_lost_when_the_file_cannot_be_halved(
+    tmp_path, monkeypatch
+):
+    def full(*_a):
+        raise OSError("no space for a second file")
+
+    monkeypatch.setattr(RS, "CAP_BYTES", 10)
+    monkeypatch.setattr(fsio, "replace_text", full)
+    store = LocalRefusals(tmp_path)
+    store.add(_row(1))
+    kept = store.read()
+    assert list(kept.rows) == [_row(1)] and kept.unread == 0
+
+
 _WRITER = """
 import sys
 from ddflow.adapters import refusal_store as RS

@@ -106,7 +106,8 @@ class LocalRefusals:
                 with self.path.open("w" if new else "a", encoding="utf-8") as f:
                     f.write(start + "".join(json.dumps(x) + "\n" for x in lines))
                 if self.path.stat().st_size > CAP_BYTES:
-                    self._halve()
+                    with contextlib.suppress(OSError):  # the row is kept, halved or not
+                        self._halve()
         except (OSError, ValueError, TypeError):
             if rows:
                 self._miss()
@@ -114,7 +115,8 @@ class LocalRefusals:
     def _miss(self) -> None:
         """Count a row that could not be written, one byte each: that needs no lock."""
         with contextlib.suppress(OSError), self._missed.open("ab") as f:
-            f.write(b".")
+            if f.tell() < CAP_BYTES:
+                f.write(b".")
 
     def _halve(self) -> None:
         kept = self._rows() or Kept(_now(), ())
