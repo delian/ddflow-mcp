@@ -326,6 +326,12 @@ def checked(cfg: Config, kind: str) -> bool:
     return cfg.dedupe.on_match != "off" and kind in cfg.dedupe.kinds
 
 
+def _replaced(matcher: Matcher, record: Mapping[str, Any], kind: str, digest: str) -> set[str]:
+    """The records of ``kind`` that ``record`` says it replaces, but for an exact copy of it."""
+    docs = {i: matcher.doc(i) for i in record.get("replaces") or ()}
+    return {i for i, d in docs.items() if d and d.kind == kind and d.digest != digest}
+
+
 def assess(matcher: Matcher, record: Mapping[str, Any], cfg: Config) -> Assessment:
     """Apply ``[dedupe]`` to one record about to be added.
 
@@ -353,11 +359,7 @@ def assess(matcher: Matcher, record: Mapping[str, Any], cfg: Config) -> Assessme
         if t in known and t != own and _ID_SHAPE.fullmatch(t)
     ]
     want = textsim.digest(str(record.get("title") or ""), str(record.get("body") or ""))
-    skip = {own}
-    for i in record.get("replaces") or ():
-        d = matcher.doc(i)
-        if d is not None and d.kind == kind and d.digest != want:
-            skip.add(i)
+    skip = {own, *_replaced(matcher, record, kind, want)}
     hits = [(i, s) for i, s in matcher.query(record, limit=None, kinds=dd.kinds) if i not in skip]
     scores = dict(hits)
     chosen = [i for i, s in hits if s >= dd.show_floor][: dd.max_candidates]

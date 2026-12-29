@@ -1,2 +1,2 @@
-bytes = 544
+bytes = 776
 reason = "the duplicate check knows which record a new one replaces"
