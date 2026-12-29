@@ -15,7 +15,7 @@ from typing import Any
 import ddflow.services.lanes.states as S
 
 from ...config import Config
-from ...core.clock import AGE_UNITS, epoch, fmt_age
+from ...core.clock import epoch
 from ...core.events import Event
 from ...core.records import State
 from .. import why_not_running as WNR
@@ -96,20 +96,14 @@ def current(lane: Any, f: Any, cfg: Config, now: float) -> Any:
     return lane
 
 
-def _quiet_age(seconds: float) -> str:
-    """Show minutes below an hour, as the lane table's span columns do."""
-    return fmt_age(seconds, "m" if seconds < AGE_UNITS["h"][0] else "h")
-
-
 def _quiet(silent: float, beat_age: float, limit: int) -> str:
-    """What a lane that only renews, or renewed, its lease is said to be doing."""
+    """What a lane with only heartbeats is said to be doing."""
+    from .render import _span
+
     if beat_age < limit:
-        said = f"heartbeats only for {_quiet_age(silent)}"
+        said = f"heartbeats only for {_span(silent)}"
     else:
-        said = (
-            f"no work or live gate run for {_quiet_age(silent)}, "
-            f"last heartbeat {_quiet_age(beat_age)} ago"
-        )
+        said = f"no work or live gate run for {_span(silent)}, last heartbeat {_span(beat_age)} ago"
     return f"{said}; stuck or busy cannot be told"
 
 
