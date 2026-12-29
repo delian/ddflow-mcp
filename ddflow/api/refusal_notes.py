@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..adapters import refusal_store as RS
 from ..config import Config
 from ..core.clock import now_iso
 from ..infra.fsio import repo_rel
@@ -34,7 +35,7 @@ def _why(said: str) -> str:
     return " ".join(" ".join(lines).split()) or " ".join(said.split())
 
 
-def note(root: Path, agent: str, command: str, reason: str, outcome: str = RF.REFUSED) -> None:
+def note(root: Path, agent: str, command: str, reason: str, outcome: str = RS.REFUSED) -> None:
     """``agent`` ("" = resolve who this process is) was refused ``command``. Never raises."""
     try:
         if not (Path(root) / ".ddflow").is_dir():
@@ -42,7 +43,7 @@ def note(root: Path, agent: str, command: str, reason: str, outcome: str = RF.RE
         cfg = Config.load(root)
         clean = redactor("log", cfg)
         RF.store(root, cfg).add(
-            RF.Refusal(
+            RS.Refusal(
                 now_iso(),
                 agent or ID.resolve(root, cfg, "").id,
                 " ".join(clean.text(command).text.split())[:CHARS],

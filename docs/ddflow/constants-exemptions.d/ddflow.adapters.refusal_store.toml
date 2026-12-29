@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/adapters/refusal_store.py:CAP_BYTES" = "a bound on a machine-local file so that it cannot grow for ever (r-bounded-everything); thousands of refusals fit, and it says from when it is whole"

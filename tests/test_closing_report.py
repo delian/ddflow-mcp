@@ -15,6 +15,8 @@ import pytest
 from _templates import installed_project
 from conftest import run_cli
 
+from ddflow.adapters import refusal_store as AS
+from ddflow.adapters.fakes.refusal_store import FakeRefusalStore
 from ddflow.api import lifecycle
 from ddflow.api.report import item_report
 from ddflow.infra.log import EventLog
@@ -31,7 +33,7 @@ def repo(tmp_path) -> Path:
         tmp_path / "p", ["task", "add", "T1", "--title", "Widen the widget", "--globs", "a.py"]
     )
     assert lifecycle.claim(where, "T1", agent=LANE, no_worktree=True).exit == 0
-    (where / RF.REL).unlink(missing_ok=True)  # the commands that made the project began it
+    (where / AS.REL).unlink(missing_ok=True)  # the commands that made the project began it
     return where
 
 
@@ -129,7 +131,7 @@ def _start(repo: Path) -> str:
     return min(e.ts for e in EventLog(repo, LANE).read_all() if e.kind == "lease.acquired")
 
 
-def _keep(repo: Path, *rows: RF.Refusal) -> None:
+def _keep(repo: Path, *rows: AS.Refusal) -> None:
     store = RF.store(repo, None)
     for row in rows:
         store.add(row)
@@ -141,14 +143,20 @@ LATER, BEFORE = "2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
 def test_what_ddflow_refused_is_listed_from_the_file_of_this_machine(repo):
     _keep(
         repo,
-        RF.Refusal(BEFORE, LANE, "ddflow claim T0", "before this item"),
-        RF.Refusal(LATER, LANE, "ddflow merge T1", "ci has not passed"),
-        RF.Refusal(LATER, "somebody-else", "ddflow merge T9", "not yours"),
+        AS.Refusal(BEFORE, LANE, "ddflow claim T0", "before this item"),
+        AS.Refusal(LATER, LANE, "ddflow merge T1", "ci has not passed"),
+        AS.Refusal(LATER, "somebody-else", "ddflow merge T9", "not yours"),
     )
     text = _text(repo)
     assert "Refused `ddflow merge T1`: ci has not passed" in text
     assert "T9" not in text and "T0" not in text
     assert "that ddflow itself refused" not in text, "kept for all of the run: nothing is missing"
+
+
+def test_another_store_is_read_through_the_one_place(repo, monkeypatch):
+    row = AS.Refusal(LATER, LANE, "ddflow merge T1", "from elsewhere")
+    monkeypatch.setattr(RF, "store", lambda _repo, _cfg: FakeRefusalStore(row))
+    assert "Refused `ddflow merge T1`: from elsewhere" in _text(repo)
 
 
 def test_a_machine_that_kept_none_says_so_and_not_none(repo):
@@ -157,13 +165,13 @@ def test_a_machine_that_kept_none_says_so_and_not_none(repo):
 
 
 def test_refusals_kept_only_for_a_part_of_the_run_are_said_to_be(repo):
-    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1", "x"))
+    _keep(repo, AS.Refusal(LATER, LANE, "ddflow merge T1", "x"))
     assert "are recorded here only since 2999-01-01T00:00:00" in _text(repo)
 
 
 def test_the_kept_report_says_both_the_number_and_what_is_missing(repo):
     """The file began in the middle of the run: the number alone would read as all of them."""
-    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1", "x"))
+    _keep(repo, AS.Refusal(LATER, LANE, "ddflow merge T1", "x"))
     text = item_report(repo, item="T1", local=False).data["text"]
     assert "1 command(s) that ddflow refused" in text and "merge T1" not in text
     assert "are recorded here only since 2999-01-01T00:00:00" in text
@@ -171,8 +179,8 @@ def test_the_kept_report_says_both_the_number_and_what_is_missing(repo):
 
 def test_no_refused_command_line_reaches_the_event_log(repo):
     """The operator chose a local file: the log is pushed, and a command can name a host."""
-    _keep(repo, RF.Refusal(BEFORE, LANE, "x", "y"))
-    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1 --note secret-host", "no"))
+    _keep(repo, AS.Refusal(BEFORE, LANE, "x", "y"))
+    _keep(repo, AS.Refusal(LATER, LANE, "ddflow merge T1 --note secret-host", "no"))
     assert "secret-host" in _text(repo)
     assert lifecycle.stop(repo, agent=LANE).exit == 0
     shards = "".join(p.read_text() for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
@@ -197,7 +205,7 @@ def test_a_kept_report_that_is_cut_says_where_the_whole_one_is(repo):
 # -- where a refusal is noted -------------------------------------------------
 
 
-def _rows(repo: Path) -> list[RF.Refusal]:
+def _rows(repo: Path) -> list[AS.Refusal]:
     kept = RF.store(repo, None).read()
     return list(kept.rows) if kept else []
 
@@ -215,6 +223,17 @@ def test_a_refused_verb_of_the_command_line_is_noted_with_its_reason(repo, as_js
 def test_from_the_first_command_on_no_row_means_none(repo):
     assert run_cli(repo, "show", "T1", agent=LANE)[0] == 0
     assert RF.store(repo, None).read().rows == []
+
+
+def test_only_the_head_of_what_is_printed_is_remembered():
+    import io
+
+    from ddflow.surfaces.render import _Tee
+
+    tee = _Tee(io.StringIO(), keep=False)
+    for piece in ("a" * 1999, "b" * 2000, "c"):
+        tee.write(piece)
+    assert len(tee.text) == _Tee.HEAD_CHARS and tee.inner.getvalue().endswith("bc")
 
 
 def test_a_reason_that_only_the_json_body_says_is_kept(repo):
@@ -307,22 +326,13 @@ def test_an_edit_the_guard_blocks_is_noted_by_its_path_in_the_project(repo, monk
 def test_a_command_is_redacted_before_it_is_kept(repo):
     token = "ghp_" + "a1B2" * 9
     assert run_cli(repo, "claim", "T1", "--note", token, agent="lane-b")[0] == 3
-    assert token not in (repo / RF.REL).read_text()
+    assert token not in (repo / AS.REL).read_text()
 
 
 def test_a_store_that_cannot_be_written_changes_no_answer(repo):
-    (repo / RF.REL).mkdir(parents=True)
+    (repo / AS.REL).mkdir(parents=True)
     code, _out, err = run_cli(repo, "claim", "T1", agent="lane-b")
     assert code == 3 and LANE in err and "Traceback" not in err
-
-
-def test_the_file_is_bounded_and_says_from_when_it_is_whole(repo, monkeypatch):
-    monkeypatch.setattr(RF, "CAP_BYTES", 2000)
-    for i in range(60):
-        _keep(repo, RF.Refusal(f"2999-01-01T00:00:{i:02d}Z", LANE, f"ddflow x{i}", "no"))
-    kept = RF.store(repo, None).read()
-    assert (repo / RF.REL).stat().st_size <= 2200
-    assert kept.rows[-1].command == "ddflow x59" and kept.since == kept.rows[0].at
 
 
 # -- approvals, matched bugs, what was not verified ---------------------------

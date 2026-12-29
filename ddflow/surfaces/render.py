@@ -91,7 +91,7 @@ class _Tee:
     def write(self, s: str) -> int:
         self.wrote = self.wrote or bool(s)
         if self.keep or len(self.text) < self.HEAD_CHARS:
-            self.text += s if self.keep else s[: self.HEAD_CHARS]
+            self.text += s if self.keep else s[: self.HEAD_CHARS - len(self.text)]
         return self.inner.write(s)
 
     def __getattr__(self, name: str) -> Any:
