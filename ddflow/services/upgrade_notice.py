@@ -108,18 +108,18 @@ def apply_safe(
     did = [
         category
         for category in SAFE_CATEGORIES
-        if any(
-            r.get("status") == UA.APPLIED and r.get("category") == category for r in results
-        )
+        if any(r.get("status") == UA.APPLIED and r.get("category") == category for r in results)
     ]
     applied = sum(1 for r in results if r.get("status") == UA.APPLIED)
-    if not applied and not done.get("failed"):
+    unsuccessful = ("failed", "refused", "unavailable")
+    if not applied and not any(done.get(status) for status in unsuccessful):
         return ""
     detail = f"{applied} item(s)"
     if done.get("backup"):
         detail += f", backup {done['backup']}"
-    if done.get("failed"):
-        detail += f", {done['failed']} step(s) failed"
+    for status in unsuccessful:
+        if done.get(status):
+            detail += f", {done[status]} step(s) {status}"
     verb = "applied" if did else "could not apply"
     return f"{verb} {' and '.join(did or SAFE_CATEGORIES)} ({detail})"
 
