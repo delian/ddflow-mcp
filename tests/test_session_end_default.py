@@ -15,6 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli_here
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git, rpc_call, tool_json
 
@@ -31,10 +32,7 @@ def proj(repo, monkeypatch):
 
     for name in ("DDFLOW_SESSION_ID", "DDFLOW_AGENT", "CLAUDECODE", *HR.session_env_vars()):
         monkeypatch.delenv(name, raising=False)
-    run_cli(repo, "init")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "adopt", "--no-verify")
-    return repo
+    return installed_project(repo)
 
 
 def _start(repo: Path, agent: str = ME) -> str:
