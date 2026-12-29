@@ -43,6 +43,17 @@ _HINT = re.compile(
 #: Calls that give a duration back when they are given one.
 _SAME_UNIT = frozenset({"abs", "float", "int", "max", "min", "round", "sorted", "sum"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+#: What runs, in part, only on some path through a function.
+_ON_SOME_PATH = (
+    ast.If,
+    ast.IfExp,
+    ast.BoolOp,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.Try,
+    ast.Match,
+)
 
 
 def _called(node: ast.AST) -> str:
@@ -65,10 +76,11 @@ class _Scope:
     """What the names of one function hold, as far as its assignments say."""
 
     def __init__(self, outer: _Scope | None = None):
-        held = ("clocks", "cpu_clocks", "modules", "stamps", "durations", "cpu")
+        held = ("clocks", "cpu_clocks", "modules", "dates", "stamps", "durations", "cpu")
         for name in held:  # a function sees the names around it
             setattr(self, name, set(getattr(outer, name)) if outer else set())
         self.modules |= {"time"}
+        self.dates |= {"datetime", "datetime.datetime"}  #: what `.now()` is read from
 
     def imports(self, node: ast.Import | ast.ImportFrom) -> None:
         """`import time as t`, `from time import monotonic as clock`."""
@@ -78,6 +90,10 @@ class _Scope:
             if isinstance(node, ast.Import):
                 if alias.name == "time":
                     self.modules.add(name)
+                elif alias.name == "datetime":
+                    self.dates.add(f"{name}.datetime")
+            elif node.module == "datetime" and alias.name == "datetime":
+                self.dates.add(name)
             elif node.module == "time" and (alias.name in _WALL or alias.name == "time"):
                 self.clocks.add(name)
             elif node.module == "time" and alias.name in _CPU:
@@ -95,8 +111,8 @@ class _Scope:
             return self.constant(node.left) and self.constant(node.right)
         if isinstance(node, ast.Name):
             return node.id.isupper() and node.id not in self.stamps
-        if _called(node) == "timedelta":
-            return all(self.constant(k.value) for k in node.keywords)
+        if isinstance(node, ast.Call) and _called(node) == "timedelta":
+            return all(self.constant(a) for a in [*node.args, *(k.value for k in node.keywords)])
         return isinstance(node, ast.Constant)
 
     def reads_clock(self, node: ast.AST) -> bool:
@@ -109,7 +125,7 @@ class _Scope:
         if not isinstance(f, ast.Attribute):
             return False
         if f.attr in ("now", "utcnow"):  # `datetime.now()`, `datetime.datetime.now()`
-            return ast.unparse(f.value) in ("datetime", "datetime.datetime", "dt", "dt.datetime")
+            return ast.unparse(f.value) in self.dates
         return f.attr in _WALL or (f.attr == "time" and getattr(f.value, "id", "") in self.modules)
 
     def reads_cpu(self, value: ast.AST) -> bool:
@@ -156,21 +172,24 @@ class _Scope:
             return _says_time(node.slice.value)
         return False
 
-    def assign(self, names: list[str], value: ast.AST, *, maybe: bool = False) -> None:
-        """``names`` now hold ``value``; ``maybe``: only on some path (a branch or a loop), so
-        a value that is no time does not take away what a name already held."""
+    def kind(self, value: ast.AST) -> set[str] | None:
+        """The set a name belongs to once it holds ``value``; None for a value that is no time."""
         if self.reads_cpu(value):
-            into = self.cpu
-        elif self.is_stamp(value):
-            into = self.stamps
-        elif self.is_duration(value):
-            into = self.durations
-        else:
-            into = None
-        if into is not None or not maybe:
-            self.shadow(names)
-        if into is not None:
-            into.update(names)
+            return self.cpu
+        if self.is_stamp(value):
+            return self.stamps
+        return self.durations if self.is_duration(value) else None
+
+    def assign(self, pairs: list[tuple[str, ast.expr]], *, maybe: bool = False) -> None:
+        """Each name now holds its value, all judged before any is set (`a, b = b, a`).
+        ``maybe``: only on some path (a branch, a loop, `x and ...`), so it takes away nothing
+        the name may still hold."""
+        judged = [(name, self.kind(value)) for name, value in pairs]
+        for name, into in judged:
+            if not maybe:
+                self.shadow([name])
+            if into is not None:
+                into.add(name)
 
     def bounds_a_time(self, test: ast.expr) -> bool:
         return any(
@@ -213,19 +232,13 @@ def _pairs(node: ast.Assign) -> list[tuple[str, ast.expr]]:
 def _count(node: ast.AST, scope: _Scope) -> int:
     nodes, inner = _own_nodes(node)
     found = 0
-    maybe = {
-        id(child)
-        for n in nodes
-        if isinstance(n, ast.If | ast.For | ast.While | ast.Try | ast.Match)
-        for child in ast.walk(n)
-    }
+    maybe = {id(child) for n in nodes if isinstance(n, _ON_SOME_PATH) for child in ast.walk(n)}
     for n in nodes:
         if isinstance(n, ast.Assign):
-            for target, value in _pairs(n):
-                scope.assign([target], value, maybe=id(n) in maybe)
+            scope.assign(_pairs(n), maybe=id(n) in maybe)
         elif isinstance(n, ast.AnnAssign | ast.NamedExpr) and _name(n.target):
             if n.value is not None:
-                scope.assign([_name(n.target)], n.value, maybe=id(n) in maybe)
+                scope.assign([(_name(n.target), n.value)], maybe=id(n) in maybe)
         elif isinstance(n, ast.Import | ast.ImportFrom):
             scope.imports(n)
         elif isinstance(n, ast.Assert):
@@ -279,6 +292,13 @@ def _fn(body: str) -> str:
         "self.began = time.monotonic(); assert time.monotonic() - self.began < 5",
         "spent = time.monotonic() - start\n    if flag:\n        spent = 0\n    assert spent < 5",
         "start = datetime.now(); assert datetime.now() - start < timedelta(seconds=5)",
+        "import datetime as d; a = d.datetime.now(); assert d.datetime.now() - a < limit",
+        "from datetime import datetime as wall; a = wall.now(); assert wall.now() - a < limit",
+        "limit = 1; assert time.monotonic() - timedelta(limit) < start",
+        "a = time.time(); x = time.time() - a\n    if cond:\n        x = time.time()\n    assert x > 1",
+        "a = time.time(); x = time.time() - a; flag and (x := 0); assert x > 1",
+        "a = time.time(); x = time.time() - a; y = (x := 0) if cond else 1; assert x > 1",
+        "a = time.time(); b = time.time() - a; b, a = a, b; assert a > 1",
         "start = datetime.datetime.now(); assert (datetime.datetime.now() - start).seconds < 5",
     ],
 )
@@ -310,6 +330,7 @@ def test_a_bound_on_elapsed_time_is_counted(body):
         "from time import process_time as clock; a = clock(); assert clock() - a < 5",
         "cut = datetime.now() - timedelta(days=1); assert row.at > cut",
         "a, b = 1, 2; assert b - a < 5",
+        "A = 0; A, B = time.monotonic(), A; assert time.monotonic() - B < 5",
     ],
 )
 def test_other_assertions_are_not_counted(body):
