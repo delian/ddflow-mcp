@@ -15,19 +15,22 @@ named files placed alone. What was placed, and from which commit, is in the evid
 A run in which no test ran settles nothing: it is `could-not-run`, never a pass and never a failure.
 
 Ports and adapters: no new port and no new adapter. This services module decides which files go on the
-trees; it copies them through ``infra.fsio``. The scratch trees are ``services.ci.merge_tree``'s (the git
+trees; it looks for them through ``adapters.fs`` and
+copies them through ``infra.fsio``. The scratch trees are ``services.ci.merge_tree``'s (the git
 port) and the runs are ``runner.run_command_gate``'s (the process port), both handed in by `mutation`.
 """
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ...adapters import fs as FS
 from ...infra import fsio
 from ..testreach import imports
-from .regression_run import not_a_failure
+from .regression_run import FAILURE_KEYS, not_a_failure
 from .regression_testfix import (
     REGRESSION_COULD_NOT_RUN,
     REGRESSION_FAILS_ON_FIX,
@@ -62,6 +65,39 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
                     yield str(found)
 
 
+def _plugin_names(tree: Path, rel: str) -> set[str]:
+    """The pytest plugins ``rel`` may name. `pytest_plugins` holds them as text and may be built in any
+    way, so where the file speaks of it every text in the file counts; most name no file."""
+    try:
+        source = (tree / rel).read_text(encoding="utf-8")
+        nodes = list(ast.walk(ast.parse(source))) if "pytest_plugins" in source else []
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    texts = (n.value for n in nodes if isinstance(n, ast.Constant))
+    return {t for t in texts if isinstance(t, str) and t}
+
+
+def _modules(tree: Path) -> dict[str, str]:
+    """Each Python file of ``tree`` with its dotted path, a package's by the package. One walk, not into
+    hidden folders (git's own, an environment); a folder that cannot be read has none."""
+    found = {}
+    for folder, below, files in FS.walk(tree):
+        below[:] = [name for name in below if not name.startswith(".")]
+        for name in files:
+            if name.endswith(".py") and (Path(folder) / name).is_file():
+                rel = (Path(folder) / name).relative_to(tree)
+                module = rel.parent if name == "__init__.py" else rel.with_suffix("")
+                found[rel.as_posix()] = ".".join(module.parts)
+    return found
+
+
+def _plugin_files(modules: dict[str, str], plugins: set[str]) -> list[str]:
+    """The files that may be one of ``plugins``: any whose path ends in the name. Where a plugin lies
+    depends on what the conftest does to ``sys.path``; one file too many is the same on both trees."""
+    ends = tuple(f".{name}" for name in plugins)
+    return [rel for rel, module in modules.items() if f".{module}".endswith(ends)]
+
+
 def _around(tree: Path, rel: str) -> Iterator[str]:
     """What pytest and Python load before ``rel``: the `conftest.py` of each directory above it, and the
     `__init__.py` of each package it lies in."""
@@ -76,12 +112,16 @@ def _around(tree: Path, rel: str) -> Iterator[str]:
 
 def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bool]) -> list[str]:
     """The files of ``tree`` the test files ``tests`` run with: what is loaded before them, what they
-    import among the test files, and the same again for each of those. Never a file of the project's own
-    code: placing one would bring a later repair to both trees."""
+    import or name as a pytest plugin among the test files, and the same again for each of those. Never
+    a file of the project's own code: placing one would bring a later repair to both trees."""
     seen, todo = set(tests), list(tests)
+    modules: dict[str, str] = {}
     while todo:
         rel = todo.pop()
-        for found in (*_around(tree, rel), *_imported(tree, rel)):
+        if plugins := _plugin_names(tree, rel):
+            modules = modules or _modules(tree)
+        by_text = _plugin_files(modules, plugins) if plugins else []
+        for found in (*_around(tree, rel), *_imported(tree, rel), *by_text):
             if found not in seen and is_test_file(found):
                 seen.add(found)
                 todo.append(found)
@@ -115,7 +155,7 @@ def verify_with_later_tests(
     for placed in tries:
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
-        run = {"exit": ev.get("fix_exit"), "summary": ev.get("fix_summary")}
+        run = {k: ev.get(f"fix_{k}") for k in FAILURE_KEYS}
         if status == REGRESSION_FAILS_ON_FIX and not_a_failure(run, where="the fixed tree"):
             status = REGRESSION_COULD_NOT_RUN
             ev["reason"] = f"no test ran to a verdict: {ev.get('reason', '')}"
