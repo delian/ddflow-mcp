@@ -60,6 +60,7 @@ from ._reply import (
     _text,
     deprecation_note,
 )
+from ._resident import held_state
 
 
 @dataclass
@@ -445,7 +446,8 @@ class _Handlers:
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
-            result = self._invoke(spec, args, agent, call.per_call, call.params)
+            with held_state(self, name):
+                result = self._invoke(spec, args, agent, call.per_call, call.params)
             if name == "ddflow_list":
                 result = _finish_list_read(self.repo, result, args)
         except Exception as exc:
