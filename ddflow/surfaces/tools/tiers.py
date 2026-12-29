@@ -139,6 +139,12 @@ def resolve_output_schemas(repo: Path) -> bool:
     return cfg is not None and cfg.mcp.output_schemas == "on"
 
 
+def resolve_state_cache(repo: Path) -> bool:
+    """`[mcp].state_cache` for this repository, read once. Off when the config cannot be read."""
+    cfg = _config(repo)
+    return cfg is not None and cfg.mcp.state_cache == "on"
+
+
 def tier_note(tier: str, *, names: bool = True, rare: frozenset[str] = RARE_TOOLS) -> str:
     """What a tier hides and how to widen it. `ddflow_help` carries the names; the handshake
     (paid for on every session) only counts them and points at `ddflow_help`."""

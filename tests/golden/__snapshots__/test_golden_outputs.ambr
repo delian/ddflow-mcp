@@ -4798,6 +4798,19 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
+      mcp.state_cache = 'on'   [default]
+          Whether the MCP server keeps the folded state of the log between calls
+          (D-perf-index 4). `on` (default): the calls that only read (`show`, `list`,
+          `recall`, `gate status`, `bug search`) answer from it after taking in what
+          any process appended since, so another call on an unchanged log reads and
+          folds nothing; a log that changed in any other way is read whole again. It
+          costs the memory of one state for the server's life. `off`: every call reads
+          the log, as before. Nothing is stored on disk either way. Read once at
+          server start. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'off', the strictest (no safety
+          dimension; every call reads the log); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       mcp.next_hints = 'off'   [default]
           Whether a state-changing MCP result carries an advisory `next` field: up to
           3 hints (and 400 bytes) of `{tool, why, args_hint}` naming what usually
