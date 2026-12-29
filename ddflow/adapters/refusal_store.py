@@ -37,6 +37,7 @@ class Refusal:
 class Kept:
     since: str  #: ISO time from which refusals were kept
     rows: Sequence[Refusal]
+    dropped: int = 0  #: how many older ones a bound has cut, of any agent
 
 
 @port
@@ -89,9 +90,10 @@ class LocalRefusals:
             return
 
     def _halve(self) -> None:
-        kept = self.read()
-        rows = list(kept.rows)[len(kept.rows) // 2 :] if kept else []
-        head = {"since": rows[0].at if rows else _now()}
+        kept = self.read() or Kept(_now(), ())
+        cut = len(kept.rows) // 2
+        rows = list(kept.rows)[cut:]
+        head = {"since": rows[0].at if rows else _now(), "dropped": kept.dropped + cut}
         lines = [head, *map(asdict, rows)]
         fsio.replace_text(self.path, "".join(json.dumps(x) + "\n" for x in lines))
 
@@ -100,16 +102,15 @@ class LocalRefusals:
             lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return None
-        since, rows = "", []
+        since, dropped, rows = "", 0, []
         for line in lines:
             try:
                 raw = json.loads(line)
                 if "since" in raw:
-                    since = str(raw["since"])
+                    since, dropped = str(raw["since"]), int(raw.get("dropped") or 0)
                 else:
-                    rows.append(
-                        Refusal(**{k: str(raw[k]) for k in Refusal.__annotations__ if k in raw})
-                    )
+                    known = {k: str(raw[k]) for k in Refusal.__annotations__ if k in raw}
+                    rows.append(Refusal(**known))
             except (ValueError, TypeError, LookupError):
                 continue  # a torn line of a killed writer
-        return Kept(since or (rows[0].at if rows else _now()), rows)
+        return Kept(since or (rows[0].at if rows else _now()), rows, dropped)

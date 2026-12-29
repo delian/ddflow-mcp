@@ -177,6 +177,13 @@ def test_the_kept_report_says_both_the_number_and_what_is_missing(repo):
     assert "are recorded here only since 2999-01-01T00:00:00" in text
 
 
+def test_rows_that_the_bound_dropped_are_told(repo, monkeypatch):
+    monkeypatch.setattr(AS, "CAP_BYTES", 1500)
+    _keep(repo, *(AS.Refusal(f"2999-01-01T00:00:{i:02d}Z", LANE, f"x{i}", "") for i in range(40)))
+    dropped = RF.store(repo, None).read().dropped
+    assert dropped and f"({dropped} older ones, of any agent, were dropped)" in _text(repo)
+
+
 def test_no_refused_command_line_reaches_the_event_log(repo):
     """The operator chose a local file: the log is pushed, and a command can name a host."""
     _keep(repo, AS.Refusal(BEFORE, LANE, "x", "y"))

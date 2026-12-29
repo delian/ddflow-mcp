@@ -74,3 +74,4 @@ def test_the_file_is_bounded_and_says_from_when_it_is_whole(tmp_path, monkeypatc
     kept = store.read()
     assert store.path.stat().st_size <= 2200
     assert kept.rows[-1] == _row(59) and kept.since == kept.rows[0].at
+    assert kept.dropped == 60 - len(kept.rows) > 0, "what was cut is counted, over every cut"

@@ -10,7 +10,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..adapters.refusal_store import LocalRefusals, RefusalStore
+from ..adapters.refusal_store import FAILED, REFUSED, LocalRefusals, Refusal, RefusalStore
+
+__all__ = ["FAILED", "REFUSED", "Refusal", "RefusalStore", "store"]
 
 
 def store(repo: Path, cfg: Any) -> RefusalStore:

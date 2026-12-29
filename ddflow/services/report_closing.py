@@ -112,6 +112,8 @@ def refused(
         if inside(r.at, r.agent)
     ]
     late = f"are recorded here only since {kept.since[:19]}"
+    if kept.dropped:
+        late += f" ({kept.dropped} older ones, of any agent, were dropped)"
     return rows, NOT_KEPT.format(since=late) if start and kept.since > start else ""
 
 
