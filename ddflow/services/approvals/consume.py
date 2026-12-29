@@ -213,19 +213,25 @@ def spend(
                 },
             )  # fmt: skip
             d = replace(d, use=used.id)
+            _SPENT_HERE.add(used.id)
     return d
 
 
+#: The ids of the uses this process spent: it alone may give one back.
+_SPENT_HERE: set[str] = set()
+
+
 def give_back(log, ask_id: str, use: str, *, why: str) -> bool:
-    """Give back ``use`` (`Decision.use`) of ``ask_id``, spent for an effect that never happened. For
-    the run that spent it, which is told its id, and only once it KNOWS that nothing happened: the
-    use is spent first, so two runs never share it and a killed one keeps it spent. The id names the
-    use, it is no secret: what a wrong return could buy is bounded by the approval's own digest (a
-    review's holds the round's number). The approval's time to be used runs on from its answer.
-    False when that use is not there (given back already) or not this agent's."""
+    """Give back ``use`` (`Decision.use`) of ``ask_id``, spent by THIS process for an effect that
+    never happened, once it KNOWS that nothing happened. The use is spent first, so two runs never
+    share it and a killed one keeps it spent. What a wrong return could buy is bounded by the
+    approval's own digest (a review's holds the round's number). The approval's time to be used runs
+    on from its answer. False when that use is not there (given back already) or not this run's."""
     with log_view(), log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
         held = row["consumed"] if row is not None else []
-        if not use or not any((c["use"], c["by"]) == (use, log.agent_id) for c in held):
+        if use not in _SPENT_HERE or not any(
+            (c["use"], c["by"]) == (use, log.agent_id) for c in held
+        ):
             return False
         log.append("ask.returned", ask_id, {"id": ask_id, "use": use, "why": why})
     return True

@@ -244,3 +244,13 @@ def test_a_return_written_by_hand_buys_no_second_review(repo, tmp_path, monkeypa
     again = _forced(repo, ask_id)
     assert again.exit == 3 and "of other state" in again.reason, again.reason
     assert seen.read_text() == asked, "no reviewer was asked again"
+
+
+def test_a_run_that_did_not_spend_a_use_cannot_give_it_back(repo, tmp_path, monkeypatch):
+    """Another process of the same agent, with the id read from the log."""
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    uses = _uses(monkeypatch)
+    _forced(repo, ask_id)
+    monkeypatch.setattr(CN, "_SPENT_HERE", set())
+    assert not CN.give_back(EventLog(repo, "bot"), ask_id, uses[0][1], why="read in the log")
+    assert _row(repo, ask_id)["used"] == 1 and _returns(repo) == 0

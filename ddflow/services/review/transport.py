@@ -82,9 +82,11 @@ def _attach_to_running(thing: Any) -> None:
 
 
 def note_answer() -> None:
-    """The reviewer this thread asked came back with something, whatever it is worth: a blank or
-    unusable answer is a review that was paid for. A failed call (no connection, a refusal, a
-    timeout, a command that fails and printed nothing) is none."""
+    """The reviewer this thread asked came back with something, whatever it is worth: a blank, cut
+    off or unusable answer is a review that was paid for. A call that brought nothing is none: no
+    connection, a server's refusal, a time limit before the first word, a command that failed and
+    printed nothing. What a failing command prints counts, its own error message too: nothing here
+    tells the two apart, and an approval in doubt stays spent."""
     if (answers := getattr(_running, "answers", None)) is not None:
         answers.append(1)
 
