@@ -123,14 +123,15 @@ def item_busy(repo: Path, item: str, wall: Callable[[], float]) -> Callable[[], 
 def run(
     wd: Watchdog,
     now: Callable[[], float],
-    stop: Callable[[str], None],
+    stop: Callable[[str], object],
     done: threading.Event,
     every_s: float = 1.0,
     busy: Callable[[], bool] | None = None,
     probe: Callable[[], str] | None = None,
 ) -> None:
     """Ask the verdict every ``every_s`` seconds until ``done`` is set; on the first verdict call
-    ``stop(kind)`` once and return.
+    ``stop(kind)`` once and return. A startup stop may answer False (a sign of life arrived while
+    it was being made): the lane is then watched on, under the other bounds.
 
     ``busy`` says the lane is blocked in a registered run of its own item (a gate, a ci run, a review): that
     is activity, not silence, so the silence clock restarts at every tick while it holds (the bound
@@ -151,5 +152,7 @@ def run(
             hold = got != "quiet"
         kind = wd.verdict(t, hold_start=hold)
         if kind:
-            stop(kind)
+            if stop(kind) is False and kind == "start":
+                wd.seen = True
+                continue
             return

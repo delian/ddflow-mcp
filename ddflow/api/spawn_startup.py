@@ -19,6 +19,7 @@ from ..services import inbox as IB
 from ..services import jobs as J
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
+from ..services.lanes import launch as LN
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.lanes import startup as SU
@@ -91,8 +92,6 @@ def _wait_exit(driver: Any, handle: Any, grace_s: float) -> Any:
 
 #: The stop's name when the startup limit fired: the one stop after which a lane may start again.
 HUNG = "watchdog-start"
-#: The same stop, when a sign of life arrived while it was being made: never started again.
-LATE = "watchdog-start-late"
 
 
 def _start_watchdog(
@@ -108,15 +107,19 @@ def _start_watchdog(
     its signal (`startup_hang` or `idle_timeout`) and the sentence goes to the end record (only if
     that stop WON). ``keep`` writes a startup hang's evidence while its processes still run."""
 
-    def fired(kind: str) -> None:
+    def fired(kind: str) -> object:
         if kind == "start":
             said = WD.detail(kind, wd.start_s) + evidence()
-            keep(said)
-            # asked again at the last moment: writing the evidence took time
-            stop(HUNG if probe() == SU.QUIET else LATE, "startup_hang", said)
-            return
+            failed = LN._Failures()  # whatever failed, the hung lane is still stopped
+            with failed:
+                keep(said)
+            for exc in failed.errors:
+                sys.stderr.write(f"spawn: hang evidence not kept: {type(exc).__name__}: {exc}\n")
+            if probe() != SU.QUIET:  # asked again: writing the evidence took time
+                return False
+            return stop(HUNG, "startup_hang", said)
         bound = wd.wall_s if kind == "wall" else wd.idle_s
-        stop(f"watchdog-{kind}", "idle_timeout", WD.detail(kind, bound) + evidence())
+        return stop(f"watchdog-{kind}", "idle_timeout", WD.detail(kind, bound) + evidence())
 
     if wd.idle_s or wd.wall_s or wd.start_s:
         threading.Thread(

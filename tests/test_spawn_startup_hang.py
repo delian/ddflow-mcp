@@ -13,6 +13,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -372,3 +373,66 @@ def test_a_stop_asked_while_a_hung_start_is_cleared_away_starts_nothing(monkeypa
     monkeypatch.setattr(SS, "_fail", lambda *a: ended.append(a[4]) or 1)
     assert SS._start_client(lanes, None) == 1
     assert len(launches) == 1 and ended == ["operator_stopped"]
+
+
+def test_a_fifo_named_like_a_log_never_blocks_the_evidence(tmp_path):
+    """The home is the client's: opening a FIFO would block the watchdog, and nothing would stop."""
+    home = tmp_path / "home"
+    home.mkdir()
+    os.mkfifo(home / "trap.log")
+    (home / "real.log").write_text("real line\n")
+    said: list[str] = []
+    t = threading.Thread(
+        target=lambda: said.append(
+            _su()
+            .keep_evidence(tmp_path, "l", pid=0, home=home, secrets=(), patterns=(), said="hung")
+            .read_text()
+        ),
+        daemon=True,
+    )
+    t.start()
+    t.join(scaled(5))
+    assert said and "real line" in said[0]
+
+
+def test_a_sign_of_life_while_the_stop_is_being_made_withdraws_it():
+    now, asked = [0.0], []
+    wd = W.Watchdog(idle_s=0, wall_s=0, start=0.0, start_s=50.0)
+
+    class Done:
+        def wait(self, every_s):
+            now[0] += every_s
+            return now[0] > 200
+
+    W.run(wd, lambda: now[0], lambda kind: bool(asked.append(kind)), Done(), every_s=10.0)
+    assert asked == ["start"] and wd.seen  # it answered False: watched on, under the other bounds
+
+
+@pytest.mark.parametrize("keep_fails", [True, False])
+def test_the_hung_lane_is_stopped_even_when_keeping_evidence_fails(keep_fails):
+    from ddflow.api import spawn_startup as ST
+
+    stops: list[str] = []
+    wd = W.Watchdog(idle_s=0, wall_s=0, start=-100.0, start_s=1.0)
+    done = threading.Event()
+
+    def keep(_said):
+        if keep_fails:
+            raise ValueError("unexpected")
+
+    def stop(why, *_a):
+        stops.append(why)
+
+    ST._start_watchdog(wd, stop, done, lambda: False, lambda: "", lambda: "quiet", keep)
+    wait_until(lambda: bool(stops), scaled(10))
+    done.set()
+    assert stops == [ST.HUNG]
+
+
+def test_pruning_a_lane_removes_its_evidence(tmp_path):
+    directory = REG.directory(tmp_path)
+    directory.mkdir(parents=True)
+    REG.write(REG.Entry(lane="gone", repo=str(tmp_path), state=REG.FAILED, ended_at=1.0))
+    (directory / "gone.hang-1.txt").write_text("x")
+    assert REG.prune(tmp_path, keep=0, now=10.0) == ["gone"]
+    assert not (directory / "gone.hang-1.txt").exists()

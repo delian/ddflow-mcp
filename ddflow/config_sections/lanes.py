@@ -112,7 +112,7 @@ class LanesConfig:
     )
     run_start_retries: int = knob(
         2,
-        doc="How many times a lane that hung at startup (`run_start_s`) is started again. Only such a hang is restarted, never a lane that showed any sign of life, so no model request or tool run is repeated. After the last try the lane ends failed, class `startup_hang`, and its item is released. 0 never restarts.",
+        doc="How many times a lane that hung at startup (`run_start_s`) is started again. Only such a hang is restarted, never a lane that showed any sign of life, so no model request or tool run is repeated. Each new start has its own `run_wall_s`. After the last try the lane ends failed, class `startup_hang`, and its item is released. 0 never restarts.",
         check=_whole,
     )
     run_wall_s: int = knob(

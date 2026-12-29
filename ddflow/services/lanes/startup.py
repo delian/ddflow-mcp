@@ -101,7 +101,7 @@ def _client_logs(home: Path) -> list[Path]:
         looked += len(files) + 1
         for name in files:
             p = Path(folder) / name
-            if name.endswith(".log") and not p.is_symlink():
+            if name.endswith(".log") and p.is_file() and not p.is_symlink():  # never a FIFO
                 try:
                     found.append((p.stat().st_mtime, p))
                 except OSError:
