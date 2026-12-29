@@ -219,14 +219,18 @@ def _told_by_name(agent: str, cfg: Config) -> bool:
 def _cannot_count(where: Path, author: str, cfg: Config) -> str:
     """Why a review started here could never clear the gate, "" when it may: the model roborev asks first
     is the author's own, or is said nowhere. A backup is asked only when the first could not answer."""
-    routes = ROUTES.configured(where) if author else ROUTES.Routes()
+    if not author:
+        return ""
+    routes = ROUTES.configured(where)
     if routes.unread:
         return f"the roborev configuration {routes.unread}, so who reviews could not be told"
     own = [m for m in routes.first or routes.models if _is_own(m, author, cfg)]
     if own and len(own) == len(routes.first or own):  # with no first model named, one own is enough
         return f"{author}, the author's own model, is the one roborev asks first here"
-    asked = routes.first_agents or routes.agents
-    if not routes.first and asked and not any(_told_by_name(a, cfg) for a in asked):
+    asked = routes.first_agents
+    if not asked:
+        return "no configuration says which agent reviews first here"
+    if not routes.first and not any(_told_by_name(a, cfg) for a in asked):
         return f"no configuration says which model {', '.join(sorted(asked))} reviews with"
     return ""
 

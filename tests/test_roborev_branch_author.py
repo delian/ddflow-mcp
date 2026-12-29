@@ -143,6 +143,35 @@ def test_what_a_backup_is_does_not_say_what_the_first_agent_asks(lane, capsys, b
     assert "no configuration says which model kilo reviews with" in said, said
 
 
+@pytest.fixture
+def store(tmp_path):
+    """Writes the ``config.toml`` of roborev's own store."""
+    folder = tmp_path / "store"
+    folder.mkdir(exist_ok=True)
+    return lambda text: (folder / "config.toml").write_text(text, encoding="utf-8")
+
+
+def test_the_repositorys_model_comes_before_the_stores_default(lane, capsys, store):
+    store(f'default_agent = "kilo"\ndefault_model = "{OTHER}"\n')
+    code, calls = lane([SERVED], SERVED)
+    assert code == 2 and "review --since" not in calls, calls
+    assert "nothing was sent" in capsys.readouterr().out
+
+
+def test_the_stores_default_answers_where_the_repository_names_no_model(lane, capsys, store):
+    store(f'default_model = "{OTHER}"\n')
+    code, calls = lane([], OTHER)
+    assert code == 0 and "review --since" in calls, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra", ["", 'backup_agent = "codex"'], ids=["none", "backup"])
+def test_nothing_is_sent_where_no_first_agent_is_named(lane, capsys, extra):
+    code, calls = lane([], "", agent="", extra=extra)
+    said = capsys.readouterr().out
+    assert code == 2 and "review --since" not in calls, calls
+    assert "nothing was sent" in said and "which agent" in said, said
+
+
 def test_nothing_is_sent_while_the_configuration_cannot_be_read(lane, capsys):
     """Its result would count for nothing: who reviewed could not be told."""
     code, calls = lane(['broken" = '], OTHER)

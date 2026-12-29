@@ -90,15 +90,15 @@ def configured(where: Path) -> Routes:
         except (OSError, ValueError) as e:
             out.unread = f"{path.name} could not be read ({type(e).__name__})"
             continue
+        named: dict[str, set[str]] = {"agent": set(), "model": set()}  # this file's, no backup
         for kind, value, backup in _named(table):
-            if kind == "agent":
-                out.agents.add(_agent(value))
-                if not backup:
-                    out.first_agents.add(_agent(value))
-            else:
-                out.models.add(value.lower())
-                if not backup:
-                    out.first.add(value.lower())
+            one = _agent(value) if kind == "agent" else value.lower()
+            (out.agents if kind == "agent" else out.models).add(one)
+            if not backup:
+                named[kind].add(one)
+        # the repository's file is read first, and what it names overrides the store's default
+        out.first = out.first or named["model"]
+        out.first_agents = out.first_agents or named["agent"]
     return out
 
 
