@@ -36,11 +36,11 @@ def lane(tmp_path, monkeypatch):
         code = RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "20", *more])
         return code, log.read_text(encoding="utf-8") if log.exists() else ""
 
-    def item_held_by(holder: str) -> None:
+    def item_held_by(holder: str, item: str = "T1") -> None:
         events = EventLog(repo, holder)
-        events.append("task.added", "T1", {"title": "t", "phase": "", "needs": [], "globs": []})
+        events.append("task.added", item, {"title": "t", "phase": "", "needs": [], "globs": []})
         lease = {"holder": holder, "worktree": str(repo), "branch": "work", "ttl_s": 5400}
-        events.append("lease.acquired", "T1", {**lease, "at": CLOCK.wall(), "globs": []})
+        events.append("lease.acquired", item, {**lease, "at": CLOCK.wall(), "globs": []})
 
     review.item_held_by = item_held_by
     return review
@@ -65,6 +65,7 @@ def test_nor_where_another_model_is_only_the_backup(lane, capsys):
         ([OTHER, SERVED], SERVED, ()),  # the backup ran
         ([SERVED, OTHER], SERVED, ("--job", "7")),
         ([SERVED], "", ("--job", "7")),  # its record names the agent and no model
+        ([OTHER, SERVED], "", ("--job", "7")),  # which of the two ran is not known
     ],
 )
 def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
@@ -101,6 +102,22 @@ def test_a_configured_family_keeps_the_declared_model_that_is_of_it(
     said = capsys.readouterr().out
     assert (code, "nothing was sent" in said) == ((2, True) if own else (0, False)), said
     assert ("review --since" in calls) is not own
+
+
+def test_a_review_that_exists_is_collected_whatever_is_configured_now(lane, capsys, monkeypatch):
+    """Another model made it before roborev was configured with the author's: nothing new is sent."""
+    monkeypatch.setattr(RB, "_reusable_job", lambda *a: 7)
+    code, calls = lane([SERVED], OTHER)
+    said = capsys.readouterr().out
+    assert code == 0 and "review --since" not in calls and f"--model {OTHER}" in said, said
+
+
+def test_two_holders_of_one_tree_name_no_author(lane, capsys, monkeypatch):
+    monkeypatch.delenv("DDFLOW_AGENT")
+    lane.item_held_by("lane-1")
+    lane.item_held_by("lane-2", "T2")
+    code, _calls = lane([SERVED], SERVED)
+    assert code == 0 and "record: ddflow gate record" in capsys.readouterr().out
 
 
 def test_with_no_author_known_nothing_is_judged(lane, capsys, monkeypatch):

@@ -176,12 +176,17 @@ _INSTEAD = (
 
 
 def _holder(state: State, repo: Path, where: Path) -> str:
-    """Who works in the tree ``where``: the holder of the item it was made for, "" for none."""
-    for it in state.items.values():
-        tree = W.load_path(repo, it.worktree) if it.worktree and it.lease is not None else None
-        if tree is not None and it.lease is not None and tree.resolve() == where:
-            return it.lease.holder
-    return ""
+    """Who works in the tree ``where``: the holder of the items it is of, "" for none or for several."""
+    found = {
+        it.lease.holder
+        for it in state.items.values()
+        if it.worktree and it.lease is not None and _is_tree(W.load_path(repo, it.worktree), where)
+    }
+    return found.pop() if len(found) == 1 else ""
+
+
+def _is_tree(tree: Path | None, where: Path) -> bool:
+    return tree is not None and tree.resolve() == where
 
 
 def _author(where: Path, cfg: Config) -> str:
@@ -210,16 +215,23 @@ def _only_author(where: Path, author: str, cfg: Config) -> bool:
 
 
 def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
-    """``r``, or no verdict at all when the author's own model gave it. A job that names only its agent
-    ran a configured model: the author's, where that is the one asked first."""
+    """``r``, or no verdict at all when the author's own model gave it, or may have: a job whose record
+    names only its agent ran one of the configured models, and which is not known."""
     if not author or not r.reviewer or r.outcome == "unavailable":
         return r
-    agent_only = ROUTES._agent(r.reviewer) in ROUTES.configured(where).agents
-    if not is_author_model(r.reviewer, author, cfg.agent.families) and not (
-        agent_only and _only_author(where, author, cfg)
-    ):
+    own = is_author_model(r.reviewer, author, cfg.agent.families)
+    routes = ROUTES.configured(where)
+    unsaid = ROUTES._agent(r.reviewer) in routes.agents and any(
+        is_author_model(m, author, cfg.agent.families) for m in routes.models
+    )
+    if not own and not unsaid:
         return r
-    why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
+    ran = (
+        f"{r.reviewer}, the author's own model"
+        if own
+        else f"{r.reviewer}, whose record names no model, and one of its configured models is the author's own"
+    )
+    why = f"roborev reviewed with {ran}: {_INSTEAD}"
     return replace(r, outcome="unavailable", reason=why, reviewer="")
 
 
@@ -227,12 +239,6 @@ def run(where: Path, base: str, wait_s: int, author: str = "", cfg: Config | Non
     exe = shutil.which("roborev")
     if not exe:
         return Result("unavailable", "roborev is not on PATH")
-    if author and _only_author(where, author, cfg or Config()):
-        return Result(
-            "unavailable",
-            f"nothing was sent: {author}, the author's own model, is the one roborev asks first "
-            f"here, and {_INSTEAD}",
-        )
     head = _git(where, "rev-parse", "HEAD")
     mb = _git(where, "merge-base", base, "HEAD")
     if not head or not mb:
@@ -247,6 +253,12 @@ def run(where: Path, base: str, wait_s: int, author: str = "", cfg: Config | Non
             )
         job = _reusable_job(jobs, head, mb)
         if job is None:
+            if author and _only_author(where, author, cfg or Config()):
+                return Result(
+                    "unavailable",
+                    f"nothing was sent: {author}, the author's own model, is the one roborev asks first "
+                    f"here, and {_INSTEAD}",
+                )
             q = proc.capture([exe, "review", "--since", mb], cwd=where, timeout=RR._TIMEOUT_S)
             if q.error is not None or q.returncode != 0:
                 why = q.error or (q.stderr or q.stdout).strip()[-200:] or f"exit {q.returncode}"
