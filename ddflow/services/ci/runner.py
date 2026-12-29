@@ -25,6 +25,7 @@ from ..pins import pin_files
 from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
+from . import conditions as CD
 from . import guards as GD
 from . import static_preflight as SP
 from . import tree_guards as TG
@@ -342,6 +343,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             for_item=for_item,
         )
         facts["scope"] = _run_scope(override, planned[1])
+        CD.bind(planned[1], facts)
         return planned
 
     left = SP.Left(budget)

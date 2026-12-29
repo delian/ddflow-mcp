@@ -1,0 +1,69 @@
+"""What a `ci run` ran under (TS-fullrun-conditions): the interpreter of the tree's venv, the
+host's load before and after, and the wall and CPU seconds of each stage.
+
+Kept in the run record (`ci_run`), passing runs included: two runs whose cost differs can then be
+compared. A figure that cannot be read is left out, never guessed.
+
+Ports and adapters: the load through `infra.signals.HostSignals` (as the worker count reads it),
+the venv's file through `adapters.fsio`; the stage cost is what the command runner measured.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from ...adapters import fsio
+from ...adapters.env import DEFAULT as ENV
+from ...infra import signals as S
+
+_VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
+
+
+def python_of(tree: Path | None) -> str:
+    """The version of the interpreter of ``tree``'s venv -- `.venv`, or where
+    `UV_PROJECT_ENVIRONMENT` says `uv run` puts it -- or ""."""
+    if tree is None:
+        return ""
+    venv = ENV.get("UV_PROJECT_ENVIRONMENT") or ".venv"  # absolute stays as given
+    try:
+        text = fsio.read_text(Path(tree) / venv / "pyvenv.cfg", encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    found = _VERSION.search(text)
+    return found[1] if found else ""
+
+
+def load(source: Any = None) -> float | None:
+    """The one-minute load average of the host per core, or None when it cannot be read."""
+    per_core = (source or S.HostSignals()).sample().get("load")
+    return None if per_core is None else round(per_core, 3)
+
+
+def bind(scope: Any, facts: dict[str, Any]) -> None:
+    """Have what is noted on ``scope`` land in the run record ``facts``."""
+    if scope is not None:
+        scope.conditions = facts.setdefault("conditions", {})
+
+
+def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> None:
+    """Note on ``scope`` the interpreter the tree has, and the load: before the run (no ``run``),
+    or after ``stage``, with what its ``run`` cost. Without a scope there is nowhere to note it."""
+    if scope is None:
+        return
+    got = getattr(scope, "conditions", None)
+    if got is None:
+        got = scope.conditions = {}
+    if version := python_of(tree):
+        got["python"] = version
+    if (now := load()) is not None:
+        got["load_per_core_start" if run is None else "load_per_core_end"] = now
+    if run is None:
+        return
+    cost: dict[str, Any] = {"wall_s": round(run.elapsed_s, 1)}
+    used = getattr(run, "resources", None)
+    for figure in ("cpu_user_s", "cpu_sys_s"):
+        if (seconds := getattr(used, figure, None)) is not None:
+            cost[figure] = seconds
+    got.setdefault("stages", {})[stage] = cost
