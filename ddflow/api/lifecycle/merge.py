@@ -322,7 +322,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
     if unproved is not None:
         return unproved
-    OC.load_rest(repo)  # the landing may replace the code this process runs
+    OC.load_rest(repo, on_progress)  # the landing may replace the code this process runs
     landing = _land_in_turn(
         partial(_land, judged=judged, say=on_progress), repo, cfg, log, it, wt, proof, message, branch_head, renew,
         on_progress=on_progress, borrowed=borrowed,

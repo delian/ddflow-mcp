@@ -49,15 +49,18 @@ def _copy(tmp_path_factory) -> Path:
     return at
 
 
+def _run(code: str, repo: Path, *args: str):
+    """``code`` in a process that runs the ddflow of ``repo``."""
+    env = {"PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"}
+    words = [sys.executable, "-P", "-c", code, str(repo), *args]
+    return subprocess.run(words, env=env, capture_output=True, text=True, timeout=120, check=False)
+
+
 @pytest.mark.parametrize(("how", "ends"), [("loaded", 0), ("as before", 1)])
 def test_the_rest_of_a_merge_runs_on_the_code_it_began_with(_copy, tmp_path, how, ends):
     repo = tmp_path / "repo"
     shutil.copytree(_copy, repo)
-    done = subprocess.run(
-        [sys.executable, "-P", "-c", LANDING, str(repo), how],
-        env={"PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"},
-        capture_output=True, text=True, timeout=120, check=False,
-    )  # fmt: skip
+    done = _run(LANDING, repo, how)
     assert done.returncode == ends, done.stderr[-800:]
     assert ("finished" in done.stdout) is (ends == 0)
     assert ends == 0 or "a file of the other version" in done.stderr
@@ -67,7 +70,9 @@ def test_a_merge_loads_the_rest_before_it_lands(project, monkeypatch):  # noqa: 
     _claimed(project, "off", {"pkg/mod.py": "A = 2\n"})
     module = sys.modules["ddflow.api.lifecycle.merge"]
     order, real = [], module._land_in_turn
-    monkeypatch.setattr(_own_code(), "load_rest", lambda repo: order.append(("load", Path(repo))))
+    monkeypatch.setattr(
+        _own_code(), "load_rest", lambda repo, _say: order.append(("load", Path(repo))) or []
+    )
     monkeypatch.setattr(
         module, "_land_in_turn", lambda *a, **k: order.append(("land", None)) or real(*a, **k)
     )
@@ -80,17 +85,44 @@ def test_a_merge_loads_the_rest_before_it_lands(project, monkeypatch):  # noqa: 
 def test_a_project_that_is_not_ddflow_loads_nothing(tmp_path, monkeypatch):
     OC = _own_code()
     monkeypatch.setattr(OC.importlib, "import_module", lambda n: pytest.fail(f"loaded {n}"))
-    assert OC.load_rest(tmp_path) == 0
+    assert OC.load_rest(tmp_path) == []
 
 
-def test_a_module_that_cannot_be_loaded_stops_no_merge(monkeypatch):
-    """It could not have been loaded after the landing either."""
+BROKEN = """
+import sys
+from pathlib import Path
+from ddflow.services import own_code as OC
+repo = Path(sys.argv[1])
+at = repo / "ddflow" / "services" / "eventcommit.py"
+text = at.read_text()
+at.write_text("import ddflow.services.never_there\\n")
+said = []
+out = OC.load_rest(repo, said.append)
+at.write_text(text)  # the landing repairs it
+print("SAID", out, said)
+try:
+    import ddflow.services.eventcommit
+    print("the repaired file was loaded")
+except ImportError as exc:
+    print("STAYED OUT", exc)
+"""
 
-    def broken(name):
-        raise SystemExit(name)
 
-    OC = _own_code()
-    names = ["ddflow.services.never_there", "ddflow.services.nor_this"]
-    monkeypatch.setattr(OC, "_modules", lambda: names)
-    monkeypatch.setattr(OC.importlib, "import_module", broken)
-    assert OC.load_rest(ROOT) == 0
+def test_a_module_the_landing_repairs_is_not_loaded_from_it(_copy, tmp_path):
+    """It is of the other version, however it loads. The merge goes on: it may be the repair."""
+    repo = tmp_path / "repo"
+    shutil.copytree(_copy, repo)
+    done = _run(BROKEN, repo)
+    assert done.returncode == 0, done.stderr[-800:]
+    assert "STAYED OUT" in done.stdout and "was loaded" not in done.stdout, done.stdout
+    said = done.stdout.partition("SAID ")[2].splitlines()[0]
+    assert "ddflow.services.eventcommit" in said and "never_there" in said
+
+
+def test_the_merge_says_what_it_could_not_load_and_lands(project, monkeypatch):  # noqa: F811
+    _claimed(project, "off", {"pkg/mod.py": "A = 2\n"})
+    monkeypatch.setattr(
+        _own_code(), "load_rest", lambda _repo, say: say("NOTE: a module is broken")
+    )
+    out, said, _before = _merge(project)
+    assert out.exit == 0 and "NOTE: a module is broken" in said, (out.reason, said)
