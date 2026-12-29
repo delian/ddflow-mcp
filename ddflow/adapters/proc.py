@@ -207,8 +207,31 @@ def tree_states(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[s
 
 
 #: /proc/net/tcp: the state code of an established connection, and how an IPv4 address is written
-#: in the IPv6 table (the two ends of one dual-stack connection must compare equal).
-_ESTABLISHED, _V4_IN_V6 = "01", "0000000000000000FFFF0000"
+#: in the IPv6 table on a little- and a big-endian host (the two ends of one dual-stack connection
+#: must compare equal).
+_ESTABLISHED = "01"
+_V4_IN_V6 = ("0000000000000000FFFF0000", "00000000000000000000FFFF")
+
+
+def _plain(address: str) -> str:
+    """``address:port`` with an IPv4-mapped IPv6 address written as the IPv4 one."""
+    for prefix in _V4_IN_V6:
+        address = address.removeprefix(prefix)
+    return address
+
+
+def _one_network(pids: list[int], procfs: Path) -> bool:
+    """Every live process of ``pids`` is in the first one's network namespace: only its tables are
+    read. One that cannot be told is not."""
+    seen: set[str] = set()
+    for p in pids:
+        try:
+            seen.add(str((procfs / str(p) / "ns" / "net").readlink()))
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # gone
+        except OSError:
+            return False
+    return len(seen) <= 1
 
 
 def _socket_inodes(pid: int, procfs: Path) -> set[str] | None:
@@ -232,12 +255,16 @@ def _socket_inodes(pid: int, procfs: Path) -> set[str] | None:
 def tree_connections(pid: int, *, procfs: Path = Path("/proc")) -> list[int] | None:
     """The remote ports of the established TCP connections that LEAVE the process tree rooted at
     ``pid`` (a pair with both ends inside it is not one), sorted; None when that cannot be read
-    (no procfs, another user's process): unknown, never "none"."""
+    (no procfs, another user's process, a process in another network namespace): unknown, never
+    "none"."""
     found = _descendants(pid, procfs) if pid > 0 else None
     if found is None or process_stat(pid, procfs) is None:
         return None
+    tree = [int(pid), *(c for c, _ in found)]
+    if not _one_network(tree, procfs):
+        return None
     mine: set[str] = set()
-    for p in [int(pid), *(c for c, _ in found)]:
+    for p in tree:
         got = _socket_inodes(p, procfs)
         if got is None:
             return None
@@ -257,7 +284,7 @@ def tree_connections(pid: int, *, procfs: Path = Path("/proc")) -> list[int] | N
                 case [_, local, remote, state, _, _, _, _, _, inode, *_] if (
                     state == _ESTABLISHED and inode in mine
                 ):
-                    ends.append((local.replace(_V4_IN_V6, ""), remote.replace(_V4_IN_V6, "")))
+                    ends.append((_plain(local), _plain(remote)))
     local = {a for a, _ in ends}
     return sorted(int(b.rsplit(":", 1)[1], 16) for _, b in ends if b not in local)
 

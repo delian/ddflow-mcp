@@ -50,7 +50,7 @@ log = os.path.join(os.environ["HOME"], ".local", "share", "client", "log")
 os.makedirs(log, exist_ok=True)
 keys = " ".join(v for v in os.environ.values() if v.startswith("sk-test"))
 with open(os.path.join(log, "client.log"), "a") as f:
-    f.write("filler\\n" * 20000 + "client start %d: waiting for the config, key " % n + keys + "\\n")
+    f.write("filler\\n" * 300000 + "client start %d: waiting for the config, key " % n + keys + "\\n")
 if "{mode}" == "tool":
     sys.stdout.write(json.dumps({{"type": "system", "session_id": "s-1"}}) + "\\n")
     sys.stdout.write(json.dumps({{"type": "tool", "name": "Read"}}) + "\\n")
@@ -135,7 +135,7 @@ def test_a_client_that_always_hangs_is_restarted_then_ends_failed_with_evidence(
         assert " claude state " in text and "wchan " in text  # the process tree and its wait states
         assert "waiting for the config" in text  # the client's own log ...
         assert SECRET not in text  # ... redacted
-        assert f.stat().st_size < 200_000  # ... and bounded (the log is 140 kB)
+        assert f.stat().st_size < 40_000  # ... and bounded (the log is 2 MB)
         assert f.stat().st_mode & 0o077 == 0
 
 
@@ -283,3 +283,92 @@ def test_evidence_never_overwrites_an_earlier_hang(tmp_path):
         tmp_path, "lane-a", pid=0, home=tmp_path / "home", secrets=(), patterns=(), said="hung"
     )
     assert got.name == "lane-a.hang-3.txt" and earlier.read_text() == "earlier"
+
+
+def _fake_proc(root: Path, namespaces: dict[int, str], rows: dict[str, list[str]]) -> Path:
+    """A procfs of a root process (the first pid) and its children, each with one socket whose
+    inode is its pid; ``rows`` are the root's tcp tables as (local, remote, inode)."""
+    top = next(iter(namespaces))
+    for pid, ns in namespaces.items():
+        d = root / str(pid)
+        (d / "fd").mkdir(parents=True)
+        (d / "ns").mkdir()
+        (d / "ns" / "net").symlink_to(ns)
+        (d / "fd" / "3").symlink_to(f"socket:[{pid}]")
+        ppid = 1 if pid == top else top
+        (d / "stat").write_text(f"{pid} (c) S {ppid} " + " ".join("0" for _ in range(20)))
+    (root / str(top) / "net").mkdir()
+    for table, got in rows.items():
+        lines = ["header"]
+        lines += [f"0: {a} {b} 01 0:0 0:0 0 0 0 {inode} 1" for a, b, inode in got]
+        (root / str(top) / "net" / table).write_text("\n".join(lines) + "\n")
+    return root
+
+
+def test_a_process_in_another_network_namespace_makes_the_answer_unknown(tmp_path):
+    """Its sockets are in a table that is not read: "none" would restart a lane with a request out."""
+    proc = _fake_proc(tmp_path, {10: "net:[1]", 11: "net:[2]"}, {"tcp": []})
+    assert P.tree_connections(10, procfs=proc) is None
+    assert P.tree_connections(0, procfs=proc) is None
+
+
+@pytest.mark.parametrize("mapped", ["0000000000000000FFFF0000", "00000000000000000000FFFF"])
+def test_the_two_ends_of_a_dual_stack_pair_match_on_either_byte_order(tmp_path, mapped):
+    v4 = "0100007F"
+    proc = _fake_proc(
+        tmp_path,
+        {10: "net:[1]", 11: "net:[1]"},
+        {"tcp": [(f"{v4}:1000", f"{v4}:2000", "10")],
+         "tcp6": [(f"{mapped}{v4}:2000", f"{mapped}{v4}:1000", "11")]},
+    )  # fmt: skip
+    assert P.tree_connections(10, procfs=proc) == []
+
+
+def _watch(busy=None, probe=None, ticks=30, start_s=50.0, on=None):
+    """Drive ``W.run`` on a fake clock, one tick per 10 s; the stops it made."""
+    now, stops = [0.0], []
+    wd = W.Watchdog(idle_s=0, wall_s=0, start=0.0, start_s=start_s)
+
+    class Done:
+        n = 0
+
+        def wait(self, every_s):
+            self.n += 1
+            now[0] += every_s
+            return self.n > ticks
+
+    W.run(wd, lambda: now[0], stops.append, Done(), every_s=10.0, busy=busy,
+          probe=(lambda: probe(wd, now[0])) if probe else None)  # fmt: skip
+    return stops
+
+
+def test_a_run_that_was_in_flight_is_a_sign_of_life_after_it_ends():
+    ticks = iter(range(100))
+    assert _watch(busy=lambda: next(ticks) < 20, probe=lambda _wd, _t: "quiet") == []
+
+
+def test_an_event_that_arrives_while_the_probe_runs_is_not_forgotten():
+    def probe(wd, now):
+        wd.touch(now, "started")
+        return "quiet"
+
+    assert _watch(probe=probe) == []
+
+
+def test_a_stop_asked_while_a_hung_start_is_cleared_away_starts_nothing(monkeypatch):
+    from ddflow.api import spawn_supervise as SS
+
+    launches, ended = [], []
+    lanes = SimpleNamespace(
+        repo=Path("."), e=SimpleNamespace(lane="l", item="X-1"), t=None, asked=[], evidence=[],
+        cfg=SimpleNamespace(lanes=SimpleNamespace(run_start_retries=2)),
+        log=SimpleNamespace(append=lambda *a: None),
+        run=lambda _r: SimpleNamespace(hung=True),
+    )  # fmt: skip
+    monkeypatch.setattr(SS.LN, "launch", lambda _req: launches.append(1) or object())
+    monkeypatch.setattr(SS, "_dispose", lambda *a: lanes.asked.append(1))  # the stop arrives here
+    monkeypatch.setattr(SS.REG, "stop_requested", lambda *a: False)
+    monkeypatch.setattr(SS.REG, "update", lambda *a, **k: None)
+    monkeypatch.setattr(SS, "_fail", lambda *a: ended.append(a[4]) or 1)
+    assert SS._start_client(lanes, None) == 1
+    assert len(launches) == 1 and ended == ["operator_stopped"]

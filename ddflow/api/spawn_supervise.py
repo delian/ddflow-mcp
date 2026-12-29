@@ -272,6 +272,9 @@ def _start_client(lanes: _Lane, req: LN.Request) -> tuple[Any, _Attempt, int, bo
         log.append("session.note", e.item, {"text": note, "item": e.item, "source": LN.NOTE_SOURCE})
         REG.update(repo, e.lane, detail=f"hung at startup {starts} time(s): starting it again")
         _dispose(repo, e, lanes.t, r)
+        if lanes.asked or REG.stop_requested(repo, e.lane):  # asked while it was cleared away
+            why = f"stopped before a restart; {_hang_detail(lanes, starts)}"
+            return _fail(repo, e, log, cfg, "operator_stopped", why)
 
 
 def _failed_start(repo: Path, e: Any, lanes: _Lane, starts: int, left: str) -> int:

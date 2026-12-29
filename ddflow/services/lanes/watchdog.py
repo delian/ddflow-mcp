@@ -144,10 +144,11 @@ def run(
         hold = False
         if busy is not None and (wd.idle_s or wd.start_s) and busy():
             wd.touch(t)
-            hold = True
+            wd.seen = hold = True  # its item's own run: a sign of life, also once it ended
         if not hold and probe is not None and wd.starting(t):
             got = probe()
-            wd.seen, hold = got == "seen", got != "quiet"
+            wd.seen = wd.seen or got == "seen"  # an event may have arrived meanwhile
+            hold = got != "quiet"
         kind = wd.verdict(t, hold_start=hold)
         if kind:
             stop(kind)
