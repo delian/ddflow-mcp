@@ -450,6 +450,8 @@ def test_the_global_options_are_left_out_of_a_line_and_nothing_else():
     assert _typed(["--repo", "-x", "report"]) == "ddflow --repo -x report"
     assert _after(["--repo", "-x", "report"], "--repo") == ""
     assert _after(["--repo=/p", "nope"], "--repo") == "/p"
+    ended = ["--json", "claim", "T1", "--", "--repo", "prod"]  # after `--` nothing is an option
+    assert _typed(ended) == "ddflow claim T1 -- --repo prod" and _after(ended, "--repo") == ""
 
 
 def test_a_command_is_redacted_before_it_is_kept(repo):

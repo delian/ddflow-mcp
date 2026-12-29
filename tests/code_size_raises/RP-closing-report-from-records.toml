@@ -1,2 +1,2 @@
-bytes = 26716
+bytes = 27004
 reason = "the closing report of a lane from the records: gate history, silent reviewers, refusals, approvals and matched bugs (services/report_closing.py)"

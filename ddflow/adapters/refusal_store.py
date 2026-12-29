@@ -75,8 +75,9 @@ class LocalRefusals:
         self._missed = self.path.with_suffix(".missed")
 
     def begin(self) -> None:
-        if not self._headed():
-            self._append([], _now())
+        with contextlib.suppress(OSError):  # there, but not readable now: it stays as it is
+            if not self._headed():
+                self._append([], _now())
 
     def add(self, refusal: Refusal) -> None:
         self._append([asdict(refusal)], refusal.at)
@@ -86,7 +87,7 @@ class LocalRefusals:
         try:
             with self.path.open("rb") as f:
                 return f.readline().endswith(b"\n")
-        except OSError:
+        except FileNotFoundError:
             return False
 
     def _open_ended(self) -> bool:

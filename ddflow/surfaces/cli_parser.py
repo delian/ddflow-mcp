@@ -254,6 +254,9 @@ def _typed(argv: list[str]) -> str:
     that names nothing on, all of it is left: that is what was wrong with the line."""
     words, i = [], 0
     while i < len(argv):
+        if argv[i] == "--":  # what follows is no option
+            words += argv[i:]
+            break
         if argv[i] in ("--repo", "--agent"):
             if i + 1 == len(argv) or argv[i + 1].startswith("-"):
                 words += argv[i:]
@@ -277,6 +280,8 @@ def _why(said: str, printed: str) -> str:
 def _after(argv: list[str], flag: str) -> str:
     """The value of a global option on a line that did not parse; "" when it is not there."""
     for i, word in enumerate(argv):
+        if word == "--":  # what follows is no option
+            break
         if word == flag and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
             return argv[i + 1]
         if word.startswith(f"{flag}="):

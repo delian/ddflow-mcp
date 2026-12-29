@@ -81,6 +81,24 @@ def test_a_first_line_that_was_cut_is_counted_when_the_file_is_begun_again(tmp_p
     assert list(kept.rows) == [_row(1)] and kept.unread == 1
 
 
+def test_a_file_that_cannot_be_read_for_a_moment_is_not_written_anew(tmp_path, monkeypatch):
+    store = LocalRefusals(tmp_path)
+    store.add(_row(1))
+    real = Path.open
+
+    def no_reading(self, mode="r", *args, **kw):
+        if self == store.path and mode == "rb":
+            raise OSError("too many open files")
+        return real(self, mode, *args, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", no_reading)
+        store.add(_row(2))
+        store.begin()
+    kept = store.read()
+    assert list(kept.rows) == [_row(1)] and kept.unread == 1
+
+
 def test_a_writer_that_gave_up_on_the_lock_leaves_a_count(tmp_path, monkeypatch):
     monkeypatch.setattr(RS, "LOCK_WAIT_S", 0.0)
     store = LocalRefusals(tmp_path)
