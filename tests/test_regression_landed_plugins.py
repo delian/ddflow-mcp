@@ -16,6 +16,7 @@ from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED
 from test_landed_later_test import TEST, _fix_then, _write
 
 from ddflow import api
+from ddflow.adapters import fs as FS
 from ddflow.services.gates import support_files
 
 CONFTEST = (
@@ -98,8 +99,22 @@ def test_a_plugin_is_found_wherever_it_lies(tmp_path):
         "tests/test_f.py": "",
     }
     _write(tmp_path, {**files, ".venv/tests/mine.py": "", "tests/other.py": "", "src/mine.py": ""})
+    (tmp_path / "tests" / "deep" / "mine.py").mkdir(
+        parents=True
+    )  # a folder of that name is no file
     placed = support_files(tmp_path, ["tests/test_f.py"], lambda rel: "tests/" in rel)
     assert placed == sorted(files)
+
+
+def test_the_tree_is_walked_once_however_many_plugins_are_named(tmp_path, monkeypatch):
+    names = ", ".join(f"'p{n}'" for n in range(6))
+    text = f"pytest_plugins = [{names}]\n"
+    _write(tmp_path, {f"tests/{'a/' * n}conftest.py": text for n in range(4)})
+    _write(tmp_path, {"tests/a/a/a/test_f.py": "", "tests/p5.py": ""})
+    walks, real = [], FS.walk
+    monkeypatch.setattr(FS, "walk", lambda top, **k: walks.append(top) or real(top, **k))
+    placed = support_files(tmp_path, ["tests/a/a/a/test_f.py"], lambda rel: True)
+    assert "tests/p5.py" in placed and walks == [tmp_path]
 
 
 def test_a_module_a_test_loads_by_name_stays_that_of_the_old_commit():

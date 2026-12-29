@@ -15,7 +15,8 @@ named files placed alone. What was placed, and from which commit, is in the evid
 A run in which no test ran settles nothing: it is `could-not-run`, never a pass and never a failure.
 
 Ports and adapters: no new port and no new adapter. This services module decides which files go on the
-trees; it copies them through ``infra.fsio``. The scratch trees are ``services.ci.merge_tree``'s (the git
+trees; it looks for them through ``adapters.fs`` and
+copies them through ``infra.fsio``. The scratch trees are ``services.ci.merge_tree``'s (the git
 port) and the runs are ``runner.run_command_gate``'s (the process port), both handed in by `mutation`.
 """
 
@@ -26,6 +27,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ...adapters import fs as FS
 from ...infra import fsio
 from ..testreach import imports
 from .regression_run import not_a_failure
@@ -63,29 +65,41 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
                     yield str(found)
 
 
-def _plugins(tree: Path, rel: str) -> Iterator[str]:
-    """The files of the pytest plugins ``rel`` names as text in `pytest_plugins`, however it builds the
-    value. Where they lie depends on what it does to ``sys.path``, so every file of the name counts,
-    anywhere in the tree but in hidden folders: one too many is the same on both trees."""
+def _plugin_names(tree: Path, rel: str) -> set[str]:
+    """The pytest plugins ``rel`` names as text in `pytest_plugins`, however it builds the value."""
     try:
         nodes = list(ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))))
     except (OSError, SyntaxError, ValueError):
-        return
+        return set()
     names: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
                 texts = (n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant))
-                names |= {t for t in texts if isinstance(t, str)}
-    for name in sorted(names):
-        parts = name.split(".")
-        if all(part.isidentifier() for part in parts):
-            for pattern in ("/".join(parts) + ".py", "/".join([*parts, "__init__.py"])):
-                for found in sorted(tree.rglob(pattern)):
-                    where = found.relative_to(tree)
-                    if not any(part.startswith(".") for part in where.parts):
-                        yield where.as_posix()
+                names |= {t for t in texts if isinstance(t, str) and t}
+    return names
+
+
+def _modules(tree: Path) -> dict[str, str]:
+    """Each Python file of ``tree`` with its dotted path, a package's by the package. One walk, not into
+    hidden folders (git's own, an environment); a folder that cannot be read has none."""
+    found = {}
+    for folder, below, files in FS.walk(tree):
+        below[:] = [name for name in below if not name.startswith(".")]
+        for name in files:
+            if name.endswith(".py"):
+                rel = (Path(folder) / name).relative_to(tree)
+                module = rel.parent if name == "__init__.py" else rel.with_suffix("")
+                found[rel.as_posix()] = ".".join(module.parts)
+    return found
+
+
+def _named(modules: dict[str, str], plugins: set[str]) -> list[str]:
+    """The files that may be one of ``plugins``: any whose path ends in the name. Where a plugin lies
+    depends on what the conftest does to ``sys.path``; one file too many is the same on both trees."""
+    ends = tuple(f".{name}" for name in plugins)
+    return [rel for rel, module in modules.items() if f".{module}".endswith(ends)]
 
 
 def _around(tree: Path, rel: str) -> Iterator[str]:
@@ -102,12 +116,16 @@ def _around(tree: Path, rel: str) -> Iterator[str]:
 
 def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bool]) -> list[str]:
     """The files of ``tree`` the test files ``tests`` run with: what is loaded before them, what they
-    import or name as a pytest plugin among the test files, and the same again for each of those. Never a file of the project's own
-    code: placing one would bring a later repair to both trees."""
+    import or name as a pytest plugin among the test files, and the same again for each of those. Never
+    a file of the project's own code: placing one would bring a later repair to both trees."""
     seen, todo = set(tests), list(tests)
+    modules: dict[str, str] = {}
     while todo:
         rel = todo.pop()
-        for found in (*_around(tree, rel), *_imported(tree, rel), *_plugins(tree, rel)):
+        if plugins := _plugin_names(tree, rel):
+            modules = modules or _modules(tree)
+        by_text = _named(modules, plugins) if plugins else []
+        for found in (*_around(tree, rel), *_imported(tree, rel), *by_text):
             if found not in seen and is_test_file(found):
                 seen.add(found)
                 todo.append(found)
