@@ -71,7 +71,7 @@ class Entry:
     ended_at: float = 0.0
     detail: str = ""  #: why it failed, or how it ended (one line)
     session: str = ""  #: the agent session a resume re-invokes ("" = a fresh run)
-    task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
+    task: str = ""  #: the caller's ``--task``: ends a fresh prompt, is a resume's whole prompt
     harness: str = ""  #: the harness the lane started on (a resume must stay on it)
     resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
     guard: str = ""  #: did the client run ddflow's guard: loaded | not loaded, "" = not known yet
@@ -128,6 +128,11 @@ def valid_name(lane: str) -> bool:
 def serialized_size(entry: Entry) -> int:
     """Bytes ``write`` persists: admission rejects an entry readers would refuse as oversized."""
     return len((json.dumps(entry.to_dict(), indent=1, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def task_fits(task: str) -> bool:
+    """May a run's entry carry ``task``: half the entry, so its paths and later fields have room."""
+    return len(json.dumps(task)) <= MAX_ENTRY_BYTES // 2
 
 
 def write(entry: Entry, *, exclusive: bool = False) -> None:

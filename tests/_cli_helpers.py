@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import _cli_server
 import marked_ancestors_seam as seam
 import pytest
 from _wait import slow_factor
@@ -31,6 +32,26 @@ def _text(blob) -> str:
     return blob.decode(errors="replace") if isinstance(blob, bytes) else (blob or "")
 
 
+#: The checkout this suite is of.
+CHECKOUT = Path(__file__).resolve().parents[1]
+
+
+def _project(repo: Path) -> Path:
+    """The absolute path of the project a command runs on. Not this checkout for a test every
+    selected ci runs (`ALWAYS = True`): there it reads the project's whole event log and local
+    settings, so its time and its answer follow the lanes; a help page took 43 s (B6abd7b8388)."""
+    root = Path(repo).resolve()
+    frame = sys._getframe(1) if root == CHECKOUT else None
+    while frame is not None:
+        if frame.f_globals.get("ALWAYS") is True:
+            raise AssertionError(
+                f"{frame.f_globals['__name__']} runs in every ci: give its command a project of its "
+                "own (the `repo` fixture), not this checkout"
+            )
+        frame = frame.f_back
+    return root
+
+
 def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     """Invoke the CLI as a real subprocess, as an agent would: in the repository under
     test. Anchoring the cwd there keeps a launch of the tree under test the explicit
@@ -38,7 +59,7 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     run it refuses when the caller stands inside the checkout family. `root` is one
     absolute path, used for both `--repo` and `cwd`, so a relative arg cannot make the
     child resolve `--repo` against the cwd we just moved it into."""
-    root = Path(repo).resolve()
+    root = _project(repo)
     who = ["--agent", agent] if agent else []
     p = _python(root, ["-m", "ddflow", "--repo", str(root), *who, *argv], " ".join(argv))
     return p.returncode, p.stdout, p.stderr
@@ -69,7 +90,7 @@ def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str
     whole CLI, 1.4 s of CPU, and setup that made 50 of them passed 420 s on a busy host
     (Btests-pipeline-one-process-per-gate). For setup steps; a command that IS the test runs in a
     process of its own."""
-    root = Path(repo).resolve()
+    root = _project(repo)
     argvs = [["--repo", str(root), *map(str, argv)] for argv in calls]
     said = "; ".join(" ".join(map(str, argv)) for argv in calls)
     p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
@@ -100,7 +121,7 @@ def run_cli_here(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str
     (its streams, its exit, what it imports) or that replaces a handler keeps `run_cli`."""
     from ddflow.surfaces import cli
 
-    root, parser = Path(repo).resolve(), _shared_parser()
+    root, parser = _project(repo), _shared_parser()
     words = ["--repo", str(root), *(["--agent", agent] if agent else []), *map(str, argv)]
     out, err = io.StringIO(), io.StringIO()
     with (
@@ -144,14 +165,40 @@ def count_starts(monkeypatch) -> list[str]:
 
 def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     """One Python child standing in ``root`` with the tree under test on its path."""
-    env = {**os.environ, "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1]))}
+    path = seam.pythonpath(str(Path(__file__).resolve().parents[1]))
+    return _spawn(root, {**os.environ, "PYTHONPATH": path}, args, said, stdin)
+
+
+def run_ddflow(
+    cwd: Path, env: dict[str, str], argv: list[str], stdin: str | None = None
+) -> subprocess.CompletedProcess:
+    """``python -m ddflow`` of ``argv`` in ``cwd`` with exactly ``env``: for a file with a spawn
+    helper of its own. `run_cli`'s ceiling, and its fork server when that is on."""
+    words = [str(word) for word in argv]
+    return _spawn(cwd, env, ["-m", "ddflow", *words], " ".join(words), stdin)
+
+
+def _spawn(cwd: Path, env: dict[str, str], args: list[str], said: str, stdin: str | None):
+    """The one place a ddflow child is started: through the fork server when it is on
+    (`_cli_server`), else, and wherever a fork would not be the same, as a process."""
     more = {} if stdin is None else {"input": stdin}
     # The ceiling for a hang, not a measurement: a CLI start under the load of many agents'
     # ci runs takes minutes (Bfaef48ced6), so it grows with the load (tests/_wait.py).
     limit = min(RUN_CLI_TIMEOUT_S * slow_factor(), RUN_CLI_TIMEOUT_MAX_S)
     try:
+        if _cli_server.enabled():
+            done = _cli_server.try_run(
+                args,
+                cwd=str(cwd),
+                env=env,
+                pythonpath=seam.pythonpath(str(Path(__file__).resolve().parents[1])),
+                stdin=stdin,
+                timeout=limit,
+            )
+            if done is not None:
+                return done
         return subprocess.run(
-            [sys.executable, *args], capture_output=True, text=True, env=env, cwd=str(root),
+            [sys.executable, *args], capture_output=True, text=True, env=env, cwd=str(cwd),
             timeout=limit, **more,
         )  # fmt: skip
     except subprocess.TimeoutExpired as exc:  # say WHICH command, with what it printed

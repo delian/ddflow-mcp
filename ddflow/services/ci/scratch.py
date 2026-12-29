@@ -64,7 +64,8 @@ def _claim_owner(tree: Path) -> Path:
     (a read-only temp dir) costs `cleanup` the liveness check, never the run itself."""
     marker = owner_marker(tree)
     try:
-        fsio.atomic_write(marker, owner_line() + "\n")
+        with TR.before_the_caches_move():
+            fsio.atomic_write(marker, owner_line() + "\n")
     except OSError:
         pass
     return marker

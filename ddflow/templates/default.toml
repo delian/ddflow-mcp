@@ -163,6 +163,7 @@ guard_budget_s = 1200
 guard_throttled_from = 0.005
 guard_test_max_s = 1.0
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
+preflight = []
 tree_guards = ["auto"]
 tree_guards_command = "auto"
 
@@ -721,6 +722,7 @@ lane_tools = ""
 profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
+state_cache = "on"
 next_hints = "off"
 tasks = "off"
 task_ttl_s = 3600

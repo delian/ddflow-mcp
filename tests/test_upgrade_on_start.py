@@ -178,6 +178,100 @@ def test_a_failing_step_does_not_stop_the_start(old: Path, monkeypatch: pytest.M
     assert rep["text"] and "could not apply" in rep["text"] and "disk on fire" in rep["text"]
 
 
+def test_a_container_start_with_no_applied_items_does_not_claim_they_were_applied(
+    old: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B2ee154c586: failed safe steps are not a successful hooks/instructions apply."""
+    from ddflow.services import upgrade_apply as UA
+
+    monkeypatch.setattr(
+        UA,
+        "apply",
+        lambda *a, **k: {
+            "results": [{"category": "hooks", "status": "failed", "detail": "boom"}],
+            "failed": 1,
+            "backup": "",
+        },
+    )
+    text = _start(old, "container")["text"]
+    assert "could not apply hooks and instructions" in text
+    assert "0 item(s), 1 step(s) failed" in text
+    assert "applied hooks and instructions (" not in text
+
+
+@pytest.mark.parametrize("status", ["refused", "unavailable"])
+def test_a_container_start_reports_unsuccessful_safe_steps_without_applied_items(
+    old: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    """B65c64de12b: a non-failed unsuccessful step must not disappear from the report."""
+    from ddflow.services import upgrade_apply as UA
+
+    monkeypatch.setattr(
+        UA,
+        "apply",
+        lambda *a, **k: {
+            "results": [{"category": "hooks", "status": status, "detail": "not done"}],
+            "failed": 0,
+            "refused": int(status == "refused"),
+            "unavailable": int(status == "unavailable"),
+            "backup": "",
+        },
+    )
+    text = _start(old, "container")["text"]
+    assert "could not apply hooks and instructions" in text
+    assert f"0 item(s), 1 step(s) {status}" in text
+    assert "applied hooks and instructions (" not in text
+
+
+def _apply_ends(monkeypatch: pytest.MonkeyPatch, *statuses: str) -> None:
+    """The safe apply answers one row per status, as `upgrade_apply.apply` counts them."""
+    from ddflow.services import upgrade_apply as UA
+
+    rows = [{"category": "hooks", "id": s, "status": s, "detail": "x"} for s in statuses]
+    counts = {s: statuses.count(s) for s in ("failed", "refused", "unavailable")}
+    monkeypatch.setattr(UA, "apply", lambda *a, **k: {"results": rows, "backup": "", **counts})
+
+
+@pytest.mark.parametrize("status", ["failed", "refused", "unavailable"])
+def test_a_container_start_that_applied_nothing_has_no_success_status(
+    old: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    """Bdfc9618998: the text said 'could not apply' under the status 'applied'."""
+    _apply_ends(monkeypatch, status)
+    rep = _start(old, "container")
+    assert rep["status"] == US.FAILED and "could not apply" in rep["text"], rep
+    kept = json.loads((old / US.MARKER).read_text(encoding="utf-8"))
+    assert kept["status"] == US.FAILED and not kept["complete"], "the next start tries again"
+    assert "could not apply" in US.take_for_brief(old)
+
+
+def test_a_backup_that_cannot_be_made_is_no_success_either(
+    old: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ddflow.services import upgrade_apply as UA
+
+    monkeypatch.setattr(UA, "apply", lambda *a, **k: (_ for _ in ()).throw(OSError("no space")))
+    rep = _start(old, "container")
+    assert rep["status"] == US.FAILED and "no space" in rep["text"], rep
+
+
+@pytest.mark.parametrize("statuses", [("applied", "refused"), ("applied",), ()])
+def test_a_start_that_applied_some_or_had_nothing_to_apply_is_not_failed(
+    old: Path, monkeypatch: pytest.MonkeyPatch, statuses: tuple[str, ...]
+) -> None:
+    """With nothing in the safe categories to do, the index was still rebuilt."""
+    _apply_ends(monkeypatch, *statuses)
+    assert _start(old, "container")["status"] == US.APPLIED
+
+
+def test_the_start_after_a_failed_one_applies(old: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as held:
+        _apply_ends(held, "failed")
+        assert _start(old, "container")["status"] == US.FAILED
+    rep = _start(old, "container")
+    assert rep["status"] == US.APPLIED and "applied hooks and instructions" in rep["text"], rep
+
+
 def test_a_failing_plan_is_told_not_thrown(old: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ddflow.services import upgrade_plan as UP
 

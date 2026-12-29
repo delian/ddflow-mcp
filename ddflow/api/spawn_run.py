@@ -52,13 +52,6 @@ SUPERVISOR = "ddflow.api.spawn_supervise"
 TAIL_EVENTS = 20
 
 
-def _depth_of(caller: str, given: int, entries: list[REG.Entry]) -> int:
-    """How deep the caller is: a live spawned lane is a worker (its registry depth), anyone else
-    the depth they say they are (default 0, the top)."""
-    mine = [e.depth for e in entries if caller in (e.lane, e.holder)]
-    return max([given, *mine])
-
-
 def _route_facts(repo: Path, cfg: Any, t: T.Template) -> tuple[str, tuple[str, ...], str]:
     """(the key variable NAME the route needs and this process lacks, the endpoint headroom
     refusals, why the route could not be read). A harness login may name no route: it has no
@@ -141,6 +134,7 @@ def _reserve(
     depth: int,
     log: Any,
     st: Any,
+    task: str,
 ) -> REG.Entry:
     """Atomically allocate lane identity before a claim can become stranded by a race."""
     reserved: list[REG.Entry] = []
@@ -151,7 +145,7 @@ def _reserve(
             lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller, harness=t.harness,
             holder=lane, depth=depth + 1, worktree="", home=str(here / REG.DIR / lane),
             log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
-            started_at=CLOCK.wall(),
+            started_at=CLOCK.wall(), task=task,
         )  # fmt: skip
         REG.reserve_name(
             repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
@@ -209,7 +203,7 @@ def _inputs(
         item=item,
         item_known=it is not None and not it.removed,
         caller=caller,
-        caller_depth=_depth_of(caller, depth, live),
+        caller_depth=SL.depth_of(caller, depth, live),
         live=tuple(live),
         started=tuple(kept),
         key_missing=key,
@@ -233,12 +227,12 @@ def _hear_the_end(repo: Path, caller: str) -> None:
         return
 
 
-def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
-    """The lane's brief written to its durable work directory at launch (RS-durable-work-dir), so it
-    survives a restart that wipes /tmp. Best effort: "" when the brief cannot be rendered or the
+def launch_brief(repo: Path, item: str, lane: str, caller: str, task: str = "") -> str:
+    """The lane's brief, with the caller's ``task``, written to its durable work directory at launch
+    (RS-durable-work-dir), so it survives a restart that wipes /tmp. Best effort: "" when the brief cannot be rendered or the
     directory is over its cap; the launch never fails on it."""
     try:
-        got = agent_brief(repo, item=item, for_agent=lane, note="", agent=caller)
+        got = agent_brief(repo, item=item, for_agent=lane, note=task, agent=caller)
         if got.exit or not got.data.get("brief"):
             return ""
         _log, cfg, _st = _load(repo, caller)
@@ -249,12 +243,13 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
 
 
 def _start(
-    repo: Path, t: T.Template, item: str, caller: str, depth: int, launcher: Launcher | None = None
-) -> O.Outcome:
+    repo: Path, t: T.Template, item: str, caller: str, depth: int,
+    launcher: Launcher | None = None, task: str = "",
+) -> O.Outcome:  # fmt: skip
     """Reserve a unique lane, claim the item for it and start its supervisor (``launcher``)."""
     log, cfg, st = _load(repo, caller)
     try:
-        entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
+        entry = _reserve(repo, cfg, t, item, caller, depth, log, st, task)
     except naming.NameRefused as exc:
         retry = f"ddflow spawn --run --template {shlex.quote(t.name)} --item {shlex.quote(item)}"
         return _refused([R.Refusal(**P.identity_refusal(exc, retry))])
@@ -288,7 +283,7 @@ def _start(
     if admitted is None:
         return _overtaken(repo, item, lane, holder)
     entry = admitted
-    brief_file = launch_brief(repo, item, lane, caller)
+    brief_file = launch_brief(repo, item, lane, caller, task)
     job = _detach(repo, entry, caller, launcher)
     if job.exit != O.OK:
         return job
@@ -436,16 +431,8 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
     }  # fmt: skip
     if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM:
-        return _refused(
-            [
-                R.Refusal(
-                    "task_too_large",
-                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM} bytes: "
-                    "shorten the continuation task",
-                    f"ddflow spawn resume {lane} --task <shorter continuation>",
-                )
-            ]
-        )
+        why = f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM} bytes"
+        return _refused([R.task_too_large(why, f"ddflow spawn resume {lane}")])
     # Reserve the transition before claiming: prune cannot remove STARTING, and a failed claim
     # rolls back only our exact reservation. A removed/changed entry therefore has no side effect.
     entry = REG.update_if_current(repo, lane, e, **changes)
@@ -497,12 +484,16 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
 
 def run(
     repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "",
-    launcher: Launcher | None = None,
+    launcher: Launcher | None = None, task: str = "",
 ) -> O.Outcome:  # fmt: skip
     """Start one worker lane from an approved template, detached; see the module docstring.
     ``launcher`` is how the supervisor is held (a backend's own: tmux); every refusal, the claim and
-    the registry are the same whatever launcher runs it."""
+    the registry are the same whatever launcher runs it. ``task`` is added to the lane's brief and
+    to its agent's first prompt."""
     repo = Path(repo)
+    if not REG.task_fits(task):
+        again = f"ddflow spawn --run --template {shlex.quote(template)} --item {shlex.quote(item)}"
+        return _refused([R.task_too_large("the lane's registry entry cannot hold it", again)])
     log, cfg, st = _load(repo, agent)
     inp, t = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
     if refs := R.refusals(inp):
@@ -510,7 +501,7 @@ def run(
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
     _prune(repo, cfg)
-    return _start(repo, t, item, log.agent_id, inp.caller_depth, launcher)
+    return _start(repo, t, item, log.agent_id, inp.caller_depth, launcher, task)
 
 
 def _prune(repo: Path, cfg: Any) -> None:

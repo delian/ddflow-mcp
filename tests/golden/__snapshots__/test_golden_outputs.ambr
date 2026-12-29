@@ -1485,6 +1485,15 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.preflight = []   [default]
+          Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
+          tree: the static rules (a file size, a layout, a list that must be complete)
+          that would otherwise fail a run after its selected tests. The run stops
+          there and is failed only when a test fails that the base is shown to pass,
+          or to fail with another text. Any other failure, and a check that gave no
+          answer, is named and stops nothing. Files that passed are not run again by
+          the later stages of a selected run. They are narrowed through the project's
+          test runner, as `tree_guards` are. Empty list (default): no first checks.
       ci.tree_guards = ['auto']   [default]
           Globs of the test files whose input is the WHOLE tree: no import closure
           selects them and they are held to neither `guard_test_max_s` nor
@@ -4798,6 +4807,19 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
+      mcp.state_cache = 'on'   [default]
+          Whether the MCP server keeps the folded state of the log between calls
+          (D-perf-index 4). `on` (default): the calls that only read (`show`, `list`,
+          `recall`, `gate status`, `bug search`) answer from it after taking in what
+          any process appended since, so another call on an unchanged log reads and
+          folds nothing; a log that changed in any other way is read whole again. It
+          costs the memory of one state for the server's life. `off`: every call reads
+          the log, as before. Nothing is stored on disk either way. Read once at
+          server start. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'off', the strictest (no safety
+          dimension; every call reads the log); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       mcp.next_hints = 'off'   [default]
           Whether a state-changing MCP result carries an advisory `next` field: up to
           3 hints (and 400 bytes) of `{tool, why, args_hint}` naming what usually

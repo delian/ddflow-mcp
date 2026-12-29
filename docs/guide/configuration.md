@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1286 knobs across 110 sections, every one documented in place and listed, with its default
+1288 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -209,8 +209,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=7610c1526e5d -->
-<details><summary>All 1286 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=7c47a40301b4 -->
+<details><summary>All 1288 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -353,6 +353,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
+| `ci.preflight` | `[]` |  |
 | `ci.tree_guards` | `["auto"]` |  |
 | `ci.tree_guards_command` | `"auto"` |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
@@ -835,6 +836,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.profile_lean_budget_tokens` | `16000` |  |
 | `mcp.profile_mid_budget_tokens` | `32000` |  |
 | `mcp.output_schemas` | `"off"` | `off` \| `on` |
+| `mcp.state_cache` | `"on"` | `on` \| `off` |
 | `mcp.next_hints` | `"off"` | `off` \| `on` \| `1` \| `2` \| `3` |
 | `mcp.tasks` | `"off"` | `off` \| `auto` |
 | `mcp.task_ttl_s` | `3600` |  |
