@@ -14,15 +14,21 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_spawn_resume import _log, _starts
 
-LINE = json.dumps({"argv": ["-p"], "prompt": "two\nlines, ünd more"})
+LINE = json.dumps({"argv": ["-p"], "prompt": "two\nlines, ünd more"}, ensure_ascii=False).encode()
+IN_A_LETTER = LINE.index("ü".encode()) + 1
 
 
-@pytest.mark.parametrize("cut", [1, len(LINE) // 2, len(LINE) - 1, len(LINE)])
+@pytest.mark.parametrize("cut", [1, IN_A_LETTER, len(LINE) - 1, len(LINE)])
 def test_a_line_still_being_written_is_not_there_yet(tmp_path, cut):
-    _log(tmp_path).write_text(f"{LINE}\n{LINE[:cut]}", encoding="utf-8")
+    _log(tmp_path).write_bytes(LINE + b"\n" + LINE[:cut])
     assert _starts(tmp_path) == [json.loads(LINE)]
-    _log(tmp_path).write_text(f"{LINE}\n{LINE}\n", encoding="utf-8")
+    _log(tmp_path).write_bytes(LINE + b"\n" + LINE + b"\n")
     assert _starts(tmp_path) == [json.loads(LINE)] * 2
+
+
+def test_the_cut_inside_a_letter_is_one():
+    with pytest.raises(UnicodeDecodeError):
+        LINE[:IN_A_LETTER].decode()
 
 
 def test_a_whole_line_that_is_no_json_is_still_an_error(tmp_path):
