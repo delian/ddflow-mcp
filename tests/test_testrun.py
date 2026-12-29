@@ -158,3 +158,41 @@ def test_no_tail_lines_shows_none_of_the_output() -> None:
     run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
     text = T.details(cfg, run, "secret-line\nanother-line\n", [])
     assert "secret-line" not in text and "another-line" not in text
+
+
+def test_a_very_long_item_name_still_makes_one_folder(repo: Path) -> None:
+    key = T.key_of("tests/a.py::test_flow[" + "a" * 400 + "]", repo)
+    T._store(repo, Config.load(), T.Run("r8", key, T.PASSED, "c", "c", "whole"), "20260101")
+    assert T.find_run(repo, "r8").key == key
+
+
+def test_show_says_when_a_name_is_not_in_the_output() -> None:
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    text = T.details(Config.load(), run, "something else\nlast line\n", ["a.b.testLogin"])
+    assert "a.b.testLogin is not named in the output" in text and "last line" in text
+
+
+#: One failing output of each built-in kind: (command, output, the id it names).
+KINDS = {
+    "cargo": ("sh cargo test", "test math::adds ... FAILED\n", "math::adds"),
+    "jest": ("sh jest", "  \u25cf math \u203a adds\n\n    expected 2\n", "math \u203a adds"),
+    "ctest": (
+        "sh ctest",
+        "The following tests FAILED:\n\t  1 - Math.Add (Failed)\n",
+        "Math.Add",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_each_built_in_kind_names_its_failure_and_reruns_it(repo: Path, kind: str) -> None:
+    command, output, name = KINDS[kind]
+    project_with(repo, command)
+    script(repo, "out.txt", output)
+    script(repo, command.split()[1], 'echo "$@" >> ran.txt\ncat out.txt\nexit 1\n')
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and name in out, out + err
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1, out + err
+    narrowed = (repo / "ran.txt").read_text().splitlines()[-1]
+    assert name.split()[0] in narrowed.replace("\\", ""), narrowed
