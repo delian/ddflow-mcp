@@ -4,11 +4,14 @@ It ran the whole scan for each of 20 entries: 102 s, the longest test of every c
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_ratchet_no_dead_knobs as ratchet
+# By name, not by an import statement: `bug fixed --landed` places what this file imports on the old
+# commits too, and the ratchet is what the fix changed there.
+ratchet = importlib.import_module("test_ratchet_no_dead_knobs")
 
 
 def test_the_allowlist_is_checked_against_one_scan(monkeypatch):
