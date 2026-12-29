@@ -278,7 +278,9 @@ def _bounded(lines: list[str], chars: int, more: str) -> str:
 
 def headline(run: Run) -> str:
     seconds = f"{run.elapsed_s:.0f}s"
-    ran = f"({run.scope}, {seconds})"
+    # A rerun cut at [test].rerun_max proves nothing about the rest: said on every answer.
+    some = f"; {run.why}" if run.scope == "failed" and ", the first " in run.why else ""
+    ran = f"({run.scope}, {seconds}{some})"
     if run.status == PASSED:
         count = f" {run.passed}" if run.passed is not None else ""
         return f"tests: passed{count} {ran}  run {run.id}"

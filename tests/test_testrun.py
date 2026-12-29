@@ -287,3 +287,9 @@ def test_show_takes_the_section_of_the_right_class_and_file() -> None:
     assert "in-b" in shown and "in-a" not in shown
     shown = T.details(cfg, run, out, ["two.py::test_z"])
     assert "second-file" in shown and "first-file" not in shown
+
+
+def test_a_rerun_of_only_some_failures_says_so() -> None:
+    why = "the failures of run r0, the first 100 of 150"
+    run = T.Run("r1", "k", T.PASSED, "c", "c", "failed", why=why, passed=100)
+    assert "the first 100 of 150" in T.headline(run)
