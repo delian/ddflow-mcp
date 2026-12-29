@@ -220,7 +220,8 @@ Every `ddflow ci run`, passing or not, records under `ci_run.conditions` in the 
 evidence what a later comparison of two runs needs:
 
 * `python`: the interpreter of the tree's `.venv` (absent when the tree has none);
-* `load_start`, `load_end`: the host's one-minute load before the checks and after the last stage;
+* `load_per_core_start`, `load_per_core_end`: the host's one-minute load per core before the
+  checks and after the last stage;
 * `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
   `cpu_sys_s`.
 

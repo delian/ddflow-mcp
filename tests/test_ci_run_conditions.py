@@ -27,7 +27,7 @@ def test_a_full_run_records_interpreter_load_and_cost_per_stage(project, stubs):
     assert res.ok, res.reason
     got = res.run["conditions"]
     assert got["python"] == "3.14.5"
-    assert got["load_start"] >= 0 and got["load_end"] >= 0
+    assert got["load_per_core_start"] >= 0 and got["load_per_core_end"] >= 0
     stage = got["stages"]["hooks"]
     assert stage["wall_s"] >= 0 and stage["cpu_user_s"] >= 0 and stage["cpu_sys_s"] >= 0
 
@@ -64,4 +64,4 @@ def test_the_interpreter_is_read_from_either_venv_spelling(tmp_path):
     (tmp_path / ".venv").mkdir()
     (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = x\nversion = 3.11.9\n")
     assert CD.python_of(tmp_path) == "3.11.9"
-    assert CD.python_of(tmp_path / "absent") == ""
+    assert CD.python_of(tmp_path / "absent") == "" == CD.python_of(None)

@@ -10,7 +10,6 @@ the venv's file through `adapters.fsio`; the stage cost is what the command runn
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Any
@@ -21,10 +20,12 @@ from ...infra import signals as S
 _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
 
 
-def python_of(tree: Path) -> str:
+def python_of(tree: Path | None) -> str:
     """The version of the interpreter of ``tree``'s `.venv` (where `uv run` puts one), or ""."""
+    if tree is None:
+        return ""
     try:
-        text = fsio.read_text(Path(tree) / ".venv" / "pyvenv.cfg")
+        text = fsio.read_text(Path(tree) / ".venv" / "pyvenv.cfg", encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
     found = _VERSION.search(text)
@@ -32,9 +33,9 @@ def python_of(tree: Path) -> str:
 
 
 def load(source: Any = None) -> float | None:
-    """The one-minute load average of the host, or None when it cannot be read."""
+    """The one-minute load average of the host per core, or None when it cannot be read."""
     per_core = (source or S.HostSignals()).sample().get("load")
-    return None if per_core is None else round(per_core * (os.cpu_count() or 1), 1)
+    return None if per_core is None else round(per_core, 3)
 
 
 def bind(scope: Any, facts: dict[str, Any]) -> None:
@@ -43,7 +44,7 @@ def bind(scope: Any, facts: dict[str, Any]) -> None:
         scope.conditions = facts.setdefault("conditions", {})
 
 
-def note(scope: Any, tree: Path, stage: str = "", run: Any = None) -> None:
+def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> None:
     """Note on ``scope`` the load now and, after ``stage``, what its ``run`` cost and which
     interpreter the tree has by then. Without a scope there is nowhere to note it."""
     if scope is None:
@@ -52,8 +53,8 @@ def note(scope: Any, tree: Path, stage: str = "", run: Any = None) -> None:
     if got is None:
         got = scope.conditions = {}
     if (now := load()) is not None:
-        got.setdefault("load_start", now)
-        got["load_end"] = now
+        got.setdefault("load_per_core_start", now)
+        got["load_per_core_end"] = now
     if run is None:
         return
     cost: dict[str, Any] = {"wall_s": round(run.elapsed_s, 1)}
