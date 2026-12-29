@@ -15,7 +15,7 @@ from typing import Any
 import ddflow.services.lanes.states as S
 
 from ...config import Config
-from ...core.clock import epoch
+from ...core.clock import epoch, fmt_age
 from ...core.events import Event
 from ...core.records import State
 from .. import why_not_running as WNR
@@ -23,6 +23,17 @@ from .. import why_not_running as WNR
 #: The gate. namespace kinds that RECORD an outcome (so a later ``gate.started`` is not
 #: one). ``gate.started`` is deliberately absent: it opens a run, it does not end one.
 GATE_OUTCOMES = ("gate.passed", "gate.failed", "gate.unavailable", "gate.partial", "gate.skipped")
+
+#: Seconds: below an hour a span reads in minutes, below two days in hours.
+HOUR_S, TWO_DAYS_S = 3600, 172800
+
+
+def _span(seconds: float) -> str:
+    if seconds < HOUR_S:
+        return fmt_age(seconds, "m")
+    if seconds < TWO_DAYS_S:
+        return fmt_age(seconds, "h")
+    return fmt_age(seconds, "days")
 
 
 def note_session(f: Any, e: Event) -> None:
@@ -98,8 +109,6 @@ def current(lane: Any, f: Any, cfg: Config, now: float) -> Any:
 
 def _quiet(silent: float, beat_age: float, limit: int) -> str:
     """What a lane with only heartbeats is said to be doing."""
-    from .render import _span
-
     if beat_age < limit:
         said = f"heartbeats only for {_span(silent)}"
     else:
