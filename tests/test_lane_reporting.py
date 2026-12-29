@@ -18,6 +18,7 @@ from ddflow.services import lane_blocked as LBL
 from ddflow.services import lanes as LN
 from ddflow.services import waiting as WG
 from ddflow.services.gates import running as RUN
+from ddflow.services.lanes import present as PR
 from ddflow.services.lanes import states as S
 
 
@@ -186,6 +187,16 @@ def test_heartbeats_without_work_are_said_to_be_only_heartbeats(log, cfg):
     assert lane.quiet.startswith("heartbeats only for 1h"), lane
     assert lane.quiet in LN.render_ledger([lane], now)
     assert lane.as_dict(now)["last_work_age_s"] >= later - 1
+
+
+def test_quiet_notes_show_sub_hour_spans_in_minutes():
+    assert PR._quiet(30 * 60, 60, 15 * 60) == (
+        "heartbeats only for 30m; stuck or busy cannot be told"
+    )
+    assert PR._quiet(30 * 60, 15 * 60, 15 * 60) == (
+        "no work or live gate run for 30m, last heartbeat 15m ago; "
+        "stuck or busy cannot be told"
+    )
 
 
 def _renewal(log, item: str):

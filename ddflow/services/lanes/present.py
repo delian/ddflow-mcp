@@ -96,14 +96,19 @@ def current(lane: Any, f: Any, cfg: Config, now: float) -> Any:
     return lane
 
 
+def _quiet_age(seconds: float) -> str:
+    """Show minutes below an hour, as the lane table's span columns do."""
+    return fmt_age(seconds, "m" if seconds < 3600 else "h")
+
+
 def _quiet(silent: float, beat_age: float, limit: int) -> str:
     """What a lane that only renews, or renewed, its lease is said to be doing."""
     if beat_age < limit:
-        said = f"heartbeats only for {fmt_age(silent, 'h')}"
+        said = f"heartbeats only for {_quiet_age(silent)}"
     else:
         said = (
-            f"no work or live gate run for {fmt_age(silent, 'h')}, "
-            f"last heartbeat {fmt_age(beat_age, 'h')} ago"
+            f"no work or live gate run for {_quiet_age(silent)}, "
+            f"last heartbeat {_quiet_age(beat_age)} ago"
         )
     return f"{said}; stuck or busy cannot be told"
 
