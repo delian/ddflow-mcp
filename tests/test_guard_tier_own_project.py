@@ -20,19 +20,37 @@ DECLARED = re.compile(r"^ALWAYS\s*=\s*True\b", re.M)
 CHECKOUT = {"ROOT", "REPO", "REPO_ROOT", "CHECKOUT"}
 
 
+#: What gives the same directory back, as a function of the path or a method on it.
+SAME_DIR = {
+    "str",
+    "Path",
+    "fspath",
+    "abspath",
+    "realpath",
+    "join",
+    "resolve",
+    "absolute",
+    "as_posix",
+}
+
+
 def _is_checkout(at: ast.expr) -> bool:
-    """Is ``at`` the checkout itself: its name, or that wrapped in what changes no path (`str(ROOT)`,
-    `Path(ROOT)`, `ROOT.resolve()`)? A path below it is a project of the test's own."""
-    while isinstance(at, ast.Call):
-        if len(at.args) == 1:
-            at = at.args[0]
-        elif not at.args and isinstance(at.func, ast.Attribute):
-            at = at.func.value
+    """Is ``at`` the checkout itself: its name, that name through `SAME_DIR`, or joined with "."?
+    A path below or above it is another one."""
+    while True:
+        if isinstance(at, ast.BinOp) and isinstance(at.right, ast.Constant):
+            if at.right.value not in (".", ""):
+                return False
+            at = at.left
+        elif isinstance(at, ast.Call):
+            name = getattr(at.func, "id", getattr(at.func, "attr", ""))
+            if name not in SAME_DIR or len(at.args) > 1:
+                return False
+            if not at.args and not isinstance(at.func, ast.Attribute):
+                return False
+            at = at.args[0] if at.args else at.func.value
         else:
-            return False
-        if isinstance(at, ast.Constant):  # `ROOT.joinpath("tests")`
-            return False
-    return isinstance(at, ast.Name) and at.id in CHECKOUT
+            return isinstance(at, ast.Name) and at.id in CHECKOUT
 
 
 def _offending(source: str) -> list[int]:
@@ -66,6 +84,12 @@ def test_no_guard_runs_ddflow_on_the_real_repository():
         ('run_cli(ROOT.resolve(), "help")', True),
         ('helpers.run_cli(ROOT, "help")', True),
         ('run_cli(ROOT / "tests" / "fixture", "help")', False),
+        ('run_cli(ROOT / ".", "help")', True),
+        ('run_cli(str(Path(ROOT).resolve()), "help")', True),
+        ('run_cli(os.path.dirname(ROOT), "help")', False),
+        ('run_cli(Path(ROOT).parent, "help")', False),
+        ('run_cli(project_of(ROOT), "help")', False),
+        ('run_cli(Path(), "help")', False),
         ('run_cli(ROOT.joinpath("tests"), "help")', False),
         ('run_cli(ROOT.joinpath("tests", "fixture"), "help")', False),
         ('run_cli(os.path.join(ROOT, "tests"), "help")', False),
