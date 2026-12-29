@@ -65,7 +65,7 @@ def _gate(repo, monkeypatch, *, code: int = 0, **run) -> tuple[str, list[dict]]:
     tree = repo / ".ddflow" / "worktrees" / "T1"
     if run.get("tested_sha"):
         run["tested_sha"] = git(tree, "rev-parse", "HEAD").strip()
-    said = f"echo '{run_line(run)}'; " if run else ""
+    said = f"echo '{run_line(run, run.get('full_pass', False))}'; " if run else ""
     command = f"{said}exit {code} # ddflow ci run --full"
     text = f'[gate.ci]\ncommand = {json.dumps(command)}\n[gates]\ntask_pipeline = ["ci", "merge"]\n'
     (repo / ".ddflow" / "config.toml").write_text(text, encoding="utf-8")
@@ -96,6 +96,11 @@ def test_the_gate_records_the_whole_suite_pass_its_command_may_not(repo, monkeyp
 )
 def test_nothing_else_is_recorded_as_a_whole_suite_pass(repo, monkeypatch, code, run):
     assert _gate(repo, monkeypatch, code=code, **run)[1] == []
+
+
+def test_the_word_is_the_callers_and_never_an_old_one():
+    assert parse_run(run_line({"scope": "full", "full_pass": True})) == {"scope": "full"}
+    assert parse_run(run_line({"scope": "full"}, True)) == {"scope": "full", "full_pass": True}
 
 
 @pytest.mark.parametrize("taken", ["cached", "shared"])

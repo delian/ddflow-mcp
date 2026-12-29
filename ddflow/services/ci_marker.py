@@ -18,7 +18,9 @@ _RUN_LINE = re.compile(rf"^{RUN_MARKER}(\{{.*\}})\s*$", re.M)
 
 def run_line(run: dict, full_pass: bool = False) -> str:
     """``full_pass``: `--full` was asked for and it passed; said only then."""
-    said = {**run, "full_pass": True} if full_pass else run
+    said = {k: v for k, v in run.items() if k != "full_pass"}
+    if full_pass:
+        said["full_pass"] = True
     return RUN_MARKER + json.dumps(said, separators=(",", ":"))
 
 
