@@ -196,3 +196,35 @@ def test_each_built_in_kind_names_its_failure_and_reruns_it(repo: Path, kind: st
     assert code == 1, out + err
     narrowed = (repo / "ran.txt").read_text().splitlines()[-1]
     assert name.split()[0] in narrowed.replace("\\", ""), narrowed
+
+
+#: A declared runner (`[test_runner]`), and go beside it: (runner, output, the id it names).
+DECLARED = {
+    "go": ("", "--- FAIL: TestAdd (0.00s)\n", "TestAdd"),
+    "junit": (
+        'kind = "junit"\nmatch = "make check"\nnarrow_command = "{command} ONLY={ids}"',
+        '<testsuite><testcase classname="math" name="adds"><failure message="got 3"/>'
+        "</testcase></testsuite>\n",
+        "math.adds",
+    ),
+    "custom": (
+        'kind = "custom"\nmatch = "make check"\nnarrow_command = "{command} ONLY={ids}"\n'
+        'failure_regex = "^BROKEN (?P<id>\\\\S+)"',
+        "BROKEN suite/adds\n",
+        "suite/adds",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(DECLARED))
+def test_go_and_declared_runners_name_and_narrow(repo: Path, kind: str) -> None:
+    runner, output, name = DECLARED[kind]
+    command = "sh go test ./..." if kind == "go" else "sh make check"
+    project_with(repo, command, runner)
+    script(repo, "out.txt", output)
+    script(repo, command.split()[1], 'echo "$@" >> ran.txt\ncat out.txt\nexit 1\n')
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and name in out, out + err
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1, out + err
+    assert name in (repo / "ran.txt").read_text().splitlines()[-1].replace("\\", "")
