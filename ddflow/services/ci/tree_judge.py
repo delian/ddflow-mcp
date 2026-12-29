@@ -54,6 +54,7 @@ class Run:
     cfg: Any
     target: str  #: the base commit the branch is judged against
     tick: Any  #: ``(renew the lease, every seconds)`` or None
+    budget: int = 0  #: seconds each check may take; 0: `[ci].timeout_s`
 
 
 def some(names: list[str]) -> str:
@@ -149,10 +150,9 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
 
 def run_checks(run: Run, checks, tree: Path, suite: str, landing: str, source: str) -> Found:
     found, states, tests = Found(), {}, None
+    budget = run.budget or int(run.cfg.ci.timeout_s)
     for check in checks:
-        scope, last, output = RS.run_tree_checks(
-            run.cfg, tree, [check], int(run.cfg.ci.timeout_s), run.tick
-        )
+        scope, last, output = RS.run_tree_checks(run.cfg, tree, [check], budget, run.tick)
         if scope.tree_tests is not None:
             tests = (tests or 0) + scope.tree_tests
         if check.id in scope.unran:

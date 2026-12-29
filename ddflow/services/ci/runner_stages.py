@@ -134,6 +134,8 @@ def _execute(
     elapsed seconds summed across its stages): the command as written, or -- for a selected
     scope -- the hooks without the suite, then the selected tests on the same tree."""
     selected = scope is not None and scope.scope == "selected"
+    first = int(getattr(scope, "first_s", 0))  # the first checks took it off the run's time
+    budget = max(min(budget, 60), budget - first)  # 60 s at least, as every later stage
     used = _worker_log(scope) if scope is not None else (used if used is not None else {})
     cmd = _with_workers(cmd, cfg, used, "command", holding_suite=holding_suite)
     suite = SUITE_SCOPE.plan(cfg, owner=_holder(tree, "HEAD"))

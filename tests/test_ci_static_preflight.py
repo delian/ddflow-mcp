@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_tree_guards import (  # noqa: F401 -- `project` is a fixture
+    LITERALS,
     SIZE,
     SIZE_GUARD,
     _branch,
@@ -18,10 +20,12 @@ from test_tree_guards import (  # noqa: F401 -- `project` is a fixture
 )
 
 from ddflow.config import Config
+from ddflow.services import ci as CI
 from ddflow.services import ci_scope as CS
 from ddflow.services.ci import static_preflight as SP
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.ci import tree_judge as TJ
+from ddflow.services.cmdrunner import CommandRunner
 
 LONG = {"pkg/long.py": "# long\n" * 500}
 OTHER = "tests/test_names.py"
@@ -128,13 +132,23 @@ def test_what_passed_is_in_no_later_stage(project):  # noqa: F811
     assert scope.tests == scope.always == [SIZE, OTHER], "the record counts them as covered"
 
 
-@pytest.mark.parametrize("done", [frozenset(), frozenset({SIZE, OTHER})], ids=["none", "all"])
-def test_a_stage_is_left_as_it_is_when_nothing_or_all_of_it_passed(project, done):  # noqa: F811
+def test_a_stage_is_left_as_it_is_when_nothing_of_it_passed(project):  # noqa: F811
     _commit(project, {OTHER: "def test_names(): pass\n"})
     cfg, suite = _cfg(project, SIZE), "pytest tests/ -q"
     scope, before = _planned(cfg, project, suite), _planned(cfg, project, suite)
-    SP.spare(cfg, project, scope, suite, done)
+    SP.spare(cfg, project, scope, suite, frozenset())
     assert scope == before
+
+
+def test_a_stage_of_which_all_passed_does_not_run_and_counts_as_passed(project):  # noqa: F811
+    _commit(project, {OTHER: "def test_names(): pass\n"})
+    cfg, suite = _cfg(project, SIZE), "pytest tests/ -q"
+    scope = _planned(cfg, project, suite)
+    digest, files = scope.tree_digest, scope.tree_checks[0].files
+    SP.spare(cfg, project, scope, suite, frozenset({SIZE, OTHER}))
+    assert (scope.command, scope.always_command, scope.tree_checks[0].command) == ("", "", "")
+    assert scope.ok == {"selected": True, "always": True, TG.TESTS: True}
+    assert (scope.tree_digest, scope.tree_checks[0].files) == (digest, files)
 
 
 def test_a_whole_suite_run_has_no_stage_to_spare(project):  # noqa: F811
@@ -175,3 +189,31 @@ def test_a_clean_run_runs_each_file_once(project):  # noqa: F811
     assert plain.ok and first.ok, first.output
     assert SIZE in plain.output and SIZE not in first.output.replace("[ci].preflight", "")
     assert first.scope["tree_guards"]["digest"] == plain.scope["tree_guards"]["digest"]
+
+
+def test_guards_that_are_all_first_checks_run_once(project):  # noqa: F811
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    plain = _ci(project, preflight=[])
+    first = _ci(project, preflight=[SIZE, LITERALS])
+    assert first.ok, first.output
+    assert first.scope["ran"][TG.TESTS] is True and SIZE not in first.output
+    assert first.scope["tree_guards"]["digest"] == plain.scope["tree_guards"]["digest"]
+
+
+def test_they_run_within_the_time_of_this_run_and_it_pays_for_them(project, monkeypatch):  # noqa: F811
+    """`ddflow ci run --timeout N`: N for all of it, not the configured time for them besides."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    real, asked, now = CommandRunner.run, [], [0.0]
+
+    def run(self, command, **kw):
+        asked.append(kw["timeout_s"])
+        now[0] += 100
+        return replace(real(self, command, **kw), elapsed_s=100.0)
+
+    monkeypatch.setattr(SP, "CLOCK", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(CommandRunner, "run", run)
+    cfg = Config.load(project)
+    cfg.ci.preflight = [SIZE]
+    res = CI.run(project, cfg, base="main", for_item=True, timeout_s=900)
+    assert res.ok, res.output
+    assert asked[:3] == [900, 800, 700] and res.scope["preflight_s"] == 100.0

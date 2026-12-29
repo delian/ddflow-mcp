@@ -50,7 +50,9 @@ preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
 - A failure the base does not have ends the run there: ci is failed, and no other test has run.
 - A failure the base has too, with the same text, is named and stops nothing.
 - A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
-- Files that passed are not run again by the later stages.
+- Files that passed are not run again by the later stages of a selected run. (A whole-suite run is
+  one command, and runs them with all the rest.)
+- They run within the time of the run (`[ci].timeout_s`, or `--timeout`), and it pays for them.
 
 Name only what is quick: these files run in every ci run, before anything else. The list is empty by
 default. A project whose cheap checks are no test files keeps them in `tree_guards_command`.

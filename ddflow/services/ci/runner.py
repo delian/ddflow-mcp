@@ -342,10 +342,10 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
 
     def merged(tree):
         planned = plan(tree)
-        return _ends_early(repo, cfg, tree, sha, base, override, tick, *planned) or planned
+        return _ends_early(repo, cfg, tree, sha, base, override, tick, budget, *planned) or planned
 
     def without_slot(tree, cmd, scope):
-        if ended := _ends_early(repo, cfg, tree, sha, base, override, tick, cmd, scope):
+        if ended := _ends_early(repo, cfg, tree, sha, base, override, tick, budget, cmd, scope):
             return ended
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
@@ -539,11 +539,11 @@ def _stale_pins(
     )
 
 
-def _ends_early(repo, cfg, tree, sha, base, custom, tick, cmd, scope):
+def _ends_early(repo, cfg, tree, sha, base, custom, tick, budget, cmd, scope):
     """What ends the run before a stage of it starts, or None. A custom command runs as written."""
     if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
         return Result("failed", command=cmd, sha=sha, reason=stale)
-    return None if custom else SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick)
+    return None if custom else SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, budget)
 
 
 def _default_on_the_diff(
