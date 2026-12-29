@@ -104,6 +104,14 @@
    },
    "v": 1
   },
+  "ask.returned": {
+   "fields": {
+    "id": ["str"],
+    "use": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
   "ask.withdrawn": {
    "fields": {
     "by": ["str"],
