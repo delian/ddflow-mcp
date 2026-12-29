@@ -64,9 +64,9 @@ def test_an_unknown_runner_shows_the_tail_and_the_instruction(repo: Path) -> Non
 
 def test_exit_zero_without_per_test_results_is_not_called_passed(repo: Path) -> None:
     project_with(repo, "true")
-    code, out, _ = run_cli(repo, "tests", "--run")
-    assert code == 0
-    assert "exited 0" in out and "tests: passed" not in out
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err  # could not tell: never the 0 of a pass (Q8d4c772c23)
+    assert "exited 0" in out and "no per-test results" in out and "tests: passed" not in out
 
 
 def test_no_command_is_exit_2_with_the_projects_own_instruction(repo: Path) -> None:

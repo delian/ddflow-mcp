@@ -60,7 +60,9 @@ def run_tests(
     if why := _unread(run):
         text = f"{text}\n{T.instruction(cfg, repo, why, run.command, item)}"
     data["text"] = text
-    if run.status in (T.PASSED, T.EXIT_ZERO):
+    # Only a run ddflow can read is a success. A command that exited 0 and named no test is
+    # exit 2, "could not tell" (operator, Q8d4c772c23): never the 0 a script takes for a pass.
+    if run.status == T.PASSED:
         return O.ok(_KIND, **data)
     if run.status == T.FAILED:
         return O.failed(_KIND, T.headline(run), **data)

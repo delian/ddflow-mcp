@@ -34,7 +34,8 @@ from .testscope import limits
 
 PASSED = "passed"
 FAILED = "failed"
-#: Exit 0 from a command whose output names no test: said as that, never as "passed".
+#: Exit 0 from a command whose output names no test: said as that, never as "passed", and
+#: ddflow's own exit is then 2.
 EXIT_ZERO = "exit0"
 NO_TESTS = "no-tests"
 UNAVAILABLE = "unavailable"
