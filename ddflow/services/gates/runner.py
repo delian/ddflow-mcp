@@ -186,24 +186,23 @@ def _run_holding_the_suite_lock(
 
     A gate that starts a whole suite holds the host-wide full-suite lock `ci run`
     takes (several agents' unit_tests gates ran suites at once: Bf37f016693) and reads its
-    worker count once the slot is held, with the holder's floor. `SuiteBusy` when none frees."""
+    worker count once the slot is held, with the holder's floor. Any other command that leaves its
+    worker count to ddflow draws its workers from the host's pool. `SuiteBusy` when none frees."""
     holds = _runs_whole_suite(gdef) and not _runs_nested_ci(gdef.command)
     queued_at = time.monotonic()
     who = os.environ.get("DDFLOW_AGENT") or f"{gdef.id} in {cwd}"
-    ticking = on_tick is not None and tick_s > 0
+    counted = [] if holds or _runs_nested_ci(gdef.command) else [gdef.command]
+    if on_tick is None or tick_s <= 0:  # both, or no ticking at all
+        on_tick, tick_s = None, 0
     with (
-        SL.hold(
-            cfg,
-            who,
-            scope=gdef.id,
-            on_tick=on_tick if ticking else None,
-            tick_s=tick_s if ticking else 0,
-        )
+        SL.hold(cfg, who, scope=gdef.id, on_tick=on_tick, tick_s=tick_s)
         if holds
-        else nullcontext()
-    ) as sample:
-        lock_wait = round(time.monotonic() - queued_at, 6) if holds else None
-        command, auto = WK.resolve(gdef.command, cfg, holding_suite=holds)
+        else nullcontext() as sample,
+        # a whole suite has drawn its test workers with the slot; any other run draws them here
+        SL.test_workers(cfg, counted, who, on_tick=on_tick, tick_s=tick_s) as queued,
+    ):
+        lock_wait = round(time.monotonic() - queued_at, 6) if holds else queued
+        command, auto = WK.settle(gdef.command, cfg, holding_suite=holds)
         timeout_s = WK.timeout_for(gdef.timeout_s, auto, cfg)
         if timeout_s > 0 and _runs_nested_ci(command):
             # Nested CI takes the suite lock itself and budgets only its post-queue run.
@@ -213,7 +212,7 @@ def _run_holding_the_suite_lock(
         command = _with_ci_caller_argv(command, nested_caller or log_host, fixed_env)
         p = run_contained(
             cfg, gdef, cwd, command, env=env, timeout_s=timeout_s,
-            on_tick=on_tick if ticking else None, tick_s=tick_s if ticking else 0,
+            on_tick=on_tick, tick_s=tick_s,
         )  # fmt: skip
         verdict = classify_exit(gdef, p.code, p.output) if sample is not None and p.ran else None
         if sample is not None:

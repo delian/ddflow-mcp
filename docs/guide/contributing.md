@@ -867,8 +867,7 @@ yourself there are three ways, safest first:
 `ddflow gate run <id> ci` has no per-run flag, so for that gate the knob or the variable is the
 only route; `ddflow ci run --ref <item> --full` gives the same record without either.
 
-**How many test workers a whole suite gets.** The whole suites of a host share one pool of test
-workers: cores times `[schedule.signals.load_per_core].high`, 144 on 192 cores, and never more than
+**How many test workers a run gets.** The test runs of a host share one pool of test workers: cores times `[schedule.signals.load_per_core].high`, 144 on 192 cores, and never more than
 the CPU quota (a container's `cpu.max`, a systemd slice's `CPUQuota`). A suite that is
 alone gets up to `[ci].max_workers`. One beside others gets at most half of what is free; it waits
 for half of what it wants, and takes less, down to `[ci].suite_min_workers`, when its wait
@@ -876,6 +875,15 @@ for half of what it wants, and takes less, down to `[ci].suite_min_workers`, whe
 started over the budget. The line on the screen names who holds the workers. A dead run gives
 its workers back. A suite started inside another one never waits, for the outer one may wait for it:
 from a full pool it gets `[ci].suite_min_workers`, the one way over the budget.
+
+A run that takes no suite slot (an item's selected tests with the always-run guards, a selected
+`unit_tests` gate) draws from the same pool, once for all its test stages: up to its number of test
+files, beside others at most half of what is free, and it starts with `[ci].suite_min_workers`. When
+even those are not free it waits in the same line, up to `[ci].suite_wait_s`; the gate is then
+`unavailable`, never failed. The wait is recorded as `waited_s` and is no part of the run's timeout.
+A command gets its count through `{workers}` or `-n auto`; one that names a number keeps it.
+Not counted: a `pytest` typed by hand, what `[ci].tree_guards_command` starts by itself, the few whole-tree files a merge checks, and reruns that
+ddflow starts with one or two workers.
 
 The demos invent whole projects and drive them for real — real git worktrees, real
 `pytest` and `npm test` runs, real merges, real concurrent processes:
