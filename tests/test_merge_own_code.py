@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_tree_guards import project  # noqa: F401  (a fixture)
@@ -180,6 +181,37 @@ def test_code_that_only_lies_in_the_project_is_not_replaced(_copy, tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=project_, check=True)
     done = _run(INSIDE, project_ / ".venv" / "src", str(project_))
     assert done.stdout.strip() == "[] False", done.stdout + done.stderr[-800:]
+
+
+HALTED = """
+import sys
+from pathlib import Path
+from ddflow.services import ci as CI
+from ddflow.services import own_code as OC
+name = "ddflow.services.ci.main"
+assert name not in sys.modules, "it is loaded already"
+sys.modules[name] = None  # what an import that was interrupted leaves
+print(name in OC.load_rest(Path(sys.argv[1])), callable(CI.main_command))
+"""
+
+
+def test_a_module_whose_import_was_interrupted_is_loaded_before_the_landing(_copy, tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(_copy, repo)
+    done = _run(HALTED, repo)
+    assert done.stdout.strip() == "False True", done.stdout + done.stderr[-800:]
+
+
+@pytest.mark.parametrize(
+    ("answer", "replaces"),
+    [((0, "ddflow/__init__.py"), True), ((0, ""), False), ((128, ""), True), ((-1, ""), True)],
+    ids=["tracked", "not tracked", "git failed", "git did not run"],
+)
+def test_only_a_plain_no_of_git_means_that_the_code_stays(monkeypatch, answer, replaces):
+    OC, (code, out) = _own_code(), answer
+    said = SimpleNamespace(ok=code == 0, code=code, out=out, unavailable=code < 0)
+    monkeypatch.setattr(OC.W, "git", lambda *_a, **_k: said)
+    assert OC._replaces_this_code(ROOT) is replaces
 
 
 def test_every_module_is_found_without_running_one():

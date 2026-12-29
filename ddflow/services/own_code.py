@@ -60,7 +60,8 @@ def _replaces_this_code(repo: Path) -> bool:
     repo = Path(repo).resolve()
     if not code.is_relative_to(repo):
         return False
-    return W.git(repo, "ls-files", "--error-unmatch", "--", str(code.relative_to(repo))).ok
+    told = W.git(repo, "ls-files", "--", str(code.relative_to(repo)))
+    return bool(told.out.strip()) or not told.ok  # git that cannot say is no "it does not"
 
 
 def load_rest(repo: Path, say: Callable[[str], None] | None = None) -> list[str]:
@@ -72,8 +73,9 @@ def load_rest(repo: Path, say: Callable[[str], None] | None = None) -> list[str]
         return []
     out = []
     for name in _modules():
-        if name in sys.modules:
+        if sys.modules.get(name) is not None:
             continue
+        sys.modules.pop(name, None)  # None: an import of it was interrupted, which says nothing
         with suppress(Exception, SystemExit):  # however it is broken: the landing may repair it
             importlib.import_module(name)
         if name not in sys.modules:
