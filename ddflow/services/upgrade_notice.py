@@ -104,15 +104,24 @@ def apply_safe(
         )
     except Exception as exc:  # a snapshot refused on a dirty tree, an unreadable file...
         return f"could not apply {' and '.join(SAFE_CATEGORIES)} by itself ({exc})"
-    applied = sum(1 for r in done.get("results", []) if r.get("status") == "applied")
-    if not applied and not done.get("failed"):
+    results = done.get("results", [])
+    did = [
+        category
+        for category in SAFE_CATEGORIES
+        if any(r.get("status") == UA.APPLIED and r.get("category") == category for r in results)
+    ]
+    applied = sum(1 for r in results if r.get("status") == UA.APPLIED)
+    unsuccessful = ("failed", "refused", "unavailable")
+    if not applied and not any(done.get(status) for status in unsuccessful):
         return ""
     detail = f"{applied} item(s)"
     if done.get("backup"):
         detail += f", backup {done['backup']}"
-    if done.get("failed"):
-        detail += f", {done['failed']} step(s) failed"
-    return f"applied {' and '.join(SAFE_CATEGORIES)} ({detail})"
+    for status in unsuccessful:
+        if done.get(status):
+            detail += f", {done[status]} step(s) {status}"
+    verb = "applied" if did else "could not apply"
+    return f"{verb} {' and '.join(did or SAFE_CATEGORIES)} ({detail})"
 
 
 def line(repo: Path, log: Any, cfg: Config, st: State, *, agent: str = "") -> str:
