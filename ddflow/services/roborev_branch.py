@@ -58,6 +58,7 @@ class Result:
     text: str = ""
     pending_rerun: bool = False  #: the job may still finish: collect it with --job N
     reviewer: str = ""  #: what the job's own record says ran it (its model, else its agent)
+    model_said: bool = False  #: that record names the model, not the agent alone
 
     @property
     def exit(self) -> int:
@@ -210,10 +211,12 @@ def _is_own(model: str, author: str, cfg: Config) -> bool:
     return is_author_model(model, author, cfg.agent.families)
 
 
-def _told_by_name(agent: str, cfg: Config) -> bool:
-    """Is the agent's name enough to know who reviews (codex, claude)? A router's (kilo) is not: the model
-    it asks by default is its own setting."""
-    return bool(family_for(agent, cfg.agent.families) or family_name_of(agent, cfg.agent.families))
+def _another_family(agent: str, author: str, cfg: Config) -> bool:
+    """Does the agent's name alone say another family than the author's reviews (codex, for a Claude
+    author)? A router's (kilo) does not: the model it asks by default is its own setting. Nor does an
+    agent of the author's family: which of its models it asks is not said."""
+    who, mine = _family(agent, cfg), _family(author, cfg)
+    return bool(who and mine and who != mine)
 
 
 def _cannot_count(where: Path, author: str, cfg: Config) -> str:
@@ -224,13 +227,12 @@ def _cannot_count(where: Path, author: str, cfg: Config) -> str:
     routes = ROUTES.configured(where)
     if routes.unread:
         return f"the roborev configuration {routes.unread}, so who reviews could not be told"
-    own = [m for m in routes.first or routes.models if _is_own(m, author, cfg)]
-    if own and len(own) == len(routes.first or own):  # with no first model named, one own is enough
+    if routes.first and all(_is_own(m, author, cfg) for m in routes.first):
         return f"{author}, the author's own model, is the one roborev asks first here"
     asked = routes.first_agents
     if not asked:
         return "no configuration says which agent reviews first here"
-    if not routes.first and not any(_told_by_name(a, cfg) for a in asked):
+    if not routes.first and not any(_another_family(a, author, cfg) for a in asked):
         return f"no configuration says which model {', '.join(sorted(asked))} reviews with"
     return ""
 
@@ -241,14 +243,13 @@ def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
     if not author or r.outcome == "unavailable":
         return r
     routes = ROUTES.configured(where)
-    unsaid = not r.reviewer or ROUTES._agent(r.reviewer) in routes.agents
     if routes.unread:  # what ran cannot be told from it, and the gate refuses the record for it
         why = f"the roborev configuration {routes.unread}, so who reviewed is not known"
     elif r.reviewer and _is_own(r.reviewer, author, cfg):
         why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
-    elif unsaid and (
-        any(_is_own(m, author, cfg) for m in routes.models)
-        or not _told_by_name(r.reviewer, cfg)  # the configuration of now is no proof of then
+    elif not r.model_said and (
+        any(_is_own(m, author, cfg) for m in routes.first)
+        or not _another_family(r.reviewer, author, cfg)  # nor is today's configuration a proof
     ):
         why = f"the job does not say which model reviewed; it may be the author's own: {_INSTEAD}"
     else:
@@ -362,6 +363,7 @@ def _collect(exe: str, where: Path, job: int | None, head: str, wait_s: int) -> 
         head,
         out.text,
         reviewer=out.review.reviewer,
+        model_said=bool(out.review.model),
     )
 
 

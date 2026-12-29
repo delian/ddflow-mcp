@@ -17,13 +17,13 @@ MINE, SERVED, OTHER = "Kimi-K3.1-Pro", "elmkimi/moonshotai/Kimi-K3.1-Pro", "glm-
 
 
 @pytest.fixture
-def lane(tmp_path, monkeypatch):
+def lane(tmp_path, monkeypatch, request):
     """A lane whose session declared `MINE`; ``lane(models)`` configures roborev and runs the review."""
     repo, log = _setup(tmp_path, monkeypatch)
     (repo / ".ddflow").mkdir()
     monkeypatch.setenv("ROBOREV_DATA_DIR", (tmp_path / "store").as_posix())
     monkeypatch.setenv("DDFLOW_AGENT", "lane-1")
-    sessions.start(EventLog(repo, "lane-1"), Config(), model=MINE)
+    sessions.start(EventLog(repo, "lane-1"), Config(), model=getattr(request, "param", MINE))
 
     def review(
         configured: list[str], ran: str, *more: str, agent: str = "kilo", extra: str = ""
@@ -44,7 +44,7 @@ def lane(tmp_path, monkeypatch):
         lease = {"holder": holder, "worktree": str(repo), "branch": "work", "ttl_s": 5400}
         events.append("lease.acquired", item, {**lease, "at": CLOCK.wall(), "globs": []})
 
-    review.item_held_by = item_held_by
+    review.item_held_by, review.repo = item_held_by, repo
     return review
 
 
@@ -120,9 +120,40 @@ def test_a_job_that_names_nobody_is_no_verdict(lane, capsys, monkeypatch):
     assert code == 2 and "does not say which model" in said and "record: ddflow" not in said
 
 
+def test_a_job_of_an_agent_configured_no_more_still_names_no_model(lane, capsys, monkeypatch):
+    lane([OTHER], OTHER, agent="codex")  # configures codex; the job below is an older one, of kilo
+    capsys.readouterr()
+    monkeypatch.setenv("FAKE_AGENT", "kilo")
+    monkeypatch.setenv("FAKE_MODEL", "")
+    where = lane.repo
+    assert RB.main(["--repo", str(where), "--base", "main", "--job", "7"]) == 2
+    said = capsys.readouterr().out
+    assert "does not say which model" in said and "record: ddflow" not in said, said
+
+
 def test_an_agent_told_by_its_name_needs_no_configured_model(lane, capsys, monkeypatch):
     code, _calls = lane([], "", agent="codex")
     assert code == 0 and "--model codex" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("lane", "agent"),
+    [("claude-opus-4-5", "claude-code"), ("gpt-5.2-codex", "codex")],
+    indirect=["lane"],
+)
+def test_an_agent_of_the_authors_own_family_does_not_tell_the_model(lane, capsys, agent):
+    """Its name says who made the model, not which one: it may be the author's."""
+    code, calls = lane([], "", agent=agent)
+    assert code == 2 and "review --since" not in calls, calls
+    code, _calls = lane([], "", "--job", "7", agent=agent)
+    said = capsys.readouterr().out
+    assert code == 2 and "record: ddflow" not in said, said
+
+
+def test_the_authors_model_as_the_backup_does_not_stop_another_familys_agent(lane, capsys):
+    code, calls = lane([], "", agent="codex", extra=f'backup_model = "{SERVED}"')
+    assert code == 0 and "review --since" in calls, calls
+    assert "--model codex" in capsys.readouterr().out
 
 
 def test_an_unreadable_configuration_tells_nobody_who_reviewed(lane, capsys):
