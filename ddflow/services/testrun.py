@@ -346,7 +346,9 @@ def _section(body: list[str], name: str) -> int | None:
     frames: dict[int, list[str]] = {}
     for at in heads:
         end = next((i for i in ends if i > at), len(body))
-        frames[at] = [m[1] for line in body[at:end] if (m := re.match(r"(\S+?):\d+:", line))]
+        # A location starts its line, and its path may hold spaces; source lines are indented
+        # and pytest's own start with ">" or "E".
+        frames[at] = [m[1] for x in body[at:end] if (m := re.match(r"(?![>E]?\s)(.+?):\d+:", x))]
     own = [at for at in heads if frames[at][:1] == [file]]
     return next(iter(own or [at for at in heads if file in frames[at]] or heads), None)
 

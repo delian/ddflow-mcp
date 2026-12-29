@@ -317,3 +317,15 @@ def test_show_takes_the_section_of_a_setup_or_teardown_error() -> None:
             "ERROR x.py::TestFoo::test_bar - RuntimeError\n"
         )
         assert "x.py:5: RuntimeError" in T.details(cfg, run, out, ["x.py::TestFoo::test_bar"])
+
+
+def test_show_takes_the_section_whose_path_holds_spaces() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ test_s ____\nin-a\nmy tests/a.py:7: AssertionError\n"
+        "____ test_s ____\n    part = text[1:2:]\nin-b\nmy tests/b.py:3: AssertionError\n"
+    )
+    shown = T.details(cfg, run, out, ["my tests/b.py::test_s"])
+    assert "text[1:2:]" in shown and "in-a" not in shown
