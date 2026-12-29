@@ -5,7 +5,7 @@ port (ddflow/adapters), implemented in an adapter or in ddflow/infra:
 1. An import of os, socket, subprocess, tempfile or a third-party package outside ddflow/adapters
    and ddflow/infra.
    Test code counts too, except what tests/test_ports_in_tests.py excepts by name: pytest and
-   hypothesis, the test of an adapter there is, its five HELPERS, and the files and imports listed
+   hypothesis, the test of an adapter there is, its six HELPERS, and the files and imports listed
    in tests/ports_baseline.toml. A test's own temp folder needs no port.
    Portable pathlib calls need no port anywhere; one that works on a single operating system does.
 2. datetime.now, time.time or os.environ (also random, uuid) in ddflow/services or ddflow/core: a

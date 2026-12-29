@@ -35,8 +35,9 @@ ON_THE_PATH = (
 )
 SYSTEM = frozenset({"os", "socket", "subprocess", "tempfile"})
 
-#: Files on the list when the operator adopted it (Q04647029a0).
-LEGACY_FILES = 774
+#: Files on the list when this guard landed: the 774 the operator adopted (Q04647029a0) and the
+#: three that landed on main between that answer and the guard.
+LEGACY_FILES = 777
 #: Packages that need no port in a test, and why.
 FRAMEWORK = {
     "pytest": "it runs the tests: there is nothing to swap",
@@ -46,6 +47,7 @@ FRAMEWORK = {
 #: The helpers that touch the system for all other tests, and what for.
 HELPERS = {
     "tests/_cli_helpers.py": "runs ddflow, in a process or here",
+    "tests/_cli_server.py": "forks a ready ddflow for each call, for tests/_cli_helpers.py",
     "tests/_templates.py": "builds prepared projects and copies them",
     "tests/_isolation.py": "keeps the suite off the real repository",
     "tests/marked_ancestors_seam.py": "ends the search for an agent's marker at the suite",

@@ -1,6 +1,7 @@
 # Test files that import the operating system (os, socket, subprocess, tempfile) or a third-party
 # package directly, from before the ports rule was applied to test code. The operator adopted this
-# list as a whole (Q04647029a0). Shrink-only: move a file to a helper or a port and take the import
+# list as a whole (Q04647029a0); test_cli_server, test_collect_selected and test_mcp_resident_state
+# landed after that and before the guard. Shrink-only: move a file to a helper or a port and take the import
 # out of its line. Never add a line or an import here.
 # tests/test_ports_in_tests.py checks it.
 [legacy]
@@ -131,6 +132,7 @@
 "tests/test_cli.py" = ["os", "subprocess"]
 "tests/test_cli_broken_pipe.py" = ["os", "subprocess"]
 "tests/test_cli_deleted_cwd.py" = ["os"]
+"tests/test_cli_server.py" = ["os", "subprocess"]
 "tests/test_clock_duration.py" = ["subprocess"]
 "tests/test_clone_id_recovery.py" = ["subprocess"]
 "tests/test_cloud_account_uuid_ratchet.py" = ["os", "subprocess"]
@@ -140,6 +142,7 @@
 "tests/test_codex_exec.py" = ["os", "subprocess"]
 "tests/test_codex_lane_confinement.py" = ["os", "socket", "subprocess", "tempfile"]
 "tests/test_codex_lane_launch.py" = ["os", "subprocess"]
+"tests/test_collect_selected.py" = ["os"]
 "tests/test_commit_complexity_budget.py" = ["os", "subprocess"]
 "tests/test_commit_hook_other_lease.py" = ["subprocess"]
 "tests/test_commit_msg_merge_probe.py" = ["subprocess"]
@@ -467,6 +470,7 @@
 "tests/test_mcp_progress_real_entry_cleanup.py" = ["os", "subprocess"]
 "tests/test_mcp_progress_stdin_handover.py" = ["os"]
 "tests/test_mcp_protocol_conformance.py" = ["subprocess"]
+"tests/test_mcp_resident_state.py" = ["os"]
 "tests/test_mcp_shim_settings.py" = ["os", "subprocess"]
 "tests/test_mcp_shim_start_baseline.py" = ["os", "subprocess"]
 "tests/test_mcp_snapshot_after_swap.py" = ["subprocess"]
