@@ -67,14 +67,18 @@ def _past(run: dict[str, Any]) -> str:
     return f"{run['outcome']} ({why})" if why else run["outcome"]
 
 
+def _when(run: dict[str, Any]) -> str:
+    return str(run["at"])[5:16].replace("T", " ")  # month, day, hour and minute, UTC
+
+
 def earlier(runs: list[dict[str, Any]], most: int) -> str:
-    """The outcomes before the last one, in order; the newest ``most``, and how many are left out."""
+    """The outcomes before the last one, in order, each with its time: the newest ``most``, and how
+    many are left out. Equal ones in a row share their words, not their times."""
     past = runs[:-1]
     if not past:
         return ""
     left, shown = past[:-most], past[-most:]
-    same = ((x, len(list(rows))) for x, rows in groupby(map(_past, shown)))
-    parts = [f"{x} ({n} times)" if n > 1 else x for x, n in same]
+    parts = [f"{x} at {', '.join(map(_when, rows))}" for x, rows in groupby(shown, _past)]
     if left:
         count = Counter(r["outcome"] for r in left)
         parts.insert(0, f"{len(left)} earlier: " + ", ".join(f"{o} {n}" for o, n in count.items()))
@@ -97,13 +101,11 @@ def counted(lines: Iterable[str]) -> list[str]:
     return [f"{x} ({n} times)" if n > 1 else x for x, n in Counter(lines).items()]
 
 
-def refused(
-    repo: Any, cfg: Any, start: str, inside: Callable[[str, str], bool]
-) -> tuple[list[str], str]:
+def refused(repo: Any, start: str, inside: Callable[[str, str], bool]) -> tuple[list[str], str]:
     """(what ddflow refused of the lane, what is missing of it). ``inside`` says which time and
     agent are of its run, which began at ``start``; the second is "" when the store was kept for all
     of the run, else how much of it nobody can tell."""
-    kept = RF.store(repo, cfg).read()
+    kept = RF.store(repo).read()
     if kept is None:
         return [], NOT_KEPT.format(since="were not recorded here")
     rows = [
@@ -111,10 +113,13 @@ def refused(
         for r in kept.rows
         if inside(r.at, r.agent)
     ]
-    late = f"are recorded here only since {kept.since[:19]}"
-    if kept.dropped:
-        late += f" ({kept.dropped} older ones, of any agent, were dropped)"
-    return rows, NOT_KEPT.format(since=late) if start and kept.since > start else ""
+    gaps = []
+    if start and kept.since > start:
+        older = f" ({kept.dropped} older ones, of any agent, were dropped)" if kept.dropped else ""
+        gaps.append(f"are recorded here only since {kept.since[:19]}{older}")
+    if kept.unread:
+        gaps.append(f"are listed but for {kept.unread} row(s) that cannot be read")
+    return rows, NOT_KEPT.format(since=" and ".join(gaps)) if gaps else ""
 
 
 def approvals(st: Any, item_id: str, inside: Callable[[str, str], bool]) -> list[str]:

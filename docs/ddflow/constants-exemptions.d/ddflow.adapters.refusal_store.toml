@@ -1,2 +1,3 @@
 [exempt]
 "ddflow/adapters/refusal_store.py:CAP_BYTES" = "a bound on a machine-local file so that it cannot grow for ever (r-bounded-everything); thousands of refusals fit, and it says from when it is whole"
+"ddflow/adapters/refusal_store.py:LOCK_WAIT_S" = "how long one append waits for another writer of a machine-local file; a refusal note is best effort and must not hold up the answer of a command"

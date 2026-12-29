@@ -7,6 +7,7 @@ reviewers that did not answer, what was not verified. Each of them is asserted f
 from __future__ import annotations
 
 import json
+import re
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -76,13 +77,15 @@ def test_a_gate_that_failed_before_it_passed_says_so(repo):
 
 def test_a_gate_recorded_once_has_no_history_to_tell(repo):
     _gate(repo, "ci", "passed", command_digest="d")
-    assert "before that" not in _text(repo).lower()
+    assert "\n- ci: passed\n" in _text(repo)
 
 
-def test_equal_outcomes_in_a_row_are_told_once(repo):
+def test_equal_outcomes_in_a_row_are_told_once_with_every_time(repo):
     for outcome in ("passed", "passed", "passed", "failed", "passed"):
         _gate(repo, "ci", outcome, command_digest="d")
-    assert "- ci: passed. Before that: passed (3 times); failed\n" in _text(repo)
+    row = next(g for g in _data(repo)["gates"] if g["gate"] == "ci")
+    a, b, c, d = (h["at"][5:16].replace("T", " ") for h in row["history"][:-1])
+    assert f"- ci: passed. Before that: passed at {a}, {b}, {c}; failed at {d}\n" in _text(repo)
 
 
 def test_the_reviewers_of_the_failed_rounds_and_those_that_did_not_answer_are_named(repo):
@@ -93,7 +96,7 @@ def test_the_reviewers_of_the_failed_rounds_and_those_that_did_not_answer_are_na
     )  # fmt: skip
     _gate(repo, "critic", "passed", model="model-y", reviewed_head="fff1234def")
     text = _text(repo)
-    assert "failed (model-x on abc1234, 2 finding(s))" in text
+    assert "failed (model-x on abc1234, 2 finding(s)) at " in text
     assert "critic: reviewer grok-4.7 gave no answer (HTTP 403)" in text
 
 
@@ -132,7 +135,7 @@ def _start(repo: Path) -> str:
 
 
 def _keep(repo: Path, *rows: AS.Refusal) -> None:
-    store = RF.store(repo, None)
+    store = RF.store(repo)
     for row in rows:
         store.add(row)
 
@@ -155,7 +158,7 @@ def test_what_ddflow_refused_is_listed_from_the_file_of_this_machine(repo):
 
 def test_another_store_is_read_through_the_one_place(repo, monkeypatch):
     row = AS.Refusal(LATER, LANE, "ddflow merge T1", "from elsewhere")
-    monkeypatch.setattr(RF, "store", lambda _repo, _cfg: FakeRefusalStore(row))
+    monkeypatch.setattr(RF, "store", lambda _repo: FakeRefusalStore(row))
     assert "Refused `ddflow merge T1`: from elsewhere" in _text(repo)
 
 
@@ -180,7 +183,7 @@ def test_the_kept_report_says_both_the_number_and_what_is_missing(repo):
 def test_rows_that_the_bound_dropped_are_told(repo, monkeypatch):
     monkeypatch.setattr(AS, "CAP_BYTES", 1500)
     _keep(repo, *(AS.Refusal(f"2999-01-01T00:00:{i:02d}Z", LANE, f"x{i}", "") for i in range(40)))
-    dropped = RF.store(repo, None).read().dropped
+    dropped = RF.store(repo).read().dropped
     assert dropped and f"({dropped} older ones, of any agent, were dropped)" in _text(repo)
 
 
@@ -206,14 +209,22 @@ def test_a_kept_report_that_is_cut_says_where_the_whole_one_is(repo):
         for e in EventLog(repo, LANE).read_all()
         if e.kind == "session.note" and "final_report_run" in e.data
     )
-    assert note.endswith("[cut here: `ddflow report T1` has all of it]")
+    assert re.search(r"\[cut here, \d{3,} characters left out: `ddflow report T1` has all", note)
+
+
+def test_a_row_that_nobody_can_read_is_told(repo):
+    RF.store(repo).begin()
+    _start(repo)
+    with (repo / AS.REL).open("a", encoding="utf-8") as f:
+        f.write('{"at": "2999')
+    assert "are listed but for 1 row(s) that cannot be read" in _text(repo)
 
 
 # -- where a refusal is noted -------------------------------------------------
 
 
 def _rows(repo: Path) -> list[AS.Refusal]:
-    kept = RF.store(repo, None).read()
+    kept = RF.store(repo).read()
     return list(kept.rows) if kept else []
 
 
@@ -229,7 +240,7 @@ def test_a_refused_verb_of_the_command_line_is_noted_with_its_reason(repo, as_js
 
 def test_from_the_first_command_on_no_row_means_none(repo):
     assert run_cli(repo, "show", "T1", agent=LANE)[0] == 0
-    assert RF.store(repo, None).read().rows == []
+    assert RF.store(repo).read().rows == []
 
 
 def test_only_the_head_of_what_is_printed_is_remembered():
@@ -330,6 +341,28 @@ def test_an_edit_the_guard_blocks_is_noted_by_its_path_in_the_project(repo, monk
     assert (row.agent, row.command) == (LANE, "Write b.py") and row.reason
 
 
+def test_an_edit_guards_answer_survives_a_caller_that_cannot_be_named(repo):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import refusal_notes as RN
+
+    def who():
+        raise OSError("no identity")
+
+    denied = NS(deny="outside the lease")
+    call = NS(args={"file_path": str(repo / "b.py")}, raw={}, tool="Write")
+    assert RN.edit(repo, who, call, denied, False) is denied
+
+
+def test_the_global_options_are_left_out_of_a_line_and_nothing_else():
+    from ddflow.surfaces.cli_parser import _after, _typed
+
+    assert _after(["--agent", "--json", "nope"], "--agent") == ""
+    line = ["--repo", "/p", "--agent=a", "show", "T1", "--json"]
+    assert _typed(line) == "ddflow show T1"
+    assert _typed(["--repo", "--agent", "claude", "report", "T1"]) == "ddflow --repo report T1"
+
+
 def test_a_command_is_redacted_before_it_is_kept(repo):
     token = "ghp_" + "a1B2" * 9
     assert run_cli(repo, "claim", "T1", "--note", token, agent="lane-b")[0] == 3
@@ -401,6 +434,21 @@ def test_a_spawned_lanes_result_leads_with_ddflows_report(repo):
     assert "the worker's own words, not checked" in text
 
 
+def test_a_result_that_was_handed_no_report_says_so():
+    assert "no report from the records: none was asked for" in RS.text(_result())
+
+
+def test_a_report_that_cannot_be_built_does_not_lose_the_result(repo, monkeypatch):
+    from ddflow.api import spawn_result as SP
+
+    def boom(*_a, **_kw):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(SP, "item_report", boom)
+    assert SP._report(repo, "T1", LANE) == ("", "OSError: disk gone")
+    assert SP._report(repo, "", LANE) == ("", "the lane has no item")
+
+
 def test_a_result_whose_report_could_not_be_built_says_so():
     assert "no report from the records: no item 'T1'" in RS.text(_result(report_why="no item 'T1'"))
 
@@ -416,13 +464,17 @@ def test_a_lane_that_stops_without_completing_leaves_its_report(repo):
     assert len(notes) == 1 and "the lint step failed" in notes[0]
 
 
-def test_the_report_is_built_from_the_log_alone(repo):
-    """Nothing of it is asked of the lane: another clone reads the same."""
-    _gate(repo, "ci", "failed", "x", command_digest="d")
-    log, st, cfg = EventLog(repo, "reader"), None, None
+def test_another_clone_reads_the_same_but_the_refused_commands_which_it_says(repo):
+    """All but the machine's own file comes from the log, and that gap is named."""
     from ddflow.config import Config
     from ddflow.core.model import fold
 
-    events = log.read_all()
-    cfg, st = Config.load(repo), fold(events, strict=False)
-    assert R.collect(repo, events, st, cfg, "T1")["item"]["agent"] == LANE
+    _gate(repo, "ci", "failed", "the lint step failed", command_digest="d")
+    _gate(repo, "ci", "passed", command_digest="d")
+    _keep(repo, AS.Refusal(LATER, LANE, "ddflow merge T1", "no"))
+    events, cfg = EventLog(repo, "reader").read_all(), Config.load(repo)
+    (repo / AS.REL).unlink()  # another clone has the log, not this file
+    got = R.collect(repo, events, fold(events, strict=False), cfg, "T1")
+    ci = next(g for g in got["gates"] if g["gate"] == "ci")
+    assert [h["outcome"] for h in ci["history"]] == ["failed", "passed"]
+    assert "were not recorded here" in got["filed"]["refusals_unknown"]

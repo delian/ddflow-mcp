@@ -252,9 +252,11 @@ def answer(
 def _typed(argv: list[str]) -> str:
     """The line as typed, without the global options that say who and where, not what."""
     words, skip = [], False
-    for word in argv:
-        if skip or word in ("--repo", "--agent"):
-            skip = not skip
+    for word, after in zip(argv, [*argv[1:], "--"], strict=True):
+        if skip:
+            skip = False
+        elif word in ("--repo", "--agent") and not after.startswith("--"):
+            skip = True
         elif word != "--json" and not word.startswith(("--repo=", "--agent=")):
             words.append(word)
     return "ddflow " + shlex.join(words)
@@ -272,7 +274,7 @@ def _why(said: str, printed: str) -> str:
 def _after(argv: list[str], flag: str) -> str:
     """The value of a global option on a line that did not parse; "" when it is not there."""
     for i, word in enumerate(argv):
-        if word == flag and i + 1 < len(argv):
+        if word == flag and i + 1 < len(argv) and not argv[i + 1].startswith("--"):
             return argv[i + 1]
         if word.startswith(f"{flag}="):
             return word.partition("=")[2]

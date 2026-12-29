@@ -224,7 +224,7 @@ def collect(
     past = RC.history(events, item_id, sc.report_note_chars)
     for r in rows:
         r["history"] = past.get(r["gate"], [])
-    here, unknown = RC.refused(repo, cfg, _window(events, item_id, who)[0], inside)
+    here, unknown = RC.refused(repo, _window(events, item_id, who)[0], inside)
     if not local:  # what goes into the log names their number, never the command lines
         number = f"{len(here)} command(s) that ddflow refused: {RC.ON_THE_MACHINE}" if here else ""
         unknown = "; ".join(filter(None, [number, unknown]))

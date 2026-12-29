@@ -25,7 +25,7 @@ CHARS = 400
 
 def keep(root: Path) -> None:
     """From the first command on in ``root``, no row means that nothing was refused."""
-    RF.store(root, None).begin()
+    RF.store(root).begin()
 
 
 def _why(said: str) -> str:
@@ -34,17 +34,21 @@ def _why(said: str) -> str:
     return " ".join(" ".join(lines).split()) or " ".join(said.split())
 
 
-def note(root: Path, agent: str, command: str, reason: str, outcome: str = RF.REFUSED) -> None:
-    """``agent`` ("" = resolve who this process is) was refused ``command``. Never raises."""
+def note(
+    root: Path, agent: str | Callable[[], Any], command: str, reason: str, outcome: str = RF.REFUSED
+) -> None:
+    """``agent`` was refused ``command``: its name, "" to resolve who this process is, or the call
+    that resolves it. Never raises."""
     try:
         if not (Path(root) / ".ddflow").is_dir():
             return
         cfg = Config.load(root)
+        name = agent if isinstance(agent, str) else agent().id
         clean = redactor("log", cfg)
-        RF.store(root, cfg).add(
+        RF.store(root).add(
             RF.Refusal(
                 now_iso(),
-                agent or ID.resolve(root, cfg, "").id,
+                name or ID.resolve(root, cfg, "").id,
                 " ".join(clean.text(command).text.split())[:CHARS],
                 _why(clean.text(reason).text)[:CHARS],
                 outcome,
@@ -60,5 +64,5 @@ def edit(repo: Path, who: Callable[[], Any], call: Any, result: Any, dry_run: bo
         given = call.args or call.raw.get("tool_input") or {}
         where = next((str(v) for k, v in given.items() if "path" in k.lower() and v), "")
         shown = repo_rel(repo, where, strict=False) if where else ""
-        note(repo, who().id, f"{call.tool} {shown}".strip(), result.deny)
+        note(repo, who, f"{call.tool} {shown}".strip(), result.deny)
     return result

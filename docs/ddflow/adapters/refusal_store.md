@@ -16,8 +16,9 @@ The commands of an agent that ddflow refused, kept for the lane's closing report
 - `begin()` says that from now on refusals are kept, so that no rows means none. Repeating it changes
   nothing.
 - `add(refusal)` keeps one more. Whoever adds it has redacted it.
-- `read()` gives `Kept(since, rows, dropped)`, oldest first, or None when nothing was ever kept here.
+- `read()` gives `Kept(since, rows, dropped, unread)`, oldest first, or None when nothing was ever kept here.
 - `begin` and `add` never raise: a full disk must not change the answer of a command.
 
 The file is bounded (`CAP_BYTES`): the older half goes, `since` moves to the oldest row left and
-`dropped` counts what went, so a reader can always tell "none" from "not known".
+`dropped` counts what went. A line that a killed writer left torn costs only itself and is
+counted in `unread`. So a reader can always tell "none" from "not known".

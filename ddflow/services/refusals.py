@@ -8,14 +8,12 @@ goes into the event log (the kept final report) names only how many there are.""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from ..adapters.refusal_store import FAILED, REFUSED, LocalRefusals, Refusal, RefusalStore
 
 __all__ = ["FAILED", "REFUSED", "Refusal", "RefusalStore", "store"]
 
 
-def store(repo: Path, cfg: Any) -> RefusalStore:
+def store(repo: Path) -> RefusalStore:
     """The store of ``repo``: the one line to change for another place."""
-    del cfg
     return LocalRefusals(repo)

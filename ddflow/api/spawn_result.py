@@ -24,6 +24,7 @@ from ..core import outcome as O
 from ..infra import worktree as W
 from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
+from ..services.session_note_report import SOFT_ERRORS
 from ..services.spawn import result as RS
 from . import spawn_run as SR
 from ._base import _load
@@ -61,6 +62,17 @@ def _dropped(detail: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def _report(repo: Path, item: str, agent: str) -> tuple[str, str]:
+    """(the item's report from the records, why there is none): without it the rest still counts."""
+    if not item:
+        return "", "the lane has no item"
+    try:
+        out = item_report(repo, item=item, agent=agent)
+    except SOFT_ERRORS as e:
+        return "", f"{type(e).__name__}: {e}"
+    return out.data.get("text") or "", out.reason
+
+
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
     if not lane:  # `status` with no lane LISTS lanes; a result is always one lane's
         return O.failed("spawn.status", "name the lane (`ddflow spawn status` lists them)"), None
@@ -74,7 +86,7 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     item = st.items.get(data.get("item", ""))
     rows, whole = REG.read_events_checked(repo, lane)
-    rep = item_report(repo, item=item.id, agent=agent) if item else None
+    report, why = _report(repo, item.id if item else "", agent)
     res = RS.build(
         data,
         rows,
@@ -84,8 +96,8 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
         result_chars=cfg.spawn.result_chars,
         dropped=_dropped(data.get("detail", "")),
         events_readable=whole,
-        report=(rep.data.get("text") or "") if rep else "",
-        report_why="the lane has no item" if rep is None else rep.reason,
+        report=report,
+        report_why=why,
     )
     return st_out, res
 
