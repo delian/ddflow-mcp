@@ -42,6 +42,8 @@ class Found:
     #: failures the base shows too
     already: list[str] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=dict)
+    #: a failure the base was asked about and does not show; False where it was not asked
+    new: bool = False
     output: str = ""  #: what the checks printed on the changed tree
 
     def note(self, outcome: str, why: str) -> None:
@@ -134,6 +136,7 @@ def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None
     new = [i for i in ids if i not in failing and i not in blind]
     found.already += [i for i in ids if i in still]
     if new:
+        found.new = True
         found.note(FAILED, f"{check.id}: {some(new)}")
     if blind:
         found.note(UNAVAILABLE, f"{check.id}: {some(blind)} could not be run on the base")
@@ -161,6 +164,7 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
     if same and check.id not in scope.unran:
         found.already.append(check.id)
         return
+    found.new = found.new or check.id not in scope.unran
     tail = [ln.strip() for ln in output.splitlines() if ln.strip()][-SHOWN:]
     found.note(FAILED, f"{check.id} failed: {' | '.join(tail)}")
 

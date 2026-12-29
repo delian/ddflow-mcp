@@ -99,8 +99,9 @@ def check(
     if found.outcome == TJ.UNAVAILABLE:
         named = TJ.some(list(stage.files))
         lines.append(f"first checks: no verdict of {named}, so they stop nothing: {found.why}")
+    elif found.outcome == TJ.FAILED and not found.new:
+        lines.append(f"first checks: not compared with the base, so they stop nothing: {found.why}")
     clean = found.outcome == TJ.PASSED and not found.already
-    goes_on = found.outcome != TJ.FAILED
     evidence = {
         "outcome": found.outcome,
         "files": len(stage.files),
@@ -108,12 +109,12 @@ def check(
         "already_failing": found.already,
     }
     return Said(
-        stop=_stopped(found.why, stage) if found.outcome == TJ.FAILED else "",
+        stop=_stopped(found.why, stage) if found.new else "",
         lines=tuple(lines),
         done=frozenset(stage.files) if clean else frozenset(),
         evidence=evidence,
         output=found.output,
-        again=stage if goes_on and not clean else None,
+        again=None if found.new or clean else stage,
     )
 
 

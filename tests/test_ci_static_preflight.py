@@ -308,3 +308,20 @@ def test_asking_the_base_is_within_the_time_too(project, monkeypatch, limit, sto
     said = SP.check(project, cfg, project, sha="x", base=base, budget=limit)
     assert asked[0] == limit and gates and max(gates) <= limit - 100
     assert bool(said.stop) is stop and (stop or "no verdict" in said.lines[-1]), said
+
+
+@pytest.mark.parametrize("why", ["no gate to ask the base with", "not every failure is named"])
+def test_a_failure_the_base_was_not_asked_about_does_not_end_the_run(project, monkeypatch, why):  # noqa: F811
+    _commit(project, LONG)
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    if why == "no gate to ask the base with":
+        real = TJ.G.load_gates
+        without = lambda *a: {k: g for k, g in real(*a).items() if k != "unit_tests"}  # noqa: E731
+        monkeypatch.setattr(TJ.G, "load_gates", without)
+    else:
+        ids = TJ.failure_evidence
+        monkeypatch.setattr(TJ, "failure_evidence", lambda *a: {**ids(*a), "failed_tests_more": 1})
+    res = _ci(project, preflight=[SIZE])
+    assert res.scope["scope"] != SP.STAGE and "no other test ran" not in res.reason, res
+    assert "does not fail this way" not in res.reason
+    assert res.status == "failed", "it is run again and counts"
