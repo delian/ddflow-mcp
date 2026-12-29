@@ -20,7 +20,7 @@ import ddflow.api.lifecycle  # noqa: F401  (`merge` of it is the function, not t
 
 ROOT = Path(__file__).resolve().parent.parent
 
-#: Land a change in this very package: every module not loaded yet is a new, broken file.
+#: Land a change in this very package: what is loaded after it is a new, broken file.
 LANDING = """
 import sys
 from pathlib import Path
@@ -29,7 +29,9 @@ from ddflow.services import own_code as OC
 repo = Path(sys.argv[1])
 if sys.argv[2] == "loaded":
     OC.load_rest(repo)
-for path in (repo / "ddflow").rglob("*.py"):
+for name in ("ci/runner", "ci/runner_stages", "ci/static_preflight", "eventcommit"):
+    path = repo / "ddflow" / "services" / f"{name}.py"
+    assert path.is_file(), path
     path.write_text("raise RuntimeError('a file of the other version')\\n")
 from ddflow.services.ci import runner, runner_stages, static_preflight
 from ddflow.services import eventcommit
