@@ -16,8 +16,10 @@ RUN_MARKER = "ddflow-ci-run "
 _RUN_LINE = re.compile(rf"^{RUN_MARKER}(\{{.*\}})\s*$", re.M)
 
 
-def run_line(run: dict) -> str:
-    return RUN_MARKER + json.dumps(run, separators=(",", ":"))
+def run_line(run: dict, full_pass: bool = False) -> str:
+    """``full_pass``: `--full` was asked for and it passed; said only then."""
+    said = {**run, "full_pass": True} if full_pass else run
+    return RUN_MARKER + json.dumps(said, separators=(",", ":"))
 
 
 def parse_run(output: str) -> dict:

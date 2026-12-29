@@ -257,7 +257,7 @@ def _marker_lines(data: dict, res, cfg=None, full=False) -> None:
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
-        data["run_line"] = CM.run_line({**res.run, "full_pass": full and res.ok})
+        data["run_line"] = CM.run_line(res.run, full and res.ok)
     cap = cfg.ci.details_max_chars if cfg is not None else CM.DETAILS_MAX_CHARS
     if line := CM.details_line((res.failures or {}).get("failed_details"), cap):
         data["details_line"] = line
