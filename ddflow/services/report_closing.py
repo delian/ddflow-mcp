@@ -22,9 +22,11 @@ NOT_KNOWN = (
     "and its hooks"
 )
 NOT_KEPT = (
-    "commands that ddflow itself refused were not recorded: only those of the forbidden-commands "
-    "hook are listed"
+    "commands that ddflow itself refused {since}: they are kept in a file of the lane's machine, and "
+    "those of the forbidden-commands hook in the log"
 )
+
+ON_THE_MACHINE = "`ddflow report` on the lane's machine lists them"
 
 _OUTCOMES = ("passed", "failed", "partial", "unavailable", "skipped")
 
@@ -95,17 +97,22 @@ def counted(lines: Iterable[str]) -> list[str]:
     return [f"{x} ({n} times)" if n > 1 else x for x, n in Counter(lines).items()]
 
 
-def refused(repo: Any, cfg: Any, inside: Callable[[str, str], bool]) -> list[str] | None:
-    """What ddflow refused of the lane (``inside`` says which time and agent are its run's); None
-    when no store ever kept refusals."""
-    rows = RF.store(repo, cfg).read()
-    if rows is None:
-        return None
-    return [
-        f"Refused `{r.command}`: {r.reason}" if r.reason else f"Refused `{r.command}`"
-        for r in rows
+def refused(
+    repo: Any, cfg: Any, start: str, inside: Callable[[str, str], bool]
+) -> tuple[list[str], str]:
+    """(what ddflow refused of the lane, what is missing of it). ``inside`` says which time and
+    agent are of its run, which began at ``start``; the second is "" when the store was kept for all
+    of the run, else how much of it nobody can tell."""
+    kept = RF.store(repo, cfg).read()
+    if kept is None:
+        return [], NOT_KEPT.format(since="were not recorded here")
+    rows = [
+        f"{r.outcome.capitalize()} `{r.command}`" + (f": {r.reason}" if r.reason else "")
+        for r in kept.rows
         if inside(r.at, r.agent)
     ]
+    late = f"are recorded here only since {kept.since[:19]}"
+    return rows, NOT_KEPT.format(since=late) if start and kept.since > start else ""
 
 
 def approvals(st: Any, item_id: str, inside: Callable[[str, str], bool]) -> list[str]:

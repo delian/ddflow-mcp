@@ -112,7 +112,7 @@ def variables(d: dict[str, Any], test_files: int = 12) -> dict[str, str]:
     filed += [f"{t['id']} (task{_open(t)}{_unlinked(t)}): {t['title']}" for t in f["tasks"]]
     filed += [f"{n['id']} ({n['kind']}{_unlinked(n)}): {n['title']}" for n in f.get("notes", [])]
     filed += [f"{m['id']} (bug, matched{_open(m)}): {m['title']}" for m in f.get("matched", [])]
-    unknown = [RC.NOT_KNOWN] + ([] if f.get("refusals_recorded") else [RC.NOT_KEPT])
+    unknown = [RC.NOT_KNOWN, *filter(None, [f.get("refusals_unknown")])]
     return {
         "item": it["id"],
         "title": it["title"],

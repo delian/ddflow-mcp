@@ -24,8 +24,15 @@ failed round; reviewers that gave no answer; refused commands and approvals; bug
 again; and what did not run. A cut list says how much it leaves out.
 
 It says what it cannot know: defects that were seen and not filed, and work outside ddflow and its
-hooks. Of refused commands only those of the forbidden-commands hook are recorded so far, and the
-report says so (`services/refusals.py` is the one place where a store for the others goes).
+hooks.
+
+**Refused commands** are kept in `.ddflow/local/refusals.jsonl` of the lane's machine, never in the
+event log, which is pushed (operator, 2026-12-29): a refused verb of the command line or of MCP
+(exit 3), a call that was not accepted (exit 1 with a reason and no result), a line with a usage
+error, and an edit the guard blocked. Secrets, host and home are removed
+first, and the file is bounded. The report lists them where that file is. The copy kept in the log
+gives their number only, and a report says so when they were recorded for none or a part of the run.
+Commands that the forbidden-commands hook refuses are in the log, as before.
 
 ## A lane that waits with nothing to wake it
 

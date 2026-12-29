@@ -7,6 +7,8 @@ reviewers that did not answer, what was not verified. Each of them is asserted f
 from __future__ import annotations
 
 import json
+import sys
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,7 @@ def repo(tmp_path) -> Path:
         tmp_path / "p", ["task", "add", "T1", "--title", "Widen the widget", "--globs", "a.py"]
     )
     assert lifecycle.claim(where, "T1", agent=LANE, no_worktree=True).exit == 0
+    (where / RF.REL).unlink(missing_ok=True)  # the commands that made the project began it
     return where
 
 
@@ -122,38 +125,194 @@ def test_every_refused_command_is_listed_and_equal_ones_are_counted(repo):
     assert "Refused `git push origin`" in text and "reset --hard" not in text
 
 
-class _Kept(RF.Store):
-    """A store of refusals in memory: what the wired one will be asked."""
-
-    def __init__(self, *rows: RF.Refusal) -> None:
-        self.rows = list(rows)
-
-    def add(self, refusal: RF.Refusal) -> None:
-        self.rows.append(refusal)
-
-    def read(self) -> list[RF.Refusal]:
-        return self.rows
+def _start(repo: Path) -> str:
+    return min(e.ts for e in EventLog(repo, LANE).read_all() if e.kind == "lease.acquired")
 
 
-def test_what_ddflow_refused_is_listed_from_the_one_store(repo, monkeypatch):
-    start = min(e.ts for e in EventLog(repo, LANE).read_all() if e.kind == "lease.acquired")
-    later = "2999-01-01T00:00:00Z"
-    store = _Kept(
-        RF.Refusal(later, LANE, "ddflow merge T1", "ci has not passed"),
-        RF.Refusal(later, "somebody-else", "ddflow merge T9", "not yours"),
-        RF.Refusal("2000-01-01T00:00:00Z", LANE, "ddflow claim T0", "before this item"),
+def _keep(repo: Path, *rows: RF.Refusal) -> None:
+    store = RF.store(repo, None)
+    for row in rows:
+        store.add(row)
+
+
+LATER, BEFORE = "2999-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
+
+
+def test_what_ddflow_refused_is_listed_from_the_file_of_this_machine(repo):
+    _keep(
+        repo,
+        RF.Refusal(BEFORE, LANE, "ddflow claim T0", "before this item"),
+        RF.Refusal(LATER, LANE, "ddflow merge T1", "ci has not passed"),
+        RF.Refusal(LATER, "somebody-else", "ddflow merge T9", "not yours"),
     )
-    monkeypatch.setattr(RF, "store", lambda _repo, _cfg: store)
     text = _text(repo)
-    assert start < later and "Refused `ddflow merge T1`: ci has not passed" in text
+    assert "Refused `ddflow merge T1`: ci has not passed" in text
     assert "T9" not in text and "T0" not in text
-    assert "were not recorded" not in text
+    assert "that ddflow itself refused" not in text, "kept for all of the run: nothing is missing"
 
 
-def test_a_log_that_never_kept_ddflows_refusals_says_so(repo):
-    """'none' would be a claim: today only the forbidden-commands hook leaves a record."""
-    assert "commands that ddflow itself refused were not recorded" in _text(repo)
-    assert _data(repo)["filed"]["refusals_recorded"] is False
+def test_a_machine_that_kept_none_says_so_and_not_none(repo):
+    assert "commands that ddflow itself refused were not recorded here" in _text(repo)
+    assert _data(repo)["filed"]["refusals_unknown"]
+
+
+def test_refusals_kept_only_for_a_part_of_the_run_are_said_to_be(repo):
+    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1", "x"))
+    assert "are recorded here only since 2999-01-01T00:00:00" in _text(repo)
+
+
+def test_no_refused_command_line_reaches_the_event_log(repo):
+    """The operator chose a local file: the log is pushed, and a command can name a host."""
+    _keep(repo, RF.Refusal(BEFORE, LANE, "x", "y"))
+    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1 --note secret-host", "no"))
+    assert "secret-host" in _text(repo)
+    assert lifecycle.stop(repo, agent=LANE).exit == 0
+    shards = "".join(p.read_text() for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
+    assert "[final-report]" in shards and "secret-host" not in shards
+    kept = item_report(repo, item="T1", local=False).data["text"]
+    assert "1 command(s) that ddflow refused: `ddflow report` on the lane's machine" in kept
+    assert "secret-host" not in kept
+
+
+def test_a_kept_report_that_is_cut_says_where_the_whole_one_is(repo):
+    for i in range(12):
+        _gate(repo, "ci", "failed", f"a long reason {i} " + "x" * 200, command_digest="d")
+    assert lifecycle.stop(repo, agent=LANE).exit == 0
+    note = next(
+        e.data["text"]
+        for e in EventLog(repo, LANE).read_all()
+        if e.kind == "session.note" and "final_report_run" in e.data
+    )
+    assert note.endswith("[cut here: `ddflow report T1` has all of it]")
+
+
+# -- where a refusal is noted -------------------------------------------------
+
+
+def _rows(repo: Path) -> list[RF.Refusal]:
+    kept = RF.store(repo, None).read()
+    return list(kept.rows) if kept else []
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_a_refused_verb_of_the_command_line_is_noted_with_its_reason(repo, as_json):
+    flags = ["--json"] if as_json else []
+    code, out, err = run_cli(repo, *flags, "claim", "T1", agent="lane-b")
+    assert code == 3, out + err
+    (row,) = _rows(repo)
+    assert row.agent == "lane-b" and "claim T1" in row.command
+    assert LANE in row.reason, row
+
+
+def test_from_the_first_command_on_no_row_means_none(repo):
+    assert run_cli(repo, "show", "T1", agent=LANE)[0] == 0
+    assert RF.store(repo, None).read().rows == []
+
+
+def test_a_reason_that_only_the_json_body_says_is_kept(repo):
+    code, out, err = run_cli(repo, "--json", "approvals", "approve", "Qnone", agent=LANE)
+    assert code == 3 and not err.strip(), err
+    (row,) = _rows(repo)
+    body = json.loads(out)
+    said = (body.get("refusal") or body)["reason"]
+    assert row.reason and row.reason[:40] in " ".join(said.split())
+
+
+def test_a_note_printed_before_the_reason_does_not_push_it_out(repo):
+    code, _out, err = run_cli(repo, "complete", "T1", agent=LANE)
+    assert code == 3 and err.startswith("NOTE:"), err
+    (row,) = _rows(repo)
+    assert not row.reason.startswith("NOTE") and "unmet" in row.reason
+
+
+def test_a_call_that_was_not_accepted_is_listed(repo):
+    assert run_cli(repo, "gate", "skip", "T1", "ci", agent=LANE)[0] == 1
+    (row,) = _rows(repo)
+    assert row.outcome == "failed" and "--reason" in row.reason
+    assert "Failed `ddflow gate skip T1 ci`: a skip must carry --reason" in _text(repo)
+
+
+@pytest.mark.parametrize("prints, noted", [("ci: FAILED", 0), ("", 1)], ids=["result", "none"])
+def test_an_exit_1_with_a_result_is_an_answer(repo, prints, noted):
+    from ddflow.surfaces import cli_parser as CP
+    from ddflow.surfaces.registry import Notices
+
+    typed = ["--repo", str(repo), "--agent", LANE, "show", "T1"]
+    parser = CP.build_parser()
+    args = CP.parse(parser, typed, typed)
+
+    def run(_args) -> int:
+        if prints:
+            print(prints)
+        print("the reason", file=sys.stderr)
+        return 1
+
+    assert CP.answer(parser, args, typed, run, Notices()) == 1
+    assert [r.reason for r in _rows(repo)] == ["the reason"] * noted
+
+
+def test_a_mistyped_line_is_noted_and_answered_as_before(repo):
+    code, _out, err = run_cli(repo, "claim", "--no-such-option", agent=LANE)
+    (row,) = _rows(repo)
+    assert code == 2 and "usage: ddflow" in err
+    assert "--no-such-option" in row.command and "error:" in row.reason and row.agent == LANE
+
+
+def test_what_succeeds_or_finds_nothing_is_no_refusal(repo):
+    assert run_cli(repo, "show", "T1", agent=LANE)[0] == 0
+    run_cli(repo, "next", agent=LANE)
+    assert run_cli(repo, "--help", agent=LANE)[0] == 0
+    assert _rows(repo) == []
+
+
+def test_a_refused_tool_call_is_noted(repo):
+    from ddflow.surfaces import mcp
+
+    server = mcp.Server(repo)
+    call = {"name": "ddflow_claim", "arguments": {"id": "T1", "as_agent": "lane-b"}}
+    reply = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
+    assert reply["result"]["_meta"]["exit"] == 3, reply
+    (row,) = _rows(repo)
+    assert row.agent == "lane-b" and row.command.startswith("ddflow_claim id=T1")
+    assert LANE in row.reason and not row.reason.startswith("{")
+
+
+def test_an_edit_the_guard_blocks_is_noted(repo):
+    payload = {
+        "session_id": "s", "cwd": str(repo), "hook_event_name": "PreToolUse",
+        "tool_name": "Write", "tool_input": {"file_path": str(repo / "b.py"), "content": "x"},
+    }  # fmt: skip
+    H = import_module("ddflow.api.setup.hooks")
+
+    assert not _rows(repo)
+    dry = H._run_hook(repo, "pre_tool", "claude", LANE, json.dumps(payload), dry_run=True)
+    assert "deny" in dry.data["stdout"], dry.data
+    assert not _rows(repo), "a dry run writes nothing"
+    out = H._run_hook(repo, "pre_tool", "claude", LANE, json.dumps(payload))
+    assert "deny" in out.data["stdout"], out.data
+    (row,) = _rows(repo)
+    assert row.agent == LANE and "b.py" in row.command and row.reason
+
+
+def test_a_command_is_redacted_before_it_is_kept(repo):
+    token = "ghp_" + "a1B2" * 9
+    assert run_cli(repo, "claim", "T1", "--note", token, agent="lane-b")[0] == 3
+    assert token not in (repo / RF.REL).read_text()
+
+
+def test_a_store_that_cannot_be_written_changes_no_answer(repo):
+    (repo / RF.REL).mkdir(parents=True)
+    code, _out, err = run_cli(repo, "claim", "T1", agent="lane-b")
+    assert code == 3 and LANE in err and "Traceback" not in err
+
+
+def test_the_file_is_bounded_and_says_from_when_it_is_whole(repo, monkeypatch):
+    monkeypatch.setattr(RF, "CAP_BYTES", 2000)
+    for i in range(60):
+        _keep(repo, RF.Refusal(f"2999-01-01T00:00:{i:02d}Z", LANE, f"ddflow x{i}", "no"))
+    kept = RF.store(repo, None).read()
+    assert (repo / RF.REL).stat().st_size <= 2200
+    assert kept.rows[-1].command == "ddflow x59" and kept.since == kept.rows[0].at
 
 
 # -- approvals, matched bugs, what was not verified ---------------------------

@@ -35,6 +35,7 @@ from ..tools import profiles as _PROFILES
 from ..tools._common import _api
 from ..tools.aliases import alias_for as _alias_for
 from ..tools.tiers import tier_note, tier_tools
+from . import _refusals
 from ._core import (
     _FIRST_CALL_TRIES,
     _STALE_CHECK_EVERY_S,
@@ -435,6 +436,7 @@ class _Handlers:
             tree = _identity().tree_identity(call.name.removeprefix("ddflow_"))
             with tree, noting_private() as left_out:
                 reply = self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+            _refusals.note(self.repo, call, reply)
             return _say_left_out(reply) if left_out else reply
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:

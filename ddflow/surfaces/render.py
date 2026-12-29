@@ -78,16 +78,20 @@ def emit_json(data: Any, *, file: TextIO | None = None) -> None:
 
 
 class _Tee:
-    """A stream that remembers whether (and, with ``keep``, what) was written to it; every
-    other attribute (`isatty`, `fileno`, `encoding`, ...) is the real stream's."""
+    """A stream that remembers whether (and what: all of it with ``keep``, else its first
+    `HEAD_CHARS`) was written to it; every other attribute (`isatty`, `fileno`, `encoding`, ...) is
+    the real stream's."""
+
+    #: Where a `--json` body says why it is a refusal: its lead.
+    HEAD_CHARS = 2000
 
     def __init__(self, inner: TextIO, *, keep: bool) -> None:
         self.inner, self.keep, self.text, self.wrote = inner, keep, "", False
 
     def write(self, s: str) -> int:
         self.wrote = self.wrote or bool(s)
-        if self.keep:
-            self.text += s
+        if self.keep or len(self.text) < self.HEAD_CHARS:
+            self.text += s if self.keep else s[: self.HEAD_CHARS]
         return self.inner.write(s)
 
     def __getattr__(self, name: str) -> Any:

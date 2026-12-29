@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
+import re
+import shlex
 import sys
 from collections.abc import Callable, Iterator
 from importlib import import_module
@@ -21,9 +24,11 @@ from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.identity import note_approval_route, token_presented
+from ..api.refusal_notes import keep as keep_refusals
+from ..api.refusal_notes import note as note_refusal
 from ..config import Config
 from ..config_sections._layers import tolerating_conflicts
-from ..core.outcome import EXIT_NAMES, INTERRUPTED, NOTHING, OK, REFUSED, exit_for
+from ..core.outcome import EXIT_NAMES, FAIL, INTERRUPTED, NOTHING, OK, REFUSED, exit_for
 from ..core.redact import PRIVATE_LEFT_OUT, noting_private
 from .cli_pipe import run_quietly
 from .commands.help_page import print_help
@@ -173,8 +178,11 @@ def parse(
     """``argv`` parsed. A usage error exits as argparse does (2, usage on stderr), after the body
     `--json` promises on every exit path."""
     try:
-        return parser.parse_args(argv)
+        with remembered_streams() as (_out, said):
+            return parser.parse_args(argv)
     except SystemExit as exc:
+        if exc.code == NOTHING:
+            _note_usage_error(typed, said.text)
         # argparse's error() exits 2 on a bad command line (usage to stderr, no body) before
         # `remembered_streams` runs (B831b6afddc); --help/--version exit 0 with their own output.
         if exc.code == NOTHING and "--json" in typed:
@@ -229,15 +237,56 @@ def answer(
                 print(
                     str(exc) if code == REFUSED else f"{type(exc).__name__}: {exc}", file=sys.stderr
                 )
+        answered = out.wrote  # a result, however bad its news
         # --json is a body on every exit path: a run that ended in a refusal, an error or
         # nothing to do without printing one still answers the reason (Bac9d773a44).
         if getattr(args, "json", False) and code != 0 and not out.wrote:
             emit_json(refusal_body(code, said.text, EXIT_NAMES.get(code, "failed")))
         if left_out:  # a write stripped a `<private>` span and the command did not say so
             print(f"ddflow: {PRIVATE_LEFT_OUT}", file=sys.stderr)
-        _remember_command(args, typed, code, said.text, verbs, flags)
+        _remember_command(args, typed, code, said.text, verbs, flags, out.text, answered)
         reset_command(tagged)
         return code
+
+
+def _typed(argv: list[str]) -> str:
+    """The line as typed, without the global options that say who and where, not what."""
+    words, skip = [], False
+    for word in argv:
+        if skip or word in ("--repo", "--agent"):
+            skip = not skip
+        elif word != "--json" and not word.startswith(("--repo=", "--agent=")):
+            words.append(word)
+    return "ddflow " + shlex.join(words)
+
+
+_REASON = re.compile(r'"reason":\s*("(?:[^"\\]|\\.)*")')
+
+
+def _why(said: str, printed: str) -> str:
+    """The reason of a refusal: on stderr, else in the body that `--json` printed."""
+    found = None if said.strip() else _REASON.search(printed)
+    return json.loads(found[1]) if found else said
+
+
+def _after(argv: list[str], flag: str) -> str:
+    """The value of a global option on a line that did not parse; "" when it is not there."""
+    for i, word in enumerate(argv):
+        if word == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if word.startswith(f"{flag}="):
+            return word.partition("=")[2]
+    return ""
+
+
+def _note_usage_error(typed: list[str], said: str) -> None:
+    """A line that argparse refused, with its last word on why."""
+    try:
+        root = repo_root(Path(_after(typed, "--repo") or Path.cwd()))
+    except (GitError, OSError):
+        return
+    why = next((x for x in reversed(said.splitlines()) if "error:" in x), said)
+    note_refusal(root, _after(typed, "--agent"), _typed(typed), why)
 
 
 def _remember_command(
@@ -247,6 +296,8 @@ def _remember_command(
     said: str,
     verbs: set[str],
     flags: set[str],
+    printed: str = "",
+    answered: bool = True,
 ) -> None:
     """DX-command-log: record this command (argv shape + exit code + stderr tail) in the
     git-ignored .ddflow/local/cmdlog.jsonl, so a repro bundle can list the last N."""
@@ -263,6 +314,11 @@ def _remember_command(
     if not (root / ".ddflow").is_dir():
         # An unadopted repository: a read-only command must leave no `.ddflow/` behind.
         return
+    keep_refusals(root)
+    if code == REFUSED or (code == FAIL and not answered):  # exit 1 with a result is an answer
+        how = "refused" if code == REFUSED else "failed"
+        who = getattr(args, "agent", "") or ""
+        note_refusal(root, who, _typed(typed), _why(said, printed), how)
     with contextlib.suppress(Exception):  # best-effort; it must not change the command's exit code
         cmdlog.record(
             root, getattr(args, "agent", "") or "", typed, code, said, verbs=verbs, flags=flags

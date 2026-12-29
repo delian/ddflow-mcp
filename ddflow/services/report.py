@@ -197,9 +197,13 @@ def _landing(repo, cfg, it, led: dict[str, Any], gates: list[dict[str, Any]]) ->
     }
 
 
-def collect(repo, events, st: State, cfg, item_id: str, agent: str = "") -> dict[str, Any] | None:
+def collect(
+    repo, events, st: State, cfg, item_id: str, agent: str = "", *, local: bool = True
+) -> dict[str, Any] | None:
     """The report of ``item_id``, or None when there is no such item. ``agent`` narrows what was
-    filed to that agent's records (default: the agent that completed the item)."""
+    filed to that agent's records (default: the agent that completed the item). ``local`` False
+    leaves out the commands ddflow refused, which are kept off the event log on purpose
+    (`services.refusals`): for a report that is written into it."""
     it = st.items.get(item_id)
     if it is None or it.removed:
         return None
@@ -220,10 +224,14 @@ def collect(repo, events, st: State, cfg, item_id: str, agent: str = "") -> dict
     past = RC.history(events, item_id, sc.report_note_chars)
     for r in rows:
         r["history"] = past.get(r["gate"], [])
-    kept = RC.refused(repo, cfg, inside)
-    refused = _refusals(events, inside) + (kept or [])
+    here, unknown = RC.refused(repo, cfg, _window(events, item_id, who)[0], inside)
+    if not local:  # what goes into the log names their number, never the command lines
+        unknown = (
+            f"{len(here)} command(s) that ddflow refused: {RC.ON_THE_MACHINE}" if here else unknown
+        )
+    refused = _refusals(events, inside) + (here if local else [])
     filed["matched"] = RC.matched(events, st, inside, sc.report_title_chars)
-    filed["refused"], filed["refusals_recorded"] = len(refused), kept is not None
+    filed["refused"], filed["refusals_unknown"] = len(refused), unknown
     overrides = RG.overrides(it, led, tests, rows)
     overrides += RC.approvals(st, item_id, inside) + RC.counted(refused)
     not_done = RG.not_done(it, led, rows, pipeline, tests) + RC.silent(rows)

@@ -65,7 +65,8 @@ def record(
     # Redact the FULL text before the cap: truncating first would cut a secret at the
     # boundary and store a fragment the redactor then never matches (r-secrets).
     clean, _ = S.redact(text, cfg)
-    note_text = f"{_MARK} (run {run}) {clean[:cap]}"
+    rest = f"\n[cut here: `ddflow report {item}` has all of it]" if len(clean) > cap else ""
+    note_text = f"{_MARK} (run {run}) {clean[:cap]}{rest}"
     clean_note, _ = S.redact(note_text, cfg)
     if any(
         e.kind == "session.note"
