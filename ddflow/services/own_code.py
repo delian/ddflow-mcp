@@ -4,7 +4,8 @@ A process keeps the modules it has loaded and reads the others when it first nee
 that lands a change in the checkout it runs from would then go on with old and new modules side by
 side. `load_rest`, called right before the landing, makes it finish on the version it began with.
 
-Ports and adapters: none needed. It imports this package's own modules, through the interpreter.
+Ports and adapters: no new port. It loads this package's own modules, through the interpreter, and
+asks git through `infra.worktree` whether the checkout holds them.
 """
 
 from __future__ import annotations
@@ -13,7 +14,11 @@ import importlib
 import sys
 from collections.abc import Callable
 from contextlib import suppress
+from importlib.abc import MetaPathFinder
 from pathlib import Path
+from typing import Any
+
+from ..infra import worktree as W
 
 PACKAGE = __name__.partition(".")[0]
 
@@ -36,13 +41,34 @@ def _silent(_line: str) -> None:
     return None
 
 
+class _Closed(MetaPathFinder):
+    """Refuses to load any module of the package from its files. One that is loaded is not asked for
+    here, and other packages, and entry points (a program of its own), are not ours to refuse."""
+
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
+        ours = fullname.startswith(f"{PACKAGE}.") and not fullname.endswith("__main__")
+        if ours and fullname not in sys.modules:
+            raise ModuleNotFoundError(
+                f"{fullname} was not loaded before a merge that may have replaced it", name=fullname
+            )
+
+
+def _replaces_this_code(repo: Path) -> bool:
+    """Does ``repo``'s own history hold the code this process runs? A virtual environment or a linked
+    worktree in the project only lies there: git does not track it."""
+    code = Path(sys.modules[PACKAGE].__file__ or "").resolve()
+    repo = Path(repo).resolve()
+    if not code.is_relative_to(repo):
+        return False
+    return W.git(repo, "ls-files", "--error-unmatch", "--", str(code.relative_to(repo))).ok
+
+
 def load_rest(repo: Path, say: Callable[[str], None] | None = None) -> list[str]:
-    """Load what is not loaded yet of the code this process runs, when that code lies in ``repo``.
-    A module that cannot be loaded stays out for good: the landing may repair its file, and that
-    would be the other version. The landing goes on, for it may BE the repair; such modules are
-    named to ``say`` and returned."""
-    where = Path(sys.modules[PACKAGE].__file__ or "").resolve()
-    if not where.is_relative_to(Path(repo).resolve()):
+    """Load what is not loaded yet of the code this process runs, when a landing in ``repo`` may
+    replace it, and load nothing of it from then on: a file the landing repairs or adds is of the
+    other version. The landing goes on, for it may BE the repair; the modules that could not be
+    loaded are named to ``say`` and returned."""
+    if not _replaces_this_code(repo):
         return []
     out = []
     for name in _modules():
@@ -51,10 +77,11 @@ def load_rest(repo: Path, say: Callable[[str], None] | None = None) -> list[str]
         with suppress(Exception, SystemExit):  # however it is broken: the landing may repair it
             importlib.import_module(name)
         if name not in sys.modules:
-            sys.modules[name] = None  # type: ignore[assignment]  # an import of it fails from now on
             out.append(name)
             (say or _silent)(
                 f"NOTE: {name} could not be loaded before the landing and is left out: what follows "
                 "the merge may end early. Run it again then"
             )
+    if not any(isinstance(finder, _Closed) for finder in sys.meta_path):
+        sys.meta_path.insert(0, _Closed())
     return out

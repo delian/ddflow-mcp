@@ -46,6 +46,8 @@ def _own_code():
 def _copy(tmp_path_factory) -> Path:
     at = tmp_path_factory.mktemp("own") / "src"
     shutil.copytree(ROOT / "ddflow", at / "ddflow", ignore=shutil.ignore_patterns("__pycache__"))
+    for words in (["init", "-q"], ["add", "ddflow"]):
+        subprocess.run(["git", *words], cwd=at, check=True, capture_output=True)
     return at
 
 
@@ -123,6 +125,59 @@ def test_a_module_the_landing_repairs_is_not_loaded_from_it(_copy, tmp_path, nam
     assert done.stdout.splitlines()[-3:] == [
         "LEFT OUT True True", "it stayed out", "others loaded True",
     ], done.stdout  # fmt: skip
+
+
+REEXPORTED = """
+import sys
+from pathlib import Path
+from ddflow.services import ci as CI
+from ddflow.services import own_code as OC
+repo, how = Path(sys.argv[1]), sys.argv[2]
+assert "ddflow.services.ci.main" not in sys.modules, "it is loaded already"
+at = repo / "ddflow" / "services" / "ci" / "main.py"
+text = at.read_text()
+at.unlink() if how == "missing" else at.write_text("import ddflow.services.never_there\\n")
+OC.load_rest(repo)
+at.write_text(text)  # the landing brings it
+for _ in range(2):
+    try:
+        CI.main_command
+        print("the new file was loaded")
+    except (ImportError, AttributeError):
+        print("it stayed out")
+import json, ddflow.services.ci.runner  # what is loaded, and what is not ours, goes on
+import wave
+print("others import")
+"""
+
+
+@pytest.mark.parametrize("how", ["broken", "missing"])
+def test_a_name_a_package_loads_when_asked_stays_out_too(_copy, tmp_path, how):
+    """`core._reexport` tries a halted import again, and a file that was not there has no name."""
+    repo = tmp_path / "repo"
+    shutil.copytree(_copy, repo)
+    done = _run(REEXPORTED, repo, how)
+    assert done.stdout.splitlines() == ["it stayed out", "it stayed out", "others import"], (
+        done.stdout + done.stderr[-800:]
+    )
+
+
+INSIDE = """
+import sys
+from pathlib import Path
+from ddflow.services import own_code as OC
+before = len(sys.modules)
+print(OC.load_rest(Path(sys.argv[2])), "ddflow.services.ci.static_preflight" in sys.modules)
+"""
+
+
+def test_code_that_only_lies_in_the_project_is_not_replaced(_copy, tmp_path):
+    """A linked worktree, or a virtual environment in the project: git does not track it there."""
+    project_ = tmp_path / "project"
+    shutil.copytree(_copy, project_ / ".venv" / "src")
+    subprocess.run(["git", "init", "-q"], cwd=project_, check=True)
+    done = _run(INSIDE, project_ / ".venv" / "src", str(project_))
+    assert done.stdout.strip() == "[] False", done.stdout + done.stderr[-800:]
 
 
 def test_every_module_is_found_without_running_one():
