@@ -17,10 +17,13 @@ from ..infra.fsio import repo_rel
 from ..services import identity as ID
 from ..services import refusals as RF
 from ..services.redact_report import redactor
+from ..services.refusals import FAILED, REFUSED
 from ..services.session_note_report import SOFT_ERRORS
 
 #: The most characters of a command and of a reason that are kept.
 CHARS = 400
+
+__all__ = ["CHARS", "FAILED", "REFUSED", "edit", "keep", "note"]
 
 
 def keep(root: Path) -> None:

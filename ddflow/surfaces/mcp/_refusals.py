@@ -6,8 +6,19 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ...api.refusal_notes import FAILED as BAD
+from ...api.refusal_notes import REFUSED as REF
 from ...api.refusal_notes import note as _note
 from ...core.outcome import FAIL, REFUSED
+from ..mcp_protocol import ok
+from ._reply import Document, _text
+
+
+def _typed(name: str, args: dict[str, Any]) -> str:
+    said = (
+        f"{k}={v if isinstance(v, str) else json.dumps(v, default=str)}" for k, v in args.items()
+    )
+    return " ".join([name, *said])
 
 
 def _reason(result: dict[str, Any]) -> str:
@@ -18,9 +29,11 @@ def _reason(result: dict[str, Any]) -> str:
 
 def _not_accepted(result: dict[str, Any]) -> bool:
     """An exit 1 that is no result: its body leads with `refusal` (`_reply._refusal_body`), or is
-    the reason alone."""
+    the reason alone. A document is a result (`_reply.Document`)."""
     first = next(iter(result.get("content") or ()), {})
-    text = str(first.get("text") or "")
+    text = first.get("text") or ""
+    if isinstance(text, Document):
+        return False
     return text.startswith('{"refusal"') or not text.startswith(("{", "["))
 
 
@@ -29,9 +42,14 @@ def note(repo: Path, call: Any, reply: dict[str, Any]) -> None:
     code = (result.get("_meta") or {}).get("exit") if isinstance(result, dict) else None
     if code != REFUSED and not (code == FAIL and _not_accepted(result)):
         return
-    args = " ".join(
-        f"{k}={v if isinstance(v, str) else json.dumps(v, default=str)}"
-        for k, v in call.args.items()
-    )
-    how = "refused" if code == REFUSED else "failed"
-    _note(repo, call.agent, f"{call.name} {args}".strip(), _reason(result), how)
+    how = REF if code == REFUSED else BAD
+    _note(repo, call.agent, _typed(call.name, call.args), _reason(result), how)
+
+
+def early(server: Any, msg: dict[str, Any], modern: bool, said: str) -> dict[str, Any]:
+    """The reply to a call that never ran, because of its name, an argument or its caller's name:
+    ``said`` is why. Noted as a refusal is."""
+    params = msg.get("params") or {}
+    agent, _, args, _ = server._caller(params, dict(params.get("arguments") or {}), modern)
+    _note(server.repo, agent, _typed(params.get("name", ""), args), said, BAD)
+    return ok(msg.get("id"), _text(said, error=True))

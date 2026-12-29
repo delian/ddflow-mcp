@@ -497,8 +497,10 @@ def stop(
         return [r["item"] for r in rows if r["did"] == what]
 
     _report_exit(log, rows, auto=auto)
-    for item in did("paused") + did("parked"):  # a completion keeps its own
-        keep_report(repo, item, agent=agent)
+    for row in rows:  # a completion keeps its own
+        if row["did"] in ("paused", "parked"):
+            if said := keep_report(repo, row["item"], agent=agent):
+                row["final_report"] = said
     body = {
         "actions": rows,
         "completed": did("completed"),

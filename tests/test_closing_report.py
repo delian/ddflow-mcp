@@ -347,6 +347,49 @@ def test_a_refused_tool_call_is_noted(repo):
     assert LANE in row.reason and not row.reason.startswith("{")
 
 
+def _tool(repo: Path, name: str, **args) -> dict:
+    from ddflow.surfaces import mcp
+
+    params = {"name": name, "arguments": {"as_agent": "lane-b", **args}}
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    return mcp.Server(repo).handle(msg)["result"]
+
+
+@pytest.mark.parametrize(
+    "name, args, told",
+    [
+        ("ddflow_claim", {}, "id"),
+        ("ddflow_claim", {"id": "T1", "nonsense": 1}, "nonsense"),
+        ("ddflow_gate", {"id": "T1"}, "action"),
+        ("ddflow_nosuchtool", {}, "nosuchtool"),
+        ("ddflow_show", {"id": "T1", "as_agent": "a/b"}, "a/b"),
+    ],
+)
+def test_a_tool_call_that_never_ran_is_noted_too(repo, name, args, told):
+    out = _tool(repo, name, **args)
+    assert out["_meta"]["exit"] == 1 and out["isError"], out
+    (row,) = _rows(repo)
+    assert row.command.startswith(name) and told in row.command + row.reason
+    assert row.outcome == AS.FAILED and "as_agent" not in row.command
+    assert row.agent == "lane-b" or args.get("as_agent")
+
+
+def test_a_document_that_tells_of_problems_is_an_answer(repo):
+    """`doctor` exits 1 with its report: it did what was asked."""
+    from types import SimpleNamespace as NS
+
+    from ddflow.core import outcome as O
+    from ddflow.surfaces.mcp import _refusals, _reply
+
+    call = NS(name="ddflow_doctor", args={}, agent=LANE)
+    told = O.failed("doctor", "2 problem(s)", text="## Doctor\n2 problem(s).")
+    _refusals.note(repo, call, {"result": _reply._outcome_result(told, "text", as_text=True)})
+    assert _rows(repo) == []
+    bare = O.failed("report", "no item 'T9'", text="")
+    _refusals.note(repo, call, {"result": _reply._outcome_result(bare, "text", as_text=True)})
+    assert [r.reason for r in _rows(repo)] == ["no item 'T9'"]
+
+
 def test_an_edit_the_guard_blocks_is_noted_by_its_path_in_the_project(repo, monkeypatch):
     """Paths under the home are taken out of a record, so an absolute one would name nothing."""
     monkeypatch.setenv("HOME", str(repo.parent))
@@ -512,6 +555,18 @@ def test_a_lane_that_stops_without_completing_leaves_its_report(repo):
         if e.kind == "session.note" and "final_report_run" in e.data
     ]
     assert len(notes) == 1 and "the lint step failed" in notes[0]
+
+
+def test_a_stop_says_when_the_report_could_not_be_kept(repo, monkeypatch):
+    from ddflow.surfaces.declared.lifecycle_cli import stop_text
+
+    leaving = import_module("ddflow.api.lifecycle.leaving")
+    monkeypatch.setattr(leaving, "keep_report", lambda *_a, **_kw: "no final report: disk full")
+    out = lifecycle.stop(repo, agent=LANE)
+    (row,) = out.data["actions"]
+    assert out.exit == 0 and row["did"] == "paused"
+    assert row["final_report"] == "no final report: disk full"
+    assert "no final report: disk full" in stop_text(out, {})
 
 
 def test_another_clone_reads_the_same_but_the_refused_commands_which_it_says(repo):
