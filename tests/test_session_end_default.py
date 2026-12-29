@@ -7,6 +7,7 @@ said nothing of a dirty file and exited 0 where the end was refused.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_cli_here
 from conftest import run_cli
-from helpers import git, rpc_call
+from helpers import git, rpc_call, tool_json
 
 from ddflow.api import knowledge as K
 from ddflow.infra.log import EventLog
@@ -69,7 +70,24 @@ def test_the_end_names_a_dirty_file_and_the_command_for_it(proj):
     cfg = proj / ".ddflow" / "config.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
     _code, out, _err = run_cli(proj, "--agent", ME, "session", "end")
+    assert "event log committed as" in out
     assert "git commit -m 'WIP' -- ':(literal).ddflow/config.toml'" in out
+
+
+@pytest.mark.parametrize("door", ["json", "mcp"])
+def test_a_program_that_ends_its_session_is_told_the_same(proj, door):
+    from ddflow.surfaces.mcp import Server
+
+    mine = _start(proj)
+    cfg = proj / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+    if door == "json":
+        got = json.loads(run_cli(proj, "--json", "--agent", ME, "session", "end")[1])
+    else:
+        got = tool_json(rpc_call(Server(proj), "ddflow_session", as_agent=ME, action="end"))
+    assert got["session"] == mine and got["events_committed"], got
+    assert "git commit -m 'WIP' -- ':(literal).ddflow/config.toml'" in got["dirty_files"]
+    assert "events_note" not in got, "a key only where there is something to say"
 
 
 def test_a_refused_end_is_not_reported_as_done(proj, monkeypatch):

@@ -563,7 +563,8 @@ def cmd_session(a, c: Ctx) -> int:
         if out.exit != OK:
             print(out.reason, file=sys.stderr)
             return out.exit
-        c.out(_ended(out.data), out.body(("session",)))
+        said = [k for k in ("events_committed", "events_note", "dirty_files") if k in out.data]
+        c.out(_ended(out.data), out.body(("session", *said)))
         return OK
     return FAIL
 
