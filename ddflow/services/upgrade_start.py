@@ -74,7 +74,7 @@ OFF, CURRENT, OLDER, PROPOSED, APPLIED, READONLY, TIMEOUT, FAILED = (
     "failed",
 )
 
-#: The statuses of a check that did not reach an answer.
+#: The statuses of a check that reached no answer, or whose safe apply had work and did none of it.
 UNFINISHED = (TIMEOUT, FAILED)
 #: The statuses worth keeping as the answer of a start (see `_cacheable`).
 _ANSWERS = (PROPOSED, READONLY, APPLIED)
@@ -263,16 +263,19 @@ def _work(
             ),
         }
     did: list[str] = []
+    status = APPLIED
     try:
         Store(repo, cfg).rebuild(log)
         did.append("rebuilt the index")
     except Exception as exc:  # a derived store: say so, carry on
         did.append(f"could not rebuild the index ({exc})")
     if surf == "container":
-        # `_apply_safe` never raises: a failed step is told, not thrown.
-        said = UN.apply_safe(repo, log, cfg, st, plan, agent)
-        if said:
-            did.append(said)
+        # `apply_safe` never raises: a failed step is told, not thrown.
+        done = UN.apply_safe(repo, log, cfg, st, plan, agent)
+        if done.said:
+            did.append(done.said)
+        if done.failed:  # nothing was applied: tried again at the next start, and no success
+            status = FAILED
         plan = UP.build(repo, log, cfg, _refold(log, st), running=running)
     head = (
         f"ddflow {running} is newer than this project (last brought up under "
@@ -282,7 +285,7 @@ def _work(
     if not plan["up_to_date"]:
         text += f" {plan['total']} item(s) still pending ({_categories(plan)})."
         text += _contested(plan) + _ASK
-    return {"status": APPLIED, "text": text}
+    return {"status": status, "text": text}
 
 
 def _refold(log: Any, st: State) -> State:
