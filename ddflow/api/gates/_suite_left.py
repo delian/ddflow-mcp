@@ -33,14 +33,16 @@ def _announce_whole_suite(gdef, scope, say: Callable[[str], None]) -> None:
 
 
 def _record_full_pass(log, gdef, item: str, result: str, ev: dict[str, Any]) -> None:
-    """The whole-suite pass a phase close reads (`schedule.phase_full_suite`), when ``gdef`` is a ci gate
-    that asked for the whole suite and passed. Its command may not record it: in a worktree of ddflow
-    itself that is the branch's own, unreviewed ddflow, which writes nothing in the real project and
-    lost a run of two hours over it (B-gate-ci-full-pass-refused-in-ddflow-worktree)."""
-    if gdef.id != "ci" or result != "passed" or not CI_FULL.search(gdef.command or ""):
+    """The whole-suite pass a phase close reads (`schedule.phase_full_suite`), when the ci gate that asked
+    for it passed. The run inside the gate may not record it: in a worktree of ddflow itself that is
+    the branch's own, unreviewed ddflow, which writes nothing in the real project and lost a run of two
+    hours over it (B-gate-ci-full-pass-refused-in-ddflow-worktree). The words of the command prove
+    nothing: what counts is the run's own record, a whole suite on a named commit."""
+    run = ev.get("ci_run") or {}
+    asked = gdef.id == "ci" and CI_FULL.search(gdef.command or "")
+    if not asked or result != "passed" or run.get("scope") != "full" or not run.get("tested_sha"):
         return
-    sha = str((ev.get("ci_run") or {}).get("tested_sha") or "")
-    note = {"note": f"gate run {item} ci --full", **({"sha": sha} if sha else {})}
+    note = {"note": f"gate run {item} ci --full", "sha": str(run["tested_sha"])}
     record_count_cadence(
         log, fold(log.read_all(), strict=False), "integration_tests", evidence=note
     )

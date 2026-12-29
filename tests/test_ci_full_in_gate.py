@@ -17,6 +17,7 @@ from test_lane_code_isolation import _events
 
 from ddflow.adapters import proc
 from ddflow.adapters.env import DEFAULT as ENV
+from ddflow.services.ci_marker import run_line
 
 lane, made = S.lane, S.made  # the fixtures
 
@@ -60,15 +61,33 @@ def _gate(repo, monkeypatch, command: str) -> list[dict]:
     return state(repo).cadences.get("integration_tests", [])
 
 
+def _says(**run) -> str:
+    """What a `ddflow ci run --full` prints for the gate that runs it: its scope and tested commit."""
+    return f"echo '{run_line(run)}' # ddflow ci run --full"
+
+
+WHOLE = {"scope": "full", "tested_sha": "a" * 40, "base_sha": "b" * 40}
+
+
 def test_the_gate_records_the_whole_suite_pass_its_command_may_not(repo, monkeypatch):
-    ran = _gate(repo, monkeypatch, "echo ddflow ci run --full")
+    ran = _gate(repo, monkeypatch, _says(**WHOLE))
     assert state(repo).items["T1"].gates["ci"].outcome == "passed"
-    assert len(ran) == 1 and "gate run T1 ci" in ran[0]["evidence"]["note"], ran
+    assert len(ran) == 1 and ran[0]["evidence"]["sha"] == "a" * 40, ran
     assert "baseline" in ran[0]["evidence"], "counted as `ddflow ci run --full` counts it"
 
 
 @pytest.mark.parametrize(
-    "command", ["echo ddflow ci run", "echo ddflow ci run --full; exit 1", "echo no suite --full"]
+    "command",
+    [
+        "echo ddflow ci run --full",  # says the words and ran nothing
+        _says(**{**WHOLE, "scope": "selected"}),
+        _says(**{**WHOLE, "tested_sha": ""}),
+        _says(**WHOLE).replace("--full", ""),  # nobody asked for the whole suite
+        'sh -c "'
+        + _says(**WHOLE).partition(" #")[0].replace('"', '\\"')
+        + '; exit 1" # ddflow ci run --full',
+    ],
+    ids=["words", "selected", "no commit", "not asked", "failed"],
 )
 def test_nothing_else_is_recorded_as_a_whole_suite_pass(repo, monkeypatch, command):
     assert _gate(repo, monkeypatch, command) == []
