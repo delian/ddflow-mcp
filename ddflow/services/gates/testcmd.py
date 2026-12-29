@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,11 +54,12 @@ def summary_lines(out: str) -> list[str]:
 
 def coverage_of(evidence: dict) -> str:
     """The counts a partial gate's ``summary`` lines declare -- "16 failed, 572 passed" --
-    or "" when they declare none (the caller says "unknown"). Every line is read, not just
-    the last: a second runner banner's counts must not be dropped (B-gate-status-partial-
-    did-not-run)."""
-    summary = evidence.get("summary") or []
-    counts = counts_of(" ".join(summary))
+    or "" when they declare none (the caller says "unknown"). The runs of one
+    output are added up (the suite, then the whole-tree checks); a line printed twice, its time
+    included, is one run told twice."""
+    counts: Counter[str] = Counter()
+    for line in dict.fromkeys(evidence.get("summary") or []):
+        counts.update(counts_of(line))
     return ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
 
 
