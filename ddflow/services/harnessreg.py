@@ -236,6 +236,16 @@ def _validate_surfaces(h: Harness, where: str) -> None:
             raise DescriptorError(f"{where}: [{name}] is empty: omit it or say none = true")
 
 
+def _validate_env(h: Harness, where: str) -> None:
+    e = h.env
+    if e is None:
+        return
+    if (e.shell_only or e.plugin_export) and not e.session_id:
+        raise DescriptorError(f"{where}: env.shell_only and env.plugin_export need env.session_id")
+    if e.plugin_export and not (h.hooks and h.hooks.style == "plugin"):
+        raise DescriptorError(f"{where}: env.plugin_export needs hooks.style 'plugin'")
+
+
 def _validate_spawn_launch(h: Harness, where: str) -> None:
     """`[spawn] process.launch = "headless"` points at `[headless]`, which must give an argv."""
     sp = h.spawn
@@ -397,6 +407,7 @@ def _validate(h: Harness, where: str) -> None:
     harnessv2.validate_reserved(h.reserved, where)
     harnessv2.validate({n: getattr(h, n) for n in V2_SECTIONS if getattr(h, n)}, where)
     _validate_surfaces(h, where)
+    _validate_env(h, where)
     _validate_spawn_launch(h, where)
     harnessfacts.validate(h, where)
 
@@ -574,7 +585,8 @@ def session_fingerprint(environ: Mapping[str, str]) -> str:
     claiming = ""  # the ONE harness whose session variable is set
     token = ""
     for h in load():
-        for var in h.env.session_id if h.env else ():
+        # a variable the MCP server never sees would split the session's records in two
+        for var in h.env.session_id if h.env and not h.env.shell_only else ():
             if environ.get(var, "").strip():
                 if claiming and claiming != h.id:
                     return ""  # two harnesses claim the session: attribution never guesses

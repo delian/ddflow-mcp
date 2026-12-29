@@ -734,6 +734,8 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
 
+A `ddflow session prompt` or `note` run without an id from an agent's shell goes to that shell's own conversation where the descriptor names a session variable (`[env] session_id`). opencode sets `OPENCODE_SESSION_ID` itself; Kilo sets none, so the project plugin from `ddflow hooks install --harness kilo` sets `KILO_SESSION_ID` (an older installed plugin needs that install again, after a person approves its new digest).
+
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
 <!-- ddflow:begin README/delegate sha=12094d93501e -->
