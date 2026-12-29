@@ -6,8 +6,10 @@ whatever the lanes did last: one help page had a median of 43 s."""
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -20,37 +22,18 @@ DECLARED = re.compile(r"^ALWAYS\s*=\s*True\b", re.M)
 CHECKOUT = {"ROOT", "REPO", "REPO_ROOT", "CHECKOUT"}
 
 
-#: What gives the same directory back, as a function of the path or a method on it.
-SAME_DIR = {
-    "str",
-    "Path",
-    "fspath",
-    "abspath",
-    "realpath",
-    "join",
-    "resolve",
-    "absolute",
-    "as_posix",
-}
-
-
 def _is_checkout(at: ast.expr) -> bool:
-    """Is ``at`` the checkout itself: its name, that name through `SAME_DIR`, or joined with "."?
-    A path below or above it is another one."""
-    while True:
-        if isinstance(at, ast.BinOp) and isinstance(at.right, ast.Constant):
-            if at.right.value not in (".", ""):
-                return False
-            at = at.left
-        elif isinstance(at, ast.Call):
-            name = getattr(at.func, "id", getattr(at.func, "attr", ""))
-            if name not in SAME_DIR or len(at.args) > 1:
-                return False
-            if not at.args and not isinstance(at.func, ast.Attribute):
-                return False
-            at = at.args[0] if at.args else at.func.value
-        else:
-            return isinstance(at, ast.Name) and at.id in CHECKOUT
+    """Does ``at`` come to the checkout itself, however it is spelled? It is worked out with the
+    checkout's names, `Path` and `os.path` alone; what needs anything else is the test's own."""
+    if not CHECKOUT & {n.id for n in ast.walk(at) if isinstance(n, ast.Name)}:
+        return False
+    known = {"__builtins__": {}, "str": str, "Path": Path, "os": NS(path=os.path, fspath=os.fspath)}
+    known |= dict.fromkeys(CHECKOUT, TESTS.parent)
+    try:
+        value = eval(compile(ast.Expression(at), "<argument>", "eval"), known)  # noqa: S307
+        return Path(value).resolve() == TESTS.parent
+    except Exception:  # a name, a call or a type that is not a path of the checkout
+        return False
 
 
 def _offending(source: str) -> list[int]:
@@ -86,6 +69,11 @@ def test_no_guard_runs_ddflow_on_the_real_repository():
         ('run_cli(ROOT / "tests" / "fixture", "help")', False),
         ('run_cli(ROOT / ".", "help")', True),
         ('run_cli(str(Path(ROOT).resolve()), "help")', True),
+        ('run_cli(os.path.join(ROOT, "."), "help")', True),
+        ('run_cli(ROOT.joinpath("."), "help")', True),
+        ('run_cli(ROOT / "tests" / "..", "help")', True),
+        ('run_cli(f"{ROOT}", "help")', True),
+        ('run_cli(ROOT.nothing, "help")', False),
         ('run_cli(os.path.dirname(ROOT), "help")', False),
         ('run_cli(Path(ROOT).parent, "help")', False),
         ('run_cli(project_of(ROOT), "help")', False),
