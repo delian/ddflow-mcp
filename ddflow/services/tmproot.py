@@ -618,9 +618,13 @@ def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
     the same lock."""
     # a run that changed nothing for as long as a whole ci may take has ended
     quiet_s = float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
+    wait_s = float(cfg.lease.acquire_timeout_s)
     try:
-        with TC.door(cache.parent, float(cfg.lease.acquire_timeout_s)):
+        with TC.door(cache.parent, wait_s):
+            began = CLOCK.monotonic()
             kept = _cache_kept(cache, held, CLOCK.wall() - quiet_s)
+            if not kept and CLOCK.monotonic() - began >= wait_s:
+                return "the temporary cache is kept: looking for runs that use it took too long"
             if not kept:
                 TC.set_aside(cache)
             return kept

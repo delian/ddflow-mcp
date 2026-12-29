@@ -5,7 +5,12 @@ A trim that emptied them under another lane's ci made that run fail after its wh
 (B-cache-trim-removes-running-ci-hook-envs). So they are emptied only while no ci run and no test run is
 alive in any lane's folder, by the markers those runs leave there. They are renamed as a whole, in one step,
 and removed after, which can take long: a run that starts meanwhile makes its own. The look and the rename
-happen under one lock (`door`), and a ci run leaves its marker under it: it is seen, or it begins after.
+happen under one lock (`door`), and a ci run leaves its marker under it: it is seen, or it begins after. A
+ci run that did not get the lock in time goes on without it, so a look that took that long renames nothing.
+
+What this does not promise: a test run writes its marker from the project's own conftest, which knows no
+lock. One that starts in the instant between the look at its lane and the rename has to make its caches
+anew. It has only just started; the loss this module is about is that of a run at any point of its work.
 """
 
 from __future__ import annotations
