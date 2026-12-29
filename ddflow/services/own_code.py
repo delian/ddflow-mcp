@@ -51,7 +51,7 @@ class _Closed(MetaPathFinder):
     loaded never comes here; other packages, and entry points (a program of its own), may go on."""
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
-        ours = fullname.startswith(f"{PACKAGE}.") and not fullname.endswith("__main__")
+        ours = fullname.partition(".")[0] == PACKAGE and not fullname.endswith("__main__")
         if ours:
             raise ModuleNotFoundError(
                 f"{fullname} was not loaded before a merge that may have replaced it", name=fullname

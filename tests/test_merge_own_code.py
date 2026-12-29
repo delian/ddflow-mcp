@@ -225,23 +225,24 @@ RELOADED = """
 import importlib, sys
 from pathlib import Path
 from ddflow.services import own_code as OC
-import ddflow.services.eventcommit as loaded
-repo = Path(sys.argv[1])
+repo, name = Path(sys.argv[1]), sys.argv[2]
+loaded = importlib.import_module(name)
 OC.load_rest(repo)
-(repo / "ddflow" / "services" / "eventcommit.py").write_text("NEW = True\\n")
+Path(loaded.__file__).write_text("NEW = True\\n")
 try:
     importlib.reload(loaded)
 except ImportError:
     print("refused")
-import ddflow.services.eventcommit as again
-print(again is loaded, hasattr(again, "NEW"))
+print(importlib.import_module(name) is loaded, hasattr(loaded, "NEW"))
 """
 
 
-def test_a_loaded_module_is_not_read_again_from_the_new_file(_copy, tmp_path):
+@pytest.mark.parametrize("name", ["ddflow", "ddflow.api", "ddflow.services.eventcommit"])
+def test_a_loaded_module_is_not_read_again_from_the_new_file(_copy, tmp_path, name):
+    """The package itself, a package in it and a module."""
     repo = tmp_path / "repo"
     shutil.copytree(_copy, repo)
-    done = _run(RELOADED, repo)
+    done = _run(RELOADED, repo, name)
     assert done.stdout.split() == ["refused", "True", "False"], done.stdout + done.stderr[-800:]
 
 
