@@ -285,7 +285,9 @@ def test_a_refused_tool_call_is_noted(repo):
     assert LANE in row.reason and not row.reason.startswith("{")
 
 
-def test_an_edit_the_guard_blocks_is_noted(repo):
+def test_an_edit_the_guard_blocks_is_noted_by_its_path_in_the_project(repo, monkeypatch):
+    """Paths under the home are taken out of a record, so an absolute one would name nothing."""
+    monkeypatch.setenv("HOME", str(repo.parent))
     payload = {
         "session_id": "s", "cwd": str(repo), "hook_event_name": "PreToolUse",
         "tool_name": "Write", "tool_input": {"file_path": str(repo / "b.py"), "content": "x"},
@@ -299,7 +301,7 @@ def test_an_edit_the_guard_blocks_is_noted(repo):
     out = H._run_hook(repo, "pre_tool", "claude", LANE, json.dumps(payload))
     assert "deny" in out.data["stdout"], out.data
     (row,) = _rows(repo)
-    assert row.agent == LANE and "b.py" in row.command and row.reason
+    assert (row.agent, row.command) == (LANE, "Write b.py") and row.reason
 
 
 def test_a_command_is_redacted_before_it_is_kept(repo):

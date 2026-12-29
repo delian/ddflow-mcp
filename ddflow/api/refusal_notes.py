@@ -13,6 +13,7 @@ from typing import Any
 
 from ..config import Config
 from ..core.clock import now_iso
+from ..infra.fsio import repo_rel
 from ..services import identity as ID
 from ..services import refusals as RF
 from ..services.redact_report import redactor
@@ -58,5 +59,6 @@ def edit(repo: Path, who: Callable[[], Any], call: Any, result: Any, dry_run: bo
     if result is not None and result.deny and not dry_run:
         given = call.args or call.raw.get("tool_input") or {}
         where = next((str(v) for k, v in given.items() if "path" in k.lower() and v), "")
-        note(repo, who().id, f"{call.tool} {where}".strip(), result.deny)
+        shown = repo_rel(repo, where, strict=False) if where else ""
+        note(repo, who().id, f"{call.tool} {shown}".strip(), result.deny)
     return result
