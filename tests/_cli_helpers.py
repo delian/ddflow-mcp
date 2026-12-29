@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import _cli_server
 import marked_ancestors_seam as seam
 import pytest
 from _wait import slow_factor
@@ -144,14 +145,40 @@ def count_starts(monkeypatch) -> list[str]:
 
 def _python(root: Path, args: list[str], said: str, stdin: str | None = None):
     """One Python child standing in ``root`` with the tree under test on its path."""
-    env = {**os.environ, "PYTHONPATH": seam.pythonpath(str(Path(__file__).resolve().parents[1]))}
+    path = seam.pythonpath(str(Path(__file__).resolve().parents[1]))
+    return _spawn(root, {**os.environ, "PYTHONPATH": path}, args, said, stdin)
+
+
+def run_ddflow(
+    cwd: Path, env: dict[str, str], argv: list[str], stdin: str | None = None
+) -> subprocess.CompletedProcess:
+    """``python -m ddflow`` of ``argv`` in ``cwd`` with exactly ``env``: for a file with a spawn
+    helper of its own. `run_cli`'s ceiling, and its fork server when that is on."""
+    words = [str(word) for word in argv]
+    return _spawn(cwd, env, ["-m", "ddflow", *words], " ".join(words), stdin)
+
+
+def _spawn(cwd: Path, env: dict[str, str], args: list[str], said: str, stdin: str | None):
+    """The one place a ddflow child is started: through the fork server when it is on
+    (`_cli_server`), else, and wherever a fork would not be the same, as a process."""
     more = {} if stdin is None else {"input": stdin}
     # The ceiling for a hang, not a measurement: a CLI start under the load of many agents'
     # ci runs takes minutes (Bfaef48ced6), so it grows with the load (tests/_wait.py).
     limit = min(RUN_CLI_TIMEOUT_S * slow_factor(), RUN_CLI_TIMEOUT_MAX_S)
     try:
+        if _cli_server.enabled():
+            done = _cli_server.try_run(
+                args,
+                cwd=str(cwd),
+                env=env,
+                pythonpath=seam.pythonpath(str(Path(__file__).resolve().parents[1])),
+                stdin=stdin,
+                timeout=limit,
+            )
+            if done is not None:
+                return done
         return subprocess.run(
-            [sys.executable, *args], capture_output=True, text=True, env=env, cwd=str(root),
+            [sys.executable, *args], capture_output=True, text=True, env=env, cwd=str(cwd),
             timeout=limit, **more,
         )  # fmt: skip
     except subprocess.TimeoutExpired as exc:  # say WHICH command, with what it printed
