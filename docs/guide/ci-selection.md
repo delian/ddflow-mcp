@@ -60,7 +60,8 @@ preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
 - They run within the time of the run (`[ci].timeout_s`, or `--timeout`), and it pays for them.
 
 Name only what is quick: these files run in every ci run, before anything else. The list is empty by
-default. A project whose cheap checks are no test files keeps them in `tree_guards_command`.
+default. It takes test files only: a cheap check that is a command (`go vet`) cannot run first yet. In
+`tree_guards_command` it is part of every run, but after the tests, so it does not end a run early.
 
 ## A selection over the budget is not a pass
 
