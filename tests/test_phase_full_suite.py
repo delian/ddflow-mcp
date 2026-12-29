@@ -8,11 +8,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest
 from conftest import finish, pass_pipeline, run_cli
 
+from ddflow.api import cirun
 from ddflow.infra.log import EventLog
 
 OK, REFUSED = 0, 3
+
+
+@pytest.fixture(autouse=True)
+def outside_a_gate(monkeypatch):
+    """This suite may itself run inside the ci gate, where a run leaves the record to that gate."""
+    monkeypatch.delenv(cirun.IN_GATE_ENV, raising=False)
 
 
 def _phase_with_merged_task(repo):

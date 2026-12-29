@@ -24,6 +24,17 @@ from .. import why_not_running as WNR
 #: one). ``gate.started`` is deliberately absent: it opens a run, it does not end one.
 GATE_OUTCOMES = ("gate.passed", "gate.failed", "gate.unavailable", "gate.partial", "gate.skipped")
 
+#: Seconds: below an hour a span reads in minutes, below two days in hours.
+HOUR_S, TWO_DAYS_S = 3600, 172800
+
+
+def _span(seconds: float) -> str:
+    if seconds < HOUR_S:
+        return fmt_age(seconds, "m")
+    if seconds < TWO_DAYS_S:
+        return fmt_age(seconds, "h")
+    return fmt_age(seconds, "days")
+
 
 def note_session(f: Any, e: Event) -> None:
     """The lane's session is the one that wrote last, not the one started last: an identity
@@ -97,14 +108,11 @@ def current(lane: Any, f: Any, cfg: Config, now: float) -> Any:
 
 
 def _quiet(silent: float, beat_age: float, limit: int) -> str:
-    """What a lane that only renews, or renewed, its lease is said to be doing."""
+    """What a lane with only heartbeats is said to be doing."""
     if beat_age < limit:
-        said = f"heartbeats only for {fmt_age(silent, 'h')}"
+        said = f"heartbeats only for {_span(silent)}"
     else:
-        said = (
-            f"no work or live gate run for {fmt_age(silent, 'h')}, "
-            f"last heartbeat {fmt_age(beat_age, 'h')} ago"
-        )
+        said = f"no work or live gate run for {_span(silent)}, last heartbeat {_span(beat_age)} ago"
     return f"{said}; stuck or busy cannot be told"
 
 
