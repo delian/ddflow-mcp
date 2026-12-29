@@ -334,6 +334,7 @@ def assess(matcher: Matcher, record: Mapping[str, Any], cfg: Config) -> Assessme
     scores at least ``ask_threshold`` and the record has at least ``min_words`` content
     words -- a two-word title matches everything, and asking on it is noise -- or when
     the text is identical to an existing record. Naming an existing id lists it, never asks.
+    A record of its own kind that it says it ``replaces`` is neither, unless it is identical.
     ``on_match = "warn"`` turns the ask into a warning; ``"off"`` skips the check.
     Candidates come from every kind in ``[dedupe].kinds``, not only the record's own.
     """
@@ -352,10 +353,15 @@ def assess(matcher: Matcher, record: Mapping[str, Any], cfg: Config) -> Assessme
         if t in known and t != own and _ID_SHAPE.fullmatch(t)
     ]
     want = textsim.digest(str(record.get("title") or ""), str(record.get("body") or ""))
-    hits = [(i, s) for i, s in matcher.query(record, limit=None, kinds=dd.kinds) if i != own]
+    skip = {own}
+    for i in record.get("replaces") or ():
+        d = matcher.doc(i)
+        if d is not None and d.kind == kind and d.digest != want:
+            skip.add(i)
+    hits = [(i, s) for i, s in matcher.query(record, limit=None, kinds=dd.kinds) if i not in skip]
     scores = dict(hits)
     chosen = [i for i, s in hits if s >= dd.show_floor][: dd.max_candidates]
-    chosen += [i for i in named if i not in chosen]
+    chosen += [i for i in named if i not in chosen and i not in skip]
     out: list[Candidate] = []
     for i in chosen:
         d = matcher.doc(i)

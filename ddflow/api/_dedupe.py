@@ -189,6 +189,7 @@ def _assess(repo: Path, log, cfg: Config, st, rec: Record) -> tuple[Any, list[di
                 "title": rec.title,
                 "body": rec.body,
                 "item": rec.item,
+                "replaces": rec.replaces,
             }
             found = sim.assess(matcher, record, cfg)
             if rec.kind == "bug":
