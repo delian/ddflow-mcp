@@ -104,6 +104,12 @@ def test_a_configured_family_keeps_the_declared_model_that_is_of_it(
     assert ("review --since" in calls) is not own
 
 
+def test_an_unreadable_configuration_tells_nobody_who_reviewed(lane, capsys):
+    code, _calls = lane(['broken" = '], "", "--job", "7")
+    said = capsys.readouterr().out
+    assert code == 2 and "could not be read" in said and "record: ddflow" not in said, said
+
+
 def test_a_review_that_exists_is_collected_whatever_is_configured_now(lane, capsys, monkeypatch):
     """Another model made it before roborev was configured with the author's: nothing new is sent."""
     monkeypatch.setattr(RB, "_reusable_job", lambda *a: 7)

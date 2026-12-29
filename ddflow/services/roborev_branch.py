@@ -221,6 +221,9 @@ def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
         return r
     own = is_author_model(r.reviewer, author, cfg.agent.families)
     routes = ROUTES.configured(where)
+    if routes.unread:  # what ran cannot be told from it, and the gate refuses the record for it
+        why = f"the roborev configuration {routes.unread}, so who reviewed is not known"
+        return replace(r, outcome="unavailable", reason=why, reviewer="")
     unsaid = ROUTES._agent(r.reviewer) in routes.agents and any(
         is_author_model(m, author, cfg.agent.families) for m in routes.models
     )
