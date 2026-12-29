@@ -261,3 +261,12 @@ def test_a_whole_suite_pays_for_them_too(project, monkeypatch):  # noqa: F811
     cfg.ci.preflight = [SIZE]
     assert CI.run(project, cfg, base="main", full=True, timeout_s=900).ok
     assert asked == [900, 800]
+
+
+def test_a_whole_suite_run_says_that_the_setting_names_no_file(project, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(runner, "_needs_suite_slot", lambda *a, **k: False)
+    monkeypatch.setattr(runner, "resolve_command", lambda *a: ("true", ""))
+    cfg = Config.load(project)
+    cfg.ci.preflight = ["tests/test_gone_*.py"]
+    assert CI.run(project, cfg, base="main", full=True).ok
+    assert "tests/test_gone_*.py" in capsys.readouterr().err

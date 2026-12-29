@@ -16,6 +16,7 @@ stage runs through `runner_stages`, and the base is asked through `gates.baselin
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -133,7 +134,8 @@ def settle(
         ), scope
     if scope is None and said.again:  # the suite's command alone cannot show that it ran them
         scope = CS.Plan("full", "the whole suite")
-    if scope is None:
+    if scope is None:  # nothing is planned, so no record's why can carry it
+        sys.stderr.writelines(f"ci: {line}\n" for line in said.lines)
         return None, None
     scope.first_s = spent
     scope.why += "".join(f"; {line}" for line in said.lines)
