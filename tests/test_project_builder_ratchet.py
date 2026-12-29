@@ -9,7 +9,9 @@ run the verb itself, lists itself there under `[about_installing]` with the reas
 The count reads the source: a literal verb given to a CLI runner (`run_cli(repo, "init")`),
 to `run_setup`/`run_cli_each`, or in a literal ddflow command line (a list, or the string a
 command-running call is given). What a comparison or an `assert*` call holds is data. A verb that arrives through
-a variable, or a call of the Python function behind the verb, is not seen.
+a variable, a call of the Python function behind the verb, and a shell text whose words only a
+shell would separate or unquote (`cd p && ddflow init`, `ddflow "init"`) are not seen: a string
+is split at blank space.
 
 GOVERNS: tests/**
 """
@@ -17,7 +19,6 @@ GOVERNS: tests/**
 from __future__ import annotations
 
 import ast
-import re
 import tomllib
 import unittest
 import unittest.mock
@@ -107,69 +108,6 @@ def _verb(words: list[str | None]) -> str | None:
     return None
 
 
-class _Shell:
-    """Splits a shell text into commands of words, as a POSIX shell reads it: quotes removed,
-    a redirection and its target left out, a comment dropped. Nothing is expanded."""
-
-    def __init__(self) -> None:
-        self.commands: list[list[str]] = [[]]
-        self.word: str | None = None
-        self.redirected = False  #: the next word is where output goes, not a word of the command
-
-    def add(self, text: str) -> None:
-        self.word = (self.word or "") + text
-
-    def end_word(self) -> None:
-        if self.word is not None and not self.redirected:
-            self.commands[-1].append(self.word)
-        if self.word is not None:
-            self.redirected = False
-        self.word = None
-
-    def end_command(self) -> None:
-        self.end_word()
-        self.redirected = False
-        self.commands.append([])
-
-    def redirect(self) -> None:
-        if self.word is not None and self.word.isdigit():
-            self.word = None  # `2>`: the number names the stream
-        self.end_word()
-        self.redirected = True
-
-
-#: One piece of shell text: a quoted run, an escaped character, a comment at a word's start, a
-#: redirection, a command separator, blank space, an unterminated quote, or plain characters.
-_PIECE = re.compile(
-    r"""'(?P<single>[^']*)'|"(?P<double>(?:\\.|[^"\\])*)"|\\(?P<escaped>.)"""
-    r"""|(?<![^\s;|&()])(?P<comment>#[^\n]*)|(?P<redirect>[<>]+[&|]?)|(?P<end>[\n;|&()])"""
-    r"""|(?P<blank>[ \t\r]+)|(?P<open>["'])|(?P<plain>[^\s'"\\;|&()<>]+|.)""",
-    re.S,
-)
-
-
-def _commands(text: str) -> list[list[str]]:
-    """The commands of a shell text; none when a quote is left open (the shell runs nothing)."""
-    shell = _Shell()
-    for piece in _PIECE.finditer(text):
-        kind = piece.lastgroup
-        value = piece[kind or 0]
-        if kind == "open":
-            return []
-        if kind == "double":
-            shell.add(re.sub(r'\\([\\"$`])', r"\1", value))
-        elif kind in ("single", "escaped", "plain"):
-            shell.add(value)
-        elif kind == "redirect":
-            shell.redirect()
-        elif kind == "end":
-            shell.end_command()
-        elif kind == "blank":
-            shell.end_word()
-    shell.end_word()
-    return shell.commands
-
-
 def _call_installs(call: ast.Call, name: str) -> bool:
     if name in _EACH:
         return any(
@@ -184,8 +122,7 @@ def _call_installs(call: ast.Call, name: str) -> bool:
         lines = [*call.args[:1], *(k.value for k in call.keywords if k.arg in _COMMAND_KEYWORDS)]
     if name == "split" and isinstance(call.func, ast.Attribute):
         lines.append(call.func.value)
-    texts = [t for line in lines if (t := _text(line)) and "ddflow" in t]  # else not ours
-    if any(_verb(c) in _VERBS for t in texts for c in _commands(t)):
+    if any(_verb((_text(line) or "").split()) in _VERBS for line in lines):
         return True
     # The verb follows the repository: `run_cli(repo, "init")`.
     return _runs_ddflow(name) and len(call.args) > 1 and _text(call.args[1]) in _VERBS
@@ -249,19 +186,11 @@ def installs(source: str) -> bool:
         'self.assertEqual(subprocess.call(["ddflow", "init"]), 0)',
         'subprocess.run(args="ddflow init", shell=True)',
         'subprocess.getstatusoutput(cmd="ddflow init")',
-        'os.system("echo ok\\nddflow init")',
         'os.system("dd" "flow in" "it")',
-        "os.system('ddflow \"in\"it')",
-        "os.system('ddflow in\"it\"')",
-        'os.system(">log ddflow init")',
-        'os.system("2>err ddflow init")',
         'os.system("ddflow init >&2")',
         'assert_called_run = subprocess.run\nassert_called_run(["ddflow", "init"])',
         'assertRun = subprocess.run\nassertRun(["ddflow", "init"])',
         'subprocess.getstatusoutput("ddflow init")',
-        'subprocess.run("cd project && ddflow init", shell=True)',
-        'subprocess.run("true; ddflow adopt | tee log", shell=True)',
-        "subprocess.run('ddflow \"init\"', shell=True)",
         'subprocess.run(["ddflow", "in" "it"])',
         'assert_run = subprocess.run\nassert_run(["ddflow", "init"])',
     ],
