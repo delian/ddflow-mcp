@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import argparse
 
-from ...core.outcome import NOTHING
-from ..registry import Command, Param, by_tool
+from ...core.outcome import FAIL, NOTHING, OK
+from ..registry import CliPolicy, Command, Param, by_tool
 from ..tools._common import _api, _bisect
 
 #: Where `bisect` takes its candidates from when `--glob` is not given (`api.bisect.DEFAULT_GLOB`;
@@ -80,9 +80,32 @@ def _full_suite_lines(d) -> list[str]:
     ]
 
 
+def _tests(repo, a, agent, called_from=None):
+    """`tests`: select (the default), run, rerun the failures, or show a stored run. The one
+    place the command's shape is decided; the use cases are `api.testrun`."""
+    item, base = a.get("item", "") or "", a.get("base", "") or ""
+    if a.get("show"):
+        return _api().show_run(repo, a["show"], ids=a.get("ids", "") or "", agent=agent)
+    if a.get("run") or a.get("failed"):
+        return _api().run_tests(
+            repo, item=item, where=called_from, base=base, agent=agent, failed=bool(a.get("failed"))
+        )
+    return _api().relevant_tests(
+        repo,
+        flakes=bool(a.get("flakes")),
+        full=bool(a.get("full")),
+        item=item,
+        where=called_from,
+        base=base,
+        agent=agent,
+    )
+
+
 def _tests_text(out, a) -> str:
     """`tests`: what the change reaches, the command to run it, and the unit_tests gate's mode."""
     d = out.data
+    if a.get("run") or a.get("failed") or a.get("show"):
+        return d.get("text") or out.reason
     if a.get("flakes") and "flakes_text" in d:
         return d["flakes_text"]
     if out.exit == NOTHING:
@@ -425,22 +448,46 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
                 cli_help="show the flake log instead: every test that failed and then passed on the same tree through ddflow on this machine (.ddflow/local/flakes.jsonl)",
             ),
+            Param(
+                "run",
+                type="boolean",
+                help="Run them and answer briefly.",
+                default=False,
+                cli_help="run the tests the change reaches (else the configured command) and print only the failures",
+            ),
+            Param(
+                "failed",
+                type="boolean",
+                help="Rerun only the last failures.",
+                default=False,
+                cli_help="rerun only the tests that failed in the last run, with their output",
+            ),
+            Param(
+                "show",
+                help="A stored run's detail.",
+                default="",
+                cli_help="a run id: print its stored failures and output, running nothing",
+            ),
+            Param(
+                "ids",
+                help="With `show`: these tests.",
+                default="",
+                cli_help="with --show: the test ids whose output to print, comma-separated",
+            ),
         ),
         flag_exempt={
             "--full": "the whole-suite command is the merge queue's, never an agent's (tools/list byte budget)",
             "--flakes": "the flake log is machine-local history for the operator's terminal; an agent reads `failed_tests` in the gate evidence (tools/list byte budget)",
         },
-        call=lambda repo, a, agent, called_from=None: _api().relevant_tests(
-            repo,
-            flakes=bool(a.get("flakes")),
-            full=bool(a.get("full")),
-            item=a.get("item", "") or "",
-            where=called_from,
-            base=a.get("base", "") or "",
-            agent=agent,
-        ),
+        call=_tests,
         payload="",
         render=_tests_text,
+        # A failing run's answer is its result, not an error line.
+        cli=CliPolicy(
+            shown=lambda out: (
+                out.exit in (OK, NOTHING) or (out.kind == "tests.run" and out.exit == FAIL)
+            )
+        ),
         # Without `item`, the diff is the caller's own checkout -- the worktree it is
         # standing in, not the primary the server was started on.
         wants_called_from=True,

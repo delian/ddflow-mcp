@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "test.whole_suite"
+new = "'when-unselectable'"
+why = "When `ddflow tests --run` may run the whole command."
+impact = "additive"

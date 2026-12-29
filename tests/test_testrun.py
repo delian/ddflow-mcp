@@ -1,0 +1,145 @@
+"""`ddflow tests --run`, `--failed` and `--show`: a few lines for any stack, never a false pass."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from _cli_helpers import person_sets, run_cli
+from _templates import installed_project
+
+from ddflow.config import Config
+from ddflow.services import testrun as T
+
+
+def project_with(repo: Path, command: str, runner: str = "") -> Path:
+    """A project whose unit_tests command is ``command``; ``runner`` is its `[test_runner]`."""
+    installed_project(repo)
+    person_sets(repo, "gate", f"unit_tests = {{ command = {json.dumps(command)} }}")
+    if runner:
+        person_sets(repo, "test_runner", runner)
+    return repo
+
+
+def script(repo: Path, name: str, body: str) -> None:
+    (repo / name).write_text(body)
+
+
+GO = 'echo "--- FAIL: TestAdd (0.00s)"; echo "    add_test.go:9: got 3"; echo FAIL; exit 1'
+
+
+def test_a_failing_run_names_the_tests_and_how_to_see_more(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1, out + err
+    first, *rest = out.strip().splitlines()
+    assert first.startswith("tests: FAILED 1 test(s)") and "(whole, " in first
+    assert rest[0].strip().startswith("TestAdd")
+    assert "ddflow tests --show" in out and "ddflow tests --failed" in out
+
+
+def test_rerun_narrows_to_the_failures_and_show_runs_nothing(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", 'echo "$@" >> ran.txt\n' + GO)
+    out = run_cli(repo, "tests", "--run")[1]
+    run_id = out.split("run ", 1)[1].split()[0]
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1 and "add_test.go:9: got 3" in out, out + err
+    assert "-run ^(TestAdd)$" in (repo / "ran.txt").read_text().splitlines()[-1]
+    before = (repo / "ran.txt").read_text()
+    code, out, _ = run_cli(repo, "tests", "--show", run_id, "--ids", "TestAdd")
+    assert code == 0 and "--- TestAdd" in out
+    assert (repo / "ran.txt").read_text() == before
+
+
+def test_an_unknown_runner_shows_the_tail_and_the_instruction(repo: Path) -> None:
+    project_with(repo, "echo boom; exit 3")
+    code, out, _ = run_cli(repo, "tests", "--run")
+    assert code == 1 and "names no test" in out and "boom" in out
+    assert "Run the project's tests yourself" in out and "Do not call it a pass" in out
+
+
+def test_exit_zero_without_per_test_results_is_not_called_passed(repo: Path) -> None:
+    project_with(repo, "true")
+    code, out, _ = run_cli(repo, "tests", "--run")
+    assert code == 0
+    assert "exited 0" in out and "tests: passed" not in out
+
+
+def test_no_command_is_exit_2_with_the_projects_own_instruction(repo: Path) -> None:
+    installed_project(repo)
+    override = repo / ".ddflow" / "prompts" / "test_fallback.md"
+    override.parent.mkdir(parents=True, exist_ok=True)
+    override.write_text("OUR WAY: {{ why }}\n")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err
+    assert "OUR WAY: no test command is configured" in out + err
+
+
+def test_a_runner_that_cannot_narrow_says_so(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    run_cli(repo, "tests", "--run")
+    person_sets(repo, "test_runner", 'kind = "custom"')
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 2 and "cannot narrow" in out + err
+
+
+@pytest.mark.parametrize(
+    ("setting", "wide", "runs"),
+    [
+        ("when-unselectable", False, True),
+        ("when-unselectable", True, False),
+        ("allow", True, True),
+        ("refuse", False, False),
+    ],
+)
+def test_when_the_whole_suite_runs(setting: str, wide: bool, runs: bool) -> None:
+    cfg = Config.load()
+    cfg.test.whole_suite = setting
+    got = T._whole(cfg, "make check", "why", wide=wide)
+    assert (got.command == "make check") is runs
+    assert bool(got.refused) is not runs
+
+
+def test_the_answer_is_bounded_and_keeps_the_footer() -> None:
+    cfg = Config.load()
+    cfg.test.max_chars, cfg.test.max_failures = 600, 3
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    run.failures = [{"id": f"t{n}", "why": "x" * 500} for n in range(40)]
+    text = T.answer(cfg, run, "")
+    assert len(text) <= 600
+    assert "(+37 more)" in text or "cut at" in text
+    assert text.endswith("rerun: ddflow tests --failed")
+
+
+def test_only_the_newest_runs_are_kept(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 2
+    for n in range(4):
+        T._store(repo, cfg, T.Run(f"r{n}", "k", T.PASSED, "c", "c", "whole"), f"2026010{n}")
+    kept = sorted(p.name for p in (repo / ".ddflow" / "local" / "testruns" / "k").glob("*.json"))
+    assert kept == ["20260102-r2.json", "20260103-r3.json"]
+    assert T.last_run(repo, "k").id == "r3" and T.find_run(repo, "r2").id == "r2"
+
+
+def test_a_pytest_project_runs_what_the_change_reaches_and_reruns_the_failure(repo: Path) -> None:
+    project_with(repo, f"{sys.executable} -m pytest -q -p no:cacheprovider")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "from calc import add\n\ndef test_good():\n    assert add(1, 1) == 2\n\n"
+        "def test_bad():\n    assert add(1, 1) == 3\n"
+    )
+    (repo / "conftest.py").write_text("")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1, out + err
+    assert "(selected, " in out and "tests/test_calc.py::test_bad" in out and "1 passed" in out
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1 and "FAILED 1 test(s)" in out and "test_good" not in out, out + err
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b + (a == 1)\n")
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 0 and "tests: passed 1 (failed, " in out, out + err

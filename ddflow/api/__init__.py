@@ -262,6 +262,7 @@ if not light_start.light:
     from .setup import companions as companions_list
     from .setup import setup as adopt_project
     from .submodules import submodules_view
+    from .testrun import run_tests, show_run
     from .threads import cap_blas_threads
     from .verify import refuse_sweep_args, verify_sweep, verify_tool
     from .verify import verify as verify_item
@@ -455,6 +456,7 @@ __all__ = [
     "run_perf_run",
     "run_procs",
     "run_review",
+    "run_tests",
     "session_adopt_orphans",
     "session_decline",
     "session_end",
@@ -466,6 +468,7 @@ __all__ = [
     "show",
     "show_many",
     "show_report",
+    "show_run",
     "similar",
     "split",
     "split_park_text",
