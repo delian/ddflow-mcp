@@ -134,7 +134,8 @@ def _tests_failed(run: Run, check: TG.Check, tree: Path, suite: str, output: str
 def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None:
     """Sort the failing ``ids`` by what the base said: the same failure text on both sides is
     main's; a failure the base fails too with a text missing on either side proves nothing; one the
-    base could not run is unknown; any other is the landing's own."""
+    base could not run is unknown; any other is the landing's own.
+    A base whose command cannot be narrowed to them was not compared: they fail, but not as new."""
     failing = set(on_base.get("still_failing") or ())
     unproven = set(on_base.get("uncompared") or ()) & failing
     still = failing - unproven
@@ -142,7 +143,7 @@ def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None
     new = [i for i in ids if i not in failing and i not in blind]
     found.already += [i for i in ids if i in still]
     if new:
-        found.new = True
+        found.new = found.new or on_base.get("compared", True)
         found.note(FAILED, f"{check.id}: {some(new)}")
     if blind:
         found.note(UNAVAILABLE, f"{check.id}: {some(blind)} could not be run on the base")

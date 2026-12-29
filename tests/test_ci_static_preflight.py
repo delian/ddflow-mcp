@@ -312,7 +312,15 @@ def test_asking_the_base_is_within_the_time_too(project, monkeypatch, limit, sto
     assert bool(said.stop) is stop and (stop or "no verdict" in said.lines[-1]), said
 
 
-@pytest.mark.parametrize("why", ["no gate to ask the base with", "not every failure is named"])
+@pytest.mark.parametrize(
+    "why",
+    [
+        "no gate to ask the base with",
+        "not every failure is named",
+        "its command cannot be narrowed",
+        "it has no tree",
+    ],
+)
 def test_a_failure_the_base_was_not_asked_about_does_not_end_the_run(project, monkeypatch, why):  # noqa: F811
     _commit(project, LONG)
     _branch(project, {"pkg/mod.py": "A = 2\n"})
@@ -320,6 +328,10 @@ def test_a_failure_the_base_was_not_asked_about_does_not_end_the_run(project, mo
         real = TJ.G.load_gates
         without = lambda *a: {k: g for k, g in real(*a).items() if k != "unit_tests"}  # noqa: E731
         monkeypatch.setattr(TJ.G, "load_gates", without)
+    elif why == "its command cannot be narrowed":
+        monkeypatch.setattr(TJ.BR, "_probe", lambda *a: TJ.BR.NOT_PYTEST)
+    elif why == "it has no tree":
+        monkeypatch.setattr(TJ.BR, "_run_chunks", lambda *a: "no scratch worktree could be made")
     else:
         ids = TJ.failure_evidence
         monkeypatch.setattr(TJ, "failure_evidence", lambda *a: {**ids(*a), "failed_tests_more": 1})
