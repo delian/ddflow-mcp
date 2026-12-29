@@ -219,7 +219,8 @@ that breaks one" is `ddflow config merge.tree_guards refuse`.
 Every `ddflow ci run`, passing or not, records under `ci_run.conditions` in the `ci` gate's
 evidence what a later comparison of two runs needs:
 
-* `python`: the interpreter of the tree's `.venv` (absent when the tree has none);
+* `python`: the interpreter of the tree's venv (`.venv`, or `UV_PROJECT_ENVIRONMENT`; absent when
+  there is none);
 * `load_per_core_start`, `load_per_core_end`: the host's one-minute load per core before the
   checks and after the last stage;
 * `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and

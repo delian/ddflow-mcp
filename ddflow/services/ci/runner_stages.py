@@ -149,8 +149,8 @@ def _execute(
             "",
             0.0,
         )
+    CD.note(scope, tree)  # the load before anything runs, the warm-up included
     warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
-    CD.note(scope, tree)  # the load before anything runs
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite

@@ -15,17 +15,20 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fsio
+from ...adapters.env import DEFAULT as ENV
 from ...infra import signals as S
 
 _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
 
 
 def python_of(tree: Path | None) -> str:
-    """The version of the interpreter of ``tree``'s `.venv` (where `uv run` puts one), or ""."""
+    """The version of the interpreter of ``tree``'s venv -- `.venv`, or where
+    `UV_PROJECT_ENVIRONMENT` says `uv run` puts it -- or ""."""
     if tree is None:
         return ""
+    venv = ENV.get("UV_PROJECT_ENVIRONMENT") or ".venv"  # absolute stays as given
     try:
-        text = fsio.read_text(Path(tree) / ".venv" / "pyvenv.cfg", encoding="utf-8")
+        text = fsio.read_text(Path(tree) / venv / "pyvenv.cfg", encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
     found = _VERSION.search(text)
@@ -45,16 +48,17 @@ def bind(scope: Any, facts: dict[str, Any]) -> None:
 
 
 def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> None:
-    """Note on ``scope`` the load now and, after ``stage``, what its ``run`` cost and which
-    interpreter the tree has by then. Without a scope there is nowhere to note it."""
+    """Note on ``scope`` the interpreter the tree has, and the load: before the run (no ``run``),
+    or after ``stage``, with what its ``run`` cost. Without a scope there is nowhere to note it."""
     if scope is None:
         return
     got = getattr(scope, "conditions", None)
     if got is None:
         got = scope.conditions = {}
+    if version := python_of(tree):
+        got["python"] = version
     if (now := load()) is not None:
-        got.setdefault("load_per_core_start", now)
-        got["load_per_core_end"] = now
+        got["load_per_core_start" if run is None else "load_per_core_end"] = now
     if run is None:
         return
     cost: dict[str, Any] = {"wall_s": round(run.elapsed_s, 1)}
@@ -62,5 +66,3 @@ def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> Non
     if used is not None:
         cost.update(cpu_user_s=used.cpu_user_s, cpu_sys_s=used.cpu_sys_s)
     got.setdefault("stages", {})[stage] = cost
-    if version := python_of(tree):
-        got["python"] = version

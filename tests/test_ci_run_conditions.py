@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from conftest import run_cli
 from test_ci_selected_scope import _branch, _write, project, stubs  # noqa: F401 - fixtures
@@ -65,3 +66,40 @@ def test_the_interpreter_is_read_from_either_venv_spelling(tmp_path):
     (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = x\nversion = 3.11.9\n")
     assert CD.python_of(tmp_path) == "3.11.9"
     assert CD.python_of(tmp_path / "absent") == "" == CD.python_of(None)
+
+
+def test_the_venv_uv_is_told_to_use_is_the_one_read(tmp_path, monkeypatch):
+    (tmp_path / ".custom").mkdir()
+    (tmp_path / ".custom" / "pyvenv.cfg").write_text("version_info = 3.12.1\n")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", ".custom")
+    assert CD.python_of(tmp_path) == "3.12.1"
+
+
+class _Loads:
+    def __init__(self, *values):
+        self.values = list(values)
+
+    def sample(self):
+        return {"load": self.values.pop(0)}
+
+
+def test_the_start_load_is_the_one_read_before_the_run_or_nothing(tmp_path, monkeypatch):
+    """A later sample never stands in for an unreadable first one."""
+    ran = SimpleNamespace(elapsed_s=1.0, resources=None)
+    for first, start in ((None, None), (0.5, 0.5)):
+        source = _Loads(first, 1.25)
+        monkeypatch.setattr(CD.S, "HostSignals", lambda source=source: source)
+        scope = SimpleNamespace()
+        CD.note(scope, tmp_path)
+        CD.note(scope, tmp_path, "hooks", ran)
+        assert scope.conditions.get("load_per_core_start") == start
+        assert scope.conditions["load_per_core_end"] == 1.25
+
+
+def test_the_interpreter_is_noted_even_when_no_stage_ran(tmp_path):
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("version_info = 3.11.2\n")
+    scope = SimpleNamespace()
+    CD.note(scope, tmp_path)
+    assert scope.conditions["python"] == "3.11.2"
+    assert "load_per_core_end" not in scope.conditions
