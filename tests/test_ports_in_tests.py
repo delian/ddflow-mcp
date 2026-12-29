@@ -35,9 +35,9 @@ ON_THE_PATH = (
 )
 SYSTEM = frozenset({"os", "socket", "subprocess", "tempfile"})
 
-#: Files on the list when this guard landed: the 774 the operator adopted (Q04647029a0) and the
-#: three that landed on main between that answer and the guard.
-LEGACY_FILES = 777
+#: Files on the list when the operator adopted it (Q04647029a0). One that landed later, before this
+#: guard did, is under [decided] (Qf8f08bda54).
+LEGACY_FILES = 774
 #: Packages that need no port in a test, and why.
 FRAMEWORK = {
     "pytest": "it runs the tests: there is nothing to swap",
