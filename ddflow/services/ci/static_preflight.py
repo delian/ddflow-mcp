@@ -3,8 +3,9 @@
 A run that is going to fail on a static rule (a file one line too long, an unlisted constant) said
 so only after its selected tests, 10 to 20 minutes later. `[ci].preflight` names the test files of
 such rules; `check` runs them on the merged tree before any stage, and the run stops when one fails
-newly. What is new is decided by the rule of the merge's whole-tree checks (`tree_judge`): the
-base's own failures, with the same text, stop nothing, and neither does a check without an answer.
+newly: when the base is shown to pass that test, or to fail it with another text (`tree_judge`, which
+holds the merge's rule too). Everything else goes on: the base's own failures, a check without an
+answer, a test the base lacks, a base that could not be asked.
 
 `spare` then takes the files that passed out of the later stages of a selected run; a stage that
 held no other counts as passed. Files that failed stay in: the run records them as it always has. A
@@ -91,7 +92,7 @@ def check(
     if scopes.refusal:  # the run is refused for it where its stages start, and nothing runs here
         return Said()
     found = TJ.run_checks(
-        TJ.Run(repo, cfg, base, tick, CLOCK.monotonic() + budget if budget else 0.0, scopes),
+        TJ.Run(repo, cfg, base, tick, CLOCK.monotonic() + budget if budget else 0.0, scopes, True),
         [stage],
         tree,
         suite,
@@ -105,7 +106,7 @@ def check(
         named = TJ.some(list(stage.files))
         lines.append(f"first checks: no verdict of {named}, so they stop nothing: {found.why}")
     elif found.outcome == TJ.FAILED and not found.new:
-        lines.append(f"first checks: not compared with the base, so they stop nothing: {found.why}")
+        lines.append(f"first checks: not shown to be new, so they stop nothing: {found.why}")
     clean = found.outcome == TJ.PASSED and not found.already
     evidence = {
         "outcome": found.outcome,
@@ -115,7 +116,7 @@ def check(
         "suite_scope": scopes.evidence(),
     }
     return Said(
-        stop=_stopped(found.why, stage) if found.new else "",
+        stop=_stopped(f"{stage.id}: {TJ.some(found.new)}", stage) if found.new else "",
         lines=tuple(lines),
         done=frozenset(stage.files) if clean else frozenset(),
         evidence=evidence,

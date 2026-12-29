@@ -22,8 +22,9 @@ from .. import gates as G
 from ..flakes import failure_evidence
 from ..gates import baseline_red as BR
 from ..gates.runner import run_command_gate
+from ..testrunner.counts import counts_of
 from ..testrunner.shell import single_invocation
-from ..testselect import fail_fast
+from ..testselect import fail_fast, run_command
 from . import runner_stages as RS
 from . import tree_guards as TG
 from .scratch import merge_tree
@@ -42,8 +43,8 @@ class Found:
     #: failures the base shows too
     already: list[str] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=dict)
-    #: a failure the base was asked about and does not show; False where it was not asked
-    new: bool = False
+    #: with `Run.prove`: the failing tests the base is shown to pass, or to fail with another text
+    new: list[str] = field(default_factory=list)
     output: str = ""  #: what the checks printed on the changed tree
 
     def note(self, outcome: str, why: str) -> None:
@@ -65,6 +66,7 @@ class Run:
     #: when all of it must be over, on the monotonic clock; 0: `[ci].timeout_s` for each check
     ends: float = 0.0
     suite: Any = None  #: the plan of the scopes that contain the checks; None: the watcher
+    prove: bool = False  #: fill `Found.new`, which may take one more run of the base
 
     def left(self) -> int:
         """The seconds the next command may take, one at least; ask `over` before it starts."""
@@ -128,14 +130,29 @@ def _tests_failed(run: Run, check: TG.Check, tree: Path, suite: str, output: str
         tree,
         BR._failure_sigs(ev),
     )
-    _weigh(check, ids, on_base, found)
+    rest = _weigh(check, ids, on_base, found)
+    if run.prove and (on_base.get("different") or not run.over()):
+        found.new += on_base.get("different") or (
+            rest if rest and _passes_on_base(run, replace(gdef, command=suite), rest, ask) else []
+        )
 
 
-def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None:
+def _passes_on_base(run: Run, gdef, ids: list[str], ask) -> bool:
+    """Whether every one of ``ids`` runs on the base and passes there. `baseline_red.on_base` does
+    not say it: a test the base lacks is for it one that does not fail there."""
+    with merge_tree(run.repo, run.target, "") as (tree, _why):
+        command = run_command(gdef.command, ids, tree) if tree is not None else ""
+        if not command:
+            return False
+        outcome, ev = ask(replace(gdef, command=command), tree)
+    passed = counts_of(" ".join(ev.get("summary") or ())).get(PASSED, 0)
+    return outcome == PASSED and passed >= len(ids)
+
+
+def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> list[str]:
     """Sort the failing ``ids`` by what the base said: the same failure text on both sides is
     main's; a failure the base fails too with a text missing on either side proves nothing; one the
-    base could not run is unknown; any other is the landing's own.
-    A base whose command cannot be narrowed to them was not compared: they fail, but not as new."""
+    base could not run is unknown; any other is the landing's own. Returns those the base did not fail."""
     failing = set(on_base.get("still_failing") or ())
     unproven = set(on_base.get("uncompared") or ()) & failing
     still = failing - unproven
@@ -143,13 +160,13 @@ def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None
     new = [i for i in ids if i not in failing and i not in blind]
     found.already += [i for i in ids if i in still]
     if new:
-        found.new = found.new or on_base.get("compared", True)
         found.note(FAILED, f"{check.id}: {some(new)}")
     if blind:
         found.note(UNAVAILABLE, f"{check.id}: {some(blind)} could not be run on the base")
     if seen := [i for i in ids if i in unproven]:
         why = "fail on the base too, but their failure texts could not be compared"
         found.note(UNAVAILABLE, f"{check.id}: {some(seen)} {why}")
+    return new
 
 
 def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> None:
@@ -173,7 +190,6 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
     if same and check.id not in scope.unran:
         found.already.append(check.id)
         return
-    found.new = found.new or check.id not in scope.unran
     tail = [ln.strip() for ln in output.splitlines() if ln.strip()][-SHOWN:]
     found.note(FAILED, f"{check.id} failed: {' | '.join(tail)}")
 

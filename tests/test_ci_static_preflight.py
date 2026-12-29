@@ -399,3 +399,52 @@ def test_a_run_with_every_test_file_spared_says_its_hooks_once(project):  # noqa
     said = [line for line in res.output.splitlines() if line.strip()]
     assert said and len(said) == len(set(said)), res.output
     assert [c.id for c in res.checks if "tests" in c.id], res.checks
+
+
+@pytest.mark.parametrize("asked", ["the first time", "from the cache"])
+def test_a_failing_test_the_base_lacks_does_not_end_the_run(project, asked):  # noqa: F811
+    """The base neither passes nor fails it: that is no proof, whoever asked before."""
+    base = _git(project, "rev-parse", "HEAD")
+    text = (project / SIZE).read_text(encoding="utf-8")
+    _commit(project, {SIZE: text + "\n\ndef test_added():\n    assert not 1\n"})
+    if asked == "from the cache":
+        _check(project, base=base)
+    said = _check(project, base=base)
+    assert said.stop == "" and said.again and "not shown to be new" in said.lines[-1], said
+
+
+def test_a_pass_of_the_base_from_the_cache_is_shown_again(project):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    first, second = _check(project, base=base), _check(project, base=base)
+    assert SIZE in first.stop and second.stop == first.stop
+
+
+def test_a_pass_that_counts_too_few_tests_shows_nothing(project, monkeypatch):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    assert _check(project, base=base).stop, "the base's pass is in the cache now"
+    said = ("passed", {"exit": 0, "summary": ["1 deselected in 0.01s"]})
+    monkeypatch.setattr(TJ, "run_command_gate", lambda *a, **k: said)
+    assert _check(project, base=base).stop == ""
+
+
+def test_the_merge_does_not_run_the_base_a_second_time(project, monkeypatch):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    monkeypatch.setattr(TJ, "_passes_on_base", lambda *a: pytest.fail("the base ran again"))
+    cfg = _cfg(project, SIZE)
+    suite = TJ.suite_command(project, cfg, project)
+    stage = SP._check_of(cfg, project, suite, [SIZE])
+    found = TJ.run_checks(TJ.Run(project, cfg, base, None), [stage], project, suite, "", "x")
+    assert found.outcome == TJ.FAILED and found.new == []
+
+
+def test_no_tree_of_the_base_is_made_when_the_time_is_over(project, monkeypatch):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    asked = _clock(monkeypatch, 100.0)
+    monkeypatch.setattr(TJ, "merge_tree", lambda *a: pytest.fail("a tree was made"))
+    said = SP.check(project, _cfg(project, SIZE), project, sha="x", base=base, budget=200)
+    assert asked[0] == 200 and max(asked[1:]) == 100, "the base was asked, within what was left"
+    assert said.stop == "" and said.again, said

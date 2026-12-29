@@ -47,11 +47,11 @@ every `ddflow ci run` runs them first, on the branch merged with its base:
 preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
 ```
 
-- A failure the base does not have ends the run there: ci is failed, and no other test has run.
+- A failing test that the base is shown to pass, or to fail with another text, ends the run there:
+  ci is failed, and no other test has run.
 - A failure the base has too, with the same text, is named and stops nothing.
-- A failure that could not be compared with the base (there is no `unit_tests` gate to ask it
-  with, or not every failing test could be named) stops nothing either: the run goes on, runs the
-  check again and is failed by it.
+- Any other failure stops nothing either (the base does not have the test, or could not be asked):
+  the run goes on, runs the check again and is failed by it.
 - A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
 - Neither is a pass: such a file runs once more among the later stages, and the run's outcome counts
   it as it counts any other check.

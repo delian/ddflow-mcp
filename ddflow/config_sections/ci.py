@@ -273,7 +273,7 @@ class CiConfig:
     )
     preflight: list[str] = knob(
         factory=list,
-        doc="Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged tree: the static rules (a file size, a layout, a list that must be complete) that would otherwise fail a run after its selected tests. When one fails in a way the base does not (another failure, or another text), the run stops there and is failed. A failure the base has too, with the same text, is named and stops nothing; so is a check that gave no answer, or a failure that could not be compared with the base. Files that passed are not run again by the later stages of a selected run. They are narrowed through the project's test runner, as `tree_guards` are. Empty list (default): no first checks.",
+        doc="Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged tree: the static rules (a file size, a layout, a list that must be complete) that would otherwise fail a run after its selected tests. The run stops there and is failed only when a test fails that the base is shown to pass, or to fail with another text. Any other failure, and a check that gave no answer, is named and stops nothing. Files that passed are not run again by the later stages of a selected run. They are narrowed through the project's test runner, as `tree_guards` are. Empty list (default): no first checks.",
     )
     tree_guards: list[str] = knob(
         factory=lambda: ["auto"],
