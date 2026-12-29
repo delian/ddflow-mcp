@@ -8,10 +8,11 @@ run the verb itself, lists itself there under `[about_installing]` with the reas
 
 The count reads the source: a literal verb given to a CLI runner (`run_cli(repo, "init")`),
 to `run_setup`/`run_cli_each`, or in a literal ddflow command line (a list, or the string a
-command-running call is given). What a comparison or an `assert*` call holds is data. A verb that arrives through
+command-running call is given). What a comparison or an assertion method of `unittest` or `mock`
+holds is data. Not seen: a runner given such a method's exact name; and a verb that arrives through
 a variable, a call of the Python function behind the verb, and a shell text whose words only a
-shell would separate or unquote (`cd p && ddflow init`, `ddflow "init"`) are not seen: a string
-is split at blank space.
+shell would separate or unquote (`cd p && ddflow init`, `ddflow "init"`): a string is split at
+blank space.
 
 GOVERNS: tests/**
 """
