@@ -72,11 +72,17 @@ tested the change, so it is never recorded `passed`:
 * `ci`: when its tests pass, the gate is `partial` and the item awaits the scheduled whole-suite
   run (`[ci].full_suite_interval_s`), which settles it to passed or failed and files a bug for
   what it finds. The gate's reason and `ddflow gate status` say `N test file(s) reached, R run,
-  C cut`; the evidence has `reached`, `selected`, `cut` and the cut files. With the scheduled run
-  off (`full_suite_interval_s = 0`) there is no later run to owe them to and the whole suite runs.
+  C cut`; the evidence has `reached`, `selected`, `cut` and the cut files. Nothing is to be run
+  again: `gate status` names the next gate that is still owed. With the scheduled run off
+  (`full_suite_interval_s = 0`) there is no later run to owe them to and the whole suite runs.
 * `unit_tests`: it is `covered` by the ci run only when every reached test ran there. After a ci
   that awaits the scheduled run it awaits that run too; otherwise it runs the tests past the
   budget as well.
+
+A whole-suite ci on this very tree that is `partial` only because the base fails the same tests
+(baseline-red) is not run a second time by `unit_tests` either. The gate then has ci's outcome:
+`partial`, never `passed`, and it is accepted or not on the measurement ci made. A test that failed
+in `unit_tests` after that ci is run again all the same.
 
 Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
 lower it to leave more to the scheduled run.

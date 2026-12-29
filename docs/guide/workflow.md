@@ -959,6 +959,10 @@ what changed still runs, below, and where only `ci` can run that test, `ci` does
   unless a test needs to run (below); a docstring-kind edit keeps the scoped selection. A shebang,
   a file mode, a symlink, a new file, or any uncommitted work is behaviour too: the full
   pipeline applies.
+* **After the merge** the same rules judge exactly the commits that landed: the branch `ddflow merge`
+  landed and what the landing did to the base, whatever a checkout holds by then. A landing recorded
+  by hand (`update --landed`), a pull request, or a change of which a part was on the base before
+  is judged as code, and `complete` asks for every gate.
 * **Unless a test reads what changed.** A document, template, golden or the README a test
   opens by its path (a test in any language: Python tests by the reads index, every test file,
   by `test_*`, `*_test.*`, `*.spec.*` or a `tests/` directory, by spelling the path or its base
