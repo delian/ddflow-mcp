@@ -92,7 +92,7 @@ ddflow/core/handlers/agentsmoke.py
 ddflow/core/handlers/approvals.py
   39852351dbe55b05
 ddflow/core/handlers/asks.py
-  fea3de2339834459
+  99f9def782dfe54a
 ddflow/core/handlers/batch.py
   735da5d743dbffbc
 ddflow/core/handlers/controller.py
@@ -344,7 +344,7 @@ ddflow/infra/log/_tier.py
 ddflow/infra/store/__init__.py
   fb736db61680ff7f
 ddflow/infra/store/_fingerprint.py
-  30f72591b82f6178
+  4be9e4be3113366c
 ddflow/infra/store/_fold_sources.py
   2172919ae27920e6
 ddflow/infra/store/_foldseed.py
@@ -366,7 +366,7 @@ ddflow/templates/events/agentsmoke.toml
 ddflow/templates/events/approvals.toml
   7b6cb4b827eebdcf
 ddflow/templates/events/asks.toml
-  7e82266aaa4e5761
+  49afa387cf6cbc2b
 ddflow/templates/events/batch.toml
   965db1927eac9b58
 ddflow/templates/events/controller.toml
