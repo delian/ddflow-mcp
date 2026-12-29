@@ -408,7 +408,11 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         # absorption speak chunk numbers.
         res.waves = _waves(rev, len(users))
         _race_ = sys.modules[__package__]._race
-        res.origin = {"questions": [], "replies": []}  # filled by each race, the retries' too
+        res.origin = {
+            "questions": [],
+            "replies": [],
+            "answers": [],
+        }  # filled by each race, the retries' too
 
         first = _race_(
             rev,

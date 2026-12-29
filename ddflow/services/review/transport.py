@@ -81,6 +81,16 @@ def _attach_to_running(thing: Any) -> None:
         token.attach(thing)
 
 
+def note_answer() -> None:
+    """The reviewer this thread asked came back with something, whatever it is worth: a blank, cut
+    off or unusable answer is a review that was paid for. A call that brought nothing is none: no
+    connection, a server's refusal, a time limit before the first word, a command that failed and
+    printed nothing. What a failing command prints counts, its own error message too: nothing here
+    tells the two apart, and an approval in doubt stays spent."""
+    if (answers := getattr(_running, "answers", None)) is not None:
+        answers.append(1)
+
+
 def note_reply(body: Any, reviewer: str) -> None:
     """Keep which reply this thread's review got, by the server's own id for it. An id is only its
     server's: the ``reviewer``'s name says which one (its address stays out of the log), and the
