@@ -76,6 +76,9 @@ def test_a_test_that_really_fails_on_the_fix_is_not_tried_again(repo):
         "pytest_plugins = ('_order', 'pytester')",
         "pytest_plugins: list[str] = ['_order']",
         "pytest_plugins = []\nif True:\n    pytest_plugins += ['_order']",
+        "_mine = ['_order']\npytest_plugins = _mine",
+        "pytest_plugins = []\npytest_plugins.append('_order')",
+        "globals()['pytest_plugins'] = ['_order']",
     ],
 )
 def test_a_plugin_is_found_however_the_conftest_names_it(tmp_path, names):

@@ -66,19 +66,15 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
 
 
 def _plugin_names(tree: Path, rel: str) -> set[str]:
-    """The pytest plugins ``rel`` names as text in `pytest_plugins`, however it builds the value."""
+    """The pytest plugins ``rel`` may name. `pytest_plugins` holds them as text and may be built in any
+    way, so where the file speaks of it every text in the file counts; most name no file."""
     try:
-        nodes = list(ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))))
+        source = (tree / rel).read_text(encoding="utf-8")
+        nodes = list(ast.walk(ast.parse(source))) if "pytest_plugins" in source else []
     except (OSError, SyntaxError, ValueError):
         return set()
-    names: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
-                texts = (n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant))
-                names |= {t for t in texts if isinstance(t, str) and t}
-    return names
+    texts = (n.value for n in nodes if isinstance(n, ast.Constant))
+    return {t for t in texts if isinstance(t, str) and t.replace(".", "_").isidentifier()}
 
 
 def _modules(tree: Path) -> dict[str, str]:
