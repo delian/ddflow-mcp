@@ -78,6 +78,18 @@ def test_a_gates_command_knows_the_author_by_the_lease_of_its_tree(lane, capsys,
     assert code == 2 and "review" not in calls and "nothing was sent" in said, said
 
 
+@pytest.mark.parametrize(("family", "own"), [("moonshot", True), ("anthropic", False)])
+def test_a_configured_family_keeps_the_declared_model_that_is_of_it(
+    lane, capsys, monkeypatch, family, own
+):
+    """A declaration of another family is an old one, as for `ddflow review`."""
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", family)
+    code, calls = lane([SERVED], SERVED)
+    said = capsys.readouterr().out
+    assert (code, "nothing was sent" in said) == ((2, True) if own else (0, False)), said
+    assert ("review --since" in calls) is not own
+
+
 def test_with_no_author_known_nothing_is_judged(lane, capsys, monkeypatch):
     monkeypatch.delenv("DDFLOW_AGENT")
     assert ENV.get("DDFLOW_AGENT") is None

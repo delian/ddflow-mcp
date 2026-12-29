@@ -45,6 +45,7 @@ from ..infra.log import EventLog
 from . import leases as L
 from . import roborev as RR
 from . import roborev_routes as ROUTES
+from .gates.reviewers import family_of_name_or_value as _family
 from .gates.reviewers import is_author_model
 
 
@@ -186,17 +187,18 @@ def _holder(state: State, repo: Path, where: Path) -> str:
 def _author(where: Path, cfg: Config) -> str:
     """The model the author's session declared, "" when none is known. The author is the caller, or, for a
     gate's command, whose environment names no agent ([gates].scrub_env), the holder of the item this
-    tree belongs to. A family configured in its place names no weights, so nothing is known to be the
-    author's own model."""
-    if cfg.agent.family:
-        return ""
+    tree belongs to. A declared model outside the configured `[agent].family` is an old one (the rule of
+    `api.review.tier`): nothing is then known to be the author's own model."""
     try:
         repo = W.repo_root(where)
         state = fold(EventLog(repo).read_all(), strict=False)
         agent = ENV.get("DDFLOW_AGENT") or _holder(state, repo, where)
     except (OSError, ValueError, W.GitError):
         return ""  # not known here: the gate's own check at the record stands
-    return L.open_session_model(state, agent) if agent else ""
+    model, family = L.open_session_model(state, agent) if agent else "", cfg.agent.family
+    if model and family and _family(model, cfg) != _family(family, cfg):
+        return ""
+    return model
 
 
 def _only_author(where: Path, author: str, cfg: Config) -> bool:
