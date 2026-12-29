@@ -161,6 +161,14 @@ def test_refusals_kept_only_for_a_part_of_the_run_are_said_to_be(repo):
     assert "are recorded here only since 2999-01-01T00:00:00" in _text(repo)
 
 
+def test_the_kept_report_says_both_the_number_and_what_is_missing(repo):
+    """The file began in the middle of the run: the number alone would read as all of them."""
+    _keep(repo, RF.Refusal(LATER, LANE, "ddflow merge T1", "x"))
+    text = item_report(repo, item="T1", local=False).data["text"]
+    assert "1 command(s) that ddflow refused" in text and "merge T1" not in text
+    assert "are recorded here only since 2999-01-01T00:00:00" in text
+
+
 def test_no_refused_command_line_reaches_the_event_log(repo):
     """The operator chose a local file: the log is pushed, and a command can name a host."""
     _keep(repo, RF.Refusal(BEFORE, LANE, "x", "y"))

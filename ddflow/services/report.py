@@ -226,9 +226,8 @@ def collect(
         r["history"] = past.get(r["gate"], [])
     here, unknown = RC.refused(repo, cfg, _window(events, item_id, who)[0], inside)
     if not local:  # what goes into the log names their number, never the command lines
-        unknown = (
-            f"{len(here)} command(s) that ddflow refused: {RC.ON_THE_MACHINE}" if here else unknown
-        )
+        number = f"{len(here)} command(s) that ddflow refused: {RC.ON_THE_MACHINE}" if here else ""
+        unknown = "; ".join(filter(None, [number, unknown]))
     refused = _refusals(events, inside) + (here if local else [])
     filed["matched"] = RC.matched(events, st, inside, sc.report_title_chars)
     filed["refused"], filed["refusals_unknown"] = len(refused), unknown
