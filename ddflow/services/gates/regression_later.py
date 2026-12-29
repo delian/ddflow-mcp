@@ -21,6 +21,7 @@ port) and the runs are ``runner.run_command_gate``'s (the process port), both ha
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -62,6 +63,32 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
                     yield str(found)
 
 
+def _plugins(tree: Path, rel: str, homes: set[PurePosixPath]) -> Iterator[str]:
+    """The files of the pytest plugins ``rel`` names as text in `pytest_plugins`, however it builds the
+    value. A conftest often puts a folder of its own on ``sys.path`` for them, so ``homes``, the folders
+    of the test files found so far, are looked in too."""
+    try:
+        nodes = list(ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))))
+    except (OSError, SyntaxError, ValueError):
+        return
+    names = {
+        part.value
+        for node in nodes
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name) and target.id == "pytest_plugins"
+        for part in ast.walk(node.value)
+        if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value
+    }
+    here = PurePosixPath(rel).parent
+    for name in sorted(names):
+        path = PurePosixPath(*name.split("."))
+        for home in sorted({here, *here.parents, *homes}):
+            for found in (home / f"{path}.py", home / path / "__init__.py"):
+                if (tree / found).is_file():
+                    yield str(found)
+
+
 def _around(tree: Path, rel: str) -> Iterator[str]:
     """What pytest and Python load before ``rel``: the `conftest.py` of each directory above it, and the
     `__init__.py` of each package it lies in."""
@@ -76,12 +103,13 @@ def _around(tree: Path, rel: str) -> Iterator[str]:
 
 def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bool]) -> list[str]:
     """The files of ``tree`` the test files ``tests`` run with: what is loaded before them, what they
-    import among the test files, and the same again for each of those. Never a file of the project's own
+    import or name as a pytest plugin among the test files, and the same again for each of those. Never a file of the project's own
     code: placing one would bring a later repair to both trees."""
     seen, todo = set(tests), list(tests)
     while todo:
         rel = todo.pop()
-        for found in (*_around(tree, rel), *_imported(tree, rel)):
+        homes = {PurePosixPath(f).parent for f in seen}
+        for found in (*_around(tree, rel), *_imported(tree, rel), *_plugins(tree, rel, homes)):
             if found not in seen and is_test_file(found):
                 seen.add(found)
                 todo.append(found)
@@ -116,7 +144,10 @@ def verify_with_later_tests(
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
         run = {"exit": ev.get("fix_exit"), "summary": ev.get("fix_summary")}
-        if status == REGRESSION_FAILS_ON_FIX and not_a_failure(run, where="the fixed tree"):
+        broke_off = not run["summary"] and placed != tries[-1]  # exit 1, and no verdict of any test
+        if status == REGRESSION_FAILS_ON_FIX and (
+            broke_off or not_a_failure(run, where="the fixed tree")
+        ):
             status = REGRESSION_COULD_NOT_RUN
             ev["reason"] = f"no test ran to a verdict: {ev.get('reason', '')}"
         if status != REGRESSION_COULD_NOT_RUN or _was_skipped(ev):
