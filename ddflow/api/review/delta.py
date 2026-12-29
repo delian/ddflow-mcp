@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...core import outcome as O
 from ...infra import worktree as W
 from ...services.enforce import SELF_MANAGED
 from ...services.review_noise import registered_submodules, without_stray_gitlinks
@@ -23,6 +24,9 @@ def _pick_diff(repo, cfg, st, it, a: dict[str, Any], delta: bool) -> tuple[str, 
     item, gate = a["item"], a["gate"]
     if prepare_source := a.get("prepare_source"):
         a["source"] = prepare_source(delta)
+        if a.get("moving"):
+            a["refusal_exit"] = O.NOTHING  # could not run now, not a budget refusal
+            return "", "", a["moving"]
     source = a.get("source")
     if delta:
         return _delta_scope(

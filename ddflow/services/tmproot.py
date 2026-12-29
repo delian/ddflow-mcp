@@ -20,7 +20,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import errno
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -34,6 +33,7 @@ from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
+from . import tmpcache as TC
 from . import tmpspill as TS
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
     _RUN_DIR,
@@ -588,10 +588,6 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-#: errno of a directory another writer refilled (or replaced) while it was being removed.
-_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
-
-
 def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     return (
         f"{what} changed while it was measured ({got.skipped} entries vanished or "
@@ -599,10 +595,66 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     )
 
 
+def _live_runs(lane: Path, since: float) -> list[str]:
+    """The test runs of ``lane`` that are alive or may be: a folder that cannot be listed, and a run
+    without any marker (another project's pytest leaves none) that changed after ``since``."""
+    runs, unreadable = _pytest_runs(lane)
+    unmarked = [d for d in runs if not any(d.glob(RUN_MARK + "*"))]
+    live = [d for d in runs if run_in_progress(d) or (d in unmarked and _changed_within(d, since))]
+    return [*(d.name for d in live), *unreadable]
+
+
+def _cache_kept(cache: Path, held: int, since: float) -> str:
+    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is)."""
+    user = TC.user_of(cache.parent, lambda lane: _live_runs(lane, since))
+    return user and (
+        f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept while a run "
+        f"uses it ({user})"
+    )
+
+
+def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
+    """Take the caches out of use; why they are not ("" when they are). A ci run leaves its marker under
+    the same lock."""
+    # a run that changed nothing for as long as a whole ci may take has ended
+    quiet_s = float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
+    wait_s = float(cfg.lease.acquire_timeout_s)
+    try:
+        with TC.door(cache.parent, wait_s):
+            began = CLOCK.monotonic()
+            kept = _cache_kept(cache, held, CLOCK.wall() - quiet_s)
+            if not kept and CLOCK.monotonic() - began >= wait_s:
+                return "the temporary cache is kept: looking for runs that use it took too long"
+            if not kept:
+                TC.set_aside(cache)
+            return kept
+    except fsio.LockTimeout:
+        return "the temporary cache is past [tmp].cache_max_bytes; another command is at it now"
+    except OSError as exc:
+        why = exc.strerror or exc
+        raise TmpError(f"the temporary cache could not be emptied: {why}") from exc
+
+
+@contextlib.contextmanager
+def before_the_caches_move() -> Iterator[None]:
+    """For the marker of a run in the open `active` scope: it is left before the shared caches are looked at
+    and moved, or after. A lock that cannot be had holds no run up."""
+    if not _OPEN:
+        yield
+        return
+    path, _cap, _repo, cfg = _OPEN[-1]
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(OSError, fsio.LockTimeout):
+            held.enter_context(TC.door(path.parent, float(cfg.lease.acquire_timeout_s)))
+        yield
+
+
 def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
-    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp.
+    emptied, never a reason to refuse work -- but not under a ci or test run of any lane, which has its
+    tools in it (`tmpcache`): it is then kept, said in ``warnings``, and emptied by the next call that
+    finds none. Nothing with the caches off or on the system temp.
 
     Other lanes write the cache while it is measured, so the measurement is best effort: entries
     that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
@@ -615,27 +667,13 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         raise TmpError(f"the temporary cache could not be measured: {got.error}")
     if got.skipped and warnings is not None:
         warnings.append(_race_warning(got))
-    if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
-        return 0
-    try:
-        children = sorted(cache.iterdir())
-    except FileNotFoundError:
-        return got.bytes
-    hard: OSError | None = None
-    for child in children:
-        try:
-            IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
-                missing_ok=True
-            )
-        except FileNotFoundError:
-            continue  # another lane removed it first: the aim is reached
-        except OSError as exc:
-            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
-                hard = hard or exc
-            elif (
-                warnings is not None
-            ):  # a writer refilled it while it was emptied: trimmed next run
-                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
+    freed = 0
+    if got.truncated or got.bytes > int(cfg.tmp.cache_max_bytes):
+        kept = _cache_taken(cache, got.bytes, cfg)
+        if kept and warnings is not None:
+            warnings.append(kept)
+        freed = 0 if kept else got.bytes
+    hard = TC.remove(cache, warnings)
     if hard is not None:  # after every child was tried, so one bad child never spares the rest
         raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
-    return got.bytes
+    return freed
