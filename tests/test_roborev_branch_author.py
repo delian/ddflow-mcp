@@ -54,10 +54,23 @@ def test_nothing_is_sent_where_only_the_authors_model_is_configured(lane, capsys
     assert "record:" not in said
 
 
-@pytest.mark.parametrize("more", [(), ("--job", "7")])
-def test_a_review_the_authors_model_ran_is_shown_and_never_offered(lane, capsys, more):
-    """Another model is configured, roborev used the author's all the same."""
-    code, _calls = lane([SERVED, OTHER], SERVED, *more)
+def test_nor_where_another_model_is_only_the_backup(lane, capsys):
+    code, calls = lane([SERVED, OTHER], SERVED)
+    assert code == 2 and "review" not in calls and "nothing was sent" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("configured", "ran", "more"),
+    [
+        ([OTHER, SERVED], SERVED, ()),  # the backup ran
+        ([SERVED, OTHER], SERVED, ("--job", "7")),
+        ([SERVED], "", ("--job", "7")),  # its record names the agent and no model
+    ],
+)
+def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
+    lane, capsys, configured, ran, more
+):
+    code, _calls = lane(configured, ran, *more)
     said = capsys.readouterr().out
     assert code == 2 and "standards: unavailable" in said and "author's own model" in said, said
     assert "record: ddflow gate record" not in said and "Review for job 7" in said

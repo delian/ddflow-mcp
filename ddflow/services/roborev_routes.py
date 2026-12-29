@@ -40,6 +40,7 @@ def _agent(name: str) -> str:
 class Routes:
     agents: set[str] = field(default_factory=set)
     models: set[str] = field(default_factory=set)
+    first: set[str] = field(default_factory=set)  #: the models no key calls a backup: asked first
     unread: str = ""  #: why a configuration that exists could not be read
 
     def shown(self) -> str:
@@ -51,8 +52,8 @@ class Routes:
         return "; ".join(said) or "none"
 
 
-def _named(table: Any) -> Iterator[tuple[str, str]]:
-    """(agent|model, value) of every such key, at any depth."""
+def _named(table: Any) -> Iterator[tuple[str, str, bool]]:
+    """(agent|model, value, whether the key calls it a backup) of every such key, at any depth."""
     if isinstance(table, list):
         for row in table:
             yield from _named(row)
@@ -63,7 +64,7 @@ def _named(table: Any) -> Iterator[tuple[str, str]]:
         if found and isinstance(value, str | list):
             for one in [value] if isinstance(value, str) else value:
                 if isinstance(one, str) and one.strip():
-                    yield found.group(1), one.strip()
+                    yield found.group(1), one.strip(), "backup" in key
         else:
             yield from _named(value)
 
@@ -88,11 +89,13 @@ def configured(where: Path) -> Routes:
         except (OSError, ValueError) as e:
             out.unread = f"{path.name} could not be read ({type(e).__name__})"
             continue
-        for kind, value in _named(table):
+        for kind, value, backup in _named(table):
             if kind == "agent":
                 out.agents.add(_agent(value))
             else:
                 out.models.add(value.lower())
+                if not backup:
+                    out.first.add(value.lower())
     return out
 
 

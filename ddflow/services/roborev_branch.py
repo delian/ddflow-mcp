@@ -202,15 +202,22 @@ def _author(where: Path, cfg: Config) -> str:
 
 
 def _only_author(where: Path, author: str, cfg: Config) -> bool:
-    """Is every model roborev is configured to review with here the author's own?"""
-    models = ROUTES.configured(where).models if author else set()
+    """Is every model roborev asks first here the author's own? A backup is asked only when that one
+    could not answer, so another model there does not keep the author's from reviewing."""
+    routes = ROUTES.configured(where) if author else ROUTES.Routes()
+    models = routes.first or routes.models
     return bool(models) and all(is_author_model(m, author, cfg.agent.families) for m in models)
 
 
-def _not_own(r: Result, author: str, cfg: Config) -> Result:
-    """``r``, or no verdict at all when the author's own model gave it."""
-    own = author and r.reviewer and is_author_model(r.reviewer, author, cfg.agent.families)
-    if not own or r.outcome == "unavailable":
+def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
+    """``r``, or no verdict at all when the author's own model gave it. A job that names only its agent
+    ran a configured model: the author's, where that is the one asked first."""
+    if not author or not r.reviewer or r.outcome == "unavailable":
+        return r
+    agent_only = ROUTES._agent(r.reviewer) in ROUTES.configured(where).agents
+    if not is_author_model(r.reviewer, author, cfg.agent.families) and not (
+        agent_only and _only_author(where, author, cfg)
+    ):
         return r
     why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
     return replace(r, outcome="unavailable", reason=why, reviewer="")
@@ -223,8 +230,8 @@ def run(where: Path, base: str, wait_s: int, author: str = "", cfg: Config | Non
     if author and _only_author(where, author, cfg or Config()):
         return Result(
             "unavailable",
-            f"nothing was sent: {author}, the author's own model, is the only one roborev is configured "
-            f"with, and {_INSTEAD}",
+            f"nothing was sent: {author}, the author's own model, is the one roborev asks first "
+            f"here, and {_INSTEAD}",
         )
     head = _git(where, "rev-parse", "HEAD")
     mb = _git(where, "merge-base", base, "HEAD")
@@ -389,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.job is not None
         else run(where, base, wait_s, author, cfg)
     )
-    r = _not_own(found, author, cfg)
+    r = _not_own(found, where, author, cfg)
     print(f"standards: {r.outcome}" + (f" -- {r.reason}" if r.reason else ""))
     if r.sha:
         print(f"reviewed_sha: {r.sha} (record with `gate record --reviewed-sha {r.sha}`)")
