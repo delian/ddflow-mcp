@@ -306,7 +306,7 @@ def _brief_lessons(out: list[str], cfg: Config, lessons: list[dict], state: Stat
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
         out.append(
             "- "
-            + PV.fence("lesson", ls.get("id", ""), f"**{ls.get('title', '')}** — {rule}", origin)
+            + PV.fence("lesson", ls.get("id", ""), f"**{PV.lesson_title(ls)}** — {rule}", origin)
         )
 
 
