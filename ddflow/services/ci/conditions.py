@@ -63,6 +63,7 @@ def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> Non
         return
     cost: dict[str, Any] = {"wall_s": round(run.elapsed_s, 1)}
     used = getattr(run, "resources", None)
-    if used is not None:
-        cost.update(cpu_user_s=used.cpu_user_s, cpu_sys_s=used.cpu_sys_s)
+    for figure in ("cpu_user_s", "cpu_sys_s"):
+        if (seconds := getattr(used, figure, None)) is not None:
+            cost[figure] = seconds
     got.setdefault("stages", {})[stage] = cost

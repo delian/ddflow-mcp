@@ -103,3 +103,10 @@ def test_the_interpreter_is_noted_even_when_no_stage_ran(tmp_path):
     CD.note(scope, tmp_path)
     assert scope.conditions["python"] == "3.11.2"
     assert "load_per_core_end" not in scope.conditions
+
+
+def test_a_cost_that_was_not_measured_is_left_out(tmp_path):
+    used = SimpleNamespace(cpu_user_s=1.5, cpu_sys_s=None)
+    scope = SimpleNamespace()
+    CD.note(scope, tmp_path, "hooks", SimpleNamespace(elapsed_s=2.0, resources=used))
+    assert scope.conditions["stages"]["hooks"] == {"wall_s": 2.0, "cpu_user_s": 1.5}
