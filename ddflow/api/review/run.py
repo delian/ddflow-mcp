@@ -335,17 +335,13 @@ def _teller(transcript: list[str], on_progress: Callable[[str], None] | None):
     return say
 
 
-def _replied(res: RV.ReviewResult) -> bool:
-    """Whether the reviewer gave any reply, usable or not."""
-    return bool(res.raw.strip() or res.chunks_reviewed or res.chunks_off_contract)
-
-
 def _unreviewed(log, spent, replied, what, transcript, say, out: O.Outcome) -> O.Outcome:
-    """``out`` of a round that ends here. When no reviewer replied, no review ran, and the operator
-    approval the round had ``spent`` ("" = none) is given back."""
-    if spent and not any(replied) and CN.give_back(log, spent, why=f"{what}: no reviewer replied"):
-        say(f"approval {spent} was not used up: no reviewer replied. Use it again.")
-        out.data["text"] = "\n".join(transcript)
+    """``out`` of a round that ends here. When no reviewer came back with anything, no review ran, and what the round
+    ``spent`` (`scope._review_force`: an approval and the use of it) is given back."""
+    for ask_id, use in [] if any(replied) else spent:
+        if CN.give_back(log, ask_id, use, why=f"{what}: no reviewer replied"):
+            say(f"approval {ask_id} was not used up: no reviewer replied. Use it again.")
+            out.data["text"] = "\n".join(transcript)
     return out
 
 
@@ -468,7 +464,11 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "agent": agent,
         "approval": approval,
         "full": full,
+        "spent": [],
     }
+    replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
+    what = f"{item}.{gate}"
+    unreviewed = partial(_unreviewed, log, sargs["spent"], replied, what, transcript, say)
     scope, tree, taken, capture, snapshot = _scope_from_capture(
         repo, cfg, st, log, it, say, revs, sargs
     )
@@ -478,10 +478,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     extra_evidence = _cite_grant(extra_evidence, sargs.get("grant", ""))
     extra_evidence = _mark_partial_retry(extra_evidence, sargs)
     if why:
-        return _why_outcome(log, cfg, it, gate, how, why, sargs)
-    replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
-    spent = approval if forced == f"operator approval {approval}" else ""
-    unreviewed = partial(_unreviewed, log, spent, replied, f"{item}.{gate}", transcript, say)
+        return unreviewed(_why_outcome(log, cfg, it, gate, how, why, sargs))
     diff, extra_evidence, skipped = REX.apply(
         diff, cfg, repo, say, extra_evidence, it.tags if it else None, exclude, include_pinned
     )
@@ -562,7 +559,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             ),
         )
         # before `own_answer`: a reply another gate has already is a reply, and it was paid for
-        replied.append(_replied(got))
+        # taken out: `transport.note_answer` is for this question alone, no part of the record
+        replied.append(bool(got.origin.pop("answers", None)))
         return LENS.own_answer(got, it, gate, say)
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}

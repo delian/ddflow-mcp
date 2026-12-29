@@ -201,22 +201,21 @@ def h_consumed(st: State, ev: Event) -> None:
             "digest": str(ev.data.get("digest", "")),
             "grade": str(ev.data.get("grade", "")),
             "at": ev.ts,
+            "use": ev.id,
         }
     )
 
 
 def h_returned(st: State, ev: Event) -> None:
-    """The newest use of an approval was for something that never happened: it counts as unused. Only
-    the agent that spent it gives it back, and ``spent_at`` names the use, so a replay or a second
-    event for it changes nothing."""
+    """A use of an approval was for something that never happened: it counts as unused. ``use`` names
+    it (the id of its `ask.consumed`), and only the agent that spent it gives it back: a replayed or
+    late event changes no other use."""
     row = asks_of(st).get(_id(ev))
-    if row is None or row["state"] != ANSWERED or not row["consumed"]:
+    if row is None or row["state"] != ANSWERED or not ev.data.get("use"):
         return
-    last = row["consumed"][-1]
-    if last["by"] != str(ev.data.get("by", "")) or last["at"] != ev.data.get("spent_at"):
-        return
-    row["consumed"].pop()
-    row["used"] -= 1
+    kept = [c for c in row["consumed"] if (c["use"], c["by"]) != (ev.data["use"], ev.agent)]
+    row["used"] -= len(row["consumed"]) - len(kept)
+    row["consumed"] = kept
 
 
 def _closer(state: str):

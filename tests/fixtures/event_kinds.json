@@ -106,9 +106,8 @@
   },
   "ask.returned": {
    "fields": {
-    "by": ["str"],
     "id": ["str"],
-    "spent_at": ["str"],
+    "use": ["str"],
     "why": ["str"]
    },
    "v": 1

@@ -41,7 +41,7 @@ from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
 from . import server
 from .model import Finding, Reviewer
-from .transport import _abort, _attach_to_running, note_reply
+from .transport import _abort, _attach_to_running, note_answer, note_reply
 
 #: Re-exported constants moved to the adapter module: kept importable here so the split
 #: package's lazy re-export resolves them exactly as it did when they were defined here.
@@ -413,6 +413,8 @@ def _chat_command(
     except OSError as exc:
         _abort(p)
         return "", _tool_moved(state_before, tree) or f"could not execute: {exc}"
+    if p.returncode == 0:
+        note_answer()
     moved = _tool_moved(state_before, tree)
     if moved:
         return "", moved
@@ -452,12 +454,14 @@ def _post_json(url: str, payload: dict, headers: dict, timeout_s: float) -> tupl
         resp = _post(
             rewrite_localhost(url), data, {"Content-Type": "application/json", **headers}, timeout_s
         )
+        note_answer()
         return json.loads(resp.body.decode("utf-8", "replace")), ""
     except HttpStatusError as exc:
         return None, f"HTTP {exc.status}: {exc.body[:300].decode('utf-8', 'replace')}"
     except TimeoutError:
         return None, _no_answer_in_time(timeout_s)
     except HttpProtocolError as exc:
+        note_answer()  # it had begun to answer
         return None, _cut_off(exc)
     except OSError as exc:
         return None, f"unreachable: {exc}"

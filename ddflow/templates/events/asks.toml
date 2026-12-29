@@ -48,7 +48,7 @@ exempt = "a question or approval put to a person and its outcome: the asker's te
 [[kind]]
 name = "ask.returned"
 doc = "An agent gave back the use of an approval it had spent on something that never happened."
-fields = { "by" = ["str"], "id" = ["str"], "spent_at" = ["str"], "why" = ["str"] }
+fields = { "id" = ["str"], "use" = ["str"], "why" = ["str"] }
 text = ["why"]
-lookup = { "by" = "an agent id, compared with who spent the use", "spent_at" = "the time of the use, compared with it" }
+lookup = { "use" = "an event id, compared with the use it gives back" }
 exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"

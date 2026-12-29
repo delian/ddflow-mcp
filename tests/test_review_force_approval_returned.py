@@ -5,16 +5,30 @@ The use is spent before any reviewer is asked, so two runs never share it and a 
 spent. It is given back in one case: no reviewer gave any reply.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from test_empty_delta_forced_approval import _answer_force_request
 from test_review_force_approval import _setup, _spend_the_budget
 
 import ddflow.api.review as api
-from ddflow.api.review import run
+from ddflow.adapters.http import HttpStatusError
+from ddflow.api.review import run, scope
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.approvals import consume as CN
+from ddflow.services.review import engine
+
+
+def _post_answering(status: int):
+    def post(*_a, **_k):
+        if status != 200:
+            raise HttpStatusError(status, {}, b"usage limit", "refused")
+        return SimpleNamespace(body=b'{"id": "r1", "choices": [{"message": {"content": ""}}]}')
+
+    return post
+
 
 DEAD = "#!/bin/sh\ncat > /dev/null\necho 'connection refused' >&2\nexit 1\n"
 BABBLE = "#!/bin/sh\ncat > /dev/null\necho 'I looked at it and it is fine'\n"
@@ -53,9 +67,9 @@ def test_a_round_no_reviewer_answered_gives_the_approval_back(repo, tmp_path):
     cli.write_text(answers)
     assert _forced(repo, ask_id).data["outcome"] == "failed", "the same approval, one real round"
     assert _row(repo, ask_id)["used"] == 1
-    assert (
-        "is spent" in _forced(repo, ask_id).reason or "other state" in _forced(repo, ask_id).reason
-    )
+    again = _forced(repo, ask_id)
+    assert again.exit == 3 and "refusing" in again.reason, again.reason
+    assert _row(repo, ask_id)["used"] == 1
 
 
 def test_a_reply_that_is_no_review_keeps_it_spent(repo, tmp_path):
@@ -100,13 +114,100 @@ def test_a_diff_with_nothing_to_review_gives_it_back(repo, tmp_path):
     assert _row(repo, ask_id)["used"] == 0
 
 
-def test_only_who_spent_it_gives_it_back_and_only_once(repo, tmp_path):
-    ask_id, _cli, _answers = _approved(repo, tmp_path)
-    assert not CN.give_back(EventLog(repo, "bot"), ask_id, why="never spent")
-    assert _forced(repo, ask_id).data["outcome"] == "failed"
-    assert not CN.give_back(EventLog(repo, "other"), ask_id, why="not mine")
-    at = _row(repo, ask_id)["consumed"][-1]["at"]
-    log = EventLog(repo, "other")
-    log.append("ask.returned", ask_id, {"id": ask_id, "by": "other", "spent_at": at, "why": "x"})
-    log.append("ask.returned", ask_id, {"id": ask_id, "by": "bot", "spent_at": "", "why": "x"})
+def _uses(monkeypatch) -> list:
+    """The (canon, use) of every approval spent from here on."""
+    real, got = CN.spend, []
+
+    def spend(log, canon, ask_id, **kw):
+        d = real(log, canon, ask_id, **kw)
+        got.append((canon, d.use))
+        return d
+
+    monkeypatch.setattr(CN, "spend", spend)
+    return got
+
+
+def _returns(repo) -> int:
+    return sum(e.kind == "ask.returned" for e in EventLog(repo, "probe").read_all())
+
+
+def test_a_use_is_given_back_once_and_never_for_a_later_one(repo, tmp_path, monkeypatch):
+    """The first run's give-back, late or repeated, cannot touch the use a second run has now."""
+    ask_id, cli, answers = _approved(repo, tmp_path)
+    uses = _uses(monkeypatch)
+    cli.write_text(DEAD)
+    _forced(repo, ask_id)
+    log, (_canon, first) = EventLog(repo, "bot"), uses[0]
+    assert (_row(repo, ask_id)["used"], _returns(repo)) == (0, 1)
+    assert not CN.give_back(log, ask_id, first, why="twice") and _returns(repo) == 1
+    cli.write_text(answers)
+    _forced(repo, ask_id)
+    assert not CN.give_back(log, ask_id, first, why="late") and _returns(repo) == 1
+    log.append("ask.returned", ask_id, {"id": ask_id, "use": first, "why": "replayed"})
     assert _row(repo, ask_id)["used"] == 1
+
+
+def test_another_agent_or_an_unnamed_use_gives_nothing_back(repo, tmp_path, monkeypatch):
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    uses = _uses(monkeypatch)
+    _forced(repo, ask_id)
+    use, other, own = uses[0][1], EventLog(repo, "other"), EventLog(repo, "bot")
+    assert use and not CN.give_back(other, ask_id, use, why="not mine")
+    assert not CN.give_back(own, ask_id, "", why="which?")
+    other.append("ask.returned", ask_id, {"id": ask_id, "use": use, "why": "x"})
+    own.append("ask.returned", ask_id, {"id": ask_id, "use": "", "why": "x"})
+    assert _row(repo, ask_id)["used"] == 1
+
+
+def test_the_time_to_use_it_runs_on(repo, tmp_path, monkeypatch):
+    ask_id, cli, _answers = _approved(repo, tmp_path)
+    uses, before = _uses(monkeypatch), _row(repo, ask_id)
+    cli.write_text(DEAD)
+    _forced(repo, ask_id)
+    row, log = _row(repo, ask_id), EventLog(repo, "bot")
+    times = ("answered_at", "expires_at", "use_ttl_s")
+    assert [row[k] for k in times] == [before[k] for k in times] and row["use_ttl_s"] > 0
+    answered = CN.clock.epoch(row["answered_at"], default=0.0)
+    assert CN.check(log, uses[0][0], ask_id, now=answered + row["use_ttl_s"]).ok
+    late = CN.check(log, uses[0][0], ask_id, now=answered + row["use_ttl_s"] + 1)
+    assert not late.ok and "ago" in late.message
+
+
+@pytest.mark.parametrize("reply", ["  \n", "FINDING HIGH x.py:1"], ids=["blank", "cut short"])
+def test_a_blank_or_broken_reply_is_a_reply(repo, tmp_path, monkeypatch, reply):
+    ask_id, cli, _answers = _approved(repo, tmp_path)
+    cli.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '{reply}'\n")
+    _forced(repo, ask_id)
+    assert _row(repo, ask_id)["used"] == 1
+
+
+def test_a_diff_that_cannot_be_made_gives_it_back(repo, tmp_path, monkeypatch):
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    monkeypatch.setattr(scope, "_pick_diff", lambda *_a: ("", "x", "git could not say"))
+    out = _forced(repo, ask_id)
+    assert "git could not say" in out.reason and _row(repo, ask_id)["used"] == 0
+
+
+def test_an_answer_thrown_away_is_an_answer(repo, tmp_path, monkeypatch):
+    """The command edited the tree it reviewed: its reply is refused, and it did review."""
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    monkeypatch.setattr(engine, "_tool_moved", lambda *_a: "it changed the tree")
+    assert _forced(repo, ask_id).data["outcome"] == "unavailable"
+    assert _row(repo, ask_id)["used"] == 1
+
+
+@pytest.mark.parametrize(("status", "used"), [(200, 1), (429, 0)], ids=["blank answer", "limit"])
+def test_over_http_an_answer_counts_and_a_refusal_does_not(
+    repo, tmp_path, monkeypatch, status, used
+):
+    """A server's blank completion was an answer; its 429 (what cost two approvals) was not."""
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    config = repo / ".ddflow" / "config.toml"
+    text = config.read_text()
+    config.write_text(
+        text[: text.index("[[reviewer]]")] + '[[reviewer]]\nname = "web"\nkind = "openai"\n'
+        'base_url = "http://127.0.0.1:9/v1"\nmodel = "gemini-2.5-pro"\ngates = ["critic"]\n'
+    )
+    monkeypatch.setattr(engine, "_post", _post_answering(status))
+    assert _forced(repo, ask_id).data["outcome"] == "unavailable"
+    assert _row(repo, ask_id)["used"] == used
