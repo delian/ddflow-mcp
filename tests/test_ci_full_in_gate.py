@@ -11,7 +11,7 @@ import sys
 import lane_isolation_support as S
 import pytest
 from _cli_helpers import run_cli_here
-from helpers import state
+from helpers import git, state
 from test_ci_gate import _item_with_ci
 from test_lane_code_isolation import _events
 
@@ -53,41 +53,39 @@ def test_a_nested_full_run_says_its_verdict_and_writes_nothing_in_the_project(
     assert S._files(lane[0]) == before, "the guard is as it was: nothing of the project changed"
 
 
-def _gate(repo, monkeypatch, command: str) -> list[dict]:
+def _gate(repo, monkeypatch, asked: str, *, code: int = 0, **run) -> tuple[str, list[dict]]:
+    """The ci gate of an item whose command prints the record of a nested run (none without ``run``):
+    (the gate's outcome, the whole-suite passes on record)."""
     _item_with_ci(repo, monkeypatch, agent="me")
+    tree = repo / ".ddflow" / "worktrees" / "T1"
+    if run.get("tested_sha"):
+        run["tested_sha"] = git(tree, "rev-parse", "HEAD").strip()
+    said = f"echo '{run_line(run)}'; " if run else ""
+    command = f"{said}exit {code} # ddflow ci run {asked}"
     text = f'[gate.ci]\ncommand = {json.dumps(command)}\n[gates]\ntask_pipeline = ["ci", "merge"]\n'
     (repo / ".ddflow" / "config.toml").write_text(text, encoding="utf-8")
     run_cli_here(repo, "gate", "run", "T1", "ci", agent="me")
-    return state(repo).cadences.get("integration_tests", [])
+    st = state(repo)
+    return st.items["T1"].gates["ci"].outcome, st.cadences.get("integration_tests", [])
 
 
-def _says(**run) -> str:
-    """What a `ddflow ci run --full` prints for the gate that runs it: its scope and tested commit."""
-    return f"echo '{run_line(run)}' # ddflow ci run --full"
-
-
-WHOLE = {"scope": "full", "tested_sha": "a" * 40, "base_sha": "b" * 40}
-
-
-def test_the_gate_records_the_whole_suite_pass_its_command_may_not(repo, monkeypatch):
-    ran = _gate(repo, monkeypatch, _says(**WHOLE))
-    assert state(repo).items["T1"].gates["ci"].outcome == "passed"
-    assert len(ran) == 1 and ran[0]["evidence"]["sha"] == "a" * 40, ran
+@pytest.mark.parametrize("scope", ["full", "command"])
+def test_the_gate_records_the_whole_suite_pass_its_command_may_not(repo, monkeypatch, scope):
+    """`command`: what `ci run --full --command ...` says of itself; it counted before, too."""
+    outcome, ran = _gate(repo, monkeypatch, "--full", scope=scope, tested_sha="HEAD")
+    assert outcome == "passed" and len(ran) == 1 and ran[0]["evidence"]["sha"], ran
     assert "baseline" in ran[0]["evidence"], "counted as `ddflow ci run --full` counts it"
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("asked", "code", "run"),
     [
-        "echo ddflow ci run --full",  # says the words and ran nothing
-        _says(**{**WHOLE, "scope": "selected"}),
-        _says(**{**WHOLE, "tested_sha": ""}),
-        _says(**WHOLE).replace("--full", ""),  # nobody asked for the whole suite
-        'sh -c "'
-        + _says(**WHOLE).partition(" #")[0].replace('"', '\\"')
-        + '; exit 1" # ddflow ci run --full',
+        ("--full", 0, {}),  # says the words and ran nothing
+        ("--full", 0, {"scope": "selected", "tested_sha": "HEAD"}),
+        ("--full", 0, {"scope": "full"}),  # on no commit
+        ("", 0, {"scope": "full", "tested_sha": "HEAD"}),  # nobody asked for the whole suite
+        ("--full", 1, {"scope": "full", "tested_sha": "HEAD"}),  # it failed
     ],
-    ids=["words", "selected", "no commit", "not asked", "failed"],
 )
-def test_nothing_else_is_recorded_as_a_whole_suite_pass(repo, monkeypatch, command):
-    assert _gate(repo, monkeypatch, command) == []
+def test_nothing_else_is_recorded_as_a_whole_suite_pass(repo, monkeypatch, asked, code, run):
+    assert _gate(repo, monkeypatch, asked, code=code, **run)[1] == []
