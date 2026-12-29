@@ -178,6 +178,27 @@ def test_a_failing_step_does_not_stop_the_start(old: Path, monkeypatch: pytest.M
     assert rep["text"] and "could not apply" in rep["text"] and "disk on fire" in rep["text"]
 
 
+def test_a_container_start_with_no_applied_items_does_not_claim_they_were_applied(
+    old: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B2ee154c586: failed safe steps are not a successful hooks/instructions apply."""
+    from ddflow.services import upgrade_apply as UA
+
+    monkeypatch.setattr(
+        UA,
+        "apply",
+        lambda *a, **k: {
+            "results": [{"category": "hooks", "status": "failed", "detail": "boom"}],
+            "failed": 1,
+            "backup": "",
+        },
+    )
+    text = _start(old, "container")["text"]
+    assert "could not apply hooks and instructions" in text
+    assert "0 item(s), 1 step(s) failed" in text
+    assert "applied hooks and instructions (" not in text
+
+
 def test_a_failing_plan_is_told_not_thrown(old: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ddflow.services import upgrade_plan as UP
 
