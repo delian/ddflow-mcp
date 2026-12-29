@@ -273,3 +273,17 @@ def test_show_takes_the_traceback_not_the_summary_line_after_it() -> None:
     assert "t.py:2: AssertionError" in T.details(cfg, run, out, ["t.py::TestX::test_a"])
     for said in ("failed: test_a,test_b", "(test_a)", "running test_a]"):
         assert "is not named" not in T.details(cfg, run, f"{said}\n", ["test_a"]), said
+
+
+def test_show_takes_the_section_of_the_right_class_and_file() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ A.test_a ____\nin-a\nt.py:1: E\n____ B.test_a ____\nin-b\nt.py:2: E\n"
+        "____ test_z ____\nfirst-file\none.py:3: E\n____ test_z ____\nsecond-file\ntwo.py:4: E\n"
+    )
+    shown = T.details(cfg, run, out, ["t.py::B::test_a"])
+    assert "in-b" in shown and "in-a" not in shown
+    shown = T.details(cfg, run, out, ["two.py::test_z"])
+    assert "second-file" in shown and "first-file" not in shown

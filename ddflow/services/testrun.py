@@ -332,20 +332,34 @@ def _tail(output: str, count: int) -> list[str]:
     return output.rstrip().splitlines()[-count:] if count else []
 
 
+def _section(body: list[str], name: str) -> int | None:
+    """pytest's header of this very test: `____ Class.test_a ____`. Where two files have the same
+    one, the section whose traceback names the file."""
+    file, _, qualified = name.partition("::")
+    title = re.escape((qualified or file).replace("::", "."))
+    header = re.compile(rf"^_{{3,}} {title} _{{3,}}")
+    heads = [i for i, line in enumerate(body) if header.match(line)]
+    ends = [i for i, line in enumerate(body) if line.startswith(("___", "===", "---"))]
+    for at in heads:
+        end = next((i for i in ends if i > at), len(body))
+        if any(line.startswith(f"{file}:") for line in body[at:end]):
+            return at
+    return next(iter(heads), None)
+
+
 def _where(body: list[str], name: str) -> int | None:
     """The line where the output of the named test begins. Its own section header first (pytest
     prints the traceback under it and repeats the id in the summary at the end); else the first
     line that names it, a summary line only when nothing else does. A name counts only where it
     stands alone: `test_a` takes no output of `test_ab` or `x[test_a-1]`."""
     short = name.rsplit("::", maxsplit=1)[-1]
-    header = re.compile(rf"^_{{3,}} (?:[\w]+\.)*{re.escape(short)} _{{3,}}")
     said = re.compile(
         rf"(?:^|(?<=[\s(,])|(?<=::))(?:{re.escape(name)}|{re.escape(short)})(?=$|[\s:,()\]])"
     )
     named = [i for i, line in enumerate(body) if said.search(line)]
     told = [i for i in named if not body[i].startswith(("FAILED ", "ERROR "))]
-    headed = [i for i, line in enumerate(body) if header.match(line)]
-    return next(iter(headed or told or named), None)
+    head = _section(body, name)
+    return head if head is not None else next(iter(told or named), None)
 
 
 def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
