@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "test.command"
-new = "''"
+new = '""'
 why = "The command `ddflow tests --run` runs when it differs from the unit_tests gate's."
 impact = "additive"

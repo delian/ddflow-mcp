@@ -3,6 +3,6 @@
 [[change]]
 kind = "knob_added"
 key = "prompts.test_fallback"
-new = "''"
+new = '""'
 why = "A project's own instruction for a stack ddflow cannot run or read."
 impact = "additive"

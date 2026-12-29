@@ -43,14 +43,8 @@ def run_tests(
         except W.GitError as exc:
             return O.failed(_KIND, f"{tree} is not a git checkout: {exc}")
         plan = T.plan(cfg, tree, base, command)
-    if plan.refused:
-        return O.refused(_KIND, plan.refused, text=plan.refused)
-    if plan.nothing:
-        data = {}
-        if not command or "cannot narrow" in plan.nothing or "narrowed" in plan.nothing:
-            data["instruction"] = T.instruction(cfg, repo, plan.nothing, command, item)
-        text = "\n".join(filter(None, [f"tests: {plan.nothing}", data.get("instruction", "")]))
-        return O.nothing(_KIND, plan.nothing, text=text, **data)
+    if plan.refused or plan.nothing:
+        return _no_run(repo, cfg, plan, command, item)
     # A long run keeps the caller's own lease on the item alive.
     tick = lease_tick(log, cfg, st, item)
     on_tick, tick_s = tick if tick else (None, 0)
@@ -71,6 +65,18 @@ def run_tests(
     if run.status == T.FAILED:
         return O.failed(_KIND, T.headline(run), **data)
     return O.nothing(_KIND, T.headline(run), **data)
+
+
+def _no_run(repo: Path, cfg, plan: T.Plan, command: str, item: str) -> O.Outcome:
+    """A refusal, or why there is nothing to run; with the instruction where ddflow is the
+    one that cannot."""
+    if plan.refused:
+        return O.refused(_KIND, plan.refused, text=plan.refused)
+    data = {}
+    if not command or "cannot narrow" in plan.nothing or "narrowed" in plan.nothing:
+        data["instruction"] = T.instruction(cfg, repo, plan.nothing, command, item)
+    text = "\n".join(filter(None, [f"tests: {plan.nothing}", data.get("instruction", "")]))
+    return O.nothing(_KIND, plan.nothing, text=text, **data)
 
 
 def _unread(run: T.Run) -> str:

@@ -104,7 +104,7 @@ def _tests(repo, a, agent, called_from=None):
 def _tests_text(out, a) -> str:
     """`tests`: what the change reaches, the command to run it, and the unit_tests gate's mode."""
     d = out.data
-    if a.get("run") or a.get("failed") or a.get("show"):
+    if out.kind == "tests.run":
         return d.get("text") or out.reason
     if a.get("flakes") and "flakes_text" in d:
         return d["flakes_text"]
