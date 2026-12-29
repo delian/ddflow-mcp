@@ -18,6 +18,7 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
+from functools import cache
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from ddflow.config import Config
@@ -92,14 +93,15 @@ KNOWN_UNREAD: dict[str, str] = {
 }
 
 
-def _file_sources() -> list[str]:
+@cache  # read once for the whole file: two tests scan the live tree, more look at it
+def _file_sources() -> tuple[str, ...]:
     pkg = pathlib.Path(__file__).resolve().parents[1] / "ddflow"
     # `rglob`, not `glob`: the package is layered (core/ infra/ services/ views/
     # surfaces/) and a non-recursive scan sees only `__init__.py` and `config.py` —
     # which reports every knob in the package as dead. `test_the_scan_is_not_vacuous`
     # below is what caught that, and is why it exists. One entry per file, because a
     # local alias names a section within that file only (see `_aliases`).
-    return [
+    return tuple(
         p.read_text("utf-8")
         for p in pkg.rglob("*.py")
         # The config's own definitions are not reads: the `config` package (successor of the
@@ -108,7 +110,7 @@ def _file_sources() -> list[str]:
         # definition, so it stays in the scan.
         if p.relative_to(pkg).parts[0] not in ("config", "config_sections")
         and "__pycache__" not in str(p)
-    ]
+    )
 
 
 def _sources() -> str:
@@ -148,6 +150,19 @@ def _unique_aliases(per_file: list[dict[str, str]]) -> dict[str, str]:
     return {name: next(iter(secs)) for name, secs in sections.items() if len(secs) == 1}
 
 
+#: `owner.name` at every place it is spelled, `a.b.c` as both `a.b` and `b.c`.
+_READ_RE = re.compile(r"(?=(?<!\w)(\w+)\.(\w+))")
+
+
+@cache
+def _reads(src: str) -> frozenset[tuple[str, str, bool]]:
+    """Every ``owner.name`` that ``src`` spells, and whether ``owner`` is itself read from something
+    (`cfg.lease.ttl_s` has ("lease", "ttl_s", True))."""
+    return frozenset(
+        (m[1], m[2], m.start() > 0 and src[m.start() - 1] == ".") for m in _READ_RE.finditer(src)
+    )
+
+
 def dead_knobs(keys: list[str] | None = None, src: str | list[str] | None = None) -> list[str]:
     """Which of ``keys`` never appear in ``src``.
 
@@ -155,51 +170,24 @@ def dead_knobs(keys: list[str] | None = None, src: str | list[str] | None = None
     input. A scan whose inputs can only come from the live tree is a scan that cannot
     be shown to work — it passes identically when it has silently stopped looking.
     ``src`` is one file's text; pass a list of strings to plant several files.
+
+    What each file reads is collected once and every knob looked up in it: a search of every
+    file for every knob took 17 s, in every ci (TS-dead-knob-scan-once).
     """
-    if src is None:
-        files = _file_sources()
-    elif isinstance(src, str):
-        files = [src]
-    else:
-        files = list(src)
+    files = _file_sources() if src is None else [src] if isinstance(src, str) else src
     keys = [k for k, *_ in Config.load().explain()] if keys is None else keys
     per_file = [_aliases(text) for text in files]
     unique = _unique_aliases(per_file)  # hoisted: rebuilt under the loop it was N times
-    dead = []
-    for key in keys:
-        section, knob = key.split(".", 1)
-        if _read_in_any(section, knob, files, per_file, unique):
-            continue
-        dead.append(key)
-    return dead
-
-
-def _read_in_any(
-    section: str,
-    knob: str,
-    files: list[str],
-    per_file: list[dict[str, str]],
-    unique: dict[str, str],
-) -> bool:
-    """Whether ``section.knob`` is read in ``files``, directly or through an alias.
-
-    A local alias is resolved within the file that bound it; a name unambiguous across
-    the tree is matched in any file (``_unique_aliases``). One match anywhere is enough.
-    """
-    direct = rf"\.{re.escape(section)}\.{re.escape(knob)}\b"
+    read: set[tuple[str, str]] = set()  # (section, knob)
     for text, aliases in zip(files, per_file, strict=True):
-        if re.search(direct, text):
-            return True
-        if any(
-            sec == section and re.search(rf"\b{re.escape(alias)}\.{re.escape(knob)}\b", text)
-            for alias, sec in aliases.items()
-        ):
-            return True
-    return any(
-        sec == section
-        and any(re.search(rf"\b{re.escape(name)}\.{re.escape(knob)}\b", t) for t in files)
-        for name, sec in unique.items()
-    )
+        for owner, name, deeper in _reads(text):
+            if deeper:
+                read.add((owner, name))
+            # A local alias is resolved within the file that bound it; a name unambiguous across
+            # the tree is matched in any file (`_unique_aliases`).
+            for section in {aliases.get(owner), unique.get(owner)} - {None}:
+                read.add((section, name))
+    return [key for key in keys if tuple(key.split(".", 1)) not in read]
 
 
 def test_no_knob_is_dead():
