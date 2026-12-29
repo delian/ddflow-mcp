@@ -17,7 +17,7 @@ GOVERNS: tests/**
 from __future__ import annotations
 
 import ast
-import shlex
+import re
 import tomllib
 import unittest
 import unittest.mock
@@ -107,24 +107,67 @@ def _verb(words: list[str | None]) -> str | None:
     return None
 
 
+class _Shell:
+    """Splits a shell text into commands of words, as a POSIX shell reads it: quotes removed,
+    a redirection and its target left out, a comment dropped. Nothing is expanded."""
+
+    def __init__(self) -> None:
+        self.commands: list[list[str]] = [[]]
+        self.word: str | None = None
+        self.redirected = False  #: the next word is where output goes, not a word of the command
+
+    def add(self, text: str) -> None:
+        self.word = (self.word or "") + text
+
+    def end_word(self) -> None:
+        if self.word is not None and not self.redirected:
+            self.commands[-1].append(self.word)
+        if self.word is not None:
+            self.redirected = False
+        self.word = None
+
+    def end_command(self) -> None:
+        self.end_word()
+        self.redirected = False
+        self.commands.append([])
+
+    def redirect(self) -> None:
+        if self.word is not None and self.word.isdigit():
+            self.word = None  # `2>`: the number names the stream
+        self.end_word()
+        self.redirected = True
+
+
+#: One piece of shell text: a quoted run, an escaped character, a comment at a word's start, a
+#: redirection, a command separator, blank space, an unterminated quote, or plain characters.
+_PIECE = re.compile(
+    r"""'(?P<single>[^']*)'|"(?P<double>(?:\\.|[^"\\])*)"|\\(?P<escaped>.)"""
+    r"""|(?<![^\s;|&()])(?P<comment>#[^\n]*)|(?P<redirect>[<>]+[&|]?)|(?P<end>[\n;|&()])"""
+    r"""|(?P<blank>[ \t\r]+)|(?P<open>["'])|(?P<plain>[^\s'"\\;|&()<>]+|.)""",
+    re.S,
+)
+
+
 def _commands(text: str) -> list[list[str]]:
-    """The words of each command of a shell text, quotes removed: a line or an operator outside
-    quotes ends a command; a redirection does not. A line no shell could read is one command."""
-    commands: list[list[str]] = []
-    for line in text.splitlines():
-        lexer = shlex.shlex(line, punctuation_chars=True)  # not posix: a quoted "|" keeps them
-        lexer.whitespace_split = True
-        try:
-            words = list(lexer)
-        except ValueError:
-            words = line.split()
-        commands.append([])
-        for word in words:
-            if set(word) <= set("();|&"):
-                commands.append([])
-            else:
-                commands[-1].append(word.strip("\"'"))
-    return commands
+    """The commands of a shell text; none when a quote is left open (the shell runs nothing)."""
+    shell = _Shell()
+    for piece in _PIECE.finditer(text):
+        kind = piece.lastgroup
+        value = piece[kind or 0]
+        if kind == "open":
+            return []
+        if kind == "double":
+            shell.add(re.sub(r'\\([\\"$`])', r"\1", value))
+        elif kind in ("single", "escaped", "plain"):
+            shell.add(value)
+        elif kind == "redirect":
+            shell.redirect()
+        elif kind == "end":
+            shell.end_command()
+        elif kind == "blank":
+            shell.end_word()
+    shell.end_word()
+    return shell.commands
 
 
 def _call_installs(call: ast.Call, name: str) -> bool:
@@ -208,6 +251,11 @@ def installs(source: str) -> bool:
         'subprocess.getstatusoutput(cmd="ddflow init")',
         'os.system("echo ok\\nddflow init")',
         'os.system("dd" "flow in" "it")',
+        "os.system('ddflow \"in\"it')",
+        "os.system('ddflow in\"it\"')",
+        'os.system(">log ddflow init")',
+        'os.system("2>err ddflow init")',
+        'os.system("ddflow init >&2")',
         'assert_called_run = subprocess.run\nassert_called_run(["ddflow", "init"])',
         'assertRun = subprocess.run\nassertRun(["ddflow", "init"])',
         'subprocess.getstatusoutput("ddflow init")',
@@ -243,6 +291,9 @@ def test_installing_is_counted(source):
         "subprocess.run('git commit -m \"x && ddflow init\"', shell=True)",
         'runner.assert_called_with(["ddflow", "init"])',
         'os.system("echo > ddflow init")',
+        "os.system(\"echo 'ok\\nddflow init'\")",
+        'os.system("echo \' ; ddflow init")',
+        'os.system("true  # ; ddflow init")',
         "subprocess.run('echo \"|\" ddflow init', shell=True)",
         'subprocess.run(["echo", ";", "ddflow", "init"])',
         'runner.assert_has_calls([mock.call("ddflow init")])',
