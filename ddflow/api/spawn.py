@@ -311,7 +311,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
     an approved template; `status <lane>`: read a started lane. A refusal names the next call."""
     if run:
-        return SR.run(Path(repo), template=template, item=item, depth=depth, agent=agent)
+        return SR.run(Path(repo), template=template, item=item, task=task, depth=depth, agent=agent)
     if verb == "status":
         if result:
             return SRES.result(Path(repo), lane, agent)

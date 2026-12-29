@@ -32,6 +32,13 @@ class Refusal:
         return {"code": self.code, "reason": self.reason, "next": self.next}
 
 
+def task_too_large(why: str, command: str) -> Refusal:
+    """The registry entry cannot hold the caller's ``--task``; ``command`` takes a shorter one."""
+    return Refusal(
+        "task_too_large", f"{why}: shorten the task", f"{command} --task <a shorter text>"
+    )
+
+
 @dataclass(frozen=True)
 class Inputs:
     spawn: Any  #: the ``[spawn]`` config section

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import os
 
+from _cli_helpers import run_setup
 from conftest import run_cli
 from helpers import tool_json
 
@@ -37,10 +38,17 @@ ORDER = [
 
 
 def _bug(repo, severity, summary):
-    code, out, err = run_cli(
-        repo, "bug", "found", "--summary", summary, "--severity", severity, "--no-task"
-    )
+    code, out, err = run_cli(repo, *_filing(severity, summary))
     assert code == 0, (out, err)
+
+
+def _bugs(repo, *bugs):
+    """`_bug` of each (severity, summary), all in one process."""
+    run_setup(repo, *[_filing(severity, summary) for severity, summary in bugs])
+
+
+def _filing(severity, summary):
+    return ["bug", "found", "--summary", summary, "--severity", severity, "--no-task"]
 
 
 def _rpc(method, **params):
@@ -53,10 +61,13 @@ def _view(repo, **arguments):
 
 
 def _seed(repo):
-    run_cli(repo, "init")
-    run_cli(repo, "task", "add", "X", "--title", "X fixture", "--globs", "f.py")
-    assert run_cli(repo, "claim", "X", "--no-worktree", agent="holder")[0] == 0
-    _bug(repo, "critical", "boom crit")
+    run_setup(  # one process for the whole seed
+        repo,
+        ["init"],
+        ["task", "add", "X", "--title", "X fixture", "--globs", "f.py"],
+        ["--agent", "holder", "claim", "X", "--no-worktree"],
+        _filing("critical", "boom crit"),
+    )
 
 
 def _sections(out):
@@ -227,8 +238,7 @@ def test_a_bad_since_is_a_failure(repo):
 
 def test_the_text_is_small_and_names_what_it_cut(repo):
     _seed(repo)
-    for n in range(12):
-        _bug(repo, "low", f"bug number {n}")
+    _bugs(repo, *[("low", f"bug number {n}") for n in range(12)])
     out = DR.delta_report(repo, since="1h")
     text = out.data["text"]
     assert "more" in text
@@ -276,8 +286,7 @@ def test_the_cli_and_mcp_answer_it(repo):
 
 def test_the_cut_hint_offers_full_only_where_full_can_lift_it(repo):
     _seed(repo)
-    for n in range(8):
-        _bug(repo, "low", f"bug number {n}")
+    _bugs(repo, *[("low", f"bug number {n}") for n in range(8)])
     assert "more (--full)" in DR.delta_report(repo, since="1h").data["text"]
     cfg = repo / ".ddflow" / "config.toml"
     cfg.write_text(cfg.read_text("utf-8") + "\n[output]\nallow_full = false\n", "utf-8")

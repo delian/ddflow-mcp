@@ -98,7 +98,9 @@ def _stall_log() -> Log:
 def test_advise_names_the_holder_of_a_two_task_glob_stall():
     lanes, _st, _cfg = _ledger(_stall_log(), T0 + 60)
     waiter = next(ln for ln in lanes if ln.name == "waiter")
-    assert waiter.state == S.WAIT_GLOB and waiter.stalls[0].holder == "holder"
+    # it finished its item, so it waits for nothing of its own (LR-lane-reporting); the queue's
+    # stall is still a fact the advisor names it for
+    assert waiter.state == S.IDLE and waiter.stalls[0].holder == "holder"
     moves = LN.advise(lanes, None, max_moves=10)
     stall = next(m for m in moves if m.kind == "stall")
     assert "Y" in stall.text and "lane holder" in stall.text and stall.lanes == ("waiter",)
@@ -129,7 +131,12 @@ def test_waiting_on_dep_when_only_dependencies_block():
     g.release("idle", "Q", T0 - 5)
     lanes, _st, _cfg = _ledger(g, T0 + 60)
     waiting = next(ln for ln in lanes if ln.name == "idle")
-    assert waiting.state == S.WAIT_DEP and waiting.detail.startswith("W")
+    # it finished Q: W's dependency is not its wait (LR-lane-reporting)
+    assert waiting.state == S.IDLE and not waiting.detail
+    g.session("new", "n", T0)  # one that never held an item and looks for work is told why
+    lanes, _st, _cfg = _ledger(g, T0 + 60)
+    looking = next(ln for ln in lanes if ln.name == "new")
+    assert looking.state == S.WAIT_DEP and looking.detail.startswith("W")
 
 
 def test_brief_is_a_whole_first_prompt_and_fences_what_agents_wrote():

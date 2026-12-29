@@ -721,6 +721,7 @@ lane_tools = ""
 profile_lean_budget_tokens = 16000
 profile_mid_budget_tokens = 32000
 output_schemas = "off"
+state_cache = "on"
 next_hints = "off"
 tasks = "off"
 task_ttl_s = 3600
@@ -1160,6 +1161,7 @@ dx_priority = 8
 bug_priority = 10
 dx_tags = ["dx"]
 dx_id_prefix = "DX-"
+blocked_after_s = 600
 resources = []
 repos = []
 

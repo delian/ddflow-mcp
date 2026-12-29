@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..config import Config
 from ..config._tree import declared_version
@@ -85,11 +85,18 @@ def _behind(project: str, running: str) -> bool:
     return not project or is_older(project, running)
 
 
+class SafeApply(NamedTuple):
+    """What the automatic apply did: what to say ("" for nothing to do), and whether it had work
+    and did none of it."""
+
+    said: str = ""
+    failed: bool = False
+
+
 def apply_safe(
     repo: Path, log: Any, cfg: Config, st: State, plan: dict[str, Any], agent: str
-) -> str:
-    """Apply `SAFE_CATEGORIES` with a backup first. Returns what to say about it, "" when the
-    plan had nothing in those categories to do. NEVER raises: a failure is told, not thrown."""
+) -> SafeApply:
+    """Apply `SAFE_CATEGORIES` with a backup first. NEVER raises: a failure is told, not thrown."""
     try:
         done = UA.apply(
             repo,
@@ -103,16 +110,26 @@ def apply_safe(
             plan=plan,
         )
     except Exception as exc:  # a snapshot refused on a dirty tree, an unreadable file...
-        return f"could not apply {' and '.join(SAFE_CATEGORIES)} by itself ({exc})"
-    applied = sum(1 for r in done.get("results", []) if r.get("status") == "applied")
-    if not applied and not done.get("failed"):
-        return ""
+        why = f"could not apply {' and '.join(SAFE_CATEGORIES)} by itself ({exc})"
+        return SafeApply(why, failed=True)
+    results = done.get("results", [])
+    did = [
+        category
+        for category in SAFE_CATEGORIES
+        if any(r.get("status") == UA.APPLIED and r.get("category") == category for r in results)
+    ]
+    applied = sum(1 for r in results if r.get("status") == UA.APPLIED)
+    unsuccessful = ("failed", "refused", "unavailable")
+    if not applied and not any(done.get(status) for status in unsuccessful):
+        return SafeApply()
     detail = f"{applied} item(s)"
     if done.get("backup"):
         detail += f", backup {done['backup']}"
-    if done.get("failed"):
-        detail += f", {done['failed']} step(s) failed"
-    return f"applied {' and '.join(SAFE_CATEGORIES)} ({detail})"
+    for status in unsuccessful:
+        if done.get(status):
+            detail += f", {done[status]} step(s) {status}"
+    verb = "applied" if did else "could not apply"
+    return SafeApply(f"{verb} {' and '.join(did or SAFE_CATEGORIES)} ({detail})", failed=not did)
 
 
 def line(repo: Path, log: Any, cfg: Config, st: State, *, agent: str = "") -> str:
@@ -139,7 +156,7 @@ def line(repo: Path, log: Any, cfg: Config, st: State, *, agent: str = "") -> st
             return ""
         said = ""
         if policy == "safe":
-            said = apply_safe(repo, log, cfg, st, plan, agent)
+            said = apply_safe(repo, log, cfg, st, plan, agent).said
         text = (
             f"Upgraded ddflow {project} -> {running}"
             if project

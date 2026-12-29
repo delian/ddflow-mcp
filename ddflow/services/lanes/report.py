@@ -31,8 +31,8 @@ from ..approvals import view as V
 from ..completion import changed_paths
 from ..gates import stale_head as SH
 from ..orchestrator import _pending_by_item as pending_by_item
-from .ledger import _mid_gates as mid_gates
 from .ledger import _next_gate as next_gate
+from .present import mid_gates
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
@@ -75,7 +75,7 @@ def _lane_steps(own: _Own, lanes: dict[str, Any], limit: int) -> int:
             it = ctx.st.items.get(r["item"])
             derived = (
                 it is not None
-                and not in_flight.get(r["name"])
+                and not in_flight.get((r["name"], r["item"]))
                 and r["step"] == next_gate(it, ctx.cfg)
             )
             if derived and it.id not in own.read and len(own.read) >= limit:

@@ -14,6 +14,23 @@ from .. import submodules as SM
 
 _capture_review_edits = REVIEW_GIT.capture_edits
 
+#: What git keeps in a tree while it writes it: a merge changes the files under the index lock before
+#: HEAD moves, and one that stopped (a conflict, a hook) leaves its MERGE_HEAD.
+_AT_WORK = ("index.lock", "MERGE_HEAD")
+
+
+def being_written(tree: Path) -> bool:
+    """Is git in the middle of a merge or a commit in ``tree``: its files are not those of its HEAD?"""
+    found = W.git(tree, "rev-parse", "--path-format=absolute", *(
+        arg for name in _AT_WORK for arg in ("--git-path", name)
+    ))  # fmt: skip
+    return found.ok and any(Path(at).exists() for at in found.out.splitlines())
+
+
+def pause(seconds: float) -> None:
+    """Give the merge or commit under way in the reviewed tree time to end."""
+    CLOCK.sleep(seconds)
+
 
 def _populate_local_submodules(source: Path, snapshot: Path, remaining: Callable[[], float]) -> str:
     """Check out registered gitlinks from the source's initialized local repositories."""

@@ -8,6 +8,7 @@ rows no lane owns. The caller's directory inside a live lease's worktree names t
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -86,9 +87,10 @@ def test_two_lanes_sharing_a_session_claim_under_their_own_names(proj):
     for tree, item in ((tree_a, "L-3"), (tree_b, "L-4")):
         code, out, err = _unnamed(proj, tree, "claim", item, "--no-worktree")
         assert code == 0, out + err
-    code, out, err = run_cli(proj, "lanes")
+    # the rows, not the text: the report says more under its table than who the lanes are
+    code, out, err = run_cli(proj, "lanes", "--json")
     assert code == 0, out + err
-    holders = {ln.split()[0] for ln in out.splitlines()[1:] if ln.strip()}
+    holders = {ln["name"] for ln in json.loads(out)["lanes"]}
     assert holders == {"lane-a", "lane-b"}, out
 
 
