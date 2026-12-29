@@ -17,6 +17,13 @@ from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
 
 
+def depth_of(caller: str, given: int, entries: list[REG.Entry]) -> int:
+    """How deep the caller is: a live spawned lane is a worker (its registry depth), anyone else
+    the depth they say they are (default 0, the top)."""
+    mine = [e.depth for e in entries if caller in (e.lane, e.holder)]
+    return max([given, *mine])
+
+
 def judged(
     repo: Path,
     lane: str,

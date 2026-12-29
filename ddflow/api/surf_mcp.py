@@ -53,6 +53,7 @@ from ..services import prompts as P
 from ..services import review as RV
 from ..services import startcost as SC
 from ..services.leaseclock import localize
+from ..services.logview import Resident  # noqa: F401  (the server keeps one: `surfaces.mcp._resident`)
 from ..services.macros import MacroError  # noqa: F401  (re-exported for the engine)
 from . import firstcall as FC
 from . import identity

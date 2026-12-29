@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import copy
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -27,7 +28,7 @@ from ..core.events import Event
 from ..core.ids import taken
 from ..core.model import State, adopted_ids, extend, fold, strict_refuses
 from ..infra.log import EventLog
-from ..infra.log._catchup import Cursor, appended, capture
+from ..infra.log._catchup import Cursor, appended, capture, prefix_digests, unchanged
 
 T = TypeVar("T")
 
@@ -40,9 +41,10 @@ _VIEWS: contextvars.ContextVar[dict[Path, _View] | None] = contextvars.ContextVa
 class _View:
     """One read of a log, the State folded from it, and where each shard ended."""
 
-    def __init__(self, log: EventLog) -> None:
-        self.cursor: Cursor = capture(log.dir)
-        self.events = log.read_all()
+    def __init__(self, log: EventLog, *, kept: bool = False) -> None:
+        self._read(log, kept)
+        if kept and self.digests is None:  # written to meanwhile: again, now that the parse is warm
+            self._read(log, kept)
         #: lines that read could not parse; `catch_up` refuses any later one
         self.skipped = log.skipped_lines
         self.seen = {e.id for e in self.events}
@@ -51,10 +53,22 @@ class _View:
         #: (lease, its fields as folded) of the State handed out last
         self.as_folded: list[tuple[Any, dict[str, Any]]] = []
 
+    def _read(self, log: EventLog, kept: bool) -> None:
+        self.cursor: Cursor = capture(log.dir)
+        #: of a view kept between commands: what it consumed of each shard, to be found unchanged;
+        #: None when it is not to be kept
+        self.digests = None
+        if kept:
+            with contextlib.suppress(FileNotFoundError):  # a shard went: the read leaves it out too
+                self.digests = prefix_digests(log.dir, self.cursor)
+        self.events = log.read_all()
+        if self.digests is not None and not self._read_what_was_hashed(log):
+            self.digests = None  # good for this command only
+
     def catch_up(self, log: EventLog) -> bool:
         """Take in what was appended since; False when this view cannot (rebuild it)."""
         got = appended(log.dir, self.cursor, self.seen)
-        if got is None:
+        if got is None or not self._prefixes_hold(log, got[1]):
             return False
         tail, self.cursor = got
         if not tail:
@@ -69,6 +83,33 @@ class _View:
                 return False
         self.events = [*self.events, *tail]
         self.seen.update(e.id for e in tail)
+        return True
+
+    def _read_what_was_hashed(self, log: EventLog) -> bool:
+        """Whether the whole read held no line but those the digests cover: it took these shards and
+        no other (one can come and go meanwhile), nothing was written since their ends were noted,
+        and none ends in a line without its newline."""
+        return (
+            log.read_shards == self.cursor.keys()
+            and capture(log.dir) == self.cursor
+            and all(seen.end == seen.sig[0] for seen in self.cursor.values())
+        )
+
+    def _prefixes_hold(self, log: EventLog, now: Cursor) -> bool:
+        """Whether each shard that grew still begins with what a kept view consumed of it."""
+        if self.digests is None:
+            return True
+        grew = {n: seen for n, seen in now.items() if self.cursor.get(n) != seen}
+        old = {n: self.cursor[n] for n in grew if n in self.cursor}
+        try:
+            if any(self.digests[n] != d for n, d in prefix_digests(log.dir, old).items()):
+                return False
+            digests = prefix_digests(log.dir, grew)
+            if not unchanged(log.dir, grew):
+                return False  # written to since it was read: the hash may be of other bytes
+            self.digests |= digests
+        except OSError:
+            return False
         return True
 
     def hand_out(self) -> State:
@@ -114,6 +155,38 @@ def log_view() -> Iterator[None]:
         yield
     finally:
         _VIEWS.reset(token)
+
+
+class Resident:
+    """The view of one project's log kept between the commands of a long-lived process
+    (D-perf-index 4). `scope` is a `log_view` that starts from it. One command at a time has it:
+    a second one, in another thread, gets a view of its own and waits for nobody."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._views: dict[Path, _View] = {}
+
+    @contextlib.contextmanager
+    def scope(self) -> Iterator[None]:
+        if _VIEWS.get() is not None or not self._lock.acquire(blocking=False):
+            with log_view():
+                yield
+            return
+        views = _Kept(self._views)
+        token = _VIEWS.set(views)
+        try:
+            yield
+        except BaseException:
+            views.clear()  # stopped half way: what it was doing to the State is not known
+            raise
+        finally:
+            _VIEWS.reset(token)
+            self._views = {root: v for root, v in views.items() if v.digests is not None}
+            self._lock.release()
+
+
+class _Kept(dict):
+    """A scope's views that outlive it: made with the digests a long-kept view needs."""
 
 
 def log_view_of(log: Any) -> contextlib.AbstractContextManager[None]:
@@ -179,7 +252,7 @@ def _current(log: EventLog) -> _View | None:
     key = Path(log.root)
     view = views.get(key)
     if view is None or not view.catch_up(log):
-        view = views[key] = _View(log)
+        view = views[key] = _View(log, kept=isinstance(views, _Kept))
     return view
 
 

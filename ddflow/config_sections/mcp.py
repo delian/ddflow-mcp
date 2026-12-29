@@ -157,6 +157,13 @@ class McpConfig:
         strictest=("off", "no safety dimension; the smaller, unchanged tool list and result"),
     )
 
+    state_cache: str = knob(
+        "on",
+        doc="Whether the MCP server keeps the folded state of the log between calls (D-perf-index 4). `on` (default): the calls that only read (`show`, `list`, `recall`, `gate status`, `bug search`) answer from it after taking in what any process appended since, so another call on an unchanged log reads and folds nothing; a log that changed in any other way is read whole again. It costs the memory of one state for the server's life. `off`: every call reads the log, as before. Nothing is stored on disk either way. Read once at server start.",
+        choices=("on", "off"),
+        strictest=("off", "no safety dimension; every call reads the log"),
+    )
+
     next_hints: str = knob(
         "off",
         doc="Whether a state-changing MCP result carries an advisory `next` field: up to 3 hints (and 400 bytes) of `{tool, why, args_hint}` naming what usually follows, from the result already computed (a claim points at `gate status`; `gate status` at the first open gate by kind, and at `merge` only once every gate carries an outcome; `merge` at `complete`; `complete` at `next`; `bug found` at its fix task; `next` at claiming the first ready item). `off` (default: whether hints save wrong calls was not measured); `on` is 3; `1`, `2` or `3` cap the count. A hint names a tool the connection's profile lists (a family action on a family profile, dropped when the profile does not list it); `why` is a fixed sentence, never record text. Advisory: the tool it names still checks the world. Read once at server start.",
