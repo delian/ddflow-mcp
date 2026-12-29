@@ -263,3 +263,23 @@ def test_connections_of_a_process_tree_are_those_that_leave_it():
         child.kill()
         child.wait()
         server.close()
+
+
+@pytest.mark.parametrize(
+    ("rules", "hook", "judged"),
+    [(True, False, True), (False, True, True), (True, True, True), (False, False, False)],
+)
+def test_a_client_is_judged_when_its_stream_or_its_hook_can_show_a_tool(rules, hook, judged):
+    """With neither, a tool it ran would go unseen and a restart would repeat it."""
+    assert _su().can_judge(rules, hook) is judged
+
+
+def test_evidence_never_overwrites_an_earlier_hang(tmp_path):
+    directory = REG.directory(tmp_path)
+    directory.mkdir(parents=True)
+    earlier = directory / "lane-a.hang-2.txt"
+    earlier.write_text("earlier")
+    got = _su().keep_evidence(
+        tmp_path, "lane-a", pid=0, home=tmp_path / "home", secrets=(), patterns=(), said="hung"
+    )
+    assert got.name == "lane-a.hang-3.txt" and earlier.read_text() == "earlier"

@@ -107,7 +107,7 @@ class LanesConfig:
     )
     run_start_s: int = knob(
         120,
-        doc="Seconds a spawned lane may take to show a FIRST sign of life: a stream event, a line of output, a hook call (the guard's mark or an entry in the lane's event log) or an open network connection leaving its processes (a client prints nothing while its model request is pending). With none of these it hung at startup: its evidence is kept, it is stopped, and `run_start_retries` says whether it is started again. Where the connections cannot be read (no procfs) or the harness has no stream rules, this cannot be judged and only `run_idle_s` applies. 0 turns the limit off.",
+        doc="Seconds a spawned lane may take to show a FIRST sign of life: a stream event, a line of output, a hook call (the guard's mark or an entry in the lane's event log) or an open network connection leaving its processes (a client prints nothing while its model request is pending). With none of these it hung at startup: its evidence is kept, it is stopped, and `run_start_retries` says whether it is started again. Where the connections cannot be read (no procfs), or the harness has neither stream rules nor a blocking lane hook (nothing would show a tool it ran), this cannot be judged and only `run_idle_s` applies. 0 turns the limit off.",
         check=_whole,
     )
     run_start_retries: int = knob(

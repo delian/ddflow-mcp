@@ -343,9 +343,8 @@ class _Lane:
             stop("sigterm")
         if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
             stop("marker")
-        judged = bool(
-            r.prep.spec.stream_rules
-        )  # a client whose stream is not read cannot be judged
+        hook = LH.watch(Path(e.home), cfg.lanes.guard_grace_s)
+        judged = SU.can_judge(bool(r.prep.spec.stream_rules), hook is not None)
         wd = WD.Watchdog(
             cfg.lanes.run_idle_s,
             cfg.lanes.run_wall_s,
@@ -354,7 +353,6 @@ class _Lane:
         )
         done = threading.Event()
         guard = _GuardWatch(repo, e, t.full_access, stop, done, cfg.lanes.guard_grace_s)
-        hook = LH.watch(Path(e.home), cfg.lanes.guard_grace_s)
         probe = SU.Probe.begin(
             handle=handle, pid=pid, mark=hook.mark if hook else None,
             laid=hook.laid if hook else None, log=self.log.shard,

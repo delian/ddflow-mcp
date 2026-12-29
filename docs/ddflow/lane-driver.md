@@ -152,7 +152,7 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `run_start_retries` times (default 2). The connection matters: a client can print nothing at all
   while its model request is pending (kilo 7.8.40, tried against a local stand-in), and such a lane
   is left to `run_idle_s`, as is every lane where connections cannot be read (no procfs) or whose
-  harness has no stream rules. Each hang leaves `.ddflow/local/lanes/<lane>.hang-<n>.txt` (0600):
+  harness has neither stream rules nor a blocking lane hook. Each hang leaves `.ddflow/local/lanes/<lane>.hang-<n>.txt` (0600):
   the processes with their state and `wchan`, the ports of open connections, and the end of the
   client's own `*.log` files from the lane home, redacted and bounded. After the last try the lane
   ends `failed`, class `startup_hang`, and its item is released. The cause of the kilo hang that

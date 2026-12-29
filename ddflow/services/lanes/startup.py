@@ -31,6 +31,12 @@ SEEN, BUSY, QUIET = "seen", "busy", "quiet"
 _PROCESSES, _LOG_FILES, _TAIL_CHARS, _WALK_ENTRIES = 64, 3, 16_000, 20_000
 
 
+def can_judge(stream_rules: bool, blocking_hook: bool) -> bool:
+    """Whether a tool the client runs would show: in its stream, or as the guard's mark. A client
+    with neither is never judged at startup (a restart could repeat what went unseen)."""
+    return stream_rules or blocking_hook
+
+
 def open_connections(pid: int) -> int | None:
     """How many TCP connections leave the lane's processes; None when that cannot be read."""
     got = P.tree_connections(pid)
@@ -132,7 +138,9 @@ def keep_evidence(
 ) -> Path:
     """Write ``<lane>.hang-<n>.txt`` (0600) while the client still runs: the processes and what each
     waits in, the ports its connections go to, and the end of its own logs. Returns the file."""
-    n = 1 + len(list(REG.directory(repo).glob(f"{lane}{REG.HANG_INFIX}*.txt")))
+    kept = REG.directory(repo).glob(f"{lane}{REG.HANG_INFIX}*.txt")
+    numbers = (p.stem.rpartition("-")[2] for p in kept)
+    n = 1 + max((int(x) for x in numbers if x.isdigit()), default=0)
     path = REG.directory(repo) / f"{lane}{REG.HANG_INFIX}{n}.txt"
     tree = P.tree_states(pid, limit=_PROCESSES) if pid > 0 else None
     ports = P.tree_connections(pid)
