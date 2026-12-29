@@ -4192,10 +4192,10 @@
 # ---
 # name: test_help[ddflow session end]
   '''
-  usage: ddflow session end [-h] [--summary SUMMARY] session
+  usage: ddflow session end [-h] [--summary SUMMARY] [session]
   
   positional arguments:
-    session
+    session            the session id; omitted: your latest open session
   
   options:
     -h, --help         show this help message and exit
