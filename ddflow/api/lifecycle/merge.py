@@ -23,6 +23,7 @@ from ...services import leases as LS
 from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
+from ...services import own_code as OC
 from ...services.ci import deferred_run as DR
 from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
@@ -321,6 +322,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
     if unproved is not None:
         return unproved
+    OC.load_rest(repo)  # the landing may replace the code this process runs
     landing = _land_in_turn(
         partial(_land, judged=judged, say=on_progress), repo, cfg, log, it, wt, proof, message, branch_head, renew,
         on_progress=on_progress, borrowed=borrowed,
