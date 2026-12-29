@@ -1,7 +1,7 @@
 """The fold of the ask events: what the approvals-and-questions engine asked and was answered.
 
 `ask.requested` opens an ask (a question or an approval of ``digest``), `ask.answered` closes
-it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back and `ask.consumed` is a spent use of an answered approval (a gated command an agent then ran), and `ask.expired`
+it with an outcome a PERSON gave, `ask.withdrawn` is the asker taking it back and `ask.consumed` is a spent use of an answered approval (a gated command an agent then ran), `ask.returned` gives such a use back (what it was for never happened), and `ask.expired`
 is the audit mark a sweep writes for an ask whose time ran out. The fold is pure: whether a
 pending ask has EXPIRED is a question of ``expires_at`` against a clock, so it is answered by
 `status` below (the engine re-exports it), never by the fold -- replaying a log at any time yields the same
@@ -205,6 +205,20 @@ def h_consumed(st: State, ev: Event) -> None:
     )
 
 
+def h_returned(st: State, ev: Event) -> None:
+    """The newest use of an approval was for something that never happened: it counts as unused. Only
+    the agent that spent it gives it back, and ``spent_at`` names the use, so a replay or a second
+    event for it changes nothing."""
+    row = asks_of(st).get(_id(ev))
+    if row is None or row["state"] != ANSWERED or not row["consumed"]:
+        return
+    last = row["consumed"][-1]
+    if last["by"] != str(ev.data.get("by", "")) or last["at"] != ev.data.get("spent_at"):
+        return
+    row["consumed"].pop()
+    row["used"] -= 1
+
+
 def _closer(state: str):
     def handler(st: State, ev: Event) -> None:
         row = asks_of(st).get(_id(ev))
@@ -240,6 +254,7 @@ ASK_HANDLERS = {
     "ask.answered": h_answered,
     "ask.advised": h_advised,
     "ask.consumed": h_consumed,
+    "ask.returned": h_returned,
     "ask.withdrawn": h_withdrawn,
     "ask.expired": _closer(EXPIRED),
 }

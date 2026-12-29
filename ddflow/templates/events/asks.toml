@@ -44,3 +44,11 @@ doc = "An agent spent one use of a person's approval on the exact command it was
 fields = { "by" = ["str"], "digest" = ["str"], "effect" = ["str"], "grade" = ["str"], "id" = ["str"], "verb" = ["str"] }
 lookup = { "by" = "an agent id, the audit trail's who", "effect" = "an event id compared with the effect it stamped", "grade" = "an approval grade word such as L2-typed", "verb" = "a gated-command verb word" }
 exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"
+
+[[kind]]
+name = "ask.returned"
+doc = "An agent gave back the use of an approval it had spent on something that never happened."
+fields = { "by" = ["str"], "id" = ["str"], "spent_at" = ["str"], "why" = ["str"] }
+text = ["why"]
+lookup = { "by" = "an agent id, compared with who spent the use", "spent_at" = "the time of the use, compared with it" }
+exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"

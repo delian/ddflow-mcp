@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
+from ...services.approvals import consume as CN
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.review import lens as LENS
@@ -333,6 +335,20 @@ def _teller(transcript: list[str], on_progress: Callable[[str], None] | None):
     return say
 
 
+def _replied(res: RV.ReviewResult) -> bool:
+    """Whether the reviewer gave any reply, usable or not."""
+    return bool(res.raw.strip() or res.chunks_reviewed or res.chunks_off_contract)
+
+
+def _unreviewed(log, spent, replied, what, transcript, say, out: O.Outcome) -> O.Outcome:
+    """``out`` of a round that ends here. When no reviewer replied, no review ran, and the operator
+    approval the round had ``spent`` ("" = none) is given back."""
+    if spent and not any(replied) and CN.give_back(log, spent, why=f"{what}: no reviewer replied"):
+        say(f"approval {spent} was not used up: no reviewer replied. Use it again.")
+        out.data["text"] = "\n".join(transcript)
+    return out
+
+
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
     repo: Path,
     *,
@@ -463,20 +479,25 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     extra_evidence = _mark_partial_retry(extra_evidence, sargs)
     if why:
         return _why_outcome(log, cfg, it, gate, how, why, sargs)
+    replied: list[bool] = []  # of each reviewer asked: did it say anything at all?
+    spent = approval if forced == f"operator approval {approval}" else ""
+    unreviewed = partial(_unreviewed, log, spent, replied, f"{item}.{gate}", transcript, say)
     diff, extra_evidence, skipped = REX.apply(
         diff, cfg, repo, say, extra_evidence, it.tags if it else None, exclude, include_pinned
     )
     if not diff.strip():
         suffix, evidence = _empty_diff_report(kind)
-        return unavailable(
-            f"Empty diff ({how}) — nothing to review" + skipped.empty_note() + suffix,
-            how=how,
-            evidence=evidence,
+        return unreviewed(
+            unavailable(
+                f"Empty diff ({how}) — nothing to review" + skipped.empty_note() + suffix,
+                how=how,
+                evidence=evidence,
+            )
         )
 
     intent = intent or _item_intent(it)
     if not intent:
-        return _intent_missing(item, gate, how)
+        return unreviewed(_intent_missing(item, gate, how))
     intent = LENS.asked(intent, gate, gates.get(gate), extra_evidence)
 
     revs, prior, only = _announce_rerun(rerun, revs, item, gate, say)
@@ -540,6 +561,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 retry_min_answered=cfg.review.retry_min_answered,
             ),
         )
+        # before `own_answer`: a reply another gate has already is a reply, and it was paid for
+        replied.append(_replied(got))
         return LENS.own_answer(got, it, gate, say)
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
@@ -565,7 +588,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     results = _without_author_model(results, author_model, cfg)
     if not results:
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
-        return unavailable(why, how=how, evidence=extra_evidence)
+        return unreviewed(unavailable(why, how=how, evidence=extra_evidence))
 
     identifying = _identifying_reviewer(results, author_model, cfg)
     outcome, extra_evidence = _gate_outcome(
@@ -605,7 +628,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "findings": _finding_rows(results),
         "text": "\n".join(transcript),
     }
-    return _answer_outcome(identifying, data, named=named)
+    return unreviewed(_answer_outcome(identifying, data, named=named))
 
 
 def _rerun_refusal(prior, res, item: str, gate: str):

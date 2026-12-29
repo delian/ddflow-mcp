@@ -104,6 +104,15 @@
    },
    "v": 1
   },
+  "ask.returned": {
+   "fields": {
+    "by": ["str"],
+    "id": ["str"],
+    "spent_at": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
   "ask.withdrawn": {
    "fields": {
     "by": ["str"],

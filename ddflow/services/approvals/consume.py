@@ -214,6 +214,23 @@ def spend(
     return d
 
 
+def give_back(log, ask_id: str, *, why: str) -> bool:
+    """Give back the use of ``ask_id`` this agent spent last, for an effect that never happened.
+    For the process that spent it, and only once it KNOWS that nothing happened: the use is spent
+    first, so two runs never share it and a killed one keeps it spent. The approval's time to be
+    used runs on from its answer. False when there is no such use."""
+    with log_view(), log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
+        last = row["consumed"][-1] if row is not None and row["consumed"] else None
+        if last is None or last["by"] != log.agent_id:
+            return False
+        log.append(
+            "ask.returned",
+            ask_id,
+            {"id": ask_id, "by": log.agent_id, "spent_at": last["at"], "why": why},
+        )
+    return True
+
+
 #: `--approval request`: the agent asks for the approval now (sites that must not file one on
 #: every refusal, because the refusal is routine: a premature `complete`).
 REQUEST = "request"
