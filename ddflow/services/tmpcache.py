@@ -48,7 +48,7 @@ def _owned(marker: Path) -> bool:
         return False
     except (OSError, ValueError):
         return True
-    if not said or not said[0].isdigit():
+    if not said or not said[0].isdecimal():
         return True
     pid = int(said[0])
     if not P.alive(pid):

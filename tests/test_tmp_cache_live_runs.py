@@ -61,9 +61,10 @@ def test_so_does_a_live_test_run(full):
     [
         ("999999999 1", False),  # nobody has that pid
         (f"{proc.current_pid()} 1", False),  # its pid went to another process
+        ("\N{SUPERSCRIPT TWO}", True),  # a digit, and no number
         ("not a pid", True),  # unjudgeable: nothing is taken from a run that may be alive
     ],
-    ids=["no such process", "another process", "unjudgeable"],
+    ids=["no such process", "another process", "no number", "unjudgeable"],
 )
 def test_a_run_that_is_gone_keeps_nothing(full, owner, kept):
     repo, cfg, tool = full
@@ -132,6 +133,20 @@ def test_a_look_longer_than_a_ci_run_waits_for_the_lock_renames_nothing(full, mo
     warnings: list[str] = []
     assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
     assert "took too long" in warnings[0]
+
+
+@pytest.mark.parametrize("trouble", [LockTimeout("cache.lock", 0), PermissionError(13, "denied")])
+def test_a_lock_that_cannot_be_had_stops_no_ci_run(full, monkeypatch, trouble):
+    from ddflow.services import tmpcache as TC
+
+    def door(*_a):
+        raise trouble
+
+    repo, cfg, _tool = full
+    tree = TR.lane_dir(repo, cfg, "other", create=True) / f"{scratch.SCRATCH_PREFIX}abc"
+    monkeypatch.setattr(TC, "door", door)
+    with TR.active(repo, cfg, "other"):
+        assert scratch._claim_owner(tree).exists(), "its marker is left all the same"
 
 
 def test_a_test_run_without_a_marker_counts_while_it_changes(full):
