@@ -92,8 +92,10 @@ def _log(tmp_path: Path) -> Path:
 
 
 def _starts(tmp_path: Path) -> list[dict]:
+    """The starts recorded so far. A line without its newline is still being written: not there yet."""
     p = _log(tmp_path)
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    lines = p.read_bytes().splitlines(keepends=True) if p.exists() else []
+    return [json.loads(x) for x in lines if x.endswith(b"\n")]
 
 
 def _lease(repo: Path) -> dict:

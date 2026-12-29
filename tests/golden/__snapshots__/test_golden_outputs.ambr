@@ -1485,6 +1485,15 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.preflight = []   [default]
+          Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
+          tree: the static rules (a file size, a layout, a list that must be complete)
+          that would otherwise fail a run after its selected tests. The run stops
+          there and is failed only when a test fails that the base is shown to pass,
+          or to fail with another text. Any other failure, and a check that gave no
+          answer, is named and stops nothing. Files that passed are not run again by
+          the later stages of a selected run. They are narrowed through the project's
+          test runner, as `tree_guards` are. Empty list (default): no first checks.
       ci.tree_guards = ['auto']   [default]
           Globs of the test files whose input is the WHOLE tree: no import closure
           selects them and they are held to neither `guard_test_max_s` nor

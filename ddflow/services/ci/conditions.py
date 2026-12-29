@@ -37,10 +37,10 @@ def load(source: Any = None) -> float | None:
     return None if per_core is None else round(per_core * (os.cpu_count() or 1), 1)
 
 
-def of(scope: Any) -> dict[str, Any]:
-    """The conditions noted on ``scope`` as the run record's keyword, or nothing."""
-    got = getattr(scope, "conditions", None)
-    return {"conditions": got} if got else {}
+def bind(scope: Any, facts: dict[str, Any]) -> None:
+    """Have what is noted on ``scope`` land in the run record ``facts``."""
+    if scope is not None:
+        scope.conditions = facts.setdefault("conditions", {})
 
 
 def note(scope: Any, tree: Path, stage: str = "", run: Any = None) -> None:
