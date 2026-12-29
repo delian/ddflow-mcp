@@ -9,12 +9,19 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest
 from conftest import run_cli
 
 from ddflow.api import cirun, operations
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.schedule import count_at_last_run
+
+
+@pytest.fixture(autouse=True)
+def outside_a_gate(monkeypatch):
+    """This suite may itself run inside the ci gate, where a run leaves the record to that gate."""
+    monkeypatch.delenv(cirun.IN_GATE_ENV, raising=False)
 
 
 def _complete_tasks(log: EventLog, count: int, *, start: int = 0) -> None:
