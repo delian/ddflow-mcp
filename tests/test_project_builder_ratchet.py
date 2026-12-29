@@ -17,9 +17,10 @@ GOVERNS: tests/**
 from __future__ import annotations
 
 import ast
-import re
 import shlex
 import tomllib
+import unittest
+import unittest.mock
 from pathlib import Path
 
 import pytest
@@ -42,9 +43,16 @@ _COMMANDS = frozenset(
         "getstatusoutput", "split",
     }
 )  # fmt: skip
-#: `unittest`'s own assertion methods (`assertEqual`, `assert_called_with`); a name of the
-#: project's that merely starts with "assert" runs what it is given.
-_ASSERTS = re.compile(r"assert(?:[A-Z]|_(?:called|any|has|not|awaited))")
+#: `unittest`'s and `mock`'s own assertion methods, by their exact names: any other name that
+#: starts with "assert" runs what it is given.
+_ASSERTS = frozenset(
+    name
+    for held in (unittest.TestCase, unittest.mock.AsyncMock)
+    for name in dir(held)
+    if name.startswith("assert")
+)
+#: The keywords that name a command line (`subprocess.run(args=...)`, `getoutput(cmd=...)`).
+_COMMAND_KEYWORDS = frozenset({"args", "cmd", "command"})
 
 
 def _text(node: ast.AST) -> str | None:
@@ -99,21 +107,23 @@ def _verb(words: list[str | None]) -> str | None:
     return None
 
 
-def _commands(line: str) -> list[list[str]]:
-    """The words of each command of a shell line, quotes removed; one command for a line no
-    shell could read."""
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        words = list(lexer)
-    except ValueError:
-        return [line.split()]
-    commands: list[list[str]] = [[]]
-    for word in words:
-        if set(word) <= set("();<>|&"):
-            commands.append([])
-        else:
-            commands[-1].append(word)
+def _commands(text: str) -> list[list[str]]:
+    """The words of each command of a shell text, quotes removed: a line or an operator outside
+    quotes ends a command; a redirection does not. A line no shell could read is one command."""
+    commands: list[list[str]] = []
+    for line in text.splitlines():
+        lexer = shlex.shlex(line, punctuation_chars=True)  # not posix: a quoted "|" keeps them
+        lexer.whitespace_split = True
+        try:
+            words = list(lexer)
+        except ValueError:
+            words = line.split()
+        commands.append([])
+        for word in words:
+            if set(word) <= set("();|&"):
+                commands.append([])
+            else:
+                commands[-1].append(word.strip("\"'"))
     return commands
 
 
@@ -128,7 +138,7 @@ def _call_installs(call: ast.Call, name: str) -> bool:
     # or what is split. Later arguments are values, not command lines.
     lines = []
     if name in _COMMANDS or _runs_ddflow(name):
-        lines = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "args")]
+        lines = [*call.args[:1], *(k.value for k in call.keywords if k.arg in _COMMAND_KEYWORDS)]
     if name == "split" and isinstance(call.func, ast.Attribute):
         lines.append(call.func.value)
     texts = [t for line in lines if (t := _text(line)) and "ddflow" in t]  # else not ours
@@ -140,9 +150,6 @@ def _call_installs(call: ast.Call, name: str) -> bool:
 
 def installs(source: str) -> bool:
     """Does this source install a ddflow project itself?"""
-    # A verb written in two adjacent literals is not in the text; "ddflow" still is.
-    if "ddflow" not in source and not any(verb in source for verb in _VERBS):
-        return False  # most files: not worth parsing
     # Each node with whether it is compared data: a literal there is what a test expects,
     # not a command it runs. A call there still runs.
     pending: list[tuple[ast.AST, bool]] = [(ast.parse(source), False)]
@@ -153,7 +160,7 @@ def installs(source: str) -> bool:
         elif isinstance(node, ast.Call):
             f = node.func
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-            asserting = bool(_ASSERTS.match(name))
+            asserting = name in _ASSERTS
             split_as_data = data and name == "split"
             if not (asserting or split_as_data or _is_mock_call(node)) and _call_installs(
                 node, name
@@ -198,6 +205,11 @@ def installs(source: str) -> bool:
         'self.assertEqual(run_cli(repo, "adopt")[0], 0)',
         'self.assertEqual(subprocess.call(["ddflow", "init"]), 0)',
         'subprocess.run(args="ddflow init", shell=True)',
+        'subprocess.getstatusoutput(cmd="ddflow init")',
+        'os.system("echo ok\\nddflow init")',
+        'os.system("dd" "flow in" "it")',
+        'assert_called_run = subprocess.run\nassert_called_run(["ddflow", "init"])',
+        'assertRun = subprocess.run\nassertRun(["ddflow", "init"])',
         'subprocess.getstatusoutput("ddflow init")',
         'subprocess.run("cd project && ddflow init", shell=True)',
         'subprocess.run("true; ddflow adopt | tee log", shell=True)',
@@ -230,6 +242,9 @@ def test_installing_is_counted(source):
         'subprocess.run("echo ddflow init", shell=True)',
         "subprocess.run('git commit -m \"x && ddflow init\"', shell=True)",
         'runner.assert_called_with(["ddflow", "init"])',
+        'os.system("echo > ddflow init")',
+        "subprocess.run('echo \"|\" ddflow init', shell=True)",
+        'subprocess.run(["echo", ";", "ddflow", "init"])',
         'runner.assert_has_calls([mock.call("ddflow init")])',
         'expected = [mock.call(["ddflow", "init"], cwd=repo)]',
         'path.write_text("ddflow init")',
