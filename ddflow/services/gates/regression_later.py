@@ -30,7 +30,7 @@ from typing import Any
 from ...adapters import fs as FS
 from ...infra import fsio
 from ..testreach import imports
-from .regression_run import not_a_failure
+from .regression_run import FAILURE_KEYS, not_a_failure
 from .regression_testfix import (
     REGRESSION_COULD_NOT_RUN,
     REGRESSION_FAILS_ON_FIX,
@@ -155,7 +155,7 @@ def verify_with_later_tests(
     for placed in tries:
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
-        run = {k: ev.get(f"fix_{k}") for k in ("exit", "summary", "failed_tests")}
+        run = {k: ev.get(f"fix_{k}") for k in FAILURE_KEYS}
         if status == REGRESSION_FAILS_ON_FIX and not_a_failure(run, where="the fixed tree"):
             status = REGRESSION_COULD_NOT_RUN
             ev["reason"] = f"no test ran to a verdict: {ev.get('reason', '')}"

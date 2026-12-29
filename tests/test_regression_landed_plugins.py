@@ -21,6 +21,7 @@ from ddflow import api
 from ddflow.adapters import fs as FS
 from ddflow.infra import worktree as W
 from ddflow.services.gates import support_files
+from ddflow.services.gates.regression_run import not_a_failure
 
 CONFTEST = (
     "import sys\nfrom pathlib import Path\n\n"
@@ -77,6 +78,47 @@ def test_a_run_that_broke_off_before_the_fix_is_no_failure_there(repo):
     _commit(repo, "the test, later")
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
     assert out.exit == REFUSED, out.data
+
+
+@pytest.mark.parametrize(
+    ("ev", "failed"),
+    [
+        ({"summary": ["1 failed in 0.1s"]}, True),
+        ({"summary": ["1 error in 0.1s"]}, False),
+        ({"failed_tests": ["t::a"]}, True),
+        ({"failed_tests": ["t::a"], "errored_tests": ["t::a"]}, False),
+        ({"failed_tests": ["t::a", "t::b"], "errored_tests": ["t::a"]}, True),
+        ({"failed_tests": ["t::a"], "errored_tests": ["t::a"], "failed_also": ["t::a"]}, True),
+        ({}, False),
+    ],
+    ids=[
+        "counted",
+        "error counted",
+        "named",
+        "error named",
+        "one of each",
+        "then teardown",
+        "none",
+    ],
+)
+def test_only_a_failed_test_is_a_failure(ev, failed):
+    """`failed_tests` names errors too (`flakes.failure_evidence`): under `-qq` no count tells them
+    apart, and a fixture that could not run says nothing of the bug."""
+    assert (not_a_failure({"exit": 1, **ev}, where="here") == "") is failed
+
+
+@pytest.mark.parametrize("quiet", ["-q", "-qq"])
+def test_a_fixture_that_needs_newer_code_does_not_hide_the_proof(repo, quiet):
+    """The test only errors on the old commits with today's conftest, so it is tried without it."""
+    fixture = "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _new():\n    import newer\n"
+    later = {"newer.py": "x = 1\n", "conftest.py": fixture, "tests/test_f.py": FAILS_FIRST}
+    repair = _fix_then(repo, later)
+    run_cli(
+        repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest {quiet}"
+    )
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verify"]["tests_placed"] == ["tests/test_f.py"]
 
 
 @pytest.mark.parametrize("quiet", ["-q", "-qq"])
