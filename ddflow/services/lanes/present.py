@@ -15,7 +15,7 @@ from typing import Any
 import ddflow.services.lanes.states as S
 
 from ...config import Config
-from ...core.clock import epoch, fmt_age
+from ...core.clock import AGE_UNITS, epoch, fmt_age
 from ...core.events import Event
 from ...core.records import State
 from .. import why_not_running as WNR
@@ -98,7 +98,7 @@ def current(lane: Any, f: Any, cfg: Config, now: float) -> Any:
 
 def _quiet_age(seconds: float) -> str:
     """Show minutes below an hour, as the lane table's span columns do."""
-    return fmt_age(seconds, "m" if seconds < 3600 else "h")
+    return fmt_age(seconds, "m" if seconds < AGE_UNITS["h"][0] else "h")
 
 
 def _quiet(silent: float, beat_age: float, limit: int) -> str:

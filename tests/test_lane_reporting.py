@@ -194,8 +194,7 @@ def test_quiet_notes_show_sub_hour_spans_in_minutes():
         "heartbeats only for 30m; stuck or busy cannot be told"
     )
     assert PR._quiet(30 * 60, 15 * 60, 15 * 60) == (
-        "no work or live gate run for 30m, last heartbeat 15m ago; "
-        "stuck or busy cannot be told"
+        "no work or live gate run for 30m, last heartbeat 15m ago; stuck or busy cannot be told"
     )
 
 
