@@ -8,6 +8,7 @@ import importlib
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -350,3 +351,11 @@ def test_the_installed_plugin_gives_a_shell_its_conversation_where_the_client_do
                          timeout=60)  # fmt: skip
     assert got.returncode == 0, got.stderr
     assert json.loads(got.stdout) == env
+
+
+def test_a_variable_the_plugin_sets_is_of_the_shell_only():
+    """The plugin reaches shell calls, never the MCP server: a descriptor that says otherwise
+    would key the two by different identities."""
+    h = HR.get("kilo")
+    with pytest.raises(HR.DescriptorError, match="shell_only"):
+        HR._validate_env(replace(h, env=replace(h.env, shell_only=False)), "kilo.toml")

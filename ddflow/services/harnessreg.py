@@ -244,6 +244,8 @@ def _validate_env(h: Harness, where: str) -> None:
         raise DescriptorError(f"{where}: env.shell_only and env.plugin_export need env.session_id")
     if e.plugin_export and not (h.hooks and h.hooks.style == "plugin"):
         raise DescriptorError(f"{where}: env.plugin_export needs hooks.style 'plugin'")
+    if e.plugin_export and not e.shell_only:
+        raise DescriptorError(f"{where}: env.plugin_export needs env.shell_only = true")
 
 
 def _validate_spawn_launch(h: Harness, where: str) -> None:
