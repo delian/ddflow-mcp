@@ -23,6 +23,7 @@ from ...services import leases as LS
 from ...services import mainwatch as MW
 from ...services import merge_force as MF
 from ...services import mergequeue as MQ
+from ...services import own_code as OC
 from ...services.ci import deferred_run as DR
 from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
@@ -218,6 +219,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed by hand, outside the log -- no `worktree.merged`, no merge gate.
     """
 
+    OC.load_rest(repo, on_progress)  # first: a landing may replace the code this process runs
     log, cfg, st = _load(repo, agent)
     it = _require(st, item, "worktree.merged", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
