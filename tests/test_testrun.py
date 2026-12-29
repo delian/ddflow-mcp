@@ -195,7 +195,7 @@ def test_each_built_in_kind_names_its_failure_and_reruns_it(repo: Path, kind: st
     code, out, err = run_cli(repo, "tests", "--failed")
     assert code == 1, out + err
     narrowed = (repo / "ran.txt").read_text().splitlines()[-1]
-    assert name.split()[0] in narrowed.replace("\\", ""), narrowed
+    assert name in narrowed.replace("\\", ""), narrowed
 
 
 #: A declared runner (`[test_runner]`), and go beside it: (runner, output, the id it names).
@@ -250,3 +250,26 @@ def test_show_takes_a_name_only_where_it_stands_alone() -> None:
     assert "mine" in text and "other" not in text and "more" not in text
     for said in ("--- FAIL: TestAdd (0.00s)", "test math::TestAdd ... FAILED", "___ TestAdd ___"):
         assert said in T.details(cfg, run, f"noise\n{said}\n", ["TestAdd"])
+
+
+def test_runs_that_could_not_run_do_not_push_out_the_failures(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 2
+    T._store(repo, cfg, T.Run("r0", "k", T.FAILED, "c", "c", "whole"), "20260100")
+    for n in range(1, 5):
+        T._store(repo, cfg, T.Run(f"r{n}", "k", T.UNAVAILABLE, "c", "c", "whole"), f"2026010{n}")
+    assert T.last_run(repo, "k").id == "r0"
+    assert len(list((repo / ".ddflow" / "local" / "testruns" / "k").glob("*.json"))) == 3
+
+
+def test_show_takes_the_traceback_not_the_summary_line_after_it() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "t.py F\n____ TestX.test_a ____\n    assert 1 == 2\nt.py:2: AssertionError\n"
+        "=== short test summary info ===\nFAILED t.py::TestX::test_a - assert 1 == 2\n"
+    )
+    assert "t.py:2: AssertionError" in T.details(cfg, run, out, ["t.py::TestX::test_a"])
+    for said in ("failed: test_a,test_b", "(test_a)", "running test_a]"):
+        assert "is not named" not in T.details(cfg, run, f"{said}\n", ["test_a"]), said

@@ -218,7 +218,11 @@ def _store(repo: Path, cfg: Config, run: Run, stamp: str) -> None:
         where / f"{stamp}-{run.id}.json", json.dumps(dataclasses.asdict(run)), fsync=False
     )
     records = sorted(where.glob("*.json"))
+    # The newest run that says something about the tests stays, however many could not run since.
+    told = next((p for p in records[::-1] if (r := _read(p)) and r.status != UNAVAILABLE), None)
     for old in records[: max(0, len(records) - cfg.test.keep_runs)]:
+        if old == told:
+            continue
         old.unlink(missing_ok=True)
         old.with_suffix(".log").unlink(missing_ok=True)
 
@@ -329,14 +333,19 @@ def _tail(output: str, count: int) -> list[str]:
 
 
 def _where(body: list[str], name: str) -> int | None:
-    """The first line that names the test: the whole id, else its last part, and either only
-    where it stands alone, so that `test_a` takes no output of `test_ab` or `x[test_a-1]`."""
-    for said in (name, name.rsplit("::", maxsplit=1)[-1]):
-        alone = re.compile(rf"(?:^|(?<=\s)|(?<=::)){re.escape(said)}(?=$|\s|:|\()")
-        for i, line in enumerate(body):
-            if alone.search(line):
-                return i
-    return None
+    """The line where the output of the named test begins. Its own section header first (pytest
+    prints the traceback under it and repeats the id in the summary at the end); else the first
+    line that names it, a summary line only when nothing else does. A name counts only where it
+    stands alone: `test_a` takes no output of `test_ab` or `x[test_a-1]`."""
+    short = name.rsplit("::", maxsplit=1)[-1]
+    header = re.compile(rf"^_{{3,}} (?:[\w]+\.)*{re.escape(short)} _{{3,}}")
+    said = re.compile(
+        rf"(?:^|(?<=[\s(,])|(?<=::))(?:{re.escape(name)}|{re.escape(short)})(?=$|[\s:,()\]])"
+    )
+    named = [i for i, line in enumerate(body) if said.search(line)]
+    told = [i for i in named if not body[i].startswith(("FAILED ", "ERROR "))]
+    headed = [i for i, line in enumerate(body) if header.match(line)]
+    return next(iter(headed or told or named), None)
 
 
 def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
