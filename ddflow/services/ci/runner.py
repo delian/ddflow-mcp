@@ -469,8 +469,8 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
     cfg, holder, tree, cmd, scope, budget, tick, used, full_suite, env_extra=None, klass=None
 ):
     """`_execute`, holding a host suite slot when it runs the whole suite. Returns the process,
-    its output prefix, the seconds spent queued for the slot (None without one), and the run's
-    own elapsed seconds (B28537b615d). ``holder``
+    its output prefix, the seconds spent queued for the slot or for test workers (None when it
+    queued for neither), and the run's own elapsed seconds (B28537b615d). ``holder``
     is the suite-slot holder label (`_holder`); ``full_suite`` is read once at the caller --
     an empty named command is the suite, never `not cmd.strip()` on the materialized command.
     The queue wait (`[ci].suite_wait_s`) never comes off ``budget``: the timeout budgets the run
@@ -484,6 +484,8 @@ def _run_locked(  # noqa: PLR0913, PLR0917 -- a suite slot already held: builder
             cfg, tree, cmd, scope, budget, tick, holding_suite=full_suite, used=used,
             **_extra(env_extra),
         )  # fmt: skip
+    if (queued := getattr(scope, "queued_s", None)) is not None:  # for test workers
+        waited = round((waited or 0.0) + queued, 6)
     return p, out_prefix, waited, elapsed
 
 
