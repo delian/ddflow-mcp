@@ -66,10 +66,13 @@ class Run:
     ends: float = 0.0
 
     def left(self) -> int:
-        """The seconds the next command may take: one at least, which ends without a verdict."""
+        """The seconds the next command may take, one at least; ask `over` before it starts."""
         if not self.ends:
             return int(self.cfg.ci.timeout_s)
         return max(1, round(self.ends - CLOCK.monotonic()))
+
+    def over(self) -> bool:
+        return bool(self.ends) and CLOCK.monotonic() >= self.ends
 
 
 def some(names: list[str]) -> str:
@@ -108,6 +111,8 @@ def _tests_failed(run: Run, check: TG.Check, tree: Path, suite: str, output: str
     tick, every = run.tick or (None, 0)
 
     def ask(gate, cwd):
+        if run.over():
+            return UNAVAILABLE, {"reason": "the time of the run is over"}
         if run.ends:
             gate = replace(gate, timeout_s=min(int(gate.timeout_s) or run.left(), run.left()))
         return run_command_gate(gate, cwd, cfg=run.cfg, on_tick=tick, tick_s=every)
@@ -172,6 +177,10 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
 def run_checks(run: Run, checks, tree: Path, suite: str, landing: str, source: str) -> Found:
     found, states, tests = Found(), {}, None
     for check in checks:
+        if run.over():
+            states[check.id] = UNAVAILABLE
+            found.note(UNAVAILABLE, f"{check.id} was not run: the time of the run is over")
+            continue
         scope, last, output = RS.run_tree_checks(run.cfg, tree, [check], run.left(), run.tick)
         found.output += output
         if scope.tree_tests is not None:

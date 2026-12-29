@@ -79,6 +79,7 @@ def test_a_failure_of_the_base_is_named_and_stops_nothing(project):  # noqa: F81
     _commit(project, {"pkg/fine.py": "A = 1\n"})
     said = _check(project, base=base)
     assert said.stop == "" and SIZE in said.lines[0] and "already failing" in said.lines[0]
+    assert len(said.lines) == 1, "it was compared, and nothing says it was not"
     assert said.done == frozenset(), "it runs again, so that the run records it as before"
 
 
@@ -325,3 +326,23 @@ def test_a_failure_the_base_was_not_asked_about_does_not_end_the_run(project, mo
     assert res.scope["scope"] != SP.STAGE and "no other test ran" not in res.reason, res
     assert "does not fail this way" not in res.reason
     assert res.status == "failed", "it is run again and counts"
+
+
+def test_the_base_is_not_asked_when_the_time_is_over(project, monkeypatch):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    _clock(monkeypatch, 100.0)
+    monkeypatch.setattr(TJ, "run_command_gate", lambda *a, **k: pytest.fail("the base was asked"))
+    said = SP.check(project, _cfg(project, SIZE), project, sha="x", base=base, budget=100)
+    assert said.stop == "" and "no verdict" in said.lines[-1], said
+
+
+def test_no_check_starts_when_the_time_is_over(project, monkeypatch):  # noqa: F811
+    asked = _clock(monkeypatch, 100.0)
+    cfg = _cfg(project, SIZE)
+    stage = SP._check_of(cfg, project, TJ.suite_command(project, cfg, project), [SIZE])
+    one, two = replace(stage, id="one"), replace(stage, id="two")
+    run = TJ.Run(project, cfg, "HEAD", None, 100.0)
+    found = TJ.run_checks(run, [one, two], project, "", "", "x")
+    assert len(asked) == 1 and found.outcome == TJ.UNAVAILABLE and "two" in found.why, found
+    assert found.evidence["checks"] == {"one": TJ.PASSED, "two": TJ.UNAVAILABLE}
