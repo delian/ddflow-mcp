@@ -136,8 +136,8 @@ def _cmd_log(a, c: Ctx) -> int:
 
 
 def _cmd_deferred(a, c: Ctx) -> int:
-    """`ddflow ci deferred [--run]`: the merges awaiting the scheduled whole-suite run, and with
-    --run (or when one is due) the run."""
+    """`ddflow ci deferred [--run]`: the merges awaiting the scheduled whole-suite run and
+    whether it is due; only --run starts it."""
     out = AR.deferred(c.repo, run=bool(a.run), agent=c.log.agent_id)
     if c.json:
         emit_json(out.body(""))
