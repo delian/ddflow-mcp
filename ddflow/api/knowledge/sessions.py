@@ -498,16 +498,19 @@ def session_redact(
     return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
 
 
-def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:
-
+def session_end(repo: Path, session: str = "", *, summary: str = "", agent: str = "") -> O.Outcome:
+    """End ``session``, or without an id the caller's open one, then commit the event log and name
+    any other dirty file. A caller with no open session still gets the rest (``session`` is "")."""
     log, cfg, _st = _load(repo, agent)
     try:
         with (
             log_view(),
             log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory,
         ):
-            directory.check_close(session)
-            S.end(log, session, summary=summary)
+            session = S.to_end(log, session)
+            if session:
+                directory.check_close(session)
+                S.end(log, session, summary=summary)
     except SM.Refusal as exc:
         return O.refused("session.ended", str(exc), session=session)
     assessed = auto_file(repo, text=summary, trigger="session_end", agent=agent)
