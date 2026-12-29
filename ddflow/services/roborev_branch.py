@@ -224,15 +224,18 @@ def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
     if routes.unread:  # what ran cannot be told from it, and the gate refuses the record for it
         why = f"the roborev configuration {routes.unread}, so who reviewed is not known"
         return replace(r, outcome="unavailable", reason=why, reviewer="")
-    unsaid = ROUTES._agent(r.reviewer) in routes.agents and any(
-        is_author_model(m, author, cfg.agent.families) for m in routes.models
+    # an agent whose name is of a family (codex, claude) is told by it; for a router (kilo) with no
+    # model configured, its own default ran, and nothing says which that is
+    unsaid = ROUTES._agent(r.reviewer) in routes.agents and (
+        any(is_author_model(m, author, cfg.agent.families) for m in routes.models)
+        or not (routes.models or family_for(r.reviewer, cfg.agent.families))
     )
     if not own and not unsaid:
         return r
     ran = (
         f"{r.reviewer}, the author's own model"
         if own
-        else f"{r.reviewer}, whose record names no model, and one of its configured models is the author's own"
+        else f"{r.reviewer}, whose record names no model: it may be the author's own"
     )
     why = f"roborev reviewed with {ran}: {_INSTEAD}"
     return replace(r, outcome="unavailable", reason=why, reviewer="")

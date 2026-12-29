@@ -25,13 +25,13 @@ def lane(tmp_path, monkeypatch):
     monkeypatch.setenv("DDFLOW_AGENT", "lane-1")
     sessions.start(EventLog(repo, "lane-1"), Config(), model=MINE)
 
-    def review(configured: list[str], ran: str, *more: str) -> tuple[int, str]:
+    def review(configured: list[str], ran: str, *more: str, agent: str = "kilo") -> tuple[int, str]:
         lines = [
             f'{k} = "{m}"' for k, m in zip(("model", "backup_model"), configured, strict=False)
         ]
-        text = "\n".join(['agent = "kilo"', *lines]) + "\n"
+        text = "\n".join([f'agent = "{agent}"', *lines]) + "\n"
         (repo / ".roborev.toml").write_text(text, encoding="utf-8")
-        monkeypatch.setenv("FAKE_AGENT", "kilo")
+        monkeypatch.setenv("FAKE_AGENT", agent)
         monkeypatch.setenv("FAKE_MODEL", ran)
         code = RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "20", *more])
         return code, log.read_text(encoding="utf-8") if log.exists() else ""
@@ -66,6 +66,7 @@ def test_nor_where_another_model_is_only_the_backup(lane, capsys):
         ([SERVED, OTHER], SERVED, ("--job", "7")),
         ([SERVED], "", ("--job", "7")),  # its record names the agent and no model
         ([OTHER, SERVED], "", ("--job", "7")),  # which of the two ran is not known
+        ([], "", ()),  # a router's own default model
     ],
 )
 def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
@@ -102,6 +103,11 @@ def test_a_configured_family_keeps_the_declared_model_that_is_of_it(
     said = capsys.readouterr().out
     assert (code, "nothing was sent" in said) == ((2, True) if own else (0, False)), said
     assert ("review --since" in calls) is not own
+
+
+def test_an_agent_told_by_its_name_needs_no_configured_model(lane, capsys, monkeypatch):
+    code, _calls = lane([], "", agent="codex")
+    assert code == 0 and "--model codex" in capsys.readouterr().out
 
 
 def test_an_unreadable_configuration_tells_nobody_who_reviewed(lane, capsys):
