@@ -36,6 +36,33 @@ Switch it off for the project with `ddflow config gates.unit_tests_reads_index o
 machine with `--local`, per run with `DDFLOW_GATES_UNIT_TESTS_READS_INDEX`, or over MCP with
 `ddflow_configure`. Prompt example: "do not select tests by the files they read" is that command.
 
+## The first checks
+
+A change that breaks a static rule (a file one line too long, a constant nobody listed) fails its
+run whatever the other tests say. `[ci].preflight` names the test files of such rules, by glob, and
+every `ddflow ci run` runs them first, on the branch merged with its base:
+
+```toml
+[ci]
+preflight = ["tests/test_file_size_ratchet.py", "tests/test_*_layout.py"]
+```
+
+- A failing test that the base is shown to pass, or to fail with another text, ends the run there:
+  ci is failed, and no other test has run.
+- A failure the base has too, with the same text, is named and stops nothing.
+- Any other failure stops nothing either (the base does not have the test, or could not be asked):
+  the run goes on, runs the check again and is failed by it.
+- A check that gives no answer (it does not import, it holds no test) is said and stops nothing.
+- Neither is a pass: such a file runs once more among the later stages, and the run's outcome counts
+  it as it counts any other check.
+- Files that passed are not run again by the later stages of a selected run. (A whole-suite run is
+  one command, and runs them with all the rest.)
+- They run within the time of the run (`[ci].timeout_s`, or `--timeout`), and it pays for them.
+
+Name only what is quick: these files run in every ci run, before anything else. The list is empty by
+default. It takes test files only: a cheap check that is a command (`go vet`) cannot run first yet. In
+`tree_guards_command` it is part of every run, but after the tests, so it does not end a run early.
+
 ## A selection over the budget is not a pass
 
 `[gates].unit_tests_max_files` (default 100; 0 = no bound) bounds how many of the reached test
@@ -186,6 +213,21 @@ more workers do not help. Without those four files the tests take about 10 s.
 
 Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
 that breaks one" is `ddflow config merge.tree_guards refuse`.
+
+## What a run ran under
+
+Every `ddflow ci run`, passing or not, records under `ci_run.conditions` in the `ci` gate's
+evidence what a later comparison of two runs needs:
+
+* `python`: the interpreter of the tree's venv (`.venv`, or `UV_PROJECT_ENVIRONMENT`; absent when
+  there is none);
+* `load_per_core_start`, `load_per_core_end`: the host's one-minute load per core before the
+  checks and after the last stage;
+* `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
+  `cpu_sys_s`.
+
+A figure that cannot be read is left out, never guessed. The worker counts granted to each stage
+are under `ci_scope.workers`.
 
 ## Which change broke a test
 

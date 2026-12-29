@@ -1,0 +1,2 @@
+bytes = 1846
+reason = "session end finds its own session, reports a refusal and what it left uncommitted"

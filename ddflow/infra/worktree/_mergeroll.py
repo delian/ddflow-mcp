@@ -133,7 +133,11 @@ def _is_merge_output(
             return True
     if not want:  # a deletion: gone from the index, so it must be gone from disk too
         return not (tree / path).exists() and not (tree / path).is_symlink()
-    return _W.git(tree, "diff", "--quiet", "--", _literal(path)).ok
+    if _W.git(tree, "diff", "--quiet", "--", _literal(path)).ok:
+        return True
+    # With diff.autoRefreshIndex off git calls a file changed when only its timestamps are, as they
+    # are after a capture was returned: its bytes, type and mode decide (Bde8eb3bc05).
+    return _capture_matches(tree, path, result, False, start, tree / path)[0]
 
 
 def _regular_link_matches(tree: Path, path: str, result: str, on_disk: Path | None = None) -> bool:
