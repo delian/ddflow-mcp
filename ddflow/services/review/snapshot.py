@@ -21,7 +21,7 @@ _AT_WORK = ("index.lock", "MERGE_HEAD")
 
 def being_written(tree: Path) -> bool:
     """Is git in the middle of a merge or a commit in ``tree``: its files are not those of its HEAD?"""
-    found = GIT.run(tree, "rev-parse", "--path-format=absolute", *(
+    found = W.git(tree, "rev-parse", "--path-format=absolute", *(
         arg for name in _AT_WORK for arg in ("--git-path", name)
     ))  # fmt: skip
     return found.ok and any(Path(at).exists() for at in found.out.splitlines())
