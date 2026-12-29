@@ -302,6 +302,8 @@ def test_the_shells_variable_names_the_session_the_prompt_hook_opened(lane, monk
     _under(monkeypatch, above)
     cfg = SR._cfg_of(lane)
     assert S.capture_prompt(lane, cfg, "ses_mine", "hello", tool=harness) == "recorded"
+    hooked = [e.subject for e in lane.read_all() if e.kind == "session.prompt"]
+    assert hooked == ["h-ses_mine"]  # `resolve` would name it from the variable alone
     lane.append("session.started", "h-ses_other", {"tool": "hook", "harness": harness})
     monkeypatch.setenv(var, "ses_mine")
     assert S.resolve(lane) == ("h-ses_mine", "harness")
