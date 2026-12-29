@@ -25,6 +25,7 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config
 from ...infra import worktree as W
 from .. import ci_scope as CS
+from ..flakes import failure_evidence
 from ..testselect import run_command
 from . import tree_guards as TG
 from . import tree_judge as TJ
@@ -43,8 +44,10 @@ class Left:
     """The seconds a run has left."""
 
     seconds: int
+    taken: float = 0.0  #: by the first checks
 
     def take(self, spent: float) -> None:
+        self.taken += spent
         self.seconds = max(min(self.seconds, FLOOR_S), self.seconds - int(spent))
 
 
@@ -56,6 +59,7 @@ class Said:
     lines: tuple[str, ...] = ()  #: what is to be said although the run goes on
     done: frozenset[str] = frozenset()  #: the files that passed: no later stage runs them
     evidence: dict[str, Any] = field(default_factory=dict)
+    output: str = ""  #: what they printed
     again: TG.Check | None = None  #: the stage, when the run goes on although it did not pass
 
 
@@ -81,7 +85,14 @@ def check(
         return Said(
             lines=(f"first checks: no test file matches [ci].preflight ({TJ.some(globs)})",)
         )
-    found = TJ.run_checks(TJ.Run(repo, cfg, base, tick, budget), [stage], tree, suite, "", sha)
+    found = TJ.run_checks(
+        TJ.Run(repo, cfg, base, tick, CLOCK.monotonic() + budget if budget else 0.0),
+        [stage],
+        tree,
+        suite,
+        "",
+        sha,
+    )
     lines = []
     if found.already:
         lines.append(f"first checks: already failing on the base: {TJ.some(found.already)}")
@@ -101,6 +112,7 @@ def check(
         lines=tuple(lines),
         done=frozenset(stage.files) if clean else frozenset(),
         evidence=evidence,
+        output=found.output,
         again=stage if goes_on and not clean else None,
     )
 
@@ -128,10 +140,7 @@ def settle(
     spent = CLOCK.monotonic() - began
     left.take(spent)
     if said.stop:
-        ended = {"scope": STAGE, "why": said.stop, "sha": sha, STAGE: said.evidence}
-        return Result(
-            "failed", command=cmd, sha=sha, merged_with=base, reason=said.stop, scope=ended
-        ), scope
+        return _ended(cfg, said, sha, base, cmd, spent), scope
     if scope is None and said.again:  # the suite's command alone cannot show that it ran them
         scope = CS.Plan("full", "the whole suite")
     if scope is None:  # nothing is planned, so no record's why can carry it
@@ -144,6 +153,21 @@ def settle(
     if said.again:
         _again(cfg, tree, scope, said.again, TJ.suite_command(repo, cfg, tree))
     return None, scope
+
+
+def _ended(cfg: Config, said: Said, sha: str, base: str, cmd: str, spent: float) -> Result:
+    """The failed run: with what the checks printed, as a failed stage leaves it in the record."""
+    return Result(
+        "failed",
+        command=cmd,
+        sha=sha,
+        merged_with=base,
+        reason=said.stop,
+        output=said.output,
+        failures=failure_evidence(said.output, cfg),
+        elapsed_s=spent,
+        scope={"scope": STAGE, "why": said.stop, "sha": sha, STAGE: said.evidence},
+    )
 
 
 def _again(cfg: Config, tree: Path, scope: Any, stage: TG.Check, suite: str) -> None:

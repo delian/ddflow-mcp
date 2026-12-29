@@ -365,7 +365,9 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             env_extra,
             klass=klass,
         )
-        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
+        return _settled_result(
+            p, elapsed + left.taken, out_prefix, waited, cmd, scope, sha, base, used, cfg
+        )
 
     def scoped_run(tree):
         # A selected run plans the scope now: run without the slot if it fits, else return None so
@@ -416,7 +418,9 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     if p is None:  # the fresh merge refused the run: a conflict, or stale pins
         out_prefix.waited_s = waited
         return out_prefix
-    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
+    return _settled_result(
+        p, elapsed + left.taken, out_prefix, waited, cmd, scope, sha, base, used, cfg
+    )
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
@@ -551,7 +555,10 @@ def _ends_early(repo, cfg, tree, sha, base, custom, tick, left, cmd, scope):
         return Result("failed", command=cmd, sha=sha, reason=stale), scope
     if custom:
         return None, scope
-    return SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, left)
+    ended, scope = SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick, left)
+    if ended:
+        ended.output_tail = ended.output[-TAIL_CHARS:]
+    return ended, scope
 
 
 def _default_on_the_diff(

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from .. import baseline_store as BS
 from .. import ci_scope as CS
 from .. import gates as G
@@ -41,6 +42,7 @@ class Found:
     #: failures the base shows too
     already: list[str] = field(default_factory=list)
     evidence: dict[str, Any] = field(default_factory=dict)
+    output: str = ""  #: what the checks printed on the changed tree
 
     def note(self, outcome: str, why: str) -> None:
         """Add one check's answer: a failure outranks no answer, which outranks a pass."""
@@ -58,7 +60,14 @@ class Run:
     cfg: Any
     target: str  #: the base commit the branch is judged against
     tick: Any  #: ``(renew the lease, every seconds)`` or None
-    budget: int = 0  #: seconds each check may take; 0: `[ci].timeout_s`
+    #: when all of it must be over, on the monotonic clock; 0: `[ci].timeout_s` for each check
+    ends: float = 0.0
+
+    def left(self) -> int:
+        """The seconds the next command may take: one at least, which ends without a verdict."""
+        if not self.ends:
+            return int(self.cfg.ci.timeout_s)
+        return max(1, round(self.ends - CLOCK.monotonic()))
 
 
 def some(names: list[str]) -> str:
@@ -95,12 +104,18 @@ def _tests_failed(run: Run, check: TG.Check, tree: Path, suite: str, output: str
         found.note(FAILED, f"{check.id}: {some(ids)} (no unit_tests gate to run the base with)")
         return
     tick, every = run.tick or (None, 0)
+
+    def ask(gate, cwd):
+        if run.ends:
+            gate = replace(gate, timeout_s=min(int(gate.timeout_s) or run.left(), run.left()))
+        return run_command_gate(gate, cwd, cfg=run.cfg, on_tick=tick, tick_s=every)
+
     on_base = BR.on_base(
         run.repo,
         run.target,
         replace(gdef, command=suite),
         ids,
-        lambda gate, cwd: run_command_gate(gate, cwd, cfg=run.cfg, on_tick=tick, tick_s=every),
+        ask,
         int(run.cfg.gates.baseline_cache_ttl_s),
         tree,
         BR._failure_sigs(ev),
@@ -141,9 +156,7 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
         if base_tree is None:
             found.note(FAILED, f"{check.id} failed (the base could not be checked: {why})")
             return
-        scope, _last, said = RS.run_tree_checks(
-            run.cfg, base_tree, [check], int(run.cfg.ci.timeout_s), run.tick
-        )
+        scope, _last, said = RS.run_tree_checks(run.cfg, base_tree, [check], run.left(), run.tick)
     same = scope.ok.get(check.id) is False and BS.digest_of(said) == BS.digest_of(output)
     if same and check.id not in scope.unran:
         found.already.append(check.id)
@@ -154,9 +167,9 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
 
 def run_checks(run: Run, checks, tree: Path, suite: str, landing: str, source: str) -> Found:
     found, states, tests = Found(), {}, None
-    budget = run.budget or int(run.cfg.ci.timeout_s)
     for check in checks:
-        scope, last, output = RS.run_tree_checks(run.cfg, tree, [check], budget, run.tick)
+        scope, last, output = RS.run_tree_checks(run.cfg, tree, [check], run.left(), run.tick)
+        found.output += output
         if scope.tree_tests is not None:
             tests = (tests or 0) + scope.tree_tests
         if check.id in scope.unran:

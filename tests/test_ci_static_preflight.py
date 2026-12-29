@@ -201,18 +201,26 @@ def test_guards_that_are_all_first_checks_run_once(project):  # noqa: F811
     assert first.scope["tree_guards"]["digest"] == plain.scope["tree_guards"]["digest"]
 
 
-def test_they_run_within_the_time_of_this_run_and_it_pays_for_them(project, monkeypatch):  # noqa: F811
-    """`ddflow ci run --timeout N`: N for all of it, not the configured time for them besides."""
-    _branch(project, {"pkg/mod.py": "A = 2\n"})
+def _clock(monkeypatch, by: float) -> list:
+    """The time given to each command, where every command takes ``by`` seconds."""
     real, asked, now = CommandRunner.run, [], [0.0]
 
     def run(self, command, **kw):
         asked.append(kw["timeout_s"])
-        now[0] += 100
-        return replace(real(self, command, **kw), elapsed_s=100.0)
+        now[0] += by
+        return replace(real(self, command, **kw), elapsed_s=by)
 
-    monkeypatch.setattr(SP, "CLOCK", SimpleNamespace(monotonic=lambda: now[0]))
+    fake = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(SP, "CLOCK", fake)
+    monkeypatch.setattr(TJ, "CLOCK", fake)
     monkeypatch.setattr(CommandRunner, "run", run)
+    return asked
+
+
+def test_they_run_within_the_time_of_this_run_and_it_pays_for_them(project, monkeypatch):  # noqa: F811
+    """`ddflow ci run --timeout N`: N for all of it, not the configured time for them besides."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    asked = _clock(monkeypatch, 100.0)
     cfg = Config.load(project)
     cfg.ci.preflight = [SIZE]
     res = CI.run(project, cfg, base="main", for_item=True, timeout_s=900)
@@ -248,15 +256,7 @@ def test_a_first_check_without_a_pass_is_in_the_verdict(project, monkeypatch, te
 def test_a_whole_suite_pays_for_them_too(project, monkeypatch):  # noqa: F811
     monkeypatch.setattr(runner, "_needs_suite_slot", lambda *a, **k: False)
     monkeypatch.setattr(runner, "resolve_command", lambda *a: ("true", ""))
-    real, asked, now = CommandRunner.run, [], [0.0]
-
-    def run(self, command, **kw):
-        asked.append(kw["timeout_s"])
-        now[0] += 100
-        return replace(real(self, command, **kw), elapsed_s=100.0)
-
-    monkeypatch.setattr(SP, "CLOCK", SimpleNamespace(monotonic=lambda: now[0]))
-    monkeypatch.setattr(CommandRunner, "run", run)
+    asked = _clock(monkeypatch, 100.0)
     cfg = Config.load(project)
     cfg.ci.preflight = [SIZE]
     assert CI.run(project, cfg, base="main", full=True, timeout_s=900).ok
@@ -270,3 +270,41 @@ def test_a_whole_suite_run_says_that_the_setting_names_no_file(project, monkeypa
     cfg.ci.preflight = ["tests/test_gone_*.py"]
     assert CI.run(project, cfg, base="main", full=True).ok
     assert "tests/test_gone_*.py" in capsys.readouterr().err
+
+
+def test_a_run_they_end_keeps_what_they_said_and_took(project):  # noqa: F811
+    _branch(project, LONG)
+    res = _ci(project, preflight=[SIZE])
+    assert not res.ok and res.elapsed_s and res.elapsed_s > 0
+    assert "assert not ['long.py']" in res.output and "long.py" in res.output_tail
+    assert any(SIZE in i for i in res.failures["failed_tests"])
+
+
+def test_what_they_took_is_in_the_time_of_a_run_that_goes_on(project, monkeypatch):  # noqa: F811
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    asked = _clock(monkeypatch, 100.0)
+    res = _ci(project, preflight=[SIZE])
+    assert res.ok and res.elapsed_s == 100.0 * len(asked)
+
+
+@pytest.mark.parametrize(
+    ("limit", "stop"), [(900, True), (150, False)], ids=["enough", "too little"]
+)
+def test_asking_the_base_is_within_the_time_too(project, monkeypatch, limit, stop):  # noqa: F811
+    """What is left when the base is asked; and a base that had no time to answer proves nothing."""
+    base = _git(project, "rev-parse", "HEAD")
+    _commit(project, LONG)
+    asked = _clock(monkeypatch, 100.0)
+    real, gates = TJ.run_command_gate, []
+
+    def gate(gdef, cwd, **kw):
+        gates.append(gdef.timeout_s)
+        if gdef.timeout_s < 100:
+            return "unavailable", {"reason": "timed out"}
+        return real(gdef, cwd, **kw)
+
+    monkeypatch.setattr(TJ, "run_command_gate", gate)
+    cfg = _cfg(project, SIZE)
+    said = SP.check(project, cfg, project, sha="x", base=base, budget=limit)
+    assert asked[0] == limit and gates and max(gates) <= limit - 100
+    assert bool(said.stop) is stop and (stop or "no verdict" in said.lines[-1]), said
