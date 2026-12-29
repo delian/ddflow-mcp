@@ -406,14 +406,15 @@ def _chat_command(
         stdout, stderr = p.communicate(f"{system}\n\n{user}", timeout=timeout_s)
     except P.TimeoutExpired:
         _abort(p)
-        p.communicate()
+        if p.communicate()[0]:
+            note_answer()  # it had begun to answer
         return "", _tool_moved(state_before, tree) or (
             f"{DID_NOT_CONVERGE} command timed out after {timeout_s:.0f}s"
         )
     except OSError as exc:
         _abort(p)
         return "", _tool_moved(state_before, tree) or f"could not execute: {exc}"
-    if p.returncode == 0:
+    if stdout or p.returncode == 0:
         note_answer()
     moved = _tool_moved(state_before, tree)
     if moved:

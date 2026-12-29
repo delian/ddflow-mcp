@@ -196,7 +196,9 @@ def test_an_answer_thrown_away_is_an_answer(repo, tmp_path, monkeypatch):
     assert _row(repo, ask_id)["used"] == 1
 
 
-@pytest.mark.parametrize(("status", "used"), [(200, 1), (429, 0)], ids=["blank answer", "limit"])
+@pytest.mark.parametrize(
+    ("status", "used"), [(200, 1), (429, 0), (0, 0)], ids=["blank answer", "limit", "unreachable"]
+)
 def test_over_http_an_answer_counts_and_a_refusal_does_not(
     repo, tmp_path, monkeypatch, status, used
 ):
@@ -208,6 +210,37 @@ def test_over_http_an_answer_counts_and_a_refusal_does_not(
         text[: text.index("[[reviewer]]")] + '[[reviewer]]\nname = "web"\nkind = "openai"\n'
         'base_url = "http://127.0.0.1:9/v1"\nmodel = "gemini-2.5-pro"\ngates = ["critic"]\n'
     )
-    monkeypatch.setattr(engine, "_post", _post_answering(status))
+    if status:  # else the real client, at a port nothing listens on
+        monkeypatch.setattr(engine, "_post", _post_answering(status))
     assert _forced(repo, ask_id).data["outcome"] == "unavailable"
     assert _row(repo, ask_id)["used"] == used
+
+
+@pytest.mark.parametrize("ends", ["exit 1", "sleep 60"], ids=["with an error", "at the time limit"])
+def test_a_command_that_answered_and_then_failed_did_answer(repo, tmp_path, ends):
+    ask_id, cli, _answers = _approved(repo, tmp_path)
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(
+        config.read_text().replace('kind = "command"', 'kind = "command"\ntimeout_s = 3')
+    )
+    cli.write_text(f"#!/bin/sh\ncat > /dev/null\necho 'FINDING HIGH x.py:1'\n{ends}\n")
+    assert _forced(repo, ask_id).data["outcome"] == "unavailable"
+    assert _row(repo, ask_id)["used"] == 1
+
+
+def test_a_return_written_by_hand_buys_no_second_review(repo, tmp_path, monkeypatch):
+    """The id of a use can be read in the log. An approval is for one numbered round, so once that
+    round is on record a use given back wrongly is worth nothing."""
+    ask_id, _cli, _answers = _approved(repo, tmp_path)
+    uses, seen = _uses(monkeypatch), tmp_path / "seen.txt"
+    before = seen.read_text()
+    _forced(repo, ask_id)
+    asked = seen.read_text()
+    assert asked != before, "one real review"
+    EventLog(repo, "bot").append(
+        "ask.returned", ask_id, {"id": ask_id, "use": uses[0][1], "why": "by hand"}
+    )
+    assert _row(repo, ask_id)["used"] == 0
+    again = _forced(repo, ask_id)
+    assert again.exit == 3 and "of other state" in again.reason, again.reason
+    assert seen.read_text() == asked, "no reviewer was asked again"
