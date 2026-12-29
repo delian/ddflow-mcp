@@ -6,21 +6,10 @@ from collections.abc import Sequence
 
 import ddflow.services.lanes.states as S
 
-from ...core.clock import fmt_age
 from .advise import Move
 from .ledger import Lane
+from .present import _span
 from .safe import safe
-
-#: Seconds: below an hour a span reads in minutes, below two days in hours.
-HOUR_S, TWO_DAYS_S = 3600, 172800
-
-
-def _span(seconds: float) -> str:
-    if seconds < HOUR_S:
-        return fmt_age(seconds, "m")
-    if seconds < TWO_DAYS_S:
-        return fmt_age(seconds, "h")
-    return fmt_age(seconds, "days")
 
 
 def _state(ln: Lane) -> str:
