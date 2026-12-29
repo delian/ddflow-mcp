@@ -214,6 +214,19 @@ more workers do not help. Without those four files the tests take about 10 s.
 Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
 that breaks one" is `ddflow config merge.tree_guards refuse`.
 
+## What a run ran under
+
+Every `ddflow ci run`, passing or not, records under `ci_run.conditions` in the `ci` gate's
+evidence what a later comparison of two runs needs:
+
+* `python`: the interpreter of the tree's `.venv` (absent when the tree has none);
+* `load_start`, `load_end`: the host's one-minute load before the checks and after the last stage;
+* `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
+  `cpu_sys_s`.
+
+A figure that cannot be read is left out, never guessed. The worker counts granted to each stage
+are under `ci_scope.workers`.
+
 ## Which change broke a test
 
 When a run over several merged changes fails, `ddflow bisect` says which change did it:

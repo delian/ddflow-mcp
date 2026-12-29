@@ -1,0 +1,2 @@
+bytes = 2694
+reason = "record interpreter, load and per-stage cost of every ci run, so runs whose cost differs can be compared"
