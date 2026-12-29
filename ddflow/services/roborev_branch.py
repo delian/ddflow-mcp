@@ -38,7 +38,7 @@ from ..config import Config
 from ..config_sections.agent import family_for, family_name_of
 from ..core import clock
 from ..core.digest import content_digest
-from ..core.model import fold
+from ..core.model import State, fold
 from ..infra import fsio, proc
 from ..infra import worktree as W
 from ..infra.log import EventLog
@@ -174,17 +174,29 @@ _INSTEAD = (
 )
 
 
+def _holder(state: State, repo: Path, where: Path) -> str:
+    """Who works in the tree ``where``: the holder of the item it was made for, "" for none."""
+    for it in state.items.values():
+        tree = W.load_path(repo, it.worktree) if it.worktree and it.lease is not None else None
+        if tree is not None and it.lease is not None and tree.resolve() == where:
+            return it.lease.holder
+    return ""
+
+
 def _author(where: Path, cfg: Config) -> str:
-    """The model the caller declared for its session, "" when none is known. A family configured in its
-    place names no weights, so nothing is known to be the author's own model."""
-    agent = ENV.get("DDFLOW_AGENT") or ""
-    if cfg.agent.family or not agent:
+    """The model the author's session declared, "" when none is known. The author is the caller, or, for a
+    gate's command, whose environment names no agent ([gates].scrub_env), the holder of the item this
+    tree belongs to. A family configured in its place names no weights, so nothing is known to be the
+    author's own model."""
+    if cfg.agent.family:
         return ""
     try:
-        state = fold(EventLog(W.repo_root(where)).read_all(), strict=False)
+        repo = W.repo_root(where)
+        state = fold(EventLog(repo).read_all(), strict=False)
+        agent = ENV.get("DDFLOW_AGENT") or _holder(state, repo, where)
     except (OSError, ValueError, W.GitError):
         return ""  # not known here: the gate's own check at the record stands
-    return L.open_session_model(state, agent)
+    return L.open_session_model(state, agent) if agent else ""
 
 
 def _only_author(where: Path, author: str, cfg: Config) -> bool:

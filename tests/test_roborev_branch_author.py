@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 from test_roborev_branch import _setup
 
+from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
@@ -35,6 +36,13 @@ def lane(tmp_path, monkeypatch):
         code = RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "20", *more])
         return code, log.read_text(encoding="utf-8") if log.exists() else ""
 
+    def item_held_by(holder: str) -> None:
+        events = EventLog(repo, holder)
+        events.append("task.added", "T1", {"title": "t", "phase": "", "needs": [], "globs": []})
+        lease = {"holder": holder, "worktree": str(repo), "branch": "work", "ttl_s": 5400}
+        events.append("lease.acquired", "T1", {**lease, "at": CLOCK.wall(), "globs": []})
+
+    review.item_held_by = item_held_by
     return review
 
 
@@ -59,6 +67,15 @@ def test_another_models_review_is_offered_as_before(lane, capsys):
     code, _calls = lane([OTHER], OTHER)
     said = capsys.readouterr().out
     assert code == 0 and "--outcome passed --reviewed-sha" in said and f"--model {OTHER}" in said
+
+
+def test_a_gates_command_knows_the_author_by_the_lease_of_its_tree(lane, capsys, monkeypatch):
+    """The gate runner gives its command no DDFLOW_AGENT."""
+    monkeypatch.delenv("DDFLOW_AGENT")
+    lane.item_held_by("lane-1")
+    code, calls = lane([SERVED], SERVED)
+    said = capsys.readouterr().out
+    assert code == 2 and "review" not in calls and "nothing was sent" in said, said
 
 
 def test_with_no_author_known_nothing_is_judged(lane, capsys, monkeypatch):
