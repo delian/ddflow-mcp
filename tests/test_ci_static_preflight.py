@@ -274,10 +274,11 @@ def test_a_whole_suite_run_says_that_the_setting_names_no_file(project, monkeypa
     assert "tests/test_gone_*.py" in capsys.readouterr().err
 
 
-def test_a_run_they_end_keeps_what_they_said_and_took(project):  # noqa: F811
+def test_a_run_they_end_keeps_what_they_said_and_took(project, monkeypatch):  # noqa: F811
     _branch(project, LONG)
+    asked = _clock(monkeypatch, 100.0)
     res = _ci(project, preflight=[SIZE])
-    assert not res.ok and res.elapsed_s
+    assert not res.ok and res.elapsed_s == 100.0 * len(asked), "what every command of theirs took"
     assert "assert not ['long.py']" in res.output and "long.py" in res.output_tail
     assert any(SIZE in i for i in res.failures["failed_tests"])
 
@@ -448,3 +449,13 @@ def test_no_tree_of_the_base_is_made_when_the_time_is_over(project, monkeypatch)
     said = SP.check(project, _cfg(project, SIZE), project, sha="x", base=base, budget=200)
     assert asked[0] == 200 and max(asked[1:]) == 100, "the base was asked, within what was left"
     assert said.stop == "" and said.again, said
+
+
+def test_a_run_whose_time_they_used_up_gets_no_more(project, monkeypatch):  # noqa: F811
+    """The stages get what is left, not a floor of their own: a second, which ends without a verdict."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    asked = _clock(monkeypatch, 100.0)
+    cfg = _cfg(project, SIZE)
+    left = SP.Left(100)
+    ended, _scope = SP.settle(project, cfg, project, "x", "main", "", None, None, left)
+    assert ended is None and asked == [100] and left.seconds == 1

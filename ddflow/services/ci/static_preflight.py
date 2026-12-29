@@ -38,10 +38,6 @@ from .types import Result
 STAGE = "preflight"
 
 
-#: The least any later stage is given, as `runner_stages` has it.
-FLOOR_S = 60
-
-
 @dataclass
 class Left:
     """The seconds a run has left."""
@@ -51,7 +47,7 @@ class Left:
 
     def take(self, spent: float) -> None:
         self.taken += spent
-        self.seconds = max(min(self.seconds, FLOOR_S), self.seconds - int(spent))
+        self.seconds = max(1, self.seconds - int(spent))  # none left: the next one ends at once
 
 
 @dataclass(frozen=True)
