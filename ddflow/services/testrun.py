@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -189,8 +190,12 @@ def _judge(run: Run, out: str, runner: Any) -> None:
 
 
 def key_of(item: str, tree: Path) -> str:
-    """Where the runs of an item, or else of a tree, are kept."""
-    return item or "tree-" + content_digest(str(tree), length=8)
+    """Where the runs of an item, or else of a tree, are kept: one folder name."""
+    if not item:
+        return "tree-" + content_digest(str(tree), length=8)
+    if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", item):
+        return item
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", item) + "-" + content_digest(item, length=8)
 
 
 def _root(repo: Path) -> Path:
@@ -333,7 +338,7 @@ def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
         if at is not None:
             lines += [f"--- {name}", *body[at : at + cfg.test.tail_lines * 2]]
     if not ids:
-        lines += ["--- last lines of the output", *body[-cfg.test.tail_lines * 4 :]]
+        lines += ["--- last lines of the output", *_tail(output, cfg.test.tail_lines * 4)]
     more = f"the whole output is in {run.log}"
     return _bounded([_clip(x, cfg.test.line_chars) for x in lines], cfg.test.max_chars * 4, more)
 

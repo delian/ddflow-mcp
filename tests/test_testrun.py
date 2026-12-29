@@ -143,3 +143,18 @@ def test_a_pytest_project_runs_what_the_change_reaches_and_reruns_the_failure(re
     (repo / "calc.py").write_text("def add(a, b):\n    return a + b + (a == 1)\n")
     code, out, err = run_cli(repo, "tests", "--failed")
     assert code == 0 and "tests: passed 1 (failed, " in out, out + err
+
+
+def test_a_stored_run_is_found_whatever_its_item_is_called(repo: Path) -> None:
+    key = T.key_of("area/item..1", repo)
+    assert "/" not in key and key != T.key_of("area-item..1", repo)
+    T._store(repo, Config.load(), T.Run("r9", key, T.PASSED, "c", "c", "whole"), "20260101")
+    assert T.find_run(repo, "r9").key == key
+
+
+def test_no_tail_lines_shows_none_of_the_output() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 0
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    text = T.details(cfg, run, "secret-line\nanother-line\n", [])
+    assert "secret-line" not in text and "another-line" not in text
