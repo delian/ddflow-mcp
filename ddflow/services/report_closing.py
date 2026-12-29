@@ -67,6 +67,13 @@ def _past(run: dict[str, Any]) -> str:
     return f"{run['outcome']} ({why})" if why else run["outcome"]
 
 
+def last(runs: list[dict[str, Any]]) -> str:
+    """When the last outcome came, and on which commit."""
+    if not runs:
+        return ""
+    return f" at {_when(runs[-1])}" + (f" on {runs[-1]['commit']}" if runs[-1]["commit"] else "")
+
+
 def _when(run: dict[str, Any]) -> str:
     return str(run["at"])[5:16].replace("T", " ")  # month, day, hour and minute, UTC
 

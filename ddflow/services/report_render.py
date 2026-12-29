@@ -53,7 +53,7 @@ def _review_clause(rr: dict[str, Any]) -> str:
 
 def _gate_line(g: dict[str, Any], most: int = 12) -> str:
     who = g["model"] or g["by"]
-    line = f"{g['gate']}: {g['outcome']}"
+    line = f"{g['gate']}: {g['outcome']}{RC.last(g.get('history') or [])}"
     if g["model"] or g["reviewer"]:
         line += f" — reviewer {g['model'] or g['reviewer']} (family {g['family'] or 'unknown'})"
     elif who and g["outcome"] != "passed":
