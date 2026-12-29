@@ -63,52 +63,29 @@ def _imported(tree: Path, rel: str) -> Iterator[str]:
                     yield str(found)
 
 
-def _texts(node: ast.AST) -> set[str]:
-    return {
-        n.value
-        for n in ast.walk(node)
-        if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value
-    }
-
-
-def _named_folders(tree: Path, here: PurePosixPath, texts: set[str]) -> set[PurePosixPath]:
-    """``here`` and the folders below it that ``texts`` spell, one part after the other: where
-    `sys.path.insert(0, str(Path(__file__).parent / "lib" / "plugins"))` may point."""
-    found, todo = {here}, [here]
-    parts = [t for t in texts if t.isprintable() and not t.startswith(("/", ".")) and ".." not in t]
-    while todo:
-        home = todo.pop()
-        for part in parts:
-            if (below := home / part) not in found and (tree / below).is_dir():
-                found.add(below)
-                todo.append(below)
-    return found
-
-
-def _plugins(tree: Path, rel: str, homes: set[PurePosixPath]) -> Iterator[str]:
+def _plugins(tree: Path, rel: str) -> Iterator[str]:
     """The files of the pytest plugins ``rel`` names as text in `pytest_plugins`, however it builds the
-    value: beside it and above, in ``homes``, the folders of the test files found so far, and in a
-    folder it may put on ``sys.path`` itself. Every file of the name counts, as for an import."""
+    value. Where they lie depends on what it does to ``sys.path``, so every file of the name counts,
+    anywhere in the tree but in hidden folders: one too many is the same on both trees."""
     try:
-        source = ast.parse((tree / rel).read_text(encoding="utf-8"))
+        nodes = list(ast.walk(ast.parse((tree / rel).read_text(encoding="utf-8"))))
     except (OSError, SyntaxError, ValueError):
         return
     names: set[str] = set()
-    for node in ast.walk(source):
+    for node in nodes:
         if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign) and node.value:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
-                names |= _texts(node.value)
-    if not names:
-        return
-    here = PurePosixPath(rel).parent
-    where = {*here.parents, *homes, *_named_folders(tree, here, _texts(source))}
+                texts = (n.value for n in ast.walk(node.value) if isinstance(n, ast.Constant))
+                names |= {t for t in texts if isinstance(t, str)}
     for name in sorted(names):
-        path = PurePosixPath(*name.split("."))
-        for home in sorted(where):
-            for found in (home / f"{path}.py", home / path / "__init__.py"):
-                if (tree / found).is_file():
-                    yield str(found)
+        parts = name.split(".")
+        if all(part.isidentifier() for part in parts):
+            for pattern in ("/".join(parts) + ".py", "/".join([*parts, "__init__.py"])):
+                for found in sorted(tree.rglob(pattern)):
+                    where = found.relative_to(tree)
+                    if not any(part.startswith(".") for part in where.parts):
+                        yield where.as_posix()
 
 
 def _around(tree: Path, rel: str) -> Iterator[str]:
@@ -130,8 +107,7 @@ def support_files(tree: Path, tests: list[str], is_test_file: Callable[[str], bo
     seen, todo = set(tests), list(tests)
     while todo:
         rel = todo.pop()
-        homes = {PurePosixPath(f).parent for f in seen}
-        for found in (*_around(tree, rel), *_imported(tree, rel), *_plugins(tree, rel, homes)):
+        for found in (*_around(tree, rel), *_imported(tree, rel), *_plugins(tree, rel)):
             if found not in seen and is_test_file(found):
                 seen.add(found)
                 todo.append(found)

@@ -86,20 +86,20 @@ def test_a_plugin_is_found_however_the_conftest_names_it(tmp_path, names):
     assert placed == ["conftest.py", "tests/_deep.py", "tests/_order.py", "tests/test_f.py"]
 
 
-def test_a_plugin_in_a_folder_the_conftest_puts_on_the_path_is_found(tmp_path):
-    """Below the conftest, where no test file lies. Every file of the name counts: which one pytest
-    takes depends on the order of the path, and one too many is the same on both trees."""
-    path = "sys.path.insert(0, str(Path(__file__).parent / 'lib' / 'plugins'))\n"
+def test_a_plugin_is_found_wherever_it_lies(tmp_path):
+    """Which folder the conftest means shows only when it runs. Every file of the name counts, for one
+    too many is the same on both trees; not in a hidden folder, as an environment is."""
     files = {
-        "tests/conftest.py": f"import sys\nfrom pathlib import Path\n{path}pytest_plugins = ['mine']\n",
+        "tests/conftest.py": "pytest_plugins = ['mine', 'kit.other']\n",
         "tests/lib/plugins/mine.py": "",
-        "tests/lib/elsewhere/mine.py": "",
         "tests/mine.py": "",
+        "shared/tests/mine/__init__.py": "",
+        "shared/tests/kit/other.py": "",
         "tests/test_f.py": "",
     }
-    _write(tmp_path, files)
-    placed = support_files(tmp_path, ["tests/test_f.py"], lambda rel: rel.startswith("tests/"))
-    assert placed == sorted(set(files) - {"tests/lib/elsewhere/mine.py"})
+    _write(tmp_path, {**files, ".venv/tests/mine.py": "", "tests/other.py": "", "src/mine.py": ""})
+    placed = support_files(tmp_path, ["tests/test_f.py"], lambda rel: "tests/" in rel)
+    assert placed == sorted(files)
 
 
 def test_a_module_a_test_loads_by_name_stays_that_of_the_old_commit():
@@ -107,4 +107,5 @@ def test_a_module_a_test_loads_by_name_stays_that_of_the_old_commit():
     (tests/test_dead_knob_scan_count.py)."""
     root = Path(__file__).resolve().parents[1]
     placed = support_files(root, ["tests/test_dead_knob_scan_count.py"], lambda rel: "test" in rel)
+    assert "tests/test_dead_knob_scan_count.py" in placed and "conftest.py" in placed
     assert "tests/test_ratchet_no_dead_knobs.py" not in placed
