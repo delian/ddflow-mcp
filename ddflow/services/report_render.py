@@ -120,7 +120,7 @@ def variables(d: dict[str, Any], test_files: int = 12) -> dict[str, str]:
         "state": it["state"],
         "landing": landing,
         "tests": _tests(d, test_files),
-        "gates": _bullets([_gate_line(g, test_files) for g in d["gates"]]),
+        "gates": _bullets([_gate_line(g) for g in d["gates"]]),
         "by_hand": _bullets(hand),
         "overrides": _bullets(d["overrides"]),
         "filed": _bullets(filed),

@@ -77,7 +77,8 @@ def earlier(runs: list[dict[str, Any]], most: int) -> str:
     past = runs[:-1]
     if not past:
         return ""
-    left, shown = past[:-most], past[-most:]
+    cut = max(0, len(past) - max(0, most))
+    left, shown = past[:cut], past[cut:]
     parts = [f"{x} at {', '.join(map(_when, rows))}" for x, rows in groupby(shown, _past)]
     if left:
         count = Counter(r["outcome"] for r in left)

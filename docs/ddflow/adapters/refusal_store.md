@@ -20,5 +20,6 @@ The commands of an agent that ddflow refused, kept for the lane's closing report
 - `begin` and `add` never raise: a full disk must not change the answer of a command.
 
 The file is bounded (`CAP_BYTES`): the older half goes, `since` moves to the oldest row left and
-`dropped` counts what went. A line that a killed writer left torn costs only itself and is
-counted in `unread`. So a reader can always tell "none" from "not known".
+`dropped` counts what went. A line that a killed writer left torn costs only itself and is counted
+in `unread`, as is a row that could not be written (`refusals.missed`, one byte each). So a reader
+can always tell "none" from "not known".

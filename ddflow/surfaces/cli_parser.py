@@ -250,15 +250,18 @@ def answer(
 
 
 def _typed(argv: list[str]) -> str:
-    """The line as typed, without the global options that say who and where, not what."""
-    words, skip = [], False
-    for word, after in zip(argv, [*argv[1:], "--"], strict=True):
-        if skip:
-            skip = False
-        elif word in ("--repo", "--agent") and not after.startswith("--"):
-            skip = True
-        elif word != "--json" and not word.startswith(("--repo=", "--agent=")):
-            words.append(word)
+    """The line as typed, without the global options that say who and where, not what. From an option
+    that names nothing on, all of it is left: that is what was wrong with the line."""
+    words, i = [], 0
+    while i < len(argv):
+        if argv[i] in ("--repo", "--agent"):
+            if i + 1 == len(argv) or argv[i + 1].startswith("--"):
+                words += argv[i:]
+                break
+            i += 1
+        elif argv[i] != "--json" and not argv[i].startswith(("--repo=", "--agent=")):
+            words.append(argv[i])
+        i += 1
     return "ddflow " + shlex.join(words)
 
 

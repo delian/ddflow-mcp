@@ -88,6 +88,28 @@ def test_equal_outcomes_in_a_row_are_told_once_with_every_time(repo):
     assert f"- ci: passed. Before that: passed at {a}, {b}, {c}; failed at {d}\n" in _text(repo)
 
 
+def test_no_earlier_outcome_shown_still_says_how_many_there_were():
+    from ddflow.services.report_closing import earlier
+
+    runs = [{"outcome": o, "at": "", "model": "", "commit": "", "reason": ""} for o in "abc"]
+    assert earlier(runs, 0) == "before that: 2 earlier: a 1, b 1"
+
+
+def test_the_number_of_test_files_shown_does_not_cut_the_history_of_a_gate(repo):
+    from ddflow.services import report_render as RT
+
+    for outcome in ("failed", "partial", "passed"):
+        _gate(repo, "ci", outcome, command_digest="d", reason="x")
+    gates = RT.variables(_data(repo), 1)["gates"]
+    assert "failed" in gates and "partial" in gates and "earlier:" not in gates
+
+
+def test_an_item_that_is_not_there_is_named_as_why_no_report_was_kept(repo):
+    from ddflow.api.report import keep_report
+
+    assert "no item 'T9'" in keep_report(repo, "T9", agent=LANE)
+
+
 def test_the_reviewers_of_the_failed_rounds_and_those_that_did_not_answer_are_named(repo):
     """Trial 4: two review gates failed in a delta round; grok-4.7 answered HTTP 403 in trial 5."""
     _gate(
@@ -360,7 +382,9 @@ def test_the_global_options_are_left_out_of_a_line_and_nothing_else():
     assert _after(["--agent", "--json", "nope"], "--agent") == ""
     line = ["--repo", "/p", "--agent=a", "show", "T1", "--json"]
     assert _typed(line) == "ddflow show T1"
-    assert _typed(["--repo", "--agent", "claude", "report", "T1"]) == "ddflow --repo report T1"
+    broken = ["--json", "--repo", "--agent", "claude", "report", "T1"]  # --repo names nothing
+    assert _typed(broken) == "ddflow --repo --agent claude report T1"
+    assert _typed([]).strip() == "ddflow"
 
 
 def test_a_command_is_redacted_before_it_is_kept(repo):

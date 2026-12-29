@@ -6,9 +6,10 @@ Q968ec1985e: "Local file"). Which adapter a project uses is asked in one place, 
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -40,7 +41,7 @@ class Kept:
     since: str  #: ISO time from which refusals were kept
     rows: Sequence[Refusal]
     dropped: int = 0  #: how many older ones a bound has cut, of any agent
-    unread: int = 0  #: how many lines nobody can read, as a killed writer leaves one
+    unread: int = 0  #: how many nobody can read: torn by a killed writer, or never written
 
 
 @port
@@ -71,6 +72,7 @@ class LocalRefusals:
 
     def __init__(self, repo: Path) -> None:
         self.path = Path(repo) / REL
+        self._missed = self.path.with_suffix(".missed")
 
     def begin(self) -> None:
         if not self._headed():
@@ -99,16 +101,23 @@ class LocalRefusals:
             with fsio.file_lock(self.path.with_suffix(".lock"), LOCK_WAIT_S):
                 new = not self._headed()
                 start = "\n" if not new and self._open_ended() else ""
-                lines = [{"since": since}, *rows] if new else rows
+                torn = int(new and self.path.exists() and self.path.stat().st_size > 0)
+                lines = [{"since": since, "unread": torn}, *rows] if new else rows
                 with self.path.open("w" if new else "a", encoding="utf-8") as f:
                     f.write(start + "".join(json.dumps(x) + "\n" for x in lines))
                 if self.path.stat().st_size > CAP_BYTES:
                     self._halve()
         except (OSError, ValueError, TypeError):
-            return
+            if rows:
+                self._miss()
+
+    def _miss(self) -> None:
+        """Count a row that could not be written, one byte each: that needs no lock."""
+        with contextlib.suppress(OSError), self._missed.open("ab") as f:
+            f.write(b".")
 
     def _halve(self) -> None:
-        kept = self.read() or Kept(_now(), ())
+        kept = self._rows() or Kept(_now(), ())
         cut = len(kept.rows) // 2
         rows = list(kept.rows)[cut:]
         head = {
@@ -120,6 +129,12 @@ class LocalRefusals:
         fsio.replace_text(self.path, "".join(json.dumps(x) + "\n" for x in lines))
 
     def read(self) -> Kept | None:
+        kept = self._rows()
+        if kept is None or not self._missed.exists():
+            return kept
+        return replace(kept, unread=kept.unread + self._missed.stat().st_size)
+
+    def _rows(self) -> Kept | None:
         try:
             lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:

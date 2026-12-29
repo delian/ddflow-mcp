@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import fsio
 from ddflow.adapters import refusal_store as RS
 from ddflow.adapters.fakes.refusal_store import FakeRefusalStore
 from ddflow.adapters.refusal_store import LocalRefusals, Refusal, RefusalStore
@@ -69,15 +71,43 @@ def test_a_file_that_a_killed_writer_left_empty_says_nothing_until_it_is_begun(t
     assert store.read().since and list(store.read().rows) == []
 
 
-def test_writers_at_the_same_time_lose_nothing(tmp_path, monkeypatch):
-    """The command line, the server and the edit guard write from different processes."""
-    monkeypatch.setattr(RS, "LOCK_WAIT_S", 60.0)  # a busy host must not make one give up
+def test_a_first_line_that_was_cut_is_counted_when_the_file_is_begun_again(tmp_path):
     store = LocalRefusals(tmp_path)
-    with ThreadPoolExecutor(8) as pool:
-        for i in range(60):
-            pool.submit(lambda n=i: store.add(_row(n)))
+    store.path.parent.mkdir(parents=True)
+    store.path.write_text('{"since": "2999')
+    assert store.read() is None, "from when it was kept is lost: nobody can say what is missing"
+    store.add(_row(1))
     kept = store.read()
-    assert len(kept.rows) == 60 and kept.unread == 0
+    assert list(kept.rows) == [_row(1)] and kept.unread == 1
+
+
+def test_a_writer_that_gave_up_on_the_lock_leaves_a_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(RS, "LOCK_WAIT_S", 0.0)
+    store = LocalRefusals(tmp_path)
+    store.begin()
+    with fsio.file_lock(store.path.with_suffix(".lock")):
+        store.add(_row(1))
+        store.begin()  # keeps no row, so it loses none
+    kept = store.read()
+    assert list(kept.rows) == [] and kept.unread == 1
+
+
+_WRITER = """
+import sys
+from ddflow.adapters import refusal_store as RS
+RS.LOCK_WAIT_S = 60.0  # a busy host must not make one give up
+for i in range(20):
+    RS.LocalRefusals(sys.argv[1]).add(RS.Refusal("2999", "a", f"{sys.argv[2]}-{i}", "no"))
+"""
+
+
+def test_processes_that_write_at_the_same_time_lose_nothing(tmp_path):
+    """The command line, the server and the edit guard are different processes."""
+    line = [sys.executable, "-c", _WRITER, str(tmp_path)]
+    running = [subprocess.Popen([*line, str(n)]) for n in range(3)]
+    assert [p.wait() for p in running] == [0, 0, 0]
+    kept = LocalRefusals(tmp_path).read()
+    assert len({r.command for r in kept.rows}) == 60 and kept.unread == 0
 
 
 def test_a_place_that_cannot_be_written_raises_nothing(tmp_path):

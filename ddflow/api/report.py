@@ -49,7 +49,9 @@ def keep_report(repo: Path, item: str, *, agent: str = "") -> str:
     was kept, else ""."""
     try:
         rep = item_report(repo, item=item, agent=agent, local=False)
-        kept = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
+        if rep.exit:
+            return f"no final report recorded ({rep.reason})"
+        kept = FNR.record(repo, item, agent=agent, report_body=rep.data["text"])
     except FNR.SOFT_ERRORS as exc:  # informational only; say so instead of staying silent
         return f"no final report recorded ({type(exc).__name__})"
     return kept.reason if kept.exit and kept.kind == "final.report" else ""
