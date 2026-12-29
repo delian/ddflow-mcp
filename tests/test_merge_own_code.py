@@ -72,19 +72,26 @@ def test_the_rest_of_a_merge_runs_on_the_code_it_began_with(_copy, tmp_path, how
 
 
 def test_a_merge_loads_the_rest_before_it_lands(project, monkeypatch):  # noqa: F811
+    """At its very start: the checks before a landing and the wait for its turn take minutes, and
+    what another merge lands meanwhile would be the other version."""
     _claimed(project, "off", {"pkg/mod.py": "A = 2\n"})
-    module = sys.modules["ddflow.api.lifecycle.merge"]
-    order, real = [], module._land_in_turn
+    module, order = sys.modules["ddflow.api.lifecycle.merge"], []
+
+    def noted(name: str):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, **k: order.append(name) or real(*a, **k))
+
+    for name in ("_load", "before_landing", "_land_in_turn"):
+        noted(name)
+    seen = []
     monkeypatch.setattr(
-        _own_code(), "load_rest", lambda repo, _say: order.append(("load", Path(repo))) or []
-    )
-    monkeypatch.setattr(
-        module, "_land_in_turn", lambda *a, **k: order.append(("land", None)) or real(*a, **k)
+        _own_code(), "load_rest", lambda repo, _say: seen.append(Path(repo)) or order.append("load")
     )
     out, _said, _before = _merge(project)
     assert out.exit == 0, out.reason
-    assert [what for what, _ in order] == ["load", "land"]
-    assert order[0][1].resolve() == project.resolve()
+    assert order[0] == "load" and order.count("load") == 1, order
+    assert {"_load", "before_landing", "_land_in_turn"} <= set(order)
+    assert seen[0].resolve() == project.resolve()
 
 
 def test_a_project_that_is_not_ddflow_loads_nothing(tmp_path, monkeypatch):

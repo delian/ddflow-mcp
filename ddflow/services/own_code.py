@@ -2,7 +2,12 @@
 
 A process keeps the modules it has loaded and reads the others when it first needs them. A command
 that lands a change in the checkout it runs from would then go on with old and new modules side by
-side. `load_rest`, called right before the landing, makes it finish on the version it began with.
+side. `load_rest`, called when that command starts, makes it finish on the version it began with.
+
+Not under the merge lock (operator, Q6341f2e1e0): a merge that waits for the lock usually waits for
+another one to finish, and would then load the files that one has just replaced. Loaded at the start,
+nothing that lands later is taken in. Another merge that lands while the command itself starts, its
+first second or so, can still split it, as it can any ddflow command: known, and left so.
 
 Ports and adapters: no new port. It loads this package's own modules, through the interpreter, and
 asks git through `infra.worktree` whether the checkout holds them.

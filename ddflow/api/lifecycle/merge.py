@@ -219,6 +219,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     landed by hand, outside the log -- no `worktree.merged`, no merge gate.
     """
 
+    OC.load_rest(repo, on_progress)  # first: a landing may replace the code this process runs
     log, cfg, st = _load(repo, agent)
     it = _require(st, item, "worktree.merged", cfg.lease.grace_s, log.clone_id(create=False))
     if isinstance(it, O.Outcome):
@@ -322,7 +323,6 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     )
     if unproved is not None:
         return unproved
-    OC.load_rest(repo, on_progress)  # the landing may replace the code this process runs
     landing = _land_in_turn(
         partial(_land, judged=judged, say=on_progress), repo, cfg, log, it, wt, proof, message, branch_head, renew,
         on_progress=on_progress, borrowed=borrowed,
