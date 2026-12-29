@@ -48,7 +48,7 @@ def not_a_pass(ev: dict[str, Any], *, where: str, strict: bool) -> str:
 
 def not_a_failure(ev: dict[str, Any], *, where: str) -> str:
     """Why a run that exited non-zero did not FAIL the test ("" when it did): no test was
-    collected, or it errored (a fixture, a collection error) rather than failed."""
+    collected, it errored (a fixture, a collection error) rather than failed, or it broke off."""
     code = ev.get("exit")
     if code in NO_TEST_RAN:
         return (
@@ -60,6 +60,12 @@ def not_a_failure(ev: dict[str, Any], *, where: str) -> str:
         return (
             f"the run on {where} ended without a test failure (pytest exited {code}: "
             f"interrupted or an internal error), so the test is not shown to fail before the fix"
+        )
+    if code == 1 and not ev.get("summary") and not ev.get("failed_tests"):
+        # even `-qq` names a failed test; a plugin that ends the run while it is loaded names none
+        return (
+            f"the run on {where} broke off (pytest exited 1 and named neither a failed test nor a "
+            f"result), so the test is not shown to fail there"
         )
     counts = _counts(ev)
     if counts and (not counts.get("failed") or counts.get("xpassed")):

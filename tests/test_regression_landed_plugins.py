@@ -12,11 +12,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED
+from conftest import run_cli
+from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED, _commit
 from test_landed_later_test import TEST, _fix_then, _write
 
 from ddflow import api
 from ddflow.adapters import fs as FS
+from ddflow.infra import worktree as W
 from ddflow.services.gates import support_files
 
 CONFTEST = (
@@ -57,15 +59,40 @@ def test_a_plugin_that_needs_newer_code_does_not_hide_the_proof(repo, plugin):
     assert out.data["regression_verify"]["tests_placed"] == ["tests/test_f.py"]
 
 
-def test_a_test_that_really_fails_on_the_fix_is_not_tried_again(repo):
+def test_a_run_that_broke_off_before_the_fix_is_no_failure_there(repo):
+    """The repair itself brought `newer`: with today's conftest pytest runs on the fix and breaks off on
+    its parent, whether or not the test would fail there. This one would not."""
+    passes_always = "def test_f():\n    assert True\n"
+    plugin = "try:\n    import newer\nexcept ImportError:\n    raise SystemExit(1)\n"
+    code, out, err = run_cli(repo, "init")
+    assert code == OK, out + err
+    run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
+    _commit(repo, "before")
+    _write(repo, {"newer.py": "x = 1\n"})
+    _commit(repo, "the repair")
+    repair = W.rev(repo, "HEAD")
+    later = {"conftest.py": CONFTEST, "tests/_order.py": plugin, "tests/test_f.py": passes_always}
+    _write(repo, later)
+    _commit(repo, "the test, later")
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+    assert out.exit == REFUSED, out.data
+
+
+@pytest.mark.parametrize("quiet", ["-q", "-qq"])
+def test_a_test_that_really_fails_on_the_fix_is_not_tried_again(repo, quiet):
+    """`-qq` prints no result line; the failed test is named all the same."""
     wrong = FAILS_FIRST.replace("== 2", "== 3")
     later = {
         "src.py": "def f():\n    return 3\n",
         "tests/test_f.py": wrong,
         "conftest.py": CONFTEST,
     }
-    later["tests/_order.py"] = PLUGIN
-    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=_fix_then(repo, later))
+    repair = _fix_then(repo, {**later, "tests/_order.py": PLUGIN})
+    run_cli(
+        repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest {quiet}"
+    )
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
     assert out.exit == REFUSED and "does not pass on the fixed tree" in out.reason, out.reason
 
 
@@ -79,15 +106,18 @@ def test_a_test_that_really_fails_on_the_fix_is_not_tried_again(repo):
         "_mine = ['_order']\npytest_plugins = _mine",
         "pytest_plugins = []\npytest_plugins.append('_order')",
         "globals()['pytest_plugins'] = ['_order']",
+        "pytest_plugins = ['_order', 'pkg.odd-name']",
     ],
 )
 def test_a_plugin_is_found_however_the_conftest_names_it(tmp_path, names):
     _write(tmp_path, {"conftest.py": names + "\n", "tests/_order.py": "import _deep\n"})
     _write(tmp_path, {"tests/_deep.py": "", "tests/test_f.py": "", "src/_order.py": ""})
+    odd = ["tests/pkg/odd-name.py"] if "odd" in names else []
+    _write(tmp_path, dict.fromkeys(["tests/pkg/odd-name.py"], ""))
     placed = support_files(
         tmp_path, ["tests/test_f.py"], lambda rel: rel.startswith(("tests/", "conftest"))
     )
-    assert placed == ["conftest.py", "tests/_deep.py", "tests/_order.py", "tests/test_f.py"]
+    assert placed == ["conftest.py", "tests/_deep.py", "tests/_order.py", *odd, "tests/test_f.py"]
 
 
 def test_a_plugin_is_found_wherever_it_lies(tmp_path):

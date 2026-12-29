@@ -47,7 +47,7 @@ def describe_run(
     load = load_snapshot(cfg)
     lines = _tail_lines(ev, cfg.lessons.verify_output_lines)
     extra: dict[str, Any] = {
-        k: ev[k] for k in ("exit", "elapsed_s", "summary") if ev.get(k) is not None
+        k: ev[k] for k in ("exit", "elapsed_s", "summary", "failed_tests") if ev.get(k) is not None
     }
     extra.update(load)
     if lines:

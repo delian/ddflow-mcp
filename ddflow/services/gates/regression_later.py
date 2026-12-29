@@ -74,7 +74,7 @@ def _plugin_names(tree: Path, rel: str) -> set[str]:
     except (OSError, SyntaxError, ValueError):
         return set()
     texts = (n.value for n in nodes if isinstance(n, ast.Constant))
-    return {t for t in texts if isinstance(t, str) and t.replace(".", "_").isidentifier()}
+    return {t for t in texts if isinstance(t, str) and t}
 
 
 def _modules(tree: Path) -> dict[str, str]:
@@ -155,11 +155,8 @@ def verify_with_later_tests(
     for placed in tries:
         status, ev = check(placed)
         ev = {**ev, "tests_from": tests_from, "tests_placed": placed}
-        run = {"exit": ev.get("fix_exit"), "summary": ev.get("fix_summary")}
-        broke_off = not run["summary"] and placed != tries[-1]  # exit 1, and no verdict of any test
-        if status == REGRESSION_FAILS_ON_FIX and (
-            broke_off or not_a_failure(run, where="the fixed tree")
-        ):
+        run = {k: ev.get(f"fix_{k}") for k in ("exit", "summary", "failed_tests")}
+        if status == REGRESSION_FAILS_ON_FIX and not_a_failure(run, where="the fixed tree"):
             status = REGRESSION_COULD_NOT_RUN
             ev["reason"] = f"no test ran to a verdict: {ev.get('reason', '')}"
         if status != REGRESSION_COULD_NOT_RUN or _was_skipped(ev):
