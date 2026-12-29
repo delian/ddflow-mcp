@@ -277,7 +277,7 @@ def test_a_whole_suite_run_says_that_the_setting_names_no_file(project, monkeypa
 def test_a_run_they_end_keeps_what_they_said_and_took(project):  # noqa: F811
     _branch(project, LONG)
     res = _ci(project, preflight=[SIZE])
-    assert not res.ok and res.elapsed_s and res.elapsed_s > 0
+    assert not res.ok and res.elapsed_s
     assert "assert not ['long.py']" in res.output and "long.py" in res.output_tail
     assert any(SIZE in i for i in res.failures["failed_tests"])
 

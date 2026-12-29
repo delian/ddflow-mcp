@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/ci/static_preflight.py:FLOOR_S" = "the least seconds the stages keep after the first checks took theirs; the same 60 s the stage runner keeps for its later stages (runner_stages._run_in_turn), inside [ci].timeout_s, which is the setting"
