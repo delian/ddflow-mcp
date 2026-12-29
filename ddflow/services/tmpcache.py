@@ -3,44 +3,36 @@
 Every lane's children use the same caches: a ci run's pre-commit environments and uv's wheels are in them.
 A trim that emptied them under another lane's ci made that run fail after its whole suite
 (B-cache-trim-removes-running-ci-hook-envs). So they are emptied only while no ci run and no test run is
-alive in any lane's folder, by the markers those runs leave there. What the caches hold is moved aside
-first, which is instant, and removed after, which can take long: a run that starts meanwhile makes its own.
-The look and the move happen under one lock (`door`), and a ci run leaves its marker under it: it is seen,
-or it begins after the move.
+alive in any lane's folder, by the markers those runs leave there. They are renamed as a whole, in one step,
+and removed after, which can take long: a run that starts meanwhile makes its own. The look and the rename
+happen under one lock (`door`), and a ci run leaves its marker under it: it is seen, or it begins after.
 """
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator
+import errno
+from collections.abc import Callable
 from pathlib import Path
 
 from ..adapters import fs, fsio
 from ..adapters import proc as P
 from ..adapters.entropy import DEFAULT as ENTROPY
+from ..infra import fsio as IFS
 
 #: The owner file beside a scratch tree (`ci.scratch.OWNER_SUFFIX`): ``pid start-ticks``.
 _OWNERS = "*.owner"
-#: What was moved aside, inside the caches so that it counts in their size until it is gone: first under a
-#: name it may still come back from, then, with no run found, under the one name anybody removes.
-_ASIDE, _GONE = ".aside-", ".gone-"
-
-
+#: errno of a directory another writer refilled (or replaced) while it was being removed.
+_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
+#: What the caches are renamed to, beside them, until they are removed.
+_GONE = "cache.gone-"
 #: Beside the caches: held to look for runs and move the caches, and to leave the marker of a ci run.
 _DOOR = "cache.lock"
 
 
-@contextlib.contextmanager
-def door(root: Path, wait_s: float) -> Iterator[bool]:
-    """Hold the caches' lock; False when it cannot be had within ``wait_s``. The holder only looks and
-    renames, so a run waits for it but is never held up by a removal."""
-    with contextlib.ExitStack() as held:
-        try:
-            held.enter_context(fsio.file_lock(root / _DOOR, wait_s))
-        except (OSError, fsio.LockTimeout):
-            yield False
-        else:
-            yield True
+def door(root: Path, wait_s: float) -> contextlib.AbstractContextManager[None]:
+    """The caches' lock. Its holder only looks and renames: nobody waits here for a removal."""
+    return fsio.file_lock(root / _DOOR, wait_s)
 
 
 def _owned(marker: Path) -> bool:
@@ -65,7 +57,7 @@ def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
     test runs of one lane that are alive or cannot be judged."""
     with contextlib.suppress(FileNotFoundError):
         for lane in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
-            if lane.name == "cache":
+            if lane.name == "cache" or lane.name.startswith(_GONE):
                 continue
             for marker in lane.glob(_OWNERS):
                 if _owned(marker):
@@ -75,47 +67,44 @@ def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
     return ""
 
 
-def move_aside(cache: Path) -> None:
-    """Move what ``cache`` holds aside, each entry in one step."""
-    aside = cache / f"{_ASIDE}{ENTROPY.uuid4()}"
-    with contextlib.suppress(FileNotFoundError):  # no cache, or an entry another trim took first
-        for child in sorted(cache.iterdir()):
-            if child.name.startswith((_ASIDE, _GONE)):
-                continue
-            aside.mkdir(exist_ok=True)
-            with contextlib.suppress(FileNotFoundError):
-                fs.DEFAULT.replace_path(child, aside / child.name)
+def set_aside(cache: Path) -> None:
+    """Under the `door`: take the caches out of use, in one step."""
+    with contextlib.suppress(FileNotFoundError):  # nothing to take
+        fs.DEFAULT.replace_path(cache, cache.with_name(f"{_GONE}{ENTROPY.uuid4()}"))
+        cache.mkdir()
 
 
-def put_back(cache: Path) -> None:
-    """Under the `door`: undo every `move_aside`, one that was cut short too; an entry a run has made anew
-    meanwhile stays. An entry that will not move is left for the next trim."""
-    for aside in sorted(cache.glob(f"{_ASIDE}*")):
-        with contextlib.suppress(OSError):
-            for child in sorted(aside.iterdir()):
-                if not (cache / child.name).exists():
-                    fs.DEFAULT.replace_path(child, cache / child.name)
-    sweep(cache)
+def out_of_use(cache: Path) -> list[Path]:
+    """The caches taken out of use and not removed yet, by this trim or by one that was cut short."""
+    return [p for p in sorted(cache.parent.glob(f"{_GONE}*")) if p.is_dir() and not p.is_symlink()]
 
 
-def give_up(cache: Path) -> None:
-    """Under the `door`: what was moved aside, now or by a trim that was cut short, is not coming back."""
-    for aside in sorted(cache.glob(f"{_ASIDE}*")):
-        fs.DEFAULT.replace_path(aside, cache / f"{_GONE}{aside.name.removeprefix(_ASIDE)}")
+def _children(folder: Path) -> list[Path]:
+    try:
+        return sorted(folder.iterdir())
+    except FileNotFoundError:  # another trim removed it
+        return []
 
 
-def given_up(cache: Path) -> list[Path]:
-    """What is to be removed, by this trim or by one that was cut short. No run and no other trim holds
-    any of it, so this needs no lock."""
-    found: list[Path] = []
-    for aside in sorted(cache.glob(f"{_GONE}*")):
-        with contextlib.suppress(OSError):
-            found += sorted(aside.iterdir())
-    return found
-
-
-def sweep(cache: Path) -> None:
-    """Remove the folders things were moved to, once empty."""
-    for aside in [*cache.glob(f"{_ASIDE}*"), *cache.glob(f"{_GONE}*")]:
-        with contextlib.suppress(OSError):
-            aside.rmdir()
+def remove(cache: Path, warnings: list[str] | None) -> OSError | None:
+    """Remove what is out of use. Every entry is tried, so one bad entry never spares the rest; the first
+    failure that is no race with another trim is returned, a race is said in ``warnings``."""
+    hard: OSError | None = None
+    for old in out_of_use(cache):
+        for child in _children(old):
+            try:
+                if child.is_dir() and not child.is_symlink():
+                    IFS.rmtree_owned(child)
+                else:
+                    child.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue  # another trim removed it first: the aim is reached
+            except OSError as exc:
+                if exc.errno not in _REFILLED:  # permissions, read-only
+                    hard = hard or exc
+                elif warnings is not None:
+                    why = f"could not be fully emptied ({exc.strerror})"
+                    warnings.append(f"the temporary cache {why}")
+        with contextlib.suppress(OSError):  # not empty: its rest goes with the next trim
+            old.rmdir()
+    return hard

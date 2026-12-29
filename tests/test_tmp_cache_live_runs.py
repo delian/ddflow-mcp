@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.adapters import proc
+from ddflow.adapters.fsio import LockTimeout
 from ddflow.config import Config
 from ddflow.services import tmproot as TR
 from ddflow.services.ci import scratch
@@ -70,7 +71,7 @@ def test_a_run_that_is_gone_keeps_nothing(full, owner, kept):
 
 
 def test_a_run_that_starts_while_the_old_cache_is_removed_keeps_what_it_makes(full, monkeypatch):
-    """Removing can take long; the names are free before it begins."""
+    """Removing can take long; the name is free before it begins."""
     repo, cfg, tool = full
     real, new = TR.IFS.rmtree_owned, []
 
@@ -81,47 +82,31 @@ def test_a_run_that_starts_while_the_old_cache_is_removed_keeps_what_it_makes(fu
         real(child)
 
     monkeypatch.setattr(TR.IFS, "rmtree_owned", slow)
-    TR.trim_cache(repo, cfg)
+    assert TR.trim_cache(repo, cfg) == 100
     assert new and tool.read_bytes() == b"new"
-    assert [p.name for p in (TR.shared_root(repo, cfg) / "cache").iterdir()] == ["xdg"]
+    assert [p.name for p in TR.shared_root(repo, cfg).glob("cache*") if p.is_dir()] == ["cache"]
 
 
-def test_a_run_that_starts_between_the_look_and_the_move_gets_its_tools_back(full, monkeypatch):
-    repo, cfg, tool = full
-    from ddflow.services import tmpcache as TC
-
-    real = TC.move_aside
-
-    def begins_then_moved(cache):
-        _ci_run(repo, cfg, scratch.owner_line())
-        return real(cache)
-
-    monkeypatch.setattr(TC, "move_aside", begins_then_moved)
-    assert TR.trim_cache(repo, cfg) == 0 and tool.read_bytes() == b"x" * 100
-    assert [p.name for p in (TR.shared_root(repo, cfg) / "cache").iterdir()] == ["xdg"]
-
-
-def test_a_ci_run_cannot_begin_between_the_look_and_the_move(full, monkeypatch):
-    """Its marker waits for the caches' lock: it is seen, or it begins after the move."""
+def test_a_ci_run_cannot_begin_between_the_look_and_the_rename(full, monkeypatch):
+    """Its marker waits for the caches' lock: it is seen, or it begins after."""
     from ddflow.services import tmpcache as TC
 
     repo, cfg, _tool = full
     cfg.lease.acquire_timeout_s = 0
     tree = TR.lane_dir(repo, cfg, "other", create=True) / f"{scratch.SCRATCH_PREFIX}abc"
-    real, real_door, held = TC.move_aside, TC.door, []
+    real, real_door, asked = TC.set_aside, TC.door, []
 
-    def moved(cache):
-        with TC.door(cache.parent, 0) as mine:
-            held.append(mine)
-        return real(cache)
+    def at_the_rename(cache):
+        with pytest.raises(LockTimeout), TC.door(cache.parent, 0):
+            pass
+        real(cache)
 
-    monkeypatch.setattr(TC, "move_aside", moved)
-    assert TR.trim_cache(repo, cfg) == 100 and held == [False], "the lock is held for the move"
-    taken = []
-    monkeypatch.setattr(TC, "door", lambda root, wait: taken.append(root) or real_door(root, wait))
+    monkeypatch.setattr(TC, "set_aside", at_the_rename)
+    assert TR.trim_cache(repo, cfg) == 100
+    monkeypatch.setattr(TC, "door", lambda root, wait: asked.append(root) or real_door(root, wait))
     with TR.active(repo, cfg, "other"):
         scratch._claim_owner(tree)
-    assert taken == [TR.shared_root(repo, cfg)] and scratch.owner_marker(tree).exists()
+    assert asked == [TR.shared_root(repo, cfg)] and scratch.owner_marker(tree).exists()
 
 
 def test_a_test_run_without_a_marker_counts_while_it_changes(full):
@@ -131,50 +116,6 @@ def test_a_test_run_without_a_marker_counts_while_it_changes(full):
     assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
     cfg.ci.timeout_s = -1  # nothing is recent
     assert TR.trim_cache(repo, cfg) == 100 and not tool.exists()
-
-
-def test_a_trim_removes_nothing_another_one_may_still_give_back(full):
-    """Two trims at once: the one that is removing sees only what no run and no trim holds."""
-    from ddflow.services import tmpcache as TC
-
-    repo, cfg, tool = full
-    cache = TR.shared_root(repo, cfg) / "cache"
-    TC.move_aside(cache)
-    assert TC.given_up(cache) == []
-    TC.put_back(cache)
-    assert tool.exists() and [p.name for p in cache.iterdir()] == ["xdg"]
-    TC.move_aside(cache)
-    TC.give_up(cache)
-    assert [p.name for p in TC.given_up(cache)] == ["xdg"] and not tool.exists()
-
-
-def test_an_entry_that_will_not_move_is_said_and_nothing_is_lost(full, monkeypatch):
-    """A `TmpError`, as for any cache that cannot be emptied: a ci run reports it and does not crash."""
-    from ddflow.adapters import fs
-
-    repo, cfg, tool = full
-    other = TR.shared_root(repo, cfg) / "cache" / "a-first"
-    other.mkdir()
-    real = fs.LocalFs.replace_path
-
-    def busy(self, src, dst):
-        if Path(src).name == "xdg":
-            raise PermissionError(13, "Permission denied")
-        real(self, src, dst)
-
-    monkeypatch.setattr(fs.LocalFs, "replace_path", busy)
-    with pytest.raises(TR.TmpError, match="could not be emptied: Permission denied"):
-        TR.trim_cache(repo, cfg)
-    assert tool.exists() and other.is_dir(), "what had moved is back"
-
-
-def test_what_a_cut_short_trim_moved_comes_back_for_a_run(full):
-    from ddflow.services import tmpcache as TC
-
-    repo, cfg, tool = full
-    TC.move_aside(TR.shared_root(repo, cfg) / "cache")
-    _ci_run(repo, cfg, scratch.owner_line())
-    assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
 
 
 def test_a_folder_of_test_runs_that_cannot_be_listed_may_hold_one(full, monkeypatch):
@@ -192,11 +133,31 @@ def test_a_folder_of_test_runs_that_cannot_be_listed_may_hold_one(full, monkeypa
     assert TR.trim_cache(repo, cfg) == 0 and tool.exists()
 
 
-def test_what_a_cut_short_trim_left_aside_goes_with_the_next(full):
-    from ddflow.services import tmpcache as TC  # new with the fix: the others run without it
+@pytest.mark.parametrize("at", ["lock", "rename"])
+def test_a_cache_that_cannot_be_taken_is_said_and_stays_whole(full, monkeypatch, at):
+    """A `TmpError`, as for any cache that cannot be emptied: a ci run reports it and does not crash."""
+    from ddflow.services import tmpcache as TC
+
+    def denied(*_a):
+        raise PermissionError(13, "Permission denied")
 
     repo, cfg, tool = full
-    cache = TR.shared_root(repo, cfg) / "cache"
-    TC.move_aside(cache)
-    assert not tool.exists() and not TC.given_up(cache), "moved, and may still come back"
-    assert TR.trim_cache(repo, cfg) == 100 and not list(cache.iterdir())
+    monkeypatch.setattr(TC, "door" if at == "lock" else "set_aside", denied)
+    with pytest.raises(TR.TmpError, match="could not be emptied: Permission denied"):
+        TR.trim_cache(repo, cfg)
+    assert tool.exists()
+
+
+def test_what_a_cut_short_trim_left_goes_with_the_next_and_a_link_is_not_followed(full, tmp_path):
+    from ddflow.services import tmpcache as TC
+
+    repo, cfg, tool = full
+    root = TR.shared_root(repo, cfg)
+    TC.set_aside(root / "cache")
+    precious = tmp_path / "precious"
+    (precious / "kept").mkdir(parents=True)
+    (root / f"{TC._GONE}link").symlink_to(precious, target_is_directory=True)
+    _ci_run(repo, cfg, scratch.owner_line())  # nobody uses what is out of use
+    assert not tool.exists() and len(TC.out_of_use(root / "cache")) == 1
+    TR.trim_cache(repo, cfg)
+    assert TC.out_of_use(root / "cache") == [] and (precious / "kept").is_dir()

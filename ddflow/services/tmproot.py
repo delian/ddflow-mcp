@@ -20,7 +20,6 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 from __future__ import annotations
 
 import contextlib
-import errno
 import re
 import sys
 from collections.abc import Callable, Iterator
@@ -589,10 +588,6 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-#: errno of a directory another writer refilled (or replaced) while it was being removed.
-_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
-
-
 def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     return (
         f"{what} changed while it was measured ({got.skipped} entries vanished or "
@@ -618,33 +613,22 @@ def _cache_kept(cache: Path, held: int, since: float) -> str:
     )
 
 
-def _cache_moved(cache: Path, held: int, cfg: Config) -> str:
-    """Move the cache aside; why it is not ("" when it is). A ci run leaves its marker under the same
-    lock. A test run does not: one that began after the first look is found by the second and gets the
-    caches back."""
+def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
+    """Take the caches out of use; why they are not ("" when they are). A ci run leaves its marker under
+    the same lock."""
     # a run that changed nothing for as long as a whole ci may take has ended
     quiet_s = float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
-    since = CLOCK.wall() - quiet_s
-    with TC.door(cache.parent, float(cfg.lease.acquire_timeout_s)) as mine:
-        if not mine:
-            return (
-                "the temporary cache is past [tmp].cache_max_bytes; another command is emptying it"
-            )
-        try:
-            kept = _cache_kept(cache, held, since)
+    try:
+        with TC.door(cache.parent, float(cfg.lease.acquire_timeout_s)):
+            kept = _cache_kept(cache, held, CLOCK.wall() - quiet_s)
             if not kept:
-                TC.move_aside(cache)
-                kept = _cache_kept(cache, held, since)
-            if not kept:
-                TC.give_up(cache)
-        except OSError as exc:
-            TC.put_back(cache)
-            raise TmpError(
-                f"the temporary cache could not be emptied: {exc.strerror or exc}"
-            ) from exc
-        if kept:  # also what a trim that was cut short had moved: the run may need it
-            TC.put_back(cache)
-        return kept
+                TC.set_aside(cache)
+            return kept
+    except fsio.LockTimeout:
+        return "the temporary cache is past [tmp].cache_max_bytes; another command is at it now"
+    except OSError as exc:
+        why = exc.strerror or exc
+        raise TmpError(f"the temporary cache could not be emptied: {why}") from exc
 
 
 @contextlib.contextmanager
@@ -655,7 +639,9 @@ def before_the_caches_move() -> Iterator[None]:
         yield
         return
     path, _cap, _repo, cfg = _OPEN[-1]
-    with TC.door(path.parent, float(cfg.lease.acquire_timeout_s)):
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(OSError, fsio.LockTimeout):
+            held.enter_context(TC.door(path.parent, float(cfg.lease.acquire_timeout_s)))
         yield
 
 
@@ -677,27 +663,13 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
         raise TmpError(f"the temporary cache could not be measured: {got.error}")
     if got.skipped and warnings is not None:
         warnings.append(_race_warning(got))
-    if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
-        return 0
-    if kept := _cache_moved(cache, got.bytes, cfg):
-        (warnings if warnings is not None else []).append(kept)
-        return 0
-    hard: OSError | None = None
-    for child in TC.given_up(cache):
-        try:
-            IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
-                missing_ok=True
-            )
-        except FileNotFoundError:
-            continue  # another lane removed it first: the aim is reached
-        except OSError as exc:
-            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
-                hard = hard or exc
-            elif (
-                warnings is not None
-            ):  # a writer refilled it while it was emptied: trimmed next run
-                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
-    TC.sweep(cache)
+    freed = 0
+    if got.truncated or got.bytes > int(cfg.tmp.cache_max_bytes):
+        kept = _cache_taken(cache, got.bytes, cfg)
+        if kept and warnings is not None:
+            warnings.append(kept)
+        freed = 0 if kept else got.bytes
+    hard = TC.remove(cache, warnings)
     if hard is not None:  # after every child was tried, so one bad child never spares the rest
         raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
-    return got.bytes
+    return freed
