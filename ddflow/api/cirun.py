@@ -422,7 +422,7 @@ def run(
             **({"why": why} if why else {}),
         }
     if res.ok:
-        if full:  # the periodic full-suite pass a phase close reads (schedule.phase_full_suite)
+        if full and not in_ci_gate:  # the pass a phase close reads; in the gate, the gate's own
             record_count_cadence(
                 log,
                 st,
