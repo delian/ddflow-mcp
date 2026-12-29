@@ -206,38 +206,46 @@ def _author(where: Path, cfg: Config) -> str:
     return model
 
 
-def _only_author(where: Path, author: str, cfg: Config) -> bool:
-    """Is every model roborev asks first here the author's own? A backup is asked only when that one
-    could not answer, so another model there does not keep the author's from reviewing."""
+def _is_own(model: str, author: str, cfg: Config) -> bool:
+    return is_author_model(model, author, cfg.agent.families)
+
+
+def _told_by_name(agent: str, cfg: Config) -> bool:
+    """Is the agent's name enough to know who reviews (codex, claude)? A router's (kilo) is not: the model
+    it asks by default is its own setting."""
+    return bool(family_for(agent, cfg.agent.families) or family_name_of(agent, cfg.agent.families))
+
+
+def _cannot_count(where: Path, author: str, cfg: Config) -> str:
+    """Why a review started here could never clear the gate, "" when it may: the model roborev asks first
+    is the author's own, or is said nowhere. A backup is asked only when the first could not answer."""
     routes = ROUTES.configured(where) if author else ROUTES.Routes()
     models = routes.first or routes.models
-    return bool(models) and all(is_author_model(m, author, cfg.agent.families) for m in models)
+    if models and all(_is_own(m, author, cfg) for m in models):
+        return f"{author}, the author's own model, is the one roborev asks first here"
+    if not models and routes.agents and not any(_told_by_name(a, cfg) for a in routes.agents):
+        return f"no configuration says which model {', '.join(sorted(routes.agents))} reviews with"
+    return ""
 
 
 def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
     """``r``, or no verdict at all when the author's own model gave it, or may have: a job whose record
-    names only its agent ran one of the configured models, and which is not known."""
-    if not author or not r.reviewer or r.outcome == "unavailable":
+    does not say which model ran, where that is not known to be another's."""
+    if not author or r.outcome == "unavailable":
         return r
-    own = is_author_model(r.reviewer, author, cfg.agent.families)
     routes = ROUTES.configured(where)
+    unsaid = not r.reviewer or ROUTES._agent(r.reviewer) in routes.agents
     if routes.unread:  # what ran cannot be told from it, and the gate refuses the record for it
         why = f"the roborev configuration {routes.unread}, so who reviewed is not known"
-        return replace(r, outcome="unavailable", reason=why, reviewer="")
-    # an agent whose name is of a family (codex, claude) is told by it; for a router (kilo) with no
-    # model configured, its own default ran, and nothing says which that is
-    unsaid = ROUTES._agent(r.reviewer) in routes.agents and (
-        any(is_author_model(m, author, cfg.agent.families) for m in routes.models)
-        or not (routes.models or family_for(r.reviewer, cfg.agent.families))
-    )
-    if not own and not unsaid:
+    elif r.reviewer and _is_own(r.reviewer, author, cfg):
+        why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
+    elif unsaid and (
+        any(_is_own(m, author, cfg) for m in routes.models)
+        or not (routes.models or _told_by_name(r.reviewer, cfg))
+    ):
+        why = f"the job does not say which model reviewed; it may be the author's own: {_INSTEAD}"
+    else:
         return r
-    ran = (
-        f"{r.reviewer}, the author's own model"
-        if own
-        else f"{r.reviewer}, whose record names no model: it may be the author's own"
-    )
-    why = f"roborev reviewed with {ran}: {_INSTEAD}"
     return replace(r, outcome="unavailable", reason=why, reviewer="")
 
 
@@ -259,12 +267,8 @@ def run(where: Path, base: str, wait_s: int, author: str = "", cfg: Config | Non
             )
         job = _reusable_job(jobs, head, mb)
         if job is None:
-            if author and _only_author(where, author, cfg or Config()):
-                return Result(
-                    "unavailable",
-                    f"nothing was sent: {author}, the author's own model, is the one roborev asks first "
-                    f"here, and {_INSTEAD}",
-                )
+            if why := _cannot_count(where, author, cfg or Config()):
+                return Result("unavailable", f"nothing was sent: {why}, and {_INSTEAD}", sha=head)
             q = proc.capture([exe, "review", "--since", mb], cwd=where, timeout=RR._TIMEOUT_S)
             if q.error is not None or q.returncode != 0:
                 why = q.error or (q.stderr or q.stdout).strip()[-200:] or f"exit {q.returncode}"

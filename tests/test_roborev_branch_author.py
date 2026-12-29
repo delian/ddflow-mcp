@@ -66,7 +66,7 @@ def test_nor_where_another_model_is_only_the_backup(lane, capsys):
         ([SERVED, OTHER], SERVED, ("--job", "7")),
         ([SERVED], "", ("--job", "7")),  # its record names the agent and no model
         ([OTHER, SERVED], "", ("--job", "7")),  # which of the two ran is not known
-        ([], "", ()),  # a router's own default model
+        ([], "", ("--job", "7")),  # a router's own default model
     ],
 )
 def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
@@ -103,6 +103,18 @@ def test_a_configured_family_keeps_the_declared_model_that_is_of_it(
     said = capsys.readouterr().out
     assert (code, "nothing was sent" in said) == ((2, True) if own else (0, False)), said
     assert ("review --since" in calls) is not own
+
+
+def test_nothing_is_sent_where_no_one_says_which_model_a_router_asks(lane, capsys):
+    code, calls = lane([], "")
+    said = capsys.readouterr().out
+    assert code == 2 and "review --since" not in calls and "which model kilo reviews with" in said
+
+
+def test_a_job_that_names_nobody_is_no_verdict(lane, capsys, monkeypatch):
+    code, _calls = lane([], "", "--job", "7", agent="")
+    said = capsys.readouterr().out
+    assert code == 2 and "does not say which model" in said and "record: ddflow" not in said
 
 
 def test_an_agent_told_by_its_name_needs_no_configured_model(lane, capsys, monkeypatch):
