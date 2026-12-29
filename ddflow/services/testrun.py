@@ -335,18 +335,20 @@ def _tail(output: str, count: int) -> list[str]:
 
 
 def _section(body: list[str], name: str) -> int | None:
-    """pytest's header of this very test: `____ Class.test_a ____`. Where two files have the same
-    one, the section whose traceback names the file."""
+    """pytest's header of this very test: `____ Class.test_a ____`, or that of an error in its
+    setup or teardown. Where two files have the same one, the section whose traceback starts in
+    the file (the test's own frame comes first), else one that names it at all."""
     file, _, qualified = name.partition("::")
     title = re.escape((qualified or file).replace("::", "."))
-    header = re.compile(rf"^_{{3,}} {title} _{{3,}}")
+    header = re.compile(rf"^_{{3,}} (?:ERROR at (?:setup|teardown) of )?{title} _{{3,}}")
     heads = [i for i, line in enumerate(body) if header.match(line)]
     ends = [i for i, line in enumerate(body) if line.startswith(("___", "===", "---"))]
+    frames: dict[int, list[str]] = {}
     for at in heads:
         end = next((i for i in ends if i > at), len(body))
-        if any(line.startswith(f"{file}:") for line in body[at:end]):
-            return at
-    return next(iter(heads), None)
+        frames[at] = [m[1] for line in body[at:end] if (m := re.match(r"(\S+?):\d+:", line))]
+    own = [at for at in heads if frames[at][:1] == [file]]
+    return next(iter(own or [at for at in heads if file in frames[at]] or heads), None)
 
 
 def _where(body: list[str], name: str) -> int | None:

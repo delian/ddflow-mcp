@@ -293,3 +293,27 @@ def test_a_rerun_of_only_some_failures_says_so() -> None:
     why = "the failures of run r0, the first 100 of 150"
     run = T.Run("r1", "k", T.PASSED, "c", "c", "failed", why=why, passed=100)
     assert "the first 100 of 150" in T.headline(run)
+
+
+def test_show_takes_the_tests_own_section_not_one_that_only_calls_into_its_file() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ test_s ____\nin-a\na.py:7: in test_s\nb.py:12: AssertionError\n"
+        "____ test_s ____\nin-b\nb.py:3: AssertionError\n"
+    )
+    shown = T.details(cfg, run, out, ["b.py::test_s"])
+    assert "in-b" in shown and "in-a" not in shown
+
+
+def test_show_takes_the_section_of_a_setup_or_teardown_error() -> None:
+    cfg = Config.load()
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    for stage in ("setup", "teardown"):
+        out = (
+            f"==== ERRORS ====\n____ ERROR at {stage} of TestFoo.test_bar ____\n"
+            "x.py:5: RuntimeError\n=== short test summary info ===\n"
+            "ERROR x.py::TestFoo::test_bar - RuntimeError\n"
+        )
+        assert "x.py:5: RuntimeError" in T.details(cfg, run, out, ["x.py::TestFoo::test_bar"])
