@@ -24,6 +24,7 @@ from ddflow.services import ci as CI
 from ddflow.services import ci_scope as CS
 from ddflow.services.ci import runner
 from ddflow.services.ci import static_preflight as SP
+from ddflow.services.ci import suite_scope as SS
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.ci import tree_judge as TJ
 from ddflow.services.cmdrunner import CommandRunner
@@ -346,3 +347,43 @@ def test_no_check_starts_when_the_time_is_over(project, monkeypatch):  # noqa: F
     found = TJ.run_checks(run, [one, two], project, "", "", "x")
     assert len(asked) == 1 and found.outcome == TJ.UNAVAILABLE and "two" in found.why, found
     assert found.evidence["checks"] == {"one": TJ.PASSED, "two": TJ.UNAVAILABLE}
+
+
+@pytest.mark.parametrize("first", [[], [SIZE]], ids=["no first checks", "first checks"])
+def test_nothing_runs_where_the_run_may_not_be_uncontained(project, monkeypatch, first):  # noqa: F811
+    _branch(project, LONG)
+    refused = SS.ScopePlan("required", "", "no scope can be made here")
+    monkeypatch.setattr(SS, "plan", lambda *a, **k: refused)
+    monkeypatch.setattr(CommandRunner, "run", lambda *a, **k: pytest.fail("something ran"))
+    res = _ci(project, preflight=first)
+    assert (res.status, res.reason) == ("unavailable", "no scope can be made here"), res
+
+
+def test_they_run_in_a_scope_of_the_run_that_is_stopped_after(project, monkeypatch):  # noqa: F811
+    base = _git(project, "rev-parse", "HEAD")
+    real, units, stopped = CommandRunner.run, [], []
+
+    def run(self, command, **kw):
+        units.append(kw.pop("suite_scope", ""))
+        return real(self, command, **kw)
+
+    plan = SimpleNamespace(
+        refusal="",
+        next_unit=lambda: "ddflow-ci-first",
+        release=lambda name, control: stopped.append(name),
+        evidence=lambda: {"scope": "ddflow-ci-first"},
+    )
+    monkeypatch.setattr(SS, "plan", lambda *a, **k: plan)
+    monkeypatch.setattr(CommandRunner, "run", run)
+    said = _check(project, base=base)
+    assert units == stopped == ["ddflow-ci-first"]
+    assert said.evidence["suite_scope"] == {"scope": "ddflow-ci-first"}
+
+
+def test_a_run_with_every_test_file_spared_says_its_hooks_once(project):  # noqa: F811
+    _branch(project, {"tests/test_alone.py": "def test_a():\n    assert True\n"})
+    res = _ci(project, preflight=["tests/test_*.py"], tree_guards_command="")
+    assert res.ok and res.scope["preflight_s"] and "python -m pytest" not in res.output, res
+    said = [line for line in res.output.splitlines() if line.strip()]
+    assert said and len(said) == len(set(said)), res.output
+    assert [c.id for c in res.checks if "tests" in c.id], res.checks

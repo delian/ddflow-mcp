@@ -64,6 +64,7 @@ class Run:
     tick: Any  #: ``(renew the lease, every seconds)`` or None
     #: when all of it must be over, on the monotonic clock; 0: `[ci].timeout_s` for each check
     ends: float = 0.0
+    suite: Any = None  #: the plan of the scopes that contain the checks; None: the watcher
 
     def left(self) -> int:
         """The seconds the next command may take, one at least; ask `over` before it starts."""
@@ -164,7 +165,9 @@ def _command_failed(run: Run, check: TG.Check, output: str, found: Found) -> Non
         if base_tree is None:
             found.note(FAILED, f"{check.id} failed (the base could not be checked: {why})")
             return
-        scope, _last, said = RS.run_tree_checks(run.cfg, base_tree, [check], run.left(), run.tick)
+        scope, _last, said = RS.run_tree_checks(
+            run.cfg, base_tree, [check], run.left(), run.tick, run.suite
+        )
     same = scope.ok.get(check.id) is False and BS.digest_of(said) == BS.digest_of(output)
     if same and check.id not in scope.unran:
         found.already.append(check.id)
@@ -181,7 +184,9 @@ def run_checks(run: Run, checks, tree: Path, suite: str, landing: str, source: s
             states[check.id] = UNAVAILABLE
             found.note(UNAVAILABLE, f"{check.id} was not run: the time of the run is over")
             continue
-        scope, last, output = RS.run_tree_checks(run.cfg, tree, [check], run.left(), run.tick)
+        scope, last, output = RS.run_tree_checks(
+            run.cfg, tree, [check], run.left(), run.tick, run.suite
+        )
         found.output += output
         if scope.tree_tests is not None:
             tests = (tests or 0) + scope.tree_tests

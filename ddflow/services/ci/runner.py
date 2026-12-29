@@ -282,6 +282,9 @@ def _settled_result(
     """The settled `Result` of a run past its verdict: a timeout or a run that never started is its
     own Result, anything else is the command's Result, in both cases with the seconds it queued and
     the seconds the command itself ran."""
+    if isinstance(p, Result):  # refused before a command ran ([ci].suite_scope = required)
+        p.sha, p.waited_s = sha, waited
+        return p
     if (unfinished := _unfinished(p, cmd, sha, scope)) is not None:
         unfinished.waited_s = waited
         # A run that never started "ran for 0 s" would read as a finished run with no

@@ -27,6 +27,8 @@ from ...infra import worktree as W
 from .. import ci_scope as CS
 from ..flakes import failure_evidence
 from ..testselect import run_command
+from . import runner_stages as RS
+from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from . import tree_judge as TJ
 from .types import Result
@@ -85,8 +87,11 @@ def check(
         return Said(
             lines=(f"first checks: no test file matches [ci].preflight ({TJ.some(globs)})",)
         )
+    scopes = SUITE_SCOPE.plan(cfg, owner=RS._holder(tree, "HEAD"))
+    if scopes.refusal:  # the run is refused for it where its stages start, and nothing runs here
+        return Said()
     found = TJ.run_checks(
-        TJ.Run(repo, cfg, base, tick, CLOCK.monotonic() + budget if budget else 0.0),
+        TJ.Run(repo, cfg, base, tick, CLOCK.monotonic() + budget if budget else 0.0, scopes),
         [stage],
         tree,
         suite,
@@ -107,6 +112,7 @@ def check(
         "files": len(stage.files),
         "tests": found.evidence.get("tests"),
         "already_failing": found.already,
+        "suite_scope": scopes.evidence(),
     }
     return Said(
         stop=_stopped(found.why, stage) if found.new else "",
