@@ -61,8 +61,11 @@ def note(
 def edit(repo: Path, who: Callable[[], Any], call: Any, result: Any, dry_run: bool) -> Any:
     """``result`` of an edit guard for the tool ``call``, noted when it refuses the edit."""
     if result is not None and result.deny and not dry_run:
-        given = call.args or call.raw.get("tool_input") or {}
-        where = next((str(v) for k, v in given.items() if "path" in k.lower() and v), "")
-        shown = repo_rel(repo, where, strict=False) if where else ""
+        try:
+            given = call.args or call.raw.get("tool_input") or {}
+            where = next((str(v) for k, v in given.items() if "path" in k.lower() and v), "")
+            shown = repo_rel(repo, where, strict=False) if where else ""
+        except SOFT_ERRORS:  # a harness with another shape: the tool alone is noted
+            shown = ""
         note(repo, who, f"{call.tool} {shown}".strip(), result.deny)
     return result

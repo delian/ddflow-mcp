@@ -376,6 +376,17 @@ def test_an_edit_guards_answer_survives_a_caller_that_cannot_be_named(repo):
     assert RN.edit(repo, who, call, denied, False) is denied
 
 
+@pytest.mark.parametrize("args,raw", [({}, None), (["b.py"], {}), ("b.py", {})])
+def test_a_blocked_edit_whose_words_cannot_be_read_is_noted_by_its_tool(repo, args, raw):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import refusal_notes as RN
+
+    denied, call = NS(deny="outside the lease"), NS(args=args, raw=raw, tool="Write")
+    assert RN.edit(repo, lambda: NS(id=LANE), call, denied, False) is denied
+    assert [(r.agent, r.command) for r in _rows(repo)] == [(LANE, "Write")]
+
+
 def test_the_global_options_are_left_out_of_a_line_and_nothing_else():
     from ddflow.surfaces.cli_parser import _after, _typed
 
@@ -385,6 +396,9 @@ def test_the_global_options_are_left_out_of_a_line_and_nothing_else():
     broken = ["--json", "--repo", "--agent", "claude", "report", "T1"]  # --repo names nothing
     assert _typed(broken) == "ddflow --repo --agent claude report T1"
     assert _typed([]).strip() == "ddflow"
+    assert _typed(["--repo", "-x", "report"]) == "ddflow --repo -x report"
+    assert _after(["--repo", "-x", "report"], "--repo") == ""
+    assert _after(["--repo=/p", "nope"], "--repo") == "/p"
 
 
 def test_a_command_is_redacted_before_it_is_kept(repo):
@@ -458,8 +472,8 @@ def test_a_spawned_lanes_result_leads_with_ddflows_report(repo):
     assert "the worker's own words, not checked" in text
 
 
-def test_a_result_that_was_handed_no_report_says_so():
-    assert "no report from the records: none was asked for" in RS.text(_result())
+def test_a_result_without_a_report_and_without_a_reason_claims_no_reason():
+    assert "no report from the records: no reason was given" in RS.text(_result())
 
 
 def test_a_report_that_cannot_be_built_does_not_lose_the_result(repo, monkeypatch):

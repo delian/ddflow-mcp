@@ -134,6 +134,7 @@ class LocalRefusals:
         kept = self._rows()
         if kept is None or not self._missed.exists():
             return kept
+        # one byte is one row (`_miss`), so the size is their number
         return replace(kept, unread=kept.unread + self._missed.stat().st_size)
 
     def _rows(self) -> Kept | None:

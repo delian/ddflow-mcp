@@ -194,7 +194,7 @@ def text(res: Mapping[str, Any]) -> str:
     if res.get("report"):
         lines += ["report, written by ddflow from the records:", res["report"].rstrip()]
     else:
-        why = res.get("report_why") or "none was asked for"
+        why = res.get("report_why") or "no reason was given"
         lines.append(f"no report from the records: {why}")
     if res["final_message"]:
         cut = f" ({res['final_message_cut']} characters cut)" if res["final_message_cut"] else ""
