@@ -88,7 +88,7 @@ def _modules(tree: Path) -> dict[str, str]:
     for folder, below, files in FS.walk(tree):
         below[:] = [name for name in below if not name.startswith(".")]
         for name in files:
-            if name.endswith(".py"):
+            if name.endswith(".py") and (Path(folder) / name).is_file():
                 rel = (Path(folder) / name).relative_to(tree)
                 module = rel.parent if name == "__init__.py" else rel.with_suffix("")
                 found[rel.as_posix()] = ".".join(module.parts)

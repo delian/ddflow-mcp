@@ -102,6 +102,7 @@ def test_a_plugin_is_found_wherever_it_lies(tmp_path):
     (tmp_path / "tests" / "deep" / "mine.py").mkdir(
         parents=True
     )  # a folder of that name is no file
+    (tmp_path / "tests" / "lib" / "mine.py").symlink_to("gone.py")  # nor is a link to nothing
     placed = support_files(tmp_path, ["tests/test_f.py"], lambda rel: "tests/" in rel)
     assert placed == sorted(files)
 
