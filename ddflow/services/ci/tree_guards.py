@@ -80,10 +80,12 @@ def _globs(cfg: Config) -> list[str]:
     return [*(SHIPPED if AUTO in said else ()), *(g for g in said if g != AUTO)]
 
 
-def _matching(cfg: Config, tree: Path) -> dict[str, list[str]] | None:
-    """glob -> the test files of ``tree`` it names; None when git could not list the tree, which
-    is not a tree without guards."""
-    globs = _globs(cfg)
+def _matching(
+    cfg: Config, tree: Path, globs: list[str] | None = None
+) -> dict[str, list[str]] | None:
+    """glob -> the test files of ``tree`` it names (``globs``: `[ci].tree_guards`); None when git
+    could not list the tree, which is not a tree without guards."""
+    globs = _globs(cfg) if globs is None else globs
     if not globs:
         return {}
     tracked = G.paths(tree, "ls-files")
@@ -145,23 +147,38 @@ def _command_check(cfg: Config, command: str) -> Check:
 
 
 def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
-    found = _matching(cfg, tree)
+    return tests_check(cfg, tree, suite, _globs(cfg))
+
+
+def tests_check(
+    cfg: Config,
+    tree: Path,
+    suite: str,
+    globs: list[str],
+    *,
+    stage: str = TESTS,
+    label: str = "tree-guard tests",
+    setting: str = "[ci].tree_guards",
+) -> Check | None:
+    """The stage that runs the test files of ``tree`` that ``globs`` name, the value of
+    ``setting``; None when they name none."""
+    found = _matching(cfg, tree, globs)
     if found is None:
         why = "git could not list the files of the tree, so its guards are unknown"
-        return Check(TESTS, "tree-guard tests", problem=why, tests=True)
+        return Check(stage, label, problem=why, tests=True)
     guards = _named(found)
     if not guards:
         return None
     narrowed = run_command(suite, guards, tree, cfg) if suite else ""
     why = (
         f"the project's test command cannot be narrowed to {', '.join(guards[:3])}: run these "
-        "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
+        f"guards from [ci].tree_guards_command and take them out of {setting}"
     )
-    name = f"tree-guard tests ({len(guards)} files)"
+    name = f"{label} ({len(guards)} files)"
     command, problem = _runs_every_guard(cfg, narrowed, tree) if narrowed else ("", why)
     # never held by a whole suite: its selection, fail-fast and test paths decide what it really
     # ran, and its command line cannot prove one guard did, so the guards run as their own stage
-    return Check(TESTS, name, command, tuple(guards), problem, tests=True)
+    return Check(stage, name, command, tuple(guards), problem, tests=True)
 
 
 #: Options by which a test command runs no test at all.
