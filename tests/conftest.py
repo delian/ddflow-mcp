@@ -8,6 +8,7 @@ import time
 from contextvars import Context, ContextVar
 from pathlib import Path
 
+import _cli_server
 import _gitquiet
 import marked_ancestors_seam
 import pytest
@@ -41,6 +42,17 @@ os.environ["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_ceilings)
 # The suite-side owner watchdog (DX-ci-suite-owner-watchdog): registered for every session but
 # inert unless `ddflow ci run` handed it an owner pid and a deadline in the environment.
 pytest_plugins = ("ddflow.services.ci.owner_watchdog",)
+
+
+@pytest.fixture(autouse=True)
+def _real_processes_where_the_process_is_tested(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork server is not used by a test that is about the process (`_cli_server.REAL_PROCESS_FILES`)."""
+    if request.node.get_closest_marker("real_process") or _cli_server.real_process_file(
+        request.path.name
+    ):
+        monkeypatch.delenv(_cli_server.ENABLE_ENV, raising=False)
 
 
 def dedupe_sys_path(path: list[str]) -> int:
@@ -319,6 +331,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         "reads_shared_timings: may read the test durations of this machine from the real project",
+    )
+    config.addinivalue_line(
+        "markers", "real_process: `run_cli` starts a process even with the fork server on"
     )
 
 
