@@ -10,25 +10,26 @@ Ports and adapters: none needed. It imports this package's own modules, through 
 from __future__ import annotations
 
 import importlib
-import pkgutil
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 PACKAGE = __name__.partition(".")[0]
-#: What loading a module of ours can end in: a file that is missing, broken or for another version, a
-#: package it needs that is not installed, an entry point that exits.
-UNLOADABLE = (
-    ImportError, SyntaxError, NameError, AttributeError, TypeError, ValueError, LookupError,
-    OSError, RuntimeError, SystemExit,
-)  # fmt: skip
 
 
 def _modules() -> list[str]:
-    """Every module of the package but its entry points, which run when they are loaded."""
-    package = sys.modules[PACKAGE]
-    found = pkgutil.walk_packages(package.__path__, f"{PACKAGE}.", onerror=lambda _name: None)
-    return [m.name for m in found if not m.name.endswith("__main__")]
+    """Every module of the package but its entry points, by its file: no code runs to find them."""
+    top = Path(sys.modules[PACKAGE].__file__ or "").parent
+    found = []
+    for path in sorted(top.rglob("*.py")):
+        parts = path.relative_to(top).with_suffix("").parts
+        folders = [top.joinpath(*parts[:n]) for n in range(1, len(parts))]
+        if parts[-1] == "__main__" or not all((f / "__init__.py").is_file() for f in folders):
+            continue  # it runs when it is loaded; or a file of a folder that is no package
+        if name := ".".join(parts[:-1] if parts[-1] == "__init__" else parts):
+            found.append(f"{PACKAGE}.{name}")
+    return found
 
 
 def _silent(_line: str) -> None:
@@ -47,13 +48,13 @@ def load_rest(repo: Path, say: Callable[[str], None] | None = None) -> list[str]
     for name in _modules():
         if name in sys.modules:
             continue
-        try:
+        with suppress(Exception, SystemExit):  # however it is broken: the landing may repair it
             importlib.import_module(name)
-        except UNLOADABLE as exc:
+        if name not in sys.modules:
             sys.modules[name] = None  # type: ignore[assignment]  # an import of it fails from now on
             out.append(name)
             (say or _silent)(
-                f"NOTE: {name} could not be loaded before the landing ({type(exc).__name__}: {exc}) and "
-                "is left out: what follows the merge may end early. Run it again then"
+                f"NOTE: {name} could not be loaded before the landing and is left out: what follows "
+                "the merge may end early. Run it again then"
             )
     return out

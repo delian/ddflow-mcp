@@ -92,31 +92,47 @@ BROKEN = """
 import sys
 from pathlib import Path
 from ddflow.services import own_code as OC
-repo = Path(sys.argv[1])
-at = repo / "ddflow" / "services" / "eventcommit.py"
+repo, name, breaks = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+assert name not in sys.modules, "it is loaded already: this would test nothing"
+at = repo.joinpath(*name.split("."))
+at = at / "__init__.py" if at.is_dir() else at.with_suffix(".py")
 text = at.read_text()
-at.write_text("import ddflow.services.never_there\\n")
+at.write_text(breaks + "\\n")
 said = []
-out = OC.load_rest(repo, said.append)
+print("LEFT OUT", name in OC.load_rest(repo, said.append), any(name in line for line in said))
 at.write_text(text)  # the landing repairs it
-print("SAID", out, said)
 try:
-    import ddflow.services.eventcommit
+    __import__(name)
     print("the repaired file was loaded")
-except ImportError as exc:
-    print("STAYED OUT", exc)
+except ImportError:
+    print("it stayed out")
+print("others loaded", "ddflow.services.ci.static_preflight" in sys.modules)
 """
 
 
-def test_a_module_the_landing_repairs_is_not_loaded_from_it(_copy, tmp_path):
-    """It is of the other version, however it loads. The merge goes on: it may be the repair."""
+@pytest.mark.parametrize("name", ["ddflow.services.eventcommit", "ddflow.services.swarm"])
+@pytest.mark.parametrize(
+    "breaks", ["import ddflow.services.never_there", "raise Exception('x')", "raise SystemExit(3)"]
+)
+def test_a_module_the_landing_repairs_is_not_loaded_from_it(_copy, tmp_path, name, breaks):
+    """However it is broken, and a package too: the merge goes on, it may be the repair."""
     repo = tmp_path / "repo"
     shutil.copytree(_copy, repo)
-    done = _run(BROKEN, repo)
+    done = _run(BROKEN, repo, name, breaks)
     assert done.returncode == 0, done.stderr[-800:]
-    assert "STAYED OUT" in done.stdout and "was loaded" not in done.stdout, done.stdout
-    said = done.stdout.partition("SAID ")[2].splitlines()[0]
-    assert "ddflow.services.eventcommit" in said and "never_there" in said
+    assert done.stdout.splitlines()[-3:] == [
+        "LEFT OUT True True", "it stayed out", "others loaded True",
+    ], done.stdout  # fmt: skip
+
+
+def test_every_module_is_found_without_running_one():
+    import pkgutil
+
+    import ddflow
+
+    walked = pkgutil.walk_packages(ddflow.__path__, "ddflow.")
+    known = {m.name for m in walked if not m.name.endswith("__main__")}
+    assert set(_own_code()._modules()) == known
 
 
 def test_the_merge_says_what_it_could_not_load_and_lands(project, monkeypatch):  # noqa: F811
