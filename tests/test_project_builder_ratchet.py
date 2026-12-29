@@ -8,8 +8,11 @@ run the verb itself, lists itself there under `[about_installing]` with the reas
 
 The count reads the source: a literal verb given to a CLI runner (`run_cli(repo, "init")`),
 to `run_setup`/`run_cli_each`, or in a literal ddflow command line (a list, or the string a
-command-running call is given). What a comparison or an `assert*` call holds is data. A verb that arrives through
-a variable, or a call of the Python function behind the verb, is not seen.
+command-running call is given). What a comparison or an assertion method of `unittest` or `mock`
+holds is data. Not seen: a runner given such a method's exact name; and a verb that arrives through
+a variable, a call of the Python function behind the verb, and a shell text whose words only a
+shell would separate or unquote (`cd p && ddflow init`, `ddflow "init"`): a string is split at
+blank space.
 
 GOVERNS: tests/**
 """
@@ -18,6 +21,8 @@ from __future__ import annotations
 
 import ast
 import tomllib
+import unittest
+import unittest.mock
 from pathlib import Path
 
 import pytest
@@ -35,8 +40,21 @@ _EACH = frozenset({"run_setup", "run_cli_each"})
 #: The calls, besides the runner helpers, that run a command line given as one string (or split
 #: it into one). Any other call's string is just text.
 _COMMANDS = frozenset(
-    {"system", "popen", "Popen", "call", "check_call", "check_output", "getoutput", "split"}
+    {
+        "system", "popen", "Popen", "call", "check_call", "check_output", "getoutput",
+        "getstatusoutput", "split",
+    }
+)  # fmt: skip
+#: `unittest`'s and `mock`'s own assertion methods, by their exact names: any other name that
+#: starts with "assert" runs what it is given.
+_ASSERTS = frozenset(
+    name
+    for held in (unittest.TestCase, unittest.mock.AsyncMock)
+    for name in dir(held)
+    if name.startswith("assert")
 )
+#: The keywords that name a command line (`subprocess.run(args=...)`, `getoutput(cmd=...)`).
+_COMMAND_KEYWORDS = frozenset({"args", "cmd", "command"})
 
 
 def _text(node: ast.AST) -> str | None:
@@ -100,7 +118,9 @@ def _call_installs(call: ast.Call, name: str) -> bool:
         )
     # A whole command line as one string: the first argument of a call that runs or splits one,
     # or what is split. Later arguments are values, not command lines.
-    lines = call.args[:1] if name in _COMMANDS or _runs_ddflow(name) else []
+    lines = []
+    if name in _COMMANDS or _runs_ddflow(name):
+        lines = [*call.args[:1], *(k.value for k in call.keywords if k.arg in _COMMAND_KEYWORDS)]
     if name == "split" and isinstance(call.func, ast.Attribute):
         lines.append(call.func.value)
     if any(_verb((_text(line) or "").split()) in _VERBS for line in lines):
@@ -111,8 +131,6 @@ def _call_installs(call: ast.Call, name: str) -> bool:
 
 def installs(source: str) -> bool:
     """Does this source install a ddflow project itself?"""
-    if not any(verb in source for verb in _VERBS):
-        return False  # most files: not worth parsing
     # Each node with whether it is compared data: a literal there is what a test expects,
     # not a command it runs. A call there still runs.
     pending: list[tuple[ast.AST, bool]] = [(ast.parse(source), False)]
@@ -123,7 +141,7 @@ def installs(source: str) -> bool:
         elif isinstance(node, ast.Call):
             f = node.func
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-            asserting = name.startswith("assert")
+            asserting = name in _ASSERTS
             split_as_data = data and name == "split"
             if not (asserting or split_as_data or _is_mock_call(node)) and _call_installs(
                 node, name
@@ -167,6 +185,15 @@ def installs(source: str) -> bool:
         'assert subprocess.run(["ddflow", "init"]).returncode == 0',
         'self.assertEqual(run_cli(repo, "adopt")[0], 0)',
         'self.assertEqual(subprocess.call(["ddflow", "init"]), 0)',
+        'subprocess.run(args="ddflow init", shell=True)',
+        'subprocess.getstatusoutput(cmd="ddflow init")',
+        'os.system("dd" "flow in" "it")',
+        'os.system("ddflow init >&2")',
+        'assert_called_run = subprocess.run\nassert_called_run(["ddflow", "init"])',
+        'assertRun = subprocess.run\nassertRun(["ddflow", "init"])',
+        'subprocess.getstatusoutput("ddflow init")',
+        'subprocess.run(["ddflow", "in" "it"])',
+        'assert_run = subprocess.run\nassert_run(["ddflow", "init"])',
     ],
 )
 def test_installing_is_counted(source):
@@ -190,6 +217,15 @@ def test_installing_is_counted(source):
         'run_cli(repo, "task", "add", "T1", "--title", "ddflow init")',
         'say(repo, "ddflow init")',
         're.compile("ddflow init")',
+        'subprocess.run("echo ddflow init", shell=True)',
+        "subprocess.run('git commit -m \"x && ddflow init\"', shell=True)",
+        'runner.assert_called_with(["ddflow", "init"])',
+        'os.system("echo > ddflow init")',
+        "os.system(\"echo 'ok\\nddflow init'\")",
+        'os.system("echo \' ; ddflow init")',
+        'os.system("true  # ; ddflow init")',
+        "subprocess.run('echo \"|\" ddflow init', shell=True)",
+        'subprocess.run(["echo", ";", "ddflow", "init"])',
         'runner.assert_has_calls([mock.call("ddflow init")])',
         'expected = [mock.call(["ddflow", "init"], cwd=repo)]',
         'path.write_text("ddflow init")',
