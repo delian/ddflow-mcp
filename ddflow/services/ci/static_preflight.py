@@ -19,9 +19,12 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...infra import worktree as W
+from .. import ci_scope as CS
 from ..testselect import run_command
 from . import tree_guards as TG
 from . import tree_judge as TJ
+from .types import Result
 
 #: The stage id, in the evidence and in what a failure names.
 STAGE = "preflight"
@@ -70,6 +73,24 @@ def check(repo: Path, cfg: Config, tree: Path, *, sha: str, base: str, tick: Any
         done=frozenset(stage.files) if clean else frozenset(),
         evidence=evidence,
     )
+
+
+def settle(
+    repo: Path, cfg: Config, tree: Path, sha: str, base: str, cmd: str, scope: Any, tick: Any
+) -> Result | None:
+    """The first checks as a step of `runner.run`: the run ended by one that fails newly; else None,
+    with what they said added to ``scope``'s why (the line the gate records) and the files that
+    passed taken out of its stages."""
+    said = check(repo, cfg, tree, sha=sha, base=W.rev(repo, base) or base, tick=tick)
+    if said.stop:
+        ended = {"scope": STAGE, "why": said.stop, "sha": sha, STAGE: said.evidence}
+        return Result(
+            "failed", command=cmd, sha=sha, merged_with=base, reason=said.stop, scope=ended
+        )
+    if scope is not None:
+        scope.why += "".join(f"; {line}" for line in said.lines)
+        spare(cfg, tree, scope, CS.tests_entry(tree) or cfg.ci.command, said.done)
+    return None
 
 
 def _stopped(why: str, stage: TG.Check) -> str:

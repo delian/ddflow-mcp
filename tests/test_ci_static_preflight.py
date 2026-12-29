@@ -10,6 +10,8 @@ import pytest
 from test_tree_guards import (  # noqa: F401 -- `project` is a fixture
     SIZE,
     SIZE_GUARD,
+    _branch,
+    _ci,
     _git,
     _write,
     project,
@@ -137,3 +139,39 @@ def test_a_stage_is_left_as_it_is_when_nothing_or_all_of_it_passed(project, done
 
 def test_a_whole_suite_run_has_no_stage_to_spare(project):  # noqa: F811
     SP.spare(_cfg(project, SIZE), project, None, "pytest", frozenset({SIZE}))
+
+
+# --- through `ddflow ci run` -----------------------------------------------------------------------
+
+
+RED = "def test_a():\n    raise AssertionError('a selected test ran')\n"
+
+
+def _names(res) -> str:
+    return res.reason + res.output
+
+
+def test_an_over_long_file_ends_ci_before_any_selected_test(project):  # noqa: F811
+    _branch(project, {**LONG, "tests/test_mod.py": RED})
+    res = _ci(project, preflight=[SIZE])
+    assert res.status == "failed" and SIZE in res.reason and "no other test ran" in res.reason
+    assert "a selected test ran" not in _names(res)
+    assert res.scope["preflight"]["outcome"] == "failed"
+    late = _ci(project, preflight=[])
+    assert "a selected test ran" in _names(late), "without them it ran, and said so afterwards"
+
+
+def test_the_same_failure_on_the_base_does_not_stop_ci(project):  # noqa: F811
+    _write(project, LONG)
+    _branch(project, {"tests/test_mod.py": RED})
+    res = _ci(project, preflight=[SIZE])
+    assert "a selected test ran" in _names(res)
+    assert "already failing on the base" in res.scope["why"] and SIZE in res.scope["why"]
+
+
+def test_a_clean_run_runs_each_file_once(project):  # noqa: F811
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    plain, first = _ci(project, preflight=[]), _ci(project, preflight=[SIZE])
+    assert plain.ok and first.ok, first.output
+    assert SIZE in plain.output and SIZE not in first.output.replace("[ci].preflight", "")
+    assert first.scope["tree_guards"]["digest"] == plain.scope["tree_guards"]["digest"]

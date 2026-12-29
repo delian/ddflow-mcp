@@ -26,6 +26,7 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
+from . import static_preflight as SP
 from . import tree_guards as TG
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -340,13 +341,12 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
         return planned
 
     def merged(tree):
-        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
-            return Result("failed", command=cmd, sha=sha, reason=stale)
-        return plan(tree)
+        planned = plan(tree)
+        return _ends_early(repo, cfg, tree, sha, base, override, tick, *planned) or planned
 
     def without_slot(tree, cmd, scope):
-        if stale := _stale_pins(tree, cfg, base, custom=override, repo=repo):
-            return Result("failed", command=cmd, sha=sha, reason=stale)
+        if ended := _ends_early(repo, cfg, tree, sha, base, override, tick, cmd, scope):
+            return ended
         p, out_prefix, waited, elapsed = _run_locked(
             cfg,
             holder,
@@ -537,6 +537,13 @@ def _stale_pins(
         f"pins stale after merging {base or 'the base'}: re-record them ({names}) with "
         "`ddflow pins regenerate`, commit, and run ci again"
     )
+
+
+def _ends_early(repo, cfg, tree, sha, base, custom, tick, cmd, scope):
+    """What ends the run before a stage of it starts, or None. A custom command runs as written."""
+    if stale := _stale_pins(tree, cfg, base, custom=custom, repo=repo):
+        return Result("failed", command=cmd, sha=sha, reason=stale)
+    return None if custom else SP.settle(repo, cfg, tree, sha, base, cmd, scope, tick)
 
 
 def _default_on_the_diff(
