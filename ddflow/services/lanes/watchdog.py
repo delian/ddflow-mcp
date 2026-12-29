@@ -6,7 +6,10 @@ time, and prints nothing meanwhile. The supervisor therefore stops a lane that h
 The end record also keeps what was pending then (``pending``), so a hung model request can be told from a
 long foreground command.
 
-The verdict is a pure function of three numbers (the start, the last event, now); ``run`` is the one
+A lane that hangs at STARTUP (``[lanes].run_start_s``) is stopped much sooner: nothing at all was
+observed since the start (`lanes.startup`).
+
+The verdict is a pure function of a few numbers (the start, the last event, now); ``run`` is the one
 small loop that asks it on a timer and calls the stop it is given. Nothing here signals a process."""
 
 from __future__ import annotations
@@ -34,6 +37,8 @@ class Watchdog:
     last: float = field(default=-1.0)
     heard: str = ""  #: the newest stream event (`label`), "" before the first
     heard_at: float = 0.0
+    start_s: float = 0.0  #: the startup limit (0 = off), judged only while nothing was observed
+    seen: bool = False  #: something was observed since the start: the startup limit is over
 
     def __post_init__(self) -> None:
         if self.last < 0:
@@ -44,13 +49,20 @@ class Watchdog:
         touch without one (a busy probe) is not remembered as the last thing heard."""
         self.last = now
         if what:
-            self.heard, self.heard_at = what, now
+            self.heard, self.heard_at, self.seen = what, now, True
 
-    def verdict(self, now: float) -> str:
+    def starting(self, now: float) -> bool:
+        """Past the startup limit with nothing observed yet."""
+        return bool(self.start_s) and not self.seen and now - self.start > self.start_s
+
+    def verdict(self, now: float, hold_start: bool = False) -> str:
         """ "" while the lane is inside its bounds, ``wall`` past the total time (events do not help),
-        else ``idle`` past the silence bound."""
+        ``start`` past the startup limit with nothing observed (unless ``hold_start``: it cannot be
+        told that nothing happens), else ``idle`` past the silence bound."""
         if self.wall_s and now - self.start > self.wall_s:
             return "wall"
+        if not hold_start and self.starting(now):
+            return "start"
         if self.idle_s and now - self.last > self.idle_s:
             return "idle"
         return ""
@@ -58,6 +70,11 @@ class Watchdog:
 
 def detail(kind: str, bound_s: float) -> str:
     """The sentence the end record keeps for a verdict."""
+    if kind == "start":
+        return (
+            f"the lane hung at startup: no stream event, hook call or open connection within "
+            f"{bound_s:g} s (lanes.run_start_s)"
+        )
     if kind == "wall":
         return f"the lane ran past its wall bound of {bound_s:g} s (lanes.run_wall_s)"
     return f"the lane was silent for more than {bound_s:g} s (lanes.run_idle_s)"
@@ -110,6 +127,7 @@ def run(
     done: threading.Event,
     every_s: float = 1.0,
     busy: Callable[[], bool] | None = None,
+    probe: Callable[[], str] | None = None,
 ) -> None:
     """Ask the verdict every ``every_s`` seconds until ``done`` is set; on the first verdict call
     ``stop(kind)`` once and return.
@@ -117,12 +135,20 @@ def run(
     ``busy`` says the lane is blocked in a registered run of its own item (a gate, a ci run, a review): that
     is activity, not silence, so the silence clock restarts at every tick while it holds (the bound
     counts from the run's end, not from the last probe). It never lifts the
-    wall bound, and the run itself is bounded by its expected duration (``running.in_flight``)."""
+    wall bound, and the run itself is bounded by its expected duration (``running.in_flight``).
+
+    ``probe`` (`lanes.startup.Probe`) is asked once the startup limit has passed: ``seen`` ends that
+    limit for good, ``busy`` holds it for this tick."""
     while not done.wait(every_s):
         t = now()
-        if busy is not None and wd.idle_s and busy():
+        hold = False
+        if busy is not None and (wd.idle_s or wd.start_s) and busy():
             wd.touch(t)
-        kind = wd.verdict(t)
+            hold = True
+        if not hold and probe is not None and wd.starting(t):
+            got = probe()
+            wd.seen, hold = got == "seen", got != "quiet"
+        kind = wd.verdict(t, hold_start=hold)
         if kind:
             stop(kind)
             return

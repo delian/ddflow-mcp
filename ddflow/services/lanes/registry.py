@@ -31,6 +31,8 @@ EVENTS_SUFFIX = ".events.jsonl"
 #: ``<lane>.stop``: a stop asked for while the supervisor was still starting (it has no pid to
 #: signal yet); the supervisor reads it once its signal handler is in place.
 STOP_SUFFIX = ".stop"
+#: ``<lane>.hang-<n>.txt``: the evidence of one hang at startup (`lanes.startup`).
+HANG_INFIX = ".hang-"
 #: Registry files read at most (a listing never walks an unbounded directory).
 MAX_ENTRIES = 500
 #: Most bytes of one registry file read (a bigger file is not ours: it reads as missing).
@@ -308,6 +310,7 @@ def _remove_lane(repo: Path | str, e: Entry, d: Path) -> bool:
                 events_path(repo, e.lane),
                 stop_path(repo, e.lane),
                 Path(e.log) if e.log else None,
+                *directory(repo).glob(f"{e.lane}{HANG_INFIX}*"),
             ):
                 if p is not None and _inside(p, d):
                     p.unlink(missing_ok=True)
