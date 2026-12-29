@@ -38,15 +38,6 @@ _VIEWS: contextvars.ContextVar[dict[Path, _View] | None] = contextvars.ContextVa
 )
 
 
-def _listed_at(directory: Path) -> tuple[int, int]:
-    """When an entry of the folder was last added or removed; an append to one changes nothing."""
-    try:
-        st = directory.stat()
-    except OSError:
-        return (0, 0)
-    return (st.st_mtime_ns, st.st_ctime_ns)
-
-
 class _View:
     """One read of a log, the State folded from it, and where each shard ended."""
 
@@ -63,7 +54,6 @@ class _View:
         self.as_folded: list[tuple[Any, dict[str, Any]]] = []
 
     def _read(self, log: EventLog, kept: bool) -> None:
-        listed = _listed_at(log.dir)
         self.cursor: Cursor = capture(log.dir)
         #: of a view kept between commands: what it consumed of each shard, to be found unchanged;
         #: None when it is not to be kept
@@ -72,7 +62,7 @@ class _View:
             with contextlib.suppress(FileNotFoundError):  # a shard went: the read leaves it out too
                 self.digests = prefix_digests(log.dir, self.cursor)
         self.events = log.read_all()
-        if self.digests is not None and not self._read_what_was_hashed(log, listed):
+        if self.digests is not None and not self._read_what_was_hashed(log):
             self.digests = None  # good for this command only
 
     def catch_up(self, log: EventLog) -> bool:
@@ -95,14 +85,14 @@ class _View:
         self.seen.update(e.id for e in tail)
         return True
 
-    def _read_what_was_hashed(self, log: EventLog, listed: tuple[int, int]) -> bool:
-        """Whether the whole read held no line but those the digests cover: nothing was written
-        since the ends were noted, no shard ends in a line without its newline, and none came and
-        went meanwhile (the folder is as it was ``listed``)."""
+    def _read_what_was_hashed(self, log: EventLog) -> bool:
+        """Whether the whole read held no line but those the digests cover: it took these shards and
+        no other (one can come and go meanwhile), nothing was written since their ends were noted,
+        and none ends in a line without its newline."""
         return (
-            capture(log.dir) == self.cursor
+            log.read_shards == self.cursor.keys()
+            and capture(log.dir) == self.cursor
             and all(seen.end == seen.sig[0] for seen in self.cursor.values())
-            and _listed_at(log.dir) == listed
         )
 
     def _prefixes_hold(self, log: EventLog, now: Cursor) -> bool:

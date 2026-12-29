@@ -330,7 +330,7 @@ ddflow/infra/log/_memo.py
 ddflow/infra/log/_parse.py
   40311ba8a4fe356a
 ddflow/infra/log/_read.py
-  aecf1c9c2f022fec
+  ffb0bd9cb629c04d
 ddflow/infra/log/_read_verified.py
   60ba99fcc590d3bf
 ddflow/infra/log/_skew.py

@@ -7,7 +7,9 @@ append of any process is taken in, anything else means the log is read whole aga
 from __future__ import annotations
 
 import json
+import os
 import threading
+from pathlib import Path
 
 import pytest
 from _templates import installed_project
@@ -312,6 +314,15 @@ def test_a_shard_that_came_and_went_while_the_log_was_read_leaves_nothing(projec
         finally:
             passing.shard.unlink()
 
+    # a file system that counts whole seconds, or two: no time tells of it
+    stat = Path.stat
+    monkeypatch.setattr(
+        Path,
+        "stat",
+        lambda p, **kw: (
+            os.stat_result((*stat(p, **kw)[:7], 0, 0, 0)) if p == log.dir else stat(p, **kw)
+        ),
+    )
     monkeypatch.setattr(EventLog, "read_all", meanwhile)
     with resident.scope():
         logview.view_state(log)
