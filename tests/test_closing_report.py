@@ -366,12 +366,17 @@ def _tool(repo: Path, name: str, **args) -> dict:
     ],
 )
 def test_a_tool_call_that_never_ran_is_noted_too(repo, name, args, told):
+    from ddflow.config import Config
+    from ddflow.services import identity as ID
+
+    bad = args.get("as_agent")
     out = _tool(repo, name, **args)
     assert out["_meta"]["exit"] == 1 and out["isError"], out
     (row,) = _rows(repo)
     assert row.command.startswith(name) and told in row.command + row.reason
     assert row.outcome == AS.FAILED and "as_agent" not in row.command
-    assert row.agent == "lane-b" or args.get("as_agent")
+    # a name that cannot be used is not taken over: the call counts as the connection's own agent
+    assert row.agent == (ID.resolve(repo, Config.load(repo), "").id if bad else "lane-b")
 
 
 def test_a_document_that_tells_of_problems_is_an_answer(repo):
