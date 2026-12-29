@@ -335,8 +335,9 @@ def details(cfg: Config, run: Run, output: str, ids: list[str]) -> str:
     body = output.rstrip().splitlines()
     missing = False
     for name in ids:
-        short = name.split("::")[-1]
-        at = next((i for i, line in enumerate(body) if short in line), None)
+        # The whole name: `test_a` must not stop at the output of `test_ab`.
+        short = re.compile(rf"(?<!\w){re.escape(name.split('::')[-1])}(?![\w\[])")
+        at = next((i for i, line in enumerate(body) if short.search(line)), None)
         if at is not None:
             lines += [f"--- {name}", *body[at : at + cfg.test.tail_lines * 2]]
         else:

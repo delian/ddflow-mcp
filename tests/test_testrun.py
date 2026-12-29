@@ -228,3 +228,14 @@ def test_go_and_declared_runners_name_and_narrow(repo: Path, kind: str) -> None:
     code, out, err = run_cli(repo, "tests", "--failed")
     assert code == 1, out + err
     assert name in (repo / "ran.txt").read_text().splitlines()[-1].replace("\\", "")
+
+
+def test_show_does_not_take_a_longer_name_for_the_asked_one() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = "t.py::test_ab FAILED here-ab\nt.py::test_a FAILED here-a\n"
+    text = T.details(cfg, run, out, ["t.py::test_a"])
+    assert "here-ab" not in text and "here-a" in text
+    one = "t.py::test_u[10] FAILED ten\nt.py::test_u[1] FAILED one\n"
+    assert " ten" not in T.details(cfg, run, one, ["t.py::test_u[1]"])
