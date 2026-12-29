@@ -41,6 +41,7 @@ class Routes:
     agents: set[str] = field(default_factory=set)
     models: set[str] = field(default_factory=set)
     first: set[str] = field(default_factory=set)  #: the models no key calls a backup: asked first
+    first_agents: set[str] = field(default_factory=set)  #: the agents no key calls a backup
     unread: str = ""  #: why a configuration that exists could not be read
 
     def shown(self) -> str:
@@ -92,6 +93,8 @@ def configured(where: Path) -> Routes:
         for kind, value, backup in _named(table):
             if kind == "agent":
                 out.agents.add(_agent(value))
+                if not backup:
+                    out.first_agents.add(_agent(value))
             else:
                 out.models.add(value.lower())
                 if not backup:

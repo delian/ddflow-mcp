@@ -25,11 +25,13 @@ def lane(tmp_path, monkeypatch):
     monkeypatch.setenv("DDFLOW_AGENT", "lane-1")
     sessions.start(EventLog(repo, "lane-1"), Config(), model=MINE)
 
-    def review(configured: list[str], ran: str, *more: str, agent: str = "kilo") -> tuple[int, str]:
+    def review(
+        configured: list[str], ran: str, *more: str, agent: str = "kilo", extra: str = ""
+    ) -> tuple[int, str]:
         lines = [
             f'{k} = "{m}"' for k, m in zip(("model", "backup_model"), configured, strict=False)
         ]
-        text = "\n".join([f'agent = "{agent}"', *lines]) + "\n"
+        text = "\n".join([f'agent = "{agent}"', *lines, extra]) + "\n"
         (repo / ".roborev.toml").write_text(text, encoding="utf-8")
         monkeypatch.setenv("FAKE_AGENT", agent)
         monkeypatch.setenv("FAKE_MODEL", ran)
@@ -127,6 +129,18 @@ def test_an_unreadable_configuration_tells_nobody_who_reviewed(lane, capsys):
     code, _calls = lane(['broken" = '], "", "--job", "7")
     said = capsys.readouterr().out
     assert code == 2 and "could not be read" in said and "record: ddflow" not in said, said
+
+
+@pytest.mark.parametrize(
+    "backup",
+    ['backup_agent = "codex"', f'backup_agent = "codex"\nbackup_model = "{OTHER}"'],
+    ids=["agent", "agent-and-model"],
+)
+def test_what_a_backup_is_does_not_say_what_the_first_agent_asks(lane, capsys, backup):
+    code, calls = lane([], "", extra=backup)
+    said = capsys.readouterr().out
+    assert code == 2 and "review --since" not in calls, calls
+    assert "no configuration says which model kilo reviews with" in said, said
 
 
 def test_nothing_is_sent_while_the_configuration_cannot_be_read(lane, capsys):
