@@ -53,7 +53,7 @@ def _lessons(cfg, store, st, query: str, count: int) -> list[AB.Lesson]:
         rule = LS.snippet(ls, cfg.lessons.snippet_chars)
         rec = st.lessons.get(lesson_id)
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
-        text = f"**{ls.get('title', '')}** — {rule}"
+        text = f"**{PV.lesson_title(ls)}** — {rule}"
         lessons.append(AB.Lesson(lesson_id, "- " + PV.fence("lesson", lesson_id, text, origin)))
     return lessons
 

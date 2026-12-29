@@ -481,6 +481,13 @@ on one gate's record, so with several gates they run per gate; so does a pair wh
 gate is out of rounds, is served by other reviewers than the first, or is not one of the two
 review lenses.
 
+A change that touches a **high-risk file** is never combined, however small it is: each gate gets a
+review of its own. `review.risk_globs` names those files; by default they are the ones that guard,
+enforce or approve, hooks, leases, merges and gates. The old and the new name of a renamed file
+both count, and so does a deleted file. When both gates are out of rounds, such a change needs two
+approvals, one for each gate. An empty list makes no file high-risk; an agent's change of the list
+needs a person's approval.
+
 **Delta re-reviews, on request.** `--delta` (MCP `delta=true`), or `review.delta_default =
 true` for every plain re-review, is for a diff too large to send twice. Once a gate has a
 recorded review that reviewed the whole diff, a delta reviews only the commits
@@ -507,6 +514,7 @@ every re-review a full round with the previous findings. Knobs, changeable at ev
 | `review.max_rounds` | `2` | review rounds (full and delta) per gate per item; `0` = unlimited |
 | `review.on_exceed` | `"refuse"` | `"warn"` runs the round and says the budget is spent |
 | `review.combined_under_lines` | `150` | changed lines under which `--gate rubber_duck,critic` is ONE review recorded for both; `0` = never |
+| `review.risk_globs` | (long: see `ddflow config --explain`) | high-risk files: a change that touches one gets a review of its own for each gate |
 | `review.delta_default` | `false` | `true` = a review of a gate with a recorded review is a delta; `false` = a full re-review with the previous findings |
 
 ```sh
