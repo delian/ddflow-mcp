@@ -1160,6 +1160,7 @@ dx_priority = 8
 bug_priority = 10
 dx_tags = ["dx"]
 dx_id_prefix = "DX-"
+blocked_after_s = 600
 resources = []
 repos = []
 
