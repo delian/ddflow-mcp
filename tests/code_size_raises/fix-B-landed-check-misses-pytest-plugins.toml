@@ -1,0 +1,2 @@
+bytes = 2997
+reason = "the landed check carries pytest plugins and tells a broken-off run from a failed test"

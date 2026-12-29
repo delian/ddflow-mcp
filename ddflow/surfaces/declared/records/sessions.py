@@ -363,7 +363,14 @@ COMMANDS: tuple[Command, ...] = (
         ),
         payload=("session",),
         params=(
-            Param("session", help="Session id.", cli_help="", positional=True),
+            Param(
+                "session",
+                help="Session ID (default: latest open).",
+                cli_help="the session id; omitted: your latest open session",
+                positional=True,
+                nargs="?",
+                default="",
+            ),
             Param("summary", help="What this session achieved.", cli_help="", default=""),
         ),
     ),

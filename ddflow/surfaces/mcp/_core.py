@@ -210,6 +210,7 @@ _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings
 _OPTIONAL_KEYS_BY_COMMAND = {
     "complete": ("release", "override_by", "deferred_covered"),
     "phase_complete": ("release",),
+    "session_end": ("events_committed", "events_note", "dirty_files"),
 }
 
 
