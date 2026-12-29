@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _templates import installed_project
 from conftest import run_cli
 from test_bug_regression_verified import FAILS_FIRST, OK, REFUSED, _commit
 from test_landed_later_test import TEST, _fix_then, _write
@@ -64,8 +65,7 @@ def test_a_run_that_broke_off_before_the_fix_is_no_failure_there(repo):
     its parent, whether or not the test would fail there. This one would not."""
     passes_always = "def test_f():\n    assert True\n"
     plugin = "try:\n    import newer\nexcept ImportError:\n    raise SystemExit(1)\n"
-    code, out, err = run_cli(repo, "init")
-    assert code == OK, out + err
+    installed_project(repo)
     run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
     run_cli(repo, "bug", "found", "--id", "B1", "--summary", "f returns 1")
     _commit(repo, "before")
