@@ -73,7 +73,7 @@ def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
 ):
     code, _calls = lane(configured, ran, *more)
     said = capsys.readouterr().out
-    assert code == 2 and "standards: unavailable" in said and "author's own model" in said, said
+    assert code == 2 and "standards: unavailable" in said and "the author's own" in said, said
     assert "record: ddflow gate record" not in said and "Review for job 7" in said
 
 
