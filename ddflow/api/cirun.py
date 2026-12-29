@@ -252,12 +252,12 @@ def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -
         data["corrections"] = {"ruff": ruff, **ready}
 
 
-def _marker_lines(data: dict, res, cfg=None) -> None:
-    """The scope, run and details lines a ci gate reads from the printed output."""
+def _marker_lines(data: dict, res, cfg=None, full=False) -> None:
+    """The lines a ci gate reads from the printed output."""
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
-        data["run_line"] = CM.run_line(res.run)
+        data["run_line"] = CM.run_line({**res.run, "full_pass": full and res.ok})
     cap = cfg.ci.details_max_chars if cfg is not None else CM.DETAILS_MAX_CHARS
     if line := CM.details_line((res.failures or {}).get("failed_details"), cap):
         data["details_line"] = line
@@ -411,7 +411,7 @@ def run(
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
-    _marker_lines(data, res, cfg)
+    _marker_lines(data, res, cfg, full)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
     if records:
         why = _record_gate(repo, item, res, agent, called_from, data)
@@ -422,7 +422,7 @@ def run(
             **({"why": why} if why else {}),
         }
     if res.ok:
-        if full and not in_ci_gate:  # the pass a phase close reads; in the gate, the gate's own
+        if full and not in_ci_gate:  # a phase close reads it
             record_count_cadence(
                 log,
                 st,

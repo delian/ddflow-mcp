@@ -381,7 +381,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     result, reason, _anon = _anonymous_standards(gate, result, reason, ev, "", False, cfg, it)
     measured = (log, cfg, repo, it, gate, result)  # what `record_measured` is told first
     R.record_measured(*measured, evidence=ev, reason=reason, gates=gates, forced=forced)
-    _record_full_pass(log, gdef, item, result, ev)
+    _record_full_pass(log, gate, item, result, ev)
     if result == "partial" and ((ev.get("baseline") or {}).get("auto") or {}).get("accepted"):
         notify_auto(repo, agent, item, gate)
     return result, ev, reason

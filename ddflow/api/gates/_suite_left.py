@@ -32,17 +32,20 @@ def _announce_whole_suite(gdef, scope, say: Callable[[str], None]) -> None:
         say(f"ddflow gate run {gdef.id}: starting the WHOLE suite ({why}): {gdef.command}")
 
 
-def _record_full_pass(log, gdef, item: str, result: str, ev: dict[str, Any]) -> None:
-    """The whole-suite pass a phase close reads (`schedule.phase_full_suite`), when the ci gate that asked
-    for it passed. The run inside the gate may not record it: in a worktree of ddflow itself that is
-    the branch's own, unreviewed ddflow, which writes nothing in the real project and lost a run of two
-    hours over it (B-gate-ci-full-pass-refused-in-ddflow-worktree). The words of the command prove
-    nothing: what counts is the run's own record, a named commit and a scope that is no selection (the
-    whole suite, or the command `--full` was given with)."""
+#: Marks of a result that was taken over, not run now (`resultcache.hit_evidence`, `inflight`).
+_TAKEN = ("cached", "shared")
+
+
+def _record_full_pass(log, gate: str, item: str, result: str, ev: dict[str, Any]) -> None:
+    """The whole-suite pass a phase close reads (`schedule.phase_full_suite`), for the `ci run --full` that
+    passed inside this ci gate and says so in its record (``full_pass``). It may not record it: in a
+    worktree of ddflow itself it is the branch's own, unreviewed ddflow, which writes nothing in the real
+    project and lost a run of two hours over it (B-gate-ci-full-pass-refused-in-ddflow-worktree). A
+    result taken from an earlier or another run (`_TAKEN`) ran nothing now and is no new pass."""
     run = ev.get("ci_run") or {}
-    asked = gdef.id == "ci" and CI_FULL.search(gdef.command or "")
-    whole = run.get("scope") in ("full", "command") and run.get("tested_sha")
-    if not asked or result != "passed" or not whole:
+    if gate != "ci" or result != "passed" or run.get("full_pass") is not True:
+        return
+    if not run.get("tested_sha") or any(ev.get(k) for k in _TAKEN):
         return
     note = {"note": f"gate run {item} ci --full", "sha": str(run["tested_sha"])}
     record_count_cadence(
