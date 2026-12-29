@@ -11,6 +11,7 @@ dispatch (`STAGES`); wake-up delivery and bound moments register theirs the same
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -68,17 +69,46 @@ def triggers_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
 ST.STAGES.register(triggers_stage, "triggers")
 
 
+def _notice(repo: Path, what: str) -> str:
+    """What to tell the caller of a command about ``what`` `DR.start_if_due` did: "" unless it started a
+    run, which the command did not ask for."""
+    if not what.startswith("started"):
+        return ""
+    log = Path(repo) / ".ddflow" / "local" / DR.RUN_LOG
+    return (
+        f"the scheduled whole-suite run was due and this command {what}. It runs in the "
+        f"background, output in {log}. DDFLOW_SCHEDULER_TICK=off keeps "
+        "the scheduler's tick from starting it."
+    )
+
+
+#: The automatic calls that may start the whole-suite run: what changed main, never a read
+#: (operator, Q57a9ffb8ff: "Only merges, completions, commands").
+STARTERS = ("merge", "complete")
+
+
+def _may_start(repo: Path, via: str) -> bool:
+    return via in STARTERS and DR.own_checkout(repo)
+
+
+def _tell(repo: Path, what: str) -> None:
+    if told := _notice(repo, what):
+        sys.stderr.write(f"ddflow: {told}\n")
+
+
 def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     """Start the deferred whole-suite run when one is due and the suite slot is idle: the tick of
-    brief, session start, merge and complete (CI-main-deferred-full). Quiet when nothing awaits."""
-    if env.dry_run:
+    merge and complete, or the one asked for (CI-main-deferred-full). Quiet when nothing awaits, when
+    the tick is a read's (brief, session start), and when the automatic tick is of a checkout no merge
+    of which awaits it (a scratch copy, a clone)."""
+    if env.dry_run or not (env.force or _may_start(env.repo, env.via)):
         return
     try:
         if not DR.store_for(env.repo).requests():
             return
-        rep.stages["deferred"] = DR.start_if_due(
-            env.repo, env.cfg, now=rep.now, idle=DR.suite_idle(env.cfg)
-        )
+        idle = DR.suite_idle(env.cfg)
+        rep.stages["deferred"] = DR.start_if_due(env.repo, env.cfg, now=rep.now, idle=idle)
+        _tell(env.repo, rep.stages["deferred"])  # here: the command may not wait for the tick's end
     except ST.NONFATAL as exc:  # a tick never raises
         ST.SF.raise_if_fatal(exc)
         rep.notes.append(f"deferred run: {exc}")
@@ -109,12 +139,12 @@ def schedule_tick(
     return O.nothing("schedule.tick", "nothing is due", **data)
 
 
-def _worth_ticking(repo: Path, cfg: Config, st: State) -> bool:
+def _worth_ticking(repo: Path, cfg: Config, st: State, via: str) -> bool:
     return (
         _has_triggers(repo)
         or (Path(repo) / _watch.WATCHES_DIR).is_dir()
         or ST.pending(repo, cfg, st, CLOCK.wall())
-        or bool(DR.store_for(repo).requests())
+        or (via in STARTERS and bool(DR.store_for(repo).requests()))
     )
 
 
@@ -129,7 +159,8 @@ def lazy(
     """The automatic call: tick if `[scheduler].tick = lazy`, a tick could do something and this
     machine's throttle allows it (never on a ``dry_run``). Never raises; a caller that holds its (log, config, state) passes
     them so nothing is folded again: the tick then judges from that load whether anything is due,
-    without changing it, and reads the log only to act."""
+    without changing it, and reads the log only to act. A whole-suite run it started is
+    said on stderr."""
     try:
         if dry_run or not (Path(repo) / ".ddflow").is_dir():
             return
@@ -139,7 +170,7 @@ def lazy(
             return
         for name in AUTOMATIC:  # each starts its own work detached and never raises
             AUTOMATIC[name](Path(repo), cfg, st, log)
-        if not _worth_ticking(Path(repo), cfg, st):
+        if not _worth_ticking(Path(repo), cfg, st, via):
             return
         events = events_of(st)
         held = None if events is None else ST.Loaded(log, st, events)
@@ -160,7 +191,7 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
-        DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall())  # not held back by the tick's budget
+        if _may_start(repo, via):  # not held back by the tick's budget
+            _tell(repo, DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall()))
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
-        return

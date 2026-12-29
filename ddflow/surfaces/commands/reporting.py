@@ -82,6 +82,13 @@ def _waiting_lines(r) -> list[str]:
     return ["", "Waiting for files:", *(f"  [w] {w}" for w in r["waiting"])]
 
 
+def _blocked_lane_lines(r) -> list[str]:
+    """Lanes ddflow's records show blocked (`services.lane_blocked`)."""
+    if not r.get("blocked_lanes"):
+        return []
+    return ["", "Blocked lanes (waiting):", *(f"  [w] {b}" for b in r["blocked_lanes"])]
+
+
 def _stranded_lines(r) -> list[str]:
     """Removed items whose lease is still live, in this clone or another (B71dedb76d2)."""
     return (
@@ -137,6 +144,7 @@ def _queue_lines(r) -> list[str]:
             held = f"  — {t.lease.holder}{_taken(r, t.id)}" if t.lease else ""
             out.append(f"  [~] {t.id:<12} {t.title}{held}")
     out += _contested_lines(r)
+    out += _blocked_lane_lines(r)
     out += _waiting_lines(r)
     out += _yield_lines(r)
     out += _health_lines(r)
