@@ -20,6 +20,8 @@ import re
 import sys
 from functools import cache
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from ddflow.config import Config
 
@@ -187,7 +189,9 @@ def dead_knobs(keys: list[str] | None = None, src: str | list[str] | None = None
             # the tree is matched in any file (`_unique_aliases`).
             for section in {aliases.get(owner), unique.get(owner)} - {None}:
                 read.add((section, name))
-    return [key for key in keys if tuple(key.split(".", 1)) not in read]
+    deep = [key for key in keys if key.count(".") != 1]
+    assert not deep, f"this scan knows `section.knob` only; teach it these: {deep}"
+    return [key for key in keys if tuple(key.split(".")) not in read]
 
 
 def test_no_knob_is_dead():
@@ -253,6 +257,11 @@ def test_the_detector_can_still_see():
     ]
     # ...and one that is present must not be.
     assert dead_knobs(["lease.ttl_s"], "x = cfg.lease.ttl_s") == []
+
+
+def test_a_name_the_scan_does_not_know_is_refused_not_called_dead():
+    with pytest.raises(AssertionError, match=r"lease\.limits\.min_ttl"):
+        dead_knobs(["lease.limits.min_ttl"], "cfg.lease.limits.min_ttl")
 
 
 def test_the_alias_map_is_built_once_not_once_per_key(monkeypatch):
