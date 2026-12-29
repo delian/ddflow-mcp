@@ -421,7 +421,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_tests",
         summary="the tests your change reaches, and a parallel command to run them (exit 2 = none)",
         description=(
-            "AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly or one step removed, tests named after it, a changed conftest's or data file's), each with why, and a command running them IN PARALLEL. Run it; do not reason about which matter. Never a pass: the WHOLE suite still runs before merge. `item`: diff that item's worktree. Exit 2: no test reaches the change."
+            "AFTER EACH CHANGE: `run` the tests your change reaches; without it, list them and their command. Never a pass: the whole suite runs before merge."
         ),
         params=(
             Param(
@@ -451,26 +451,26 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "run",
                 type="boolean",
-                help="Run them and answer briefly.",
+                help="Run them.",
                 default=False,
                 cli_help="run the tests the change reaches (else the configured command) and print only the failures",
             ),
             Param(
                 "failed",
                 type="boolean",
-                help="Rerun only the last failures.",
+                help="Rerun the failures.",
                 default=False,
                 cli_help="rerun only the tests that failed in the last run, with their output",
             ),
             Param(
                 "show",
-                help="A stored run's detail.",
+                help="A run's detail.",
                 default="",
                 cli_help="a run id: print its stored failures and output, running nothing",
             ),
             Param(
                 "ids",
-                help="With `show`: these tests.",
+                help="`show`: which tests.",
                 default="",
                 cli_help="with --show: the test ids whose output to print, comma-separated",
             ),
