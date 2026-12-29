@@ -67,6 +67,7 @@ def test_nor_where_another_model_is_only_the_backup(lane, capsys):
         ([SERVED], "", ("--job", "7")),  # its record names the agent and no model
         ([OTHER, SERVED], "", ("--job", "7")),  # which of the two ran is not known
         ([], "", ("--job", "7")),  # a router's own default model
+        ([OTHER], "", ("--job", "7")),  # what is configured now is not what an older job ran
     ],
 )
 def test_a_review_the_authors_model_ran_is_shown_and_never_offered(
@@ -126,6 +127,14 @@ def test_an_unreadable_configuration_tells_nobody_who_reviewed(lane, capsys):
     code, _calls = lane(['broken" = '], "", "--job", "7")
     said = capsys.readouterr().out
     assert code == 2 and "could not be read" in said and "record: ddflow" not in said, said
+
+
+def test_nothing_is_sent_while_the_configuration_cannot_be_read(lane, capsys):
+    """Its result would count for nothing: who reviewed could not be told."""
+    code, calls = lane(['broken" = '], OTHER)
+    said = capsys.readouterr().out
+    assert code == 2 and "review --since" not in calls, calls
+    assert "nothing was sent" in said and "could not be read" in said, said
 
 
 def test_a_review_that_exists_is_collected_whatever_is_configured_now(lane, capsys, monkeypatch):

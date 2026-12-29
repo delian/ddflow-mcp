@@ -220,6 +220,8 @@ def _cannot_count(where: Path, author: str, cfg: Config) -> str:
     """Why a review started here could never clear the gate, "" when it may: the model roborev asks first
     is the author's own, or is said nowhere. A backup is asked only when the first could not answer."""
     routes = ROUTES.configured(where) if author else ROUTES.Routes()
+    if routes.unread:
+        return f"the roborev configuration {routes.unread}, so who reviews could not be told"
     models = routes.first or routes.models
     if models and all(_is_own(m, author, cfg) for m in models):
         return f"{author}, the author's own model, is the one roborev asks first here"
@@ -241,7 +243,7 @@ def _not_own(r: Result, where: Path, author: str, cfg: Config) -> Result:
         why = f"roborev reviewed with {r.reviewer}, the author's own model: {_INSTEAD}"
     elif unsaid and (
         any(_is_own(m, author, cfg) for m in routes.models)
-        or not (routes.models or _told_by_name(r.reviewer, cfg))
+        or not _told_by_name(r.reviewer, cfg)  # the configuration of now is no proof of then
     ):
         why = f"the job does not say which model reviewed; it may be the author's own: {_INSTEAD}"
     else:
