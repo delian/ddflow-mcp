@@ -20,7 +20,7 @@ from .. import workers as WK
 from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
-from ..gates.pycache_warm import _warm_for_ci_tree
+from ..gates.pycache_warm import _ci_cache_held, _filled_by_the_tests
 from . import conditions as CD
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
@@ -55,7 +55,8 @@ def stage_env(cfg: Config) -> dict[str, str]:
     keeps the ones a project's tests want to see; a name no knob reads is the project's own."""
     keep = set(getattr(cfg.ci, "keep_env", ()))  # a bare test double has no such field
     own = own_setting_names()
-    return {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
+    env = {k: v for k, v in child_env(cfg, ci=True).items() if k in keep or k not in own}
+    return _filled_by_the_tests(env)
 
 
 def _killed(p) -> bool:
@@ -150,7 +151,6 @@ def _execute(
             0.0,
         )
     CD.note(scope, tree)  # the load before anything runs, the warm-up included
-    warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
         if holding_suite
@@ -169,7 +169,8 @@ def _execute(
             env_extra,
             suite,
         )
-    return p, (f"ci: {warmed}\n" if warmed else "") + before, spent
+    CD.note_cache(scope, _ci_cache_held(stage_env(cfg)))
+    return p, before, spent
 
 
 def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite is the scope decision
