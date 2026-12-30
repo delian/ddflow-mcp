@@ -117,12 +117,14 @@ def main(argv: list[str] | None = None) -> int:
         read = importlib.import_module("ddflow.surfaces.cli_parser").read(typed)
         if isinstance(read, int):
             return read
-        light_start.full()
-        cli = importlib.import_module("ddflow.surfaces.cli")
         oneshot = importlib.import_module("ddflow.surfaces.oneshot")
         oneshot.own_process()
-        begun = True
-        code = cli.main(typed, parser=read)
+        code = importlib.import_module("ddflow.surfaces.light_run").run(typed, read)
+        if code is None:
+            light_start.full()
+            cli = importlib.import_module("ddflow.surfaces.cli")
+            begun = True
+            code = cli.main(typed, parser=read)
     except (ImportError, SyntaxError, AttributeError, TypeError) as exc:
         if (told := _two_versions(exc, typed, began, begun)) is None:
             raise
