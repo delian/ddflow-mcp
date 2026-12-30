@@ -42,13 +42,13 @@ def test_only_free_text_entries_are_cut_to_the_knob():
     assert out[4].endswith("…") and out[7].endswith("…")
 
 
-def test_the_full_report_is_unchanged_and_the_agent_brief_points_at_brief(repo):
+def test_the_full_report_is_unchanged_and_the_agent_brief_points_at_it(repo):
     _land(repo)
     full = run_cli(repo, "report", "T1")[1]
     assert "## Gates" in full
     run_cli(repo, "task", "add", "T2", "--title", "x", "--globs", "b.py")
     text = run_cli(repo, "brief", "--for-agent", "w1", "T2")[1]
-    assert "ddflow report T2 --agent w1 --brief" in text
+    assert "`ddflow report T2`" in text and "--brief" not in text
 
 
 def test_an_unmerged_item_reports_not_merged_and_ids_are_never_cut():
