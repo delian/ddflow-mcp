@@ -13,6 +13,7 @@ from typing import Any
 
 from ..core.handlers.asks import APPROVAL, PENDING, asks_of, status
 from . import refusals as RF
+from . import refusals_open as RO
 from .approvals.question import record_of
 
 #: What the log cannot hold, whatever was recorded: said in every report, so its silence on them is
@@ -53,7 +54,10 @@ def history(events: Iterable[Any], item_id: str, chars: int) -> dict[str, list[d
                         "reviewer": str(r.get("reviewer") or "?"),
                         "reason": str(r.get("reason") or "")[:chars],
                     }
-                    for r in proof.get("review_degraded") or ()
+                    for r in (
+                        *(proof.get("review_degraded") or ()),
+                        *(proof.get("review_unanswered") or ()),
+                    )
                     if isinstance(r, dict)
                 ],
             }
@@ -104,23 +108,15 @@ def silent(gates: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(rows))
 
 
-def counted(lines: Iterable[str]) -> list[str]:
-    """Each line once, in order, with how often it came."""
-    return [f"{x} ({n} times)" if n > 1 else x for x, n in Counter(lines).items()]
-
-
-def refused(repo: Any, start: str, inside: Callable[[str, str], bool]) -> tuple[list[str], str]:
-    """(what ddflow refused of the lane, what is missing of it). ``inside`` says which time and
-    agent are of its run, which began at ``start``; the second is "" when the store was kept for all
-    of the run, else how much of it nobody can tell."""
+def refused(repo: Any, events: Any, start: str, inside: RO.Inside) -> tuple[list[RO.Refused], str]:
+    """(what was refused of the lane, what is missing of it). ``inside`` says which time and agent
+    are of its run, which began at ``start``; the second is "" when the store was kept for all of the
+    run, else how much of it nobody can tell."""
+    guards = RO.of_guards(events, inside)
     kept = RF.store(repo).read()
     if kept is None:
-        return [], NOT_KEPT.format(since="were not recorded here")
-    rows = [
-        f"{r.outcome.capitalize()} `{r.command}`" + (f": {r.reason}" if r.reason else "")
-        for r in kept.rows
-        if inside(r.at, r.agent)
-    ]
+        return RO.settled(guards, events, inside), NOT_KEPT.format(since="were not recorded here")
+    rows = RO.settled([*guards, *RO.of_ddflow(kept.rows, inside)], events, inside)
     gaps = []
     if start and kept.since > start:
         older = f" ({kept.dropped} older ones, of any agent, were dropped)" if kept.dropped else ""
@@ -128,6 +124,29 @@ def refused(repo: Any, start: str, inside: Callable[[str, str], bool]) -> tuple[
     if kept.unread:
         gaps.append(f"are listed but for {kept.unread} row(s) that cannot be read")
     return rows, NOT_KEPT.format(since=" and ".join(gaps)) if gaps else ""
+
+
+def tell(rows: Iterable[RO.Refused]) -> list[str]:
+    """Each refusal with its id, what settled it and how often it came."""
+    out = []
+    for r in rows:
+        often = f" ({r.times} times)" if r.times > 1 else ""
+        out.append(f"{r.said}{often} [{r.id}, {r.settled or 'not settled'}]")
+    return out
+
+
+def not_settled(rows: Iterable[RO.Refused]) -> list[str]:
+    return [f"refusal {r.id} was not settled by the lane" for r in rows if not r.settled]
+
+
+def number(rows: list[RO.Refused]) -> str:
+    """What a report that goes into the log says of the refusals kept on the machine."""
+    here = [r for r in rows if r.kept_here]
+    if not here:
+        return ""
+    many, still = sum(r.times for r in here), sum(r.times for r in here if not r.settled)
+    ends = f", {still} not settled" if still else ""
+    return f"{many} command(s) that ddflow refused{ends}: {ON_THE_MACHINE}"
 
 
 def approvals(st: Any, item_id: str, inside: Callable[[str, str], bool]) -> list[str]:

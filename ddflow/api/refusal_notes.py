@@ -7,7 +7,9 @@ forbidden-commands hook refused is not noted again: that hook records it itself.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +24,26 @@ from ..services.session_note_report import SOFT_ERRORS
 
 #: The most characters of a command and of a reason that are kept.
 CHARS = 400
+#: The commands with which a lane ends an item or itself.
+ENDINGS = frozenset({"stop", "session end", "complete"})
 
-__all__ = ["CHARS", "FAILED", "REFUSED", "edit", "keep", "note"]
+__all__ = ["CHARS", "ENDINGS", "FAILED", "REFUSED", "at_the_end", "edit", "keep", "note"]
 
 
 def keep(root: Path) -> None:
     """From the first command on in ``root``, no row means that nothing was refused."""
     RF.store(root).begin()
+
+
+def at_the_end(root: Path, agent: str, command: str) -> str:
+    """What to say after ``command`` went well: the ask about refusals that no record settles when it
+    is one of `ENDINGS`, else "". Loaded only then: every command starts through this module. A
+    courtesy: whatever goes wrong with it, the command went well."""
+    if command not in ENDINGS:
+        return ""
+    with contextlib.suppress(Exception):  # an error of the search index has a class of its own
+        return import_module("ddflow.api.refusal_ask").ask(root, agent)
+    return ""
 
 
 def _why(said: str) -> str:
