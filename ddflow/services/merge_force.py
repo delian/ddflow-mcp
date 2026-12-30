@@ -22,6 +22,7 @@ from . import gates as G
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
+from .completion import owed_checks as OW
 
 VERB = "merge.force"
 #: The merge gate is the one this very merge records, so it is never "unmet" by the merge.
@@ -87,7 +88,7 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
         for g in v.unmet_gates
         if g != _SELF and GA.person_only(it, g, cfg)
     }
-    owed = CM.unsettled_checks(st, cfg, item, repo, cfg.gates.merge_blocked_by_failed, cache=memo)
+    owed = OW.unsettled_checks(st, cfg, item, repo, cfg.gates.merge_blocked_by_failed, cache=memo)
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,

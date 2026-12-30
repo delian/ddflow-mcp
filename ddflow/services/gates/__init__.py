@@ -286,6 +286,7 @@ from .skip_followup import (  # noqa: F401
 from .stale_head import (  # noqa: F401
     fresh_gates,
     moved_since,
+    rerun_gates,
     stale_gate_blockers,
     tested_head,
 )

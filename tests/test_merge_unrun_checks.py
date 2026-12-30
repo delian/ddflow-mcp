@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _templates import installed_project
 from conftest import run_cli
 from helpers import git as _git
 
@@ -28,7 +29,7 @@ def _the_shipped_default(monkeypatch):
 
 def _setup(repo: Path, *, merge: str = "", gates: str = "", file: str = "x.py") -> None:
     """T1, claimed by `bot`, with one commit on its branch."""
-    run_cli(repo, "init")
+    installed_project(repo)
     (repo / ".ddflow" / "config.toml").write_text(
         f"[gates]\ntask_pipeline = {PIPELINE}\n{gates}\n[merge]\n{merge}\n"
     )
