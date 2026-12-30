@@ -17,6 +17,7 @@ from conftest import run_cli
 from ddflow.adapters import proc, procscan
 from ddflow.api import cleanup_tmp as CT
 from ddflow.api import operations as A
+from ddflow.api._base import _load
 from ddflow.config import Config
 from ddflow.services import tmpleft as TL
 from ddflow.services import tmproot as TR
@@ -128,9 +129,10 @@ def test_when_nobody_can_say_which_lanes_live_everything_stays(root):
     def live() -> dict[str, str]:
         raise SW.CannotTell("the process table cannot be read")
 
-    got = _sweep(root, apply=True, live=live)
-    assert run.exists() and not got.removed
-    assert "the process table cannot be read" in _whys(got)
+    for apply in (False, True):
+        got = _sweep(root, apply=apply, live=live)
+        assert run.exists() and not got.removed and not got.lanes[0].goes
+        assert "the process table cannot be read" in _whys(got)
 
 
 @needs_proc
@@ -276,6 +278,17 @@ def test_the_callers_lane_a_lease_holder_and_one_that_wrote_lately_are_live(repo
     runs = {n: _run(root, TR.lane_name(n)) for n in ("me", "holder", odd, "old")}
     said = A.cleanup(repo, tmp=True, apply=True, agent="me")
     assert {n for n, r in runs.items() if r.exists()} == {"me", "holder", odd}, said.data
+
+
+@needs_proc
+def test_a_lease_alone_makes_its_holder_live(repo):
+    """No other sign of life: the holder wrote nothing for longer than the quiet time."""
+    _root(repo)
+    run_cli(repo, "task", "add", "T1", "--title", "a", "--globs", "a.py", agent="holder")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="holder")[0] == 0
+    _log, cfg, st = _load(repo, "me")
+    live = SW.live_lanes(repo, cfg, st, [], "me", quiet_after_s=DAY)
+    assert "lease on T1" in live["holder"] and set(live) == {"me", "holder"}
 
 
 @needs_proc
