@@ -217,12 +217,64 @@ def test_a_removal_cut_short_is_finished_by_the_next_pass(root, monkeypatch):
 
 
 @needs_proc
-def test_what_there_is_no_time_to_look_through_is_said_to_be_unmeasured(root):
-    known, unknown = _run(root, "a-marked"), _run(root, "b-unmarked", mark=None)
-    got = _sweep(root, limit_s=-1.0)
+def test_a_folder_that_only_begins_like_a_half_removed_one_stays(root):
+    _run(root, "old")
+    notes = root / "old" / f"{SW.GONE}notes"
+    notes.mkdir()
+    (notes / "mine").write_text("a lane's own file", encoding="utf-8")
+    got = _sweep(root, apply=True)
+    assert (notes / "mine").exists() and got.removed == ["old/pytest-of-me/pytest-0"]
+
+
+@needs_proc
+def test_a_folder_too_wide_to_list_in_time_is_said_not_to_be_looked_through(root, monkeypatch):
+    """The listing itself is under the limit, not only what is looked through after it."""
+    for n in range(40):
+        _run(root, "wide", f"pytest-{n}")
+    at = [0.0]
+
+    class Clock:
+        wall = staticmethod(TR.CLOCK.wall)
+
+        @staticmethod
+        def monotonic() -> float:
+            at[0] += 1.0
+            return at[0]
+
+    monkeypatch.setattr(SW, "CLOCK", Clock)
+    for apply in (False, True):
+        got = _sweep(root, apply=apply, limit_s=20.0)
+        assert not got.whole and not got.removed and "not looked through" in _whys(got)
+    assert len(list(root.glob("wide/pytest-of-me/*"))) == 40
+
+
+@needs_proc
+def test_what_could_not_be_removed_is_left_for_the_next_pass(root, monkeypatch):
+    run = _run(root, "old")
+    monkeypatch.setattr(SW, "remove", lambda *_a: False)
+    got = _sweep(root, apply=True)
+    assert run.exists() and got.lanes[0].goes == ["pytest-of-me/pytest-0"]
+    assert TL.NOT_REMOVED in _whys(got)
+
+
+@needs_proc
+def test_what_there_is_no_time_to_look_through_is_said_to_be_unmeasured(root, monkeypatch):
+    known, unknown = _run(root, "b-marked"), _run(root, "a-unmarked", mark=None)
+    asked = [0.0]
+
+    class Clock:
+        """Time for the listings, none for what is looked through after them."""
+
+        wall = staticmethod(TR.CLOCK.wall)
+        monotonic = staticmethod(lambda: asked[0])
+
+    monkeypatch.setattr(SW, "CLOCK", Clock)
+    real = TL.look
+    monkeypatch.setattr(TL, "look", lambda *a: asked.__setitem__(0, 99.0) or real(*a))
+    got = _sweep(root)
     by = {lane.lane: lane for lane in got.lanes}
-    assert by["a-marked"].goes and not by["a-marked"].measured
-    assert not by["b-unmarked"].goes and "not looked through" in _whys(got)
+    assert by["b-marked"].goes and not by["b-marked"].measured
+    assert not by["a-unmarked"].goes and "not looked through" in _whys(got)
     assert known.exists() and unknown.exists() and not got.whole
 
 

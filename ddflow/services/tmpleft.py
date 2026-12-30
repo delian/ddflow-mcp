@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from .tmproot_usage import RUN_MARK, _pytest_runs, run_in_progress
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
 GONE = "ddflow-gone."
+_GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True)
@@ -74,19 +76,21 @@ def leftovers(
     now: float,
     quiet_after_s: float,
     each: Callable[[], None] = lambda: None,
+    listed: tuple[list[Path], list[str]] | None = None,
 ) -> Iterator[Left]:
     """The test runs and ci scratch trees in ONE lane folder, each judged when it is asked for: a caller
     that removes one does so right after the look at it. A pytest run may go when no live process owns
     it, a scratch tree (a throwaway merge a ci run made, never anyone's work) when its owner is GONE.
     A run with NO owner marker (a pytest this project's conftest did not start) may go once nothing
     in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run. ``each`` may
-    end that look by raising `TooMuch`: then nobody can say, and the run stays. Bc79d8ff702."""
+    end that look by raising `TooMuch`: then nobody can say, and the run stays. ``listed``: the runs of
+    the folder, when they have been listed. Bc79d8ff702."""
     if lane.is_symlink() or not lane.is_dir():
         return
     for d in sorted(lane.glob(f"{GONE}*")):  # judged before it got this name
-        if d.is_dir() and not d.is_symlink():
+        if _GONE_NAME.fullmatch(d.name) and d.is_dir() and not d.is_symlink():
             yield Left(d, d.name)
-    runs, unreadable = _pytest_runs(lane)
+    runs, unreadable = _pytest_runs(lane) if listed is None else listed
     for n in unreadable:
         yield Left(lane / n, n, "could not be read (permissions)")
     for d in runs:
@@ -134,7 +138,7 @@ def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
         with contextlib.suppress(OSError):
             scratch.marker(d).unlink(missing_ok=True)
         return True
-    if not d.name.startswith(GONE):
+    if not _GONE_NAME.fullmatch(d.name):
         gone = lane / f"{GONE}{ENTROPY.uuid4()}"
         try:
             fs.DEFAULT.replace_path(d, gone)

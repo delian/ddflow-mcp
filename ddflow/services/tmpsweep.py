@@ -23,11 +23,16 @@ from . import tmpleft as TL
 from . import tmproot as TR
 from .lanes import registry as REG
 from .tmpcache import TooMuch
-from .tmpleft import GONE, remove
+from .tmpleft import GONE, remove  # noqa: F401
+from .tmproot_usage import _pytest_runs
 
 #: Folders of the temp root that are no lane's: the package caches, those on their way out, the sockets.
 _SHARED = ("cache", "s")
 _CACHE_GONE = "cache.gone-"
+
+
+#: What is named when it is about all of a lane's folder.
+WHOLE = "(the whole folder)"
 
 
 class CannotTell(Exception):
@@ -93,59 +98,94 @@ def sweep(
     """Look at every lane's folder under ``root`` for at most about ``limit_s`` seconds; with ``apply``
     remove what may go (one removal is never cut short for the time). ``live`` gives the live lanes by the
     name of their folder, with why; it is asked once for the look, and before every removal."""
-    got, end = Sweep(), CLOCK.monotonic() + limit_s
-
-    def each() -> None:
-        if CLOCK.monotonic() > end:
-            raise TooMuch
-
+    this = _Pass(repo, scratch, live, now, quiet_after_s, CLOCK.monotonic() + limit_s, apply)
     try:
-        at_first: Mapping[str, str] = live()
-        unknown = ""
+        at_first, unknown = live(), ""
     except CannotTell as exc:
         at_first, unknown = {}, f"nobody can say which lanes have ended: {exc}"
-    for folder in _lanes(root):
+    # every folder is listed before any is looked through: that is cheap, and names them all
+    found = [(folder, _listed(folder, this.each)) for folder in _lanes(root)]
+    for folder, runs in found:
         lane = LaneLeft(folder.name)
-        why = unknown or at_first.get(folder.name, "")
-        if why:
-            if _any_left(folder, scratch):
-                lane.kept.append({"name": "(the whole folder)", "why": why})
+        if why := unknown or at_first.get(folder.name, ""):
+            if runs is None or runs[0] or any(folder.glob(f"{scratch.prefix}*")):
+                lane.kept.append({"name": WHOLE, "why": why})
+        elif runs is None:
+            lane.kept.append({"name": WHOLE, "why": "not looked through: no time left"})
+            this.got.whole = False
         else:
-            lefts = TL.leftovers(folder, scratch, now=now, quiet_after_s=quiet_after_s, each=each)
-            for left in lefts:
-                if left.why:
-                    lane.kept.append({"name": left.name, "why": left.why})
-                    got.whole = got.whole and not left.unseen
-                elif not apply:
-                    _count(lane, left, each)
-                    got.whole = got.whole and lane.measured
-                elif CLOCK.monotonic() > end:
-                    lane.goes.append(left.name)
-                    lane.measured = got.whole = False
-                elif why := _why_live(live, folder.name):
-                    lane.kept.append({"name": left.name, "why": why})
-                elif remove(repo, folder, left, scratch):
-                    got.removed.append(f"{folder.name}/{left.name}")
-                else:
-                    lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
+            this.ended(folder, runs, lane)
         if lane.goes or lane.kept:
-            got.lanes.append(lane)
-    if got.removed:
+            this.got.lanes.append(lane)
+    if this.got.removed:
         _W.git(repo, "worktree", "prune")
-    got.lanes.sort(key=lambda x: (-x.bytes, x.lane))
-    return got
+    this.got.lanes.sort(key=lambda x: (-x.bytes, x.lane))
+    return this.got
 
 
-def _any_left(folder: Path, scratch: TL.ScratchRule) -> bool:
-    patterns = (f"{GONE}*", "pytest-of-*/pytest-*", f"{scratch.prefix}*")
-    return any(next(iter(folder.glob(p)), None) is not None for p in patterns)
+@dataclass
+class _Pass:
+    """One pass over the folders of ended lanes."""
+
+    repo: Path
+    scratch: TL.ScratchRule
+    live: Live
+    now: float
+    quiet_after_s: float
+    end: float
+    apply: bool
+    got: Sweep = field(default_factory=Sweep)
+
+    def over(self) -> bool:
+        return CLOCK.monotonic() > self.end
+
+    def each(self) -> None:
+        if self.over():
+            raise TooMuch
+
+    def ended(self, folder: Path, runs: tuple[list[Path], list[str]], lane: LaneLeft) -> None:
+        """Count, or remove, what may go from ``folder``."""
+        for left in TL.leftovers(
+            folder,
+            self.scratch,
+            now=self.now,
+            quiet_after_s=self.quiet_after_s,
+            each=self.each,
+            listed=runs,
+        ):
+            if left.why:
+                lane.kept.append({"name": left.name, "why": left.why})
+                self.got.whole = self.got.whole and not left.unseen
+            elif self.apply:
+                self.take(folder, left, lane)
+            else:
+                size = TL.size_of(left, self.each)
+                lane.goes.append(left.name)
+                lane.bytes += size or 0
+                lane.measured = lane.measured and size is not None
+                self.got.whole = self.got.whole and lane.measured
+
+    def take(self, folder: Path, left: TL.Left, lane: LaneLeft) -> None:
+        """Remove ``left``, unless the time is over or its lane has come to life since the look."""
+        if self.over():
+            lane.goes.append(left.name)
+            lane.measured = self.got.whole = False
+        elif why := _why_live(self.live, folder.name):
+            lane.kept.append({"name": left.name, "why": why})
+        elif remove(self.repo, folder, left, self.scratch):
+            self.got.removed.append(f"{folder.name}/{left.name}")
+        else:
+            lane.goes.append(left.name)
+            lane.measured = False
+            lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
 
 
-def _count(lane: LaneLeft, left: TL.Left, each: Callable[[], None]) -> None:
-    lane.goes.append(left.name)
-    size = TL.size_of(left, each)
-    lane.bytes += size or 0
-    lane.measured = lane.measured and size is not None
+def _listed(folder: Path, each: Callable[[], None]) -> tuple[list[Path], list[str]] | None:
+    """The test runs in ``folder`` (`_pytest_runs`), None when there was no time to list them."""
+    try:
+        return _pytest_runs(folder, each)
+    except TooMuch:
+        return None
 
 
 def live_lanes(
