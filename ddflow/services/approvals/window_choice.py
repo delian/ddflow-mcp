@@ -67,8 +67,7 @@ def description(cfg: Config) -> str:
     runs = cfg.approvals.policy_unavailable_runs
     rounds = cfg.approvals.policy_review_delta_rounds
     acts = "; ".join(
-        f"{ALLOWS[r].format(runs=runs, delta_rounds=rounds)} ({PO.RULES[r].verb})"
-        for r in on
+        f"{ALLOWS[r].format(runs=runs, delta_rounds=rounds)} ({PO.RULES[r].verb})" for r in on
     )
     hours = _after(cfg, "standing_window_s", WINDOW_CHOICE_HOURS * 3600) / 3600
     held = cfg.sources.get("approvals.policy", "")

@@ -14,8 +14,8 @@ from ...services import identity as ID
 from ...services.approvals import consume as CN
 from ...services.approvals import review_delta as RDL
 from ...services.approvals.canon import Canon
-from ...services.gates import reviewed_paths as RP
 from ...services.gates import review_tier
+from ...services.gates import reviewed_paths as RP
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import kept_copy as _kept_copy
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -374,12 +374,8 @@ def _budget_on_grants(log, repo, cfg, st, it, a: dict[str, Any], used: int, say)
         agent=a.get("agent", ""),
         approval=a.get("approval", ""),
         spent=a.get("spent"),
-        facts=(facts := a.get("round_facts")),
+        facts=a.get("round_facts"),
     )
-    asked = a.get("approval", "")
-    if why and a["force"] and asked in ("", CN.REQUEST) and ID.agent_marker(a.get("agent", "")):
-        canon = _force_canon(log.agent_id, item, gate, used)
-        why += RDL.note(st, it, canon, cfg, facts, requested=asked == CN.REQUEST)
     a["grant"] = grant.id if grant and forced else ""
     return why, forced
 
@@ -486,7 +482,7 @@ def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operato
         return "", f"operator grant {grant.id}: {grant.reason}{note}"
     if force:
         why, forced, use = _review_force(
-            cfg, item, gate, done, cap, reason, say, log, agent, approval, facts
+            cfg, item, gate, done, reason, say, log, agent, approval, facts
         )
         if use and spent is not None:
             spent.append((approval, use))
@@ -512,6 +508,7 @@ def _round_facts(repo, cfg, st, it, a: dict[str, Any], kind: str, revs) -> dict[
     author, _source = _author_model(st, a["agent"], "", cfg)
     named = any(a[k] for k in ("chunks", "commit", "base", "branch", "full"))
     return {
+        "state": st,
         "delta": kind == "delta" and not named,
         "since": _last_head(it, a["gate"]),
         "tip": _head_of(repo, it, "", ""),
@@ -524,7 +521,6 @@ def _review_force(
     item: str,
     gate: str,
     done: int,
-    cap: int,
     reason: str,
     say,
     log,
@@ -542,6 +538,7 @@ def _review_force(
     inventoried as site `review.force` (`services/approvals/sites`). ``facts`` of the round
     (`_round_facts`) let the standing rule `review_delta_triaged` answer, when it is on.
     """
+    cap = cfg.review.max_rounds
     if not ID.agent_marker(agent):
         if reason.strip():
             say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
@@ -559,4 +556,5 @@ def _review_force(
             f"{on} {d.stamp['ask']}."
         )
         return "", f"{on} {d.stamp['ask']}", d.use
-    return d.message, "", ""
+    note = RDL.note(canon, cfg, facts, approval) if approval in ("", CN.REQUEST) else ""
+    return d.message + note, "", ""

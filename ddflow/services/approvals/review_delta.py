@@ -111,8 +111,9 @@ def _content_moved(cfg: Config, evidence: dict, path: str, tip: str) -> bool:
     listed = GIT.run(cfg.root, "--literal-pathspecs", "ls-tree", "--full-tree", tip, "--", path)
     if not listed.ok:
         return False
-    mode, _kind, oid = (listed.out.split("\t", 1)[0].split() + ["", "", ""])[:3]
-    return seen[path] != f"{mode} {oid}".strip()
+    # `<mode> blob <oid>\t<path>`, nothing for a file the commit does not have
+    fields = listed.out.split("\t", 1)[0].split()
+    return seen[path] != (f"{fields[0]} {fields[2]}" if fields else "")
 
 
 def _fixed(it, gate: str, finding: dict, cfg: Config, tip: str) -> bool:
@@ -153,7 +154,9 @@ def round_problem(it, canon: Canon, cfg: Config, reason: str, facts: dict[str, A
         return "the branch no longer holds the head the gate's last review covered"
     near = sorted(name for name, tier in facts["tiers"].items() if tier != "family")
     if near or not facts["tiers"]:
-        return f"not every reviewer is known to be of another family than the author: {near or 'none'}"
+        return (
+            f"not every reviewer is known to be of another family than the author: {near or 'none'}"
+        )
     found = _confirmed(it, gate)
     if isinstance(found, str):
         return found
@@ -163,18 +166,20 @@ def round_problem(it, canon: Canon, cfg: Config, reason: str, facts: dict[str, A
     return ""
 
 
-def note(
-    state, it, canon: Canon, cfg: Config, facts: dict[str, Any] | None, *, requested: bool = False
-) -> str:
+def note(canon: Canon, cfg: Config, facts: dict[str, Any] | None, approval: str) -> str:
     """Why the rule did not answer a refused round, for the agent; "" when it is not switched on.
-    ``requested``: the call said `--approval request`, which always asks a person, no rule."""
+    With an ``approval`` the call said `--approval request`, which always asks a person, no rule."""
     if RULE_ID not in cfg.approvals.policy or VERB not in cfg.approvals.standing_verbs:
         return ""
-    if requested:
+    if approval:
         return (
             f" `--approval request` always asks a person: the standing rule {RULE_ID} is consulted "
             "only when the same `--delta --force` command runs without `--approval`."
         )
+    if facts is None:  # several gates in one call: that review is a full one
+        return f" The standing rule {RULE_ID} answers one gate at a time: name one `--gate`."
+    state = facts["state"]
+    it = state.items[canon.item]
     why = record_problem(state, it, canon, cfg, "") or round_problem(it, canon, cfg, "", facts)
     why = why or "the standing window is not open, or [approvals].policy_max_uses is reached"
     return f" The standing rule {RULE_ID} did not answer: {why}."

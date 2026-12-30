@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _templates import installed_project
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from approvals_policy_support import _a_person_fixture, open_window  # noqa: F401
@@ -44,7 +45,9 @@ def _rounds_are_what_the_call_asks_for(monkeypatch):
     monkeypatch.setenv("DDFLOW_REVIEW_DELTA_DEFAULT", "0")
 
 
-def _setup(repo: Path, tmp_path: Path, *, author="anthropic", approvals="", window=True, committed=True) -> Path:
+def _setup(
+    repo: Path, tmp_path: Path, *, author="anthropic", approvals="", window=True, committed=True
+) -> Path:
     """T1 with ONE review round of one ([review].max_rounds = 1) that found x.py:1."""
     seen = tmp_path / "seen.txt"
     cli = tmp_path / "fake-reviewer"
@@ -56,7 +59,7 @@ def _setup(repo: Path, tmp_path: Path, *, author="anthropic", approvals="", wind
         "*) echo 'STATUS: NO FINDINGS';; esac\n"
     )
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
-    run_cli(repo, "init")
+    installed_project(repo)
     approvals = approvals or f'policy = ["{RULE}"]\nstanding_verbs = {VERBS}\npolicy_max_uses = 12'
     (repo / ".ddflow" / "config.toml").write_text(
         "[review]\nmax_rounds = 1\nfix_round_free = false\n"
@@ -218,7 +221,9 @@ def test_the_budget_refusal_says_to_run_it_plain_first(repo, tmp_path):
 def test_an_explicit_request_still_reaches_a_person(repo, tmp_path):
     seen = _ready(repo, tmp_path)
     _asks_a_person(repo, seen, "without `--approval`", approval="request")
-    assert any(r["verb"] == VERB and r["state"] == "pending" for r in asks_of(_state(repo)).values())
+    assert any(
+        r["verb"] == VERB and r["state"] == "pending" for r in asks_of(_state(repo)).values()
+    )
 
 
 # --- the round -----------------------------------------------------------------------------------
@@ -242,9 +247,7 @@ def _facts(repo: Path, **over) -> dict:
 
 def _round(repo: Path, **over) -> str:
     cfg = Config.load(repo)
-    return RDL.round_problem(
-        _state(repo).items["T1"], _canon(repo), cfg, "", _facts(repo, **over)
-    )
+    return RDL.round_problem(_state(repo).items["T1"], _canon(repo), cfg, "", _facts(repo, **over))
 
 
 def test_a_full_round_is_never_granted(repo, tmp_path):
@@ -286,7 +289,7 @@ def test_a_last_review_that_was_cut_short_leaves_it_to_a_person(repo, tmp_path):
 
 def test_a_combined_review_is_a_full_one_and_is_not_granted(repo, tmp_path):
     seen = _ready(repo, tmp_path)
-    _asks_a_person(repo, seen, gate="critic,rubber_duck")
+    _asks_a_person(repo, seen, "one gate at a time", gate="critic,rubber_duck")
 
 
 def test_no_facts_no_grant(repo, tmp_path):
@@ -491,7 +494,7 @@ def test_a_grant_written_by_hand_is_not_spendable_and_a_return_does_not_reset_th
     ],
 )
 def test_an_agent_cannot_switch_it_on_or_raise_its_cap(repo, key, value):
-    run_cli(repo, "init")
+    installed_project(repo)
     before = Config.load(repo).approvals
     code, _out, err = run_cli(repo, "config", "--set", key, value, agent="bot")
     assert code == REFUSED, err
