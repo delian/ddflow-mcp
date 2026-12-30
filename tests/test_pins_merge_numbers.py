@@ -65,9 +65,9 @@ def test_what_only_their_side_changed_is_not_undone(was, now, inside):
     assert line.format(now) in text, text[:200]
 
 
-@pytest.mark.parametrize("line", ["Once 1,040 knobs.", "Of 9,040 tools at most."])
+@pytest.mark.parametrize("line", ["Once 1,041 knobs.", "Of 9,041 tools at most."])
 def test_a_part_of_a_longer_number_makes_no_total_out_of_date(line):
-    """That is a conflict of the whole block; 040 of 1,040 is not the 40 rows there were."""
+    """That is a conflict of the whole block; 041 of 1,041 is not the 41 rows of a side."""
     assert f"\n{line}\n" in _both_added(line, inside=True)
 
 

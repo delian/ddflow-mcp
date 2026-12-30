@@ -8,15 +8,18 @@ so the tests of a file still share its fixtures. Sorting everything by length wo
 block would hold all the long ones (R-suite-long-first-dealt).
 
 The list is committed, not read from this machine's timings: each worker must find the same order.
+
+Ports and adapters: the environment through `ddflow.adapters.env`; the list is read with pathlib.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from ddflow.adapters.env import DEFAULT as ENV
 
 #: Test ids without their parameters, the longest first: those measured at 60 s or more.
 LIST = Path(__file__).with_name("long_tests.txt")
@@ -54,6 +57,6 @@ def dealt(ids: list[str], long: list[str], workers: int) -> list[str]:
 @pytest.hookimpl(trylast=True)  # after `-m` and `-k` have taken theirs out
 def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
     workers = int(getattr(config, "workerinput", {}).get("workercount", 0))
-    if not workers or len(items) < WHOLE_RUN or os.environ.get(FAILED_FIRST):
+    if not workers or len(items) < WHOLE_RUN or ENV.get(FAILED_FIRST):
         return
     items[:] = [items[i] for i in _order([i.nodeid for i in items], long_tests(), workers)]

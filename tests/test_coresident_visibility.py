@@ -6,6 +6,7 @@ service as data."""
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from ddflow.adapters import procscan as PS
@@ -83,30 +84,47 @@ def test_no_proc_is_an_empty_snapshot_and_unavailable(tmp_path: Path) -> None:
     assert X.render([]) == ""
 
 
-def test_snapshot_reads_only_the_process_table(tmp_path: Path, monkeypatch) -> None:
-    proc = world(tmp_path)
+def _opened_by_a_snapshot(proc: Path, monkeypatch) -> list[str]:
+    """What this thread read while it took a snapshot of ``proc``. The replaced methods serve the
+    whole process, and a thread that an earlier test left may be reading the real /proc."""
     opened: list[str] = []
-    real_bytes, real_text, real_link = Path.read_bytes, Path.read_text, Path.readlink
+    mine = threading.get_ident()
 
-    def bytes_(self: Path) -> bytes:
-        opened.append(str(self))
-        return real_bytes(self)
+    def noted(real):
+        def read(self: Path, *a, **k):
+            if threading.get_ident() == mine:
+                opened.append(str(self))
+            return real(self, *a, **k)
 
-    def text_(self: Path, *a, **k) -> str:
-        opened.append(str(self))
-        return real_text(self, *a, **k)
+        return read
 
-    def link_(self: Path) -> Path:
-        opened.append(str(self))
-        return real_link(self)
-
-    monkeypatch.setattr(Path, "read_bytes", bytes_)
-    monkeypatch.setattr(Path, "read_text", text_)
-    monkeypatch.setattr(Path, "readlink", link_)
+    for name in ("read_bytes", "read_text", "readlink"):
+        monkeypatch.setattr(Path, name, noted(getattr(Path, name)))
     snap = PS.snapshot(proc, uid=ME)
     assert [p.pid for p in snap][:2] == [100, 200]  # the reads really returned data
+    return opened
+
+
+def test_snapshot_reads_only_the_process_table(tmp_path: Path, monkeypatch) -> None:
+    proc = world(tmp_path)
+    opened = _opened_by_a_snapshot(proc, monkeypatch)
     assert {p.rsplit("/", 1)[-1] for p in opened} == {"stat", "cmdline", "status", "cwd"}
     assert all(p.startswith(str(proc)) for p in opened)  # nothing outside the table
+
+
+def test_what_another_thread_reads_meanwhile_is_not_the_snapshots(tmp_path: Path, monkeypatch):
+    proc, real = world(tmp_path), PS.snapshot
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("x")
+
+    def beside(*a, **k):
+        other = threading.Thread(target=elsewhere.read_text)
+        other.start()
+        other.join()
+        return real(*a, **k)
+
+    monkeypatch.setattr(PS, "snapshot", beside)
+    assert str(elsewhere) not in _opened_by_a_snapshot(proc, monkeypatch)
 
 
 def test_limit_caps_the_rows(tmp_path: Path) -> None:
