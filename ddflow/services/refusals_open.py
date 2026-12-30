@@ -2,8 +2,9 @@
 (RP-refusals-asked-at-the-end).
 
 A refusal has a short id made of what was refused and why, so equal ones are one. It is settled when
-the lane files or matches a bug or a task that names it (by the id, or in its own words: the refused
-command, or a stretch of the reason), or writes a note with the id that says why it was right. Pure: a function of the log and of what the store kept."""
+the lane files or matches a bug that names it (by the id, or in its own words: the refused command,
+or a stretch of the reason), files a task with the id, or writes a note with the id that says why it
+was right. Pure: a function of the log and of what the store kept."""
 
 from __future__ import annotations
 
@@ -96,8 +97,13 @@ def settled(found: list[Refused], events: Iterable[Any], inside: Inside) -> list
         else:
             one[r.id] = r
     said = _settling(events, inside) if one else []
+    tasks = {ev.subject for ev in events if ev.kind == "task.added"} if one else set()
     for r in one.values():
-        by = [f"{how} {rid}" for how, rid, text in said if how and names(text, r)]
+        by = [
+            f"{how} {rid}"
+            for how, rid, text in said
+            if how and (r.id in text or (rid not in tasks and names(text, r)))
+        ]
         why = [_reason(text, r.id) for how, _rid, text in said if not how and r.id in text]
         r.settled = next(iter(by), "") or next((f"the lane's reason: {w}" for w in why if w), "")
     return list(one.values())

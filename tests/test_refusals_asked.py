@@ -118,7 +118,27 @@ def test_an_ask_that_cannot_be_built_changes_nothing(repo, monkeypatch):
         raise OSError("disk gone")
 
     monkeypatch.setattr(ASK.Config, "load", boom)
-    assert ASK.ask(repo, LANE) == ""
+    assert RN.at_the_end(repo, LANE, "stop") == ""
+
+
+def test_an_ask_that_cannot_be_loaded_or_shown_changes_nothing(repo, monkeypatch, capsys):
+    from ddflow.surfaces import cli_parser as CP
+
+    _refuse(repo)
+
+    def missing(_name):
+        raise ImportError("half an installation")
+
+    with monkeypatch.context() as m:
+        m.setattr(RN, "import_module", missing)
+        assert RN.at_the_end(repo, LANE, "stop") == ""
+
+    class Closed:
+        def write(self, _text):
+            raise BrokenPipeError("nobody reads this")
+
+    monkeypatch.setattr(CP.sys, "stderr", Closed())
+    CP._ask(repo, LANE, "stop")
 
 
 def test_the_likeliest_open_bug_is_named_with_the_command_that_matches_it(repo):
@@ -206,6 +226,16 @@ def test_a_bug_with_a_few_of_the_same_words_settles_nothing(repo):
     assert rid in ASK.ask(repo, LANE)
 
 
+def test_a_task_settles_a_refusal_only_by_its_id(repo):
+    """A follow-up task may quote a command without being about its refusal."""
+    rid = _refuse(repo)
+    log = EventLog(repo, LANE)
+    log.append("task.added", "T8", {"title": f"tidy up after {JOB}"})
+    assert rid in ASK.ask(repo, LANE)
+    log.append("task.added", "T9", {"title": f"let a landed item complete in a job ({rid})"})
+    assert ASK.ask(repo, LANE) == "" and f"{rid}, filed as T9" in _report(repo)
+
+
 def test_nothing_is_folded_or_searched_when_nothing_is_open(repo, monkeypatch):
     monkeypatch.setattr(ASK, "fold", lambda *_a, **_kw: pytest.fail("folded"))
     assert ASK.ask(repo, LANE) == ""
@@ -281,19 +311,27 @@ def test_a_reviewer_that_could_not_run_for_any_reason_is_under_not_done(repo):
     assert "standards: reviewer gemini gave no answer (not signed in)" in _report(repo)
 
 
-def test_a_review_round_keeps_every_reviewer_that_did_not_answer():
+def _round_of(status: int, degraded: str, chain: list[str]) -> dict:
     from types import SimpleNamespace as NS
 
+    run = import_module("ddflow.api.review.run_reviewers")
+    kept: dict = {"failover": {"chain": chain}} if chain else {}
+    reviewer = NS(name="grok", model="m", resolved_family=lambda: "xai")
+    result = NS(status=status, reason="not signed in", degraded=degraded)
+    run._note_degraded(result, reviewer, "critic", 60.0, kept, lambda _text: None)
+    return {k: [r["reviewer"] for r in v] for k, v in kept.items() if k != "failover"}
+
+
+def test_a_review_round_keeps_every_reviewer_that_did_not_answer():
     from ddflow.services.review import model as RV
 
-    run = import_module("ddflow.api.review.run_reviewers")
-    kept: dict = {}
-    for name, status, degraded in (
-        ("gemini", RV.UNAVAILABLE, ""),
-        ("grok", RV.UNAVAILABLE, "HTTP 403"),
-        ("kimi", RV.REVIEWED, ""),
-    ):
-        run._note_unanswered(
-            NS(status=status, reason="not signed in", degraded=degraded), NS(name=name), kept
-        )
-    assert kept == {"review_unanswered": [{"reviewer": "gemini", "reason": "not signed in"}]}
+    assert _round_of(RV.UNAVAILABLE, "", []) == {"review_unanswered": ["grok"]}
+    assert _round_of(RV.UNAVAILABLE, "HTTP 403", []) == {"review_degraded": ["grok"]}, "read too"
+    assert _round_of(RV.REVIEWED, "", []) == {}
+
+
+def test_a_reviewer_of_a_chain_that_hits_its_quota_is_kept_too():
+    """It gets no ``review_degraded``: that would shed it from the chain."""
+    from ddflow.services.review import model as RV
+
+    assert _round_of(RV.UNAVAILABLE, "HTTP 403", ["grok"]) == {"review_unanswered": ["grok"]}

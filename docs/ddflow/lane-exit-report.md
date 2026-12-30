@@ -38,11 +38,15 @@ Commands that the forbidden-commands hook refuses are in the log, as before.
 `ddflow complete` add, after their answer, each refusal of the run that no record of the lane
 settles, with a short id, the likeliest open bug and the command that matches it to that bug or
 files a new one. It is an ask: the answer and the exit code stay as they are. A refusal is settled by
-a bug or a task that names its id, repeats the refused command or a stretch of the reason, or by a
-note with the id that says why the refusal was right. The report shows for each what settled it, the
+a bug that names its id or repeats the refused command or a stretch of the reason, by a task with
+its id, or by a note with the id that says why the refusal was right. The report shows for each what settled it, the
 written reason included, and lists the rest under "Not done". The command to copy leaves the arguments
 of the refused line out, since what is filed is pushed. A stop that the harness makes by itself asks
 nobody. A timeout of the harness is no refusal, and ddflow does not see it.
+
+Ports and adapters: no new port. `services/refusals_open` is pure, over the event log and what the
+`RefusalStore` port kept; `api/refusal_ask` reads the log and the search index (`infra/store`) as
+`ddflow similar` does; `surfaces/cli_parser` and `surfaces/mcp/_refusals` show it.
 
 ## A lane that waits with nothing to wake it
 

@@ -21,7 +21,6 @@ from ..services import report as R
 from ..services import report_closing as RC
 from ..services import searchcore as SC
 from ..services import similar as SIM
-from ..services.session_note_report import SOFT_ERRORS
 
 #: The most refusals that are written out.
 SHOWN = 5
@@ -98,24 +97,21 @@ def _one(r: RO.Refused, bug: str, alike: float, st: State, me: str) -> str:
 
 def ask(repo: Path, agent: str = "") -> str:
     """The ask for ``agent`` ("" = resolve who this process is), "" when nothing is open. The log is
-    folded and searched only when something is."""
-    try:
-        cfg = Config.load(repo)
-        log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
-        events = log.read_all()
-        item = _last_item(events, who.id)
-        if not item:
-            return ""
-        rows, _unknown = RC.refused(repo, events, "", R.run_of(events, item, who.id))
-        still = [r for r in rows if not r.settled]
-        if not still:
-            return ""
-        st = fold(events, strict=False)
-        me, shown = f"ddflow --agent {shlex.quote(who.id)}", still[:SHOWN]
-        bugs = _likeliest(repo, log, cfg, st, shown)
-        lines = [_HEAD.format(n=len(still)), *(_one(r, *bugs[r.id], st, me) for r in shown)]
-        if len(still) > SHOWN:
-            lines.append(f"and {len(still) - SHOWN} more: `ddflow report {item}` lists them")
-        return "\n".join([*lines, _TAIL.format(note=_NOTE.format(me=me, rid=shown[0].id))])
-    except SOFT_ERRORS:  # a courtesy: it never makes the act look failed
+    folded and searched only when something is. `refusal_notes.at_the_end` guards it."""
+    cfg = Config.load(repo)
+    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    events = log.read_all()
+    item = _last_item(events, who.id)
+    if not item:
         return ""
+    rows, _unknown = RC.refused(repo, events, "", R.run_of(events, item, who.id))
+    still = [r for r in rows if not r.settled]
+    if not still:
+        return ""
+    st = fold(events, strict=False)
+    me, shown = f"ddflow --agent {shlex.quote(who.id)}", still[:SHOWN]
+    bugs = _likeliest(repo, log, cfg, st, shown)
+    lines = [_HEAD.format(n=len(still)), *(_one(r, *bugs[r.id], st, me) for r in shown)]
+    if len(still) > SHOWN:
+        lines.append(f"and {len(still) - SHOWN} more: `ddflow report {item}` lists them")
+    return "\n".join([*lines, _TAIL.format(note=_NOTE.format(me=me, rid=shown[0].id))])

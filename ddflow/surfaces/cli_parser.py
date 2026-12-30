@@ -339,8 +339,13 @@ def _remember_command(
         )
     # A stop that the harness makes by itself has nobody to ask.
     if code == OK and not getattr(args, "auto", False):
-        who = getattr(args, "agent", "") or ""
-        if open_ones := at_the_end(root, who, " ".join(parsed_path(args))):
+        _ask(root, getattr(args, "agent", "") or "", " ".join(parsed_path(args)))
+
+
+def _ask(root: Path, agent: str, command: str) -> None:
+    """Beside the answer, about refusals no record settles. Nobody reading it is no failure."""
+    with contextlib.suppress(OSError, ValueError):
+        if open_ones := at_the_end(root, agent, command):
             print(open_ones, file=sys.stderr)
 
 

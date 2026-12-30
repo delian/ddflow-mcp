@@ -36,10 +36,14 @@ def keep(root: Path) -> None:
 
 def at_the_end(root: Path, agent: str, command: str) -> str:
     """What to say after ``command`` went well: the ask about refusals that no record settles when it
-    is one of `ENDINGS`, else "". Loaded only then: every command starts through this module."""
+    is one of `ENDINGS`, else "". Loaded only then: every command starts through this module. A
+    courtesy: whatever goes wrong with it, the command went well."""
     if command not in ENDINGS:
         return ""
-    return import_module("ddflow.api.refusal_ask").ask(root, agent)
+    try:
+        return import_module("ddflow.api.refusal_ask").ask(root, agent)
+    except (*SOFT_ERRORS, ImportError):
+        return ""
 
 
 def _why(said: str) -> str:

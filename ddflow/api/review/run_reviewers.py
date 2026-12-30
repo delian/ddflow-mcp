@@ -50,6 +50,7 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
     if r.name in (extra_evidence.get("failover") or {}).get("chain", ()):
         # A priority-chain reviewer is governed by `[review].failover_cooldown_s` alone; a
         # second, longer shed mark would stop the resolver from retrying it after that.
+        _note_unanswered(res, r, extra_evidence)
         return
     extra_evidence.setdefault("review_degraded", []).append(
         {
@@ -69,10 +70,12 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
 
 
 def _note_unanswered(res, r, evidence: dict) -> None:
-    """Keep a reviewer that could not run for another reason than its quota (not signed in, no
-    server), for the closing report. Apart from ``review_degraded``: that mark sheds the reviewer."""
-    if res.status not in (RV.REVIEWED, RV.PARTIAL) and not res.degraded:
-        row = {"reviewer": r.name, "reason": " ".join(str(res.reason or "").split())[:200]}
+    """Keep a reviewer that could not run (not signed in, no server, a quota inside a chain) for the
+    closing report. Apart from ``review_degraded``, which the report reads too: that mark sheds the
+    reviewer."""
+    if res.status not in (RV.REVIEWED, RV.PARTIAL):
+        why = str(res.degraded or res.reason or "")
+        row = {"reviewer": r.name, "reason": " ".join(why.split())[:200]}
         evidence.setdefault("review_unanswered", []).append(row)
 
 
