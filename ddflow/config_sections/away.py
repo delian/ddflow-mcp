@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, int_between, knob
 
-#: No setting makes a window longer than this many hours.
+#: No setting makes a window longer than this many hours (the operator, Q7bbd6dce2d).
 HOURS_CEILING = 72
 
 
@@ -29,7 +29,7 @@ class AwayConfig:
     )
     conservative: list[str] = knob(
         factory=lambda: ["pins_regenerate", "claim_unavailable"],
-        doc="The standing rules (`[approvals].policy` describes each) a 'conservative' window arms (default pins_regenerate and claim_unavailable), whatever `[approvals].policy` and `standing_verbs` say. A rule for a skipped failed review or for anything but pins.regenerate, review.force, claim.force, complete.force and approve.partial is refused.",
+        doc="The standing rules (`[approvals].policy` describes each) a 'conservative' window arms (default pins_regenerate and claim_unavailable), whatever `[approvals].policy` and `standing_verbs` say. No other rule than these five can be armed: pins_regenerate, claim_unavailable, review_delta_triaged, accept_baseline_red and complete_unavailable. A setting that names another is refused.",
     )
     standard: list[str] = knob(
         factory=lambda: [
@@ -39,7 +39,7 @@ class AwayConfig:
             "accept_baseline_red",
             "complete_unavailable",
         ],
-        doc="The standing rules a 'standard' window arms (default those of 'conservative' with review_delta_triaged, accept_baseline_red and complete_unavailable). The same rules are refused as for 'conservative'.",
+        doc="The standing rules a 'standard' window arms (default those of 'conservative' with review_delta_triaged, accept_baseline_red and complete_unavailable). The same five are all that can be named.",
     )
     max_uses: int = knob(
         1,
@@ -63,9 +63,9 @@ class AwayConfig:
         doc="The days a window repeats on if `--days` is not given: mon to sun, or daily (default none: a window opens once).",
     )
     max_hours: int = knob(
-        24,
+        HOURS_CEILING,
         check=int_between(1, HOURS_CEILING),
-        doc="The longest a window may be, in hours (default 24; at most 72, a limit in the code that no setting passes). Lowering it also ends an open window that is longer.",
+        doc="The longest a window may be, in hours (default 72, which covers a weekend and is also the limit in the code that no setting passes). Lowering it also ends an open window that is longer.",
     )
     repeat_max_days: int = knob(
         30,

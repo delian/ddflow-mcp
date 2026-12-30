@@ -12,8 +12,7 @@ HM = tuple[int, int]
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 EVERY_DAY = ("daily", "all", "every day")
 _HM = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
-#: Days looked at for the next night: any weekday comes within a week, and a night has two dates.
-_AHEAD_DAYS = 9
+HOUR_S = timedelta(hours=1).total_seconds()
 
 
 def clock_time(text: str) -> HM | None:
@@ -57,7 +56,7 @@ def next_night(
     """The night that ``now`` is in, else the next one; none starts before ``since`` or on a day after
     ``last``."""
     first = day_of(max(now, since), zone) - timedelta(days=1)
-    for n in range(_AHEAD_DAYS + 1):
+    for n in range(len(DAYS) + 3):  # any weekday comes within a week; a night has two dates
         day = first + timedelta(days=n)
         if day > last or DAYS[day.weekday()] not in days:
             continue

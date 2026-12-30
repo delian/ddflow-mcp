@@ -15,6 +15,7 @@ from ...adapters import git as GIT
 from ...config import Config
 from ...core.handlers.asks import asks_of
 from .. import logblobs as LB
+from ..away import window as AW
 from ..gates.failed_review import _cleared_after_delta, _digests_of
 from ..gates.review_debt import _round_findings
 from ..gates.reviewed_paths import REVIEWED_PATHS_FIELD
@@ -171,7 +172,7 @@ def note(canon: Canon, cfg: Config, facts: dict[str, Any] | None, approval: str)
     """Why the rule did not answer a refused round, for the agent; "" when it is not switched on.
     With an ``approval`` the call said `--approval request`, which always asks a person, no rule."""
     rule = PO.REVIEW_DELTA_RULE_ID
-    if rule not in cfg.approvals.policy or PO.REVIEW_VERB not in cfg.approvals.standing_verbs:
+    if not AW.switched_on(facts["state"] if facts else None, cfg, rule):
         return ""
     if approval:
         return (
@@ -183,5 +184,5 @@ def note(canon: Canon, cfg: Config, facts: dict[str, Any] | None, approval: str)
     state = facts["state"]
     it = state.items[canon.item]
     why = record_problem(state, it, canon, cfg, "") or round_problem(it, canon, cfg, "", facts)
-    why = why or "the standing window is not open, or [approvals].policy_max_uses is reached"
+    why = why or "no window that allows it is open, or its limit of uses is reached"
     return f" The standing rule {rule} did not answer: {why}."

@@ -465,7 +465,7 @@ def _regenerate_approval(
         return O.refused("pins", "--approval is an agent's route; a person re-records directly")
     if (
         not approval
-        and PO.PINS_RULE_ID in cfg.approvals.policy
+        and (PO.PINS_RULE_ID in cfg.approvals.policy or cfg.away.enabled)
         and not PEV.recipe_untouched(primary, repo, cfg, only)
     ):
         approval = CN.REQUEST  # an edited recipe is never answered by a standing rule: a person is

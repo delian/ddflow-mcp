@@ -3,5 +3,5 @@
 [[change]]
 kind = "knob_added"
 key = "away.max_hours"
-new = '24'
-why = "The longest an away window may be, in hours; never past 72."
+new = '72'
+why = "The longest an away window may be, in hours; no setting passes 72."

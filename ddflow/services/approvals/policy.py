@@ -423,8 +423,7 @@ def used(state, rule_id: str, subject: str, work_item: str = "", *, since: float
     not count here, so a refused or failed recipe leaves the use available (Bebbcb8261c). Fails
     CLOSED: a use is left out of the count only when its text names ANOTHER work item that
     exists; a text that names none, or something that is no item, counts against this one, so a
-    drifted text can only make the cap tighter, never unbounded. ``since``: only the uses from that
-    instant on (an away window counts its own)."""
+    drifted text can only make the cap tighter, never unbounded. ``since``: only uses from then on."""
     return sum(
         1
         for r in asks_of(state).values()
@@ -520,10 +519,9 @@ def person_only_target(it, verb: str, target: str, cfg: Config | None = None) ->
     return any(GA.person_only(it, g, cfg) for g in (target or "").split(",") if g and g in it.gates)
 
 
-def _switched_on(canon: Canon, state, cfg: Config, work: str, now: float) -> list[str]:
-    """The rules for ``canon``'s verb that a window arms now and that are not used up: those of
-    `[approvals].policy` in the standing window, and those an away window names (`services/away`), each
-    with its own limit."""
+def _answering(canon: Canon, state, cfg: Config, work: str, now: float) -> list[str]:
+    """The rules for ``canon``'s verb that a window arms now and that are not used up: `policy`'s in the
+    standing window, and an away window's own (`services/away`), each with its limit."""
     on = [r for r in cfg.approvals.policy if r in RULES and RULES[r].verb == canon.verb]
     if on and not _window_open(canon, state, cfg, now):
         on = []
@@ -557,7 +555,7 @@ def _rule_stamp(
     if canon.site.min_level > 1 or canon.site.tier == sites.T3:
         return None
     target = canon.item if work else canon.target
-    for rule_id in _switched_on(canon, state, cfg, work, now):
+    for rule_id in _answering(canon, state, cfg, work, now):
         rule = RULES[rule_id]
         if not rule.when(it, target, cfg):
             continue
@@ -585,7 +583,9 @@ def pins_identity_note(state, cfg: Config, canon: Canon) -> str:
     (`_acting_item`), so under an identity holding none, or several, it silently stepped aside
     and a request for a person was filed. "" when the rule is off, the verb is another, or
     the identity does hold exactly one lease."""
-    if canon.verb != PINS_VERB or PINS_RULE_ID not in cfg.approvals.policy:
+    if canon.verb != PINS_VERB or not (
+        PINS_RULE_ID in cfg.approvals.policy or AW.switched_on(state, cfg, PINS_RULE_ID)
+    ):
         return ""
     if _acting_item(state, canon, cfg) is not None:
         return ""

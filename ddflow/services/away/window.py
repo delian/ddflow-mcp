@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import date, tzinfo
+from datetime import tzinfo
 from typing import Any
 
 from ...config import Config
@@ -32,16 +32,20 @@ from ..logview import log_view, view_state
 from . import times as TM
 
 OPEN_IT, KEEP_SHUT = "Open the window", "Do not open it"
-#: The gated commands a window may ever answer. Whatever a plan, a profile or a setting says, a rule
-#: for another one is not armed: not a skip of a failed review, not a high-risk (T3) act, not an
-#: install, a push, a publication or a stress test.
-ARMABLE_VERBS = frozenset(
-    {"pins.regenerate", "review.force", "claim.force", "complete.force", "approve.partial"}
-)
+#: The only rules a window may arm, each with the one gated command it answers. Whatever a plan, a
+#: profile or a setting says, nothing else is armed: not a skip of a failed review, not a high-risk (T3)
+#: act, not an install, a push, a publication or a stress test. A rule written later is not in here
+#: until somebody puts it here.
+ARMABLE = {
+    "pins_regenerate": "pins.regenerate",
+    "claim_unavailable": "claim.force",
+    "review_delta_triaged": "review.force",
+    "accept_baseline_red": "approve.partial",
+    "complete_unavailable": "complete.force",
+}
 _KEY = "away:"
 _SHAPE = {"v", "asked", "zone", "profile", "start", "end", "rules", "repeat"}
 _NIGHTS = {"days", "from", "until", "last"}
-_HOUR_S = 3600
 
 
 class NotOpened(ValueError):
@@ -76,20 +80,24 @@ def span(plan: dict[str, Any], now: float) -> tuple[float, float] | None:
         return (start, end) if now < end else None
     opens, until = TM.clock_time(rep["from"]), TM.clock_time(rep["until"])
     assert opens and until  # `plan_problem` read them
-    last = date.fromisoformat(rep["last"])
+    last = clock.parse_date(rep["last"])
     return TM.next_night(now, opens, until, rep["days"], last, _zone(plan), since=start)
 
 
 def limit_s(cfg: Config) -> float:
     """The longest a window may be: the setting, never past the ceiling written in the code."""
-    return min(cfg.away.max_hours, HOURS_CEILING) * _HOUR_S
+    return min(cfg.away.max_hours, HOURS_CEILING) * TM.HOUR_S
+
+
+def armable(rule: str) -> bool:
+    return rule in ARMABLE and rule in PO.RULES and PO.RULES[rule].verb == ARMABLE[rule]
 
 
 def _rules_problem(rules: Any) -> str:
     if not isinstance(rules, dict) or not rules:
         return "it names no rule"
     for rule, cap in rules.items():
-        if rule not in PO.RULES or PO.RULES[rule].verb not in ARMABLE_VERBS:
+        if not armable(rule):
             return f"a window never arms {rule!r}"
         if type(cap) is not int or cap < 1:
             return f"the limit of {rule!r} is no number of times"
@@ -103,7 +111,7 @@ def _nights_problem(rep: Any, start: float, zone: tzinfo, cfg: Config) -> str:
         return "its nights are not readable"
     if not (TM.clock_time(rep["from"]) and TM.clock_time(rep["until"])):
         return "its nights have no clock times"
-    nights = (date.fromisoformat(rep["last"]) - TM.day_of(start, zone)).days
+    nights = (clock.parse_date(rep["last"]) - TM.day_of(start, zone)).days
     if not 0 <= nights <= cfg.away.repeat_max_days:
         return f"it repeats for more than [away].repeat_max_days = {cfg.away.repeat_max_days} days"
     return ""
@@ -121,7 +129,7 @@ def plan_problem(plan: Any, cfg: Config) -> str:
             return "it ends before it starts"
         if end - start > limit_s(cfg):
             return (
-                f"it is longer than {limit_s(cfg) / _HOUR_S:g} h: [away].max_hours, "
+                f"it is longer than {limit_s(cfg) / TM.HOUR_S:g} h: [away].max_hours, "
                 f"at most {HOURS_CEILING}"
             )
         return _rules_problem(plan["rules"]) or _nights_problem(plan["repeat"], start, zone, cfg)
@@ -129,7 +137,7 @@ def plan_problem(plan: Any, cfg: Config) -> str:
         return f"it cannot be read ({type(exc).__name__}: {exc})"
 
 
-def _nights_text(rep: dict[str, Any]) -> str:
+def nights_text(rep: dict[str, Any]) -> str:
     days = "every day" if rep["days"] == list(TM.DAYS) else "every " + ", ".join(rep["days"])
     return f" Then again {days} from {rep['from']} to {rep['until']}, last on {rep['last']}."
 
@@ -149,7 +157,7 @@ def question_text(plan: dict[str, Any]) -> str:
         f"{cap} time{'s' * (cap != 1)} for the same item and target"
         for rule, cap in sorted(plan["rules"].items())
     )
-    nights = _nights_text(plan["repeat"]) if plan["repeat"] else ""
+    nights = nights_text(plan["repeat"]) if plan["repeat"] else ""
     return Q.flat(
         f"Open an away window {when_text(plan)}?{nights} While it is open, every agent in this "
         f"project may do these without asking you: {may}. It never allows skipping a failed review, "
@@ -272,12 +280,21 @@ def active(state, cfg: Config, now: float, *, at: float = math.inf) -> tuple[Win
 def armed(state, cfg: Config, verb: str, now: float) -> tuple[dict[str, int], float]:
     """The rules the window arms for ``verb`` at ``now`` with how often each may answer the same item
     and target, and the instant from which uses count (the operator's answer)."""
-    found = active(state, cfg, now) if cfg.away.enabled and verb in ARMABLE_VERBS else None
+    found = active(state, cfg, now) if verb in ARMABLE.values() else None
     if found is None:
         return {}, 0.0
     w, _end = found
-    rules = {r: n for r, n in w.plan["rules"].items() if PO.RULES[r].verb == verb}
+    rules = {r: n for r, n in w.plan["rules"].items() if ARMABLE[r] == verb}
     return rules, w.answered
+
+
+def switched_on(state, cfg: Config, rule: str) -> bool:
+    """Is ``rule`` on at all, for a refusal that says why it did not answer: named by the settings with
+    its command, or by the window in force (never without ``state``)."""
+    verb = PO.RULES[rule].verb
+    if rule in cfg.approvals.policy and verb in cfg.approvals.standing_verbs:
+        return True
+    return state is not None and rule in armed(state, cfg, verb, clock.now_utc().timestamp())[0]
 
 
 def open_with(log, cfg: Config, ask_id: str) -> Window:
@@ -307,6 +324,11 @@ def open_with(log, cfg: Config, ask_id: str) -> Window:
     return found
 
 
+def asked_for(state) -> bool:
+    """Was a window ever asked for? Its answer may open one until windows are ended."""
+    return any(plan_of(r) is not None for r in asks_of(state).values())
+
+
 def close(log, *, why: str = "") -> None:
     """End every window opened so far. Anybody may: it can only take away."""
     log.append(CLOSED, "away", {"by": log.agent_id, "why": Q.flat(why)})
@@ -333,7 +355,7 @@ def lines(state, cfg: Config, now: float) -> list[str]:
         return []
     word = "open" if max(times[0], w.answered) <= now else "opens"
     rep = w.plan["repeat"]
-    nights = f"{_nights_text(rep).rstrip('.')};" if rep else ";"
+    nights = f"{nights_text(rep).rstrip('.')};" if rep else ";"
     return [
         f"away window {word} {when_text(w.plan, times)},{nights} "
         f"{len(uses(state, w))} automatic approval(s); end it: `ddflow away end`"

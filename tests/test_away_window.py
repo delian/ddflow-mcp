@@ -128,14 +128,27 @@ def test_no_profile_arms_a_skip_of_a_failed_review_or_a_high_risk_act(profile):
     rules = PL.rules_of(away_cfg(), profile)
     assert rules
     for rule in rules:
-        assert PO.RULES[rule].verb in AW.ARMABLE_VERBS
-    assert "gate.skip.failed_review" not in AW.ARMABLE_VERBS
-    for verb in AW.ARMABLE_VERBS:
+        assert AW.armable(rule)
+    assert "gate.skip.failed_review" not in AW.ARMABLE.values()
+    for rule, verb in AW.ARMABLE.items():
+        assert PO.RULES[rule].verb == verb
         site = PO.sites.BY_VERB[verb]
         assert (site.tier, site.min_level) == (PO.sites.T2, PO.sites.L1), verb
 
 
-@pytest.mark.parametrize("rule", ["skip_after_unavailable", "skip_exhausted_rounds_triaged"])
+def test_a_rule_written_later_is_not_armed_by_its_command_alone(monkeypatch):
+    late = PO.Rule("late", "claim.force", "x", lambda it, target, cfg: True)
+    monkeypatch.setitem(PO.RULES, "late", late)
+    with pytest.raises(PL.PlanError, match="late"):
+        PL.rules_of(away_cfg(standard=["late"]), "standard")
+    moved = PO.Rule("claim_unavailable", "gate.skip.failed_review", "x", late.when)
+    monkeypatch.setitem(PO.RULES, "claim_unavailable", moved)
+    assert not AW.armable("claim_unavailable")
+
+
+@pytest.mark.parametrize(
+    "rule", ["skip_after_unavailable", "skip_exhausted_rounds_triaged", "pins_snapshot", "nope"]
+)
 def test_a_profile_that_names_a_skip_rule_is_refused(rule):
     cfg = away_cfg(conservative=["claim_unavailable", rule])
     with pytest.raises(PL.PlanError, match=rule):
@@ -173,10 +186,10 @@ def test_clock_times_are_the_operators_and_the_question_says_so(at):
 
 def test_a_window_over_the_limit_is_refused_and_the_limit_has_a_ceiling(at):
     now = at[0].timestamp()
-    assert Config().away.max_hours == 24  # today's ceiling of the standing window
+    assert Config().away.max_hours == 72  # the operator, Q7bbd6dce2d
+    PL.build(away_cfg(), now=now, hours=72)
     with pytest.raises(PL.PlanError, match="max_hours"):
-        PL.build(away_cfg(), now=now, hours=24.5)
-    PL.build(away_cfg(max_hours=72), now=now, hours=60)
+        PL.build(away_cfg(max_hours=24), now=now, hours=24.5)
     cfg = away_cfg()
     cfg.away.max_hours = 1000  # past every check: the ceiling still holds
     with pytest.raises(PL.PlanError, match="72"):

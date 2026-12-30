@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from _templates import installed_project
@@ -9,9 +11,11 @@ from approvals_policy_support import WINDOW_PROOF, _chat, _state
 from conftest import run_cli
 
 from ddflow.config import Config
+from ddflow.core import clock
 from ddflow.infra.log import EventLog
 from ddflow.services import actors as A
 from ddflow.services.approvals import harness as H
+from ddflow.services.approvals import question as Q
 from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
 from ddflow.services.away import plan as PL
@@ -20,6 +24,7 @@ from ddflow.services.away import window as AW
 SOFIA = "Europe/Sofia"
 #: A holder that vanished long ago: what `claim_unavailable`, the rule these tests fire, is for.
 GONE_LEASE = {"holder": "gone", "at": 0.0, "ttl_s": 1, "globs": ["t.py"]}
+CHATS = "away-chats"
 state_of = _state
 
 
@@ -53,6 +58,27 @@ def answer_open(repo, cfg, ask_id: str, *, choice: str = AW.OPEN_IT) -> None:
         log, cfg, ask_id, choice, actor=person, digest=row["digest"], via=H.VIA, level=H.LEVEL,
         proof=WINDOW_PROOF,
     )  # fmt: skip
+
+
+def say_in_chat(repo, ask_id: str, choice: str = AW.OPEN_IT) -> None:
+    """The transcript the harness writes when the person picks ``choice`` in the agent's chat."""
+    row = E.get(_state(repo), ask_id)
+    text, use = Q.surfaced(row), f"toolu_{ask_id}"
+    asked = {"type": "tool_use", "id": use, "name": H.TOOL,
+             "input": {"questions": [{"question": text}]}}  # fmt: skip
+    rows = [
+        {"type": "assistant", "uuid": "A1", "message": {"content": [asked]}},
+        {
+            "type": "user", "uuid": "R1", "sourceToolAssistantUUID": "A1",
+            "timestamp": clock.iso_at(clock.now_utc().timestamp()),
+            "toolUseResult": {"answers": {text: choice}},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": use, "content": "x"}]},
+            "permissionDecision": {"decision": "accept", "source": "user_temporary"},
+        },
+    ]  # fmt: skip
+    chats = Path(repo) / ".ddflow" / "local" / CHATS
+    chats.mkdir(parents=True, exist_ok=True)
+    (chats / f"{ask_id}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
 def opened(repo, cfg, at, **plan: Any) -> str:

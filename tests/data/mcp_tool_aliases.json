@@ -614,6 +614,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_session_away": [
+  "ddflow_session action=away",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_session_end": [
   "ddflow_session action=end",
   "0.2.8",

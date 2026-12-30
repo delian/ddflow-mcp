@@ -274,7 +274,7 @@ def test_uses_given_back_by_hand_do_not_reset_the_limit_of_a_review_round():
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("away.enabled", "true"), ("away.profile", "standard"), ("away.max_hours", "72"),
+        ("away.enabled", "true"), ("away.profile", "standard"), ("away.max_hours", "48"),
         ("away.conservative", '["complete_unavailable"]'), ("away.standard", '["claim_unavailable"]'),
         ("away.max_uses", "50"), ("away.repeat_max_days", "300"), ("away.timezone", "Asia/Tokyo"),
         ("away.until", "23:59"), ("away.start", "00:00"), ("away.days", '["daily"]'),
