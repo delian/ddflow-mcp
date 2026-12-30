@@ -800,3 +800,23 @@ decision = "Qf8f08bda54"
 imports = ["os"]
 reason = "builds an os.stat_result, to pose as a file system whose times tell nothing"
 decision = "Qf8f08bda54"
+
+[decided."tests/test_merge_own_code.py"]
+imports = ["subprocess"]
+reason = "runs a merge in a process of its own, whose loaded code the merge replaces"
+decision = "Qf8f08bda54"
+
+[decided."tests/test_merge_stale_stat.py"]
+imports = ["os"]
+reason = "sets a file's timestamps back, which is what it tests, and reads git's settings from the environment"
+decision = "Qf8f08bda54"
+
+[decided."tests/test_session_of_the_caller.py"]
+imports = ["subprocess"]
+reason = "runs the shipped JavaScript plugin in node"
+decision = "Qf8f08bda54"
+
+[decided."tests/test_tmp_cache_goes_on.py"]
+imports = ["os"]
+reason = "sets the timestamps of cached files, by whose age the cache is emptied"
+decision = "Qf8f08bda54"
