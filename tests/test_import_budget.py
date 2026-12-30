@@ -3,8 +3,9 @@
 Counts, never seconds: the same start took 1.8 CPU s on a calm host and 4 on a busy one
 (R-start-cost-2026-12-24). Each start is a real process, through the console script's entry point.
 
-Two kinds of start. A LIGHT one (`--help`, `<command> --help`, a usage error, `help`) never reaches a
-command that acts, and loads no more than the parser needs. Every other start loads the whole api
+Three kinds of start. A LIGHT one (`--help`, `<command> --help`, a usage error, `help`) never reaches a
+command that acts, and loads no more than the parser needs. `list`, `search` and `session list` only read, and load what a
+reader relies on (`tests/test_light_start_guards.py`). Every other start loads the whole api
 before its handler runs: modules register guards when they are imported (the lease snapshot, the
 approval verifiers, the safeguard kind, the schedule stages), and one that is missing says nothing.
 """
@@ -39,10 +40,15 @@ LIGHT = {
     "help gates": ["help", "gates"],
     "help no-such-topic": ["help", "no-such-topic"],
 }
+#: Commands that only read, in a light start of their own (`surfaces/light_act.py`).
+READ = {
+    "list": ["list", "task"],
+    "search": ["search", "one"],
+    "session list": ["session", "list"],
+}
 FULL = {
     "next": ["next"],
     "show": ["show", "T1"],
-    "list": ["list", "task"],
     "status": ["status"],
     "config": ["config", "lease.ttl_s"],
     "task add": ["task", "add", "T9", "--title", "nine"],
@@ -103,9 +109,9 @@ def proj(repo: Path) -> Path:
 # --- the ceilings --------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", [*LIGHT, *FULL])
+@pytest.mark.parametrize("name", [*LIGHT, *READ, *FULL])
 def test_a_start_imports_no_more_modules_than_its_ceiling(proj, name):
-    got = _start_of(proj, {**LIGHT, **FULL}[name])
+    got = _start_of(proj, {**LIGHT, **READ, **FULL}[name])
     n, ceiling = len(got["modules"]), CEILINGS["modules"][name]
     assert n <= ceiling, f"`ddflow {name}` imports {n} ddflow modules, its ceiling is {ceiling}"
     slack = CEILINGS["slack"]
@@ -113,12 +119,13 @@ def test_a_start_imports_no_more_modules_than_its_ceiling(proj, name):
 
 
 def test_every_ceiling_has_a_start_and_every_start_a_ceiling():
-    assert set(CEILINGS["modules"]) == {*LIGHT, *FULL}
+    assert set(CEILINGS["modules"]) == {*LIGHT, *READ, *FULL}
 
 
 def test_a_light_start_is_less_than_half_of_a_full_one():
     rows = CEILINGS["modules"]
     assert max(rows[n] for n in LIGHT) * 2 < min(rows[n] for n in FULL)
+    assert max(rows[n] for n in READ) * 1.9 < min(rows[n] for n in FULL)
 
 
 # --- a light start answers as a full one does ----------------------------------------------------
