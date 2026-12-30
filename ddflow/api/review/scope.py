@@ -505,7 +505,7 @@ def _round_facts(repo, cfg, st, it, a: dict[str, Any], kind: str, revs) -> dict[
     """What the standing rule `review_delta_triaged` judges of the round about to run
     (`review_delta.round_problem`), all of it computed here. A `--base`, `--commit`, `--branch` or
     `--chunk` names what is reviewed itself, so none of them is the gate's own delta."""
-    author, _source = _author_model(st, a["agent"], "", cfg)
+    author, _source = _author_model(st, a.get("agent", ""), "", cfg)
     named = any(a[k] for k in ("chunks", "commit", "base", "branch", "full"))
     return {
         "state": st,
