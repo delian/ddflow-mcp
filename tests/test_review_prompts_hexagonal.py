@@ -54,6 +54,20 @@ def test_the_checklist_is_a_registered_prompt_with_every_check():
     assert len(shipped) < 2400, "the checklist rides on every review request: keep it short"
 
 
+def test_the_checklist_names_the_exceptions_the_guard_of_test_code_holds():
+    """Q04647029a0 and D-ports-rule-portable-path-calls: reviewer and guard say the same."""
+    import test_ports_in_tests as guard
+
+    shipped = _flat(PR.resolve("review_checklist").text)
+    assert "Test code counts too" in shipped and "Portable pathlib calls need no port" in shipped
+    for package in guard.FRAMEWORK:
+        assert package.strip("_") in shipped, package
+    for path in (guard.BASELINE, Path(guard.__file__)):
+        assert path.relative_to(guard.ROOT).as_posix() in shipped, path
+    count = ("no", "one", "two", "three", "four", "five", "six", "seven")[len(guard.HELPERS)]
+    assert f"its {count} HELPERS" in shipped, "a helper more or less changes the text too"
+
+
 def test_the_reviewer_system_prompt_carries_it_and_keeps_the_evidence_rules(repo):
     system = _flat(CK.system_prompt(repo, {}, extra_rules=""))
     for phrase in PHRASES:
