@@ -295,19 +295,22 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
-def _ready_reviewers(selected, st, gate: str, cfg, say, every=()) -> tuple[list[RV.Reviewer], str]:
+def _ready_reviewers(
+    selected, st, gate: str, cfg, say, every=None
+) -> tuple[list[RV.Reviewer], str]:
     """Give the gate its live pool and the remedy if it has no reviewers. ``every`` configured
-    reviewer, to judge an explicit order by (none: a ``--chunk`` re-run, which follows no order)."""
+    reviewer, to judge an explicit order by (None: a ``--chunk`` re-run, which follows no order)."""
     _say_selection(selected, say)
-    if every and (why := misnamed(every, selected.reviewers, gate, cfg, say)):
-        return [], why
+    why = "" if every is None else misnamed(every, selected.reviewers, gate, cfg, say)
     if not selected.reviewers:
         return [], (
             f"No reviewer is configured for gate {gate!r}. "
             + "".join(f"{n}. " for n in selected.notes)
             + "`ddflow reviewers detect --write` finds local models.\n"
-            "Recording UNAVAILABLE — which is NOT a pass."
+            "Recording UNAVAILABLE — which is NOT a pass." + (f"\n{why}" if why else "")
         )
+    if why:
+        return [], why
     revs, shed = _shed_degraded(selected.reviewers, st, gate, cfg.review.degraded_cooldown_s, say)
     if not revs:
         return [], (
@@ -447,7 +450,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     dispatch = RV.ReviewerDispatch()
     every = RV.load_reviewers(repo)
     selected = dispatch.select(every, gate, gates.get(gate))
-    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say, () if chunks else every)
+    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say, None if chunks else every)
     author_model, _ = _author_model(st, agent, "", cfg)
     revs, no_reviewers = _drop_author_model(revs, author_model, cfg, say, no_reviewers)
     if no_reviewers:

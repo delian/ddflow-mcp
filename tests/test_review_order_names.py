@@ -105,6 +105,17 @@ def test_a_gate_without_any_reviewer_names_the_wrong_name_too(repo, tmp_path, mo
     assert "Reviewers of critic: none" in out.reason, out.reason
 
 
+def test_a_project_without_any_reviewer_names_the_wrong_name_too(repo, tmp_path, monkeypatch):
+    _setup(repo, tmp_path)
+    config = repo / ".ddflow" / "config.toml"
+    text = config.read_text()
+    config.write_text(text[: text.index("[[reviewer]]")])
+    _order(monkeypatch, "nobody")
+    out, _said = _review(repo)
+    assert out.data["outcome"] == "unavailable" and "nobody is no configured" in out.reason
+    assert "ddflow reviewers detect" in out.reason, "and how to get one"
+
+
 def test_a_chunk_again_goes_to_the_reviewer_that_ran_it(repo, tmp_path, monkeypatch):
     """It follows no order, so a wrong one does not stop it."""
     seen = _setup(repo, tmp_path)
