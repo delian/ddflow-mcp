@@ -221,7 +221,10 @@ def test_no_refused_command_line_reaches_the_event_log(repo):
     shards = "".join(p.read_text() for p in (repo / ".ddflow" / "events").glob("*.jsonl"))
     assert "[final-report]" in shards and "secret-host" not in shards
     kept = item_report(repo, item="T1", local=False).data["text"]
-    assert "1 command(s) that ddflow refused: `ddflow report` on the lane's machine" in kept
+    assert (
+        "1 command(s) that ddflow refused, 1 not settled: `ddflow report` on the lane's machine"
+        in kept
+    )
     assert "secret-host" not in kept
 
 
