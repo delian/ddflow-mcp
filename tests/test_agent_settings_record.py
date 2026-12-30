@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from _templates import installed_project
 from conftest import run_cli
-from helpers import git
+from helpers import git, requires_no_check
 from test_config_guard_operator import _answer
 
 import ddflow.api as A
@@ -38,6 +38,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def proj(repo: Path, home: Path) -> Path:
     installed_project(repo)
+    requires_no_check(repo)
     assert setup(repo, A.Adoption(agents="claude"), agent="lane-a").exit == OK
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "adopted")

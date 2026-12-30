@@ -26,6 +26,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import requires_no_check
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +55,7 @@ def item(repo, monkeypatch):
     """T1 claimed by `alpha` into its own worktree; returns that tree."""
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     (repo / "c.txt").write_text("base\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -229,6 +231,7 @@ def test_a_stale_merge_head_is_cleared_and_the_merge_proceeds(repo):
     nothing staged, so git refuses every later merge ("not concluded your merge"). `merge`
     detects that stale state, clears it as `git merge --quit` would, and proceeds."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     (repo / "c.txt").write_text("base\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -261,6 +264,7 @@ def test_merge_commits_the_primarys_uncommitted_shard_first(repo):
     operator to hand-commit a shard first. `merge` commits the primary's shard before git
     merges, so the landing is not that bare git error."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     (repo / "c.txt").write_text("base\n")
     shard = repo / ".ddflow" / "events" / "shared.jsonl"
     shard.parent.mkdir(parents=True, exist_ok=True)
@@ -291,6 +295,7 @@ def test_branch_shards_names_only_the_event_shards_a_branch_changes(repo):
     from ddflow.services import eventcommit as EC
 
     run_cli(repo, "init")
+    requires_no_check(repo)
     events = repo / ".ddflow" / "events"
     events.mkdir(parents=True, exist_ok=True)
     (events / "a.jsonl").write_text('{"e": 1}\n')

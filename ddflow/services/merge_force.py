@@ -1,7 +1,8 @@
 """What `merge` does about gates that are not settled (DX-merge-force-flag).
 
-A check of the item's pipeline (`[gates].merge_blocked_by_failed`: ci, unit_tests) that failed,
-could not run or never ran refuses the merge (D-merge-refuses-unrun-checks; `[merge].unrun_checks`).
+A check of the item's pipeline (`[merge].require_checks`: ci, unit_tests) that failed, could not run
+or never ran refuses the merge (D-merge-refuses-unrun-checks) unless a person approves it. A FAILED
+ci never gets here: `[gates].merge_blocked_by_failed` refuses it, and nothing overrides that.
 
 `[merge].require_gates`: `warn` lands the branch and names the unmet gates (D-scope-focus-2026-11);
 `refuse` needs `--force`: a person's alone, an agent's with an operator approval bound to the exact
@@ -48,7 +49,7 @@ class Assessment:
     #: gate -> its state, every check the pipeline still owes, `[gates].required` or not, so the
     #: warning names ci too
     checks: dict[str, str] = field(default_factory=dict)
-    #: gate -> why, the checks that refuse the merge (`gates.blocking_checks`)
+    #: gate -> why, the checks that refuse the merge (`gates.checks_without_result`)
     blocking: dict[str, str] = field(default_factory=dict)
     #: gate -> why ddflow did not accept that person-only partial itself (`baseline.auto.why`)
     why: dict[str, str] = field(default_factory=dict)
@@ -88,12 +89,12 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
         for g in v.unmet_gates
         if g != _SELF and GA.person_only(it, g, cfg)
     }
-    owed = OW.unsettled_checks(st, cfg, item, repo, cfg.gates.merge_blocked_by_failed, cache=memo)
+    owed = OW.unsettled_checks(st, cfg, item, repo, cfg.merge.require_checks, cache=memo)
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,
         checks={g: it.gate_outcome(g) or "not run" for g in owed if g not in rerun},
-        blocking=G.blocking_checks(it, cfg, owed, rerun),
+        blocking=G.checks_without_result(it, cfg, owed, rerun),
         person_only=person_only,
         why=why_not_accepted(it, person_only, cfg),
         states=gate_states(it, [*unmet, *owed]),
@@ -161,15 +162,6 @@ def refusal(item: str, a: Assessment, *, by_agent: bool) -> str:
     )
 
 
-def failed_refusal(cfg: Any, it: Any, agent: str) -> str:
-    """Why a check that FAILED refuses the merge, or "": it needs no tree, so it is said first."""
-    a = Assessment(mode=mode_of(cfg), blocking=G.blocking_checks(it, cfg, ()))
-    if not a.blocking:
-        return ""
-    said = refusal(it.id, a, by_agent=bool(AP.agent_marker(agent)))
-    return said.removeprefix(f"cannot merge {it.id}: ")
-
-
 def _blocked(item: str, a: Assessment, override: str) -> str:
     """The refusal over a check that failed or gave no result, with the command to run for each."""
     said = ", ".join(f"{g} {o}" for g, o in a.blocking.items())
@@ -179,8 +171,8 @@ def _blocked(item: str, a: Assessment, override: str) -> str:
     return (
         f"cannot merge {item}: {said}. Landing it can turn the base red. Run {runs}, fix what "
         f"fails, then merge. If a check cannot run, override with {override}; a result recorded "
-        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([gates].merge_blocked_by_failed names the checks; "
-        f"[merge].unrun_checks = warn lands one that could not run or never ran.)"
+        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([merge].require_checks names the checks; "
+        f"an empty list turns this off.)"
     )
 
 

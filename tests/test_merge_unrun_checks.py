@@ -24,7 +24,7 @@ PIPELINE = '["implement", "ci", "unit_tests", "merge"]'
 
 @pytest.fixture(autouse=True)
 def _the_shipped_default(monkeypatch):
-    monkeypatch.delenv("DDFLOW_MERGE_UNRUN_CHECKS", raising=False)
+    monkeypatch.delenv("DDFLOW_MERGE_REQUIRE_CHECKS", raising=False)
 
 
 def _setup(repo: Path, *, merge: str = "", gates: str = "", file: str = "x.py") -> None:
@@ -90,24 +90,18 @@ def test_a_check_that_ran_lands(repo, outcome):
     assert ("ci=partial" in said) == (outcome == "partial"), said
 
 
-def test_warn_lands_a_check_that_never_ran_and_names_ci(repo):
-    _setup(repo, merge='unrun_checks = "warn"')
-    _record(repo, unit_tests="passed")
-    code, said = _merge(repo)
-    assert code == 0 and "ci=not run" in said, said
-
-
-def test_warn_still_refuses_a_failed_check(repo):
-    _setup(repo, merge='unrun_checks = "warn"')
-    _record(repo, ci="passed", unit_tests="failed")
-    assert _merge(repo)[0] == 3 and not _landed(repo)
-
-
-def test_a_project_can_name_no_check(repo):
-    _setup(repo, gates="merge_blocked_by_failed = []")
+def test_a_project_can_require_no_check(repo):
+    _setup(repo, merge="require_checks = []")
     _record(repo, unit_tests="failed")
     code, said = _merge(repo)
-    assert code == 0, said
+    assert code == 0 and _landed(repo), said
+
+
+def test_a_check_left_out_of_the_list_is_not_required(repo):
+    _setup(repo, merge='require_checks = ["unit_tests"]')
+    _record(repo, unit_tests="passed")
+    code, said = _merge(repo)
+    assert code == 0 and _landed(repo), said
 
 
 def test_a_documents_only_item_owes_no_check(repo):
@@ -131,13 +125,36 @@ def test_an_operators_approval_lands_it_and_the_record_names_the_check(repo):
     assert "ci=unavailable" in json.dumps(forced.data["unmet_gates"])
 
 
-def test_an_approval_of_one_state_does_not_cover_another(repo):
-    _setup(repo)
-    _record(repo, ci="unavailable", unit_tests="passed")
+def _approved(repo: Path) -> str:
+    """A request to force this merge, approved by a person."""
     _code, said = _merge(repo, "--force", "--approval", "request")
     ask = re.search(r"(Q[0-9a-f]+)", said).group(1)
     asked = asks_of(fold(EventLog(repo).read_all(), strict=False))[ask]
-    run_cli(repo, "approvals", "approve", ask, "--digest", asked["digest"][:12])
-    _record(repo, ci="failed")
+    code, out, err = run_cli(repo, "approvals", "approve", ask, "--digest", asked["digest"][:12])
+    assert code == 0, out + err
+    return ask
+
+
+def test_an_approval_of_one_state_does_not_cover_another(repo):
+    _setup(repo)
+    _record(repo, ci="passed", unit_tests="unavailable")
+    ask = _approved(repo)
+    _record(repo, unit_tests="failed")
     code, said = _merge(repo, "--force", "--approval", ask)
     assert code == 3 and not _landed(repo), said
+
+
+def test_a_failed_ci_is_refused_even_with_an_approval(repo):
+    """The operator's rule stands: nothing overrides a failed ci."""
+    _setup(repo)
+    _record(repo, ci="unavailable", unit_tests="passed")
+    ask = _approved(repo)
+    _record(repo, ci="failed")
+    for more in ((), ("--force", "--approval", ask), ("--force", "--approval", "request")):
+        code, said = _merge(repo, *more)
+        assert code == 3 and "ci failed" in said and "no approval lands it" in said, said
+    code, out, err = run_cli(repo, "merge", "T1", "--force")  # nor does a person's --force
+    assert code == 3 and "ci failed" in out + err, out + err
+    asks = asks_of(fold(EventLog(repo).read_all(), strict=False))
+    assert list(asks) == [ask], "and it files no request that nobody could use"
+    assert not _landed(repo)

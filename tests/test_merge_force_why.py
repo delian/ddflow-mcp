@@ -33,7 +33,7 @@ def _assess(monkeypatch, ev):
     rec = GateRecord("unit_tests", "partial", "t", "a", "baseline-red: x", ev)
     it = NS(gates={"unit_tests": rec}, gate_outcome=lambda g: "partial")
     monkeypatch.setattr(MF.CM, "verdict", lambda *a, **k: NS(unmet_gates=["unit_tests"]))
-    cfg = NS(merge=NS(require_gates="refuse"), gates=NS(merge_blocked_by_failed=[]))
+    cfg = NS(merge=NS(require_gates="refuse", require_checks=[]))
     monkeypatch.setattr(MF.OW, "unsettled_checks", lambda *a, **k: [])
     return MF.assess(None, cfg, NS(items={"T1": it}), "T1")
 

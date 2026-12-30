@@ -7,6 +7,7 @@ from collections.abc import Iterable
 
 from ...config import Config
 from ...core import blobref as B
+from ...core.model import State
 from .. import logblobs as LB
 
 
@@ -76,30 +77,47 @@ def _skip_after_failure_note(it, gate: str) -> str:
     return _approved_skip_note(approval, failed_run.evidence or {})
 
 
+def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
+    """Blockers for each `[gates].merge_blocked_by_failed` gate (default ci) that is FAILED
+    or skipped over a failure: landing that is main going red (B23bd81462d). The way past is
+    a run that passes: no `--force` and no approval is one."""
+    it = state.items.get(item_id)
+    if it is None:
+        return []
+    out = []
+    for gate in cfg.gates.merge_blocked_by_failed:
+        if it.gate_outcome(gate) == "failed":
+            what = "failed"
+        elif skipped_after_failure(it, gate):
+            what = "was skipped after a failed run"
+        else:
+            continue
+        out.append(
+            f"{gate} {what}; landing it can turn the base red. Fix it and re-run "
+            f"`ddflow gate run {item_id} {gate}` so it passes; no approval lands it."
+        )
+    return out
+
+
 #: Outcomes that say a check gave no result: it could not run, or never ran.
 _NO_RESULT = ("unavailable", "")
 
 
-def blocking_checks(
+def checks_without_result(
     it, cfg: Config, unsettled: Iterable[str], rerun: Iterable[str] = ()
 ) -> dict[str, str]:
-    """`[gates].merge_blocked_by_failed` gate -> why `ddflow merge` refuses ``it`` over it
-    (D-merge-refuses-unrun-checks): it FAILED or was skipped over a failure (B23bd81462d), or,
-    under `[merge].unrun_checks = refuse`, it is one of ``unsettled`` (what the item's pipeline
-    still owes) and could not run or never ran. ``rerun``: gates the caller just ran itself."""
+    """`[merge].require_checks` gate -> why `ddflow merge` needs an approval to land ``it``
+    (D-merge-refuses-unrun-checks): it failed, or it is one of ``unsettled`` (what the item's
+    pipeline still owes) and could not run or never ran. ``rerun``: gates the caller just ran.
+    A failed ci does not come here: `failed_ci_blockers` refuses it before."""
     out = {}
-    for gate in cfg.gates.merge_blocked_by_failed:
+    for gate in cfg.merge.require_checks:
         outcome = it.gate_outcome(gate)
         if outcome == "failed":
             out[gate] = "failed"
         elif skipped_after_failure(it, gate):
             out[gate] = "skipped after a failed run"
-        elif (
-            cfg.merge.unrun_checks == "refuse"
-            and outcome in _NO_RESULT
-            and gate in unsettled
-            and gate not in rerun
-        ):
+        elif outcome in _NO_RESULT and gate in unsettled and gate not in rerun:
             out[gate] = outcome or "not run"
     return out
 

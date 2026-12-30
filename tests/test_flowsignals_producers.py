@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_quiet as _git
+from helpers import requires_no_check
 
 from ddflow.config import Config
 from ddflow.core import flowsignals as FS
@@ -24,6 +25,7 @@ from ddflow.infra.log import EventLog
 def test_a_conflicting_merge_is_a_failed_merge_gate_outcome(repo, monkeypatch):
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     (repo / "c.txt").write_text("base\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -64,6 +66,7 @@ def test_a_refused_precondition_is_not_a_failed_merge(repo, monkeypatch, tmp_pat
     branch, so the merge gate must not read as failed (it would inflate the rate)."""
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     run_cli(repo, "init")
+    requires_no_check(repo)
     run_cli(repo, "task", "add", "T1", "--title", "edit c", "--globs", "c.txt")
     code, out, err = run_cli(repo, "--json", "claim", "T1", agent="alpha")
     assert code == 0, out + err

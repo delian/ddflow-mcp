@@ -360,7 +360,7 @@ doc_globs = ["docs/**", "*.md", "**/*.md"]
 phase_pipeline = ["research", "tasks", "unit_tests", "bug_hunt", "dedupe", "live_test", "corrections", "docs", "merge"]
 kind_pipelines = {}
 required = ["implement", "unit_tests", "merge"]
-merge_blocked_by_failed = ["ci", "unit_tests"]
+merge_blocked_by_failed = ["ci"]
 unavailable_is_failure = false
 standards_needs_reviewer = true
 allow_skip_with_reason = true
@@ -759,7 +759,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
-unrun_checks = "refuse"
+require_checks = ["ci", "unit_tests"]
 stale_gate_evidence = "refuse"
 fresh_gates = ["ci", "unit_tests", "@reviewers"]
 pending_asks = "refuse"
