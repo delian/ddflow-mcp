@@ -107,17 +107,19 @@ def checks_without_result(
     it, cfg: Config, unsettled: Iterable[str], rerun: Iterable[str] = ()
 ) -> dict[str, str]:
     """`[merge].require_checks` gate -> why `ddflow merge` needs an approval to land ``it``
-    (D-merge-refuses-unrun-checks): it failed, or it is one of ``unsettled`` (what the item's
-    pipeline still owes) and could not run or never ran. ``rerun``: gates the caller just ran.
+    (D-merge-refuses-unrun-checks): it is one of ``unsettled`` (what the item's own pipeline
+    still owes) and failed, could not run or never ran. ``rerun``: gates the caller just ran.
     A failed ci does not come here: `failed_ci_blockers` refuses it before."""
     out = {}
     for gate in cfg.merge.require_checks:
+        if gate not in unsettled or gate in rerun:
+            continue
         outcome = it.gate_outcome(gate)
         if outcome == "failed":
             out[gate] = "failed"
         elif skipped_after_failure(it, gate):
             out[gate] = "skipped after a failed run"
-        elif outcome in _NO_RESULT and gate in unsettled and gate not in rerun:
+        elif outcome in _NO_RESULT:
             out[gate] = outcome or "not run"
     return out
 

@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _templates import installed_project
 from conftest import run_cli
 from helpers import git as _git
+from helpers import requires_no_check
 
+from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -97,6 +99,13 @@ def test_a_project_can_require_no_check(repo):
     assert code == 0 and _landed(repo), said
 
 
+def test_the_helper_for_other_tests_replaces_what_the_project_says(repo):
+    _setup(repo, merge='require_checks = ["ci"]\nrequire_gates = "warn"')
+    requires_no_check(repo)
+    requires_no_check(repo)
+    assert Config.load(repo).merge.require_checks == []
+
+
 def test_a_check_left_out_of_the_list_is_not_required(repo):
     _setup(repo, merge='require_checks = ["unit_tests"]')
     _record(repo, unit_tests="passed")
@@ -104,8 +113,10 @@ def test_a_check_left_out_of_the_list_is_not_required(repo):
     assert code == 0 and _landed(repo), said
 
 
-def test_a_documents_only_item_owes_no_check(repo):
+@pytest.mark.parametrize("recorded", [{}, {"unit_tests": "failed"}])
+def test_a_documents_only_item_owes_no_check(repo, recorded):
     _setup(repo, file="notes.md")
+    _record(repo, **recorded)
     code, said = _merge(repo)
     assert code == 0 and _landed(repo), said
 
