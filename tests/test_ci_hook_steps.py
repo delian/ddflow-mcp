@@ -16,8 +16,9 @@ import pytest
 from ddflow.config import Config
 from ddflow.services import durations as DU
 from ddflow.services.ci import conditions as CD
-from ddflow.services.ci import hook_steps as HS
+from ddflow.services.ci import precommit as HS
 from ddflow.services.ci import runner_stages
+from ddflow.services.cmdrunner import CommandRun
 
 FULL = (
     "pre-commit run --hook-stage pre-push --all-files && "
@@ -27,8 +28,8 @@ FULL = (
 
 
 def test_the_full_command_is_taken_apart_into_its_named_steps():
-    assert [s.name for s in HS.steps(FULL)] == ["hooks", "compat-slow", "scenarios-slow"]
-    assert " && ".join(s.command for s in HS.steps(FULL)) == FULL
+    assert [s.name for s in HS._steps(FULL)] == ["hooks", "compat-slow", "scenarios-slow"]
+    assert " && ".join(s.command for s in HS._steps(FULL)) == FULL
 
 
 @pytest.mark.parametrize(
@@ -44,7 +45,7 @@ def test_the_full_command_is_taken_apart_into_its_named_steps():
     ],
 )
 def test_a_command_of_the_projects_own_stays_one_step_as_written(cmd):
-    assert [(s.name, s.command) for s in HS.steps(cmd)] == [("hooks", cmd)]
+    assert [(s.name, s.command) for s in HS._steps(cmd)] == [("hooks", cmd)]
 
 
 REPORT = """\
@@ -71,8 +72,29 @@ what it said
 """
 
 
+@pytest.mark.parametrize(
+    ("call", "name"),
+    [
+        ("pre-commit run lint --files 'src/$name.py'", "lint"),
+        ("pre-commit run --from-ref main --to-ref HEAD", "hooks"),
+        ("pre-commit run --files a.py b.py", "hooks"),
+        ("pre-commit run --color never typecheck --all-files", "typecheck"),
+    ],
+)
+def test_a_step_is_named_after_the_hook_it_runs_not_a_word_of_an_option(call, name):
+    assert [s.name for s in HS._steps(f"{call} && pre-commit run last")] == [name, "last"]
+
+
+def test_a_check_that_runs_in_two_steps_adds_up():
+    def one(_step, _left):
+        return CommandRun("ran", code=0, out="x....Passed\n- hook id: x\n- duration: 1.5s\n")
+
+    _, seconds = HS._run_steps("pre-commit run x && pre-commit run x", 60, one)
+    assert seconds == {"x": 3.0}
+
+
 def test_the_seconds_of_each_check_are_read_and_passing_checks_say_no_more_than_before():
-    told, seconds = HS.read(REPORT)
+    told, seconds = HS._read_verbose(REPORT)
     assert seconds == {"ruff-check": 0.21, "tests": 1512.4, "broken": 3.0}
     assert "All checks passed!" not in told and "9 passed" not in told
     lines = [line for line in told.splitlines() if line.endswith(("Passed", "Failed", "Skipped"))]

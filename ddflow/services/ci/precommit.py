@@ -2,14 +2,22 @@
 
 Split out of ``ddflow/services/ci.py``: the command resolution (``resolve_command``) and
 the tripwire scan of the pre-push config (``tripwire_ids``).
+
+It also runs that command (`_run_steps`): the several `pre-commit run` calls of a whole-suite run are
+a step each. As one shell line they shared one test report, which each pytest overwrote, and one
+time (B-full-run-loses-its-test-times). The caller starts the process of a step.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...config import Config
+from ..cmdrunner import CommandRun
 
 PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
 #: The pre-push run every derived default command is recognised by; the all-files arg is the
@@ -160,3 +168,105 @@ def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
         return command
     runs = " && ".join(f"pre-commit run {hook} --hook-stage manual --all-files" for hook in slow)
     return f"{command} && {runs}"
+
+
+#: The step that runs the pre-push stage, and the only one of any other command.
+FIRST = "hooks"
+_RUN = "pre-commit run "
+#: What makes a shell do more than run one program with its words, outside of quotes.
+_SHELL = frozenset(";|&<>$`(){}*?[]~#!\n\\")
+_QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
+#: The options of `pre-commit run` with a value of their own: what follows one is no hook's id.
+_VALUED = frozenset(
+    "-c --config --color --hook-stage -s --from-ref --source -o --to-ref --origin --remote-branch "
+    "--local-branch --remote-name --remote-url --commit-msg-filename --commit-object-name "
+    "--prepare-commit-message-source --checkout-type --rewrite-command --pre-rebase-upstream "
+    "--pre-rebase-branch".split()
+)
+_CHECK = re.compile(r"^\S.*\.{3,}.*(?:Passed|Failed|Skipped)\s*$")
+_ID = re.compile(r"^- hook id: (\S+)\s*$")
+_SECONDS = re.compile(r"^- duration: ([\d.]+)s\s*$")
+
+
+@dataclass(frozen=True)
+class _Step:
+    name: str
+    command: str
+
+
+def _step_name(command: str) -> str:
+    """The one hook a `pre-commit run <hook> ...` names, or `FIRST`. "" when ``command`` is not one
+    plain call of pre-commit."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return ""
+    if not command.startswith(_RUN) or _SHELL & set(_QUOTED.sub("", command)):
+        return ""
+    rest = iter(words[2:])
+    for word in rest:
+        if word == "--files":  # everything after it, up to the next option, is a file
+            break
+        if word in _VALUED:
+            next(rest, None)
+        elif not word.startswith("-"):
+            return word
+    return FIRST
+
+
+def _steps(command: str) -> list[_Step]:
+    """The steps of ``command``: one, unless it is nothing but calls of pre-commit joined by `&&`."""
+    parts = [_Step(_step_name(part), part) for part in command.split(" && ")]
+    if len(parts) > 1 and all(step.name for step in parts):
+        return parts
+    return [_Step(FIRST, command)]
+
+
+def _blocks(output: str) -> Iterator[list[str]]:
+    """``output`` cut before each check's line. With ``--verbose`` the line after it is the check's
+    id: another line that merely looks like one is what a check printed."""
+    lines = output.splitlines(keepends=True)
+    block: list[str] = []
+    for at, line in enumerate(lines):
+        if _CHECK.match(line) and at + 1 < len(lines) and _ID.match(lines[at + 1]):
+            yield block
+            block = []
+        block.append(line)
+    yield block
+
+
+def _read_verbose(output: str) -> tuple[str, dict[str, float]]:
+    """The output of `pre-commit run --verbose` as it is without the option (a check that passed
+    prints its line only), and the seconds of each check by its id."""
+    told, seconds = [], {}
+    for block in _blocks(output):
+        head = [m for m in (_ID.match(block[1]) if len(block) > 1 else None,) if m]
+        took = _SECONDS.match(block[2]) if head and len(block) > 2 else None  # noqa: PLR2004
+        if head and took:
+            seconds[head[0][1]] = seconds.get(head[0][1], 0.0) + float(took[1])
+        failed = not head or block[0].rstrip().endswith("Failed")
+        told += block if failed else block[:1]
+    return "".join(told), seconds
+
+
+def _run_steps(
+    command: str, budget_s: int, one: Callable[[_Step, int], CommandRun]
+) -> tuple[CommandRun, dict[str, float]]:
+    """``command`` step by step within ``budget_s`` seconds, each run by ``one``: the last that ran,
+    with the output and the seconds of all, and what each check took."""
+    todo, before, spent = _steps(command), "", 0.0
+    seconds: dict[str, float] = {}
+    if not _step_name(todo[0].command):  # not pre-commit's: run and told as it is
+        return one(todo[0], budget_s), seconds
+    for step in todo:
+        verbose = replace(step, command=f"{step.command} --verbose")
+        got = one(verbose, max(1, int(budget_s - spent)))
+        told, took = _read_verbose(got.out)
+        for check, s in took.items():
+            seconds[check] = seconds.get(check, 0.0) + s
+        spent += got.elapsed_s
+        got = replace(got, command=command, out=before + told, elapsed_s=spent)
+        before = got.output
+        if not got.ran or got.code:
+            break
+    return got, seconds
