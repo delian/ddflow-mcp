@@ -470,13 +470,12 @@ follow-up commit kept reporting the fix as absent, because the code it fixed was
 what it saw. A re-review counts against `review.max_rounds` like any full round.
 
 **A claim that the reviewed file does not parse is tested.** A server can lose parts of the text it
-is sent, and its model then reports syntax errors in lines that are whole. When a finding says that
-the Python file it is located in is broken, ddflow compiles that file as it was reviewed (it never
-runs it). If it compiles, the finding is kept as `disproved` and does not count, and its part of the
-diff is not reviewed: the gate's next reviewer gets it, and with no other reviewer the gate stays
-`partial`. Not tested, and counted as before: a claim that is true, and a finding about code that is
-generated or written, an error that is caught, another file, one case ("if ...") or one version of
-Python.
+is sent, and its model then reports syntax errors in lines that are whole. When a finding calls the
+Python file it is located in broken, ddflow compiles that file as it was reviewed (it never runs it).
+If it compiles, the finding says so, and counts as before. If it also quotes a line of the diff with a
+piece missing, the reviewer misread the text: the finding is kept as `disproved` and does not count,
+and its part of the diff is not reviewed. The gate's next reviewer gets that part; with no other
+reviewer the gate stays `partial`.
 
 **One review for both gates of a small change** (decision D-gate-economy 2). `ddflow
 review T1 --gate rubber_duck,critic` on a change with fewer than

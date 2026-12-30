@@ -464,7 +464,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     res.raw = "\n\n---\n\n".join(all_raw)
     res.elapsed_s = time.time() - started
     if source is not None:
-        PC.set_aside(res, files, source)
+        PC.set_aside(res, chunks, files, source)
     _settle(res)
     _stamp_raised_by(res, res.findings)
     return res
