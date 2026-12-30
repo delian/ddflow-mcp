@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import os
 import time
 
@@ -180,19 +182,69 @@ def test_the_text_cap_hides_a_late_match():
     assert limit_detect.detect(s, text="429") is not None
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through procfs")
-def test_a_failed_spawn_leaks_no_descriptor():
+needs_procfs = pytest.mark.skipif(
+    not os.path.isdir("/proc/self/fd"), reason="lists descriptors through procfs"
+)
+
+
+def _left_open(run):
+    """The descriptors `run` opened and left open. The collector runs before and is off meanwhile,
+    so it closes no file an earlier test left in a reference cycle. Should another one close, that
+    is no leak. A descriptor is its number and its file: a freed number taken for another file
+    is seen, one taken for the same file is not."""
 
     def fds():
-        return len(os.listdir("/proc/self/fd"))
+        found = set()
+        for number in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(OSError):  # the listing's own, closed by now
+                file = os.fstat(int(number))
+                found.add((number, file.st_dev, file.st_ino))
+        return found
 
-    before = fds()
-    spec = probe.parse([["definitely-not-installed-xyz", "--version"]])
-    probe.run(spec, probe_id="x", now="d")
-    for _ in range(20):
-        with pytest.raises(OSError):
-            probe._run_capped(["/definitely/not/here", "--version"], {}, Limits())
-    assert fds() == before
+    collecting = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        before = fds()
+        run()
+        return fds() - before
+    finally:
+        if collecting:
+            gc.enable()
+
+
+@needs_procfs
+def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
+    old = (tmp_path / "old").open("w")
+    kept, collecting = [], gc.isenabled()
+    assert not _left_open((tmp_path / "old").unlink)
+    assert not _left_open(old.close)
+    assert not _left_open(lambda: kept.extend([1] * gc.isenabled()))
+    assert not kept and gc.isenabled() == collecting
+    assert _left_open(lambda: kept.append((tmp_path / "new").open("w")))
+
+    def leak_into_the_freed_number():
+        number = kept[0].fileno()
+        kept.pop().close()
+        kept.append((tmp_path / "newer").open("w"))
+        assert kept[0].fileno() == number
+
+    assert _left_open(leak_into_the_freed_number)
+    kept.pop().close()
+
+
+@needs_procfs
+def test_a_failed_spawn_leaks_no_descriptor():
+
+    def spawns():
+        probe.run(
+            probe.parse([["definitely-not-installed-xyz", "--version"]]), probe_id="x", now="d"
+        )
+        for _ in range(20):
+            with pytest.raises(OSError):
+                probe._run_capped(["/definitely/not/here", "--version"], {}, Limits())
+
+    assert not _left_open(spawns)
     assert safety.search(safety.safe_regex("a"), "a")
     with pytest.raises(EngineError):
         safety.safe_regex("(")
