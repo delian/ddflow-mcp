@@ -290,7 +290,8 @@ class _Lane:
         except OSError as exc:
             sys.stderr.write(f"spawn: {self.e.lane}: hang evidence not kept: {exc}\n")
             return
-        self.evidence.append(str(path))
+        # repo-relative: the log redacts a path under $HOME, and the record must name the file
+        self.evidence.append((REG.DIR / path.name).as_posix())
 
     def run(self, r: Any) -> _Attempt:
         """Watch one started client until it ends."""
