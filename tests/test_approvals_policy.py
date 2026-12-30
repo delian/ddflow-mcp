@@ -88,6 +88,7 @@ def test_a_rule_approves_nothing_but_its_own_verb_and_unknown_ids_do_nothing(pro
         "claim_unavailable",
         "pins_regenerate",
         "pins_snapshot",
+        "review_delta_triaged",
     }
     assert all(
         r.verb
@@ -97,6 +98,7 @@ def test_a_rule_approves_nothing_but_its_own_verb_and_unknown_ids_do_nothing(pro
             "complete.force",
             "claim.force",
             "pins.regenerate",
+            "review.force",
         }
         for r in PO.RULES.values()
     )
