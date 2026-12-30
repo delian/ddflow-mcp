@@ -52,11 +52,16 @@ def launchers() -> list[dict]:
     ]
 
 
+def _session_var(h: Harness) -> str:
+    """The variable the plugin sets in shell commands, "" when the client needs none set."""
+    return h.env.session_id[0] if h.env and h.env.plugin_export else ""
+
+
 def consent_data(h: Harness, cfg) -> str:
     """What this install would write into the plugin's placeholders, for the consent preview."""
     hk = h.hooks
     timeout = cfg.hooks.plugin_timeout_s if cfg is not None else None
-    return PP.data_preview(launchers(), h.id, dict(hk.events), timeout)
+    return PP.data_preview(launchers(), h.id, dict(hk.events), timeout, _session_var(h))
 
 
 def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
@@ -75,7 +80,8 @@ def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
         if why:
             return O.refused("hooks", why, message=why, installed=E.installed(repo))
         timeout = cfg.hooks.plugin_timeout_s if cfg is not None else None
-        msg = PP.install(path, PP.render(launchers(), h.id, dict(hk.events), timeout))
+        text = PP.render(launchers(), h.id, dict(hk.events), timeout, _session_var(h))
+        msg = PP.install(path, text)
     except (ValueError, OSError) as exc:
         return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
     return O.ok("hooks", message=msg, installed=E.installed(repo))
