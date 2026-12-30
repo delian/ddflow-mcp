@@ -45,13 +45,17 @@ _OTHER = re.compile(
     r"|example|docstring|documentation|comment|caught|catch|handled|swallow)",
     re.I,
 )
-#: Only in some case, or for some version of Python: this one compiling the file shows nothing.
+#: Only in some case, or for some version of Python: this one compiling the file shows nothing. A
+#: finding about syntax that newer versions brought may be right for the oldest the project supports.
 _CASE = re.compile(
     r"\b(?:if|when|whenever|given|unless|suppose|for example|versions?|older|newer|earlier|pre-\d"
-    r"|PEP|(?:Python )?[23]\.\d+)\b",
+    r"|PEP|Python [23]|[23]\.\d+|[ft]-strings?|walrus|assignment expressions?|positional-only"
+    r"|match (?:statement|block)s?|type (?:alias|parameter)\w*|generics?|context managers?"
+    r"|exception groups?|star\w* expressions?|unparenthesi[sz]ed)\b|except\*",
     re.I,
 )
 _THE_FILE = re.compile(r"\b(?:the|this|new|whole|test) (?:\w+ ){0,2}(?:module|file)\b", re.I)
+_PY_FILE = re.compile(r"[\w./-]+\.py\w?\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z`])")
 
 
@@ -73,7 +77,7 @@ def claimed(finding: Finding) -> str:
             continue
         if _OTHER.search(_said(" ".join(sentences[max(0, n - 1) : n + 1]))):
             continue
-        if any(p.rsplit("/", 1)[-1] != base for p in re.findall(r"[\w./-]+\.py\b", sentence)):
+        if any(p.rsplit("/", 1)[-1] != base for p in _PY_FILE.findall(sentence)):
             continue  # it names another file: which of them is broken is not for a pattern to say
         named = re.search(
             rf"(?<![\w.])(?:{re.escape(base)}|{re.escape(module)})(?!\.?\w)", sentence

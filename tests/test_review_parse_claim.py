@@ -41,6 +41,11 @@ ITSELF = [
      "`ddflow.adapters.fs` raises `SyntaxError`."),
 ]  # fmt: skip
 OTHERWISE = [
+    ("pkg/foo.py", "foo.py has invalid syntax on Python 2."),
+    ("pkg/foo.py", "The stub `foo.pyi` has invalid syntax."),
+    ("pkg/foo.py", "HELPER.PY has invalid syntax."),
+    ("pkg/foo.py", "This file has invalid syntax: the f-string reuses its outer quote character."),
+    ("pkg/foo.py", "The module is not valid Python: `type Pair[T] = tuple[T, T]` is a type alias statement."),
     ("pkg/model.py", "Importing `pkg.models` raises `SyntaxError`."),
     ("pkg/foo.py", "foo.py imports helper.py, which has invalid syntax."),
     ("pkg/model.py", "Unlike `model.py`, `models.py` is syntactically invalid."),
