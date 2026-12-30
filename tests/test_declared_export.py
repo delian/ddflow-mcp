@@ -39,7 +39,9 @@ def test_each_tool_offers_what_it_always_did_in_the_order_it_served_it():
         "full",
         "timeout",
     ]
-    assert list(TOOLS["ddflow_tests"]["properties"]) == ["item", "base"]
+    assert list(TOOLS["ddflow_tests"]["properties"]) == [
+        "item", "base", "run", "failed", "show", "ids",
+    ]  # fmt: skip
     assert list(TOOLS["ddflow_precommit"]["properties"]) == ["ddflow_cmd", "write"]
 
 
