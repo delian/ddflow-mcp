@@ -110,12 +110,21 @@ def _tallies(before: str, about: str, tables: list[list[list[str]]]) -> list[tup
     ]
 
 
+def _plain(written: str, before: str, after: str) -> bool:
+    """Whether a number, as ``written`` between two pieces of its line, can be a count. A part of
+    40,000 or of 00:05 or of a date is none (a lone sign stands between it and the next number), and
+    neither is 007."""
+    alone = not {before, after} & set(",:-/")
+    return alone and (written == "0" or not written.startswith("0"))
+
+
 def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
     """``text`` with the lines that state a table's row count corrected to the ``merged`` block,
     ``sides`` being (its text, its block) for ours, the base and theirs. A line is one of those
     when each side has it with its own count, so a number that only happens to be the same stays.
-    Each of its numbers is made the tally that it was on all three sides; one that no tally of
-    the table explains stays ours, and so do two lines that differ only in their numbers."""
+    Each of its numbers is made the tally that it was on all three sides. Any other keeps the text
+    the merge gave it: one that no tally of the table explains, a part of a longer number (`_plain`),
+    and those of two lines that differ only in their numbers."""
     tables = [_rows(b) for b in (*(b for _, b in sides), merged)]
     stated: list[dict[str, set[tuple[int, ...]]]] = [{} for _ in sides]
     for (side, _), rows, here in zip(sides, tables, stated, strict=False):
@@ -131,10 +140,14 @@ def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:
             return line
         words = pairwise(_NUMBER.split(line))
         new = iter(
-            next((t[-1] for t in _tallies(*around, tables) if t[:-1] == at), at[0])
-            for around, at in zip(words, zip(*said, strict=True), strict=True)
+            next((str(t[-1]) for t in _tallies(*around, tables) if t[:-1] == at), written)
+            if _plain(written, *around)
+            else written
+            for written, around, at in zip(
+                _NUMBER.findall(line), words, zip(*said, strict=True), strict=True
+            )
         )
-        return _NUMBER.sub(lambda _: str(next(new)), line)
+        return _NUMBER.sub(lambda _: next(new), line)
 
     return "\n".join(map(corrected, text.split("\n")))
 
@@ -149,7 +162,12 @@ def _outdated(merged: str, sides: tuple[str, str]) -> bool:
             if line.startswith("|"):
                 continue
             stated = zip(pairwise(_NUMBER.split(line)), _NUMBER.findall(line), strict=True)
-            if any(was == int(n) != now for a, n in stated for was, now in _tallies(*a, tables)):
+            if any(
+                was == int(n) != now
+                for a, n in stated
+                if _plain(n, *a)
+                for was, now in _tallies(*a, tables)
+            ):
                 return True
     return False
 

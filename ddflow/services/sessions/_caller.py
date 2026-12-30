@@ -80,14 +80,17 @@ def _can_be_of(
 ) -> list[str]:
     """``live`` less the conversations of another harness than ``here``: by the harness recorded at
     their start, or by that harness's own variable. One of unknown origin counts only when ``here``
-    has no variable: there is no other way to its own then, and with one it would name it."""
+    has no variable: there is no other way to its own then, and with one it would name it. A
+    variable of the shell only (`[env] shell_only`) is not there in the MCP server, or where
+    nothing set it: then it names nothing."""
     said = dict.fromkeys(live, "")
     for e in events:
         if e.kind == "session.started" and e.subject in said:
             name = e.data.get("harness") or e.data.get("tool") or ""
             said[e.subject] = name if HR.get(name) else said[e.subject]
     foreign, mine = _foreign_ids(here, environ), _ids(_variables(here), environ)
-    origins = {here.id} if _variables(here) else {here.id, ""}
+    names_itself = mine or (_variables(here) and not (here.env and here.env.shell_only))
+    origins = {here.id} if names_itself else {here.id, ""}
 
     def fits(sid: str) -> bool:
         return sid in mine or (sid not in foreign and said[sid] in origins)
