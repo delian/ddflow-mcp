@@ -24,7 +24,7 @@ from _wait import scaled, wait_until
 from test_lane_launch_generic import RECORDING, STREAM_RULES
 from test_spawn_run import FAKE_AGENT, SECRET, _cfg, _clean_env, lane_holder, proj, run, spawn  # noqa: F401
 
-from ddflow.adapters import proc as P
+from ddflow.adapters import proctree as P
 from ddflow.config import Config
 from ddflow.services.lanes import registry as REG
 from ddflow.services.lanes import watchdog as W

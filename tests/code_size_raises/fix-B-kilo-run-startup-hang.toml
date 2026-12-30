@@ -1,2 +1,2 @@
-bytes = 22652
+bytes = 23082
 reason = "startup limit, bounded restart and hang evidence for spawned lanes: a new feature the operator asked for, in two new modules"

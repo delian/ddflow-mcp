@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...adapters import proc as P
+from ...adapters import proctree as PT
 from ...adapters.fs import walk
 from ...infra import fsio
 from ..lane_iolog import redact_secrets, secret_values
@@ -39,7 +39,7 @@ def can_judge(stream_rules: bool, blocking_hook: bool) -> bool:
 
 def open_connections(pid: int) -> int | None:
     """How many TCP connections leave the lane's processes; None when that cannot be read."""
-    got = P.tree_connections(pid)
+    got = PT.tree_connections(pid)
     return None if got is None else len(got)
 
 
@@ -142,8 +142,8 @@ def keep_evidence(
     numbers = (p.stem.rpartition("-")[2] for p in kept)
     n = 1 + max((int(x) for x in numbers if x.isdigit()), default=0)
     path = REG.directory(repo) / f"{lane}{REG.HANG_INFIX}{n}.txt"
-    tree = P.tree_states(pid, limit=_PROCESSES) if pid > 0 else None
-    ports = P.tree_connections(pid)
+    tree = PT.tree_states(pid, limit=_PROCESSES) if pid > 0 else None
+    ports = PT.tree_connections(pid)
     lines = [
         f"lane {lane}: {said}",
         "",
