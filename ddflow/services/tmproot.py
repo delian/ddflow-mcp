@@ -597,7 +597,12 @@ def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
             "",
         )
     except TC.TooMuch:
-        return TC.could_not_tell(cache.parent, said, len(unmarked), now)
+        why = (
+            f"{said}: ddflow could not tell in the time it has whether one of {len(unmarked)} test runs "
+            f"without a marker still uses it. They are in the lanes' folders in {cache.parent}; "
+            "`ddflow work tmp --clean` removes a lane's own"
+        )
+        return TC.remember(cache.parent, why, now)
     return user and f"{said} while a run uses it ({user})"
 
 
@@ -619,7 +624,8 @@ def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
             began = CLOCK.monotonic()
             kept = _cache_kept(cache, held, _quiet_s(cfg), wait_s)
             if not kept and CLOCK.monotonic() - began >= wait_s:
-                return "the temporary cache is kept: looking for runs that use it took too long"
+                why = "the temporary cache is kept: looking for runs that use it took too long"
+                return TC.remember(cache.parent, why, CLOCK.wall())
             if not kept:
                 TC.set_aside(cache)
             return kept

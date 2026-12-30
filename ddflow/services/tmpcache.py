@@ -115,14 +115,9 @@ def newest_first(runs: list[Path], each: Callable[[], None]) -> list[Path]:
     return sorted(runs, key=changed, reverse=True)
 
 
-def could_not_tell(root: Path, said: str, runs: int, now: float) -> str:
-    """Why the caches are kept after a look at ``runs`` test runs that came to its limit. The answer is
-    kept: the next look would cost as much, and every lane's start begins with one."""
-    why = (
-        f"{said}: ddflow could not tell in the time it has whether one of {runs} test runs without a "
-        f"marker still uses it. They are in the lanes' folders in {root}; `ddflow work tmp --clean` "
-        "removes a lane's own"
-    )
+def remember(root: Path, why: str, now: float) -> str:
+    """``why`` the caches are kept after a look that could not tell in its time. It is written down: the
+    next look would cost as much, and every lane's start begins with one."""
     with contextlib.suppress(OSError, UnreviewedWrite):  # then the next command looks again
         fsio.atomic_write(root / _LOOKED, f"{now}\n{why}")
     return why

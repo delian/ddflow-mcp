@@ -293,10 +293,14 @@ def _pytest_runs(
 ) -> tuple[list[Path], list[str]]:
     """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
     lane folder: an unreadable folder is named, never a reason to stop the whole clean. ``each`` is
-    called at every entry beside the runs."""
+    called at every entry looked at."""
     out: list[Path] = []
     unreadable: list[str] = []
-    for base in sorted(Path(lane_path).glob("pytest-of-*")):
+    try:
+        entries = sorted(counted(Path(lane_path).iterdir(), each))
+    except OSError:  # no such lane folder, or not to be listed
+        return out, unreadable
+    for base in (e for e in entries if e.name.startswith("pytest-of-")):
         if base.is_symlink() or not base.is_dir():
             continue
         try:

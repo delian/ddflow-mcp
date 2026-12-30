@@ -181,3 +181,33 @@ def test_what_is_out_of_use_already_is_removed_all_the_same(full, clock, monkeyp
     left.mkdir(parents=True)
     TR.trim_cache(repo, cfg)
     assert not left.exists() and tool.exists()
+
+
+def test_every_listing_of_the_runs_of_a_lane_counts(tmp_path):
+    """The lane's own folder too: it was listed before, but a slow disk is slow twice."""
+    base = tmp_path / "pytest-of-me"
+    (base / "pytest-0").mkdir(parents=True)
+    for n in range(3):
+        (tmp_path / f"f{n}").write_text("x", encoding="utf-8")
+    asked: list[int] = []
+    runs, unreadable = TR._pytest_runs(tmp_path, lambda: asked.append(1))
+    assert runs == [base / "pytest-0"] and not unreadable and len(asked) == 5
+    assert TR._pytest_runs(tmp_path / "gone") == ([], [])
+
+
+def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch):  # noqa: F811
+    """Time ran out in its last step, so nothing stopped it: the caches stay, and nobody looks again."""
+    repo, cfg, tool = full
+    looks: list[str] = []
+
+    def slow(*_a) -> str:
+        looks.append("a look")
+        clock.at += float(cfg.lease.acquire_timeout_s)
+        return ""
+
+    monkeypatch.setattr(TR, "_cache_kept", slow)
+    for _ in range(2):
+        warnings: list[str] = []
+        assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
+        assert "took too long" in warnings[0], warnings
+    assert looks == ["a look"]
