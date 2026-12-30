@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import _suite_order as SO
 import pytest
@@ -55,9 +56,48 @@ def test_a_listed_test_means_all_its_cases():
     assert sorted(got) == sorted(ids), "each test once"
 
 
+def test_tests_that_share_a_setup_stay_together_behind_the_long_one():
+    """A module fixture of 250 s was built once for each worker its five tests were dealt to
+    (B-long-tests-first-splits-a-shared-setup)."""
+    ids = _ids(40)
+    dear = frozenset({"tests/test_a.py::clean"})
+    shared = {ids[i]: dear for i in (7, 20, 31)} | {ids[5]: frozenset({"tests/test_a.py::cheap"})}
+    got = SO.dealt(ids, [ids[39], ids[20], ids[31]], 4, shared)
+    assert sorted(got) == sorted(ids)
+    blocks = _blocks(got, 4)
+    assert blocks[0][0] == ids[39]
+    assert blocks[1][:3] == [ids[20], ids[7], ids[31]], "the listed one, then who shares with it"
+    assert not {ids[20], ids[7], ids[31]} & {*blocks[2], *blocks[3]}
+
+
+@pytest.fixture(scope="module")
+def dear():
+    return 1
+
+
+@pytest.fixture
+def through(dear):
+    return dear
+
+
+def test_what_a_test_shares_is_read_from_pytest(request, through, tmp_path_factory):
+    """Also what it asks for through another fixture; not one of the whole session, nor the module
+    fixtures `conftest.py` gives to every test."""
+    assert SO.shared_setup(request.node) == {f"{Path(__file__).relative_to(ROOT)}::dear"}
+
+
+@pytest.mark.usefixtures("dear")
+def test_what_a_mark_asks_for_is_shared_too(request):
+    assert len(SO.shared_setup(request.node)) == 1
+
+
 class _Item:
     def __init__(self, nodeid: str) -> None:
         self.nodeid = nodeid
+        self._fixtureinfo = SimpleNamespace(name2fixturedefs={}, argnames=())
+
+    def iter_markers(self, _name: str) -> list:
+        return []
 
 
 class _Config:

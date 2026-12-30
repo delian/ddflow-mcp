@@ -4,7 +4,8 @@ Loaded as a plugin by the root ``conftest.py``. xdist's ``worksteal`` first cuts
 one consecutive block for each worker. In the order of the file names the long upgrade and write
 tests come last, so a full run ended with minutes in which a few workers finished them. The tests
 listed in ``long_tests.txt`` are dealt over the fronts of the blocks; all others keep their order,
-so the tests of a file still share its fixtures. Sorting everything by length would not help: one
+so the tests of a file still share its fixtures, and those that share a setup with a listed one go
+with it. Sorting everything by length would not help: one
 block would hold all the long ones (R-suite-long-first-dealt).
 
 The list is committed, not read from this machine's timings: each worker must find the same order.
@@ -14,6 +15,7 @@ Ports and adapters: the environment through `ddflow.adapters.env`; the list is r
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,8 @@ import pytest
 
 from ddflow.adapters.env import DEFAULT as ENV
 
-#: Test ids without their parameters, the longest first: those measured at 60 s or more.
+#: Test ids without their parameters, the longest first: those that took 40 s or more in the full run
+#: of 2026-12-30 (96 workers).
 LIST = Path(__file__).with_name("long_tests.txt")
 #: A run of fewer tests is a selection: it keeps its order.
 WHOLE_RUN = 10_000
@@ -33,25 +36,65 @@ def long_tests() -> list[str]:
     return LIST.read_text("utf-8").split()
 
 
-def _order(ids: list[str], long: list[str], workers: int) -> list[int]:
-    """The indexes of ``ids`` in run order."""
+#: What a test shares with others of its module: "file::fixture" names.
+Shared = Mapping[str, frozenset[str]]
+
+
+def shared_setup(item: Any) -> frozenset[str]:
+    """The fixtures ``item`` asks for, itself or through another, that its module builds once for
+    all of its tests on a worker: on several workers, each builds them again. Not the ones pytest
+    gives to every test unasked."""
+    defs = item._fixtureinfo.name2fixturedefs
+    marks = item.iter_markers("usefixtures")
+    asked = [*item._fixtureinfo.argnames, *(name for mark in marks for name in mark.args)]
+    seen: set[str] = set()
+    while asked:
+        if (name := asked.pop()) not in seen and defs.get(name):
+            seen.add(name)
+            asked += defs[name][-1].argnames
+    file = item.nodeid.partition("::")[0]
+    return frozenset(f"{file}::{name}" for name in seen if defs[name][-1].scope == "module")
+
+
+def _units(ids: list[str], long: list[str], shared: Shared) -> list[list[int]]:
+    """The listed tests in the order of the list, each with those that share a setup with it."""
     rank = {one: n for n, one in enumerate(long)}
     first = [i for i, one in enumerate(ids) if one.partition("[")[0] in rank]
     first.sort(key=lambda i: rank[ids[i].partition("[")[0]])
-    moved = set(first)
+    users: dict[str, list[int]] = {}
+    for i, one in enumerate(ids):
+        for setup in shared.get(one, ()):
+            users.setdefault(setup, []).append(i)
+    units: list[list[int]] = []
+    taken: set[int] = set()
+    for i in first:
+        if i in taken:
+            continue  # it goes with the group of a longer one
+        with_it = {u for setup in shared.get(ids[i], ()) for u in users[setup]} - taken - {i}
+        units.append([i, *sorted(with_it)])
+        taken.update(units[-1])
+    return units
+
+
+def _order(
+    ids: list[str], long: list[str], workers: int, shared: Shared | None = None
+) -> list[int]:
+    """The indexes of ``ids`` in run order."""
+    units = _units(ids, long, shared or {})
+    moved = {i for unit in units for i in unit}
     rest = iter([i for i in range(len(ids)) if i not in moved])
     out: list[int] = []
     for n in range(workers):
         size = (len(ids) - len(out)) // (workers - n)
-        front = first[n::workers][:size]
+        front = [i for unit in units[n::workers] for i in unit][:size]
         moved.difference_update(front)
         out += [*front, *(i for _, i in zip(range(size - len(front)), rest, strict=False))]
-    return [*out, *(i for i in first if i in moved), *rest]
+    return [*out, *(i for unit in units for i in unit if i in moved), *rest]
 
 
-def dealt(ids: list[str], long: list[str], workers: int) -> list[str]:
+def dealt(ids: list[str], long: list[str], workers: int, shared: Shared | None = None) -> list[str]:
     """``ids`` with the ``long`` ones at the fronts of the blocks xdist gives ``workers``."""
-    return [ids[i] for i in _order(ids, long, workers)]
+    return [ids[i] for i in _order(ids, long, workers, shared)]
 
 
 @pytest.hookimpl(trylast=True)  # after `-m` and `-k` have taken theirs out
@@ -59,4 +102,5 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
     workers = int(getattr(config, "workerinput", {}).get("workercount", 0))
     if not workers or len(items) < WHOLE_RUN or ENV.get(FAILED_FIRST):
         return
-    items[:] = [items[i] for i in _order([i.nodeid for i in items], long_tests(), workers)]
+    shared = {i.nodeid: setup for i in items if (setup := shared_setup(i))}
+    items[:] = [items[i] for i in _order([i.nodeid for i in items], long_tests(), workers, shared)]
