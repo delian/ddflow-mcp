@@ -49,6 +49,7 @@ expiry_warn_s = 600
 policy = ["skip_exhausted_rounds_triaged"]
 policy_max_uses = 1
 policy_pin_recipes = ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"]
+policy_review_delta_rounds = 1
 policy_unavailable_runs = 3
 policy_unfixed_severities = ["high", "critical"]
 policy_test_gate = "unit_tests"

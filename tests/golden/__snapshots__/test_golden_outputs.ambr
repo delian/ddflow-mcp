@@ -721,16 +721,26 @@
           request`) and `pins_regenerate` (an agent may re-record ONE generated pin
           recipe named in `policy_pin_recipes`, once per recipe and work item; it also
           needs `pins.regenerate` in `standing_verbs`, which is off by default, and it
-          never answers `--approval request`). Every rule auto-approves only while the
-          standing window `standing_window_s` is open, at most `policy_max_uses` times
-          per item and target, and every use is recorded as an approval answered by
-          `policy:<id>`, never by a person. Every automatic skip of a review gate
-          files one bug per confirmed finding nobody fixed or filed and one task per
-          group of untriaged findings, deduplicated and linked to the gate's re-run
-          follow-up. Upgrade-safe: a project or machine layer that sets this list
-          explicitly keeps exactly its own list (an empty list turns every rule off).
-          An agent's edit of this knob, of any other `[approvals]` setting, or one
-          that lowers `[review].max_rounds`, needs a person's approval.
+          never answers `--approval request`) and `review_delta_triaged` (an agent may
+          run one more DELTA review round, `ddflow review <id> --gate G --delta
+          --force`, of a gate whose `[review].max_rounds` are used up, only when
+          ddflow finds that every finding of every round has a verdict, a later commit
+          of the item changed the file each confirmed one cites, the round covers
+          exactly what changed since the gate's last review, and every reviewer that
+          may answer is of another family than the author; at most
+          `policy_review_delta_rounds` times per item and gate; it grants a review,
+          never a pass, notifies the operator and never answers `--approval request`;
+          it also needs `review.force` in `standing_verbs`, which is off by default).
+          Every rule auto-approves only while the standing window `standing_window_s`
+          is open, at most `policy_max_uses` times per item and target, and every use
+          is recorded as an approval answered by `policy:<id>`, never by a person.
+          Every automatic skip of a review gate files one bug per confirmed finding
+          nobody fixed or filed and one task per group of untriaged findings,
+          deduplicated and linked to the gate's re-run follow-up. Upgrade-safe: a
+          project or machine layer that sets this list explicitly keeps exactly its
+          own list (an empty list turns every rule off). An agent's edit of this knob,
+          of any other `[approvals]` setting, or one that lowers
+          `[review].max_rounds`, needs a person's approval.
       approvals.policy_max_uses = 1   [default]
           How many times one standing rule may approve the SAME item and target
           (default 1): the cap is counted per item+target, so a backlog of DISTINCT
@@ -753,6 +763,12 @@
           `pins.regenerate` added to `standing_verbs`, both by the operator in the
           machine-local layer; an agent's edit of this knob is a `config.set`, which
           needs a person's approval.
+      approvals.policy_review_delta_rounds = 1   [default]
+          How many extra delta review rounds the standing rule `review_delta_triaged`
+          may ever grant the SAME item and gate (default 1; 0 = none); after that a
+          person is asked. Every grant counts, also one whose reviewer did not reply.
+          `policy_max_uses` applies beside it: the smaller of the two is the limit. An
+          agent's edit of this knob needs a person's approval.
       approvals.policy_unavailable_runs = 3   [default]
           How many recorded `unavailable` runs of a review gate the rule
           `skip_after_unavailable` needs before it lets an agent skip that gate's
@@ -814,10 +830,11 @@
           fire only while the window is outstanding, so auto-approval of the whole
           class stops the instant it lapses. `pins.regenerate` is also accepted here,
           off by default: it scopes the standing rule `pins_regenerate` (inside the
-          same window, which your choice on a generic request opens). A site without a
-          standing rule has none, so listing one of its verbs here does nothing. An
-          agent's edit of this knob is a `config.set`, which needs a person's
-          approval.
+          same window, which your choice on a generic request opens). So is
+          `review.force`, off by default too, for the standing rule
+          `review_delta_triaged`. A site without a standing rule has none, so listing
+          one of its verbs here does nothing. An agent's edit of this knob is a
+          `config.set`, which needs a person's approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
