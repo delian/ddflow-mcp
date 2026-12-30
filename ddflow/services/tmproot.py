@@ -50,6 +50,7 @@ from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importin
     _pytest_current_alias,
     _pytest_invocation,
     _Race,
+    _race_warning,
     _read_error,
     _real_root_stat,
     _require_same_root,
@@ -64,6 +65,8 @@ SOCKET_NAME_ROOM = 20
 #: Longest lane folder name; a longer lane name is cut and given a short hash.
 LANE_NAME_MAX = 48
 _LANE_OK = re.compile(r"[^A-Za-z0-9._-]+")
+#: The most a look for an unmarked test run may take, in seconds and files; how long "could not tell" stands.
+LOOK_S, LOOK_ENTRIES, LOOK_AGAIN_S = 5.0, SCAN_MAX_FILES, 3600.0
 
 
 #: (lane folder, cap) of the open `active` scopes, innermost last: what `ensure_room_active` checks.
@@ -484,12 +487,14 @@ def clean_lane(
     return removed, kept
 
 
-def _changed_within(d: Path, since: float) -> bool:
+def _changed_within(d: Path, since: float, each: Callable[[], None] = lambda: None) -> bool:
     """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep). A file
-    dated in the future (a test's) is judged by the system's own record of its last change."""
+    dated in the future (a test's) is judged by the system's own record of its last change. ``each`` is
+    called at each entry; what it raises ends the look."""
     now = CLOCK.wall()
 
     def changed(p: Path) -> bool:
+        each()
         st = p.lstat()
         return (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since
 
@@ -596,29 +601,24 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
-    return (
-        f"{what} changed while it was measured ({got.skipped} entries vanished or "
-        f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
-    )
-
-
-def _live_runs(lane: Path, since: float) -> list[str]:
-    """The test runs of ``lane`` that are alive or may be: a folder that cannot be listed, and a run
-    without any marker (another project's pytest leaves none) that changed after ``since``."""
-    runs, unreadable = _pytest_runs(lane)
-    unmarked = [d for d in runs if not any(d.glob(RUN_MARK + "*"))]
-    live = [d for d in runs if run_in_progress(d) or (d in unmarked and _changed_within(d, since))]
-    return [*(d.name for d in live), *unreadable]
-
-
 def _cache_kept(cache: Path, held: int, since: float) -> str:
-    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is)."""
-    user = TC.user_of(cache.parent, lambda lane: _live_runs(lane, since))
-    return user and (
-        f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept while a run "
-        f"uses it ({user})"
-    )
+    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is). Runs that name
+    their owner are asked first; then the files of unmarked ones (another project's pytest) are."""
+    unmarked: list[Path] = []
+
+    def live(lane: Path) -> list[str]:
+        runs, unreadable = _pytest_runs(lane)
+        unmarked.extend(d for d in runs if not any(d.glob(RUN_MARK + "*")))
+        return [*(d.name for d in runs if run_in_progress(d)), *unreadable]
+
+    said = f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept"
+    try:
+        user = TC.user_of(cache.parent, live) or TC.newest_user(
+            unmarked, lambda run, each: _changed_within(run, since, each), LOOK_S, LOOK_ENTRIES
+        )
+    except TC.TooMuch:
+        return TC.could_not_tell(cache.parent, said, len(unmarked), LOOK_S, CLOCK.wall())
+    return user and f"{said} while a run uses it ({user})"
 
 
 #: A branch's own copy of ddflow may not write to the real project (`adapters.unreviewed`).
@@ -672,10 +672,16 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
 
     Other lanes write the cache while it is measured, so the measurement is best effort: entries
     that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
-    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown."""
+    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown.
+
+    A look that could not tell in time keeps the cache and is not done again for `LOOK_AGAIN_S`."""
     if not cfg.tmp.cache_in_project or is_system(repo, cfg):
         return 0
     cache = shared_root(repo, cfg) / "cache"
+    if why := TC.remembered(cache.parent, CLOCK.wall(), LOOK_AGAIN_S):
+        if warnings is not None:
+            warnings.append(why)
+        return 0
     got = usage(cache, tolerant=True)
     if got.error:
         raise TmpError(f"the temporary cache could not be measured: {got.error}")

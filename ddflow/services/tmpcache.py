@@ -22,7 +22,9 @@ from pathlib import Path
 
 from ..adapters import fs, fsio
 from ..adapters import proc as P
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
+from ..adapters.unreviewed import UnreviewedWrite
 from ..infra import fsio as IFS
 
 #: The owner file beside a scratch tree (`ci.scratch.OWNER_SUFFIX`): ``pid start-ticks``.
@@ -33,6 +35,8 @@ _REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.E
 _GONE = "cache.gone-"
 #: Beside the caches: held to look for runs and move the caches, and to leave the marker of a ci run.
 _DOOR = "cache.lock"
+#: Beside the caches: when a look for runs could not tell, and what it said.
+_LOOKED = "cache.looked"
 
 
 def door(root: Path, wait_s: float) -> contextlib.AbstractContextManager[None]:
@@ -70,6 +74,58 @@ def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
             if live := runs(lane):
                 return f"{lane.name}/{live[0]}"
     return ""
+
+
+class TooMuch(Exception):
+    """A look came to its limit."""
+
+
+def newest_user(
+    runs: list[Path], used: Callable[[Path, Callable[[], None]], bool], limit_s: float, entries: int
+) -> str:
+    """The first of ``runs`` that ``used`` says is in use, newest first: one in progress is found
+    without the old ones; "" for none. ``used`` calls what it is given at each file it looks at, and
+    that raises `TooMuch` after ``limit_s`` seconds or ``entries`` files."""
+    end, left = CLOCK.monotonic() + limit_s, entries
+
+    def each() -> None:
+        nonlocal left
+        left -= 1
+        if left < 0 or CLOCK.monotonic() > end:
+            raise TooMuch
+
+    def made(run: Path) -> float:
+        try:
+            return run.lstat().st_mtime
+        except OSError:  # gone, or not to be read: ``used`` judges it
+            return 0.0
+
+    for run in sorted(runs, key=made, reverse=True):
+        if used(run, each):
+            return f"{run.parents[1].name}/{run.name}"
+    return ""
+
+
+def could_not_tell(root: Path, said: str, runs: int, limit_s: float, now: float) -> str:
+    """Why the caches are kept after a look at ``runs`` test runs that came to its limit. The answer is
+    kept: the next look would cost as much, and every lane's start begins with one."""
+    why = (
+        f"{said}: ddflow could not tell in {limit_s:.0f} s whether one of {runs} test runs without a "
+        f"marker still uses it. They are in the lanes' folders in {root}; `ddflow work tmp --clean` "
+        "removes a lane's own"
+    )
+    with contextlib.suppress(OSError, UnreviewedWrite):  # then the next command looks again
+        fsio.atomic_write(root / _LOOKED, f"{now}\n{why}")
+    return why
+
+
+def remembered(root: Path, now: float, for_s: float) -> str:
+    """What a look less than ``for_s`` ago could not tell; "" for none, or a note nobody can read."""
+    try:
+        at, _, why = (root / _LOOKED).read_text(encoding="utf-8").partition("\n")
+        return why if 0 <= now - float(at) < for_s else ""
+    except (OSError, ValueError):
+        return ""
 
 
 def set_aside(cache: Path) -> None:

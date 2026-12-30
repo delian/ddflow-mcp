@@ -272,3 +272,10 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES, tolerant: bool = False
     except OSError as exc:
         return result(error=_read_error(exc))
     return result(truncated=truncated)
+
+
+def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
+    return (
+        f"{what} changed while it was measured ({got.skipped} entries vanished or "
+        f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
+    )
