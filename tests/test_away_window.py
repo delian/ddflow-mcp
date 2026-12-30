@@ -345,6 +345,14 @@ def test_eight_hours_asked_for_later_is_another_window(proj, at):
     assert then.new and then.id != first.id
 
 
+def test_a_question_whose_window_is_over_is_not_asked_again(proj, at):
+    cfg, log = away_cfg(), EventLog(proj, "bot")
+    first = AW.ask(log, cfg, PL.build(cfg, now=at[0].timestamp(), hours=0.1), now=at[0].timestamp())
+    at[0] += timedelta(minutes=7)
+    then = AW.ask(log, cfg, PL.build(cfg, now=at[0].timestamp(), hours=0.1), now=at[0].timestamp())
+    assert then.new and then.id != first.id
+
+
 def test_a_single_window_can_be_asked_for_whatever_the_settings_repeat(at):
     cfg = away_cfg(days=["daily"], start="22:00", until="07:30")
     now = at[0].timestamp()
@@ -355,13 +363,14 @@ def test_a_single_window_can_be_asked_for_whatever_the_settings_repeat(at):
     assert PL.build(cfg, now=now, hours=8, days="once")["repeat"] is None
 
 
-def test_a_window_inside_the_hour_the_clocks_change_does_not_open_that_night():
-    zone, spring = ZoneInfo(SOFIA), datetime.fromisoformat(SPRING).date()
-    opens, ends = TM.night(spring, (3, 0), (3, 30), zone)
+@pytest.mark.parametrize("changes", [SPRING, AUTUMN])
+def test_a_window_inside_the_hour_the_clocks_change_does_not_open_that_night(changes):
+    zone, day = ZoneInfo(SOFIA), datetime.fromisoformat(changes).date()
+    opens, ends = TM.night(day, (3, 0), (3, 30), zone)
     assert ends <= opens
-    last = spring + timedelta(days=5)
+    last = day + timedelta(days=5)
     found = TM.next_night(opens - 7200, (3, 0), (3, 30), list(TM.DAYS), last, zone, since=0.0)
-    assert found == TM.night(spring + timedelta(days=1), (3, 0), (3, 30), zone)
+    assert found == TM.night(day + timedelta(days=1), (3, 0), (3, 30), zone)
 
 
 def test_an_unanswered_or_declined_question_opens_nothing(proj, at):

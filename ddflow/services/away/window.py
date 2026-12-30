@@ -197,6 +197,8 @@ def _same_window(old: Any, new: dict[str, Any], now: float) -> bool:
     if any(old[k] != new[k] for k in _SHAPE - {"asked", "start", "end"}):
         return False
     begins, ends = ([clock.epoch(p[k]) for p in (old, new)] for k in ("start", "end"))
+    if ends[0] <= now:
+        return False  # an answer to it would open a window that is over
     if begins[0] == begins[1]:
         return ends[0] == ends[1]
     lengths = [e - b for b, e in zip(begins, ends, strict=True)]
