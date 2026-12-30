@@ -76,10 +76,12 @@ def test_a_renewal_of_what_is_over_brings_nothing_back(repo):
 def test_ddflow_writes_no_renewal_of_a_released_lease(repo, folds):
     """Each would cost a rebuild that finds nothing: nobody writes one."""
     holder = _claimed(repo).leases["T1"]["holder"]
+    assert run_cli(repo, "heartbeat", "T1")[0] == 0, "it works while the lease is held"
     assert run_cli(repo, "release", "T1")[0] == 0
     folds.clear()
     for _ in range(3):
         assert not LS.renew(EventLog(repo, holder), "T1")
-        run_cli(repo, "heartbeat", "T1")
+        code, out, err = run_cli(repo, "heartbeat", "T1")
+        assert code == 0 and "nothing to renew" in out, (code, out, err)
     kinds = [e.kind for e in EventLog(repo, "probe").read_all() if e.subject == "T1"]
     assert "lease.renewed" not in kinds[kinds.index("lease.released") :] and folds == []
