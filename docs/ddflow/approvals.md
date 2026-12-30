@@ -156,6 +156,10 @@ approval for you): "let agents regenerate the generated pin files without asking
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
 `doctor`. It works inside the same standing window as the other rules. The window choice is not offered on a pins request itself: make it on a request of another routine command. Keep at least one of those (such as `complete.force`) in `standing_verbs`: with only `pins.regenerate` there, no request ever offers the choice, so the window cannot be opened.
 
+**While you are away.** An [away window](away.md) arms a few of these rules from a start to an end you
+choose, up to 72 hours or night after night, with one answer in chat. It needs no request of a routine
+command to answer first, and it does not change `policy`.
+
 ## The round-cap review skip (on by default)
 
 `skip_exhausted_rounds_triaged` (decision D-skip-at-round-cap-default) lets an agent skip a FAILED

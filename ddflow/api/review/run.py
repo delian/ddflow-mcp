@@ -18,6 +18,7 @@ from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.approvals import consume as CN
 from ...services.gates import running as RUN
+from ...services.gates.reviewed_paths import REVIEWED_PATHS_FIELD
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.review import lens as LENS
 from ...services.review import retry as RT
@@ -564,6 +565,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 chunk_max_tokens=cfg.review.chunk_max_tokens,
                 split_rounds=cfg.review.split_rounds,
                 retry_min_answered=cfg.review.retry_min_answered,
+                source=partial(_as_reviewed, repo, snapshot),
             ),
         )
         # before `own_answer`: a reply another gate has already is a reply, and it was paid for
@@ -635,6 +637,14 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "text": "\n".join(transcript),
     }
     return unreviewed(_answer_outcome(identifying, data, named=named))
+
+
+def _as_reviewed(repo: Path, snapshot: dict[str, Any], path: str) -> bytes | None:
+    """The bytes of ``path`` in the version this round reviews: the blob its record names for it.
+    None when git does not hold it, as for a file with uncommitted edits."""
+    entry = str((snapshot.get(REVIEWED_PATHS_FIELD) or {}).get(path) or "").split()
+    got = W.git(repo, "cat-file", "blob", entry[-1], binary=True) if len(entry) > 1 else None
+    return got.out_bytes if got is not None and got.ok else None
 
 
 def _rerun_refusal(prior, res, item: str, gate: str):

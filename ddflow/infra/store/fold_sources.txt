@@ -93,6 +93,8 @@ ddflow/core/handlers/approvals.py
   39852351dbe55b05
 ddflow/core/handlers/asks.py
   99f9def782dfe54a
+ddflow/core/handlers/away.py
+  0dd1ef542e1fbb86
 ddflow/core/handlers/batch.py
   735da5d743dbffbc
 ddflow/core/handlers/controller.py
@@ -178,7 +180,7 @@ ddflow/core/metrics.py
 ddflow/core/model.py
   52f6ea8d34b33244
 ddflow/core/model_handlers.py
-  bf54a5cc78214c93
+  ac3dbe6c97c83bf1
 ddflow/core/naming.py
   61552edff2360737
 ddflow/core/outcome.py
@@ -228,7 +230,7 @@ ddflow/core/records/gates.py
 ddflow/core/records/items.py
   0df6509d80f70a8f
 ddflow/core/records/state.py
-  a80a93eeca8564e6
+  c3053a043be60ea6
 ddflow/core/recovery_plan.py
   b48b2e435d796e8d
 ddflow/core/redact/__init__.py
@@ -344,7 +346,7 @@ ddflow/infra/log/_tier.py
 ddflow/infra/store/__init__.py
   fb736db61680ff7f
 ddflow/infra/store/_fingerprint.py
-  4be9e4be3113366c
+  8aecd06f56f62997
 ddflow/infra/store/_fold_sources.py
   2172919ae27920e6
 ddflow/infra/store/_foldseed.py
@@ -367,6 +369,8 @@ ddflow/templates/events/approvals.toml
   7b6cb4b827eebdcf
 ddflow/templates/events/asks.toml
   49afa387cf6cbc2b
+ddflow/templates/events/away.toml
+  07f8103b94ad8dc6
 ddflow/templates/events/batch.toml
   965db1927eac9b58
 ddflow/templates/events/controller.toml

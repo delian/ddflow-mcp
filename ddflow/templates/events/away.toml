@@ -1,0 +1,16 @@
+# Event kinds owned by away windows (core/handlers/away.py; written by services/away/window.py).
+
+[[kind]]
+name = "away.opened"
+doc = "The operator's answer to a question opened an away window. It proves nothing by itself: the answer it names does."
+fields = { "ask" = ["str"], "by" = ["str"], "end" = ["str"], "level" = ["int"], "profile" = ["str"], "rules" = ["list"], "start" = ["str"], "via" = ["str"] }
+lookup = { "ask" = "the id of the answered question", "by" = "an actor id, who answered", "end" = "an instant", "level" = "a number", "profile" = "a profile name", "rules" = "rule ids, each with its limit", "start" = "an instant", "via" = "a channel word" }
+exempt = "a machine record of one answered question: ids, times and rule names, no authored text"
+
+[[kind]]
+name = "away.closed"
+doc = "Every away window opened so far was ended."
+fields = { "by" = ["str"], "why" = ["str"] }
+text = ["why"]
+lookup = { "by" = "an actor id, who ended it" }
+exempt = "why a window was ended: tied to that one act, never a second copy of a record"
