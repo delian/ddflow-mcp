@@ -469,6 +469,14 @@ previous critic finding(s) and their triage`. A delta that showed the reviewer o
 follow-up commit kept reporting the fix as absent, because the code it fixed was not in
 what it saw. A re-review counts against `review.max_rounds` like any full round.
 
+**A claim that the reviewed file does not parse is tested.** A server can lose parts of the text it
+is sent, and its model then reports syntax errors in lines that are whole. When a finding says that
+the Python file it is located in is broken, ddflow compiles that file as it was reviewed (it never
+runs it). If it compiles, the finding is kept as `disproved` and does not count, and its part of the
+diff is not reviewed: the gate's next reviewer gets it, and with no other reviewer the gate stays
+`partial`. A finding about code that is generated or written, about an error that is caught, or about
+a case ("if ...") is not tested and counts, as does a claim that is true.
+
 **One review for both gates of a small change** (decision D-gate-economy 2). `ddflow
 review T1 --gate rubber_duck,critic` on a change with fewer than
 `review.combined_under_lines` changed lines (default 150; `0` = never) sends ONE reviewer
