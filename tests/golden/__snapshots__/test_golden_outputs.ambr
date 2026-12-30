@@ -261,11 +261,11 @@
       
       ## 2026-01-01
       
-      - 0:5 **lesson** `L1` Pin the grammar before refactoring it
-      - 0:6 **decision** `D1` Hand-written parser
-      - 0:8 **bug found** `B1` Tokenizer drops a trailing comment
-      - 0:9 **research** `R49b608db82` Is recursive descent fast enough?
-      - 0:10 **completed** `T1` Tokenizer
+      - 00:05 **lesson** `L1` Pin the grammar before refactoring it
+      - 00:06 **decision** `D1` Hand-written parser
+      - 00:08 **bug found** `B1` Tokenizer drops a trailing comment
+      - 00:09 **research** `R49b608db82` Is recursive descent fast enough?
+      - 00:10 **completed** `T1` Tokenizer
   
     ''',
   )
@@ -4542,7 +4542,7 @@
           Memory ceiling for reuse_parsed, in events, across every log the process has
           read. Measured over a full load: ~2.5 KB per parsed event on a real project
           log (339 MB traced, ~380 MB of RSS for 137,407 events) and ~1.5 KB on a
-          synthetic one, so the 200,0 default holds about 300 to 500 MB in a long-
+          synthetic one, so the 200,000 default holds about 300 to 500 MB in a long-
           lived MCP server, depending on how much gate evidence the events carry.
           Above the ceiling the cache is not used and reads cost what they always did
           — graceful, not a failure. A project big enough to hit this wants an on-disk
@@ -7505,7 +7505,7 @@
           running agent type's entry in `[session.context_budget]`) the launch brief
           may use, at `start_bytes_per_token` bytes a token. The brief's cap is that,
           between `agent_brief_min_chars` and `agent_brief_max_chars`: at the default
-          40,0-token budget it is the fixed 9,0-character ceiling, for a small
+          40,000-token budget it is the fixed 9,000-character ceiling, for a small
           window it shrinks. With no start budget the ceiling alone applies.
       session.agent_brief_min_chars = 4000   [default]
           The floor, in UTF-8 bytes (characters, for ASCII text), of the launch
