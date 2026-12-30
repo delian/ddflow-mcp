@@ -379,7 +379,6 @@ TEXT_BODIED = {
     # which, rather than parsing how many.
     "ddflow_lesson_verify",
     # A rendered queue document meant to be put to a person as-is (`prose`).
-    "ddflow_digest",
     "ddflow_configure",
     "ddflow_reviewers_list",
     "ddflow_doctor",

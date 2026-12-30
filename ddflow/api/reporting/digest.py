@@ -1,102 +1,120 @@
-"""`ddflow digest`: the operator queue, one fold (B-digest-route-names-missing-command).
+"""`ddflow digest`: what waits on the operator, one fold (B-digest-route-names-missing-command, OD-cli).
 
-The queue (`services/digest/queue.build`) was built with no surface: no module outside
-`services/digest` imported it, so the operator queue had neither a CLI verb nor an MCP
-tool, and the source table's ``ASK`` chat route named a command (`ddflow digest --ask`)
-that did not exist. This is that surface: it folds the log once and renders what waits
-on a person, ranked the way the queue ranks it, with the command that answers each entry
-and the chat route that puts it to the person.
-
-Read-only: nothing here writes an event or answers anything.
+The queue is `services/digest/queue.build`, its words are `services/digest/render`. By default only what a
+person must answer is listed (D-OD-Q2); `--all` adds what a lead can do. `--ask ID` is the exact question
+to put to the operator. Read-only: nothing here writes an event or answers anything.
 """
 
 from __future__ import annotations
 
-import time
+import json
 from pathlib import Path
+from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...core.handlers.asks import PENDING, asks_of, status
 from ...services import mainwatch as MW
+from ...services.approvals import harness as H
 from ...services.digest import queue as DQ
-from ...services.digest.entry import Facts
+from ...services.digest import render as R
+from ...services.digest.entry import Entry, Facts
+from ...services.digest.sources import OPERATOR
 from .._base import _load
 
-OWNER_ORDER = ("operator", "lead")
+KIND = "digest"
+OWNERS = ((OPERATOR, "for you"), ("lead", "for a lead"))
 
 
-def _render_entry(e) -> list[str]:
-    age = int(e.age_s)
-    head = f"- [{e.severity.upper()}] {e.id}  {e.what}"
-    if e.impact:
-        head += f"  (blocks {e.impact})"
-    lines = [
-        head,
-        f"    why: {e.why}",
-        f"    since: {e.since}  ({age}s ago)" if e.since else f"    age: {age}s",
-    ]
-    if e.default:
-        lines.append(f"    default: {e.default}")
-    if e.answer:
-        lines.append(f"    answer: {e.answer}")
-    if e.command:
-        lines.append(f"    command: {e.command}")
-    if e.chat:
-        lines.append(f"    chat: {e.chat}")
-    return lines
+def _ask_request(cfg, st, entry: Entry, row: dict[str, Any]) -> O.Outcome:
+    """A waiting request or question in its own words: it is attested against those and no others."""
+    way = f"ddflow approvals ask {row['id']}"
+    if not cfg.approvals.accept_harness or row["min_level"] > H.LEVEL:
+        return O.refused(KIND, f"{row['id']} is not answered in a dialog: `{way}` says how it is")
+    body = H.payload(row, cfg, state=st)
+    text = (
+        "Put this question to the operator unaltered:\n"
+        + json.dumps(body, indent=2, ensure_ascii=False)
+        + f"\nThen record their answer: `ddflow approvals attest {row['id']}`. In plain chat instead: "
+        f"`{way}`."
+    )
+    return O.ok(KIND, id=entry.id, entries=[entry.as_dict()], input=body, text=text)
 
 
-def _render_ask(queue: DQ.Queue, ask: str) -> tuple[str, list[dict]]:
-    """``(text, entry_dict)`` for the one entry to put to the person."""
+def _ask(cfg, st, queue: DQ.Queue, ask: str, now: float) -> O.Outcome:
     entry = next((e for e in queue.entries if e.id == ask), None)
     if entry is None:
-        return "", []
-    fields = (
-        ("why", entry.why),
-        ("default", entry.default),
-        ("answer", entry.answer),
-        ("command", entry.command),
-        ("chat", entry.chat),
+        text = f"no queue entry {ask!r}"
+        return O.nothing(KIND, f"{text}; run `ddflow digest` for the queue", id=ask, text=text)
+    if entry.owner != OPERATOR:
+        return O.refused(
+            KIND, f"{ask} is a lead's to do, not a question for the operator: `{entry.command}`"
+        )
+    row = asks_of(st).get(ask.partition(":")[2])
+    if row is not None and status(row, now) == PENDING:
+        return _ask_request(cfg, st, entry, row)
+    body = R.question(entry)
+    text = (
+        "Put this question to the operator unaltered:\n"
+        + json.dumps(body, indent=2, ensure_ascii=False)
+        + f"\nThen record what they said, in their words. {entry.answer or 'It is answered'}"
+        + (f": `{entry.command}`" if entry.command else "")
+        + "\nTheir answer to this dialog proves nothing later. Where proof is needed, file it with "
+        "`ddflow approvals question` first."
     )
-    lines = ["# ask: " + ask, entry.what]
-    lines.extend(f"{k}: {v}" for k, v in fields if v)
-    return "\n".join(lines) + "\n", [entry.as_dict()]
+    return O.ok(KIND, id=ask, entries=[entry.as_dict()], input=body, text=text)
 
 
-def _render_queue(queue: DQ.Queue) -> tuple[str, list[dict]]:
-    rows = [e.as_dict() for e in queue.entries]
-    lines = ["# operator queue", ""]
-    if not rows:
-        lines.append("nothing waits on a person")
-    for owner in OWNER_ORDER:
-        owned = [e for e in queue.entries if e.owner == owner]
-        if not owned:
-            continue
-        lines.append(f"## {owner} ({len(owned)})")
-        lines.extend(line for e in owned for line in _render_entry(e))
-        lines.append("")
+def _queue_text(queue: DQ.Queue, shown: list[Entry], lead: int, every: bool) -> str:
+    lines = [f"# {R.headline(shown) or 'nothing waits for you'}"]
+    if lead and not every:
+        lines.append(f"{lead} more for a lead: `ddflow digest --all`")
+    for owner, label in OWNERS:
+        if owned := [e for e in shown if e.owner == owner]:
+            lines += [
+                "",
+                f"## {label} ({len(owned)})",
+                *(x for e in owned for x in R.entry_lines(e)),
+            ]
     for label, items in (("gaps", queue.gaps), ("notes", queue.notes)):
         if items:
-            lines.append(label + ":")
-            lines.extend(f"  {i}" for i in items)
-    return "\n".join(lines) + "\n", rows
+            lines += ["", f"{label}:", *(f"  {i}" for i in items)]
+    return "\n".join(lines) + "\n"
 
 
-def _render(queue: DQ.Queue, ask: str) -> tuple[str, list[dict]]:
-    """Return ``(text, entry_dicts)``: the shared rendering so both surfaces agree.
-
-    The entry dicts are the machine view (the ``entries`` payload); ``text`` is the human
-    view built from the same objects (the B37 shape ``vigil`` and ``board`` are built to).
-    """
-    return _render_ask(queue, ask) if ask else _render_queue(queue)
-
-
-def digest_queue(repo: Path, *, ask: str = "", agent: str = "") -> O.Outcome:
-    """The operator queue, or (``ask``) the one entry to put to the person."""
+def digest_queue(repo: Path, *, ask: str = "", every: bool = False, agent: str = "") -> O.Outcome:
+    """What waits on the operator (``every``: on a lead too), or the question for the one entry
+    ``ask``. Exit 2 when nothing is listed."""
     _log, cfg, st = _load(repo, agent)
-    local_main = MW.current(repo, cfg, st, live_remote=False)
-    queue = DQ.build(st, cfg, time.time(), Facts(main=local_main))
-    text, rows = _render(queue, ask if ask else "")
-    if ask and not rows:
-        msg = f"no queue entry {ask!r}"
-        return O.nothing("digest", f"{msg}; run `ddflow digest` for the queue", id=ask, text=msg)
-    return O.ok("digest", entries=rows, gaps=list(queue.gaps), notes=list(queue.notes), text=text)
+    now = CLOCK.wall()
+    queue = DQ.build(st, cfg, now, Facts(main=MW.current(repo, cfg, st, live_remote=False)))
+    if ask:
+        return _ask(cfg, st, queue, ask, now)
+    mine = list(queue.for_operator())
+    shown = list(queue.entries) if every else mine
+    lead = len(queue.entries) - len(mine)
+    data: dict[str, Any] = {
+        "headline": R.headline(mine),
+        "entries": [e.as_dict() for e in shown],
+        "operator": len(mine),
+        "lead": lead,
+        "gaps": list(queue.gaps),
+        "notes": list(queue.notes),
+        "text": _queue_text(queue, shown, lead, every),
+    }
+    return O.ok(KIND, **data) if shown else O.nothing(KIND, "nothing waits for you", **data)
+
+
+def waiting_line(repo: Path, cfg, st, main) -> dict[str, Any] | None:
+    """For `status`: how many entries wait for the operator and the oldest, None when none does."""
+    queue = DQ.build(st, cfg, CLOCK.wall(), Facts(main=main))
+    mine = queue.for_operator()
+    first = R.oldest(mine)
+    if first is None:
+        return None
+    return {
+        "waiting": len(mine),
+        "oldest": first.id,
+        "oldest_age_s": round(first.age_s),
+        "text": R.headline(mine),
+    }
