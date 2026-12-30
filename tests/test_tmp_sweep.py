@@ -306,6 +306,9 @@ def test_a_long_list_is_cut_and_its_sums_are_not(repo, monkeypatch):
     for n in range(5):
         _run(root, f"old-{n}")
         _run(root, "old-0", f"pytest-{n + 1}")
+    monkeypatch.setenv("DDFLOW_OUTPUT_MAX_ROWS", "0")  # 0 lifts the cap
+    said = A.cleanup(repo, tmp=True, agent="me").data
+    assert len(said["lanes"]) == 5 and not said["cut"]
     monkeypatch.setenv("DDFLOW_OUTPUT_MAX_ROWS", "2")
     said = A.cleanup(repo, tmp=True, agent="me").data
     assert [lane["lane"] for lane in said["lanes"]] == ["old-0", "old-1"]

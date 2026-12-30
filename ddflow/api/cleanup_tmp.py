@@ -11,6 +11,7 @@ from ..services import ci as CI
 from ..services import tmproot as TR
 from ..services import tmpsweep as SW
 from ..services.cleanup import plan as PL
+from ..views import output_caps as OC
 from ._base import _load
 from .workdir import SYSTEM_NOT_OURS
 
@@ -42,7 +43,7 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
         limit_s=(float(cfg.ci.timeout_s) or quiet) if apply else float(cfg.lease.acquire_timeout_s),
         apply=apply,
     )
-    cap = int(cfg.output.max_rows)
+    cap = OC._limits(cfg)[0]
     lanes = [lane.row() for lane in got.lanes]
     shown = [
         {k: v[:cap] if isinstance(v, list) else v for k, v in lane.items()} for lane in lanes[:cap]
