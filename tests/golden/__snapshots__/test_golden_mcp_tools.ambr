@@ -449,6 +449,22 @@
           "type": "string",
           "description": "The item whose worktree and base to use."
          },
+         "run": {
+          "type": "boolean",
+          "description": "Run them."
+         },
+         "failed": {
+          "type": "boolean",
+          "description": "Rerun the failures."
+         },
+         "show": {
+          "type": "string",
+          "description": "A run's detail."
+         },
+         "ids": {
+          "type": "string",
+          "description": "`show`: which tests."
+         },
          "action": {
           "type": "string",
           "enum": [

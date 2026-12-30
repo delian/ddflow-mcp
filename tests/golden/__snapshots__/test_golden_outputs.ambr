@@ -261,11 +261,11 @@
       
       ## 2026-01-01
       
-      - 00:05 **lesson** `L1` Pin the grammar before refactoring it
-      - 00:06 **decision** `D1` Hand-written parser
-      - 00:08 **bug found** `B1` Tokenizer drops a trailing comment
-      - 00:09 **research** `R49b608db82` Is recursive descent fast enough?
-      - 00:10 **completed** `T1` Tokenizer
+      - 0:5 **lesson** `L1` Pin the grammar before refactoring it
+      - 0:6 **decision** `D1` Hand-written parser
+      - 0:8 **bug found** `B1` Tokenizer drops a trailing comment
+      - 0:9 **research** `R49b608db82` Is recursive descent fast enough?
+      - 0:10 **completed** `T1` Tokenizer
   
     ''',
   )
@@ -4542,7 +4542,7 @@
           Memory ceiling for reuse_parsed, in events, across every log the process has
           read. Measured over a full load: ~2.5 KB per parsed event on a real project
           log (339 MB traced, ~380 MB of RSS for 137,407 events) and ~1.5 KB on a
-          synthetic one, so the 200,000 default holds about 300 to 500 MB in a long-
+          synthetic one, so the 200,0 default holds about 300 to 500 MB in a long-
           lived MCP server, depending on how much gate evidence the events carry.
           Above the ceiling the cache is not used and reads cost what they always did
           — graceful, not a failure. A project big enough to hit this wants an on-disk
@@ -6049,6 +6049,11 @@
           agent, state, landing, tests, gates, by_hand, overrides, filed, follow_ups,
           not_done (each already text). `ddflow prompts eject agent_report` writes an
           editable copy.
+      prompts.test_fallback = ''   [default]
+          Path to the instruction `ddflow tests --run` hands an agent where ddflow
+          cannot run or read the project's tests (no command, a runner that names no
+          test, a run that could not start). Variables: why, command, item. Empty:
+          `.ddflow/prompts/test_fallback.md` if present, else the packaged one.
       pty_sup.enabled = True   [default]
           Whether `ddflow lanes pty <lane> --cmd ...` (and the `pty` lane transport)
           may start a pty supervisor. The supervisor forks the lane's command on a pty
@@ -7500,7 +7505,7 @@
           running agent type's entry in `[session.context_budget]`) the launch brief
           may use, at `start_bytes_per_token` bytes a token. The brief's cap is that,
           between `agent_brief_min_chars` and `agent_brief_max_chars`: at the default
-          40,000-token budget it is the fixed 9,000-character ceiling, for a small
+          40,0-token budget it is the fixed 9,0-character ceiling, for a small
           window it shrinks. With no start budget the ceiling alone applies.
       session.agent_brief_min_chars = 4000   [default]
           The floor, in UTF-8 bytes (characters, for ASCII text), of the launch
@@ -8149,6 +8154,37 @@
           How many of the new base commits must touch the item's files before `notify
           = relevant` speaks (default 1). A higher number keeps a busy base from
           interrupting for a single touch; 0 speaks for any code change, like `all`.
+      test.command = ''   [default]
+          The command `ddflow tests --run` runs. Empty (default): the unit_tests
+          gate's (`[gate.unit_tests].command`). Use it where the everyday test run
+          differs from the gate's.
+      test.whole_suite = 'when-unselectable'   [default]
+          When `ddflow tests --run` may run the whole command instead of the tests the
+          change reaches. 'when-unselectable' (default): only where ddflow cannot
+          select for this stack (a runner other than pytest, or git cannot say what
+          changed); a change that reaches too much to select is refused. 'allow': also
+          then. 'refuse': never. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'refuse', the strictest (an
+          unknown value runs no whole suite); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      test.max_failures = 20   [default]
+          Failing tests named in one answer; the rest are counted and `--show` prints
+          them. 0 names none.
+      test.line_chars = 200   [default]
+          Characters of one line of an answer; a longer reason is cut.
+      test.tail_lines = 30   [default]
+          Last lines of output shown when a failing run names no test.
+      test.max_chars = 4000   [default]
+          Characters of one answer (about 1000 tokens of English). A rerun of failures
+          and `--show` may use four times this.
+      test.keep_runs = 10   [default]
+          Stored runs kept per item or tree, under `.ddflow/local/testruns/`.
+      test.timeout_s = 0   [default]
+          Seconds one `ddflow tests --run` may take. 0 (default): the unit_tests
+          gate's limit.
+      test.rerun_max = 100   [default]
+          Most failing test ids `--failed` puts on one command line.
       test_runner.kind = 'auto'   [default]
           The runner kind of the project's test command: 'auto' (default) picks the
           first built-in kind that recognises the command (pytest, go test, cargo test
