@@ -7,7 +7,6 @@
 platform = "auto"
 lane_transport = "local"
 network_consent = {}
-managed_files_consent = {}
 managed_files_backup = true
 
 [agent]
@@ -561,6 +560,8 @@ end_append_attempts = 5
 end_append_backoff_s = 1
 transient_exit_code = 75
 run_idle_s = 900
+run_start_s = 120
+run_start_retries = 2
 run_wall_s = 0
 job_resume_wait_s = 3600
 job_resume_poll_s = 10

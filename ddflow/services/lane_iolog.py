@@ -113,6 +113,57 @@ def _variants(value: str) -> list[str]:
     return out
 
 
+def secret_values(values: Iterable[str]) -> tuple[str, ...]:
+    """Every form of the injected values to remove, longest first: a shorter value that is a prefix
+    of a longer one must not leave its tail."""
+    return tuple(
+        sorted(
+            {v for s in values if len(s) >= _MIN_SECRET for v in _variants(s)},
+            key=lambda v: (-len(v), v),
+        )
+    )
+
+
+def _secret_runs(buf: str, secrets: tuple[str, ...]) -> list[tuple[int, int]]:
+    """The stretches of ``buf`` covered by occurrences of injected secrets, overlapping ones
+    merged, in order: a cut inside one would leave part of a secret in a frame of its own."""
+    spans: list[tuple[int, int]] = []
+    for secret in secrets:
+        at = buf.find(secret)
+        while at >= 0:
+            spans.append((at, at + len(secret)))
+            at = buf.find(secret, at + 1)
+    spans.sort()
+    runs: list[tuple[int, int]] = []
+    for start, end in spans:
+        if runs and start < runs[-1][1]:
+            runs[-1] = (runs[-1][0], max(runs[-1][1], end))
+        else:
+            runs.append((start, end))
+    return runs
+
+
+def redact_secrets(
+    text: str, secrets: tuple[str, ...], patterns: tuple[str, ...]
+) -> tuple[str, int]:
+    """(clean text, how many redactions): the injected values (`secret_values`) first, then the
+    patterns. A text that cannot be redacted becomes a fixed placeholder, never the raw text."""
+    n = 0
+    try:
+        runs = _secret_runs(text, secrets)  # overlapping secrets are one stretch: replaced whole
+        if runs:
+            pieces, at = [], 0
+            for start, end in runs:
+                pieces += [text[at:start], "[REDACTED]"]
+                at = end
+            text = "".join(pieces) + text[at:]
+            n = len(runs)
+        text, m = mask_secrets(text, patterns)
+    except (PatternError, re.error):
+        return _UNREDACTABLE, 1
+    return text, n + m
+
+
 class IoLog:
     """The writer of one lane's log. Thread-safe: the stdout and stderr readers share it."""
 
@@ -124,13 +175,7 @@ class IoLog:
         self._size = fsio.fd_size(fd)
         self._lock = threading.RLock()
         self._pending: dict[tuple[str, str], str] = {}
-        # longest first: a shorter value that is a prefix of a longer one must not leave its tail
-        self._secrets = tuple(
-            sorted(
-                {v for s in spec.secrets if len(s) >= _MIN_SECRET for v in _variants(s)},
-                key=lambda v: (-len(v), v),
-            )
-        )
+        self._secrets = secret_values(spec.secrets)
         self.closed = False
         self.failed = (
             ""  #: why the log stopped (a write error): later frames are dropped, the lane goes on
@@ -151,22 +196,8 @@ class IoLog:
     # -- redaction ----------------------------------------------------------------------------
 
     def redact(self, text: str) -> tuple[str, int]:
-        """(clean text, how many redactions): the injected values first, then the patterns. A text
-        that cannot be redacted becomes a fixed placeholder, never the raw text."""
-        n = 0
-        try:
-            runs = self._secret_runs(text)  # overlapping secrets are one stretch: replaced whole
-            if runs:
-                pieces, at = [], 0
-                for start, end in runs:
-                    pieces += [text[at:start], "[REDACTED]"]
-                    at = end
-                text = "".join(pieces) + text[at:]
-                n = len(runs)
-            text, m = mask_secrets(text, self.spec.patterns)
-        except (PatternError, re.error):
-            return _UNREDACTABLE, 1
-        return text, n + m
+        """``redact_secrets`` with this lane's injected values and patterns."""
+        return redact_secrets(text, self._secrets, self.spec.patterns)
 
     # -- appending ----------------------------------------------------------------------------
 
@@ -221,29 +252,11 @@ class IoLog:
         gap = max(buf.rfind(" ", 0, cut), buf.rfind("\t", 0, cut))
         if gap > cut // 2:
             cut = gap + 1
-        for start, end in self._secret_runs(buf):
+        for start, end in _secret_runs(buf, self._secrets):
             if start < cut < end:
                 cut = start if start > 0 else end
                 break
         return max(1, cut)
-
-    def _secret_runs(self, buf: str) -> list[tuple[int, int]]:
-        """The stretches of ``buf`` covered by occurrences of injected secrets, overlapping ones
-        merged, in order: a cut inside one would leave part of a secret in a frame of its own."""
-        spans: list[tuple[int, int]] = []
-        for secret in self._secrets:
-            at = buf.find(secret)
-            while at >= 0:
-                spans.append((at, at + len(secret)))
-                at = buf.find(secret, at + 1)
-        spans.sort()
-        runs: list[tuple[int, int]] = []
-        for start, end in spans:
-            if runs and start < runs[-1][1]:
-                runs[-1] = (runs[-1][0], max(runs[-1][1], end))
-            else:
-                runs.append((start, end))
-        return runs
 
     def flush(self) -> None:
         """Write what is waiting for a line end (a last line without one)."""
