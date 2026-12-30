@@ -208,8 +208,8 @@ itself, and the agent's reason and the text of its triage probes count for nothi
 - the gate's review rounds are used up;
 - every finding of every earlier round has a verdict, and no failure recorded by hand is unanswered;
 - for every confirmed finding, a delta round already cleared it or a commit of the item, made after the
-  last round that raised it, changed the file it cites. Not a merge, not an uncommitted edit. ddflow
-  cannot tell whether that commit is right: that is what the round is for;
+  last round that raised it, changed the file it cites, to other content than that round saw. Not a
+  merge, not an uncommitted edit;
 - the round is a delta from the gate's last review, which covered its whole diff. Never the first
   round, a full one, a combined one, or one with `--base`, `--commit`, `--branch` or `--chunk`;
 - every reviewer that may answer is of another model family than the author.
@@ -218,6 +218,14 @@ It works only inside a window you opened, at most `policy_review_delta_rounds` t
 (default 1, 0 for never) and never more than `policy_max_uses`. A round no reviewer replied to counts
 too. Each use is recorded as `policy:review_delta_triaged` and notifies you in `approvals log` and
 `doctor`. Otherwise you are asked as before, and the refusal says which condition did not hold.
+
+Two limits to know before you switch it on:
+
+- **"Fixed" means the file changed, not that the defect is gone.** ddflow cannot tell whether a commit
+  fixes a finding, so any change by the item to the cited file counts. The granted review judges it.
+- **Who the author is rests on a declaration.** The author's family is `[agent].family`, or without it
+  the model the agent named at `session start`. An agent that names a wrong model could make a reviewer
+  of its own family look like another's. Set `[agent].family` to take the agent's word out of it.
 
 Switch it on with two settings: add `review_delta_triaged` to `policy` and `review.force` to
 `standing_verbs` (each list replaces the one above it, so name everything you want). An agent's edit
