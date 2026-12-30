@@ -263,6 +263,38 @@ def test_a_transcript_that_no_longer_holds_the_answer_closes_the_window(proj, at
     _ignored(proj, cfg, at, "no longer proves it")
 
 
+def test_losing_the_proof_of_a_narrow_window_does_not_bring_back_the_wide_one(
+    proj, at, monkeypatch
+):
+    """An agent that deletes the newer answer's transcript gains nothing."""
+    cfg = away_cfg(conservative=["claim_unavailable"])
+    opened(proj, cfg, at, hours=20)
+    assert _fires(proj, cfg)
+    at[0] += timedelta(minutes=1)
+    cfg.away.conservative = ["pins_regenerate"]
+    narrow = opened(proj, cfg, at, hours=8)
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "harness", lambda row, c: row["id"] != narrow)
+    assert not _fires(proj, cfg)
+    assert AW.current(state_of(proj), cfg) is None
+
+
+def test_a_made_up_record_does_not_shut_the_operators_window(proj, at):
+    cfg = away_cfg()
+    ask_id = opened(proj, cfg, at, hours=8)
+    at[0] += timedelta(minutes=1)
+    _claims_open(proj, "Qnone")
+    assert AW.current(state_of(proj), cfg).ask == ask_id
+
+
+def test_doctor_does_not_go_on_about_a_window_that_is_over(proj, at, monkeypatch):
+    """Transcripts are cleaned up in time: a finished window needs its proof no more."""
+    cfg = away_cfg()
+    opened(proj, cfg, at, hours=8)
+    monkeypatch.setitem(E.LEVEL_VERIFIERS, "harness", lambda row, c: False)
+    at[0] += timedelta(hours=9)
+    assert AW.notes(state_of(proj), cfg, at[0].timestamp()) == []
+
+
 def test_uses_given_back_by_hand_do_not_reset_the_limit_of_a_review_round():
     """`review_delta_triaged` counts its grants, whichever window armed it."""
     from ddflow.services.approvals import review_delta as RDL

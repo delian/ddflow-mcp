@@ -319,6 +319,23 @@ def test_the_holder_really_is_gone(proj):
     assert state_of(proj).items["T1"].lease.holder == GONE_LEASE["holder"]
 
 
+@pytest.mark.parametrize(
+    ("words", "same"),
+    [
+        ({"until": "07:30"}, True), ({"hours": 8}, True), ({"start": "23:00", "until": "07:30"}, True),
+        ({"until": "07:30", "profile": "standard"}, None),
+    ],
+)  # fmt: skip
+def test_the_same_window_is_asked_for_once(proj, at, words, same):
+    """Minutes later, "until 07:30" is still the same wish, though it now starts later."""
+    cfg, log = away_cfg(), EventLog(proj, "bot")
+    first = AW.ask(log, cfg, PL.build(cfg, now=at[0].timestamp(), **words), now=at[0].timestamp())
+    at[0] += timedelta(minutes=5)
+    again = words if same else {"until": "07:30"}
+    then = AW.ask(log, cfg, PL.build(cfg, now=at[0].timestamp(), **again), now=at[0].timestamp())
+    assert (then.id == first.id) is bool(same)
+
+
 def test_an_unanswered_or_declined_question_opens_nothing(proj, at):
     cfg = away_cfg()
     log = EventLog(proj, "bot")

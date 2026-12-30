@@ -182,19 +182,28 @@ def plan_of(row: dict[str, Any]) -> Any:
         return None
 
 
+def _same_window(old: Any, new: dict[str, Any], now: float) -> bool:
+    """Is ``new`` what ``old`` already asks for? Two that start at once differ by the seconds between
+    the calls, and then agree on their end or on their length."""
+    if not isinstance(old, dict) or set(old) != _SHAPE:
+        return False
+    if any(old[k] != new[k] for k in _SHAPE - {"asked", "start", "end"}):
+        return False
+    begins, ends = ([clock.epoch(p[k]) for p in (old, new)] for k in ("start", "end"))
+    if begins[0] == begins[1]:
+        return ends[0] == ends[1]
+    lengths = [e - b for b, e in zip(begins, ends, strict=True)]
+    return max(begins) <= now and (ends[0] == ends[1] or lengths[0] == lengths[1])
+
+
 def ask(log, cfg: Config, plan: dict[str, Any], *, now: float) -> Q.Filed:
     """Put ``plan`` to the operator. The same plan asked again while it waits is the same question."""
     if why := plan_problem(plan, cfg):
         raise NotOpened(f"this window cannot be opened: {why}")
-    same = {k: v for k, v in plan.items() if k not in ("asked", "start", "end")}
     for row in asks_of(view_state(log)).values():
-        old = plan_of(row) if status(row, now) == PENDING else None
-        if row["requested_by"] == log.agent_id and isinstance(old, dict):
-            length = [clock.epoch(p["end"]) - clock.epoch(p["start"]) for p in (old, plan)]
-            begun = clock.epoch(old["start"]) <= now and clock.epoch(plan["start"]) <= now
-            if (begun or old["start"] == plan["start"]) and length[0] == length[1]:
-                if {k: v for k, v in old.items() if k not in ("asked", "start", "end")} == same:
-                    return Q.Filed(row["id"], False, PENDING)
+        if row["requested_by"] == log.agent_id and status(row, now) == PENDING:
+            if _same_window(plan_of(row), plan, now):
+                return Q.Filed(row["id"], False, PENDING)
     return Q.file(
         log, cfg, agent=log.agent_id, text=question_text(plan), options=[OPEN_IT, KEEP_SHUT],
         key=_key(plan), now=now,
@@ -231,12 +240,12 @@ def _answer_problem(row: dict[str, Any] | None, cfg: Config) -> str:
 
 def _window(state, cfg: Config, ask_id: str, closed_at: float) -> Window | str:
     row = asks_of(state).get(ask_id)
+    answered = clock.epoch(row["answered_at"]) if row is not None else 0.0
+    if row is not None and row["state"] == ANSWERED and answered <= closed_at:
+        return f"{ask_id} was answered before the window was ended"  # before its proof is read
     if why := _answer_problem(row, cfg):
         return why
     assert row is not None
-    answered = clock.epoch(row["answered_at"])
-    if answered <= closed_at:
-        return f"{ask_id} was answered before the window was ended"
     return Window(
         ask_id, plan_of(row), answered, row["answered_by"], row["via"], E.verified_level(row, cfg)
     )
@@ -257,12 +266,14 @@ def _records(state, at: float) -> list[str]:
 
 def current(state, cfg: Config, *, at: float = math.inf) -> Window | None:
     """The window the operator opened last (by ``at``), whether or not it is in force now. None when
-    there is none or it was ended."""
-    ended = _closed_at(state, at)
+    there is none, it was ended, or it does not hold up (any more). An older window never takes its
+    place: else losing the proof of a narrow one would bring back the wide one it replaced."""
     for ask_id in _records(state, at):
-        found = _window(state, cfg, ask_id, ended)
-        if isinstance(found, Window):
-            return found
+        row = asks_of(state).get(ask_id)
+        if row is None or row["state"] != ANSWERED or plan_of(row) is None:
+            continue  # no answer about a window at all: a made-up record hides none
+        found = _window(state, cfg, ask_id, _closed_at(state, at))
+        return found if isinstance(found, Window) else None
     return None
 
 
@@ -334,13 +345,21 @@ def close(log, *, why: str = "") -> None:
     log.append(CLOSED, "away", {"by": log.agent_id, "why": Q.flat(why)})
 
 
-def _rejected(state, cfg: Config) -> list[str]:
-    """What `away.opened` claims and no answer of the operator's shows."""
+def _over(state, cfg: Config, ask_id: str, now: float) -> bool:
+    """Is the window ``ask_id`` asked for past its last end? Its transcript may be gone by then."""
+    row = asks_of(state).get(ask_id)
+    plan = plan_of(row) if row is not None else None
+    return plan is not None and not plan_problem(plan, cfg) and span(plan, now) is None
+
+
+def _rejected(state, cfg: Config, now: float) -> list[str]:
+    """What `away.opened` claims, could still matter, and no answer of the operator's shows."""
     out = []
     ended = _closed_at(state, math.inf)
     for r in away_of(state)["opened"]:
-        found = _window(state, cfg, r["ask"], 0.0)
-        if isinstance(found, str) and clock.epoch(r["at"]) > ended:
+        if clock.epoch(r["at"]) <= ended or _over(state, cfg, r["ask"], now):
+            continue
+        if isinstance(found := _window(state, cfg, r["ask"], 0.0), str):
             out.append(
                 f"an away window recorded by {r['agent']} is ignored: {found} (written by hand?)"
             )
@@ -375,4 +394,4 @@ def uses(state, w: Window) -> list[dict[str, Any]]:
 
 def notes(state, cfg: Config, now: float) -> list[str]:
     """What doctor says of the away window: what is in force, and what is ignored."""
-    return [*lines(state, cfg, now), *_rejected(state, cfg)]
+    return [*lines(state, cfg, now), *_rejected(state, cfg, now)]

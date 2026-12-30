@@ -66,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="End HH:MM.",
                 cli_help="when it ends, in your time zone",
                 default="",
+                listed_in_family=False,
             ),
             Param(
                 "for",
