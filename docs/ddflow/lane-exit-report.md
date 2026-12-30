@@ -26,6 +26,9 @@ again; and what did not run. A cut list says how much it leaves out.
 It says what it cannot know: defects that were seen and not filed, and work outside ddflow and its
 hooks.
 
+The launch brief therefore asks a lane for no report. It asks it to file every defect, refusal,
+surprise and caveat before it ends, and to add in its last message only what ddflow cannot know.
+
 **Refused commands** are kept in `.ddflow/local/refusals.jsonl` of the lane's machine, never in the
 event log, which is pushed (operator, 2026-12-29): a refused verb of the command line or of MCP
 (exit 3), a call that was not accepted (exit 1 with a reason and no result), a line with a usage
