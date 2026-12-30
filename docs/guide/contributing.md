@@ -474,8 +474,9 @@ is sent, and its model then reports syntax errors in lines that are whole. When 
 the Python file it is located in is broken, ddflow compiles that file as it was reviewed (it never
 runs it). If it compiles, the finding is kept as `disproved` and does not count, and its part of the
 diff is not reviewed: the gate's next reviewer gets it, and with no other reviewer the gate stays
-`partial`. A finding about code that is generated or written, about an error that is caught, or about
-a case ("if ...") is not tested and counts, as does a claim that is true.
+`partial`. Not tested, and counted as before: a claim that is true, and a finding about code that is
+generated or written, an error that is caught, another file, one case ("if ...") or one version of
+Python.
 
 **One review for both gates of a small change** (decision D-gate-economy 2). `ddflow
 review T1 --gate rubber_duck,critic` on a change with fewer than

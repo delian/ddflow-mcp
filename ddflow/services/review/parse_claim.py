@@ -9,8 +9,8 @@ the file compiles, exactly as it was reviewed, the claim is DISPROVED (operator,
   gets it, as any chunk that was lost (`retry`).
 
 Only a claim about the located file itself is tested. A finding about code that is generated, written
-or given by somebody, about an error that is caught, or about a case ("if ...") is left as it is: the
-file compiles there too, and the finding may well be right. In doubt the finding counts, as before.
+or given by somebody, about an error that is caught, about another file, or about a case ("if ...",
+"on Python 3.11") is left as it is: the file compiles there too, and the finding may well be right. In doubt the finding counts, as before.
 
 Ports and adapters: no IO here. The caller hands in how a file's reviewed text is read.
 """
@@ -38,13 +38,19 @@ _CLAIM = re.compile(
     r"(?:rais\w+|fail\w*(?: \w+){0,4} with|produc\w+|is|caus\w+)(?: \w+){0,3} "
     rf"`{{0,2}}(?:SyntaxError|IndentationError)|{_BROKEN}"
 )
-#: Words for another text than the file's own.
+#: Words for another text than the file's own, or for an error that is handled.
 _OTHER = re.compile(
     r"\b(?:generat|emit|render|writes?\b|written|writing|embed|templat|interpolat|escap|overwrit"
-    r"|heredoc|toml|yaml|json|shell|bash|javascript|exec\(|eval\(|ast\.parse|input|config|user)",
+    r"|heredoc|toml|yaml|json|shell|bash|javascript|exec\(|eval\(|ast\.parse|input|config|user"
+    r"|example|docstring|documentation|comment|caught|catch|handled|swallow)",
     re.I,
 )
-_CASE = re.compile(r"\b(?:if|when|whenever|given|unless|suppose|for example)\b", re.I)
+#: Only in some case, or for some version of Python: this one compiling the file shows nothing.
+_CASE = re.compile(
+    r"\b(?:if|when|whenever|given|unless|suppose|for example|versions?|older|newer|earlier|pre-\d"
+    r"|PEP|(?:Python )?[23]\.\d+)\b",
+    re.I,
+)
 _THE_FILE = re.compile(r"\b(?:the|this|new|whole|test) (?:\w+ ){0,2}(?:module|file)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z`])")
 
@@ -67,11 +73,12 @@ def claimed(finding: Finding) -> str:
             continue
         if _OTHER.search(_said(" ".join(sentences[max(0, n - 1) : n + 1]))):
             continue
-        named = base in sentence or module in sentence
-        elsewhere = {p.rsplit("/", 1)[-1] for p in re.findall(r"[\w./-]+\.py\b", sentence)} - {base}
-        if named or (
-            not elsewhere and (_THE_FILE.search(sentence) or re.search(_BROKEN, sentence))
-        ):
+        if any(p.rsplit("/", 1)[-1] != base for p in re.findall(r"[\w./-]+\.py\b", sentence)):
+            continue  # it names another file: which of them is broken is not for a pattern to say
+        named = re.search(
+            rf"(?<![\w.])(?:{re.escape(base)}|{re.escape(module)})(?!\.?\w)", sentence
+        )
+        if named or _THE_FILE.search(sentence) or re.search(_BROKEN, sentence):
             return path
     return ""
 

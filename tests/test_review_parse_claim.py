@@ -41,6 +41,13 @@ ITSELF = [
      "`ddflow.adapters.fs` raises `SyntaxError`."),
 ]  # fmt: skip
 OTHERWISE = [
+    ("pkg/model.py", "Importing `pkg.models` raises `SyntaxError`."),
+    ("pkg/foo.py", "foo.py imports helper.py, which has invalid syntax."),
+    ("pkg/model.py", "Unlike `model.py`, `models.py` is syntactically invalid."),
+    ("pkg/foo.py", "foo.py is where a SyntaxError is caught and handled."),
+    ("pkg/foo.py", "This file has invalid syntax under Python 3.11 because it uses PEP 695 generics."),
+    ("pkg/foo.py", "The module uses PEP 701 f-strings, which is invalid Python syntax on older interpreters."),
+    ("pkg/foo.py", "The docstring example in this file has invalid syntax: it omits a closing bracket."),
     ("ddflow/hooks.py", "The generated module is invalid Python, so importing it raises `SyntaxError`."),
     ("ddflow/hooks.py", "The name is not quoted. The file this writes is syntactically invalid."),
     ("ddflow/hooks.py", "A quote in the user's title ends the literal, and the new file is not valid Python."),
