@@ -1,7 +1,7 @@
 """The slow stages of a full run use several workers (CI-slow-stages-in-parallel).
 
-One worker took 558 s for the scenarios, the longest of which takes 179 s, and 49 s for the
-compatibility matrix; four take about as long as the longest test. Every scenario makes its own
+One worker took 558 s for the seven scenario tests, the longest of which takes 179 s; four took 232
+to 270 s, eight 202 s. The compatibility matrix: 49, 17 to 20, and 14 s. Every scenario makes its own
 folder and the released versions the matrix builds are behind a lock, so nothing is shared.
 
 GOVERNS: .pre-commit-config.yaml
