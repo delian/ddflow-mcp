@@ -34,13 +34,14 @@ COMMANDS: tuple[Command, ...] = (
         wire_shape=(["away"], {}),
         tier="all",
         help_group="Doing the work",
-        description="Operator's away window. open asks them; with `approval`, opens.",
+        description="Operator's away window, opened by their answer.",
         call=_call,
         payload=("id", "open", "plan", "question", "uses", "text"),
         render=lambda out, _args: out.data.get("text") or out.reason,
         params=(
             Param(
                 "action",
+                help="Step.",
                 cli_help="status (default); plan: what it would allow, writes nothing; open: ask the operator, "
                 "or with --approval ID open it; end: end it and its coming nights",
                 positional=True,
@@ -74,25 +75,28 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "days",
-                help="daily or mon,tue",
+                help="daily|mon,tue",
                 cli_help="repeat it: daily, or mon,tue,fri (needs --from and --until); once: no repeat",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "profile",
+                help="Rule set.",
                 cli_help="conservative or standard (default [away].profile)",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "approval",
+                help="Answered ask.",
                 cli_help="open: the id of the question the operator answered",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "why",
+                help="Reason.",
                 cli_help="end: why, for the record",
                 default="",
                 listed_in_family=False,

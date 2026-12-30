@@ -5,13 +5,13 @@ found in the chat transcript, opens (`services/away/window`)."""
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..core import schedule as S
-from ..services.away import plan as PL
 from ..services.away import window as AW
 from ._base import _load
 
@@ -24,14 +24,16 @@ def _hours(text: str) -> float:
     try:
         return float(text.strip()[:-1] if unit else text) * (unit or 1.0)
     except ValueError:
-        raise PL.PlanError(f"{text!r} is no length: write 8h, or 90m") from None
+        raise AW.PlanError(f"{text!r} is no length: write 8h, or 90m") from None
 
 
 def _build(cfg, now: float, words: dict[str, Any]) -> dict[str, Any]:
     given = {k: v for k, v in words.items() if v and k != "length"}
     if length := words.get("length"):
         given["hours"] = _hours(str(length))
-    return PL.build(cfg, now=now, **given)
+    # deferred: the api package is loaded by every command, a plan is made by two
+    plans = importlib.import_module("ddflow.services.away.plan")
+    return plans.build(cfg, now=now, **given)
 
 
 def _rules_text(plan: dict[str, Any]) -> list[str]:
@@ -62,7 +64,7 @@ def away_plan(repo: Path, *, agent: str = "", **words: Any) -> O.Outcome:
     now = CLOCK.wall()
     try:
         plan = _build(cfg, now, words)
-    except PL.PlanError as exc:
+    except AW.PlanError as exc:
         return O.failed(KIND, str(exc))
     lines = _plan_text(cfg, st, plan, now)
     if not cfg.away.enabled:
@@ -90,7 +92,7 @@ def away_open(repo: Path, *, approval: str = "", agent: str = "", **words: Any) 
     now = CLOCK.wall()
     try:
         asked = AW.ask(log, cfg, _build(cfg, now, words), now=now)
-    except (PL.PlanError, AW.NotOpened) as exc:
+    except (AW.PlanError, AW.NotOpened) as exc:
         return O.failed(KIND, str(exc))
     except AW.Q.AskRefused as exc:
         return O.refused(KIND, str(exc))
