@@ -112,7 +112,8 @@ class Checked:
 class Record:
     """The record about to be added, as the check reads it. ``event_kind`` is the add's
     event, so a refusal renders like the add; ``rid`` the id it will be filed under;
-    ``item`` what it is filed against (a bug's item, a task's parent)."""
+    ``item`` what it is filed against (a bug's item, a task's parent); ``replaces`` the
+    records of its kind that it supersedes."""
 
     kind: str
     event_kind: str
@@ -120,6 +121,7 @@ class Record:
     title: str = ""
     body: str = ""
     item: str = ""
+    replaces: tuple[str, ...] = ()
 
     @property
     def text(self) -> str:
