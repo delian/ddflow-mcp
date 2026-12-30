@@ -11,6 +11,7 @@ from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import review as RV
 from ...services.gates.outcomes import _review_evidence
+from ...services.review import parse_claim as PC
 from ..review_supersede import carry
 from .delta import _last_head
 from .records import _prior_evidence
@@ -63,7 +64,7 @@ def _finding_listing(it, gate: str) -> str:
         lines += [
             f"  {g} #{n} [{f.get('severity', '')}] {f.get('location', '')} "
             f"{f.get('title', '')} -- "
-            f"{mine.get(f['digest'], {}).get('verdict') or ('malformed' if f.get('malformed') else 'untriaged')}"
+            f"{mine.get(f['digest'], {}).get('verdict') or (PC.label(f['malformed']) if f.get('malformed') else 'untriaged')}"
             f"{(' (' + f['malformed'] + ')') if f.get('malformed') else ''}"
             for n, f in enumerate(found, 1)
         ]

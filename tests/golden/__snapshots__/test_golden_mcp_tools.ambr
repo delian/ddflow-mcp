@@ -937,7 +937,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end, prompt(text), start, ask, asks, withdraw(id), message(to,text), inbox, work, assign(text).",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end, prompt(text), start, ask, asks, withdraw(id), away, message(to,text), inbox, work, assign(text).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1022,6 +1022,10 @@
           "type": "string",
           "description": "The request id."
          },
+         "op": {
+          "type": "string",
+          "description": "away"
+         },
          "to": {
           "type": "string",
           "description": "Recipient address or agent ID."
@@ -1056,6 +1060,7 @@
            "ask",
            "asks",
            "withdraw",
+           "away",
            "message",
            "inbox",
            "work",

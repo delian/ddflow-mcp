@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "away.closed"
+impact = "additive"
+why = "Every away window opened so far was ended. An older ddflow never had one in force."

@@ -59,6 +59,7 @@ if not light_start.light:
     from ._dedupe import Answer as DedupeAnswer
     from ._dedupe import check_add as dedupe_check_add
     from .arch_deps import archdeps
+    from .away import away as run_away
     from .briefing import agent_brief, brief_role
     from .cirun import ci_tool
     from .completion import completion_verdict
@@ -450,6 +451,7 @@ __all__ = [
     "rule_search",
     "rule_sync",
     "rule_update",
+    "run_away",
     "run_docs",
     "run_metrics",
     "run_perf_env",

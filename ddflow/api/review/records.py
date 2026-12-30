@@ -53,7 +53,11 @@ def _say_result(say: Callable[[str], None], res, kept=None) -> None:
         f"{res.elapsed_s:.1f}s" + (f" — {res.reason}" if res.reason else "")
     )
     for n, f in _record_numbers(res, kept):
-        say(f"\n  #{n} [{f.severity}] {f.location or f.title}")
+        why = getattr(f, "malformed", "")
+        say(
+            f"\n  #{n} [{f.severity}] {f.location or f.title}"
+            + (f" -- does not count: {why}" if why else "")
+        )
         for line in f.detail.splitlines():
             if line.strip():
                 say(f"      {line.strip()}")

@@ -885,6 +885,59 @@
       autodrive.window_s = 21600   [default]
           Seconds a resume attempt counts against a lane's `retries` and its backoff
           (default 21600, six hours).
+      away.enabled = False   [default]
+          Whether an away window can be opened and be in force (default false). It
+          opens nothing by itself: the operator answers `ddflow away open`'s question
+          in the agent's chat, and false also switches off a window that is open.
+          Change it for the project (`ddflow config away.enabled true`), for this
+          machine (add --local) or per run (DDFLOW_AWAY_ENABLED); an agent's edit of
+          any `[away]` setting needs a person's approval.
+      away.profile = 'conservative'   [default]
+          Which rules a window arms when `--profile` is not given: 'conservative'
+          (default) those of `[away].conservative`, 'standard' those of
+          `[away].standard`. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'conservative', the strictest (arms
+          the fewer rules); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      away.conservative = ['pins_regenerate', 'claim_unavailable']   [default]
+          The standing rules (`[approvals].policy` describes each) a 'conservative'
+          window arms (default pins_regenerate and claim_unavailable), whatever
+          `[approvals].policy` and `standing_verbs` say. No other rule than these five
+          can be armed: pins_regenerate, claim_unavailable, review_delta_triaged,
+          accept_baseline_red and complete_unavailable. A setting that names another
+          is refused.
+      away.standard = ['pins_regenerate', 'claim_unavailable', 'review_delta_triaged', 'accept_baseline_red', 'complete_unavailable']   [default]
+          The standing rules a 'standard' window arms (default those of 'conservative'
+          with review_delta_triaged, accept_baseline_red and complete_unavailable).
+          The same five are all that can be named.
+      away.max_uses = 1   [default]
+          How often each rule of a window may answer for the same item and target from
+          the operator's answer until the window is over (default 1). The question
+          states it and an open window keeps the number it was opened with. A rule's
+          own limits, such as `[approvals].policy_review_delta_rounds`, apply as well.
+      away.timezone = ''   [default]
+          The operator's time zone as an IANA name such as Europe/Sofia, in which
+          `--from`, `--until` and the days are read and every time is shown (default
+          empty: this machine's zone). A zone that cannot be told is refused, never
+          guessed.
+      away.start = ''   [default]
+          When a window starts if `--from` is not given, as HH:MM (default empty: at
+          once).
+      away.until = ''   [default]
+          When a window ends if neither `--until` nor `--for` is given, as HH:MM
+          (default empty: one of them must be given).
+      away.days = []   [default]
+          The days a window repeats on if `--days` is not given: mon to sun, or daily
+          (default none: a window opens once); `--days once` asks for a single one all
+          the same.
+      away.max_hours = 72   [default]
+          The longest a window may be, in hours (default 72, which covers a weekend
+          and is also the limit in the code that no setting passes). Lowering it also
+          ends an open window that is longer.
+      away.repeat_max_days = 30   [default]
+          How many days after it was asked for a repeated window may still start
+          (default 30). The question names that last day.
       baseline.keep = 14   [default]
           Days the baseline store keeps a measured base sha (`.ddflow/local/baseline-
           store/`, git-ignored, per project). An entry older than this is pruned the

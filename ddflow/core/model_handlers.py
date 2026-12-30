@@ -21,6 +21,7 @@ from .events import (
 )
 from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
 from .handlers.approvals import APPROVAL_HANDLERS
+from .handlers.away import AWAY_HANDLERS
 from .handlers.batch import BATCH_HANDLERS
 from .handlers.controller import CONTROLLER_HANDLERS
 from .handlers.defs import DEF_HANDLERS
@@ -284,6 +285,8 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **PROBE_HANDLERS,
     # first writer: services/procs/ledger.py (`ddflow procs`)
     **PROCS_HANDLERS,
+    # first writer: services/away/window.py (`ddflow away`)
+    **AWAY_HANDLERS,
     # first writer: services/auth.py (a redeemed pairing, a revocation)
     **TOKEN_HANDLERS,
     # first writer: api/record_update.py (`ddflow update <bug|lesson|research|...>`)
