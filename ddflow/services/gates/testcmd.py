@@ -77,10 +77,11 @@ def _named_in(root: Path) -> list[str]:
 
 
 def suggested_test_command(root: Path) -> str:
-    """The unit_tests command to propose for a pytest project, or "" for any other."""
-    if not uses_pytest(root):
-        return ""
-    return "pytest -q -n auto" if declares_xdist(root) else "pytest -q"
+    """The unit_tests command to propose from the project's own files, "" when none says."""
+    if uses_pytest(root):
+        return "pytest -q -n auto" if declares_xdist(root) else "pytest -q"
+    found = detect(root)
+    return "" if found is None or found.family == "python" else found.command
 
 
 def parallel_test_advice(command: str, root: Path) -> str:
@@ -106,7 +107,7 @@ def parallel_test_advice(command: str, root: Path) -> str:
 class Runner:
     """How this project runs its tests, and where that was read from."""
 
-    family: str  #: python | node | make
+    family: str  #: python | node | make | rust | go
     command: str  #: base command WITHOUT a worker count
     evidence: str  #: the file that said so
     workers: str = ""  #: e.g. "-n 12", when parallelism applies and is declared
@@ -114,6 +115,34 @@ class Runner:
 
 def file_text(path: Path) -> str:
     return path.read_text("utf-8", errors="replace") if path.is_file() else ""
+
+
+def _python_runner(root: Path) -> Runner | None:
+    """pytest, where the project's files name or hold it."""
+    pyproject = root / "pyproject.toml"
+    text = file_text(pyproject)
+    tests = root / "tests"
+    in_tree = (
+        (root / "pytest.ini").is_file()
+        or (root / "conftest.py").is_file()
+        or (root / "tox.ini").is_file()
+        or (tests.is_dir() and any(tests.glob("test_*.py")))
+    )
+    if not (in_tree or uses_pytest(root)):
+        return None
+    if "[tool.pytest.ini_options]" in text:
+        evidence = str(pyproject)
+    elif in_tree:
+        evidence = "tests/ + conftest"
+    else:  # pytest is only NAMED, by a manifest: say which one
+        evidence = next(str(root / m) for m in _named_in(root))
+    workers = ""
+    if declares_xdist(root):
+        # Several agents run this gate at once, so a count that saturates the box is
+        # the wrong answer (`auto` included); a quarter of the cores leaves room.
+        workers = f"-n {max(2, (os.cpu_count() or 4) // 4)}"
+    base = "uv run pytest" if (root / "uv.lock").is_file() else "python -m pytest"
+    return Runner("python", base, evidence, workers)
 
 
 def detect(root: Path) -> Runner | None:
@@ -126,29 +155,14 @@ def detect(root: Path) -> Runner | None:
     told otherwise here).
     """
     root = Path(root)
-    pyproject = root / "pyproject.toml"
-    text = file_text(pyproject)
-    tests = root / "tests"
-    in_tree = (
-        (root / "pytest.ini").is_file()
-        or (root / "conftest.py").is_file()
-        or (root / "tox.ini").is_file()
-        or (tests.is_dir() and any(tests.glob("test_*.py")))
-    )
-    if in_tree or uses_pytest(root):
-        if "[tool.pytest.ini_options]" in text:
-            evidence = str(pyproject)
-        elif in_tree:
-            evidence = "tests/ + conftest"
-        else:  # pytest is only NAMED, by a manifest: say which one
-            evidence = next(str(root / m) for m in _named_in(root))
-        workers = ""
-        if declares_xdist(root):
-            # Several agents run this gate at once, so a count that saturates the box is
-            # the wrong answer (`auto` included); a quarter of the cores leaves room.
-            workers = f"-n {max(2, (os.cpu_count() or 4) // 4)}"
-        base = "uv run pytest" if (root / "uv.lock").is_file() else "python -m pytest"
-        return Runner("python", base, evidence, workers)
+    if found := _python_runner(root):
+        return found
+    for manifest_file, family, command in (
+        ("Cargo.toml", "rust", "cargo test"),
+        ("go.mod", "go", "go test ./..."),
+    ):
+        if (root / manifest_file).is_file():
+            return Runner(family, command, str(root / manifest_file))
     package = root / "package.json"
     if package.is_file():
         try:

@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1299 knobs across 111 sections, every one documented in place and listed, with its default
+1303 knobs across 111 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -209,15 +209,14 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=ff9faff7cbcd -->
-<details><summary>All 1299 knobs across 111 sections</summary>
+<!-- ddflow:begin README/knobs sha=7193b1786d6c -->
+<details><summary>All 1303 knobs across 111 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
 | `adapters.platform` | `"auto"` | `auto` \| `posix` |
 | `adapters.lane_transport` | `"local"` | `local` |
 | `adapters.network_consent` | `{}` |  |
-| `adapters.managed_files_consent` | `{}` |  |
 | `adapters.managed_files_backup` | `true` |  |
 | `agent.id` | `""` |  |
 | `agent.reviewer_family_must_differ` | `true` |  |
@@ -687,6 +686,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.end_append_backoff_s` | `1` |  |
 | `lanes.transient_exit_code` | `75` |  |
 | `lanes.run_idle_s` | `900` |  |
+| `lanes.run_start_s` | `120` |  |
+| `lanes.run_start_retries` | `2` |  |
 | `lanes.run_wall_s` | `0` |  |
 | `lanes.job_resume_wait_s` | `3600` |  |
 | `lanes.job_resume_poll_s` | `10` |  |
@@ -1409,6 +1410,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `test.keep_runs` | `10` |  |
 | `test.timeout_s` | `0` |  |
 | `test.rerun_max` | `100` |  |
+| `test.detach_after_s` | `60` |  |
+| `test.advise` | `true` |  |
+| `test.detach_grace_s` | `120` |  |
 | `test_runner.kind` | `"auto"` | `auto` \| `pytest` \| `go` \| `cargo` \| `jest` \| `ctest` \| `junit` \| `custom` |
 | `test_runner.match` | `""` |  |
 | `test_runner.narrow_command` | `""` |  |

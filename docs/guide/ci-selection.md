@@ -130,6 +130,22 @@ carries the counts. `tests/test_guard_tier.py` fails when the declared tier alon
 budget and names the dearest modules to move to the slow tier (drop `ALWAYS = True` or the glob,
 and the whole-suite runs take them).
 
+What a guard costs is judged by runs of the file as it is on the main branch now:
+
+* Its figure goes **down** only after three unthrottled runs since the file last changed there. It is
+  then the median of those runs. Until then the last figure stands, so neither an edit nor one lucky
+  run makes a guard look cheap.
+* It goes **up** at once while there are fewer than three such runs: a dearer run counts, and so does
+  a dearer median of the runs of all versions. With three or more, it follows their median.
+* A run that does not say which version of the file it timed counts for the current one. With three
+  runs of the current version, runs of other versions no longer matter.
+
+After a guard was made cheaper, the tier therefore stays dear until three such runs are recorded. The
+listing says so: "judged with the runs of all versions of the file, each with fewer than 3 usable
+runs since its file landed" names the guards that still wait. A declared guard that no run has timed
+has no cost at all: `tests/test_guard_tier.py` then skips and names it. It passes only when every
+declared guard has a time and they fit the budget together.
+
 A run on a busy host says little about cost: when all lanes together use up the CPU quota of their
 cgroup, the same test takes several times as long. Each run records the share of its time in which
 that happened, and from `[ci].guard_throttled_from` on (default 0.005; 0 = every run counts; a person

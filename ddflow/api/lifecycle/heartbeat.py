@@ -19,7 +19,6 @@ from ...services import inbox as IB
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import recall as RC
-from ...services import session_note_report as FNR
 from ...services import waits as WT
 from ...services.approvals import wake as AW
 from ...services.cleanup import stranded_text
@@ -28,7 +27,7 @@ from ...services.leaseclock import localize
 from ...services.logview import transaction_state
 from .. import controllers as CA
 from .._base import _load, events_of
-from ..report import item_report
+from ..report import keep_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
 
 
@@ -440,14 +439,7 @@ def release(
     waiting = _waiters(repo, item)
     released = L.release(log, item, note=note, forced=bool(forced))
     if released:
-        said = ""
-        try:  # best-effort: released, never blocking (AM-final-report-note)
-            rep = item_report(repo, item=item, agent=agent)
-            fr = FNR.record(repo, item, agent=agent, report_body=(rep.data.get("text") or ""))
-            if fr.exit and fr.kind == "final.report":
-                said = fr.reason
-        except FNR.SOFT_ERRORS as exc:  # informational only; say so, not silence
-            said = f"no final report recorded ({type(exc).__name__})"
+        said = keep_report(repo, item, agent=agent)
         committed = _commit_events(log, cfg, f"release {item}", "release")
         return O.ok(
             "lease.released",
