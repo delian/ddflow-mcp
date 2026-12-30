@@ -27,7 +27,7 @@ def rules_of(cfg: Config, profile: str) -> dict[str, int]:
     """The rules ``profile`` arms, each with its limit."""
     if profile not in PROFILES:
         raise PlanError(f"no profile {profile!r}: {' or '.join(PROFILES)}")
-    named = list(getattr(cfg.away, profile))
+    named = {"conservative": cfg.away.conservative, "standard": cfg.away.standard}[profile]
     for rule in named:
         if not AW.armable(rule):
             raise PlanError(f"[away].{profile} names {rule!r}, which no away window arms")
