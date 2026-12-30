@@ -43,6 +43,7 @@ from .diff import (
     _ReviewSource,
     diff_for,  # noqa: F401  (legacy alias read by callers and tests)
 )
+from .failover import misnamed, nobody_asked
 from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun
 from .gate import (
@@ -294,8 +295,9 @@ def _delta_kept(it, gate: str, kind: str) -> list | None:
     return [] if kept is None else None
 
 
-def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewer], str]:
-    """Give the gate its live pool and the remedy if it has no reviewers."""
+def _ready_reviewers(selected, st, gate: str, cfg, say, every=()) -> tuple[list[RV.Reviewer], str]:
+    """Give the gate its live pool and the remedy if it has no reviewers. ``every`` configured
+    reviewer, to judge an explicit order by (none: a ``--chunk`` re-run, which follows no order)."""
     _say_selection(selected, say)
     if not selected.reviewers:
         return [], (
@@ -304,6 +306,8 @@ def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewe
             + "`ddflow reviewers detect --write` finds local models.\n"
             "Recording UNAVAILABLE — which is NOT a pass."
         )
+    if every and (why := misnamed(every, selected.reviewers, gate, cfg, say)):
+        return [], why
     revs, shed = _shed_degraded(selected.reviewers, st, gate, cfg.review.degraded_cooldown_s, say)
     if not revs:
         return [], (
@@ -441,12 +445,13 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         repo, cfg, st, item, gate, agent, say, extra_evidence, called_from
     )
     dispatch = RV.ReviewerDispatch()
-    selected = dispatch.select(RV.load_reviewers(repo), gate, gates.get(gate))
-    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say)
+    every = RV.load_reviewers(repo)
+    selected = dispatch.select(every, gate, gates.get(gate))
+    revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say, () if chunks else every)
     author_model, _ = _author_model(st, agent, "", cfg)
     revs, no_reviewers = _drop_author_model(revs, author_model, cfg, say, no_reviewers)
     if no_reviewers:
-        return unavailable(no_reviewers, how="")
+        return unavailable(no_reviewers, how="", evidence=nobody_asked(gate, cfg, no_reviewers))
 
     it = st.items.get(item)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
