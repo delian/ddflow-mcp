@@ -130,11 +130,12 @@ def file(
     """Ask the operator ``text`` (one of ``options``, or free text). Asking the same thing again
     returns the first ask, so a retry never asks twice."""
     text, opts = _checked(cfg, text, list(options), recommend, why)
+    recommend, why = flat(recommend), flat(why)
     want = {"item": item, "key": flat(key), "options": opts, "text": text}
-    if recommend:  # only when given: an older question's record stays equal to a retry of it
-        want["recommend"] = flat(recommend)
+    if recommend:  # only non-empty advice is recorded
+        want["recommend"] = recommend
         if why:
-            want["why"] = flat(why)
+            want["why"] = why
     with log_view(), log.decide_then_append(lambda: asks_of(view_state(log))) as asks:
         at = now
         if row := _existing(asks.values(), agent, want, cfg, at):
