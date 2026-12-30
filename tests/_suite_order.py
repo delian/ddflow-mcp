@@ -104,3 +104,11 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
         return
     shared = {i.nodeid: setup for i in items if (setup := shared_setup(i))}
     items[:] = [items[i] for i in _order([i.nodeid for i in items], long_tests(), workers, shared)]
+
+
+def pytest_configure(config: Any) -> None:
+    """A run on workers also says where their time went (`_worker_times`)."""
+    from _worker_times import WorkerTimes
+
+    if hasattr(config, "workerinput") or getattr(config.option, "numprocesses", None):
+        config.pluginmanager.register(WorkerTimes(config), "worker_times")
