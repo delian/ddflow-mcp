@@ -17,7 +17,7 @@ from ddflow.adapters.fakes.pycompile import FakePyCompiler
 from ddflow.adapters.pycompile import DEFAULT, WarmResult
 from ddflow.config import Config
 from ddflow.services.ci import conditions as CD
-from ddflow.services.ci import runner_stages
+from ddflow.services.ci import runner, runner_stages
 from ddflow.services.gates import GateDef, run_command_gate
 from ddflow.services.gates import pycache_warm as PW
 
@@ -183,3 +183,14 @@ def test_the_prefix_a_gate_makes_is_the_one_recognised_as_its_own(tmp_path):
     outcome, ev = run_command_gate(g, tmp_path, cfg=Config())
     assert outcome == "passed", ev
     assert Path(ev["tail"].split()[-1]).name.startswith(PW.GATE_PREFIX), ev["tail"]
+
+
+def test_a_named_command_with_the_note_before_its_output_is_judged_by_its_exit(trees):
+    """What stood before a run's output was taken for a sign of more stages; a named command has
+    none, and the run crashed."""
+    _, scratch, _ = trees
+    for code, status in ((0, "passed"), (3, "failed")):
+        cmd = f"{sys.executable} -c 'import probe_pkg.used; raise SystemExit({code})'"
+        p, before, _ = runner_stages._execute(_cfg(), scratch, cmd, None, 120)
+        assert before
+        assert runner._result(p, before, cmd, "a" * 40, "main", None, _cfg()).status == status
