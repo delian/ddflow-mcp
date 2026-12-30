@@ -51,3 +51,7 @@ class PromptsConfig:
         "",
         doc="Path to the completion-report template `ddflow report ITEM` renders: sections split by `<!-- section: NAME -->` lines. Variables: item, title, agent, state, landing, tests, gates, by_hand, overrides, filed, follow_ups, not_done (each already text). `ddflow prompts eject agent_report` writes an editable copy.",
     )
+    test_fallback: str = knob(
+        "",
+        doc="Path to the instruction `ddflow tests --run` hands an agent where ddflow cannot run or read the project's tests (no command, a runner that names no test, a run that could not start). Variables: why, command, item. Empty: `.ddflow/prompts/test_fallback.md` if present, else the packaged one.",
+    )

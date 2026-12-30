@@ -58,6 +58,8 @@ TEMPLATE_NAMES: tuple[str, ...] = (
     "pr_body",
     # The instructions of a read-only roadmap reviewer (`ddflow roadmap review prepare`).
     "roadmap_review",
+    # What an agent is told where ddflow cannot run or read the project's tests (`ddflow tests --run`).
+    "test_fallback",
 )
 
 

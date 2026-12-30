@@ -1,0 +1,331 @@
+"""`ddflow tests --run`, `--failed` and `--show`: a few lines for any stack, never a false pass."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from _cli_helpers import person_sets, run_cli
+from _templates import installed_project
+
+from ddflow.config import Config
+from ddflow.services import testrun as T
+
+
+def project_with(repo: Path, command: str, runner: str = "") -> Path:
+    """A project whose unit_tests command is ``command``; ``runner`` is its `[test_runner]`."""
+    installed_project(repo)
+    person_sets(repo, "gate", f"unit_tests = {{ command = {json.dumps(command)} }}")
+    if runner:
+        person_sets(repo, "test_runner", runner)
+    return repo
+
+
+def script(repo: Path, name: str, body: str) -> None:
+    (repo / name).write_text(body)
+
+
+GO = 'echo "--- FAIL: TestAdd (0.00s)"; echo "    add_test.go:9: got 3"; echo FAIL; exit 1'
+
+
+def test_a_failing_run_names_the_tests_and_how_to_see_more(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1, out + err
+    first, *rest = out.strip().splitlines()
+    assert first.startswith("tests: FAILED 1 test(s)") and "(whole, " in first
+    assert rest[0].strip().startswith("TestAdd")
+    assert "ddflow tests --show" in out and "ddflow tests --failed" in out
+
+
+def test_rerun_narrows_to_the_failures_and_show_runs_nothing(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", 'echo "$@" >> ran.txt\n' + GO)
+    out = run_cli(repo, "tests", "--run")[1]
+    run_id = out.split("run ", 1)[1].split()[0]
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1 and "add_test.go:9: got 3" in out, out + err
+    assert "-run ^(TestAdd)$" in (repo / "ran.txt").read_text().splitlines()[-1]
+    before = (repo / "ran.txt").read_text()
+    code, out, _ = run_cli(repo, "tests", "--show", run_id, "--ids", "TestAdd")
+    assert code == 0 and "--- TestAdd" in out
+    assert (repo / "ran.txt").read_text() == before
+
+
+def test_an_unknown_runner_shows_the_tail_and_the_instruction(repo: Path) -> None:
+    project_with(repo, "echo boom; exit 3")
+    code, out, _ = run_cli(repo, "tests", "--run")
+    assert code == 1 and "names no test" in out and "boom" in out
+    assert "Run the project's tests yourself" in out and "Do not call it a pass" in out
+
+
+def test_exit_zero_without_per_test_results_is_not_called_passed(repo: Path) -> None:
+    project_with(repo, "true")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err  # could not tell: never the 0 of a pass (Q8d4c772c23)
+    assert "exited 0" in out and "no per-test results" in out and "tests: passed" not in out
+
+
+def test_no_command_is_exit_2_with_the_projects_own_instruction(repo: Path) -> None:
+    installed_project(repo)
+    override = repo / ".ddflow" / "prompts" / "test_fallback.md"
+    override.parent.mkdir(parents=True, exist_ok=True)
+    override.write_text("OUR WAY: {{ why }}\n")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err
+    assert "OUR WAY: no test command is configured" in out + err
+
+
+def test_a_runner_that_cannot_narrow_says_so(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    run_cli(repo, "tests", "--run")
+    person_sets(repo, "test_runner", 'kind = "custom"')
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 2 and "cannot narrow" in out + err
+
+
+@pytest.mark.parametrize(
+    ("setting", "wide", "runs"),
+    [
+        ("when-unselectable", False, True),
+        ("when-unselectable", True, False),
+        ("allow", True, True),
+        ("refuse", False, False),
+    ],
+)
+def test_when_the_whole_suite_runs(setting: str, wide: bool, runs: bool) -> None:
+    cfg = Config.load()
+    cfg.test.whole_suite = setting
+    got = T._whole(cfg, "make check", "why", wide=wide)
+    assert (got.command == "make check") is runs
+    assert bool(got.refused) is not runs
+
+
+def test_the_answer_is_bounded_and_keeps_the_footer() -> None:
+    cfg = Config.load()
+    cfg.test.max_chars, cfg.test.max_failures = 600, 3
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    run.failures = [{"id": f"t{n}", "why": "x" * 500} for n in range(40)]
+    text = T.answer(cfg, run, "")
+    assert len(text) <= 600
+    assert "(+37 more)" in text or "cut at" in text
+    assert text.endswith("rerun: ddflow tests --failed")
+
+
+def test_only_the_newest_runs_are_kept(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 2
+    for n in range(4):
+        T._store(repo, cfg, T.Run(f"r{n}", "k", T.PASSED, "c", "c", "whole"), f"2026010{n}")
+    kept = sorted(p.name for p in (repo / ".ddflow" / "local" / "testruns" / "k").glob("*.json"))
+    assert kept == ["20260102-r2.json", "20260103-r3.json"]
+    assert T.last_run(repo, "k").id == "r3" and T.find_run(repo, "r2").id == "r2"
+
+
+def test_a_pytest_project_runs_what_the_change_reaches_and_reruns_the_failure(repo: Path) -> None:
+    project_with(repo, f"{sys.executable} -m pytest -q -p no:cacheprovider")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "from calc import add\n\ndef test_good():\n    assert add(1, 1) == 2\n\n"
+        "def test_bad():\n    assert add(1, 1) == 3\n"
+    )
+    (repo / "conftest.py").write_text("")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1, out + err
+    assert "(selected, " in out and "tests/test_calc.py::test_bad" in out and "1 passed" in out
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1 and "FAILED 1 test(s)" in out and "test_good" not in out, out + err
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b + (a == 1)\n")
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 0 and "tests: passed 1 (failed, " in out, out + err
+
+
+def test_a_stored_run_is_found_whatever_its_item_is_called(repo: Path) -> None:
+    key = T.key_of("area/item..1", repo)
+    assert "/" not in key and key != T.key_of("area-item..1", repo)
+    T._store(repo, Config.load(), T.Run("r9", key, T.PASSED, "c", "c", "whole"), "20260101")
+    assert T.find_run(repo, "r9").key == key
+
+
+def test_no_tail_lines_shows_none_of_the_output() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 0
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    text = T.details(cfg, run, "secret-line\nanother-line\n", [])
+    assert "secret-line" not in text and "another-line" not in text
+
+
+def test_a_very_long_item_name_still_makes_one_folder(repo: Path) -> None:
+    key = T.key_of("tests/a.py::test_flow[" + "a" * 400 + "]", repo)
+    T._store(repo, Config.load(), T.Run("r8", key, T.PASSED, "c", "c", "whole"), "20260101")
+    assert T.find_run(repo, "r8").key == key
+
+
+def test_show_says_when_a_name_is_not_in_the_output() -> None:
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    text = T.details(Config.load(), run, "something else\nlast line\n", ["a.b.testLogin"])
+    assert "a.b.testLogin is not named in the output" in text and "last line" in text
+
+
+#: One failing output of each built-in kind: (command, output, the id it names).
+KINDS = {
+    "cargo": ("sh cargo test", "test math::adds ... FAILED\n", "math::adds"),
+    "jest": ("sh jest", "  \u25cf math \u203a adds\n\n    expected 2\n", "math \u203a adds"),
+    "ctest": (
+        "sh ctest",
+        "The following tests FAILED:\n\t  1 - Math.Add (Failed)\n",
+        "Math.Add",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(KINDS))
+def test_each_built_in_kind_names_its_failure_and_reruns_it(repo: Path, kind: str) -> None:
+    command, output, name = KINDS[kind]
+    project_with(repo, command)
+    script(repo, "out.txt", output)
+    script(repo, command.split()[1], 'echo "$@" >> ran.txt\ncat out.txt\nexit 1\n')
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and name in out, out + err
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1, out + err
+    narrowed = (repo / "ran.txt").read_text().splitlines()[-1]
+    assert name in narrowed.replace("\\", ""), narrowed
+
+
+#: A declared runner (`[test_runner]`), and go beside it: (runner, output, the id it names).
+DECLARED = {
+    "go": ("", "--- FAIL: TestAdd (0.00s)\n", "TestAdd"),
+    "junit": (
+        'kind = "junit"\nmatch = "make check"\nnarrow_command = "{command} ONLY={ids}"',
+        '<testsuite><testcase classname="math" name="adds"><failure message="got 3"/>'
+        "</testcase></testsuite>\n",
+        "math.adds",
+    ),
+    "custom": (
+        'kind = "custom"\nmatch = "make check"\nnarrow_command = "{command} ONLY={ids}"\n'
+        'failure_regex = "^BROKEN (?P<id>\\\\S+)"',
+        "BROKEN suite/adds\n",
+        "suite/adds",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(DECLARED))
+def test_go_and_declared_runners_name_and_narrow(repo: Path, kind: str) -> None:
+    runner, output, name = DECLARED[kind]
+    command = "sh go test ./..." if kind == "go" else "sh make check"
+    project_with(repo, command, runner)
+    script(repo, "out.txt", output)
+    script(repo, command.split()[1], 'echo "$@" >> ran.txt\ncat out.txt\nexit 1\n')
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and name in out, out + err
+    code, out, err = run_cli(repo, "tests", "--failed")
+    assert code == 1, out + err
+    assert name in (repo / "ran.txt").read_text().splitlines()[-1].replace("\\", "")
+
+
+def test_show_does_not_take_a_longer_name_for_the_asked_one() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = "t.py::test_ab FAILED here-ab\nt.py::test_a FAILED here-a\n"
+    text = T.details(cfg, run, out, ["t.py::test_a"])
+    assert "here-ab" not in text and "here-a" in text
+    one = "t.py::test_u[10] FAILED ten\nt.py::test_u[1] FAILED one\n"
+    assert " ten" not in T.details(cfg, run, one, ["t.py::test_u[1]"])
+
+
+def test_show_takes_a_name_only_where_it_stands_alone() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = "t.py::test_x[test_a-legacy] FAILED other\nt.py::test_y-test_a FAILED more\nt.py::test_a FAILED mine\n"
+    text = T.details(cfg, run, out, ["t.py::test_a"])
+    assert "mine" in text and "other" not in text and "more" not in text
+    for said in ("--- FAIL: TestAdd (0.00s)", "test math::TestAdd ... FAILED", "___ TestAdd ___"):
+        assert said in T.details(cfg, run, f"noise\n{said}\n", ["TestAdd"])
+
+
+def test_runs_that_could_not_run_do_not_push_out_the_failures(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 2
+    T._store(repo, cfg, T.Run("r0", "k", T.FAILED, "c", "c", "whole"), "20260100")
+    for n in range(1, 5):
+        T._store(repo, cfg, T.Run(f"r{n}", "k", T.UNAVAILABLE, "c", "c", "whole"), f"2026010{n}")
+    assert T.last_run(repo, "k").id == "r0"
+    assert len(list((repo / ".ddflow" / "local" / "testruns" / "k").glob("*.json"))) == 3
+
+
+def test_show_takes_the_traceback_not_the_summary_line_after_it() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "t.py F\n____ TestX.test_a ____\n    assert 1 == 2\nt.py:2: AssertionError\n"
+        "=== short test summary info ===\nFAILED t.py::TestX::test_a - assert 1 == 2\n"
+    )
+    assert "t.py:2: AssertionError" in T.details(cfg, run, out, ["t.py::TestX::test_a"])
+    for said in ("failed: test_a,test_b", "(test_a)", "running test_a]"):
+        assert "is not named" not in T.details(cfg, run, f"{said}\n", ["test_a"]), said
+
+
+def test_show_takes_the_section_of_the_right_class_and_file() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 1
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ A.test_a ____\nin-a\nt.py:1: E\n____ B.test_a ____\nin-b\nt.py:2: E\n"
+        "____ test_z ____\nfirst-file\none.py:3: E\n____ test_z ____\nsecond-file\ntwo.py:4: E\n"
+    )
+    shown = T.details(cfg, run, out, ["t.py::B::test_a"])
+    assert "in-b" in shown and "in-a" not in shown
+    shown = T.details(cfg, run, out, ["two.py::test_z"])
+    assert "second-file" in shown and "first-file" not in shown
+
+
+def test_a_rerun_of_only_some_failures_says_so() -> None:
+    why = "the failures of run r0, the first 100 of 150"
+    run = T.Run("r1", "k", T.PASSED, "c", "c", "failed", why=why, passed=100)
+    assert "the first 100 of 150" in T.headline(run)
+
+
+def test_show_takes_the_tests_own_section_not_one_that_only_calls_into_its_file() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ test_s ____\nin-a\na.py:7: in test_s\nb.py:12: AssertionError\n"
+        "____ test_s ____\nin-b\nb.py:3: AssertionError\n"
+    )
+    shown = T.details(cfg, run, out, ["b.py::test_s"])
+    assert "in-b" in shown and "in-a" not in shown
+
+
+def test_show_takes_the_section_of_a_setup_or_teardown_error() -> None:
+    cfg = Config.load()
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    for stage in ("setup", "teardown"):
+        out = (
+            f"==== ERRORS ====\n____ ERROR at {stage} of TestFoo.test_bar ____\n"
+            "x.py:5: RuntimeError\n=== short test summary info ===\n"
+            "ERROR x.py::TestFoo::test_bar - RuntimeError\n"
+        )
+        assert "x.py:5: RuntimeError" in T.details(cfg, run, out, ["x.py::TestFoo::test_bar"])
+
+
+def test_show_takes_the_section_whose_path_holds_spaces() -> None:
+    cfg = Config.load()
+    cfg.test.tail_lines = 2
+    run = T.Run("r1", "k", T.FAILED, "c", "c", "whole")
+    out = (
+        "____ test_s ____\nin-a\nmy tests/a.py:7: AssertionError\n"
+        "____ test_s ____\n    part = text[1:2:]\nin-b\nmy tests/b.py:3: AssertionError\n"
+    )
+    shown = T.details(cfg, run, out, ["my tests/b.py::test_s"])
+    assert "text[1:2:]" in shown and "in-a" not in shown
