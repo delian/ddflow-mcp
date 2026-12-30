@@ -76,6 +76,6 @@ def test_stale_pins_are_named_one_command_each():
     assert said == (
         "`ddflow pins regenerate --only golden-snapshots` and `ddflow pins regenerate --only 'a b'`"
     )
-    many = ML._pin_commands([f"r{n}" for n in range(10)])
-    assert many.count("`ddflow pins") == 8 and "(and the same for r8, r9)" in many
+    many = ML._pin_commands([f"r{n}" for n in range(9)] + ["a b"])
+    assert many.count("`ddflow pins") == 8 and "(and the same for r8, 'a b')" in many
     assert "--approval" not in many

@@ -389,7 +389,7 @@ def _pin_commands(names: list[str]) -> str:
     """The commands that re-record the recipes ``names``: one each, as a standing rule answers for
     one recipe at a time."""
     runs = [f"`ddflow pins regenerate --only {shlex.quote(n)}`" for n in names[:_PIN_COMMANDS]]
-    more = ", ".join(names[_PIN_COMMANDS:])
+    more = ", ".join(map(shlex.quote, names[_PIN_COMMANDS:]))
     return " and ".join(runs) + (f" (and the same for {more})" if more else "")
 
 
