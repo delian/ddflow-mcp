@@ -86,7 +86,17 @@ def _show(repo, a, agent):
 def cleanup_payload(data: dict) -> tuple[str, ...]:
     """Select the scoped receipt or the existing sweep report on both surfaces."""
     if "lanes" in data:
-        return "root", "lanes", "removed", "bytes", "whole", "may_go", "removed_count", "cut"
+        return (
+            "root",
+            "lanes",
+            "removed",
+            "bytes",
+            "whole",
+            "may_go",
+            "removed_count",
+            "cut",
+            "unknown",
+        )
     if "item" in data:
         return ("item", "performed", "trees") if "trees" in data else ("item", "performed")
     if data.get("forced"):  # a forced sweep: what went and, for each kept tree, its next call

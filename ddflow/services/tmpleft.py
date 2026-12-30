@@ -17,7 +17,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
 from .tmpcache import TooMuch
-from .tmproot_usage import RUN_MARK, _pytest_runs, run_in_progress
+from .tmproot_usage import _pytest_runs, run_in_progress, run_marks
 
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
@@ -45,6 +45,27 @@ class Left:
     why: str = ""
     size: int | None = None  #: bytes, when judging it has counted them
     unseen: bool = False  #: there was no time to look through it
+
+
+@dataclass(frozen=True)
+class Runs:
+    """The pytest runs in a lane's folder with their owner markers, and what could not be listed."""
+
+    runs: list[tuple[Path, list[Path]]]
+    unreadable: list[str]
+
+
+def list_runs(lane: Path, each: Callable[[], None] = lambda: None) -> Runs:
+    """``each`` is called at every entry; what it raises ends the listing."""
+    runs, unreadable = _pytest_runs(lane, each)
+    return Runs([(d, _marks(d, each)) for d in runs], unreadable)
+
+
+def _marks(run: Path, each: Callable[[], None]) -> list[Path]:
+    try:
+        return run_marks(run, each)
+    except OSError:  # gone, or not to be read: the look at its files judges it
+        return []
 
 
 def look(d: Path, since: float, now: float, each: Callable[[], None]) -> int | None:
@@ -76,7 +97,7 @@ def leftovers(
     now: float,
     quiet_after_s: float,
     each: Callable[[], None] = lambda: None,
-    listed: tuple[list[Path], list[str]] | None = None,
+    listed: Runs | None = None,
 ) -> Iterator[Left]:
     """The test runs and ci scratch trees in ONE lane folder, each judged when it is asked for: a caller
     that removes one does so right after the look at it. A pytest run may go when no live process owns
@@ -89,11 +110,11 @@ def leftovers(
         return
     for d in _half_removed(lane):  # judged before it got this name
         yield Left(d, d.name)
-    runs, unreadable = _pytest_runs(lane) if listed is None else listed
-    for n in unreadable:
+    listed = list_runs(lane) if listed is None else listed
+    for n in listed.unreadable:
         yield Left(lane / n, n, "could not be read (permissions)")
-    for d in runs:
-        yield _judged(d, str(d.relative_to(lane)), now, quiet_after_s, each)
+    for d, marks in listed.runs:
+        yield _judged(d, marks, str(d.relative_to(lane)), now, quiet_after_s, each)
     for d in _trees(lane, scratch):
         alive = scratch.alive(d)
         why = "its ci run is alive" if alive else "its owner cannot be checked"
@@ -112,15 +133,22 @@ def _folders(lane: Path, prefix: str) -> list[Path]:
     return [d for d in sorted(lane.glob(f"{prefix}*")) if d.is_dir() and not d.is_symlink()]
 
 
-def anything(lane: Path, scratch: ScratchRule, listed: tuple[list[Path], list[str]]) -> bool:
+def anything(lane: Path, scratch: ScratchRule, listed: Runs) -> bool:
     """Is there anything in ``lane`` that `leftovers` would judge?"""
-    return any((*listed, _half_removed(lane), _trees(lane, scratch)))
+    return any((listed.runs, listed.unreadable, _half_removed(lane), _trees(lane, scratch)))
 
 
-def _judged(d: Path, name: str, now: float, quiet_after_s: float, each: Callable[[], None]) -> Left:
-    if run_in_progress(d):
+def _judged(
+    d: Path,
+    marks: list[Path],
+    name: str,
+    now: float,
+    quiet_after_s: float,
+    each: Callable[[], None],
+) -> Left:
+    if run_in_progress(d, marks):
         return Left(d, name, "a live pytest run owns it")
-    if any(d.glob(RUN_MARK + "*")):
+    if marks:
         return Left(d, name)
     recent = Left(d, name, "no owner marker and changed recently")
     if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead

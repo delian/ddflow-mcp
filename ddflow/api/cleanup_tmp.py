@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
@@ -23,8 +24,14 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
     repo = Path(repo)
     log, cfg, _st = _load(repo, agent)
     root, me = TR.shared_root(repo, cfg), cfg.agent.id or log.agent_id
-    data = {"root": str(root), "lanes": [], "removed": [], "bytes": 0, "whole": True}
-    data |= {"may_go": 0, "removed_count": 0, "cut": False}
+    data: dict[str, Any] = {
+        "root": str(root),
+        "lanes": [],
+        "removed": [],
+        "bytes": 0,
+        "whole": True,
+    }
+    data |= {"may_go": 0, "removed_count": 0, "cut": False, "unknown": ""}
     if TR.is_system(repo, cfg) or root.resolve() == fsio.system_temp_root().resolve():
         return O.nothing("cleanup.tmp", SYSTEM_NOT_OURS, **data)
     quiet = int(cfg.tmp.keep_failed_hours) * 3600.0
@@ -43,40 +50,57 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
         limit_s=(float(cfg.ci.timeout_s) or quiet) if apply else float(cfg.lease.acquire_timeout_s),
         apply=apply,
     )
-    cap = OC._limits(cfg)[0]
-    lanes = [lane.row() for lane in got.lanes]
-    shown = [
-        {k: v[:cap] if isinstance(v, list) else v for k, v in lane.items()} for lane in lanes[:cap]
-    ]
-    data |= {
-        "lanes": shown,
+    data |= body(got, OC._limits(cfg)[0])
+    if got.unknown:
+        done = f"{len(got.removed)} removed before that" if got.removed else "nothing was removed"
+        return O.nothing("cleanup.tmp", f"{got.unknown}; {done}.", **data)
+    if not got.lanes and not got.removed:
+        return O.nothing("cleanup.tmp", f"Nothing of an ended lane is left in {root}.", **data)
+    return O.ok("cleanup.tmp", **data)
+
+
+def body(got: SW.Sweep, cap: int) -> dict[str, Any]:
+    """The answer: at most ``cap`` lanes, and of all of them together at most ``cap`` names that go, ``cap``
+    that stay and ``cap`` that were removed. The sums are of everything."""
+    room = {"goes": cap, "kept": cap}
+    lanes = []
+    for lane in got.lanes[:cap]:
+        row = lane.row()
+        for key in room:
+            row[key] = row[key][: room[key]]
+            room[key] -= len(row[key])
+        lanes.append(row)
+    named = sum(len(lane.goes) + len(lane.kept) for lane in got.lanes)
+    shown = sum(len(row["goes"]) + len(row["kept"]) for row in lanes)
+    return {
+        "lanes": lanes,
         "removed": got.removed[:cap],
         "bytes": sum(lane.bytes for lane in got.lanes),
         "whole": got.whole,
         "may_go": sum(len(lane.goes) for lane in got.lanes),
         "removed_count": len(got.removed),
-        "cut": shown != lanes or len(got.removed) > cap,
+        "cut": shown < named or len(got.lanes) > cap or len(got.removed) > cap,
+        "unknown": got.unknown,
     }
-    if not got.lanes and not got.removed:
-        return O.nothing("cleanup.tmp", f"Nothing of an ended lane is left in {root}.", **data)
-    return O.ok("cleanup.tmp", **data)
 
 
 def text(data: dict, applied: bool) -> str:
     """What ended lanes left: one line per lane, and for what stays the reason."""
     lines = [f"  removed {name}" for name in data["removed"]]
     for lane in data["lanes"]:
-        if lane["goes"]:
+        if lane["count"]:
             size = f"{'' if lane['measured'] else 'at least '}{TR.human(lane['bytes'])}"
             what = "still there" if applied else f"may go, {size}"
-            lines.append(f"  {lane['lane']}: {len(lane['goes'])} {what}")
+            lines.append(f"  {lane['lane']}: {lane['count']} {what}")
         lines += [f"  {lane['lane']}: {k['name']} stays: {k['why']}" for k in lane["kept"]]
     left = data["may_go"]
     if data["cut"]:
         lines.append(
             "  ... and more: [output].max_rows says how many are shown, the sums are of all."
         )
-    if applied:
+    if data["unknown"]:
+        lines.append(f"\n{data['unknown']}. {data['removed_count']} removed.")
+    elif applied:
         lines.append(f"\n{data['removed_count']} removed, {left} left for the next pass.")
     else:
         size = f"{'' if data['whole'] else 'at least '}{TR.human(data['bytes'])}"

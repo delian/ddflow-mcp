@@ -52,7 +52,8 @@ def _performed(out, c: Ctx) -> int:
 
 def _cleanup_tmp(a, out, c: Ctx) -> int:
     """`cleanup --tmp`: what ended lanes left, or what was removed of it."""
-    c.out(out.reason or A.tmp_text(out.data, a.apply), out.body(cleanup_payload))
+    said = A.tmp_text(out.data, a.apply) if out.data["lanes"] or not out.reason else out.reason
+    c.out(said, out.body(cleanup_payload))
     return out.exit
 
 

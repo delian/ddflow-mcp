@@ -24,7 +24,6 @@ from . import tmproot as TR
 from .lanes import registry as REG
 from .tmpcache import TooMuch
 from .tmpleft import GONE, remove  # noqa: F401
-from .tmproot_usage import _pytest_runs
 
 #: Folders of the temp root that are no lane's: the package caches, those on their way out, the sockets.
 _SHARED = ("cache", "s")
@@ -52,6 +51,7 @@ class LaneLeft:
     def row(self) -> dict[str, object]:
         return {
             "lane": self.lane,
+            "count": len(self.goes),
             "goes": self.goes,
             "bytes": self.bytes,
             "measured": self.measured,
@@ -63,6 +63,7 @@ class LaneLeft:
 class Sweep:
     lanes: list[LaneLeft] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    unknown: str = ""  #: why it could not be said which lanes have ended ("" when it could)
     whole: bool = True  #: every folder was looked at, and measured or removed, in the time given
 
 
@@ -74,14 +75,6 @@ def _lanes(root: Path) -> Iterator[Path]:
         if d.name not in _SHARED and not d.name.startswith(_CACHE_GONE):
             if d.is_dir() and not d.is_symlink():
                 yield d
-
-
-def _why_live(live: Live, lane: str) -> str:
-    """Why the folder of ``lane`` is not to be touched now, "" when the lane has ended."""
-    try:
-        return live().get(lane, "")
-    except CannotTell as exc:
-        return f"nobody can say whether its lane has ended: {exc}"
 
 
 def sweep(
@@ -100,10 +93,11 @@ def sweep(
     name of their folder, with why; it is asked once for the look, and before every removal."""
     this = _Pass(repo, scratch, live, now, quiet_after_s, CLOCK.monotonic() + limit_s, apply)
     try:
-        at_first, unknown = live(), ""
+        at_first = live()
     except CannotTell as exc:
-        at_first, unknown = {}, f"nobody can say which lanes have ended: {exc}"
+        at_first, this.got.unknown = {}, f"nobody can say which lanes have ended: {exc}"
     # every folder is listed before any is looked through: that is cheap, and names them all
+    unknown = this.got.unknown
     found = [(folder, _listed(folder, this.each)) for folder in _lanes(root)]
     for folder, runs in found:
         lane = LaneLeft(folder.name)
@@ -143,7 +137,15 @@ class _Pass:
         if self.over():
             raise TooMuch
 
-    def ended(self, folder: Path, runs: tuple[list[Path], list[str]], lane: LaneLeft) -> None:
+    def alive(self, lane: str) -> str:
+        """Why the folder of ``lane`` is not to be touched now, "" when the lane has ended."""
+        try:
+            return self.live().get(lane, "")
+        except CannotTell as exc:
+            self.got.unknown = f"nobody can say which lanes have ended: {exc}"
+            return self.got.unknown
+
+    def ended(self, folder: Path, runs: TL.Runs, lane: LaneLeft) -> None:
         """Count, or remove, what may go from ``folder``."""
         for left in TL.leftovers(
             folder,
@@ -170,7 +172,7 @@ class _Pass:
         if self.over():
             lane.goes.append(left.name)
             lane.measured = self.got.whole = False
-        elif why := _why_live(self.live, folder.name):
+        elif why := self.alive(folder.name):
             lane.kept.append({"name": left.name, "why": why})
         elif remove(self.repo, folder, left, self.scratch):
             self.got.removed.append(f"{folder.name}/{left.name}")
@@ -180,10 +182,10 @@ class _Pass:
             lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
 
 
-def _listed(folder: Path, each: Callable[[], None]) -> tuple[list[Path], list[str]] | None:
-    """The test runs in ``folder`` (`_pytest_runs`), None when there was no time to list them."""
+def _listed(folder: Path, each: Callable[[], None]) -> TL.Runs | None:
+    """The test runs in ``folder``, None when there was no time to list them."""
     try:
-        return _pytest_runs(folder, each)
+        return TL.list_runs(folder, each)
     except TooMuch:
         return None
 

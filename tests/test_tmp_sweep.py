@@ -276,6 +276,27 @@ def test_a_folder_too_wide_to_list_in_time_is_said_not_to_be_looked_through(root
 
 
 @needs_proc
+def test_the_look_for_owner_markers_is_under_the_limit_too(root, monkeypatch):
+    """A run with very many folders was read to its end for them, however late it was."""
+    run = _run(root, "old")
+    for n in range(40):
+        (run / f"test_{n}").mkdir()
+    ticks = [0]
+
+    class Clock:
+        wall = staticmethod(TR.CLOCK.wall)
+
+        @staticmethod
+        def monotonic() -> float:
+            ticks[0] += 1
+            return float(ticks[0])
+
+    monkeypatch.setattr(SW, "CLOCK", Clock)
+    got = _sweep(root, limit_s=20.0)
+    assert ticks[0] <= 25 and not got.whole and "not looked through" in _whys(got)
+
+
+@needs_proc
 def test_what_could_not_be_removed_is_left_for_the_next_pass(root, monkeypatch):
     run = _run(root, "old")
     monkeypatch.setattr(SW, "remove", lambda *_a: False)
@@ -403,12 +424,54 @@ def test_a_long_list_is_cut_and_its_sums_are_not(repo, monkeypatch):
     assert len(said["lanes"]) == 5 and not said["cut"]
     monkeypatch.setenv("DDFLOW_OUTPUT_MAX_ROWS", "2")
     said = A.cleanup(repo, tmp=True, agent="me").data
-    assert [lane["lane"] for lane in said["lanes"]] == ["old-0", "old-1"]
-    assert len(said["lanes"][0]["goes"]) == 2
+    assert [(lane["lane"], lane["count"]) for lane in said["lanes"]] == [("old-0", 6), ("old-1", 1)]
+    assert sum(len(lane["goes"]) for lane in said["lanes"]) == 2  # of all lanes together
     assert (said["may_go"], said["bytes"], said["cut"]) == (10, 10_000, True)
-    assert "[output].max_rows" in CT.text(said, False)
+    assert "[output].max_rows" in CT.text(said, False) and "old-0: 6 may go" in CT.text(said, False)
     said = A.cleanup(repo, tmp=True, apply=True, agent="me").data
     assert len(said["removed"]) == 2 and said["removed_count"] == 10 and said["cut"]
+
+
+def test_the_longest_answer_fits_a_client(monkeypatch):
+    """Rows times rows: 50 lanes with 50 names and 50 reasons each."""
+    why = "no owner marker, and not looked through: no time left"
+    lanes = [
+        SW.LaneLeft(f"lane-{n}", [f"pytest-of-me/pytest-{m}" for m in range(90)]) for n in range(90)
+    ]
+    for lane in lanes:
+        lane.kept = [{"name": f"pytest-of-me/pytest-{m}", "why": why} for m in range(90)]
+    got = SW.Sweep(lanes, [f"lane/pytest-of-me/pytest-{n}" for n in range(9000)])
+    data = CT.body(got, Config().output.max_rows)
+    assert len(json.dumps(data, indent=2)) < Config().output.max_chars and data["cut"]
+    assert data["may_go"] == 8100 and data["removed_count"] == 9000
+
+
+@needs_proc
+@pytest.mark.parametrize("apply", [False, True], ids=["list", "apply"])
+def test_a_sweep_that_cannot_tell_who_lives_is_no_success(repo, monkeypatch, apply):
+    """Exit 2, could not run: never 0 with "0 left"."""
+    run = _run(_root(repo), "old")
+    monkeypatch.setattr(SW.procscan, "available", lambda: False)
+    said = A.cleanup(repo, tmp=True, apply=apply, agent="me")
+    assert said.exit == 2 and run.exists() and "no process table" in said.reason
+    assert [lane["lane"] for lane in said.data["lanes"]] == ["old"]
+    assert " left for the next pass" not in CT.text(said.data, apply)
+
+
+@needs_proc
+def test_a_pass_that_could_no_longer_tell_is_no_success_either(root):
+    runs = [_run(root, f"old-{n}") for n in range(2)]
+    asked: list[int] = []
+
+    def live() -> dict[str, str]:
+        asked.append(1)
+        if len(asked) > 2:
+            raise SW.CannotTell("the lane records cannot be read")
+        return {}
+
+    got = _sweep(root, apply=True, live=live)
+    assert [r.exists() for r in runs] == [False, True]
+    assert "the lane records cannot be read" in got.unknown
 
 
 def test_it_does_not_mix_with_the_worktree_options(repo):
