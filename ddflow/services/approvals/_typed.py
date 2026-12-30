@@ -2,8 +2,12 @@
 
 `approve ID DIGEST` and `deny ID DIGEST` decide an approval; `answer ID DIGEST CHOICE` answers a
 question. Neither does the other's work. What makes one count is the same: a row the harness marked
-as written by a person, the whole of it the line, and the digest prefix of the request as the person
-saw it. A reworded question has another digest, so an answer cannot land on words nobody read.
+as written by a person, the whole of it the line (or several `approve`/`deny` lines and nothing
+else), and the digest prefix of the request as the person saw it. A reworded question has another
+digest, so an answer cannot land on words nobody read.
+
+A message sent while the agent works is no `user` row: the harness queues it and writes it as an
+attachment (`queued_command`), with the same mark (B-attest-misses-queued-approval).
 
 Ports and adapters: reads lines it is given; the transcript files stay behind `harness`.
 """
@@ -21,20 +25,37 @@ PROOF = "typed:"
 #: What stands for the answer in the line as it is shown; sent back unchanged it answers nothing.
 PLACEHOLDER = "CHOICE"
 DECISION = re.compile(r"\s*(approve|deny)\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s*", re.IGNORECASE)
+#: A message of such lines only, one or more: two requests are settled by one message.
+DECISIONS = re.compile(r"\s*(?:(?:approve|deny)\s+Q[0-9a-f]+\s+[0-9a-f]+(?:\s+|$))+", re.IGNORECASE)
 LINE = re.compile(r"\s*answer\s+(Q[0-9a-f]+)\s+([0-9a-f]+)\s+(\S.*?)\s*", re.IGNORECASE | re.DOTALL)
+
+
+def _queued(row: dict[str, Any]) -> dict[str, Any]:
+    """The prompt a person sent while the agent was busy, as the harness wrote it, else {}. The
+    same type carries task notifications, reminders and messages of other agents, and text that
+    was put in for the person (`textNotTyped`): none of them is a person typing."""
+    a = row.get("attachment")
+    if not isinstance(a, dict) or a.get("type") != "queued_command":
+        return {}
+    typed = a.get("commandMode") == "prompt" and a.get("humanTurn") is True
+    return a if typed and not a.get("isMeta") and not a.get("textNotTyped") else {}
 
 
 def written_by_a_person(row: Any) -> str:
     """The text of a row a person wrote in the main conversation, else ""."""
-    if not isinstance(row, dict) or row.get("type") != "user":
+    if not isinstance(row, dict) or row.get("type") not in ("user", "attachment"):
         return ""
-    origin = row.get("origin")
+    queued = row["type"] == "attachment"
+    source = _queued(row) if queued else row
+    origin = source.get("origin")
     if not isinstance(origin, dict) or origin.get("kind") != "human":
         return ""
     if row.get("toolUseResult") or row.get("isMeta") or row.get("isSidechain"):
         return ""
     message = row.get("message")
     content = message.get("content") if isinstance(message, dict) else None
+    if queued:
+        content = source.get("prompt")
     if isinstance(content, str):
         return content
     if not isinstance(content, list) or not all(isinstance(b, dict) for b in content):
@@ -69,8 +90,11 @@ def read(lines: Iterable[str]) -> tuple[Typed, ...]:
             continue
         text = written_by_a_person(row)
         stamp = (str(row.get("timestamp", "")), str(row.get("uuid", ""))) if text else ("", "")
-        if m := DECISION.fullmatch(text):
-            out.append(Typed(m[2], m[3].lower(), m[1].capitalize(), "", *stamp))
+        if DECISIONS.fullmatch(text):
+            said = {(m[2], m[3].lower(), m[1].capitalize()) for m in DECISION.finditer(text)}
+            for ask_id, prefix, word in sorted(said):
+                if sum(1 for other in said if other[0] == ask_id) == 1:  # not both ways at once
+                    out.append(Typed(ask_id, prefix, word, "", *stamp))
         elif m := LINE.fullmatch(text):
             out.append(Typed(m[1], m[2].lower(), "", m[3], *stamp))
     return tuple(out)
