@@ -36,6 +36,8 @@ mode only, invisible to the agent reading JSON that most needed it.
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..core import light_start
 
 # Skipped only while the console script is still reading its command line (`core.light_start`): a start
@@ -501,3 +503,11 @@ __all__ = [
     "workflow_pipeline",
     "workflow_show",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """A name a light start has not loaded: load them all (`light_start.full`)."""
+    if light_start.light and name in __all__:
+        light_start.full()
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

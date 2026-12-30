@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,6 @@ from ..core import safeguards as S
 from ..services import harnessreg as HR
 from ..services import identity as ID
 from ._base import _load
-from .harness import NATIVE, event_level
 from .records import _kind as K
 from .records import _verbs as V
 
@@ -68,7 +68,9 @@ def _rules() -> KR.KindRules:
 
 def door_levels() -> dict[str, bool]:
     """Per harness: whether its tool-call door can refuse a call (the hook ladder's top rung)."""
-    return {h.id: event_level(h, "pre_tool") == NATIVE for h in HR.load()}
+    # not at the top: it brings most of the api, and a light start declares this kind too
+    harness = import_module("ddflow.api.harness")
+    return {h.id: harness.event_level(h, "pre_tool") == harness.NATIVE for h in HR.load()}
 
 
 def _prepare(
