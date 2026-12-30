@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import shlex
 from dataclasses import replace
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
@@ -51,32 +52,35 @@ def _likeliest(
     repo: Path, log: Any, cfg: Any, st: State, rows: list[RO.Refused]
 ) -> dict[str, tuple[str, float]]:
     """refusal id -> (the open bug that reads most like it, how alike), by the search that `bug
-    found` uses. The arguments of the command stay out: they are words about the lane's own work."""
+    found` uses. A reason of a few words tells little, so there the project's own floor holds."""
     store, out = Store(repo, cfg), {}
-    cfg = replace(cfg, dedupe=replace(cfg.dedupe, on_match="ask", kinds=["bug"], show_floor=FLOOR))
     store.ensure(log)
     with SC.matcher(store) as matcher:
         for r in rows:
-            if len(r.reason.split()) < RO.WORDS and not r.guarded:
-                out[r.id] = ("", 0.0)  # too few words to tell one bug from another
-                continue
-            about = r.command if r.guarded else f"{_verb(r.command)} refused: {r.reason}"
-            found = SIM.assess(matcher, {"kind": "bug", "title": about, "body": ""}, cfg)
+            few = len(r.reason.split()) < RO.WORDS and not r.guarded
+            floor = cfg.dedupe.show_floor if few else FLOOR
+            dedupe = replace(cfg.dedupe, on_match="ask", kinds=["bug"], show_floor=floor)
+            about = r.command if r.guarded else f"{_words(r.command)} was refused: {r.reason}"
+            record = {"kind": "bug", "title": about, "body": ""}
+            found = SIM.assess(matcher, record, replace(cfg, dedupe=dedupe))
             bugs = ((c.id, c.score) for c in found.candidates if c.kind == "bug")
             open_ones = (b for b in bugs if b[0] in st.bugs and st.bugs[b[0]].open)
             out[r.id] = next(open_ones, ("", 0.0))
     return out
 
 
+def _words(command: str) -> str:
+    """The first plain words of a command, for the search only."""
+    return " ".join(takewhile(_WORD.fullmatch, command.split()[:3]))
+
+
 def _verb(command: str) -> str:
-    """The words that name a command, without its arguments: those can name a host or a path, and
-    what is filed goes into the log, which is pushed (operator, Q968ec1985e)."""
-    words = []
-    for word in command.split()[:3]:
-        if not _WORD.fullmatch(word):
-            break
-        words.append(word)
-    return " ".join(words) or "a command"
+    """The command without a word that may be an argument: one can name a host or a path, and what is
+    filed goes into the log, which is pushed (operator, Q968ec1985e)."""
+    first, *rest = command.split() or ["a command"]
+    return (
+        f"{first} {rest[0]}" if first == "ddflow" and rest and _WORD.fullmatch(rest[0]) else first
+    )
 
 
 def _one(r: RO.Refused, bug: str, alike: float, st: State, me: str) -> str:

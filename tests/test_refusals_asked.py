@@ -106,6 +106,18 @@ def test_over_mcp_the_ask_is_a_block_of_its_own_after_the_answer(repo):
     assert any(rid in x and "ddflow_bug" in x for x in rest)
 
 
+def test_an_automatic_stop_over_mcp_asks_nobody_either(repo):
+    from types import SimpleNamespace as NS
+
+    from ddflow.surfaces.mcp import _refusals
+
+    _refuse(repo)
+    for auto, blocks in ((True, 1), (False, 2)):
+        reply = {"result": {"_meta": {"exit": 0}, "content": [{"type": "text", "text": "{}"}]}}
+        _refusals.note(repo, NS(name="ddflow_stop", args={"auto": auto}, agent=LANE), reply)
+        assert len(reply["result"]["content"]) == blocks
+
+
 def test_the_refusals_of_others_are_not_asked_of_this_lane(repo):
     rid = _refuse(repo, who="lane-b")
     assert rid not in ASK.ask(repo, LANE)
@@ -165,10 +177,34 @@ def test_the_likeliest_open_bug_is_named_with_the_command_that_matches_it(repo):
     assert f"{rid}, matched to BJOB" in _report(repo)
 
 
-def test_a_reason_of_a_few_words_is_too_little_to_offer_a_bug(repo):
-    _bug(repo, "BJOB", "ddflow job run refuses complete")
+@pytest.mark.parametrize(
+    "command, verb",
+    [
+        ("ssh prod-host", "ssh"),
+        ("git push origin main", "git"),
+        ("ddflow similar secret-word", "ddflow similar"),
+        ("ddflow_merge id=T1", "ddflow_merge"),
+    ],
+)
+def test_no_word_that_may_be_an_argument_is_in_the_command_to_copy(command, verb):
+    assert ASK._verb(command) == verb
+
+
+def test_a_short_reason_offers_a_bug_only_when_it_is_really_alike(repo):
+    _bug(repo, "BDEPLOY", "ddflow deploy was refused: blocked")
+    _refuse(repo, "ddflow deploy T1", "blocked")
+    assert "BDEPLOY" in ASK.ask(repo, LANE)
+
+
+def test_a_bug_that_shares_a_few_words_is_not_offered_for_a_refusal_without_a_reason(repo):
+    """Trial 6: a bug about a slow start was the likeliest for `ddflow job run`."""
+    _bug(
+        repo,
+        "BSLOW",
+        "Lane supervisor spends 3.5 CPU minutes on a job before ddflow starts the agent",
+    )
     _refuse(repo, reason="")
-    assert "BJOB" not in ASK.ask(repo, LANE) and "--new" in ASK.ask(repo, LANE)
+    assert "BSLOW" not in ASK.ask(repo, LANE) and "--new" in ASK.ask(repo, LANE)
 
 
 def test_the_endings_are_commands_and_tools_that_exist():
@@ -244,6 +280,18 @@ def test_a_task_settles_a_refusal_only_by_its_id(repo):
     assert rid in ASK.ask(repo, LANE)
     log.append("task.added", "T9", {"title": f"let a landed item complete in a job ({rid})"})
     assert ASK.ask(repo, LANE) == "" and f"{rid}, filed as T9" in _report(repo)
+
+
+def test_events_that_can_be_read_only_once_settle_the_same(repo):
+    rid = _refuse(repo)
+    EventLog(repo, LANE).append("task.added", "T8", {"title": f"tidy up after {JOB}"})
+    events = EventLog(repo, LANE).read_all()
+
+    def inside(_at, agent):
+        return agent == LANE
+
+    rows = RO.of_ddflow(RF.store(repo).read().rows, inside)
+    assert [(r.id, r.settled) for r in RO.settled(rows, iter(events), inside)] == [(rid, "")]
 
 
 def test_nothing_is_folded_or_searched_when_nothing_is_open(repo, monkeypatch):

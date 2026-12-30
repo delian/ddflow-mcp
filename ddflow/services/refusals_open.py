@@ -69,43 +69,49 @@ def of_ddflow(rows: Iterable[RF.Refusal], inside: Inside) -> list[Refused]:
     return out
 
 
-def _settling(events: Iterable[Any], inside: Inside) -> list[tuple[str, str, str]]:
-    """(how, by which record, its text) of each record of the lane that may name a refusal."""
+@dataclass(frozen=True)
+class _Record:
+    """One record of the lane that may name a refusal."""
+
+    kind: str
+    id: str
+    text: str
+
+    def settles(self, r: Refused) -> str:
+        """How it settles ``r``, "" when it does not."""
+        if self.kind == "session.note":
+            why = _reason(self.text, r.id) if r.id in self.text else ""
+            return f"the lane's reason: {why}" if why else ""
+        own_words = self.kind != "task.added" and names(self.text, r)
+        return f"{_FILED[self.kind]} {self.id}" if own_words or r.id in self.text else ""
+
+
+def _records(events: Iterable[Any], inside: Inside) -> list[_Record]:
+    """Bugs and tasks first, so that a note is only told when nothing was filed."""
     out = []
     for ev in events:
-        if not inside(ev.ts, ev.agent):
-            continue
-        said = " ".join(
-            str(ev.data.get(k) or "")
-            for k in ("title", "summary", "text", "body", "found_evidence")
-        )
-        if ev.kind in _FILED:
-            out.append((_FILED[ev.kind], ev.subject, said))
-        elif ev.kind == "session.note" and not (
+        filed = ev.kind in _FILED
+        note = ev.kind == "session.note" and not (
             "final_report_run" in ev.data or str(ev.data.get("source") or "").startswith(FB.SOURCE)
-        ):
-            out.append(("", "", said))
-    return out
+        )
+        if (filed or note) and inside(ev.ts, ev.agent):
+            fields = ("title", "summary", "text", "body", "found_evidence")
+            text = " ".join(str(ev.data.get(k) or "") for k in fields)
+            out.append(_Record(ev.kind, ev.subject, text))
+    return sorted(out, key=lambda r: r.kind == "session.note")
 
 
 def settled(found: list[Refused], events: Iterable[Any], inside: Inside) -> list[Refused]:
-    """``found`` with equal ones counted, each with what settles it. A record comes before a note."""
+    """``found`` with equal ones counted, each with what settles it."""
     one: dict[str, Refused] = {}
     for r in found:
         if r.id in one:
             one[r.id].times += 1
         else:
             one[r.id] = r
-    said = _settling(events, inside) if one else []
-    tasks = {ev.subject for ev in events if ev.kind == "task.added"} if one else set()
+    records = _records(events, inside) if one else []
     for r in one.values():
-        by = [
-            f"{how} {rid}"
-            for how, rid, text in said
-            if how and (r.id in text or (rid not in tasks and names(text, r)))
-        ]
-        why = [_reason(text, r.id) for how, _rid, text in said if not how and r.id in text]
-        r.settled = next(iter(by), "") or next((f"the lane's reason: {w}" for w in why if w), "")
+        r.settled = next((how for x in records if (how := x.settles(r))), "")
     return list(one.values())
 
 

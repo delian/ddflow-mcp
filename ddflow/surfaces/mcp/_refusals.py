@@ -41,6 +41,7 @@ def _not_accepted(result: dict[str, Any]) -> bool:
 def _ask_at_the_end(repo: Path, call: Any, result: Any) -> None:
     """After the answer to a command that ends an item or the lane: what no record settles."""
     done = isinstance(result, dict) and (result.get("_meta") or {}).get("exit") == OK
+    done = done and not call.args.get("auto")  # the harness made it: nobody to ask
     command = call.name.removeprefix("ddflow_").replace("_", " ")
     if done and (open_ones := at_the_end(repo, call.agent, command)):
         result["content"].append({"type": "text", "text": open_ones})
