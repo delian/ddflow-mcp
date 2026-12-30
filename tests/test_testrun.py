@@ -498,3 +498,16 @@ def test_the_mcp_tool_detaches_a_long_run_and_shows_its_result(repo: Path) -> No
 
     wait_until(lambda: "still running" not in shown(), what="the run", timeout=60, poll=1)
     assert "TestSlow" in shown()
+
+
+def test_a_run_with_no_time_limit_and_no_pid_is_given_up_after_the_grace(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+    monkeypatch.setattr(T.jobs, "launch", lambda *a, **k: 1)
+    T.detach(repo, cfg, repo, T.Run("r8", "k", T.RUNNING, "c", "c", "whole"), [], "", 0)
+    next((repo / ".ddflow" / "local" / "testruns" / "k").glob("*-r8.pid")).unlink()
+    assert T.find_run(repo, "r8").status == T.RUNNING
+    later = clock.wall() + cfg.test.detach_grace_s + 1
+    monkeypatch.setattr(T.CLOCK, "wall", lambda: later, raising=False)
+    assert T.find_run(repo, "r8").status == T.UNAVAILABLE
