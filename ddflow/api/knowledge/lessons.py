@@ -129,6 +129,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
             rid=lid,
             title=draft.title,
             body="\n".join(x for x in (draft.rule, draft.why, draft.how) if x),
+            replaces=tuple(csv_list(draft.supersedes)),
         ),
         draft.answer,
     )
