@@ -232,6 +232,7 @@ def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path, 
 
 
 def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget():
+    import ddflow.surfaces.mcp  # noqa: F401  # it adds arguments: without it the list is too short
     from ddflow.surfaces.registry import properties_schema
     from ddflow.surfaces.tools import TOOLS
     from ddflow.surfaces.tools import family_schema as FS
@@ -244,11 +245,16 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
             "inputSchema": properties_schema(FS.member_props(tool)),
         }
 
-    families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in FS.family_listing())
+    listing = {e["name"]: e for e in FS.family_listing()}
+    assert "severity" in listing["ddflow_view"]["inputSchema"]["properties"], (
+        "the server's own list"
+    )
+    families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in listing.values())
     singles = sum(len(json.dumps(flat(t), separators=(",", ":")).encode()) for t in HOT_SINGLES)
     # Main measured 59,047 before this action; 353 bytes covered its listing delta and slack.
-    # Raised 59,400 -> 59,700 when main measured 59,624 (D-phase-view-budget-59700).
-    assert families + singles <= 59_700
+    # Raised 59,400 -> 59,700 when main measured 59,624 (D-phase-view-budget-59700), and to 60,000
+    # when the list of a real server was measured, 59,917 (operator, Q644707281c).
+    assert families + singles <= 60_000
     assert "ddflow_phase_status" not in HOT_SINGLES
     assert len(HOT_SINGLES) == 9  # main's count: this change adds no always-listed tool
 
