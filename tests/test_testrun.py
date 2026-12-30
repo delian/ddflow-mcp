@@ -376,6 +376,7 @@ def test_a_detached_run_that_died_is_not_a_result(repo: Path) -> None:
 def test_a_detached_run_past_its_deadline_is_not_running_for_ever(repo: Path) -> None:
     run = T.Run("r6", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() - 1)
     T._store(repo, Config.load(), run, "20260101")
+    (repo / ".ddflow" / "local" / "testruns" / "k" / "20260101-r6.pid").write_text("1")
     assert T.find_run(repo, "r6").status == T.UNAVAILABLE
 
 
@@ -459,3 +460,41 @@ def test_a_detached_runs_files_share_one_name_so_pruning_takes_them_all(repo: Pa
     run_cli(repo, "tests", "--run")
     kept = (repo / ".ddflow" / "local" / "testruns").glob("*/*")
     assert len({p.stem for p in kept if p.is_file()}) == 1
+
+
+def test_a_run_just_launched_is_running_and_one_with_no_time_limit_stays_so(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+    monkeypatch.setattr(T.jobs, "launch", lambda *a, **k: 1)
+    for run_id, limit in (("r4", 600), ("r3", 0)):
+        T.detach(repo, cfg, repo, T.Run(run_id, "k", T.RUNNING, "c", "c", "whole"), [], "", limit)
+    later = clock.wall() + 86400
+    assert T.find_run(repo, "r4").status == T.RUNNING
+    monkeypatch.setattr(T.CLOCK, "wall", lambda: later, raising=False)
+    assert T.find_run(repo, "r4").status == T.UNAVAILABLE
+    assert T.find_run(repo, "r3").status == T.RUNNING
+
+
+def test_the_child_writes_beside_the_record_its_launcher_made(repo: Path) -> None:
+    cfg = Config.load()
+    installed_project(repo)
+    T._store(repo, cfg, T.Run("r2", "k", T.RUNNING, "true", "true", "selected"), "20200101")
+    T.execute(repo, cfg, repo, "k", T.Plan("true", "true", "selected"), 60, run_id="r2")
+    names = {p.name for p in (repo / ".ddflow" / "local" / "testruns" / "k").iterdir()}
+    assert names == {"20200101-r2.json", "20200101-r2.log"}
+
+
+def test_the_mcp_tool_detaches_a_long_run_and_shows_its_result(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", SLOW)
+    person_sets(repo, "test", "detach_after_s = 1")
+    ran = TOOLS["ddflow_tests"]["api"](repo, {"run": True}, "", repo)
+    assert ran.exit == 2 and ran.data["status"] == T.RUNNING
+    want = {"show": ran.data["id"]}
+
+    def shown() -> str:
+        return TOOLS["ddflow_tests"]["api"](repo, want, "", repo).data["text"]
+
+    wait_until(lambda: "still running" not in shown(), what="the run", timeout=60, poll=1)
+    assert "TestSlow" in shown()

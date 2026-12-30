@@ -83,7 +83,7 @@ class Run:
     reason: str = ""
     failures: list[dict[str, str]] = field(default_factory=list)
     log: str = ""  #: the whole output, relative to the project
-    #: Of a detached run: the wall time after which one with no result is given up.
+    #: Of a detached run: the wall time after which one with no result is given up (0: none).
     deadline: float = 0.0
 
 
@@ -209,7 +209,8 @@ def detach(
     root = shlex.quote(str(Path(__file__).resolve().parents[2]))  # THIS code, as `-P` needs
     command = f'PYTHONPATH={root}"${{PYTHONPATH:+:$PYTHONPATH}}" {shlex.join(words)}'
     run.log = output.relative_to(repo).as_posix()
-    run.deadline = CLOCK.wall() + timeout_s + cfg.test.detach_grace_s
+    # A run with no time limit (0) is given up only when its process is gone.
+    run.deadline = CLOCK.wall() + timeout_s + cfg.test.detach_grace_s if timeout_s > 0 else 0.0
     _store(repo, cfg, run, stamp)
     try:
         pid = jobs.launch(command, tree, output)
@@ -310,7 +311,8 @@ def _over(record: Path, run: Run) -> bool:
         pid = int(record.with_suffix(".pid").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pid = 0
-    return CLOCK.wall() > run.deadline or (bool(pid) and not jobs.alive(pid))
+    late = bool(run.deadline) and CLOCK.wall() > run.deadline
+    return late or (bool(pid) and not jobs.alive(pid))
 
 
 def last_run(repo: Path, key: str) -> Run | None:
