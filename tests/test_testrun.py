@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from _cli_helpers import person_sets, run_cli
 from _templates import installed_project
+from _wait import wait_until
 
 from ddflow.config import Config
 from ddflow.services import testrun as T
@@ -18,6 +19,7 @@ def project_with(repo: Path, command: str, runner: str = "") -> Path:
     """A project whose unit_tests command is ``command``; ``runner`` is its `[test_runner]`."""
     installed_project(repo)
     person_sets(repo, "gate", f"unit_tests = {{ command = {json.dumps(command)} }}")
+    person_sets(repo, "test", "detach_after_s = 0")
     if runner:
         person_sets(repo, "test_runner", runner)
     return repo
@@ -329,3 +331,57 @@ def test_show_takes_the_section_whose_path_holds_spaces() -> None:
     )
     shown = T.details(cfg, run, out, ["my tests/b.py::test_s"])
     assert "text[1:2:]" in shown and "in-a" not in shown
+
+
+SLOW = 'sleep 4; echo "--- FAIL: TestSlow (4.00s)"; exit 1'
+
+
+def test_a_long_run_detaches_and_show_has_its_result_later(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", SLOW)
+    person_sets(repo, "test", "detach_after_s = 1")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2 and "still running" in out, out + err
+    run_id = out.split("run ", 1)[1].split()[0]
+
+    def done() -> bool:
+        return "still running" not in run_cli(repo, "tests", "--show", run_id)[1]
+
+    wait_until(done, what="the detached run to finish", timeout=60, poll=1)
+    out = run_cli(repo, "tests", "--show", run_id)[1]
+    assert "FAILED 1 test(s)" in out and "TestSlow" in out
+
+
+def test_a_short_run_answers_at_once_even_when_runs_may_detach(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    person_sets(repo, "test", "detach_after_s = 120")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and "TestAdd" in out and "still running" not in out, out + err
+
+
+def test_a_detached_run_that_died_is_not_a_result(repo: Path) -> None:
+    cfg = Config.load()
+    run = T.Run("r7", "k", T.RUNNING, "c", "c", "whole", pid=2**22 + 12345)
+    T._store(repo, cfg, run, "20260101")
+    found = T.find_run(repo, "r7")
+    assert found.status == T.UNAVAILABLE and "ended without a result" in found.reason
+    assert T.last_run(repo, "k") is None
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "command"),
+    [
+        ("Cargo.toml", "[package]\nname = 'x'\n", "cargo test"),
+        ("go.mod", "module x\n", "go test ./..."),
+        ("package.json", '{"scripts": {"test": "jest"}}', "npm test --silent"),
+    ],
+)
+def test_no_command_suggests_one_from_the_projects_files_and_runs_none(
+    repo: Path, file: str, text: str, command: str
+) -> None:
+    installed_project(repo)
+    (repo / file).write_text(text)
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err
+    assert f"gate.unit_tests.command '{command}'" in out + err

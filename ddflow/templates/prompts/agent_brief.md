@@ -30,7 +30,7 @@ Note from the coordinator: {{ note }}
 <!-- section: tests -->
 ## Tests
 
-`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
+{% if test_advise %}Run tests with `ddflow tests --run --item {{ item }}` while iterating: it runs the ones your change can affect and prints only the failures; rerun those with `--failed` (`ddflow tests --item {{ item }}` only lists them). Run the runner directly only when ddflow says it cannot. {% else %}`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. {% endif %}Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
 <!-- section: reviews -->
 ## Reviews
 

@@ -88,7 +88,13 @@ def _tests(repo, a, agent, called_from=None):
         return _api().show_run(repo, a["show"], ids=a.get("ids", "") or "", agent=agent)
     if a.get("run") or a.get("failed"):
         return _api().run_tests(
-            repo, item=item, where=called_from, base=base, agent=agent, failed=bool(a.get("failed"))
+            repo,
+            item=item,
+            where=called_from,
+            base=base,
+            agent=agent,
+            failed=bool(a.get("failed")),
+            record=a.get("record", "") or "",
         )
     return _api().relevant_tests(
         repo,
@@ -474,8 +480,15 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
                 cli_help="with --show: the test ids whose output to print, comma-separated",
             ),
+            Param(
+                "record",
+                default="",
+                cli_only=True,
+                cli_help="(set by ddflow itself) the id a detached run stores its result under",
+            ),
         ),
         flag_exempt={
+            "--record": "set by ddflow for the run it detaches, never by an agent",
             "--full": "the whole-suite command is the merge queue's, never an agent's (tools/list byte budget)",
             "--flakes": "the flake log is machine-local history for the operator's terminal; an agent reads `failed_tests` in the gate evidence (tools/list byte budget)",
         },

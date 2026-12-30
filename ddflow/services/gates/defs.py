@@ -281,9 +281,10 @@ DEFAULT_GATES: dict[str, GateDef] = {
             "the difference; the whole suite is the merge queue's, the cadence's and the "
             "phase end's (`ddflow ci run --full`), not an item's. Run it in parallel -- pytest "
             "with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says "
-            "when the command uses ONE core. While you work, "
-            "`ddflow tests --item <ID>` lists the tests your change reaches and a parallel "
-            "command for them: fast feedback, not this gate. Set `[gate.unit_tests].command` "
+            "when the command uses ONE core. While you work, run tests with "
+            "`ddflow tests --run --item <ID>` and rerun the failures with `--failed`; run the "
+            "runner directly only when ddflow says it cannot. Fast feedback, not this gate. "
+            "Set `[gate.unit_tests].command` "
             "in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
         ),
     ),

@@ -14,16 +14,21 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import shlex
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.clock import Clock
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..config import Config
 from ..core.clock import compact_at
 from ..core.digest import content_digest
 from ..infra import fsio
+from . import jobs
 from . import prompts as P
 from . import testrunner as TRN
 from . import testselect as TS
@@ -39,8 +44,12 @@ FAILED = "failed"
 EXIT_ZERO = "exit0"
 NO_TESTS = "no-tests"
 UNAVAILABLE = "unavailable"
+#: Detached, no result yet.
+RUNNING = "running"
 
 _STORE = "testruns"
+#: A run in these states says nothing about its tests.
+_SILENT = (UNAVAILABLE, RUNNING)
 
 
 @dataclass
@@ -74,6 +83,7 @@ class Run:
     reason: str = ""
     failures: list[dict[str, str]] = field(default_factory=list)
     log: str = ""  #: the whole output, relative to the project
+    pid: int = 0  #: of a detached run that has no result yet
 
 
 def configured(repo: Path, cfg: Config) -> tuple[str, int]:
@@ -140,6 +150,7 @@ def execute(
     *,
     on_tick: Callable[[], None] | None = None,
     tick_s: float = 0,
+    run_id: str = "",
 ) -> Run:
     """Run ``plan_`` in ``tree`` and store the result under ``key``."""
     # A whole suite is one on this host: the unit_tests id takes the suite slot.
@@ -147,7 +158,7 @@ def execute(
     # A cached result has no output to read, so this run is never answered from the cache.
     conf = dataclasses.replace(cfg, resultcache=dataclasses.replace(cfg.resultcache, enabled=False))
     stamp = compact_at()
-    rid = "r" + ENTROPY.token_hex(4)
+    rid = run_id or new_id()
     log = _folder(repo, key) / f"{stamp}-{rid}.log"
     seen: list[str] = []
 
@@ -170,6 +181,39 @@ def execute(
     _judge(run, out, TRN.resolve(plan_.command, cfg, tree))
     _store(repo, cfg, run, stamp)
     return run
+
+
+def new_id() -> str:
+    return "r" + ENTROPY.token_hex(4)
+
+
+def detach(
+    repo: Path, cfg: Config, tree: Path, run: Run, argv: list[str], agent: str
+) -> tuple[Run, str]:
+    """Start `ddflow tests ... --record <id>` detached in ``tree`` and record it as running.
+    The child stores the result under the same id."""
+    stamp = compact_at()
+    output = _folder(repo, run.key) / f"{stamp}-{run.id}.launch"
+    words = [sys.executable, "-P", "-m", "ddflow", "--repo", str(Path(repo).resolve())]
+    words += (["--agent", agent] if agent else []) + [*argv, "--record", run.id]
+    root = shlex.quote(str(Path(__file__).resolve().parents[2]))  # THIS code, as `-P` needs
+    command = f'PYTHONPATH={root}"${{PYTHONPATH:+:$PYTHONPATH}}" {shlex.join(words)}'
+    run.pid = jobs.launch(command, tree, output)
+    run.log = output.relative_to(repo).as_posix()
+    # Never over a result the child already stored.
+    if find_run(repo, run.id) is None:
+        _store(repo, cfg, run, stamp)
+    return run, run.log
+
+
+def wait_for(repo: Path, run_id: str, seconds: float, clock: Clock = CLOCK) -> Run | None:
+    """The stored run once it has a result, else as it stands after ``seconds``."""
+    end = clock.monotonic() + seconds
+    while True:
+        run = find_run(repo, run_id)
+        if (run is not None and run.status != RUNNING) or clock.monotonic() >= end:
+            return run
+        clock.sleep(0.2)
 
 
 def _judge(run: Run, out: str, runner: Any) -> None:
@@ -214,31 +258,36 @@ def _folder(repo: Path, key: str) -> Path:
 
 def _store(repo: Path, cfg: Config, run: Run, stamp: str) -> None:
     where = _folder(repo, run.key)
-    fsio.replace_text(
-        where / f"{stamp}-{run.id}.json", json.dumps(dataclasses.asdict(run)), fsync=False
-    )
+    record = next(iter(where.glob(f"*-{run.id}.json")), where / f"{stamp}-{run.id}.json")
+    fsio.replace_text(record, json.dumps(dataclasses.asdict(run)), fsync=False)
     records = sorted(where.glob("*.json"))
     # The newest run that says something about the tests stays, however many could not run since.
-    told = next((p for p in records[::-1] if (r := _read(p)) and r.status != UNAVAILABLE), None)
+    read = {p: _read(p) for p in records}
+    told = next((p for p in records[::-1] if (r := read[p]) and r.status not in _SILENT), None)
     for old in records[: max(0, len(records) - cfg.test.keep_runs)]:
-        if old == told:
+        if old == told or ((r := read[old]) and r.status == RUNNING):
             continue
         old.unlink(missing_ok=True)
-        old.with_suffix(".log").unlink(missing_ok=True)
+        for kind in (".log", ".launch"):
+            old.with_suffix(kind).unlink(missing_ok=True)
 
 
 def _read(path: Path) -> Run | None:
     try:
-        return Run(**json.loads(path.read_text(encoding="utf-8")))
+        run = Run(**json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
+    if run.status == RUNNING and run.pid and not jobs.alive(run.pid):
+        run.status = UNAVAILABLE
+        run.reason = f"the detached run ended without a result; see {run.log}"
+    return run
 
 
 def last_run(repo: Path, key: str) -> Run | None:
     """The newest stored run of ``key`` that says something about its tests: one that could
     not run does not hide the failures before it."""
     for path in sorted((Path(repo) / ".ddflow" / "local" / _STORE / key).glob("*.json"))[::-1]:
-        if (run := _read(path)) is not None and run.status != UNAVAILABLE:
+        if (run := _read(path)) is not None and run.status not in _SILENT:
             return run
     return None
 
@@ -281,6 +330,11 @@ def headline(run: Run) -> str:
     # A rerun cut at [test].rerun_max proves nothing about the rest: said on every answer.
     some = f"; {run.why}" if run.scope == "failed" and ", the first " in run.why else ""
     ran = f"({run.scope}, {seconds}{some})"
+    if run.status == RUNNING:
+        return (
+            f"tests: still running ({run.scope}); the result comes with "
+            f"`ddflow tests --show {run.id}`  run {run.id}"
+        )
     if run.status == PASSED:
         count = f" {run.passed}" if run.passed is not None else ""
         return f"tests: passed{count} {ran}  run {run.id}"

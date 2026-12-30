@@ -65,3 +65,12 @@ class TestRunCfg:
         doc="Most failing test ids `--failed` puts on one command line.",
         check=int_at_least(1),
     )
+    detach_after_s: int = knob(
+        60,
+        doc="Seconds `ddflow tests --run` and `--failed` wait for the run before they answer 'still running' with a run id, the run going on detached (`ddflow tests --show RUN` has the result). It keeps a long run within an agent's and an MCP client's call limit. 0 never detaches: the call takes as long as the run.",
+        check=int_at_least(0),
+    )
+    advise: bool = knob(
+        True,
+        doc="Whether a subagent's launch brief tells it to run tests with `ddflow tests --run` and `--failed` rather than the runner directly. Advice, never enforced. false: the brief names only the selection.",
+    )
