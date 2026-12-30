@@ -14,6 +14,7 @@ from test_lease_snapshot import _claimed
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.infra.log import EventLog
+from ddflow.services import leases as LS
 from ddflow.services.enforce import hooksnap as H
 from ddflow.services.leases import snapshot as S
 
@@ -70,3 +71,15 @@ def test_a_renewal_of_what_is_over_brings_nothing_back(repo):
     assert run_cli(repo, "release", "T1")[0] == 0
     _renew(repo, entry)
     assert "T1" not in H.read(repo).leases
+
+
+def test_ddflow_writes_no_renewal_of_a_released_lease(repo, folds):
+    """Each would cost a rebuild that finds nothing: nobody writes one."""
+    holder = _claimed(repo).leases["T1"]["holder"]
+    assert run_cli(repo, "release", "T1")[0] == 0
+    folds.clear()
+    for _ in range(3):
+        assert not LS.renew(EventLog(repo, holder), "T1")
+        run_cli(repo, "heartbeat", "T1")
+    kinds = [e.kind for e in EventLog(repo, "probe").read_all() if e.subject == "T1"]
+    assert "lease.renewed" not in kinds[kinds.index("lease.released") :] and folds == []
