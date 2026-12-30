@@ -1,11 +1,11 @@
-"""Adapter selection from `[adapters]`: which adapter serves a multi-adapter port, and the
-consent a caller needs before it reaches outside this clone or writes a shared file.
+"""Adapter selection from `[adapters]`: which adapter serves a multi-adapter port, the
+consent a caller needs before it reaches outside this clone, and the backup of a shared file.
 
 The bottom `ddflow.adapters` layer imports no ddflow config (r-core-pure), so the code that
 READS `cfg.adapters.*` -- and turns it into an adapter or a consent decision -- lives here,
 one layer up, exactly as `config_store` supplies the default `ConfigStore` that reads
-`ddflow.config`. A caller that must pick a `Platform`, a `Transport`, or honour network /
-managed-file consent asks this module; it never imports `ddflow.adapters.platform` or
+`ddflow.config`. A caller that must pick a `Platform`, a `Transport`, or honour network
+consent asks this module; it never imports `ddflow.adapters.platform` or
 `ddflow.adapters.transport` at the call site.
 """
 
@@ -22,7 +22,6 @@ if TYPE_CHECKING:  # the runtime import is a no-op here: selection takes the cfg
 
 __all__ = [
     "managed_files_backup",
-    "managed_files_consented",
     "network_consented",
     "selected_lane_transport",
     "selected_platform",
@@ -50,12 +49,6 @@ def network_consented(cfg: Config, kind: str) -> bool:
     `NETWORK_KINDS`). Absent is DECLINED, never granted (r-consent-outward,
     D-adapters-answers-3)."""
     return bool(cfg.adapters.network_consent.get(kind, False))
-
-
-def managed_files_consented(cfg: Config, kind: str) -> bool:
-    """Whether `[adapters].managed_files_consent` grants a `ManagedFile` merge of `kind`.
-    Absent is DECLINED, never silently written (D-adapters-answers-2)."""
-    return bool(cfg.adapters.managed_files_consent.get(kind, False))
 
 
 def managed_files_backup(cfg: Config) -> bool:
