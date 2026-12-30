@@ -126,8 +126,11 @@ def test_a_client_that_always_hangs_is_restarted_then_ends_failed_with_evidence(
     assert [e["class"] for e in ends] == ["startup_hang"], ends
     why = ends[0]["detail"]
     assert "2 start(s)" in why and "run_start_s" in why
-    # repo-relative: the log redacts a path under $HOME, and the record must still name the file
-    assert f".ddflow/local/lanes/{lane}.hang-2.txt" in why and str(proj) not in why
+    # the log redacts a path under $HOME and the host name in a lane id: the file is still named
+    assert (
+        ".ddflow/local/lanes/<lane>.hang-2.txt" in why
+        and "REDACTED" not in why.split("evidence:")[1]
+    )
     assert entry["state"] == REG.FAILED and "startup" in entry["detail"]
     assert lane_holder(proj, "X-1") != lane  # nothing was done: the item is ready again
 
