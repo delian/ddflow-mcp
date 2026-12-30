@@ -193,12 +193,13 @@ def test_it_ships_off():
 )
 def test_the_rule_and_its_verb_must_both_be_switched_on(repo, tmp_path, approvals):
     seen = _ready(repo, tmp_path, approvals=approvals)
-    _asks_a_person(repo, seen)
+    assert _round(repo) == "" and _budget(repo, Config.load(repo)) == ""  # only the switch is off
+    _asks_a_person(repo, seen, "--approval request")
 
 
 def test_without_a_window_the_operator_opened_a_person_is_asked(repo, tmp_path):
     seen = _ready(repo, tmp_path, window=False)
-    _asks_a_person(repo, seen)
+    _asks_a_person(repo, seen, "the standing window is not open")
 
 
 def test_a_window_that_ended_grants_nothing(repo, tmp_path):
@@ -467,7 +468,7 @@ def test_events_written_by_hand_open_no_window(repo, tmp_path):
             "level": 2, "proof": "made-up", "window": True, "opened_window": True,
         },
     )  # fmt: skip
-    _asks_a_person(repo, seen)
+    _asks_a_person(repo, seen, "the standing window is not open")
 
 
 def test_a_grant_written_by_hand_is_not_spendable_and_a_return_does_not_reset_the_cap(

@@ -119,8 +119,7 @@ def _content_moved(cfg: Config, evidence: dict, path: str, tip: str) -> bool:
 def _fixed(it, gate: str, finding: dict, cfg: Config, tip: str) -> bool:
     """Did a delta round already clear the confirmed ``finding``, or did a commit of the item after the
     last round that raised it change the very file it cites, so that it differs from what that round
-    saw? Whether that commit is right is what the
-    granted round is for."""
+    saw? Whether that commit is right is what the granted round is for."""
     runs = it.runs_of(gate)
     if _cleared_after_delta(runs, finding["digest"]):
         return True
@@ -152,6 +151,7 @@ def round_problem(it, canon: Canon, cfg: Config, reason: str, facts: dict[str, A
         return "the gate's last review did not cover its whole diff"
     if cfg.root is None or GIT.is_ancestor(cfg.root, facts["since"], facts["tip"]) is not True:
         return "the branch no longer holds the head the gate's last review covered"
+    # `gates.review_tier`: "family" is the tier of a reviewer OUTSIDE the author's family
     near = sorted(name for name, tier in facts["tiers"].items() if tier != "family")
     if near or not facts["tiers"]:
         return (
