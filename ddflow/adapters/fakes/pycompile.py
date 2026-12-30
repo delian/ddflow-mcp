@@ -41,7 +41,7 @@ class FakePyCompiler:
             m for m, p in parts.items() if not (p.is_dir() or p.with_suffix(".py").is_file())
         )
         tag = str(sys.implementation.cache_tag)
-        done = {(tag, m) for m in modules if m not in missing}
+        done = {(tag, str(parts[m])) for m in modules if m not in missing}
         self.files.setdefault(Path(env["PYTHONPYCACHEPREFIX"]), set()).update(done)
         return WarmResult(compiled=len(done), missing=missing, tag=tag)
 

@@ -31,6 +31,10 @@ def _cases(c, tmp: Path) -> None:
     assert c.held(tmp / "prefix").get(got.tag, 0) == got.compiled and not c.held(tmp / "nowhere")
     again = c.warm(sys.executable, cwd=tmp, env=env, modules=("m",), timeout_s=120)
     assert again.compiled and c.held(tmp / "prefix")[got.tag] == got.compiled, "the same files"
+    (tmp / "b").mkdir()
+    (tmp / "b" / "m.py").write_text("X = 2\n")
+    other = c.warm(sys.executable, cwd=tmp / "b", env=env, modules=("m",), timeout_s=120)
+    assert other.compiled and c.held(tmp / "prefix")[got.tag] == got.compiled + 1, "one more file"
     # No private prefix: nothing may be written beside the sources.
     bare = c.warm(sys.executable, cwd=tmp, env={"PATH": ""}, modules=("m",), timeout_s=120)
     assert bare.error and not bare.compiled
