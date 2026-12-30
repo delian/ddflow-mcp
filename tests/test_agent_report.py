@@ -240,11 +240,11 @@ def test_the_shipped_template_has_every_section_the_text_provides():
     ]  # fmt: skip
 
 
-def test_the_launch_brief_ends_the_run_with_this_report(repo):
+def test_the_launch_brief_names_this_report_as_the_one_of_the_run(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
     out = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")[1]
-    assert "ddflow report T1 --agent sub-1" in out
+    assert "ddflow writes the closing report" in out and "`ddflow report T1`" in out
 
 
 def test_a_gate_that_ran_before_the_last_commit_is_marked_as_an_earlier_tree(repo):

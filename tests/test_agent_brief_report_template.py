@@ -1,11 +1,8 @@
-"""The report template the launch brief ends with: the fixed six-line form a subagent files.
+"""What the launch brief says about the closing report: ddflow writes it, the lane does not
+(RP-brief-no-own-report; operator, 2026-12-29: "ddflow writes the report").
 
-Subagent reports are the lead's single largest avoidable cost, so the launch brief does not
-just say "run the report command" -- it states the form the report must take, and repeated
-wake-ups report only the delta. Two tests hold it honest: the brief's report section names the
-template (so the agent knows before it works), and the template lints a fixture report the
-same way the lead reads one.
-"""
+A lane's own report left out its failed rounds and refused commands, so the brief no longer asks for
+gate outcomes or a verdict. It asks for what no record holds: file what you saw, before you end."""
 
 from __future__ import annotations
 
@@ -13,56 +10,9 @@ import re
 
 from ddflow.services import agent_brief as AB
 from ddflow.services import prompts as P
+from ddflow.services.spawn import resume
 
 BRIEF = P.builtin_dir() / "agent_brief.md"
-
-
-def _report_section() -> str:
-    tmpl = P.Template("agent_brief", BRIEF.read_text(encoding="utf-8"), "shipped", BRIEF)
-    return dict(AB.split(tmpl.text))["report"]
-
-
-def _report_lines(report: str) -> list[str]:
-    """The lines of a rendered report that carry content: blank and table lines out."""
-    return [ln for ln in report.splitlines() if ln.strip() and not ln.startswith("|")]
-
-
-def lint(report: str) -> list[str]:
-    """Why a fixture report breaks the template, or [] when it follows it."""
-    problems = []
-    lines = _report_lines(report)
-    if len(lines) > 6:
-        problems.append("more than 6 lines")
-    if any(ln.startswith("|") for ln in report.splitlines()):
-        problems.append("contains a table")
-    text = "\n".join(lines)
-    for token in ("verdict", "item", "gate", "blockers?", "pointer"):
-        if not re.search(rf"\b{token}\b", text):
-            problems.append(f"missing {token}")
-    return problems
-
-
-def test_the_brief_report_section_names_the_six_line_template():
-    sec = _report_section()
-    for must in ("6 lines", "blockers", "pointer", "wake-up", "table"):
-        assert must in sec, f"the report section does not name {must!r}"
-
-
-def test_a_fixture_report_over_the_cap_is_flagged():
-    report = "\n".join(f"line {i}" for i in range(1, 9))
-    assert "more than 6 lines" in lint(report)
-
-
-def test_a_fixture_report_missing_a_field_is_flagged():
-    report = "landed abc123\ngates all passed\nno blockers\nevidence: tests/test.py"
-    assert "missing item" in lint(report)
-
-
-def test_a_fixture_report_following_the_template_lints_cleanly():
-    report = (
-        "verdict: landed\nitem T1\ngate research passed\nblockers: none\npointer: tests/test.py"
-    )
-    assert lint(report) == []
 
 
 def _sections() -> list[tuple[str, str]]:
@@ -70,26 +20,70 @@ def _sections() -> list[tuple[str, str]]:
     return list(AB.split(tmpl.text))
 
 
+def _report_section() -> str:
+    return dict(_sections())["report"]
+
+
+def test_the_brief_says_that_ddflow_writes_the_report_and_the_lane_does_not():
+    sec = _report_section()
+    assert "ddflow writes the closing report" in sec and "Do not write one" in sec
+    assert "`ddflow report {{ item }}`" in sec, "where it is"
+
+
+def test_nothing_in_the_brief_asks_for_a_report_in_a_form():
+    """Neither the old form nor its parts: each of them is in the records."""
+    text = "\n".join(body for _name, body in _sections())
+    for old in (
+        "fixed form",
+        "6 lines",
+        "condense",
+        "--brief",
+        "verdict,",
+        "gate outcomes, blockers",
+    ):
+        assert old not in text, f"the brief still asks for {old!r}"
+    asks = re.findall(r"[^.]*\b(?:end your run|end) with (?:the|a|your) report[^.]*", text, re.I)
+    assert asks == []
+
+
+def test_what_no_record_holds_is_filed_before_the_end():
+    """The duty to file is as strong as it was: every one, first, or matched to a record."""
+    sec = _report_section()
+    before, _, after = sec.partition("BEFORE you end, file every")
+    assert "No record holds" in before
+    for what in (
+        "defect",
+        "refusal",
+        "surprise",
+        "caveat",
+        "as a bug or a task",
+        "match it to one",
+    ):
+        assert what in after.partition("Then end")[0], what
+    assert "Every ddflow defect or gap you notice becomes a bug" in dict(_sections())["filing"]
+
+
+def test_the_lanes_own_words_are_only_what_ddflow_cannot_know_and_count_as_unchecked():
+    end = _report_section().partition("Then end")[2]
+    assert "only what ddflow cannot know" in end and "unchecked" in end
+    assert "wake-up" in end
+
+
+def test_a_lane_that_is_resumed_is_not_asked_for_a_report_either():
+    assert "report what you did" not in resume.DEFAULT_TASK
+    assert "finish the item" in resume.DEFAULT_TASK and "file" in resume.DEFAULT_TASK
+
+
 def test_the_report_section_is_the_last_of_the_brief():
-    """The brief ENDS with the report template, so it is the last thing the agent reads."""
+    """It is the last thing the agent reads."""
     assert _sections()[-1][0] == "report"
 
 
-def test_the_report_template_fits_the_launch_brief_budget():
-    """The template adds to the brief, so its section and the whole shipped brief stay inside
-    the launch brief's cap (`[session].agent_brief_max_chars`, 9,000 by default)."""
+def test_the_report_section_fits_the_launch_brief_budget():
+    """It and the whole shipped brief stay inside the launch brief's cap
+    (`[session].agent_brief_max_chars`, 9,000 by default)."""
     from ddflow.config import Config
 
-    sections = _sections()
-    report = dict(sections)["report"]
+    report = _report_section()
     assert len(report) <= 700, f"the report section grew to {len(report)} chars"
-    assert sum(len(b) for _, b in sections) <= Config().session.agent_brief_max_chars
-
-
-def test_the_brief_does_not_demand_the_longer_report_form_verbatim():
-    """The 6-line template and the eight-line `--brief` report must not contradict: the brief
-    says to condense the report's facts, not to emit its output as is."""
-    sec = _report_section()
-    assert "condense" in sec
-    assert "end your run with that output" not in sec
-    assert "nothing before or after it" not in sec
+    assert sum(len(b) for _, b in _sections()) <= Config().session.agent_brief_max_chars

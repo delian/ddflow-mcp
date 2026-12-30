@@ -16,7 +16,10 @@ from typing import Any
 from .run import Refusal
 
 #: What a resumed session is told when the caller gives no ``--task``.
-DEFAULT_TASK = "Continue where you stopped and finish the item; then report what you did."
+DEFAULT_TASK = (
+    "Continue where you stopped and finish the item. ddflow writes the report: before you end, file "
+    "what its records do not hold."
+)
 
 
 def refusals(
