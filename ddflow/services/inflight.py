@@ -146,6 +146,19 @@ def _become_owner(d: Path, key: str, who: str) -> str:
     return token
 
 
+def _folder(cwd: Path, key: str | None, cfg: Any) -> Path | None:
+    """The registry's folder, None when nothing is shared: no usable key, the registry is off, or
+    there is no project to keep one in."""
+    if not key or not _KEY.match(key) or not cfg.inflight.enabled:
+        return None
+    try:
+        d = registry_dir(cwd)
+        d.mkdir(parents=True, exist_ok=True)
+    except (G.GitError, OSError):
+        return None
+    return d
+
+
 @contextlib.contextmanager
 def enter(
     cwd: Path,
@@ -159,14 +172,9 @@ def enter(
 ) -> Iterator[Ticket]:
     """Ask for ``key``. Yields a `Ticket`; the lock is the owner's for the whole block.
     ``on_tick`` is called at every look of a waiter (a lease heartbeat)."""
-    if not key or not _KEY.match(key) or not cfg.inflight.enabled:
+    d = _folder(cwd, key, cfg)
+    if key is None or d is None:
         yield Ticket("off", key or "")
-        return
-    try:
-        d = registry_dir(cwd)
-        d.mkdir(parents=True, exist_ok=True)
-    except (G.GitError, OSError):  # no project to keep a registry in: no sharing
-        yield Ticket("off", key)
         return
     lock = d / f"{key}.lock"
     arrival = CLOCK.wall()
@@ -195,6 +203,10 @@ def enter(
                 on_tick()
             sleep(min(float(cfg.inflight.poll_s), left))
             continue
+        except OSError:  # a registry this process may not write: no sharing
+            stack.close()
+            yield Ticket("off", key)
+            return
         shared = None
         with stack:
             if _ino(lock) is None or (before is not None and _ino(lock) != before):
