@@ -16,14 +16,12 @@ from typing import Any
 from ...config import Config
 from ...core import clock, unidiff
 from ...core import outcome as O
-from ...core.digest import content_digest
 from ...core.globs import match
 from ...core.handlers.asks import asks_of
 from ...services import gates as GD
 from ...services import grants as GNT
 from ...services import review as RV
 from ...services.approvals import consume as CN
-from ...services.approvals.canon import Canon
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -31,7 +29,14 @@ from ...services.review.lens import LENSES as _LENSES
 from .._base import _load
 from .failover import reviewer_order
 from .findings import _link_refuted
-from .scope import ForcedGates, _budget_on_grants, _grant_ctx, _justification, forced_together
+from .scope import (
+    ForcedGates,
+    _asked_for,
+    _budget_on_grants,
+    _grant_ctx,
+    _justification,
+    forced_together,
+)
 
 
 def _run():
@@ -276,14 +281,7 @@ def _review_force_approved(cfg, st, item: str, gate: str, args, agent_id: str) -
         return False
     it = st.items.get(item)
     done = _rounds_used(it, gate) if it is not None else 0
-    canon = Canon(
-        verb="review.force",
-        agent=agent_id,
-        item=item,
-        target=gate,
-        args={"round": str(done + 1)},
-        state=content_digest(f"{item}.{gate}:rounds={done}"),
-    )
+    _group, canon = _asked_for(agent_id, item, gate, done)
     row = asks_of(st).get(approval)
     level = CN.E.verified_level(row, cfg) if row is not None else 0
     return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)

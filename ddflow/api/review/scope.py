@@ -547,6 +547,15 @@ def forced_together(gates: ForcedGates | None) -> Iterator[None]:
         _TOGETHER.reset(token)
 
 
+def _asked_for(agent: str, item: str, gate: str, done: int) -> tuple[ForcedGates | None, Canon]:
+    """The approval a round of ``gate`` past the budget needs: the call's one for several gates
+    (`forced_together`) when it names this gate and round, else the gate's own."""
+    group = _TOGETHER.get()
+    if group is not None and group.item == item and (gate, done) in group.rounds:
+        return group, group.canon(agent)
+    return None, _force_canon(agent, item, gate, done)
+
+
 def _round_facts(repo, cfg, st, it, a: dict[str, Any], kind: str, revs) -> dict[str, Any]:
     """What the standing rule `review_delta_triaged` judges of the round about to run
     (`review_delta.round_problem`), all of it computed here. A `--base`, `--commit`, `--branch` or
@@ -590,10 +599,7 @@ def _review_force(
             say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
             return "", reason.strip(), ""
         return '--force needs --reason "...": the exception is recorded.', "", ""
-    group = _TOGETHER.get()
-    if group is not None and not (group.item == item and (gate, done) in group.rounds):
-        group = None
-    canon = group.canon(log.agent_id) if group else _force_canon(log.agent_id, item, gate, done)
+    group, canon = _asked_for(log.agent_id, item, gate, done)
     if group and group.stamp and group.spent(log, approval):
         d = CN.Decision(True, stamp=group.stamp, ask_id=approval)  # its use is not this gate's
     else:
