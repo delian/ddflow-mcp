@@ -208,6 +208,11 @@ def _text_with_next(
     return result
 
 
+class Document(str):
+    """The body of a text tool that did what was asked, whatever its exit: `doctor` exits 1 with
+    its report. On the wire it is a string as any other; `_refusals` tells it from a reason."""
+
+
 def _outcome_result(
     out: Any,
     payload_key: str | tuple[str, ...] = "",
@@ -280,6 +285,8 @@ def _outcome_result(
         # a failed call is the unavailable-as-success class with no text to hide behind.
         if not body.strip() and out.reason:
             body = out.reason
+        elif payload_key in out.data:
+            body = Document(body)
         return _text_with_next(
             _text(body, error=(out.exit == 1), meta={"exit": out.exit}), out, hint
         )
