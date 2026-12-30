@@ -59,6 +59,10 @@ def lines(d: dict[str, Any]) -> list[str]:
     "just report it" surfacing of an automatic round budget."""
     it = d["item"]
     off = [f"{g['gate']} {g['outcome']}" for g in d["gates"] if g["outcome"] != "passed"]
+    before = {
+        g["gate"]: sum(h["outcome"] == "failed" for h in g.get("history", [])[:-1])
+        for g in d["gates"]
+    }
     rounds = [_review_line(g) for g in d["gates"] if g.get("review_rounds")]
     out = [
         f"{it['id']}: {it['state']} ({it['agent']})",
@@ -67,6 +71,10 @@ def lines(d: dict[str, Any]) -> list[str]:
         _list("gates not passed", off, ", "),
         _list("forced or skipped", d["overrides"], "; "),
     ]
+    if any(before.values()):
+        out.append(_list("failed before", [f"{g} {n}" for g, n in before.items() if n], ", "))
+    if d["filed"].get("refused"):
+        out.append(f"refused commands: {d['filed']['refused']}")
     if rounds:
         out.append(_list("review rounds", rounds, ", "))
     out += [

@@ -35,6 +35,7 @@ from ...services import sessions as S
 from ...services.dispatch import nudge as N
 from ...services.harnessreg_schema import RETIRED_HARNESSES
 from ...services.swarm import lanehooks_check as CK
+from .. import refusal_notes as RN
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
 from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
@@ -373,14 +374,14 @@ def _on_pre_tool(
     def lease() -> _HookResult | None:
         if unread is not None:  # only the command check has built-in settings to fall back on
             raise unread
-        return _lease_guard(repo, who, p, plan, cfg, said)
+        return RN.edit(repo, who, p, _lease_guard(repo, who, p, plan, cfg, said), dry_run)
 
     with GR.noting() as missed:
         if no_input:
             GR.unchecked("the tool call, because its hook input is missing or not a JSON object")
         refused = GR.first_refusal(
             (
-                lambda: _config_guard(repo, p, plan, cfg),
+                lambda: RN.edit(repo, who, p, _config_guard(repo, p, plan, cfg), dry_run),
                 lease,
                 lambda: _command_guard(repo, who, p, plan, cfg, unread, dry_run=dry_run),
             )

@@ -103,6 +103,7 @@ def agent_brief(
             lease_s=cfg.lease.ttl_s,
             heartbeat_s=cfg.lease.heartbeat_s,
             ask_wait_s=cfg.agent.ask_wait_s,
+            test_advise=cfg.test.advise,
             note=note.strip(),
             extra="\n\n".join(
                 x
