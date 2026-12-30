@@ -132,6 +132,9 @@ ELSEWHERE = {
     "a string of the file": f"HOOK = '{LINE}'\n",
     "a longer string": f'HOOK = """def hook():\n    {LINE}\n    return total\n"""\n',
     "an f-string": f"HOOK = f'{LINE} # {{name}}'\n",
+    "a comment": f"# {LINE}\n",
+    "a comment after code": f"x = 1  # {LINE}\n",
+    "a like line without its plus": f"{LINE.replace(' = ', ' = +')}\n",
     "another file": "x = 1\n",
 }
 WORDS = [

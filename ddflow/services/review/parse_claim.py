@@ -12,8 +12,8 @@ compiles the file as it was reviewed, never runs it, and where it does compile (
 * any other: it counts as before and carries a note that the file compiles.
 
 The missing piece decides, not the wording: no list of words tells every way to speak of another text.
-Code that the file generates stands in it as a string, or in another file, so a line found there is no
-evidence.
+Code that the file generates stands in it as a string, or in another file, so a line found there, or in
+a comment, is no evidence.
 
 Ports and adapters: no IO here. The caller hands in how a file's reviewed text is read.
 """
@@ -21,7 +21,9 @@ Ports and adapters: no IO here. The caller hands in how a file's reviewed text i
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 import warnings
 from collections.abc import Callable
 from typing import Any
@@ -46,15 +48,11 @@ _NAME = re.compile(r"[\w.]+(?:\(\))?")
 #: The least a quote must hold to say which line it is, the least of it on either side of the gap (or
 #: the marker of the next line of the diff), and the most that may be missing.
 _ENOUGH, _END, _PIECE = 12, 3, 40
+_MARK = "\x01"  # stands for the marker of a line of the diff, so that it is no plus sign
 
 
 def _solid(text: str) -> str:
     return re.sub(r"\s+", "", text)
-
-
-def _bare(text: str) -> str:
-    """``text`` without white space and without the markers of a diff."""
-    return _solid(text).replace("+", "")
 
 
 def missing_piece(quote: str, sent: str) -> tuple[str, str]:
@@ -62,7 +60,8 @@ def missing_piece(quote: str, sent: str) -> tuple[str, str]:
     piece from its middle; two empty texts when the quote is whole or is of something else. White
     space does not count."""
     quote = _solid(re.sub(r"^[+-] ?", "", quote.strip()))
-    texts = [_solid(re.sub(r"(?m)^[+ -]", "", sent)), _solid(sent)]  # without its markers, and with
+    # without the markers of the diff, and with one a quote may have run into: `and+`
+    texts = [_solid(re.sub(r"(?m)^[+ -]", mark, sent)) for mark in ("", _MARK)]
     if len(quote) < _ENOUGH or _NAME.fullmatch(quote) or any(quote in text for text in texts):
         return "", ""
     for text in texts:
@@ -71,8 +70,8 @@ def missing_piece(quote: str, sent: str) -> tuple[str, str]:
             if len(after) < _END and after != "+":
                 continue
             gap = f"{re.escape(before)}(.{{1,{_PIECE}}}?){re.escape(after)}"
-            if found := re.search(gap, text):
-                return found[1], found[0]
+            if found := re.search(gap.replace(r"\+", f"[+{_MARK}]"), text):
+                return found[1].replace(_MARK, ""), found[0].replace(_MARK, "")
     return "", ""
 
 
@@ -82,9 +81,9 @@ def _claimed(detail: str) -> list[str]:
     return ["".join(groups) for part in said for groups in _QUOTED.findall(part)]
 
 
-def strings_of(path: str, text: bytes | None) -> list[str] | None:
-    """The string literals of the Python file ``path``; None when it is not known to compile. It is
-    not run."""
+def texts_in(path: str, text: bytes | None) -> list[str] | None:
+    """The string literals of the Python file ``path`` and its comments as one text; None when it is not
+    known to compile. It is not run."""
     if text is None or not path.endswith(".py"):
         return None
     try:
@@ -92,12 +91,14 @@ def strings_of(path: str, text: bytes | None) -> list[str] | None:
             warnings.simplefilter("ignore")
             tree = ast.parse(text, path)
             compile(tree, path, "exec", dont_inherit=True)
+            tokens = list(tokenize.tokenize(io.BytesIO(text).readline))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     # not `ast.get_source_segment`: it cuts the whole file into lines for each literal
     lines = text.splitlines(keepends=True)
     found = [n for n in ast.walk(tree) if isinstance(n, ast.Constant | ast.JoinedStr)]
-    return [_segment(lines, n).decode("utf-8", "replace") for n in found]
+    comments = "".join(t.string for t in tokens if t.type == tokenize.COMMENT)
+    return [comments, *(_segment(lines, n).decode("utf-8", "replace") for n in found)]
 
 
 def _segment(lines: list[bytes], node: ast.expr) -> bytes:
@@ -115,15 +116,14 @@ def tested(finding: Finding, sent: str, source: Callable[[str], bytes | None]) -
     if finding.malformed or not _CLAIM.search(finding.detail):
         return False
     text = source(path)
-    strings = strings_of(path, text)
-    if strings is None:
+    no_code = texts_in(path, text)
+    if no_code is None:
         return False
     said = f"{path} compiles as it was reviewed"
-    code, literals = _bare(text.decode("utf-8", "replace")), [_bare(one) for one in strings]
+    code, others = _solid(text.decode("utf-8", "replace")), [_solid(one) for one in no_code]
     for quote in _claimed(finding.detail):
-        piece, stretch = missing_piece(quote, sent)
-        line = _bare(stretch)
-        if line and line in code and not any(line in literal for literal in literals):
+        piece, line = missing_piece(quote, sent)
+        if line and line in code and not any(line in one for one in others):
             finding.malformed = f"{DISPROVED}: {said}; the quoted line lacks {piece!r}"
             return True
     finding.detail = f"(ddflow: {said}.) {finding.detail}"
