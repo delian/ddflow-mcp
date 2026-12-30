@@ -133,6 +133,16 @@ def test_an_ask_that_cannot_be_loaded_or_shown_changes_nothing(repo, monkeypatch
         m.setattr(RN, "import_module", missing)
         assert RN.at_the_end(repo, LANE, "stop") == ""
 
+    class Torn(Exception):
+        """As the search index raises them: of no class that is caught by name."""
+
+    def torn(*_a, **_kw):
+        raise Torn("database disk image is malformed")
+
+    with monkeypatch.context() as m:
+        m.setattr(ASK, "ask", torn)
+        assert RN.at_the_end(repo, LANE, "stop") == ""
+
     class Closed:
         def write(self, _text):
             raise BrokenPipeError("nobody reads this")

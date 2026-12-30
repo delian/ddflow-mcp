@@ -7,6 +7,7 @@ forbidden-commands hook refused is not noted again: that hook records it itself.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
@@ -40,10 +41,9 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
     courtesy: whatever goes wrong with it, the command went well."""
     if command not in ENDINGS:
         return ""
-    try:
+    with contextlib.suppress(Exception):  # an error of the search index has a class of its own
         return import_module("ddflow.api.refusal_ask").ask(root, agent)
-    except (*SOFT_ERRORS, ImportError):
-        return ""
+    return ""
 
 
 def _why(said: str) -> str:
