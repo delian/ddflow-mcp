@@ -130,9 +130,8 @@ def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
         IFS.rmtree_owned(d)
         if _there(d):
             return False
-        with contextlib.suppress(
-            OSError
-        ):  # the tree is gone: what its owner file says is about nothing
+        # the tree is gone: an owner file that stays is about nothing
+        with contextlib.suppress(OSError):
             scratch.marker(d).unlink(missing_ok=True)
         return True
     if not d.name.startswith(GONE):
