@@ -49,7 +49,7 @@ from ..approvals.canon import Canon
 from ..settings_recording import recording
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 4
+VERSION = 5
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
@@ -57,12 +57,13 @@ MARKER = "// ddflow project hook"
 ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session_end")
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
+_SESSION_VAR = "__DDFLOW_SESSION_VAR__"
 
 # The template is written in three parts joined at the end, so that each of its log lines is in a
 # string of its own: tests/test_remedy_texts.py reads a JS template literal as a command in
 # backticks, and approves such a line (it is a log prefix, not advice) only one per string. The
 # joined text is what a person consents to (`digest`): moving a split point changes nothing.
-_SHARED_AND_1X = """// ddflow project hook v4 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+_SHARED_AND_1X = """// ddflow project hook v5 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
@@ -73,6 +74,7 @@ const LAUNCH = __DDFLOW_LAUNCH__;
 const HARNESS = __DDFLOW_HARNESS__;
 const EVENTS = __DDFLOW_EVENTS__;
 const TIMEOUT_MS = __DDFLOW_TIMEOUT__;
+const SESSION_VAR = __DDFLOW_SESSION_VAR__;
 
 function launch(event, payload) {
   // No shell: each candidate is an argv array (data); the first that can start answers.
@@ -178,6 +180,12 @@ export const DdflowProjectHook = async (ctx) => {
   if (EVENTS.pre_tool) {
     handlers[EVENTS.pre_tool] = async (input, output) => {
       guard(input && input.sessionID, input && input.tool, output && output.args, cwd);
+    };
+  }
+  if (SESSION_VAR) {
+    // Names the conversation to a `ddflow` run in this shell, for a client that does not itself.
+    handlers["shell.env"] = async (input, output) => {
+      if (input && input.sessionID && output && output.env) output.env[SESSION_VAR] = input.sessionID;
     };
   }
   if (EVENTS.pre_compact) {
@@ -315,6 +323,7 @@ def data_preview(
     harness: str,
     events: dict[str, str],
     timeout_s: int | None = None,
+    session_var: str = "",
 ) -> str:
     """The values `render` writes into the placeholders, for the person to read before consenting.
 
@@ -328,6 +337,7 @@ def data_preview(
         "Data written into the plugin (not part of the approved digest):\n"
         f"  harness:  {harness}\n  launch:   {json.dumps(launch)}\n"
         f"  events:   {json.dumps(routed)}\n  timeout:  {timeout_s} s\n"
+        + (f"  sets in shell commands: {session_var} (the session id)\n" if session_var else "")
     )
 
 
@@ -336,11 +346,13 @@ def render(
     harness: str,
     events: dict[str, str],
     timeout_s: int | None = None,
+    session_var: str = "",
 ) -> str:
-    """The plugin text for one project: JSON literals substituted for the four placeholders.
+    """The plugin text for one project: JSON literals substituted for the five placeholders.
 
     ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
-    are carried, so the file never names an event the descriptor does not declare."""
+    are carried, so the file never names an event the descriptor does not declare. ``session_var``
+    is the variable the plugin sets to the session id in each shell command; "" sets none."""
     if timeout_s is None:  # the config default: one definition, `[hooks].plugin_timeout_s`
         timeout_s = HooksConfig().plugin_timeout_s
     _check_inputs(launch, harness, events, timeout_s)
@@ -352,6 +364,7 @@ def render(
         _HARNESS: _esc(harness),
         _EVENTS: _esc(routed),
         _TIMEOUT: str(timeout_s * 1000),
+        _SESSION_VAR: _esc(session_var),
     }
     # one pass: a value that contains a marker is never substituted again
     return re.sub("|".join(values), lambda m: values[m.group()], TEMPLATE)
