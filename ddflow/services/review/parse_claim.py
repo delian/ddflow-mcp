@@ -39,7 +39,7 @@ _CLAIM = re.compile(
     r"|(?:invalid|not valid|not legal) Python|invalid (?:Python )?syntax"
 )
 _SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z`])")
-_WRITTEN = re.compile(r"\b(?:generat|emit|render|writes\b|written to|overwrit)", re.I)
+_WRITTEN = re.compile(r"\b(?:generat|emit|render|writ(?:es?|ing|ten)\b|overwrit)", re.I)
 _QUOTED = re.compile(r"```(?:\w+\n)?(.+?)```|``\s?(.+?)\s?``|`([^`]+)`", re.S)
 #: A quote that only names something, `count()`, is no line of code.
 _NAME = re.compile(r"[\w.]+(?:\(\))?")

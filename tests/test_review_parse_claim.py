@@ -109,6 +109,8 @@ COUNTS = {
     "the quote is too short": "`tot = cond)` is invalid Python.",
     "the ends are not of one line": "`total = count(another)` is invalid Python.",
     "the code is generated": "The generated hook holds `total = count(second)`, which is invalid Python.",
+    "the file will write it": "The file will write `total = count(second)`, syntactically invalid Python.",
+    "it is writing it": "This function is writing invalid Python: `total = count(second)`.",
     "the text is written": "It overwrites the module with `total = count(second)`, which is invalid Python.",
 }
 
