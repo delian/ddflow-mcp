@@ -611,7 +611,7 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: _api().reporting.digest_queue(
             repo, ask=a.get("ask", "") or "", every=bool(a.get("all")), agent=agent
         ),
-        payload=lambda data, _args: (
+        payload=lambda data: (
             ("id", "entries", "input")
             if "input" in data
             else ("headline", "operator", "lead", "entries", "gaps", "notes")

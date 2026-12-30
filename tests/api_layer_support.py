@@ -378,7 +378,6 @@ TEXT_BODIED = {
     # The sites a forbidden pattern reappeared at ARE the finding (B20): a caller reads
     # which, rather than parsing how many.
     "ddflow_lesson_verify",
-    # A rendered queue document meant to be put to a person as-is (`prose`).
     "ddflow_configure",
     "ddflow_reviewers_list",
     "ddflow_doctor",
