@@ -7,14 +7,16 @@ its modules read hold what they hold in a whole process; and it answers as the w
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from _templates import installed_project
+from _wait import slow_factor
 from conftest import run_cli
+
+from ddflow.adapters import proc
+from ddflow.adapters.env import DEFAULT as ENV
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,13 +42,11 @@ atexit.register(say)
 ALLOW = "from ddflow.surfaces import light_run\nlight_run.LIGHT |= {('task', 'add'), ('lesson', 'add')}\n"
 
 
-def _py(code: str, argv: list[str], cwd: Path, plant: str = "") -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("DDFLOW_")}
+def _py(code: str, argv: list[str], cwd: Path, plant: str = "") -> proc.Captured:
+    env = {k: v for k, v in ENV.snapshot().items() if not k.startswith("DDFLOW_")}
     env |= {"PYTHONPATH": str(ROOT), "DDFLOW_AGENT": "w1", "PYTHONHASHSEED": "0"}
-    return subprocess.run(
-        [sys.executable, "-c", code.replace("PLANT", plant), json.dumps(argv)],
-        cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-    )  # fmt: skip
+    command = [sys.executable, "-c", code.replace("PLANT", plant), json.dumps(argv)]
+    return proc.capture(command, timeout=300 * slow_factor(), cwd=cwd, env=env).unwrap()
 
 
 def _events(repo: Path) -> list[str]:
