@@ -114,7 +114,8 @@ def _plain(written: str, before: str, after: str) -> bool:
     """Whether a number, as ``written`` between two pieces of its line, can be a count. A part of
     40,000 or of 00:05 or of a date is none (a lone sign stands between it and the next number), and
     neither is 007."""
-    return written == str(int(written)) and not {before, after} & set(",:-/")
+    alone = not {before, after} & set(",:-/")
+    return alone and (written == "0" or not written.startswith("0"))
 
 
 def _recounted(text: str, sides: list[tuple[str, str]], merged: str) -> str:

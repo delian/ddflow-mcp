@@ -65,11 +65,10 @@ def test_what_only_their_side_changed_is_not_undone(was, now, inside):
     assert line.format(now) in text, text[:200]
 
 
-def test_a_part_of_a_longer_number_makes_no_total_out_of_date():
+@pytest.mark.parametrize("line", ["Once 1,040 knobs.", "Of 9,040 tools at most."])
+def test_a_part_of_a_longer_number_makes_no_total_out_of_date(line):
     """That is a conflict of the whole block; 040 of 1,040 is not the 40 rows there were."""
-    assert "All 42 knobs, of 1,040 knobs." in _both_added(
-        "All N knobs, of 1,040 knobs.", inside=True
-    )
+    assert f"\n{line}\n" in _both_added(line, inside=True)
 
 
 def test_the_reported_line():
