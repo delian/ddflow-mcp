@@ -23,6 +23,7 @@ from helpers import git as _git
 
 import ddflow.api.review as api
 from ddflow.adapters import git as GIT
+from ddflow.adapters import proc as PROC
 from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
@@ -147,6 +148,19 @@ def _ready(repo: Path, tmp_path: Path, **over) -> Path:
     _triage(repo)
     _fix(repo)
     return seen
+
+
+@pytest.mark.parametrize("first", ["review_delta", "policy"])
+def test_either_module_can_be_imported_first(first):
+    """The gates import the policy and the rule reads the gates: the circle must not decide."""
+    code = f"import ddflow.services.approvals.{first} as m; print(m.__name__)"
+    ran = PROC.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode == 0, ran.stderr
 
 
 # --- what it grants ------------------------------------------------------------------------------

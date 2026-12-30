@@ -492,7 +492,7 @@ def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operato
 
 def _force_canon(agent: str, item: str, gate: str, done: int) -> Canon:
     return Canon(
-        verb=RDL.VERB,
+        verb="review.force",
         agent=agent,
         item=item,
         target=gate,

@@ -20,10 +20,9 @@ from ..gates.review_debt import _round_findings
 from ..gates.reviewed_paths import REVIEWED_PATHS_FIELD
 from ..gates.rounds import rounds_used
 from ..gates.unanswered import why_unanswered
+from . import policy as PO
 from .canon import Canon
 
-RULE_ID = "review_delta_triaged"
-VERB = "review.force"
 KNOB = "[approvals].policy_review_delta_rounds"
 #: The file a finding cites, as `path:line`. One that names no line names no place to look at.
 _CITED = re.compile(r"([\w./+@-]+):\d+")
@@ -42,7 +41,9 @@ def granted(state, subject: str) -> int:
     return sum(
         1
         for r in asks_of(state).values()
-        if r["policy"] and r["answered_by"] == f"policy:{RULE_ID}" and r["subject"] == subject
+        if r["policy"]
+        and r["answered_by"] == f"policy:{PO.REVIEW_DELTA_RULE_ID}"
+        and r["subject"] == subject
     )
 
 
@@ -169,17 +170,18 @@ def round_problem(it, canon: Canon, cfg: Config, reason: str, facts: dict[str, A
 def note(canon: Canon, cfg: Config, facts: dict[str, Any] | None, approval: str) -> str:
     """Why the rule did not answer a refused round, for the agent; "" when it is not switched on.
     With an ``approval`` the call said `--approval request`, which always asks a person, no rule."""
-    if RULE_ID not in cfg.approvals.policy or VERB not in cfg.approvals.standing_verbs:
+    rule = PO.REVIEW_DELTA_RULE_ID
+    if rule not in cfg.approvals.policy or PO.REVIEW_VERB not in cfg.approvals.standing_verbs:
         return ""
     if approval:
         return (
-            f" `--approval request` always asks a person: the standing rule {RULE_ID} is consulted "
+            f" `--approval request` always asks a person: the standing rule {rule} is consulted "
             "only when the same `--delta --force` command runs without `--approval`."
         )
     if facts is None:  # several gates in one call: that review is a full one
-        return f" The standing rule {RULE_ID} answers one gate at a time: name one `--gate`."
+        return f" The standing rule {rule} answers one gate at a time: name one `--gate`."
     state = facts["state"]
     it = state.items[canon.item]
     why = record_problem(state, it, canon, cfg, "") or round_problem(it, canon, cfg, "", facts)
     why = why or "the standing window is not open, or [approvals].policy_max_uses is reached"
-    return f" The standing rule {RULE_ID} did not answer: {why}."
+    return f" The standing rule {rule} did not answer: {why}."
