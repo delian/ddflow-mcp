@@ -379,6 +379,20 @@ def _unverified_pins(wt: W.Worktree, item: str, why: str) -> O.Outcome:
     )
 
 
+#: Recipes one refusal names a command for; the rest are counted.
+_PIN_COMMANDS = 8
+#: What `pins regenerate` does for an agent. `--approval request` would ask a person past any rule.
+_PIN_ANSWER = "for an agent a standing rule answers, or the command files a request"
+
+
+def _pin_commands(names: list[str]) -> str:
+    """The commands that re-record the recipes ``names``: one each, as a standing rule answers for
+    one recipe at a time."""
+    runs = [f"`ddflow pins regenerate --only {shlex.quote(n)}`" for n in names[:_PIN_COMMANDS]]
+    left = len(names) - _PIN_COMMANDS
+    return " and ".join(runs) + (f" (and for {left} more recipe(s))" if left > 0 else "")
+
+
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
     """`[merge].stale_pins = refuse` (Bb24dd5d331): the tree this landing makes carries a stale pin.
 
@@ -418,8 +432,8 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
     return O.refused(
         "worktree.merged",
         f"pins STALE in {wt.branch} merged with {wt.base}: {', '.join(names)}. Re-record them "
-        "with `ddflow pins regenerate` (an agent: `--approval request`; merge the base into the "
-        "branch first when the drift is the base's), commit, and merge again; nothing was "
+        f"with {_pin_commands(names)} ({_PIN_ANSWER}; merge the base into the branch first when the "
+        "drift is the base's), commit, and merge again; nothing was "
         "merged. ([merge].stale_pins = warn lands it and only says so.)",
         id=item,
         stale_pins=names,

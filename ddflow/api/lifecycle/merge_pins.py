@@ -5,7 +5,6 @@ whose branch was landed by hand. What counts as approved is `services.pins_cover
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,7 @@ from ...infra import worktree as W
 from ...services import pins_cover as PC
 from ...services.gates.evidence import head_of, normal_fingerprint
 from ...services.pins import load_recipes
-from .merge_landing import _stranded_or_refusal
+from .merge_landing import _PIN_ANSWER, _pin_commands, _stranded_or_refusal
 from .merge_tree_guards import _before_landing
 
 #: Files named in one refusal; the rest are counted.
@@ -22,13 +21,7 @@ _SHOWN = 8
 
 
 def _commands(found: list[PC.Unapproved]) -> str:
-    names = list(dict.fromkeys(u.recipe for u in found if u.recipe))
-    runs = [
-        f"`ddflow pins regenerate --only {shlex.quote(n)} --approval request`"
-        for n in names[:_SHOWN]
-    ]
-    more = f" (and for {len(names) - _SHOWN} more recipe(s))" if len(names) > _SHOWN else ""
-    return " and ".join(runs) + more
+    return _pin_commands(list(dict.fromkeys(u.recipe for u in found if u.recipe)))
 
 
 def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> str:
@@ -46,15 +39,14 @@ def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> st
         f"; {len(found) - _SHOWN} more" if len(found) > _SHOWN else ""
     )
     how = (
-        f"In the item's worktree run {run} (a person: without `--approval`); the request shows "
-        "the change, and its approval, or that person's run, puts exactly this content on record"
+        f"In the item's worktree run {run}: {_PIN_ANSWER}. The answer, or a person's own run, puts "
+        "exactly this content on record"
         if (run := _commands(found))
         else ""
     )
     lost = (
         "A file no recipe of the branch owns needs its recipe back in "
-        f"{cfg.pins.recipes_file} first, then `ddflow pins regenerate --only NAME --approval "
-        "request`"
+        f"{cfg.pins.recipes_file} first, then `ddflow pins regenerate --only NAME`"
         if any(not u.recipe for u in found)
         else ""
     )
