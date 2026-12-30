@@ -25,8 +25,9 @@ from . import proc
 from .entropy import DEFAULT as ENTROPY
 from .ports import port
 
-#: The interpreter's tag in a pyc's name.
-_TAG = re.compile(r"\.([a-z]+-?\d+)[-.]")
+#: The interpreter's tag in a pyc's name, between the module's and what may follow: pytest's mark
+#: of a rewritten test, an optimization level.
+_TAG = re.compile(r"\.([^.]+?)(?:-pytest-[\w.]+)?(?:\.opt-\w+)?\.pyc$")
 
 
 @dataclass(frozen=True)

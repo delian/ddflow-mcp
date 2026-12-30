@@ -40,7 +40,9 @@ class FakePyCompiler:
             m for m, p in parts.items() if not (p.is_dir() or p.with_suffix(".py").is_file())
         )
         done, tag = len(modules) - len(missing), str(sys.implementation.cache_tag)
-        self.files[Path(env["PYTHONPYCACHEPREFIX"])] = {tag: done}
+        if done:
+            held = self.files.setdefault(Path(env["PYTHONPYCACHEPREFIX"]), {})
+            held[tag] = held.get(tag, 0) + done
         return WarmResult(compiled=done, missing=missing, tag=tag)
 
     def held(self, prefix: Path) -> dict[str, int]:

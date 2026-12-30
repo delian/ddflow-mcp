@@ -69,10 +69,11 @@ def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> Non
     got.setdefault("stages", {})[stage] = cost
 
 
-def note_cache(scope: Any, cache: dict[str, Any]) -> None:
-    """Note on ``scope`` what the run's private bytecode cache held, by Python version."""
-    if scope is None:
+def note_cache(scope: Any, held: dict[str, int] | None) -> None:
+    """Note on ``scope`` how many files the run's private bytecode cache held for each Python
+    version; nothing for a run without one (None)."""
+    if scope is None or held is None:
         return
     if getattr(scope, "conditions", None) is None:
         scope.conditions = {}
-    scope.conditions["pycache"] = cache  # the run record may hold this very dict (`bind`)
+    scope.conditions["pycache_files"] = held  # the run record may hold this very dict (`bind`)

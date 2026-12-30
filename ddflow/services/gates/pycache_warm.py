@@ -10,23 +10,21 @@ the command line. Whatever happens here, the gate's outcome is the command's.
 Ports and adapters: this module is the service (policy: whether to warm, and the evidence).
 Compiling is the `PyCompiler` port (`adapters.pycompile`, new: child process and files behind
 it); the clock is the `Clock` port; the environment is the gate's own mapping, handed in.
-A ci run (`services.ci.runner_stages`) tests in a scratch tree, whose Python is often known only
-once its tests run: there they fill the private cache themselves (`filled_by_the_tests`), and
-`ci_cache_used` says afterwards for which Python it holds files. No port is added: the files are
-counted by `PyCompiler.held`.
+A ci run (`services.ci.runner_stages`) tests in a scratch tree, whose Python is known only once its
+tests run: they fill the private cache themselves (`_filled_by_the_tests`), and the run record says
+for which Python versions it held files (`_ci_cache_held`, by `PyCompiler.held`; no new port).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
-from .defs import GateDef, load_gates
+from .defs import GateDef
 
 #: How the folder a gate makes for its private prefix is named (`gates.runner`).
 GATE_PREFIX = "ddflow-pyc-"
@@ -82,53 +80,21 @@ def _is_ci_gates_own(env: Mapping[str, str]) -> bool:
     return env.get("DDFLOW_RUNNING_GATE") == "ci" and name.startswith(GATE_PREFIX)
 
 
-def filled_by_the_tests(env: Mapping[str, str]) -> dict[str, str]:
+def _filled_by_the_tests(env: Mapping[str, str]) -> dict[str, str]:
     """``env`` for a stage of a ci run: its processes write what they compile into the ci gate's
     private cache. The cache is new with the run, so nobody else's stale file can be in it, and
-    whatever Python the tests use, it is the right one for the processes after it
-    (B-ci-pycache-warmed-for-another-python)."""
+    whatever Python the tests use, the processes after the first find what they need
+    (B-ci-pycache-warmed-for-another-python). A warm-up could only guess that Python: the scratch
+    tree's virtualenv is often made by the run itself; measured, it would save nothing more."""
     own = _is_ci_gates_own(env)
     return {k: v for k, v in env.items() if not (own and k == "PYTHONDONTWRITEBYTECODE")}
 
 
-def _warm_for_ci_tree(
-    cfg: Config,
-    tree: Path,
-    env: Mapping[str, str],
-    command: str = "",
-    compiler: PyCompiler | None = None,
-) -> dict[str, Any]:
-    """`ddflow ci run`, started by the ci gate, tests `command` in a scratch `tree`: pycs are
-    keyed by source path, so the gate's own warm-up is not found there. A relative
-    `gate.ci.pycache_python` is looked for in ``tree``: only the tree's own interpreter is surely the
-    one the tests use. Often its virtualenv is made by the run itself; the tests then fill the
-    cache without a warm-up (`filled_by_the_tests`). `{}` for a run no warming gate started."""
+def _ci_cache_held(
+    env: Mapping[str, str], compiler: PyCompiler | None = None
+) -> dict[str, int] | None:
+    """How many files the ci gate's private cache holds after a run for each Python version; None
+    for a run that has no such cache."""
     if not _is_ci_gates_own(env):
-        return {}
-    gdef = load_gates(tree, cfg).get("ci")
-    if gdef is None or not gdef.pycache_python:
-        return {}
-    python = gdef.pycache_python
-    if Path(python).name != python and not Path(python).is_absolute():
-        if not (tree / python).exists():
-            return {"pycache_warm": {"skipped": f"the tested tree has no {python} yet"}}
-        python = str(tree / python)
-    gdef = replace(gdef, pycache_python=python, command=command)
-    prefix = env.get("PYTHONPYCACHEPREFIX", "")
-    return _warm_for_gate(cfg, gdef, tree, env, prefix, compiler or DEFAULT)
-
-
-def ci_cache_used(
-    env: Mapping[str, str], warmed: Mapping[str, Any], compiler: PyCompiler | None = None
-) -> dict[str, Any]:
-    """What the private cache of a ci run holds after its tests, by Python version, and whether the
-    warm-up was for one of them: files that no test's Python can read are no success."""
-    if not _is_ci_gates_own(env):
-        return {}
-    files = (compiler or DEFAULT).held(Path(env["PYTHONPYCACHEPREFIX"]))
-    got: dict[str, Any] = {**warmed, "files": files}
-    warm = warmed.get("pycache_warm") or {}
-    tag, others = warm.get("python", ""), sorted(set(files) - {warm.get("python", "")})
-    if tag and others and files.get(tag, 0) <= warm.get("compiled", 0):
-        got["warmed_in_vain"] = f"the warm-up was for {tag}, the tests ran {', '.join(others)}"
-    return got
+        return None
+    return (compiler or DEFAULT).held(Path(env["PYTHONPYCACHEPREFIX"]))

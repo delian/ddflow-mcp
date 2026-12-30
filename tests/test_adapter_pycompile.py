@@ -311,8 +311,13 @@ def test_the_fake_resolves_a_relative_interpreter_from_the_given_folder(tmp_path
 
 def test_compiled_files_are_counted_by_the_python_that_reads_them(tmp_path):
     names = ["a.cpython-311.pyc", "b.cpython-311.opt-1.pyc", "c.cpython-314-pytest-9.2.0.pyc"]
-    names += ["d.pypy310.pyc", "old.pyc", "e.cpython-314.py"]
+    names += ["d.pypy39-pp73.pyc", "f.cpython-314t.pyc", "old.pyc", "e.cpython-314.py"]
     for name in names:
         (tmp_path / "deep").mkdir(exist_ok=True)
         (tmp_path / "deep" / name).touch()
-    assert DEFAULT.held(tmp_path) == {"cpython-311": 2, "cpython-314": 1, "pypy310": 1}
+    assert DEFAULT.held(tmp_path) == {
+        "cpython-311": 2,
+        "cpython-314": 1,
+        "pypy39-pp73": 1,
+        "cpython-314t": 1,
+    }
