@@ -1,6 +1,6 @@
 """Ask a lane that ends about the refusals no record of its run names (RP-refusals-asked-at-the-end).
 
-Shown after the answer of the commands in `ENDINGS`, by the command line (`surfaces.cli_parser`) and
+Shown after the answer of the commands in `refusal_notes.ENDINGS`, by the command line (`surfaces.cli_parser`) and
 the MCP server (`surfaces.mcp._refusals`), so for every harness. It only asks: the answer and the
 exit code are settled before, and an ask that cannot be built is left out."""
 
@@ -23,8 +23,6 @@ from ..services import searchcore as SC
 from ..services import similar as SIM
 from ..services.session_note_report import SOFT_ERRORS
 
-#: The commands with which a lane ends an item or itself.
-ENDINGS = frozenset({"stop", "session end", "complete"})
 #: The most refusals that are written out.
 SHOWN = 5
 _CUT = 160

@@ -24,8 +24,7 @@ from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.identity import note_approval_route, token_presented
-from ..api.refusal_ask import ENDINGS
-from ..api.refusal_ask import ask as ask_about_refusals
+from ..api.refusal_notes import at_the_end
 from ..api.refusal_notes import keep as keep_refusals
 from ..api.refusal_notes import note as note_refusal
 from ..config import Config
@@ -339,8 +338,9 @@ def _remember_command(
             root, getattr(args, "agent", "") or "", typed, code, said, verbs=verbs, flags=flags
         )
     # A stop that the harness makes by itself has nobody to ask.
-    if code == OK and " ".join(parsed_path(args)) in ENDINGS and not getattr(args, "auto", False):
-        if open_ones := ask_about_refusals(root, getattr(args, "agent", "") or ""):
+    if code == OK and not getattr(args, "auto", False):
+        who = getattr(args, "agent", "") or ""
+        if open_ones := at_the_end(root, who, " ".join(parsed_path(args))):
             print(open_ones, file=sys.stderr)
 
 

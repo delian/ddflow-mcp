@@ -34,6 +34,16 @@ first, and the file is bounded. The report lists them where that file is. The co
 gives their number only, and a report says so when they were recorded for none or a part of the run.
 Commands that the forbidden-commands hook refuses are in the log, as before.
 
+**A lane is asked about them when it ends.** `ddflow stop`, `ddflow session end` and
+`ddflow complete` add, after their answer, each refusal of the run that no record of the lane
+settles, with a short id, the likeliest open bug and the command that matches it to that bug or
+files a new one. It is an ask: the answer and the exit code stay as they are. A refusal is settled by
+a bug or a task that names its id, repeats the refused command or a stretch of the reason, or by a
+note with the id that says why the refusal was right. The report shows for each what settled it, the
+written reason included, and lists the rest under "Not done". The command to copy leaves the arguments
+of the refused line out, since what is filed is pushed. A stop that the harness makes by itself asks
+nobody. A timeout of the harness is no refusal, and ddflow does not see it.
+
 ## A lane that waits with nothing to wake it
 
 `ddflow lanes` adds `needs resume: ...` with the command to run under a lane that waits and has no

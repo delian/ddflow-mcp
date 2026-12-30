@@ -17,6 +17,7 @@ from conftest import run_cli
 
 from ddflow.adapters import refusal_store as AS
 from ddflow.api import refusal_ask as ASK
+from ddflow.api import refusal_notes as RN
 from ddflow.api.report import item_report
 from ddflow.infra.log import EventLog
 from ddflow.services import refusals as RF
@@ -79,6 +80,15 @@ def test_other_commands_and_a_run_without_refusals_ask_nothing(repo):
     assert rid not in run_cli(repo, "show", "T1", agent=LANE)[2]
 
 
+def test_a_command_that_ends_nothing_does_not_load_the_search(repo):
+    line = "import sys; from ddflow.surfaces.startup import main; main(sys.argv[1:]); "
+    line += "print('ddflow.api.refusal_ask' in sys.modules, file=sys.stderr)"
+    from _cli_helpers import _python
+
+    said = _python(repo, ["-c", line, "--repo", str(repo), "show", "T1"], "show").stderr
+    assert said.strip().endswith("False"), said
+
+
 def test_a_stop_that_the_harness_makes_by_itself_asks_nobody(repo):
     rid = _refuse(repo)
     assert rid not in run_cli(repo, "stop", "--auto", agent=LANE)[2]
@@ -134,7 +144,7 @@ def test_a_reason_of_a_few_words_is_too_little_to_offer_a_bug(repo):
 def test_the_endings_are_commands_and_tools_that_exist():
     from ddflow.surfaces.tools import TOOLS
 
-    assert {f"ddflow_{e.replace(' ', '_')}" for e in ASK.ENDINGS} <= set(TOOLS)
+    assert {f"ddflow_{e.replace(' ', '_')}" for e in RN.ENDINGS} <= set(TOOLS)
 
 
 def test_a_closed_bug_is_not_offered(repo):
