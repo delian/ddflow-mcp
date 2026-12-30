@@ -15,6 +15,7 @@ from ...adapters.env import DEFAULT as ENV
 from ...adapters.http import local_endpoint as _is_local_endpoint  # noqa: F401 -- read from here by tests
 from ...config import Config, GatesConfig, LogConfig, SessionConfig
 from ...core import ids as IDS
+from ...core import light_start
 from ...core import redact as R
 from ...core import upcasters as UP
 from ...core.events import CAPABILITIES_KIND, SEEN_KIND, SKEW_OVERRIDDEN_KIND, Event, utcnow
@@ -335,6 +336,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         self, kind: str, subject: str, data: dict[str, Any], observed: Iterable[Event] = ()
     ) -> Event:
         """Write one event. The caller holds the lock."""
+        light_start.full()  # what guards a write registers when it is imported
         # The kind's payload version (`core.upcasters`), here where EVERY write passes --
         # the version stamp and the skew override call this directly. Absent at version 1,
         # so the bytes written are unchanged until a kind's shape changes.
@@ -481,6 +483,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         replaced by ``marker``. Raises ``KeyError`` when no event has that id. Call the
         caller under the append lock.
         """
+        light_start.full()
         original = self._find_event(event_id)
         if original is None:
             raise KeyError(f"no event {event_id!r}")
