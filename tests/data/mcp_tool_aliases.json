@@ -9,6 +9,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_away": [
+  "ddflow_session action=away",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_batch": [
   "ddflow_task action=batch",
   "0.2.8",

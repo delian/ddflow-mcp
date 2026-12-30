@@ -33,7 +33,7 @@ SCHEMA = 13
 #: a hash of the source, so a patch upgrade does not cold-rebuild (bug Bece55b8a77); code that is
 #: not the code it was declared for keeps an index of its own (`_fold_sources`).
 #: `DDFLOW_INDEX_KEY=source` keys on the source hash again (the pre-0.2.11 behaviour).
-FOLD_REV = "50720fc6"
+FOLD_REV = "556c3025"
 
 #: At most this many index files are kept (this one included); `DDFLOW_INDEX_MAX_FILES`.
 INDEX_MAX_FILES = 3
