@@ -228,9 +228,10 @@ def test_what_there_is_no_time_to_look_through_is_said_to_be_unmeasured(root):
 def test_an_owner_file_that_cannot_go_does_not_end_the_pass(root):
     tree, run = root / "a" / "ddflow-ci.x", _run(root, "b")
     tree.mkdir(parents=True)
-    marker = tree.with_name("ddflow-ci.x.owner")
+    marker = tree.with_name("owner")
     marker.mkdir()  # not a file: it cannot be unlinked
-    got = _sweep(root, apply=True)
+    rule = TR.ScratchRule("ddflow-ci.", lambda _d: marker, lambda _d: False)
+    got = _sweep(root, apply=True, rule=rule)
     assert not tree.exists() and not run.exists() and marker.exists()
     assert got.removed == ["a/ddflow-ci.x", "b/pytest-of-me/pytest-0"]
 
