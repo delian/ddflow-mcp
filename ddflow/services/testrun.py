@@ -83,7 +83,8 @@ class Run:
     reason: str = ""
     failures: list[dict[str, str]] = field(default_factory=list)
     log: str = ""  #: the whole output, relative to the project
-    pid: int = 0  #: of a detached run that has no result yet
+    #: Of a detached run: the wall time after which one with no result is given up.
+    deadline: float = 0.0
 
 
 def configured(repo: Path, cfg: Config) -> tuple[str, int]:
@@ -157,8 +158,9 @@ def execute(
     gate = "unit_tests" if plan_.scope == "whole" else "test_run"
     # A cached result has no output to read, so this run is never answered from the cache.
     conf = dataclasses.replace(cfg, resultcache=dataclasses.replace(cfg.resultcache, enabled=False))
-    stamp = compact_at()
     rid = run_id or new_id()
+    record = _record_of(repo, key, rid) if run_id else None
+    stamp = record.stem.removesuffix(f"-{rid}") if record else compact_at()
     log = _folder(repo, key) / f"{stamp}-{rid}.log"
     seen: list[str] = []
 
@@ -184,26 +186,44 @@ def execute(
 
 
 def new_id() -> str:
-    return "r" + ENTROPY.token_hex(4)
+    return "r" + ENTROPY.token_hex(8)
 
 
 def detach(
-    repo: Path, cfg: Config, tree: Path, run: Run, argv: list[str], agent: str
-) -> tuple[Run, str]:
-    """Start `ddflow tests ... --record <id>` detached in ``tree`` and record it as running.
-    The child stores the result under the same id."""
+    repo: Path,
+    cfg: Config,
+    tree: Path,
+    run: Run,
+    argv: list[str],
+    agent: str,
+    timeout_s: int,
+) -> None:
+    """Record ``run`` as running, then start `ddflow tests ... --record <id>` detached in
+    ``tree``. The child stores the result under the same id; only it rewrites the record, which
+    is written before the child exists. Its pid goes beside it."""
     stamp = compact_at()
-    output = _folder(repo, run.key) / f"{stamp}-{run.id}.launch"
+    folder = _folder(repo, run.key)
+    output = folder / f"{stamp}-{run.id}.launch"
     words = [sys.executable, "-P", "-m", "ddflow", "--repo", str(Path(repo).resolve())]
     words += (["--agent", agent] if agent else []) + [*argv, "--record", run.id]
     root = shlex.quote(str(Path(__file__).resolve().parents[2]))  # THIS code, as `-P` needs
     command = f'PYTHONPATH={root}"${{PYTHONPATH:+:$PYTHONPATH}}" {shlex.join(words)}'
-    run.pid = jobs.launch(command, tree, output)
     run.log = output.relative_to(repo).as_posix()
-    # Never over a result the child already stored.
-    if find_run(repo, run.id) is None:
+    run.deadline = CLOCK.wall() + timeout_s + cfg.test.detach_grace_s
+    _store(repo, cfg, run, stamp)
+    try:
+        pid = jobs.launch(command, tree, output)
+    except (OSError, RuntimeError) as exc:
+        run.status, run.reason = UNAVAILABLE, f"could not start the run: {exc}"
         _store(repo, cfg, run, stamp)
-    return run, run.log
+        return
+    fsio.replace_text(folder / f"{stamp}-{run.id}.pid", str(pid), fsync=False)
+
+
+def _record_of(repo: Path, key: str, run_id: str) -> Path | None:
+    return next(
+        iter((Path(repo) / ".ddflow" / "local" / _STORE / key).glob(f"*-{run_id}.json")), None
+    )
 
 
 def wait_for(repo: Path, run_id: str, seconds: float, clock: Clock = CLOCK) -> Run | None:
@@ -265,10 +285,11 @@ def _store(repo: Path, cfg: Config, run: Run, stamp: str) -> None:
     read = {p: _read(p) for p in records}
     told = next((p for p in records[::-1] if (r := read[p]) and r.status not in _SILENT), None)
     for old in records[: max(0, len(records) - cfg.test.keep_runs)]:
-        if old == told or ((r := read[old]) and r.status == RUNNING):
+        # Never the one just written, the newest that says something, or one still running.
+        if old in (told, record) or ((r := read[old]) and r.status == RUNNING):
             continue
         old.unlink(missing_ok=True)
-        for kind in (".log", ".launch"):
+        for kind in (".log", ".launch", ".pid"):
             old.with_suffix(kind).unlink(missing_ok=True)
 
 
@@ -277,15 +298,24 @@ def _read(path: Path) -> Run | None:
         run = Run(**json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
-    if run.status == RUNNING and run.pid and not jobs.alive(run.pid):
+    if run.status == RUNNING and _over(path, run):
         run.status = UNAVAILABLE
         run.reason = f"the detached run ended without a result; see {run.log}"
     return run
 
 
+def _over(record: Path, run: Run) -> bool:
+    """A run with no result whose process is gone, or whose time is up (a reused pid)."""
+    try:
+        pid = int(record.with_suffix(".pid").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pid = 0
+    return CLOCK.wall() > run.deadline or (bool(pid) and not jobs.alive(pid))
+
+
 def last_run(repo: Path, key: str) -> Run | None:
-    """The newest stored run of ``key`` that says something about its tests: one that could
-    not run does not hide the failures before it."""
+    """The most recently started run of ``key`` that says something about its tests: one that
+    could not run, or has no result yet, does not hide the failures before it."""
     for path in sorted((Path(repo) / ".ddflow" / "local" / _STORE / key).glob("*.json"))[::-1]:
         if (run := _read(path)) is not None and run.status not in _SILENT:
             return run

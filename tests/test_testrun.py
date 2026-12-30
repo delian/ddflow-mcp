@@ -11,8 +11,10 @@ from _cli_helpers import person_sets, run_cli
 from _templates import installed_project
 from _wait import wait_until
 
+from ddflow.adapters.clock import DEFAULT as clock
 from ddflow.config import Config
 from ddflow.services import testrun as T
+from ddflow.surfaces.tools import TOOLS
 
 
 def project_with(repo: Path, command: str, runner: str = "") -> Path:
@@ -362,11 +364,74 @@ def test_a_short_run_answers_at_once_even_when_runs_may_detach(repo: Path) -> No
 
 def test_a_detached_run_that_died_is_not_a_result(repo: Path) -> None:
     cfg = Config.load()
-    run = T.Run("r7", "k", T.RUNNING, "c", "c", "whole", pid=2**22 + 12345)
+    run = T.Run("r7", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() + 600)
     T._store(repo, cfg, run, "20260101")
+    folder = repo / ".ddflow" / "local" / "testruns" / "k"
+    (folder / "20260101-r7.pid").write_text(str(2**22 + 12345))
     found = T.find_run(repo, "r7")
     assert found.status == T.UNAVAILABLE and "ended without a result" in found.reason
     assert T.last_run(repo, "k") is None
+
+
+def test_a_detached_run_past_its_deadline_is_not_running_for_ever(repo: Path) -> None:
+    run = T.Run("r6", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() - 1)
+    T._store(repo, Config.load(), run, "20260101")
+    assert T.find_run(repo, "r6").status == T.UNAVAILABLE
+
+
+def test_the_launcher_never_overwrites_the_childs_result(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+
+    def quick(command: str, cwd: Path, log: Path, plan=None) -> int:
+        # The child has stored its result before the launcher gets to run again.
+        done = T.find_run(repo, "r5")
+        done.status = T.PASSED
+        T._store(repo, cfg, done, "99990101")
+        return 1
+
+    monkeypatch.setattr(T.jobs, "launch", quick)
+    T.detach(repo, cfg, repo, T.Run("r5", "k", T.RUNNING, "c", "c", "whole"), ["tests"], "", 60)
+    assert T.find_run(repo, "r5").status == T.PASSED
+
+
+def test_the_run_just_stored_is_not_pruned_by_its_own_storing(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 1
+    old = T.Run("r1", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() + 600)
+    T._store(repo, cfg, old, "20260101")
+    T._store(repo, cfg, T.Run("r2", "k", T.PASSED, "c", "c", "whole"), "20260102")
+    old.status = T.FAILED
+    T._store(repo, cfg, old, "20260103")
+    assert T.find_run(repo, "r1").status == T.FAILED
+
+
+def test_a_suggested_command_is_quoted_for_a_shell(repo: Path) -> None:
+    installed_project(repo)
+    (repo / "Makefile").write_text("test:\n\techo\n")
+    out = run_cli(repo, "tests", "--run")
+    assert "gate.unit_tests.command 'make test'" in out[1] + out[2]
+    assert len(T.new_id()) > 9
+
+
+def test_the_mcp_tool_runs_and_shows(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    ran = TOOLS["ddflow_tests"]["api"](repo, {"run": True}, "", repo)
+    assert ran.exit == 1 and "TestAdd" in ran.data["text"]
+    shown = TOOLS["ddflow_tests"]["api"](repo, {"show": ran.data["id"]}, "", repo)
+    assert "add_test.go:9" in shown.data["text"]
+
+
+@pytest.mark.parametrize("advise", [True, False])
+def test_the_launch_brief_follows_the_advise_setting(repo: Path, advise: bool) -> None:
+    installed_project(repo, ["task", "add", "T1", "--title", "one", "--globs", "a/*"])
+    person_sets(repo, "test", f"advise = {str(advise).lower()}")
+    code, out, err = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")
+    assert code == 0, err
+    assert ("ddflow tests --run --item T1" in out) is advise
+    assert ("--show" in out) is advise
 
 
 @pytest.mark.parametrize(

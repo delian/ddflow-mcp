@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 from ..core import outcome as O
@@ -48,7 +49,7 @@ def run_tests(
     if plan.refused or plan.nothing:
         return _no_run(repo, cfg, plan, command, item, tree)
     if cfg.test.detach_after_s and not record:
-        run = _detached(repo, cfg, tree, key, plan, item=item, base=base, agent=agent)
+        run = _detached(repo, cfg, tree, key, plan, timeout_s, item=item, base=base, agent=agent)
     else:
         # A long run keeps the caller's own lease on the item alive.
         tick = lease_tick(log, cfg, st, item)
@@ -78,13 +79,14 @@ def run_tests(
 
 
 def _detached(
-    repo: Path, cfg, tree: Path, key: str, plan: T.Plan, *, item: str, base: str, agent: str
-) -> T.Run:
+    repo: Path, cfg, tree: Path, key: str, plan: T.Plan, timeout_s: int,
+    *, item: str, base: str, agent: str,
+) -> T.Run:  # fmt: skip
     """Run it in a process of its own and wait up to `[test].detach_after_s` for the result."""
     argv = ["tests", "--failed" if plan.scope == "failed" else "--run"]
     argv += (["--item", item] if item else []) + (["--base", base] if base else [])
     run = T.Run(T.new_id(), key, T.RUNNING, plan.command, plan.base_command, plan.scope)
-    T.detach(repo, cfg, tree, run, argv, agent)
+    T.detach(repo, cfg, tree, run, argv, agent, timeout_s)
     return T.wait_for(repo, run.id, cfg.test.detach_after_s) or run
 
 
@@ -99,7 +101,7 @@ def _no_run(repo: Path, cfg, plan: T.Plan, command: str, item: str, tree: Path) 
     hint = "" if command else suggested_test_command(tree)
     if hint:  # proposed from the project's files, never run unasked
         data["suggested"] = (
-            f"for this project: ddflow config --set gate.unit_tests.command '{hint}'"
+            f"for this project: ddflow config --set gate.unit_tests.command {shlex.quote(hint)}"
         )
     said = [f"tests: {plan.nothing}", data.get("suggested", ""), data.get("instruction", "")]
     text = "\n".join(filter(None, said))

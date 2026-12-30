@@ -283,7 +283,8 @@ DEFAULT_GATES: dict[str, GateDef] = {
             "with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says "
             "when the command uses ONE core. While you work, run tests with "
             "`ddflow tests --run --item <ID>` and rerun the failures with `--failed`; run the "
-            "runner directly only when ddflow says it cannot. Fast feedback, not this gate. "
+            "runner directly only when ddflow says it cannot, or `[test].advise` is false. "
+            "Fast feedback, not this gate. "
             "Set `[gate.unit_tests].command` "
             "in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
         ),

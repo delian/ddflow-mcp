@@ -74,3 +74,8 @@ class TestRunCfg:
         True,
         doc="Whether a subagent's launch brief tells it to run tests with `ddflow tests --run` and `--failed` rather than the runner directly. Advice, never enforced. false: the brief names only the selection.",
     )
+    detach_grace_s: int = knob(
+        120,
+        doc="Seconds past its own time limit before a detached run with no result is given up as 'could not run' (its process may be gone and its pid reused).",
+        check=int_at_least(0),
+    )
