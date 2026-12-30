@@ -23,16 +23,20 @@ from pathlib import Path
 from ..adapters import fs, fsio
 from ..adapters import proc as P
 from ..adapters.entropy import DEFAULT as ENTROPY
+from ..adapters.unreviewed import UnreviewedWrite
 from ..infra import fsio as IFS
+from .tmproot_usage import counted
 
 #: The owner file beside a scratch tree (`ci.scratch.OWNER_SUFFIX`): ``pid start-ticks``.
-_OWNERS = "*.owner"
+_OWNER = ".owner"
 #: errno of a directory another writer refilled (or replaced) while it was being removed.
 _REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
 #: What the caches are renamed to, beside them, until they are removed.
 _GONE = "cache.gone-"
 #: Beside the caches: held to look for runs and move the caches, and to leave the marker of a ci run.
 _DOOR = "cache.lock"
+#: Beside the caches: when a look for runs could not tell, and what it said.
+_LOOKED = "cache.looked"
 
 
 def door(root: Path, wait_s: float) -> contextlib.AbstractContextManager[None]:
@@ -57,19 +61,75 @@ def _owned(marker: Path) -> bool:
     return len(said) == 1 or not now or now == said[1]
 
 
-def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
+def user_of(root: Path, runs: Callable[[Path], list[str]], each: Callable[[], None]) -> str:
     """The ci run or test run alive under ``root``, in any lane's folder, "" for none. ``runs`` names the
-    test runs of one lane that are alive or cannot be judged."""
+    test runs of one lane that are alive or cannot be judged. ``each`` is called at every entry."""
     with contextlib.suppress(FileNotFoundError):
-        for lane in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
+        for lane in sorted(
+            p for p in counted(root.iterdir(), each) if p.is_dir() and not p.is_symlink()
+        ):
             if lane.name == "cache" or lane.name.startswith(_GONE):
                 continue
-            for marker in lane.glob(_OWNERS):
+            try:
+                markers = [e for e in counted(lane.iterdir(), each) if e.suffix == _OWNER]
+            except FileNotFoundError:  # its lane has gone
+                continue
+            except OSError:  # nobody can say whether a run is in it
+                return f"{lane.name}, which cannot be read"
+            for marker in markers:
                 if _owned(marker):
                     return f"{lane.name}/{marker.stem}"
             if live := runs(lane):
                 return f"{lane.name}/{live[0]}"
     return ""
+
+
+class TooMuch(Exception):
+    """A look came to its limit."""
+
+
+def limit(now: Callable[[], float], seconds: float, entries: int) -> Callable[[], None]:
+    """What a look calls at each folder and file it asks for: it raises `TooMuch` past ``seconds`` by
+    ``now``, or ``entries`` calls."""
+    end, left = now() + seconds, entries
+
+    def each() -> None:
+        nonlocal left
+        left -= 1
+        if left < 0 or now() > end:
+            raise TooMuch
+
+    return each
+
+
+def newest_first(runs: list[Path], each: Callable[[], None]) -> list[Path]:
+    """``runs`` by their last change: one in progress is found without the old ones."""
+
+    def changed(run: Path) -> float:
+        each()
+        try:
+            return run.lstat().st_mtime
+        except OSError:  # gone, or not to be read: who looks into it judges that
+            return 0.0
+
+    return sorted(runs, key=changed, reverse=True)
+
+
+def remember(root: Path, why: str, now: float) -> str:
+    """``why`` the caches are kept after a look that could not tell in its time. It is written down: the
+    next look would cost as much, and every lane's start begins with one."""
+    with contextlib.suppress(OSError, UnreviewedWrite):  # then the next command looks again
+        fsio.atomic_write(root / _LOOKED, f"{now}\n{why}")
+    return why
+
+
+def remembered(root: Path, now: float, for_s: float) -> str:
+    """What a look less than ``for_s`` ago could not tell; "" for none, or a note nobody can read."""
+    try:
+        at, _, why = (root / _LOOKED).read_text(encoding="utf-8").partition("\n")
+        return why if 0 <= now - float(at) < for_s else ""
+    except (OSError, ValueError):
+        return ""
 
 
 def set_aside(cache: Path) -> None:
