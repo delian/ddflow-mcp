@@ -657,9 +657,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
     # line is not a verdict).
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
-    # The hooks passed and the selected tests ran after them. A command somebody named has no such
-    # stages, though a note may stand before its output.
-    if out_prefix and scope is not None and not killed:
+    if scope and out_prefix and not killed:  # the selected tests ran after the hooks passed
         checks += _stage_checks(scope)
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
