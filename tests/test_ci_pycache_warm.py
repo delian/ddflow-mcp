@@ -1,6 +1,6 @@
 """`ddflow ci run` tests in a scratch tree the ci gate's warm-up never saw (pycs are keyed by
-source path), so it warms that tree itself, with the interpreter `gate.ci.pycache_python` names in
-the tree the run was started from.
+source path). Which Python the tests there use is known only once they run, so they fill the run's
+private cache themselves; a tree that has its interpreter already is warmed with that one.
 
 GOVERNS: ddflow/services/ci/runner_stages.py ddflow/services/gates/pycache_warm.py
 """
@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ddflow.adapters.fakes.pycompile import FakePyCompiler
+from ddflow.adapters.pycompile import DEFAULT, WarmResult
 from ddflow.config import Config
+from ddflow.services.ci import conditions as CD
 from ddflow.services.ci import runner_stages
 from ddflow.services.gates import GateDef, run_command_gate
 from ddflow.services.gates import pycache_warm as PW
@@ -53,22 +56,92 @@ def _cfg() -> Config:
     return cfg
 
 
-def test_the_stages_of_a_ci_run_find_the_scratch_tree_precompiled(trees):
-    _, scratch, _ = trees
-    p, before, _ = runner_stages._execute(_cfg(), scratch, f"{sys.executable} look.py", None, 120)
-    assert p.code == 0, p.output
-    assert "pycache_warm" in before, "the run does not say that it warmed"
-    assert "cached True" in p.output, p.output
-    assert not list(scratch.rglob("*.pyc")), "the warm-up wrote bytecode into the tree"
+USE = f"{sys.executable} -c 'import probe_pkg.used'"
 
 
-def test_the_interpreter_is_the_one_in_the_tree_the_run_started_from(trees):
-    item, scratch, prefix = trees
+def _tree_python(scratch: Path) -> Path:
+    """The scratch tree gets an interpreter of its own before the run."""
+    python = scratch / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    return python
+
+
+def test_what_one_process_of_a_ci_run_compiles_the_next_one_finds(trees):
+    """Nobody knows yet which Python the tests will use (B-ci-pycache-warmed-for-another-python):
+    whichever it is, it fills the run's private cache for the processes after it."""
+    _, scratch, prefix = trees
+    p, before, _ = runner_stages._execute(
+        _cfg(), scratch, f"{USE} && {sys.executable} look.py", None, 120
+    )
+    assert p.code == 0 and "cached True" in p.output, p.output
+    assert not list(scratch.rglob("*.pyc")), "bytecode was written into the tree"
+    assert list(prefix.rglob("used.*.pyc"))
+    assert f"'files': {{'{sys.implementation.cache_tag}': " in before, before
+
+
+def test_the_tests_fill_the_cache_even_if_the_warm_up_was_for_another_python(trees, monkeypatch):
+    """The record says that nothing could read what was warmed: that is no success."""
+    _, scratch, prefix = trees
+    _tree_python(scratch)
+
+    class Other(FakePyCompiler):
+        def warm(self, python, **kw):
+            (prefix / "used.cpython-27.pyc").touch()
+            return WarmResult(compiled=1, tag="cpython-27")
+
+        def held(self, folder):
+            return DEFAULT.held(folder)
+
+    monkeypatch.setattr(PW, "DEFAULT", Other())
+    scope, record = SimpleNamespace(scope="full"), {}
+    CD.bind(scope, record)
+    p, before, _ = runner_stages._execute(
+        _cfg(), scratch, f"{USE} && {sys.executable} look.py", scope, 120
+    )
+    assert p.code == 0 and "cached True" in p.output, p.output
+    got = record["conditions"]["pycache"]
+    assert got["files"][sys.implementation.cache_tag] >= 1 and got["files"]["cpython-27"] == 1
+    assert "cpython-27" in got["warmed_in_vain"] and got["warmed_in_vain"] in before
+
+
+def test_a_tree_with_its_own_interpreter_is_warmed_with_that_one(trees):
+    _, scratch, prefix = trees
+    python = _tree_python(scratch)
     env = {"DDFLOW_RUNNING_GATE": "ci", "PYTHONPYCACHEPREFIX": str(prefix), "PATH": ""}
     fake = FakePyCompiler()
     ev = PW._warm_for_ci_tree(_cfg(), scratch, env, compiler=fake)
     assert ev["pycache_warm"]["compiled"] == 1, ev
-    assert fake.calls == [(str(item / ".venv" / "bin" / "python"), ("probe_pkg.used",))]
+    assert fake.calls == [(str(python), ("probe_pkg.used",))]
+
+
+def test_the_interpreter_of_another_tree_is_not_taken_for_the_tests_own(trees):
+    """The item's worktree has one, of a version of its own; the scratch tree has none yet."""
+    item, scratch, prefix = trees
+    assert (item / ".venv/bin/python").exists()
+    env = {"DDFLOW_RUNNING_GATE": "ci", "PYTHONPYCACHEPREFIX": str(prefix), "PATH": ""}
+    fake = FakePyCompiler()
+    ev = PW._warm_for_ci_tree(_cfg(), scratch, env, compiler=fake)
+    assert not fake.calls and ".venv/bin/python" in ev["pycache_warm"]["skipped"]
+
+
+@pytest.mark.parametrize(
+    ("gate", "name", "fills"),
+    [("ci", "ddflow-pyc-a", True), ("unit_tests", "ddflow-pyc-a", False), ("ci", "mine", False)],
+    ids=["the ci gate's own cache", "another gate", "a cache of the user's"],
+)
+def test_only_the_private_cache_of_the_ci_gate_is_filled(tmp_path, gate, name, fills):
+    env = {
+        "DDFLOW_RUNNING_GATE": gate,
+        "PYTHONPYCACHEPREFIX": str(tmp_path / name),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "OTHER": "x",
+    }
+    got = PW.filled_by_the_tests(env)
+    assert ("PYTHONDONTWRITEBYTECODE" not in got) is fills
+    assert {k: v for k, v in got.items() if k != "PYTHONDONTWRITEBYTECODE"} == {
+        k: v for k, v in env.items() if k != "PYTHONDONTWRITEBYTECODE"
+    }
 
 
 @pytest.mark.parametrize("missing", ["DDFLOW_RUNNING_GATE", "PYTHONPYCACHEPREFIX", "setting"])

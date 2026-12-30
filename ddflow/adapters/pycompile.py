@@ -7,12 +7,15 @@ compiled with CHECKED_HASH, so a loaded pyc is
 compared with a hash of its source and is never stale. Without a `PYTHONPYCACHEPREFIX` in `env`
 it writes nothing: the caller's own `__pycache__` directories are never touched.
 Installed modules that are imported run their top-level code here, before the gate's command.
+`held` counts what a prefix has, by the Python that can read it.
 Stdlib only, no other ddflow layer.
 """
 
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,16 +25,20 @@ from . import proc
 from .entropy import DEFAULT as ENTROPY
 from .ports import port
 
+#: The interpreter's tag in a pyc's name.
+_TAG = re.compile(r"\.([a-z]+-?\d+)[-.]")
+
 
 @dataclass(frozen=True)
 class WarmResult:
-    """`compiled` sources, `failed` to compile, `missing` modules (would not import), and
-    `error` when the warm-up as a whole could not run or did not finish."""
+    """`compiled` sources, `failed` to compile, `missing` modules (would not import), `tag` of the
+    interpreter it was for (`cpython-311`: no other version reads these files), and `error` when the warm-up as a whole could not run or did not finish."""
 
     compiled: int = 0
     failed: int = 0
     missing: tuple[str, ...] = ()
     error: str = ""
+    tag: str = ""
 
 
 @port
@@ -50,6 +57,9 @@ class PyCompiler(Protocol):
     ) -> WarmResult:
         """Compile what `modules` load into `env`'s PYTHONPYCACHEPREFIX. Never raises for the
         interpreter's own trouble: that is `error`."""
+
+    def held(self, prefix: Path) -> dict[str, int]:
+        """How many compiled files ``prefix`` has for each interpreter tag; {} without any."""
 
 
 # Runs in the TARGET interpreter (any 3.8+), so it is text and imports the standard library only.
@@ -203,7 +213,7 @@ def main():
             compiled += 1
         except Exception:
             failed += 1
-    print(mark + json.dumps({"compiled": compiled, "failed": failed, "missing": sorted(missing)}))
+    print(mark + json.dumps({"compiled": compiled, "failed": failed, "missing": sorted(missing), "tag": sys.implementation.cache_tag}))
     # Leave at once: nothing an import registered for exit may run or print after the result.
     sys.stdout.flush()
     os._exit(0)
@@ -236,6 +246,11 @@ class SystemPyCompiler:
             return WarmResult(error=f"{type(got.error).__name__}: {got.error}"[:200])
         return _read_result(got.stdout, mark, got.returncode, got.stderr)
 
+    def held(self, prefix: Path) -> dict[str, int]:
+        # `m.cpython-311.pyc`, `m.cpython-311.opt-1.pyc`, or pytest's `m.cpython-311-pytest-9.2.pyc`
+        tags = (_TAG.search(p.name) for p in prefix.rglob("*.pyc"))
+        return dict(Counter(tag[1] for tag in tags if tag))
+
 
 def _read_result(stdout: str, mark: str, returncode: int | None, stderr: str) -> WarmResult:
     """The child's result line. It leaves as soon as it has printed it, and what an import
@@ -255,6 +270,7 @@ def _read_result(stdout: str, mark: str, returncode: int | None, stderr: str) ->
             failed=int(data.get("failed", 0)),
             missing=tuple(str(m) for m in missing),
             error=str(data.get("error") or ""),
+            tag=str(data.get("tag") or ""),
         )
     except (ValueError, TypeError, OverflowError):
         return WarmResult(error=f"unreadable result: {result.strip()}"[:200])
