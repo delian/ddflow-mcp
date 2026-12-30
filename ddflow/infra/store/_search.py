@@ -8,6 +8,7 @@ from typing import Any
 
 from ...core import participation as PA
 from ...core import porter, textsim
+from ...core import provenance as PV
 from ...core.rank import TRIGRAM_MIN, bm25, fuse, rerank, substring_bm25
 from ...core.textcut import clip
 from ._fingerprint import _SEARCH_COLS, MIN_TERM_CHARS
@@ -244,7 +245,7 @@ def summarise_row(table: str, row: dict[str, Any], width: int = 240) -> tuple[st
             head += f" -> {row['superseded_by']}]" if row.get("superseded_by") else "]"
         return head, _fit(row.get("decision") or "", width)
     if table == "lessons":
-        return row.get("title", ""), _fit(row.get("rule") or "", width)
+        return PV.lesson_title(row), _fit(row.get("rule") or "", width)
     if table == "research":
         return (
             f"{row.get('question', '')}  [{row.get('verdict', '')}]",
