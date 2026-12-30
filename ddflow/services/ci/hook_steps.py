@@ -93,16 +93,15 @@ def run(
     with the output and the seconds of all, and what each check took."""
     todo, before, spent = steps(command), "", 0.0
     seconds: dict[str, float] = {}
-    timed = todo[0].command.startswith(_RUN) and bool(_name(todo[0].command))
+    if not _name(todo[0].command):  # not pre-commit's: run and told as it is
+        return one(todo[0], budget_s), seconds
     for step in todo:
-        words = f"{step.command} --verbose" if timed else step.command
-        got = one(replace(step, command=words), max(1, int(budget_s - spent)))
-        if timed:
-            told, took = read(got.out)
-            seconds |= took
-            got = replace(got, out=told)
+        verbose = replace(step, command=f"{step.command} --verbose")
+        got = one(verbose, max(1, int(budget_s - spent)))
+        told, took = read(got.out)
+        seconds |= took
         spent += got.elapsed_s
-        got = replace(got, command=command, out=before + got.out, elapsed_s=spent)
+        got = replace(got, command=command, out=before + told, elapsed_s=spent)
         before = got.output
         if not got.ran or got.code:
             break
