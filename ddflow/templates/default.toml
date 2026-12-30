@@ -163,6 +163,7 @@ guard_budget_s = 1200
 guard_throttled_from = 0.005
 guard_test_max_s = 1.0
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
+preflight = []
 tree_guards = ["auto"]
 tree_guards_command = "auto"
 
@@ -942,6 +943,7 @@ session_brief_header = ""
 mcp_instructions = ""
 agent_brief = ""
 agent_report = ""
+test_fallback = ""
 
 [pty_sup]
 enabled = true
@@ -1379,6 +1381,17 @@ remote_detail_chars = 200
 [sync]
 notify = "relevant"
 relevant_commits = 1
+
+[test]
+command = ""
+whole_suite = "when-unselectable"
+max_failures = 20
+line_chars = 200
+tail_lines = 30
+max_chars = 4000
+keep_runs = 10
+timeout_s = 0
+rerun_max = 100
 
 [test_runner]
 kind = "auto"

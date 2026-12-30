@@ -1485,6 +1485,15 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.preflight = []   [default]
+          Globs of the cheap test files a `ddflow ci run` runs FIRST, on the merged
+          tree: the static rules (a file size, a layout, a list that must be complete)
+          that would otherwise fail a run after its selected tests. The run stops
+          there and is failed only when a test fails that the base is shown to pass,
+          or to fail with another text. Any other failure, and a check that gave no
+          answer, is named and stops nothing. Files that passed are not run again by
+          the later stages of a selected run. They are narrowed through the project's
+          test runner, as `tree_guards` are. Empty list (default): no first checks.
       ci.tree_guards = ['auto']   [default]
           Globs of the test files whose input is the WHOLE tree: no import closure
           selects them and they are held to neither `guard_test_max_s` nor
@@ -6024,6 +6033,11 @@
           agent, state, landing, tests, gates, by_hand, overrides, filed, follow_ups,
           not_done (each already text). `ddflow prompts eject agent_report` writes an
           editable copy.
+      prompts.test_fallback = ''   [default]
+          Path to the instruction `ddflow tests --run` hands an agent where ddflow
+          cannot run or read the project's tests (no command, a runner that names no
+          test, a run that could not start). Variables: why, command, item. Empty:
+          `.ddflow/prompts/test_fallback.md` if present, else the packaged one.
       pty_sup.enabled = True   [default]
           Whether `ddflow lanes pty <lane> --cmd ...` (and the `pty` lane transport)
           may start a pty supervisor. The supervisor forks the lane's command on a pty
@@ -8124,6 +8138,37 @@
           How many of the new base commits must touch the item's files before `notify
           = relevant` speaks (default 1). A higher number keeps a busy base from
           interrupting for a single touch; 0 speaks for any code change, like `all`.
+      test.command = ''   [default]
+          The command `ddflow tests --run` runs. Empty (default): the unit_tests
+          gate's (`[gate.unit_tests].command`). Use it where the everyday test run
+          differs from the gate's.
+      test.whole_suite = 'when-unselectable'   [default]
+          When `ddflow tests --run` may run the whole command instead of the tests the
+          change reaches. 'when-unselectable' (default): only where ddflow cannot
+          select for this stack (a runner other than pytest, or git cannot say what
+          changed); a change that reaches too much to select is refused. 'allow': also
+          then. 'refuse': never. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'refuse', the strictest (an
+          unknown value runs no whole suite); `config --set`, `ddflow_configure` and
+          the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      test.max_failures = 20   [default]
+          Failing tests named in one answer; the rest are counted and `--show` prints
+          them. 0 names none.
+      test.line_chars = 200   [default]
+          Characters of one line of an answer; a longer reason is cut.
+      test.tail_lines = 30   [default]
+          Last lines of output shown when a failing run names no test.
+      test.max_chars = 4000   [default]
+          Characters of one answer (about 1000 tokens of English). A rerun of failures
+          and `--show` may use four times this.
+      test.keep_runs = 10   [default]
+          Stored runs kept per item or tree, under `.ddflow/local/testruns/`.
+      test.timeout_s = 0   [default]
+          Seconds one `ddflow tests --run` may take. 0 (default): the unit_tests
+          gate's limit.
+      test.rerun_max = 100   [default]
+          Most failing test ids `--failed` puts on one command line.
       test_runner.kind = 'auto'   [default]
           The runner kind of the project's test command: 'auto' (default) picks the
           first built-in kind that recognises the command (pytest, go test, cargo test

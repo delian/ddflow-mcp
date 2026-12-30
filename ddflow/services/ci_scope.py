@@ -57,6 +57,7 @@ class Plan:
     always: list[str] = field(default_factory=list)
     always_command: str = ""
     guard_tier: dict = field(default_factory=dict)  #: the tier's counts and cost (`ci.guards`)
+    first_s: float = 0.0  #: what the first checks cost (`ci.static_preflight`), of the run's time
     always_s: float = 0.0  #: what they (and the tree guards) cost; set once they ran
     #: the whole-tree checks run after the tests (`ci.tree_guards.Check`), each its own stage
     tree_checks: list = field(default_factory=list)
@@ -98,6 +99,8 @@ class Plan:
             )
             if self.deferred:
                 ev["deferred"] = True
+        if self.first_s:
+            ev["preflight_s"] = round(self.first_s, 1)
         if self.holds:
             ev["holds"] = self.holds
         if self.tree_checks:

@@ -183,6 +183,7 @@ def test_the_resources_payload_carries_the_level_the_signal_and_the_hint(
     from ddflow.api.reporting import hostview as HV
     from ddflow.surfaces.cli import main
 
+    monkeypatch.chdir(tmp_path)  # not the real project, where a command keeps its log
     monkeypatch.setattr(
         HV, "_PROBE_FACTORY", lambda repo, wt: FakeHostResources(Resources(disk_used_pct=94.0))
     )

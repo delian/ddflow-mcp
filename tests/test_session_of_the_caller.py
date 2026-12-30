@@ -5,18 +5,25 @@ latest conversation, of another harness."""
 from __future__ import annotations
 
 import importlib
+import json
+import shutil
+import subprocess
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from ddflow.api.knowledge.sessions import session_prompt
+from ddflow.api.setup import hooks_plugin
 from ddflow.infra.log import EventLog
 from ddflow.services import agentdetect
 from ddflow.services import compaction as CP
 from ddflow.services import forbidden as FB
+from ddflow.services import harnessreg as HR
 from ddflow.services import sessions as S
 from ddflow.services.lanes import launch as LN
 from ddflow.services.sessions import _record as SR
+from ddflow.services.swarm import projectplugin as PP
 
 #: the module; the package exports a function by that name
 HK = importlib.import_module("ddflow.api.setup.hooks")
@@ -267,3 +274,90 @@ def test_the_older_name_of_a_harnesss_variable_is_its_own_too(lane, monkeypatch,
 def test_the_id_the_caller_gives_still_wins(lane, monkeypatch):
     _says(monkeypatch, "coord-1")
     assert S.resolve(lane, "S-1") == ("S-1", "explicit")
+
+
+#: what each client puts into a shell call (read live: opencode 2.4.1 itself, Kilo 7.8.40 only
+#: through ddflow's project plugin), and the processes above it
+SHELL_ID = {
+    "opencode": ("OPENCODE_SESSION_ID", ["bash", "opencode-pty", "opencode"]),
+    "kilo": ("KILO_SESSION_ID", ["bash", ".kilo", "node", "kilo"]),
+}
+
+
+@pytest.mark.parametrize("harness", sorted(SHELL_ID))
+def test_an_opencode_style_caller_writes_to_its_own_conversation(lane, repo, monkeypatch, harness):
+    """B-opencode-kilo-no-session-variable: the lane's conversation is of the same harness."""
+    var, above = SHELL_ID[harness]
+    _under(monkeypatch, above)
+    lane.append("session.started", "h-ses_other", {"tool": "hook", "harness": harness})
+    monkeypatch.setenv(var, "ses_mine")
+    out = session_prompt(repo, "", "ship it", agent="lane-tick")
+    assert out.data["session"] == "h-ses_mine"
+    assert [e.subject for e in lane.read_all() if e.kind == "session.prompt"] == ["h-ses_mine"]
+
+
+@pytest.mark.parametrize("harness", sorted(SHELL_ID))
+def test_the_shells_variable_names_the_session_the_prompt_hook_opened(lane, monkeypatch, harness):
+    var, above = SHELL_ID[harness]
+    _under(monkeypatch, above)
+    cfg = SR._cfg_of(lane)
+    assert S.capture_prompt(lane, cfg, "ses_mine", "hello", tool=harness) == "recorded"
+    hooked = [e.subject for e in lane.read_all() if e.kind == "session.prompt"]
+    assert hooked == ["h-ses_mine"]  # `resolve` would name it from the variable alone
+    lane.append("session.started", "h-ses_other", {"tool": "hook", "harness": harness})
+    monkeypatch.setenv(var, "ses_mine")
+    assert S.resolve(lane) == ("h-ses_mine", "harness")
+
+
+@pytest.mark.parametrize("harness", sorted(SHELL_ID))
+@pytest.mark.parametrize(
+    "outer", [{}, {"CLAUDE_CODE_SESSION_ID": "coord-1"}], ids=["alone", "nested"]
+)
+def test_a_variable_the_mcp_server_never_sees_does_not_key_an_identity(harness, outer):
+    """The MCP server of the same session has no such variable: keyed by it, the shell would
+    not find what `ddflow_identify` recorded there."""
+    var, _above = SHELL_ID[harness]
+    assert var in HR.session_env_vars()
+    assert HR.session_fingerprint({**outer, var: "ses_mine"}) == HR.session_fingerprint(outer)
+
+
+PLUGIN_DRIVER = """
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const h = await mod.DdflowProjectHook({ directory: "/proj" });
+const out = { env: {} };
+if (h["shell.env"]) {
+  await h["shell.env"]({ cwd: "/proj", sessionID: "ses_mine" }, out);
+  await h["shell.env"]({ cwd: "/proj" }, out);
+}
+console.log(JSON.stringify(out.env));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node runs the plugin")
+@pytest.mark.parametrize(
+    "harness, env", [("kilo", {"KILO_SESSION_ID": "ses_mine"}), ("opencode", {})]
+)
+def test_the_installed_plugin_gives_a_shell_its_conversation_where_the_client_does_not(
+    repo, tmp_path, monkeypatch, harness, env
+):
+    """opencode sets its own variable; Kilo sets none, so the project plugin does."""
+    monkeypatch.setattr(PP, "missing_consent", lambda *a: "")
+    h = HR.get(harness)
+    assert hooks_plugin.apply(repo, h, "install").exit == 0
+    plugin = tmp_path / "plugin.mjs"
+    plugin.write_text(PP.path_for(repo, h.hooks.file).read_text())
+    driver = tmp_path / "run.mjs"
+    driver.write_text(PLUGIN_DRIVER)
+    got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
+                         timeout=60)  # fmt: skip
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == env
+
+
+def test_a_variable_the_plugin_sets_is_of_the_shell_only():
+    """The plugin reaches shell calls, never the MCP server: a descriptor that says otherwise
+    would key the two by different identities."""
+    h = HR.get("kilo")
+    with pytest.raises(HR.DescriptorError, match="shell_only"):
+        HR._validate_env(replace(h, env=replace(h.env, shell_only=False)), "kilo.toml")

@@ -4192,10 +4192,10 @@
 # ---
 # name: test_help[ddflow session end]
   '''
-  usage: ddflow session end [-h] [--summary SUMMARY] session
+  usage: ddflow session end [-h] [--summary SUMMARY] [session]
   
   positional arguments:
-    session
+    session            the session id; omitted: your latest open session
   
   options:
     -h, --help         show this help message and exit
@@ -4643,7 +4643,7 @@
 # ---
 # name: test_help[ddflow tests]
   '''
-  usage: ddflow tests [-h] [--item ITEM] [--base BASE] [--full] [--flakes]
+  usage: ddflow tests [-h] [--item ITEM] [--base BASE] [--full] [--flakes] [--run] [--failed] [--show SHOW] [--ids IDS]
   
   options:
     -h, --help   show this help message and exit
@@ -4653,6 +4653,11 @@
                  selected tests)
     --flakes     show the flake log instead: every test that failed and then passed on the same tree
                  through ddflow on this machine (.ddflow/local/flakes.jsonl)
+    --run        run the tests the change reaches (else the configured command) and print only the
+                 failures
+    --failed     rerun only the tests that failed in the last run, with their output
+    --show SHOW  a run id: print its stored failures and output, running nothing
+    --ids IDS    with --show: the test ids whose output to print, comma-separated
   
   '''
 # ---

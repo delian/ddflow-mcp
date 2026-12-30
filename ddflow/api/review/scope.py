@@ -257,6 +257,22 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
     return diff, how, why, _flagged_unchanged_delta(a, why)
 
 
+def _nothing_to_approve(a: dict[str, Any]) -> str:
+    """Why `--approval request` ends here, "" for any other call: a round that needs an approval has
+    filed its request by now, and whoever asks for one has not asked for a review (B3951094067)."""
+    if a.get("approval") != CN.REQUEST:
+        return ""
+    a["refusal_exit"] = O.NOTHING
+    kind = "".join(f" --{name}" for name in ("delta", "full") if a.get(name))
+    chunks = a.get("chunks") or []
+    for n in [chunks] if isinstance(chunks, str) else chunks:
+        kind += f" --chunk {n}"
+    return (
+        "no request was filed and nothing was reviewed: this round needs no approval. To run it: "
+        f"`ddflow review {a['item']} --gate {a['gate']}{kind}`"
+    )
+
+
 def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     """(kind, rounds done, forced reason, diff, how, why refused): what this call reviews
     and whether the round budget lets it. `locals_` is review()'s own arguments."""
@@ -290,6 +306,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
+    why = why or _nothing_to_approve(a)
     if why:
         return kind, done, forced, diff, how, why, None
     if not delta:
@@ -350,6 +367,7 @@ def _budget_on_grants(log, repo, cfg, st, it, a: dict[str, Any], used: int, say)
         log=log,
         agent=a.get("agent", ""),
         approval=a.get("approval", ""),
+        spent=a.get("spent"),
     )
     a["grant"] = grant.id if grant and forced else ""
     return why, forced
@@ -422,7 +440,18 @@ def _wants_delta(repo, cfg, it, a, say) -> bool:
 
 
 def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operator-gate args it needs past the cap
-    cfg, item, gate, done, force, reason, say, grant=None, log=None, agent="", approval=""
+    cfg,
+    item,
+    gate,
+    done,
+    force,
+    reason,
+    say,
+    grant=None,
+    log=None,
+    agent="",
+    approval="",
+    spent=None,
 ) -> tuple[str, str]:
     """(why this round is refused, "") or ("", the reason it was forced past the cap).
     ``done`` is every round used so far, full and delta (`_rounds_used`). ``grant`` is the
@@ -444,7 +473,12 @@ def _budget(  # noqa: PLR0913, PLR0917 -- the approval route threads the operato
         note = f"; agent: {reason.strip()}" if reason.strip() else ""
         return "", f"operator grant {grant.id}: {grant.reason}{note}"
     if force:
-        return _review_force(cfg, item, gate, done, cap, reason, say, log, agent, approval)
+        why, forced, use = _review_force(
+            cfg, item, gate, done, cap, reason, say, log, agent, approval
+        )
+        if use and spent is not None:
+            spent.append((approval, use))
+        return why, forced
     return _budget_refusal(item, gate, done, cap), ""
 
 
@@ -459,8 +493,9 @@ def _review_force(
     log,
     agent: str,
     approval: str,
-) -> tuple[str, str]:
-    """(why refused, forced reason) for `--force` past the review-round cap.
+) -> tuple[str, str, str]:
+    """(why refused, forced reason, the use of the approval this call spent) for `--force` past the
+    review-round cap. The round gives that use back when no reviewer replies.
 
     A person's `--force --reason` lifts the budget alone and is recorded; an agent's is the
     operator's act, so an agent needs a `review.force` approval bound to exactly this item
@@ -471,8 +506,8 @@ def _review_force(
     if not ID.agent_marker(agent):
         if reason.strip():
             say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
-            return "", reason.strip()
-        return '--force needs --reason "...": the exception is recorded.', ""
+            return "", reason.strip(), ""
+        return '--force needs --reason "...": the exception is recorded.', "", ""
     canon = Canon(
         verb="review.force",
         agent=log.agent_id,
@@ -487,5 +522,5 @@ def _review_force(
             f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap} on the "
             "operator approval."
         )
-        return "", f"operator approval {d.stamp['ask']}"
-    return d.message, ""
+        return "", f"operator approval {d.stamp['ask']}", d.use
+    return d.message, "", ""

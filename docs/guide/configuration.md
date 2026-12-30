@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1287 knobs across 110 sections, every one documented in place and listed, with its default
+1298 knobs across 111 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -209,8 +209,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=22078585f27a -->
-<details><summary>All 1287 knobs across 110 sections</summary>
+<!-- ddflow:begin README/knobs sha=fc211c3f4aa9 -->
+<details><summary>All 1298 knobs across 111 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -353,6 +353,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.guard_throttled_from` | `0.005` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
+| `ci.preflight` | `[]` |  |
 | `ci.tree_guards` | `["auto"]` |  |
 | `ci.tree_guards_command` | `"auto"` |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
@@ -1024,6 +1025,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `prompts.mcp_instructions` | `""` |  |
 | `prompts.agent_brief` | `""` |  |
 | `prompts.agent_report` | `""` |  |
+| `prompts.test_fallback` | `""` |  |
 | `pty_sup.enabled` | `true` |  |
 | `pty_sup.rows` | `50` |  |
 | `pty_sup.cols` | `200` |  |
@@ -1397,6 +1399,15 @@ README, so that a new knob never pushes the front door past its line limit.
 | `swarm.remote_detail_chars` | `200` |  |
 | `sync.notify` | `"relevant"` | `off` \| `relevant` \| `all` |
 | `sync.relevant_commits` | `1` |  |
+| `test.command` | `""` |  |
+| `test.whole_suite` | `"when-unselectable"` | `when-unselectable` \| `allow` \| `refuse` |
+| `test.max_failures` | `20` |  |
+| `test.line_chars` | `200` |  |
+| `test.tail_lines` | `30` |  |
+| `test.max_chars` | `4000` |  |
+| `test.keep_runs` | `10` |  |
+| `test.timeout_s` | `0` |  |
+| `test.rerun_max` | `100` |  |
 | `test_runner.kind` | `"auto"` | `auto` \| `pytest` \| `go` \| `cargo` \| `jest` \| `ctest` \| `junit` \| `custom` |
 | `test_runner.match` | `""` |  |
 | `test_runner.narrow_command` | `""` |  |

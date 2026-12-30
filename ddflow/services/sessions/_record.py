@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...adapters import fs as FS
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
@@ -243,6 +244,24 @@ def _open(log: EventLog, events: list, sid: str, *, model: str, tool: str) -> No
         log.append("session.started", sid, {**data, "resumed": True})
 
 
+def _of_the_caller(log: EventLog, events: list) -> tuple[str, str, bool]:
+    """(session, how it was found, whether it is open) of a caller that gave no id; "" = none."""
+    live = open_sessions(events, log.agent_id)
+    literal = (ENV.get("DDFLOW_SESSION_ID") or "").strip()
+    if literal and literal in live:
+        return literal, "harness", True
+    return of_the_caller(_cfg_of(log), events, live, ENV.snapshot())
+
+
+def to_end(log: EventLog, session_id: str = "") -> str:
+    """The session an end closes: the caller's id, else its own open session; "" when it has none
+    open (nothing is opened just to be closed)."""
+    if session_id.strip():
+        return session_id.strip()
+    sid, _how, is_open = _of_the_caller(log, view_events(log))
+    return sid if is_open else ""
+
+
 def resolve(
     log: EventLog, session_id: str = "", *, model: str = "", tool: str = "", opens: bool = True
 ) -> tuple[str, str]:
@@ -257,12 +276,7 @@ def resolve(
     if session_id.strip():
         return session_id.strip(), "explicit"
     events = view_events(log)  # inside `log_view`: only what was appended (`adopt` holds the lock)
-    live = open_sessions(events, log.agent_id)
-    literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
-    if literal and literal in live:
-        return literal, "harness"
-    environ = os.environ
-    sid, how, is_open = of_the_caller(_cfg_of(log), events, live, environ)
+    sid, how, is_open = _of_the_caller(log, events)
     if sid:
         if opens and not is_open:
             _open(log, events, sid, model=model, tool=tool)
@@ -273,7 +287,7 @@ def resolve(
         sid,
         {
             **start_data(_cfg_of(log), model=model),
-            "tool": tool or HR.detect(environ),
+            "tool": tool or HR.detect(ENV.snapshot()),
             "implicit": True,
         },
     )

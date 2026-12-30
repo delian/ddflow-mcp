@@ -734,6 +734,8 @@ earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what each agent gets, event by event. To add an agent see [`docs/ddflow/adding-a-harness.md`](docs/ddflow/adding-a-harness.md).
 <!-- ddflow:end README/agents -->
 
+A `ddflow session prompt` or `note` run without an id from an agent's shell goes to that shell's own conversation where the descriptor names a session variable (`[env] session_id`). opencode sets `OPENCODE_SESSION_ID` itself; Kilo sets none, so the project plugin from `ddflow hooks install --harness kilo` sets `KILO_SESSION_ID` (an older installed plugin needs that install again, after a person approves its new digest).
+
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
 <!-- ddflow:begin README/delegate sha=12094d93501e -->
@@ -804,7 +806,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=bb3474b47098 -->
+<!-- ddflow:begin README/tools sha=99bfc6f8e6c2 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -914,7 +916,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_review_triage` | standard | Triage ONE recorded finding: refuted (probe proves false) or confirmed (probe names fix/test). |
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
-| Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
+| Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: `run` the tests your change reaches; without it, list them and their command. |
 | Landing it | `ddflow_cleanup` | standard | Report worktrees and branches; apply removes the safe ones, force moves the rest to salvage. |
 | Landing it | `ddflow_merge` | core | Land an item's branch without ever switching a checkout's branch. |
 | Landing it | `ddflow_pr_status` | standard | Every item's pull request as last recorded — review, checks, target, rounds of changes and when it was last… |

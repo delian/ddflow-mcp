@@ -89,6 +89,13 @@ def lesson_origin(ls) -> Origin:
     return Origin(AGENT, ls.by)
 
 
+def lesson_title(row: dict) -> str:
+    """A lesson's title as a hit shows it. One that another replaced names that one: its rule must
+    not read as still in force."""
+    title, new = str(row.get("title") or ""), row.get("superseded_by")
+    return f"{title}  [superseded -> {new}]" if new else title
+
+
 def memory_origin(m) -> Origin:
     if "imported" in m.tags:
         return Origin(IMPORTED, m.by, m.source)

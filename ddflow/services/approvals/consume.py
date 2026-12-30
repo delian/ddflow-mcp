@@ -10,7 +10,7 @@ ask engine's record, and `engine.judge` re-verifies the answer's own proof.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ class Decision:
     #: What the effect event records: who approved, by which channel and level, the digest.
     stamp: dict[str, Any] = field(default_factory=dict)
     ask_id: str = ""
+    use: str = ""  #: the id of the use `spend` recorded, for `give_back`
 
 
 def _route_repo(log) -> Path | None:
@@ -203,7 +204,7 @@ def spend(
         now = clock.now_utc().timestamp() if now is None else now
         d = _judged(row, canon, ask_id, now=now, cfg=cfg)
         if d.ok:
-            log.append(
+            used = log.append(
                 "ask.consumed",
                 ask_id,
                 {
@@ -211,7 +212,29 @@ def spend(
                     **({"grade": d.stamp["grade"]} if "grade" in d.stamp else {}),
                 },
             )  # fmt: skip
+            d = replace(d, use=used.id)
+            _SPENT_HERE.add(used.id)
     return d
+
+
+#: The ids of the uses this process spent: it alone may give one back.
+_SPENT_HERE: set[str] = set()
+
+
+def give_back(log, ask_id: str, use: str, *, why: str) -> bool:
+    """Give back ``use`` (`Decision.use`) of ``ask_id``, spent by THIS process for an effect that
+    never happened, once it KNOWS that nothing happened. The use is spent first, so two runs never
+    share it and a killed one keeps it spent. What a wrong return could buy is bounded by the
+    approval's own digest (a review's holds the round's number). The approval's time to be used runs
+    on from its answer. False when that use is not there (given back already) or not this run's."""
+    with log_view(), log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
+        held = row["consumed"] if row is not None else []
+        if use not in _SPENT_HERE or not any(
+            (c["use"], c["by"]) == (use, log.agent_id) for c in held
+        ):
+            return False
+        log.append("ask.returned", ask_id, {"id": ask_id, "use": use, "why": why})
+    return True
 
 
 #: `--approval request`: the agent asks for the approval now (sites that must not file one on

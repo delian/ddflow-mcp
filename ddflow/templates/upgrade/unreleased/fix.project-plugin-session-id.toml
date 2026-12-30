@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "project-plugin-session-id"
+why = "A `ddflow session prompt` or `note` run without an id from opencode or Kilo in another lane's worktree could land in that lane's conversation (bug B-opencode-kilo-no-session-variable)."
+effect = "opencode's OPENCODE_SESSION_ID is read. Kilo sets no such variable, so ddflow's project plugin (template version 5) sets KILO_SESSION_ID in each shell command. The template changed, so its digest changed: a person approves it (`ddflow lanes approve project-plugin:<harness>`) and `ddflow hooks install --harness <id>` writes it; until then Kilo behaves as before."
+impact = "additive"

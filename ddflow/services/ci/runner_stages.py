@@ -21,11 +21,12 @@ from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from ..gates.pycache_warm import _warm_for_ci_tree
+from . import conditions as CD
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
-from .types import Result
+from .types import Check, Result
 
 
 @contextmanager
@@ -148,6 +149,7 @@ def _execute(
             "",
             0.0,
         )
+    CD.note(scope, tree)  # the load before anything runs, the warm-up included
     warmed = _warm_for_ci_tree(cfg, tree, stage_env(cfg), cmd)  # heads the run's output
     with (
         localize_hooks(tree, cfg, cmd, used, holding_suite=True)
@@ -208,6 +210,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
             suite_scope=unit,
         )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
+    CD.note(scope, tree, "hooks", p)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     more = selected or bool(_tree_checks(scope))
     if more:
@@ -296,6 +299,8 @@ def _run_in_turn(  # noqa: PLR0913, PLR0917
     p, spent = hooks
     before = p.output
     todo = _stages(scope)
+    if not todo:  # the first checks left nothing to run: the hooks' output is told once
+        p = replace(p, out="", err="")
     red = p if p.code else None  # the first stage that failed: a whole suite may have already
     dark = None  # the first that gave no answer
     red_id = "suite" if red is not None else ""  # which stage ``red`` is
@@ -309,6 +314,7 @@ def _run_in_turn(  # noqa: PLR0913, PLR0917
             left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
             p = _run_stage(cfg, tree, stage, cmd_, left, tick, holding_suite, env_extra, suite)
             spent += p.elapsed_s
+            CD.note(scope, tree, stage.id, p)
             p = _counted(stage, p, scope, cfg, tree)
         scope.ok[stage.id] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
@@ -420,16 +426,18 @@ def _verdict(red, dark, last):
     return red if red is last else replace(red, out=last.output or last.reason, err="")
 
 
-def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None):
+def run_tree_checks(
+    cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None, suite=None
+):
     """``(scope, last run, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
     runs, for a caller that has a tree and no selection. That caller is a merge, so these few files do
     not queue for test workers: a landing never waits for other agents' tests. ``scope.ok`` and ``scope.unran`` say how
-    each ended."""
+    each ended. ``suite`` is the plan of the scopes that contain them (default: the watcher)."""
     scope = CS.Plan("tree", "the whole-tree checks", tree_checks=list(checks))
     scope.unran = set()
     start = (CommandRun("ran", code=0), 0.0)
     p, before, _spent = _run_in_turn(
-        cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False
+        cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False, suite=suite
     )
     return scope, p, before + p.output
 
@@ -461,3 +469,13 @@ def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
         if later in scope.ok:
             said = "passed" if scope.ok[later] else "failed"
             scope.why += f"; {names[later]} {'gave no verdict' if later in unran else said}"
+
+
+def _stage_checks(scope) -> list[Check]:
+    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
+    guards and each whole-tree check."""
+    unran = getattr(scope, "unran", set())
+    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
+    counts = {"selected": len(scope.tests), "always": len(scope.always)}
+    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
+    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]

@@ -1649,6 +1649,9 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "events_committed": {},
+    "events_note": {},
+    "dirty_files": {},
     "refusal": {}
    },
    "additionalProperties": true

@@ -31,6 +31,14 @@ probe = "read clientInfo at the MCP initialize of the first supervised opencode 
 [[difference]]
 family = "opencode-process"
 kind = "descriptor"
+field = "env.plugin_export"
+verdict = "intended"
+values = { kilo = "true", opencode = "" }
+why = "opencode's shell tool sets OPENCODE_SESSION_ID itself; Kilo sets no session variable, so ddflow's project plugin sets KILO_SESSION_ID through `shell.env` (both read against a stand-in model, 2026-12-29)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
 field = "headless.dir_flag"
 verdict = "intended"
 values = { kilo = "--dir", opencode = "" }

@@ -50,7 +50,7 @@ _BOOKKEEPING = (
     "cadence.",
 )
 #: Of the `ask.` events only these are the lane's own: an answer is a person's or a rule's act.
-_ASKS = ("ask.requested", "ask.advised", "ask.consumed", "ask.withdrawn")
+_ASKS = ("ask.requested", "ask.advised", "ask.consumed", "ask.returned", "ask.withdrawn")
 
 
 @dataclass

@@ -32,6 +32,26 @@ def _text(blob) -> str:
     return blob.decode(errors="replace") if isinstance(blob, bytes) else (blob or "")
 
 
+#: The checkout this suite is of.
+CHECKOUT = Path(__file__).resolve().parents[1]
+
+
+def _project(repo: Path) -> Path:
+    """The absolute path of the project a command runs on. Not this checkout for a test every
+    selected ci runs (`ALWAYS = True`): there it reads the project's whole event log and local
+    settings, so its time and its answer follow the lanes; a help page took 43 s (B6abd7b8388)."""
+    root = Path(repo).resolve()
+    frame = sys._getframe(1) if root == CHECKOUT else None
+    while frame is not None:
+        if frame.f_globals.get("ALWAYS") is True:
+            raise AssertionError(
+                f"{frame.f_globals['__name__']} runs in every ci: give its command a project of its "
+                "own (the `repo` fixture), not this checkout"
+            )
+        frame = frame.f_back
+    return root
+
+
 def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     """Invoke the CLI as a real subprocess, as an agent would: in the repository under
     test. Anchoring the cwd there keeps a launch of the tree under test the explicit
@@ -39,7 +59,7 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     run it refuses when the caller stands inside the checkout family. `root` is one
     absolute path, used for both `--repo` and `cwd`, so a relative arg cannot make the
     child resolve `--repo` against the cwd we just moved it into."""
-    root = Path(repo).resolve()
+    root = _project(repo)
     who = ["--agent", agent] if agent else []
     p = _python(root, ["-m", "ddflow", "--repo", str(root), *who, *argv], " ".join(argv))
     return p.returncode, p.stdout, p.stderr
@@ -70,7 +90,7 @@ def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str
     whole CLI, 1.4 s of CPU, and setup that made 50 of them passed 420 s on a busy host
     (Btests-pipeline-one-process-per-gate). For setup steps; a command that IS the test runs in a
     process of its own."""
-    root = Path(repo).resolve()
+    root = _project(repo)
     argvs = [["--repo", str(root), *map(str, argv)] for argv in calls]
     said = "; ".join(" ".join(map(str, argv)) for argv in calls)
     p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
@@ -101,7 +121,7 @@ def run_cli_here(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str
     (its streams, its exit, what it imports) or that replaces a handler keeps `run_cli`."""
     from ddflow.surfaces import cli
 
-    root, parser = Path(repo).resolve(), _shared_parser()
+    root, parser = _project(repo), _shared_parser()
     words = ["--repo", str(root), *(["--agent", agent] if agent else []), *map(str, argv)]
     out, err = io.StringIO(), io.StringIO()
     with (
