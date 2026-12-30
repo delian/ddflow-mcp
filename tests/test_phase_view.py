@@ -245,11 +245,10 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
             "inputSchema": properties_schema(FS.member_props(tool)),
         }
 
-    listing = {e["name"]: e for e in FS.family_listing()}
-    assert "severity" in listing["ddflow_view"]["inputSchema"]["properties"], (
-        "the server's own list"
-    )
-    families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in listing.values())
+    listing = FS.family_listing()
+    view = next(e for e in listing if e["name"] == "ddflow_view")
+    assert "severity" in view["inputSchema"]["properties"], "not the list of a real server"
+    families = sum(len(json.dumps(e, separators=(",", ":")).encode()) for e in listing)
     singles = sum(len(json.dumps(flat(t), separators=(",", ":")).encode()) for t in HOT_SINGLES)
     # Main measured 59,047 before this action; 353 bytes covered its listing delta and slack.
     # Raised 59,400 -> 59,700 when main measured 59,624 (D-phase-view-budget-59700), and to 60,000
