@@ -140,13 +140,13 @@ def landing(repo: Path, ref: str = "main") -> str:
 
 
 def requires_no_check(repo: Path) -> None:
-    """The project lands an item whose ci or unit_tests never ran (`[merge].require_checks`), for a
+    """The project lands an item whose ci or unit_tests never ran (`[merge].checks`), for a
     test whose agent merges something to test another thing. An agent may not say so by a
     variable, so it is in the project's own file."""
     path = repo / ".ddflow" / "config.toml"
     text = path.read_text(encoding="utf-8")
-    text = re.sub(r"^require_checks *=.*\n", "", text, flags=re.MULTILINE)
-    line = "require_checks = []\n"
+    text = re.sub(r"^checks *=.*\n", "", text, flags=re.MULTILINE)
+    line = "checks = []\n"
     if re.search(r"^\[merge\]$", text, re.MULTILINE):
         text = re.sub(r"^\[merge\]\n", "[merge]\n" + line, text, count=1, flags=re.MULTILINE)
     else:

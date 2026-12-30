@@ -38,7 +38,7 @@ APPROVAL_SENSITIVE_KEYS = (
     "ci.wide_change_cut",  # what `merge` holds for the whole suite
     "ci.wide_change_paths",
     "gates.merge_blocked_by_failed",
-    "merge.require_checks",
+    "merge.checks",
     "merge.require_gates",
     "premerge.enabled",
 )

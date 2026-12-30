@@ -21,16 +21,16 @@ from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
-from ddflow.services.completion import owed_checks
+from ddflow.services import merge_force
 
 #: the real one, taken before tests/conftest.py replaces it for each test
-UNSETTLED_CHECKS = owed_checks.unsettled_checks
+UNSETTLED_CHECKS = merge_force.unsettled_checks
 PIPELINE = '["implement", "ci", "unit_tests", "merge"]'
 
 
 @pytest.fixture(autouse=True)
 def _the_shipped_default(monkeypatch):
-    monkeypatch.setattr(owed_checks, "unsettled_checks", UNSETTLED_CHECKS)
+    monkeypatch.setattr(merge_force, "unsettled_checks", UNSETTLED_CHECKS)
     monkeypatch.setattr(_cli_helpers, "LANDS_UNCHECKED", False)
 
 
@@ -98,21 +98,21 @@ def test_a_check_that_ran_lands(repo, outcome):
 
 
 def test_a_project_can_require_no_check(repo):
-    _setup(repo, merge="require_checks = []")
+    _setup(repo, merge="checks = []")
     _record(repo, unit_tests="failed")
     code, said = _merge(repo)
     assert code == 0 and _landed(repo), said
 
 
 def test_the_helper_for_other_tests_replaces_what_the_project_says(repo):
-    _setup(repo, merge='require_checks = ["ci"]\nrequire_gates = "warn"')
+    _setup(repo, merge='checks = ["ci"]\nrequire_gates = "warn"')
     requires_no_check(repo)
     requires_no_check(repo)
-    assert Config.load(repo).merge.require_checks == []
+    assert Config.load(repo).merge.checks == []
 
 
 def test_a_check_left_out_of_the_list_is_not_required(repo):
-    _setup(repo, merge='require_checks = ["unit_tests"]')
+    _setup(repo, merge='checks = ["unit_tests"]')
     _record(repo, unit_tests="passed")
     code, said = _merge(repo)
     assert code == 0 and _landed(repo), said

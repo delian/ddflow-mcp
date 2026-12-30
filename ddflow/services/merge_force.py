@@ -1,6 +1,6 @@
 """What `merge` does about gates that are not settled (DX-merge-force-flag).
 
-A check of the item's pipeline (`[merge].require_checks`: ci, unit_tests) that failed, could not run
+A check of the item's pipeline (`[merge].checks`: ci, unit_tests) that failed, could not run
 or never ran refuses the merge (D-merge-refuses-unrun-checks) unless a person approves it. A FAILED
 ci never gets here: `[gates].merge_blocked_by_failed` refuses it, and nothing overrides that.
 
@@ -23,7 +23,6 @@ from . import gates as G
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
-from .completion import owed_checks as OW
 
 VERB = "merge.force"
 #: The merge gate is the one this very merge records, so it is never "unmet" by the merge.
@@ -89,7 +88,7 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
         for g in v.unmet_gates
         if g != _SELF and GA.person_only(it, g, cfg)
     }
-    owed = OW.unsettled_checks(st, cfg, item, repo, cfg.merge.require_checks, cache=memo)
+    owed = unsettled_checks(st, cfg, item, repo, cfg.merge.checks, cache=memo)
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,
@@ -99,6 +98,25 @@ def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessm
         why=why_not_accepted(it, person_only, cfg),
         states=gate_states(it, [*unmet, *owed]),
     )
+
+
+def unsettled_checks(
+    state: Any,
+    cfg: Any,
+    item_id: str,
+    repo: Path,
+    checks: Any,
+    *,
+    cache: dict | None = None,
+) -> list[str]:
+    """Which of the gates ``checks`` ``item_id`` still owes, by the rule `CM.verdict` has for a
+    required gate: the actual diff picks the pipeline, and a chore's recorded skip, an accepted
+    baseline-red partial and a partial the scheduled whole-suite run settles are not owed."""
+    it = state.items[item_id]
+    paths = CM.changed_paths(repo, it, cache=cache)
+    s = G.status(state, cfg, item_id, G.load_gates(repo, cfg), diff=lambda: paths, repo=repo)
+    excused, _chore, _why = CM.CO.judge(state, cfg, it, paths)
+    return CM._unsettled(cfg, it, excused, s, checks, state)
 
 
 def why_not_accepted(it: Any, gates: Any, cfg: Any = None) -> dict[str, str]:
@@ -171,7 +189,7 @@ def _blocked(item: str, a: Assessment, override: str) -> str:
     return (
         f"cannot merge {item}: {said}. Landing it can turn the base red. Run {runs}, fix what "
         f"fails, then merge. If a check cannot run, override with {override}; a result recorded "
-        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([merge].require_checks names the checks; "
+        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([merge].checks names the checks; "
         f"an empty list turns this off.)"
     )
 

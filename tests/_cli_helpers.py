@@ -52,7 +52,7 @@ def _project(repo: Path) -> Path:
     return root
 
 
-#: Whether a person's landing here needs no result of its ci and unit_tests (`[merge].require_checks`),
+#: Whether a person's landing here needs no result of its ci and unit_tests (`[merge].checks`),
 #: as in the test's own process (tests/conftest.py). tests/test_merge_unrun_checks.py sets it False.
 LANDS_UNCHECKED = True
 _LANDING = {"merge", "queue"}
@@ -67,7 +67,7 @@ def _landing_env(argv: list[str], agent: str = "") -> contextlib.AbstractContext
     marked = agent or any(os.environ.get(v) for v in ("DDFLOW_AGENT", *HARNESS_MARKERS))
     if marked or "--agent" in argv or not LANDS_UNCHECKED or not _LANDING & set(argv):
         return contextlib.nullcontext()
-    return mock.patch.dict(os.environ, {"DDFLOW_MERGE_REQUIRE_CHECKS": ""})
+    return mock.patch.dict(os.environ, {"DDFLOW_MERGE_CHECKS": ""})
 
 
 def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:

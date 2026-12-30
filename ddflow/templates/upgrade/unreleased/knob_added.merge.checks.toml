@@ -3,7 +3,7 @@
 
 [[change]]
 kind = "knob_added"
-key = "merge.require_checks"
+key = "merge.checks"
 new = "[\"ci\", \"unit_tests\"]"
 why = "ddflow merge landed items whose unit_tests had failed, or whose ci could not run or never ran."
 effect = "A merge is refused when a check the item's pipeline includes failed, is unavailable or never ran. Run it, or let the operator approve that merge. An empty list restores the old behaviour, a warning. Recording a failed ci as unavailable or partial is no longer named as a way past it."

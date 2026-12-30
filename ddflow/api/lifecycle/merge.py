@@ -81,7 +81,7 @@ def _override(
     repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str, rerun=()
 ):
     """(assessment, stamp, pending, refusal): a configuration problem refuses first, then what
-    `[merge].require_gates` and `[merge].require_checks` make of the unsettled gates. ``rerun``:
+    `[merge].require_gates` and `[merge].checks` make of the unsettled gates. ``rerun``:
     the checks whose record need not say they ran.
     An agent's approval is only VALIDATED here (`MF.authorise` checks it without spending);
     ``pending`` names the id to spend via `MF.spend` once the git landing has landed, so a
@@ -285,7 +285,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # opening a request past them. An agent's approval is only checked here; the non-PR path
     # spends it after the git landing below actually landed.
     # The merge queue ran its checks itself; a branch that has landed already is only recorded.
-    ran = cfg.merge.require_checks if stranded else SH.rerun_gates(rechecked)
+    ran = cfg.merge.checks if stranded else SH.rerun_gates(rechecked)
     gates, forced_by, pending_approval, over = _override(
         repo, cfg, log, st, item, force, approval, agent, ran
     )

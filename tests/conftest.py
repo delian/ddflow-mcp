@@ -253,13 +253,13 @@ def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _a_merge_requires_no_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``[merge].require_checks`` (default ci, unit_tests) refuses a merge whose checks never ran;
+    """``[merge].checks`` (default ci, unit_tests) refuses a merge whose checks never ran;
     a test about landing something else would have to record both first. So no item owes one in
     this process; `run_cli` says the same to a person's landing (`_cli_helpers.LANDS_UNCHECKED`).
     A FAILED ci refuses here too. tests/test_merge_unrun_checks.py turns both back on."""
-    from ddflow.services.completion import owed_checks
+    from ddflow.services import merge_force
 
-    monkeypatch.setattr(owed_checks, "unsettled_checks", lambda *_a, **_k: [])
+    monkeypatch.setattr(merge_force, "unsettled_checks", lambda *_a, **_k: [])
 
 
 @pytest.fixture(autouse=True)
