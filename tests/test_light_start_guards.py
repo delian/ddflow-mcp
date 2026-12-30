@@ -164,6 +164,16 @@ MAY_DIFFER = {
     "ddflow.api.upgrade_live:_FACTORY": "what `upgrade` rewrites names with",
     "ddflow.infra.store._foldseed:_SEEDS": "this process's own fold, by address",
 }
+#: The registries other modules fill and a reader asks. (A registry of a module that only the whole
+#: process loads has no reader here: whoever reads it imports it.)
+READER_NEEDS = (
+    "ddflow.api.records:KINDS",
+    "ddflow.core.defs:DEF_KINDS.table",
+    "ddflow.core.participation:DECLARED",
+    "ddflow.core.provenance:TABLE_KIND",
+)
+#: What only the console script's own start loads.
+ENTRY = {f"ddflow.surfaces.{name}" for name in ("startup", "light_run", "light_act")}
 READS = {
     "list": ["list", "task"],
     "search": ["search", "heron"],
@@ -181,7 +191,15 @@ def test_a_light_command_holds_every_registration_its_modules_have_in_a_whole_pr
         assert was_light is (kind == "light")
     light, whole = held["light"], held["whole"]
     assert "ddflow.core.participation:DECLARED" in light and len(light) > 500
-    differ = {k: (v, whole[k]) for k, v in light.items() if k in whole and v != whole[k]}
+    for needed in READER_NEEDS:
+        assert light.get(needed), f"{needed}: not there at all"
+    loaded = {key.partition(":")[0] for key in light} - ENTRY
+    ours, theirs = (
+        {k: v for k, v in held.items() if k.partition(":")[0] in loaded} for held in (light, whole)
+    )
+    differ = {
+        k: (ours.get(k), theirs.get(k)) for k in ours | theirs if ours.get(k) != theirs.get(k)
+    }
     assert set(differ) <= set(MAY_DIFFER), {k: v for k, v in differ.items() if k not in MAY_DIFFER}
 
 
@@ -223,6 +241,17 @@ def test_what_needs_the_whole_api_gets_it(proj, argv):
     light, whole = _py(START, argv, proj, SAYS), _py(WHOLE, argv, proj)
     assert (light.returncode, light.stdout) == (whole.returncode, whole.stdout)
     assert "@@light=True" not in light.stderr
+
+
+def test_what_a_command_said_before_it_started_over_is_said_once(proj):
+    """Its temp folder cannot be made: that is said before the command finds out what it needs."""
+    (proj / "taken").write_text("a file, no folder")
+    code, _out, err = run_cli(proj, "config", "tmp.root", str(proj / "taken" / "tmp"))
+    assert code == 0, err
+    for argv in (["list", "decision"], ["list", "task"]):
+        light, whole = _py(START, argv, proj), _py(WHOLE, argv, proj)
+        assert "without the project temp folder" in whole.stderr, whole.stderr
+        assert (light.stdout, light.stderr) == (whole.stdout, whole.stderr)
 
 
 @pytest.mark.parametrize("argv", READS.values(), ids=READS)
