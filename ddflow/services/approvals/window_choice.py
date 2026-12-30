@@ -42,6 +42,9 @@ ALLOWS = {
     "pins_snapshot": "re-record a snapshot of expected behaviour, for a small change inside the "
     "item's own files",
     "pins_regenerate": "re-record a generated file you listed, once for an item",
+    "review_delta_triaged": "run one more review of only what changed since the last one, when the "
+    "review rounds are used up, every finding has a verdict and each confirmed one has a later commit "
+    "(at most {delta_rounds} for an item and gate, never a pass; you are told of each)",
 }
 #: The layers above the committed file the choice is written to: a value from one of them wins.
 _ABOVE_FILE = ("local", "env")
@@ -61,9 +64,10 @@ def description(cfg: Config) -> str:
     on = [r for r in rules if r in PO.RULES and PO.RULES[r].verb in cfg.approvals.standing_verbs]
     if not on:
         return "Approve this command. Nothing more: this project's settings switch every rule off."
+    runs = cfg.approvals.policy_unavailable_runs
+    rounds = cfg.approvals.policy_review_delta_rounds
     acts = "; ".join(
-        f"{ALLOWS[r].format(runs=cfg.approvals.policy_unavailable_runs)} ({PO.RULES[r].verb})"
-        for r in on
+        f"{ALLOWS[r].format(runs=runs, delta_rounds=rounds)} ({PO.RULES[r].verb})" for r in on
     )
     hours = _after(cfg, "standing_window_s", WINDOW_CHOICE_HOURS * 3600) / 3600
     held = cfg.sources.get("approvals.policy", "")

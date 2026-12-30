@@ -37,6 +37,7 @@ from ..gates.defs import required_gates
 from ..gates.failed_gate import skipped_after_failure
 from . import question as Q
 from . import request as R
+from . import review_delta as RDL
 from . import sites
 from .canon import Canon
 
@@ -202,6 +203,24 @@ def _snapshot_facts(it, canon: Canon, cfg: Config, reason: str, facts: dict | No
     return ""
 
 
+#: The rule for one more delta round. Its conditions are in `review_delta`, bound when they are asked:
+#: that module reads the gates, which import this one.
+REVIEW_DELTA_RULE_ID = "review_delta_triaged"
+REVIEW_VERB = "review.force"
+
+
+def _rounds_spent(it, gate: str, cfg: Config) -> bool:
+    return RDL.budget_spent(it, gate, cfg)
+
+
+def _review_record(state, it, canon: Canon, cfg: Config, reason: str) -> str:
+    return RDL.record_problem(state, it, canon, cfg, reason)
+
+
+def _review_round(it, canon: Canon, cfg: Config, reason: str, facts: dict | None) -> str:
+    return RDL.round_problem(it, canon, cfg, reason, facts)
+
+
 def _acting_item(state, canon: Canon, cfg: Config):
     """The ONE work item the acting agent holds a live lease on (None for none or several):
     the item whose use of a pins rule is counted. A rule answers an agent that is working an item,
@@ -268,6 +287,17 @@ RULES: dict[str, Rule] = {
             "regenerate one generated pin recipe on the operator's allowlist, once per recipe "
             "and work item, inside the standing window",
             _generated_recipe,
+        ),
+        Rule(
+            REVIEW_DELTA_RULE_ID,
+            REVIEW_VERB,
+            "run one more DELTA review round of a gate whose rounds are used up, when every finding "
+            "has a verdict and a later commit changed the file of each confirmed one, inside the "
+            "standing window; never a pass; notifies",
+            _rounds_spent,
+            verify=_review_record,
+            verify_facts=_review_round,
+            notify=True,
         ),
     )
 }
