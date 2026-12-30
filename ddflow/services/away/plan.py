@@ -16,6 +16,7 @@ from . import times as TM
 from . import window as AW
 
 PROFILES = ("conservative", "standard")
+ONCE = "once"  #: no repeat, whatever `[away].days` says
 
 
 class PlanError(ValueError):
@@ -84,7 +85,7 @@ def build(
     profile: str = "",
 ) -> dict[str, Any]:
     """The plan of a window from ``start`` (HH:MM; "" = now) until ``until`` (HH:MM) or for ``hours``,
-    on ``days`` (`daily`, `mon,tue`; "" = once). What is not given is `[away]`'s."""
+    on ``days`` (`daily`, `mon,tue`, or `once`). What is not given is `[away]`'s."""
     start = start or cfg.away.start
     until = until or ("" if hours is not None else cfg.away.until)
     if bool(until) == (hours is not None):
@@ -95,7 +96,8 @@ def build(
     opens = _clock("the start", start) if start else None
     ends = _clock("the end", until) if until else None
     repeat = None
-    if days := days or ",".join(cfg.away.days):
+    days = days or ",".join(cfg.away.days)
+    if days and days.strip().lower() != ONCE:
         begins, finish, repeat = _nights(cfg, now, opens, ends, days, zone)
         repeat |= {"from": start, "until": until}
     else:

@@ -4,7 +4,8 @@ While you sleep, an agent that needs your approval waits. An **away window** let
 things without you, from a start to an end you choose. You open it with one answer in chat. It ends by
 itself, and `ddflow away end` ends it at once.
 
-It is off until you switch it on, and nothing an agent writes can open it.
+It is off until you switch it on. No command or setting an agent has opens it; what an agent with
+write access to your files could still do is under [Limits](#limits-stated-plainly).
 
 ## Use it
 
@@ -52,12 +53,18 @@ run, a high-risk (T3) command, an install, a push, publishing, a stress test. Th
 ## Times
 
 Times are in your zone, and the question and every report name it. When the clocks change, a time that
-is missing or comes twice is read so that the window never starts early or ends late. A window may last
+is missing or comes twice is read so that the window never starts early or ends late; one that lies
+wholly inside that hour does not open that night. A window may last
 at most 72 hours; `max_hours` lowers that. Lowering a limit also applies to a window already open;
 raising one adds nothing to it.
 
 A new window replaces the one before it for good: if you repeat a window every night and then open
-another, ask for the nightly one again afterwards.
+another, ask for the nightly one again afterwards. If you set `[away].days`, `--days once` still asks
+for a single window.
+
+The 24-hour [standing window](approvals.md#standing-rules-off-by-default-but-one) of a chat approval is
+separate. If both are open, each allows what it says with its own limits, and `ddflow away end` ends
+only the away window.
 
 ## Limits, stated plainly
 

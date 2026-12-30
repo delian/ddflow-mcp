@@ -127,6 +127,7 @@ def test_the_tool_answers_as_the_command_does(proj):
     assert got.exit == 0 and got.data["plan"]["profile"] == "conservative"
     assert AWAY.away(proj, "open", length="8h", agent="bot").exit == REFUSED
     assert AWAY.away(proj, "status", agent="bot").data["open"] is False
+    assert AWAY.away(proj, "opem", agent="bot").exit == 1, "a typing mistake is no status"
 
 
 # --- the pins door ---------------------------------------------------------------------------------

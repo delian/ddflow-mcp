@@ -15,11 +15,11 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import tzinfo
+from datetime import timedelta, tzinfo
 from typing import Any
 
 from ...config import Config
-from ...config_sections.away import HOURS_CEILING
+from ...config_sections.away import DAYS_CEILING, HOURS_CEILING
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, PENDING, asks_of, status
 from ...core.handlers.away import CLOSED, OPENED, away_of
@@ -44,6 +44,7 @@ ARMABLE = {
     "complete_unavailable": "complete.force",
 }
 _KEY = "away:"
+_RETRY_S = timedelta(minutes=10).total_seconds()
 _SHAPE = {"v", "asked", "zone", "profile", "start", "end", "rules", "repeat"}
 _NIGHTS = {"days", "from", "until", "last"}
 
@@ -104,7 +105,7 @@ def _rules_problem(rules: Any) -> str:
     return ""
 
 
-def _nights_problem(rep: Any, start: float, zone: tzinfo, cfg: Config) -> str:
+def _nights_problem(rep: Any, start: float, zone: tzinfo, most: int) -> str:
     if rep is None:
         return ""
     if set(rep) != _NIGHTS or rep["days"] != TM.day_names(",".join(rep["days"])):
@@ -112,14 +113,13 @@ def _nights_problem(rep: Any, start: float, zone: tzinfo, cfg: Config) -> str:
     if not (TM.clock_time(rep["from"]) and TM.clock_time(rep["until"])):
         return "its nights have no clock times"
     nights = (clock.parse_date(rep["last"]) - TM.day_of(start, zone)).days
-    if not 0 <= nights <= cfg.away.repeat_max_days:
-        return f"it repeats for more than [away].repeat_max_days = {cfg.away.repeat_max_days} days"
+    if not 0 <= nights <= most:
+        return f"it repeats for more than [away].repeat_max_days = {most} days"
     return ""
 
 
-def plan_problem(plan: Any, cfg: Config) -> str:
-    """Why ``plan`` is none ddflow would open, or "". Asked when it is built and at every use, so a
-    plan written by hand and a limit tightened since are both caught."""
+def _shape_problem(plan: Any, longest: float, days: int) -> str:
+    """Why ``plan`` is none ddflow builds under these two limits (seconds, days), or ""."""
     try:
         if set(plan) != _SHAPE or plan["v"] != 1:
             return "it is not a plan this ddflow writes"
@@ -127,14 +127,20 @@ def plan_problem(plan: Any, cfg: Config) -> str:
         start, end = (clock.parse_ts(plan[k], naive="refuse").timestamp() for k in ("start", "end"))
         if not start < end:
             return "it ends before it starts"
-        if end - start > limit_s(cfg):
+        if end - start > longest:
             return (
-                f"it is longer than {limit_s(cfg) / TM.HOUR_S:g} h: [away].max_hours, "
+                f"it is longer than {longest / TM.HOUR_S:g} h: [away].max_hours, "
                 f"at most {HOURS_CEILING}"
             )
-        return _rules_problem(plan["rules"]) or _nights_problem(plan["repeat"], start, zone, cfg)
+        return _rules_problem(plan["rules"]) or _nights_problem(plan["repeat"], start, zone, days)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         return f"it cannot be read ({type(exc).__name__}: {exc})"
+
+
+def plan_problem(plan: Any, cfg: Config) -> str:
+    """Why ``plan`` is none ddflow would open, or "". Asked when it is built and at every use, so a
+    plan written by hand and a limit tightened since are both caught."""
+    return _shape_problem(plan, limit_s(cfg), cfg.away.repeat_max_days)
 
 
 def nights_text(rep: dict[str, Any]) -> str:
@@ -183,8 +189,9 @@ def plan_of(row: dict[str, Any]) -> Any:
 
 
 def _same_window(old: Any, new: dict[str, Any], now: float) -> bool:
-    """Is ``new`` what ``old`` already asks for? Two that start at once differ by the seconds between
-    the calls, and then agree on their end or on their length."""
+    """Is ``new`` what ``old`` already asks for? Two that start at once differ by the time between the
+    calls: they agree on their end, or a retry minutes later on their length. Later than that "8 h
+    from now" is another window, and the old question would open one that is half over."""
     if not isinstance(old, dict) or set(old) != _SHAPE:
         return False
     if any(old[k] != new[k] for k in _SHAPE - {"asked", "start", "end"}):
@@ -193,7 +200,8 @@ def _same_window(old: Any, new: dict[str, Any], now: float) -> bool:
     if begins[0] == begins[1]:
         return ends[0] == ends[1]
     lengths = [e - b for b, e in zip(begins, ends, strict=True)]
-    return max(begins) <= now and (ends[0] == ends[1] or lengths[0] == lengths[1])
+    retry = lengths[0] == lengths[1] and begins[1] - begins[0] <= _RETRY_S
+    return max(begins) <= now and (ends[0] == ends[1] or retry)
 
 
 def ask(log, cfg: Config, plan: dict[str, Any], *, now: float) -> Q.Filed:
@@ -345,11 +353,13 @@ def close(log, *, why: str = "") -> None:
     log.append(CLOSED, "away", {"by": log.agent_id, "why": Q.flat(why)})
 
 
-def _over(state, cfg: Config, ask_id: str, now: float) -> bool:
-    """Is the window ``ask_id`` asked for past its last end? Its transcript may be gone by then."""
+def _over(state, ask_id: str, now: float) -> bool:
+    """Is the window ``ask_id`` asked for past its last end? Its transcript may be gone by then, and the
+    limits it was opened under may have been lowered since: neither matters any more."""
     row = asks_of(state).get(ask_id)
     plan = plan_of(row) if row is not None else None
-    return plan is not None and not plan_problem(plan, cfg) and span(plan, now) is None
+    readable = not _shape_problem(plan, HOURS_CEILING * TM.HOUR_S, DAYS_CEILING)
+    return readable and span(plan, now) is None
 
 
 def _rejected(state, cfg: Config, now: float) -> list[str]:
@@ -357,9 +367,9 @@ def _rejected(state, cfg: Config, now: float) -> list[str]:
     out = []
     ended = _closed_at(state, math.inf)
     for r in away_of(state)["opened"]:
-        if clock.epoch(r["at"]) <= ended or _over(state, cfg, r["ask"], now):
+        if clock.epoch(r["at"]) <= ended or _over(state, r["ask"], now):
             continue
-        if isinstance(found := _window(state, cfg, r["ask"], 0.0), str):
+        if isinstance(found := _window(state, cfg, r["ask"], ended), str):
             out.append(
                 f"an away window recorded by {r['agent']} is ignored: {found} (written by hand?)"
             )

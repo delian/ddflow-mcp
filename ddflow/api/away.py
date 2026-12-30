@@ -156,4 +156,6 @@ def away(repo: Path, op: str = "status", *, agent: str = "", **a: Any) -> O.Outc
         return away_open(repo, approval=a.get("approval") or "", agent=agent, **words)
     if op == "end":
         return away_end(repo, why=a.get("why") or "", agent=agent)
+    if op != "status":
+        return O.failed(KIND, f"no such action {op!r}: plan, open, end or status")
     return away_status(repo, agent=agent)

@@ -10,6 +10,8 @@ from ._docs import declare, int_at_least, int_between, knob
 
 #: No setting makes a window longer than this many hours (the operator, Q7bbd6dce2d).
 HOURS_CEILING = 72
+#: Nor lets one repeat for longer than this many days.
+DAYS_CEILING = 366
 
 
 @declare("away")
@@ -60,7 +62,7 @@ class AwayConfig:
     )
     days: list[str] = knob(
         factory=list,
-        doc="The days a window repeats on if `--days` is not given: mon to sun, or daily (default none: a window opens once).",
+        doc="The days a window repeats on if `--days` is not given: mon to sun, or daily (default none: a window opens once); `--days once` asks for a single one all the same.",
     )
     max_hours: int = knob(
         HOURS_CEILING,
@@ -69,6 +71,6 @@ class AwayConfig:
     )
     repeat_max_days: int = knob(
         30,
-        check=int_between(0, 366),
+        check=int_between(0, DAYS_CEILING),
         doc="How many days after it was asked for a repeated window may still start (default 30). The question names that last day.",
     )

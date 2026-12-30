@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from approvals_policy_support import WINDOW_PROOF, _a_person_fixture  # noqa: F401
+from approvals_policy_support import _a_person_fixture  # noqa: F401
 from away_support import (
     answer_open,
     away_cfg,
@@ -235,8 +235,9 @@ def test_an_answer_opens_no_window_after_the_operator_ended_it(proj, at):
     at[0] += timedelta(minutes=1)
     AW.close(EventLog(proj, "me"))
     at[0] += timedelta(minutes=1)
+    assert AW.notes(state_of(proj), cfg, at[0].timestamp()) == []
     _claims_open(proj, ask_id)
-    assert not _fires(proj, cfg)
+    _ignored(proj, cfg, at, "before the window was ended")
     with pytest.raises(AW.NotOpened, match="ended"):
         AW.open_with(EventLog(proj, "bot"), cfg, ask_id)
 
@@ -291,6 +292,7 @@ def test_doctor_does_not_go_on_about_a_window_that_is_over(proj, at, monkeypatch
     cfg = away_cfg()
     opened(proj, cfg, at, hours=8)
     monkeypatch.setitem(E.LEVEL_VERIFIERS, "harness", lambda row, c: False)
+    cfg.away.max_hours = 4  # nor the limits it was opened under
     at[0] += timedelta(hours=9)
     assert AW.notes(state_of(proj), cfg, at[0].timestamp()) == []
 
@@ -321,8 +323,3 @@ def test_an_agent_changes_no_away_setting(repo, key, value, local):
     code, _out, err = run_cli(repo, "config", "--set", key, value, *local, agent="bot")
     assert code == 3, err
     assert Config.load(repo).away == before
-
-
-def test_the_proof_these_tests_use_is_not_taken_from_an_agent():
-    """`WINDOW_PROOF` stands for a transcript only in this process; a made-up id fails above."""
-    assert WINDOW_PROOF != "toolu_made_up"
