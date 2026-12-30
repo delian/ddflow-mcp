@@ -807,7 +807,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=a102ff90a6af -->
+<!-- ddflow:begin README/tools sha=c922dc41e11c -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -896,7 +896,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_stop` | standard | Run before ending for ANY reason: tokens running out, compaction, end of turn, a person's stop. |
 | Doing the work | `ddflow_unblock` | standard | Release a BLOCKED item -- and every blocked item beneath it -- back into the queue, so `next` can offer them… |
 | Doing the work | `ddflow_wait` | core | Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. |
-| Doing the work | `ddflow_away` | all | Operator's away window. |
+| Doing the work | `ddflow_away` | all | Operator's away window, opened by their answer. |
 | Doing the work | `ddflow_checkpoint` | standard | Commit .ddflow/events (and the blobs they name) and nothing else, without finishing an item. |
 | Doing the work | `ddflow_dispatch` | all | Return the bounded, actor-neutral dispatch@2 action stream: recover, complete, resume, verify… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
