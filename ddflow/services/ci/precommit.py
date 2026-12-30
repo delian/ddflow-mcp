@@ -185,6 +185,8 @@ _VALUED = frozenset(
 )
 _CHECK = re.compile(r"^\S.*\.{3,}.*(?:Passed|Failed|Skipped)\s*$")
 _ID = re.compile(r"^- hook id: (\S+)\s*$")
+#: A hook of the config that always prints its output.
+_LOUD = re.compile(r"^\s*(?:-\s+)?verbose:\s*true\b", re.I)
 _SECONDS = re.compile(r"^- duration: ([\d.]+)s\s*$")
 
 
@@ -235,22 +237,42 @@ def _blocks(output: str) -> Iterator[list[str]]:
     yield block
 
 
-def _read_verbose(output: str) -> tuple[str, dict[str, float]]:
-    """The output of `pre-commit run --verbose` as it is without the option (a check that passed
-    prints its line only), and the seconds of each check by its id."""
+def _loud_hook_ids(tree: Path) -> frozenset[str]:
+    """The hooks whose config says `verbose: true`: pre-commit always prints what they say."""
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    loud = [body for body in _hook_blocks(lines) if any(_LOUD.match(ln) for ln in body)]
+    return frozenset(m["id"] for body in loud for ln in body if (m := _HOOK_ID.match(ln)))
+
+
+def _read_verbose(output: str, loud: frozenset[str] = frozenset()) -> tuple[str, dict[str, float]]:
+    """The output of `pre-commit run --verbose` as it is without the option, and the seconds of each
+    check by its id. Without it a check that passed prints its line only, and one that failed no
+    duration; a ``loud`` one always prints all."""
     told, seconds = [], {}
     for block in _blocks(output):
-        head = [m for m in (_ID.match(block[1]) if len(block) > 1 else None,) if m]
-        took = _SECONDS.match(block[2]) if head and len(block) > 2 else None  # noqa: PLR2004
-        if head and took:
-            seconds[head[0][1]] = seconds.get(head[0][1], 0.0) + float(took[1])
-        failed = not head or block[0].rstrip().endswith("Failed")
-        told += block if failed else block[:1]
+        ident = _ID.match(block[1]) if len(block) > 1 else None
+        if ident is None:  # what stood before the first check
+            told += block
+            continue
+        quiet = [line for line in block if not _SECONDS.match(line)]
+        if len(quiet) < len(block):
+            took = next(m for line in block if (m := _SECONDS.match(line)))
+            seconds[ident[1]] = seconds.get(ident[1], 0.0) + float(took[1])
+        if ident[1] in loud:
+            told += block
+        else:
+            told += quiet if block[0].rstrip().endswith("Failed") else block[:1]
     return "".join(told), seconds
 
 
 def _run_steps(
-    command: str, budget_s: int, one: Callable[[_Step, int], CommandRun]
+    command: str,
+    budget_s: int,
+    one: Callable[[_Step, int], CommandRun],
+    loud: frozenset[str] = frozenset(),
 ) -> tuple[CommandRun, dict[str, float]]:
     """``command`` step by step within ``budget_s`` seconds, each run by ``one``: the last that ran,
     with the output and the seconds of all, and what each check took."""
@@ -261,7 +283,7 @@ def _run_steps(
     for step in todo:
         verbose = replace(step, command=f"{step.command} --verbose")
         got = one(verbose, max(1, int(budget_s - spent)))
-        told, took = _read_verbose(got.out)
+        told, took = _read_verbose(got.out, loud)
         for check, s in took.items():
             seconds[check] = seconds.get(check, 0.0) + s
         spent += got.elapsed_s

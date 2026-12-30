@@ -101,7 +101,22 @@ def test_the_seconds_of_each_check_are_read_and_passing_checks_say_no_more_than_
     assert [line.split("...")[0] for line in lines] == [
         "ruff check (CI: Lint)", "tests (CI: tests)", "a check that is off", "broken",
     ]  # fmt: skip
-    assert "- exit code: 1\n\nwhat it said" in told, "a failed check keeps its output"
+    assert "- hook id: broken\n- exit code: 1\n\nwhat it said" in told, (
+        "a failed check keeps its output"
+    )
+
+
+def test_a_check_the_config_makes_loud_is_told_whole(tmp_path):
+    (tmp_path / ".pre-commit-config.yaml").write_text(
+        "repos:\n  - repo: local\n    hooks:\n"
+        "      - id: ruff-check\n        entry: ruff\n        verbose: true\n"
+        "      - id: tests\n        entry: pytest\n        verbose: false\n"
+    )
+    loud = HS._loud_hook_ids(tmp_path)
+    assert loud == {"ruff-check"} and not HS._loud_hook_ids(tmp_path / "none")
+    told, seconds = HS._read_verbose(REPORT, loud)
+    assert "- duration: 0.21s\n\nAll checks passed!" in told and "9 passed" not in told
+    assert seconds["ruff-check"] == 0.21
 
 
 @pytest.fixture
@@ -112,16 +127,17 @@ def pre_commit(tmp_path, monkeypatch):
         folder.mkdir()
     for name in ("first", "second", "third"):
         (tree / f"test_{name}.py").write_text(f"def test_{name}(): assert {name != 'third'}\n")
+    (tree / "pytest.ini").write_text("[pytest]\n")  # or a project around it names the tests
     script = bins / "pre-commit"
     script.write_text(
         f"#!{sys.executable}\n"
-        "import subprocess, sys\n"
+        "import sys\n"
+        "import pytest\n"
         "hook = next((a for a in sys.argv[2:] if a in ('second', 'third')), 'first')\n"
-        "p = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',"
-        " f'test_{hook}.py'])\n"
-        "print(f'{hook}....' + ('Failed' if p.returncode else 'Passed'))\n"
+        "code = int(pytest.main(['-q', '-p', 'no:cacheprovider', f'test_{hook}.py']))\n"
+        "print(f'{hook}....' + ('Failed' if code else 'Passed'))\n"
         "print(f'- hook id: {hook}\\n- duration: 0.5s')\n"
-        "sys.exit(p.returncode)\n"
+        "sys.exit(code)\n"
     )
     script.chmod(0o755)
     monkeypatch.setenv("PATH", str(bins), prepend=":")
