@@ -52,6 +52,8 @@ from .cleanup_force import annotate as _force_annotate
 from .cleanup_force import item as _force_item
 from .cleanup_force import sweep as _force_sweep
 from .cleanup_procs import reap_pass
+from .cleanup_tmp import sweep as _tmp_sweep
+from .cleanup_tmp import text as tmp_text  # noqa: F401 -- the words of `cleanup --tmp`
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_document, pins_no_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
@@ -90,6 +92,7 @@ def cleanup(
     item: str | None = None,
     force: bool = False,
     approval: str = "",
+    tmp: bool = False,
     called_from: Path | None = None,
     agent: str = "",
 ) -> O.Outcome:
@@ -99,9 +102,19 @@ def cleanup(
     `force` moves it whole into the salvage folder (`api.cleanup_force`): by itself for a
     finished item's tree, with the operator's `approval` for any other. A tree a live lease
     or a live process holds stays. The salvage folders are listed with their age, and `apply`
-    removes one older than `[worktree].salvage_keep_days`.
+    removes one older than `[worktree].salvage_keep_days`. `tmp` asks for the temp folders of
+    ended lanes instead: listed, and with `apply` emptied of what nothing owns any more.
     """
 
+    if tmp:
+        if force or approval or item is not None:
+            return O.refused(
+                "cleanup",
+                "--tmp is about the temp folders of ended lanes and takes only --apply: --item, "
+                "--force and --approval are about worktrees.",
+                performed=[],
+            )
+        return _tmp_sweep(repo, apply=apply, agent=agent)
     if force and apply:
         return O.refused(
             "cleanup",

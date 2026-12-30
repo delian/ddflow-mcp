@@ -1,0 +1,171 @@
+"""What a lane's temp folder may lose: the test runs and ci scratch trees that nothing owns any more.
+
+One rule for every caller: a lane that cleans its own folder (`clean_lane`: `ddflow work tmp --clean`, a
+lane over its cap) and the sweep over the folders of ended lanes (`tmpsweep`). `tmproot` re-exports it."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..adapters import fs
+from ..adapters.entropy import DEFAULT as ENTROPY
+from ..infra import fsio as IFS
+from ..infra import worktree as _W
+from .tmpcache import TooMuch
+from .tmproot_usage import RUN_MARK, _pytest_runs, run_in_progress
+
+#: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
+#: known by it, and the next clean finishes it.
+GONE = "ddflow-gone."
+
+
+@dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+@dataclass(frozen=True)
+class Left:
+    """One test run or scratch tree in a lane's folder: ``why`` it stays, "" when it may go."""
+
+    path: Path
+    name: str
+    why: str = ""
+    size: int | None = None  #: bytes, when judging it has counted them
+    unseen: bool = False  #: there was no time to look through it
+
+
+def look(d: Path, since: float, now: float, each: Callable[[], None]) -> int | None:
+    """The bytes under ``d``, or None when anything there changed after ``since`` or cannot be read. A file
+    dated after ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is
+    called at each entry; what it raises ends the look."""
+    held = 0
+    try:
+        for p in _all(d):
+            each()
+            st = p.lstat()
+            if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
+                return None
+            held += 0 if p.is_dir() else st.st_size
+    except OSError:
+        return None
+    return held
+
+
+def _all(d: Path) -> Iterator[Path]:
+    yield d
+    yield from d.rglob("*")
+
+
+def leftovers(
+    lane: Path,
+    scratch: ScratchRule,
+    *,
+    now: float,
+    quiet_after_s: float,
+    each: Callable[[], None] = lambda: None,
+) -> Iterator[Left]:
+    """The test runs and ci scratch trees in ONE lane folder, each judged when it is asked for: a caller
+    that removes one does so right after the look at it. A pytest run may go when no live process owns
+    it, a scratch tree (a throwaway merge a ci run made, never anyone's work) when its owner is GONE.
+    A run with NO owner marker (a pytest this project's conftest did not start) may go once nothing
+    in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run. ``each`` may
+    end that look by raising `TooMuch`: then nobody can say, and the run stays. Bc79d8ff702."""
+    if lane.is_symlink() or not lane.is_dir():
+        return
+    for d in sorted(lane.glob(f"{GONE}*")):  # judged before it got this name
+        if d.is_dir() and not d.is_symlink():
+            yield Left(d, d.name)
+    runs, unreadable = _pytest_runs(lane)
+    for n in unreadable:
+        yield Left(lane / n, n, "could not be read (permissions)")
+    for d in runs:
+        yield _judged(d, str(d.relative_to(lane)), now, quiet_after_s, each)
+    for d in sorted(lane.glob(f"{scratch.prefix}*")):
+        if d.is_dir() and not d.is_symlink():
+            alive = scratch.alive(d)
+            why = "its ci run is alive" if alive else "its owner cannot be checked"
+            yield Left(d, d.name, "" if alive is False else why)
+
+
+def _judged(d: Path, name: str, now: float, quiet_after_s: float, each: Callable[[], None]) -> Left:
+    if run_in_progress(d):
+        return Left(d, name, "a live pytest run owns it")
+    if any(d.glob(RUN_MARK + "*")):
+        return Left(d, name)
+    recent = Left(d, name, "no owner marker and changed recently")
+    if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead
+        return recent
+    try:
+        size = look(d, now - quiet_after_s, now, each)
+    except TooMuch:
+        return Left(d, name, "no owner marker, and not looked through: no time left", unseen=True)
+    return recent if size is None else Left(d, name, size=size)
+
+
+def size_of(left: Left, each: Callable[[], None]) -> int | None:
+    """The bytes ``left`` holds; None when that cannot be told, or not in the time there is."""
+    try:
+        return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
+    except TooMuch:
+        return None
+
+
+def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
+    """Remove ``left``; whether it is really gone (a removal can fail silently). A run gets another name
+    first, in one step: half removed under its own it would count as changed a moment ago."""
+    d = left.path
+    if d.parent == lane and d.name.startswith(scratch.prefix):
+        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
+        IFS.rmtree_owned(d)
+        if _there(d):
+            return False
+        scratch.marker(d).unlink(missing_ok=True)
+        return True
+    if not d.name.startswith(GONE):
+        gone = lane / f"{GONE}{ENTROPY.uuid4()}"
+        try:
+            fs.DEFAULT.replace_path(d, gone)
+        except FileNotFoundError:  # another clean took it
+            return True
+        except OSError:
+            return False
+        d = gone
+    IFS.rmtree_owned(d)
+    return not _there(d)
+
+
+def _there(d: Path) -> bool:
+    return d.exists() or d.is_symlink()
+
+
+#: Why something that may go is still there.
+NOT_REMOVED = "could not be removed (permissions or I/O)"
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder, by the rule of `leftovers`. What stays is named with why: a
+    live or unjudgeable owner, or a removal that failed."""
+    removed: list[str] = []
+    kept: list[dict[str, str]] = []
+    if not lane.is_dir():
+        return removed, kept
+    for left in leftovers(lane, scratch, now=now, quiet_after_s=quiet_after_s):
+        why = left.why or ("" if remove(repo, lane, left, scratch) else NOT_REMOVED)
+        if why:
+            kept.append({"name": left.name, "why": why})
+        else:
+            removed.append(left.name)
+    _W.git(repo, "worktree", "prune")
+    return removed, kept

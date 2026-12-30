@@ -50,6 +50,22 @@ def _performed(out, c: Ctx) -> int:
     return FAIL
 
 
+def _cleanup_tmp(a, out, c: Ctx) -> int:
+    """`cleanup --tmp`: what ended lanes left, or what was removed of it."""
+    c.out(out.reason or A.tmp_text(out.data, a.apply), out.body(cleanup_payload))
+    return out.exit
+
+
+def _cleanup_item(out, c: Ctx) -> int:
+    """`cleanup --item`: what one tree holds, or what was done with it."""
+    message = out.reason or "\n".join(out.data["performed"]) or _loss_text(out.data)
+    body = out.body(cleanup_payload)
+    if out.exit == REFUSED:
+        body = {**refusal_body(out.exit, out.reason, "refused"), **body}
+    c.out(message, body)
+    return out.exit
+
+
 def cmd_cleanup(a, c: Ctx) -> int:
     """Classify every ddflow worktree and branch; with --apply, land the safe ones."""
     out = A.cleanup(
@@ -58,18 +74,16 @@ def cmd_cleanup(a, c: Ctx) -> int:
         item=a.item,
         force=a.force,
         approval=a.approval or "",
+        tmp=a.tmp,
         agent=c.requested_agent,
     )
+    if "lanes" in out.data:
+        return _cleanup_tmp(a, out, c)
     if out.exit == REFUSED and "trees" not in out.data and "item" not in out.data:
         c.out(out.reason, {**refusal_body(out.exit, out.reason, "refused"), "performed": []})
         return out.exit
     if a.item is not None:
-        message = out.reason or "\n".join(out.data["performed"]) or _loss_text(out.data)
-        body = out.body(cleanup_payload)
-        if out.exit == REFUSED:
-            body = {**refusal_body(out.exit, out.reason, "refused"), **body}
-        c.out(message, body)
-        return out.exit
+        return _cleanup_item(out, c)
     if c.json and not a.apply and not a.force:
         emit_json(out.body(cleanup_payload))
         return out.exit

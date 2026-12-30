@@ -70,6 +70,27 @@ Four ways, as for every knob:
     ddflow work tmp            where this lane's folder is, its size against the cap, its largest subfolders
     (MCP) ddflow_session action=work tmp=true
 
+## What ended lanes left
+
+A lane cleans its own folder. What an ended lane left stays until someone asks:
+
+    ddflow cleanup --tmp            list it: per lane what may go and its size, and what stays and why
+    ddflow cleanup --tmp --apply    remove it
+    (MCP) ddflow_cleanup tmp=true apply=true
+
+* **What may go** is what `ddflow work tmp --clean` would remove in the lane's own folder: a pytest run whose
+  owner process is gone, a ci scratch tree whose owner is gone, and a run without an owner marker in which
+  nothing changed for `keep_failed_hours`. Every other file of the lane stays.
+* **Only ended lanes.** A lane counts as live while it holds a lease, runs, has a process working in its folder,
+  or wrote to the event log within `keep_failed_hours`; so does your own. This is asked again right before each
+  removal. When it cannot be told, nothing is removed and the list says why.
+* **It ends.** The list takes at most about `[lease].acquire_timeout_s`; a run there was no time to look through
+  stays and is named, a size there was no time to count is "at least". A removal pass starts nothing new after
+  `[ci].timeout_s`. Run it again to go on; a pass that was cut short leaves nothing in doubt.
+* Links are never followed, and the system temp directory is never swept.
+
+Plain `ddflow cleanup --apply` removes none of this.
+
 ## Unix sockets
 
 A Unix socket path is at most 107 bytes. `services.tmproot.socket_dir` returns `<root>/s/<hash of the
@@ -78,8 +99,7 @@ cannot hold a socket, and the remedy is a shorter `[tmp].root` (`ddflow config t
 
 ## Not here yet
 
-The folder's lifecycle (removed when the lane closes, a failed run's data kept for a bounded time, a
-sweep of dead lanes) and moving what is already in `/tmp` are later tasks (TMP-lane-lifecycle,
+The folder's lifecycle (removed when the lane closes, a failed run's data kept for a bounded time) and moving what is already in `/tmp` are later tasks (TMP-lane-lifecycle,
 TMP-adopt-existing).
 
 ## The pre-push hook

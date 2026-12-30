@@ -1,0 +1,297 @@
+"""TMP-lane-lifecycle.sweep: `ddflow cleanup --tmp` lists what ended lanes left in their temp folders and
+removes it only with --apply. Seen 2026-12-30: 5408 lane folders with more than nine million files, 560 of
+them test runs that nobody cleans, as each lane tidies up its own folder alone and an ended lane never does.
+
+Most of these fail on code that deletes too much."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from _templates import installed_project
+from conftest import run_cli
+
+from ddflow.adapters import proc, procscan
+from ddflow.api import cleanup_tmp as CT
+from ddflow.api import operations as A
+from ddflow.config import Config
+from ddflow.services import tmpleft as TL
+from ddflow.services import tmproot as TR
+from ddflow.services import tmpsweep as SW
+
+DAY = 86400.0
+#: A pid no process has (past the kernel's highest).
+GONE = 2**22 + 1
+#: Ten days after the test made its files: every unmarked run is quiet.
+LATER = TR.CLOCK.wall() + 10 * DAY
+
+needs_proc = pytest.mark.skipif(not procscan.available(), reason="no process table on this host")
+
+
+def _run(root: Path, lane: str, name: str = "pytest-0", *, mark: int | None = GONE) -> Path:
+    run = root / lane / "pytest-of-me" / name
+    (run / "deep").mkdir(parents=True)
+    (run / "deep" / "f").write_bytes(b"x" * 1000)
+    if mark is not None:
+        (run / f"{TR.RUN_MARK}{mark}").write_text("", encoding="utf-8")
+    return run
+
+
+@pytest.fixture
+def root(tmp_path) -> Path:
+    (tmp_path / "tmp").mkdir()
+    return tmp_path / "tmp"
+
+
+RULE = TR.ScratchRule("ddflow-ci.", lambda d: d.with_name(d.name + ".owner"), lambda _d: False)
+
+
+def _sweep(root: Path, *, apply: bool = False, live=lambda: {}, limit_s: float = 60.0, **kw):
+    return SW.sweep(
+        root.parent, root, kw.pop("rule", RULE), live=live, now=kw.pop("now", LATER),
+        quiet_after_s=DAY, limit_s=limit_s, apply=apply, **kw,
+    )  # fmt: skip
+
+
+def _whys(got) -> str:
+    return "; ".join(k["why"] for lane in got.lanes for k in lane.kept)
+
+
+@needs_proc
+def test_it_lists_and_deletes_nothing_without_apply(root):
+    runs = [_run(root, "old-a"), _run(root, "old-b", mark=None)]
+    got = _sweep(root)
+    assert all(r.exists() for r in runs)
+    assert {lane.lane: lane.goes for lane in got.lanes} == {
+        "old-a": ["pytest-of-me/pytest-0"],
+        "old-b": ["pytest-of-me/pytest-0"],
+    }
+    assert [(lane.bytes, lane.measured) for lane in got.lanes] == [(1000, True)] * 2
+    assert not got.removed and got.whole
+
+
+@needs_proc
+def test_apply_removes_what_it_listed_and_nothing_else(root):
+    run, tree = _run(root, "old"), root / "old" / "ddflow-ci.x"
+    tree.mkdir()
+    mine = root / "old" / "notes.txt"
+    mine.write_text("a lane's own file", encoding="utf-8")
+    got = _sweep(root, apply=True)
+    assert not run.exists() and not tree.exists() and mine.exists()
+    assert sorted(got.removed) == ["old/ddflow-ci.x", "old/pytest-of-me/pytest-0"]
+    assert not list(root.rglob(f"{SW.GONE}*"))
+
+
+@needs_proc
+def test_a_run_whose_owner_lives_stays(root):
+    run = _run(root, "old", mark=procscan.snapshot()[0].pid)
+    got = _sweep(root, apply=True)
+    assert run.exists() and not got.removed and "a live pytest run owns it" in _whys(got)
+
+
+def test_an_unmarked_run_that_changed_lately_stays(root):
+    run = _run(root, "old", mark=None)
+    got = _sweep(root, apply=True, now=TR.CLOCK.wall())
+    assert run.exists() and "changed recently" in _whys(got)
+
+
+@needs_proc
+def test_the_folder_of_a_live_lane_is_not_touched(root):
+    run, other = _run(root, "busy"), _run(root, "old")
+    got = _sweep(root, apply=True, live=lambda: {"busy": "it holds a lease"})
+    assert run.exists() and not other.exists()
+    assert "it holds a lease" in _whys(got)
+
+
+@needs_proc
+def test_a_lane_that_came_to_life_after_the_look_stays(root):
+    """The state is read again right before each delete."""
+    first, second = _run(root, "old", "pytest-0"), _run(root, "old", "pytest-1")
+    asked: list[int] = []
+
+    def live() -> dict[str, str]:
+        asked.append(1)
+        return {"old": "it holds a lease"} if len(asked) > 2 else {}
+
+    got = _sweep(root, apply=True, live=live)
+    assert not first.exists() and second.exists(), got
+    assert "it holds a lease" in _whys(got)
+
+
+@needs_proc
+def test_when_nobody_can_say_which_lanes_live_everything_stays(root):
+    run = _run(root, "old")
+
+    def live() -> dict[str, str]:
+        raise SW.CannotTell("the process table cannot be read")
+
+    got = _sweep(root, apply=True, live=live)
+    assert run.exists() and not got.removed
+    assert "the process table cannot be read" in _whys(got)
+
+
+@needs_proc
+@pytest.mark.parametrize("where", ["lane", "base", "run"])
+def test_no_link_is_followed_out_of_the_root(root, where):
+    outside = _run(root.parent / "elsewhere", "theirs")
+    link = {
+        "lane": root / "old",
+        "base": root / "old" / "pytest-of-me",
+        "run": root / "old" / "pytest-of-me" / "pytest-0",
+    }[where]
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(
+        {"lane": outside.parents[1], "base": outside.parent, "run": outside}[where],
+        target_is_directory=True,
+    )
+    got = _sweep(root, apply=True)
+    assert outside.is_dir() and link.is_symlink() and not got.removed
+
+
+@needs_proc
+def test_the_shared_folders_beside_the_lanes_are_no_lanes(root):
+    kept = [_run(root, name) for name in ("cache", "s", "cache.gone-1")]
+    got = _sweep(root, apply=True)
+    assert all(k.exists() for k in kept) and not got.lanes
+
+
+@needs_proc
+def test_a_folder_that_cannot_be_read_is_kept_and_named(root, monkeypatch):
+    run = _run(root, "old")
+    real = Path.iterdir
+
+    def iterdir(self: Path):
+        if self == run.parent:
+            raise PermissionError(13, "no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert run.exists() and "could not be read" in _whys(got)
+
+
+@needs_proc
+def test_a_pass_that_ran_out_of_time_says_so_and_the_next_goes_on(root, monkeypatch):
+    runs = [_run(root, f"old-{n}") for n in range(3)]
+    at = [0.0]
+
+    class Clock:
+        wall = staticmethod(TR.CLOCK.wall)
+        monotonic = staticmethod(lambda: at[0])
+
+    monkeypatch.setattr(SW, "CLOCK", Clock)
+    real = SW.remove
+
+    def slow(*a, **k):
+        at[0] += 40.0
+        return real(*a, **k)
+
+    monkeypatch.setattr(SW, "remove", slow)
+    got = _sweep(root, apply=True, limit_s=60.0)
+    assert not got.whole and [r.exists() for r in runs] == [False, False, True]
+    assert _sweep(root, apply=True, limit_s=60.0).whole and not runs[2].exists()
+
+
+@needs_proc
+def test_a_removal_cut_short_is_finished_by_the_next_pass(root, monkeypatch):
+    """What is half removed looks changed a moment ago: under its own name it would stay a day."""
+    run = _run(root, "old", mark=None)
+
+    def cut(path: Path) -> None:
+        (path / "deep" / "f").unlink()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(TL.IFS, "rmtree_owned", cut)
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert not run.exists(), "taken out of use in one step, before anything in it goes"
+    got = _sweep(root, apply=True, now=TR.CLOCK.wall())
+    assert got.removed and not list(root.rglob(f"{SW.GONE}*"))
+
+
+@needs_proc
+def test_what_there_is_no_time_to_look_through_is_said_to_be_unmeasured(root):
+    known, unknown = _run(root, "a-marked"), _run(root, "b-unmarked", mark=None)
+    got = _sweep(root, limit_s=-1.0)
+    by = {lane.lane: lane for lane in got.lanes}
+    assert by["a-marked"].goes and not by["a-marked"].measured
+    assert not by["b-unmarked"].goes and "not looked through" in _whys(got)
+    assert known.exists() and unknown.exists() and not got.whole
+
+
+# -- the project ------------------------------------------------------------------
+
+
+def _root(repo: Path) -> Path:
+    installed_project(repo)
+    return TR.shared_root(repo, Config.load(repo))
+
+
+@needs_proc
+def test_it_lists_then_removes_and_plain_cleanup_never_does(repo):
+    run = _run(_root(repo), "old-lane")
+    assert A.cleanup(repo, apply=True, agent="me").exit in (0, 2) and run.exists()
+    said = A.cleanup(repo, tmp=True, agent="me")
+    assert said.exit == 0 and run.exists()
+    assert [lane["lane"] for lane in said.data["lanes"]] == ["old-lane"]
+    assert said.data["bytes"] == 1000 and not said.data["removed"]
+    said = A.cleanup(repo, tmp=True, apply=True, agent="me")
+    assert said.exit == 0 and said.data["removed"] == ["old-lane/pytest-of-me/pytest-0"]
+    assert not run.exists() and A.cleanup(repo, tmp=True, agent="me").exit == 2
+
+
+@needs_proc
+def test_the_callers_lane_a_lease_holder_and_one_that_wrote_lately_are_live(repo):
+    """One of them has a name that is written differently as a folder and as a log file."""
+    root = _root(repo)
+    run_cli(repo, "task", "add", "T1", "--title", "a", "--globs", "a.py", agent="holder")
+    assert run_cli(repo, "claim", "T1", "--no-worktree", agent="holder")[0] == 0
+    odd = "writer:of/" + "long" * 20
+    run_cli(repo, "session", "note", "--text", "here", agent=odd)
+    runs = {n: _run(root, TR.lane_name(n)) for n in ("me", "holder", odd, "old")}
+    said = A.cleanup(repo, tmp=True, apply=True, agent="me")
+    assert {n for n, r in runs.items() if r.exists()} == {"me", "holder", odd}, said.data
+
+
+@needs_proc
+def test_a_lane_whose_process_works_in_its_folder_is_live(repo):
+    run = _run(_root(repo), "quiet")
+    with proc.popen([sys.executable, "-c", "input()"], cwd=run.parents[1], stdin=proc.PIPE) as p:
+        said = A.cleanup(repo, tmp=True, apply=True, agent="me")
+        p.communicate(b"\n")
+    assert run.exists() and "works in it" in str(said.data["lanes"])
+
+
+@pytest.mark.parametrize("how", ["knob", "same folder"])
+def test_the_system_temp_folder_is_never_swept(repo, monkeypatch, how):
+    root = _root(repo)
+    run = _run(root, "old")
+    if how == "knob":
+        monkeypatch.setenv("DDFLOW_TMP_ALLOW_SYSTEM", "true")
+    else:
+        monkeypatch.setattr(CT.fsio, "system_temp_root", lambda: root)
+    said = A.cleanup(repo, tmp=True, apply=True, agent="me")
+    assert said.exit == 2 and "system temp" in said.reason and run.exists()
+
+
+def test_it_does_not_mix_with_the_worktree_options(repo):
+    _root(repo)
+    for more in ({"force": True}, {"item": "T1"}, {"approval": "Q1"}):
+        assert A.cleanup(repo, tmp=True, agent="me", **more).exit == 3
+
+
+@needs_proc
+def test_the_command_says_what_may_go_and_what_stays(repo):
+    root = _root(repo)
+    _run(root, "old-lane")
+    _run(root, "me")
+    code, out, err = run_cli(repo, "cleanup", "--tmp", agent="me")
+    assert code == 0 and "old-lane: 1 may go, 1000 B" in out, out + err
+    assert "it is your own lane's" in out and "Nothing was removed" in out
+    code, out, err = run_cli(repo, "--json", "cleanup", "--tmp", "--apply", agent="me")
+    assert code == 0 and json.loads(out)["removed"] == ["old-lane/pytest-of-me/pytest-0"], err

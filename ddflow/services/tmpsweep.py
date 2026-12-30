@@ -1,0 +1,213 @@
+"""What ended lanes left in their temp folders: the look at all of them, and the removal (`ddflow cleanup
+--tmp`, with --apply). A lane tidies up its own folder alone, so what an ended one left stayed for good.
+
+What may go is the rule of `tmpleft`, the one a lane cleans its own folder by. On top of it: only the
+folders of lanes that have ended, which is asked again right before each removal. A lane nobody can judge
+counts as live. A pass ends in a bounded time and says so; the next one goes on, as nothing but the
+folders themselves says what is left."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..adapters import procscan
+from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
+from ..core.model import State
+from ..infra import harness_identity as HI
+from ..infra import worktree as _W
+from . import tmpleft as TL
+from . import tmproot as TR
+from .lanes import registry as REG
+from .tmpcache import TooMuch
+from .tmpleft import GONE, remove
+
+#: Folders of the temp root that are no lane's: the package caches, those on their way out, the sockets.
+_SHARED = ("cache", "s")
+_CACHE_GONE = "cache.gone-"
+
+
+class CannotTell(Exception):
+    """Which lanes live cannot be said; the message says why."""
+
+
+@dataclass
+class LaneLeft:
+    """One lane's folder: what may go, what stays and why, and the bytes of what may go."""
+
+    lane: str
+    goes: list[str] = field(default_factory=list)
+    kept: list[dict[str, str]] = field(default_factory=list)
+    bytes: int = 0
+    measured: bool = True  #: ``bytes`` is all of it, not only what there was time to count
+
+    def row(self) -> dict[str, object]:
+        return {
+            "lane": self.lane,
+            "goes": self.goes,
+            "bytes": self.bytes,
+            "measured": self.measured,
+            "kept": self.kept,
+        }
+
+
+@dataclass
+class Sweep:
+    lanes: list[LaneLeft] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    whole: bool = True  #: every folder was looked at, and measured or removed, in the time given
+
+
+Live = Callable[[], Mapping[str, str]]
+
+
+def _lanes(root: Path) -> Iterator[Path]:
+    for d in sorted(root.iterdir()) if root.is_dir() else ():
+        if d.name not in _SHARED and not d.name.startswith(_CACHE_GONE):
+            if d.is_dir() and not d.is_symlink():
+                yield d
+
+
+def _why_live(live: Live, lane: str) -> str:
+    """Why the folder of ``lane`` is not to be touched now, "" when the lane has ended."""
+    try:
+        return live().get(lane, "")
+    except CannotTell as exc:
+        return f"nobody can say whether its lane has ended: {exc}"
+
+
+def sweep(
+    repo: Path,
+    root: Path,
+    scratch: TL.ScratchRule,
+    *,
+    live: Live,
+    now: float,
+    quiet_after_s: float,
+    limit_s: float,
+    apply: bool,
+) -> Sweep:
+    """Look at every lane's folder under ``root`` for at most about ``limit_s`` seconds; with ``apply``
+    remove what may go (one removal is never cut short for the time). ``live`` gives the live lanes by the
+    name of their folder, with why; it is asked once for the look, and before every removal."""
+    got, end = Sweep(), CLOCK.monotonic() + limit_s
+
+    def each() -> None:
+        if CLOCK.monotonic() > end:
+            raise TooMuch
+
+    try:
+        at_first: Mapping[str, str] = live()
+        unknown = ""
+    except CannotTell as exc:
+        at_first, unknown = {}, f"nobody can say which lanes have ended: {exc}"
+    for folder in _lanes(root):
+        lane = LaneLeft(folder.name)
+        why = unknown or at_first.get(folder.name, "")
+        if why:
+            if _any_left(folder, scratch):
+                lane.kept.append({"name": "(the whole folder)", "why": why})
+        else:
+            lefts = TL.leftovers(folder, scratch, now=now, quiet_after_s=quiet_after_s, each=each)
+            for left in lefts:
+                if left.why:
+                    lane.kept.append({"name": left.name, "why": left.why})
+                    got.whole = got.whole and not left.unseen
+                elif not apply:
+                    _count(lane, left, each)
+                    got.whole = got.whole and lane.measured
+                elif CLOCK.monotonic() > end:
+                    lane.goes.append(left.name)
+                    lane.measured = got.whole = False
+                elif why := _why_live(live, folder.name):
+                    lane.kept.append({"name": left.name, "why": why})
+                elif remove(repo, folder, left, scratch):
+                    got.removed.append(f"{folder.name}/{left.name}")
+                else:
+                    lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
+        if lane.goes or lane.kept:
+            got.lanes.append(lane)
+    if got.removed:
+        _W.git(repo, "worktree", "prune")
+    got.lanes.sort(key=lambda x: (-x.bytes, x.lane))
+    return got
+
+
+def _any_left(folder: Path, scratch: TL.ScratchRule) -> bool:
+    patterns = (f"{GONE}*", "pytest-of-*/pytest-*", f"{scratch.prefix}*")
+    return any(next(iter(folder.glob(p)), None) is not None for p in patterns)
+
+
+def _count(lane: LaneLeft, left: TL.Left, each: Callable[[], None]) -> None:
+    lane.goes.append(left.name)
+    size = TL.size_of(left, each)
+    lane.bytes += size or 0
+    lane.measured = lane.measured and size is not None
+
+
+def live_lanes(
+    repo: Path, cfg: Config, st: State, shards: list[Path], me: str, *, quiet_after_s: float
+) -> dict[str, str]:
+    """The lanes that have not ended, by the name of their folder, with why: a live lease, a lane record or
+    a declared harness that runs, a process working in the folder, or an event written in the last
+    ``quiet_after_s``. `CannotTell` when one of these cannot be read."""
+    now = CLOCK.wall()
+    said = [(me, "it is your own lane's: `ddflow work tmp --clean` cleans it")]
+    said += [
+        (it.lease.holder, f"its lane holds the lease on {it.id}")
+        for it in st.items.values()
+        if it.lease is not None and it.lease.live(now, cfg.lease.grace_s)
+    ]
+    said += _running(repo, now)
+    said += _wrote_since(shards, now - quiet_after_s)
+    live = _worked_in(TR.shared_root(repo, cfg).resolve())
+    for agent, why in reversed(said):  # the first of them is the one that is said
+        if agent:
+            live[TR.lane_name(agent)] = why
+    return live
+
+
+def _running(repo: Path, now: float) -> list[tuple[str, str]]:
+    entries, whole = REG.entries_checked(repo)
+    if not whole:
+        raise CannotTell("not every lane record can be read")
+    declared = HI.running(repo)
+    if declared is None:
+        raise CannotTell("the declared agents cannot be read")
+    up = [e for e in entries if REG.live(e, now) or (e.lane_pid and REG.J.alive(e.lane_pid))]
+    return [(name, "its lane runs") for e in up for name in (e.lane, e.holder)] + [
+        (name, "the agent of its lane runs") for name in sorted(declared)
+    ]
+
+
+def _wrote_since(shards: list[Path], since: float) -> list[tuple[str, str]]:
+    out = []
+    for shard in shards:
+        try:
+            if shard.stat().st_mtime >= since:
+                out.append((_agent_of(shard), "its lane wrote to the event log lately"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            raise CannotTell(f"{shard.name} cannot be read") from exc
+    return out
+
+
+def _agent_of(shard: Path) -> str:
+    """The agent whose log ``shard`` is: in its lines, as the name of the file may be a shortened one."""
+    with shard.open(encoding="utf-8") as lines:
+        return str(json.loads(next(lines, "{}")).get("agent") or shard.stem)
+
+
+def _worked_in(root: Path) -> dict[str, str]:
+    """The folders below ``root`` that a process of this user has as its working directory."""
+    if not procscan.available():
+        raise CannotTell("there is no process table to read here")
+    return {
+        Path(p.cwd).relative_to(root).parts[0]: f"process {p.pid} ({p.comm}) works in it"
+        for p in procscan.snapshot()
+        if p.cwd and root in Path(p.cwd).parents
+    }
