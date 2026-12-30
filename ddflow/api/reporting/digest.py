@@ -57,7 +57,7 @@ def _ask(cfg, st, queue: DQ.Queue, ask: str, now: float) -> O.Outcome:
     text = (
         "Put this question to the operator unaltered:\n"
         + json.dumps(body, indent=2, ensure_ascii=False)
-        + f"\nThen record what they said, in their words. {entry.answer or 'It is answered'}"
+        + f"\nThen record what they said, in their words. How: {entry.answer or 'with'}"
         + (f": `{entry.command}`" if entry.command else "")
         + "\nTheir answer to this dialog proves nothing later. Where proof is needed, file it with "
         "`ddflow approvals question` first."
