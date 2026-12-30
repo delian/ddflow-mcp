@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=a9432060891f -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.16 fmt=1 sha=077b63cb4d90 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code,
@@ -322,12 +322,17 @@ into the gate's record and earlier triage stays), for a diff too large to send t
 **Tests: the relevant ones while you work, all of them before the merge, always in parallel.**
 
 ```sh
-ddflow tests --item <ID>                         # [ddflow_tests] after EACH change
+ddflow tests --run --item <ID>                   # [ddflow_tests] after EACH change
+ddflow tests --failed --item <ID>                # rerun only what failed
+ddflow tests --item <ID>                         # only list what the change reaches
 ```
 
-- **While you work**, run what `ddflow tests` prints after each change: the tests your
-  diff reaches, derived from the import graph and the changed files, and one command that
-  runs them in parallel. Do not reason about which tests matter — that is guessing, and
+- **While you work**, run `ddflow tests --run` after each change: it runs the tests your
+  diff reaches, derived from the import graph and the changed files (the whole configured
+  command where it cannot select for the stack), and answers with only the failures.
+  A long run goes on detached; `ddflow tests --show <RUN>` has its result. Run the runner
+  directly only when the answer tells you to, or the project sets
+  `[test].advise = false`. Do not reason about which tests matter — that is guessing, and
   the derivation is cheaper than being wrong. A regression test you are writing is in the
   set as soon as its file exists.
 - **At the gate**, commit first (`git add <paths> && git commit -m "<ID>: ..."`: ci tests the

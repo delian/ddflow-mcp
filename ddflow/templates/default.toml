@@ -1394,6 +1394,9 @@ max_chars = 4000
 keep_runs = 10
 timeout_s = 0
 rerun_max = 100
+detach_after_s = 60
+advise = true
+detach_grace_s = 120
 
 [test_runner]
 kind = "auto"
@@ -1590,7 +1593,7 @@ description = "The project's tests must pass, run in parallel: covered by the it
 evidence = true
 timeout_s = 3600
 applies_to = "both"
-prompt = "Run it with `ddflow gate run <ID> unit_tests`, never from a run of your own. With `[ci].tests_scope = selected` (D-test-economy-r2) the item's ci run covers the affected tests, so this gate is `covered by ci selected run <sha>` or runs only the difference; the whole suite is the merge queue's, the cadence's and the phase end's (`ddflow ci run --full`), not an item's. Run it in parallel -- pytest with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says when the command uses ONE core. While you work, `ddflow tests --item <ID>` lists the tests your change reaches and a parallel command for them: fast feedback, not this gate. Set `[gate.unit_tests].command` in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
+prompt = "Run it with `ddflow gate run <ID> unit_tests`, never from a run of your own. With `[ci].tests_scope = selected` (D-test-economy-r2) the item's ci run covers the affected tests, so this gate is `covered by ci selected run <sha>` or runs only the difference; the whole suite is the merge queue's, the cadence's and the phase end's (`ddflow ci run --full`), not an item's. Run it in parallel -- pytest with `-n auto` (pytest-xdist) or a fixed worker count; `ddflow workflow` says when the command uses ONE core. While you work, run tests with `ddflow tests --run --item <ID>` and rerun the failures with `--failed`; run the runner directly only when ddflow says it cannot, or `[test].advise` is false. Fast feedback, not this gate. Set `[gate.unit_tests].command` in .ddflow/config.toml so this gate runs itself, e.g. `pytest -q -n auto`."
 
 [gate.bug_hunt]
 title = "Bug hunt"

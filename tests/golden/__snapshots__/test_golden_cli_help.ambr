@@ -4643,21 +4643,22 @@
 # ---
 # name: test_help[ddflow tests]
   '''
-  usage: ddflow tests [-h] [--item ITEM] [--base BASE] [--full] [--flakes] [--run] [--failed] [--show SHOW] [--ids IDS]
+  usage: ddflow tests [-h] [--item ITEM] [--base BASE] [--full] [--flakes] [--run] [--failed] [--show SHOW] [--ids IDS] [--record RECORD]
   
   options:
-    -h, --help   show this help message and exit
-    --item ITEM  an item id: use its worktree and base
-    --base BASE  compare against this ref (default: the base)
-    --full       also show the whole-suite command (merge queue and phase end only; agents run the
-                 selected tests)
-    --flakes     show the flake log instead: every test that failed and then passed on the same tree
-                 through ddflow on this machine (.ddflow/local/flakes.jsonl)
-    --run        run the tests the change reaches (else the configured command) and print only the
-                 failures
-    --failed     rerun only the tests that failed in the last run, with their output
-    --show SHOW  a run id: print its stored failures and output, running nothing
-    --ids IDS    with --show: the test ids whose output to print, comma-separated
+    -h, --help       show this help message and exit
+    --item ITEM      an item id: use its worktree and base
+    --base BASE      compare against this ref (default: the base)
+    --full           also show the whole-suite command (merge queue and phase end only; agents run
+                     the selected tests)
+    --flakes         show the flake log instead: every test that failed and then passed on the same
+                     tree through ddflow on this machine (.ddflow/local/flakes.jsonl)
+    --run            run the tests the change reaches (else the configured command) and print only
+                     the failures
+    --failed         rerun only the tests that failed in the last run, with their output
+    --show SHOW      a run id: print its stored failures and output, running nothing
+    --ids IDS        with --show: the test ids whose output to print, comma-separated
+    --record RECORD  (set by ddflow itself) the id a detached run stores its result under
   
   '''
 # ---
