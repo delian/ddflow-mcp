@@ -7,7 +7,6 @@
 platform = "auto"
 lane_transport = "local"
 network_consent = {}
-managed_files_consent = {}
 managed_files_backup = true
 
 [agent]

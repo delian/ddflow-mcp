@@ -12,7 +12,6 @@ from helpers import git
 import ddflow.api as A
 from ddflow.api._base import _load
 from ddflow.api.setup import setup
-from ddflow.config import Config
 from ddflow.services.upgrade_apply import _apply as UA
 
 SETTINGS = ".claude/settings.json"
@@ -39,8 +38,11 @@ def files(repo: Path) -> dict[str, bytes]:
     }
 
 
-def consents(repo: Path) -> dict[str, bool]:
-    return dict(Config.load(repo).adapters.managed_files_consent)
+def consents(repo: Path) -> list[str]:
+    """The lines of the project's configuration that record a consent."""
+    files = (repo / ".ddflow/config.toml", repo / ".ddflow/local/config.toml")
+    lines = [line for f in files if f.is_file() for line in f.read_text().splitlines()]
+    return [line for line in lines if "consent" in line and not line.lstrip().startswith("#")]
 
 
 # --- ddflow's own upgrade and adopt never ask (operator decision D76f85e03b4) --------------
@@ -56,7 +58,7 @@ def test_adopting_a_coding_agent_writes_its_settings_without_consent(bare, agent
     assert settings["permissions"] == {"allow": ["Bash(ddflow:*)"]}, "the project's own part stays"
     out = setup(bare, A.Adoption(agents="cursor"), agent=agent)  # one more agent, later
     assert out.exit == 0 and (bare / ".cursor/hooks.json").is_file(), out.reason
-    assert consents(bare) == {}, "nothing was asked, so no consent is recorded"
+    assert consents(bare) == [], "nothing was asked, so no consent is recorded"
 
 
 def test_adopt_over_mcp_writes_without_consent(bare):
@@ -82,7 +84,7 @@ def test_an_agents_upgrade_writes_a_missing_hook_without_consent(bare):
     assert [r["status"] for r in rec] == [UA.APPLIED], rec
     assert (
         "SessionStart" in json.loads((bare / SETTINGS).read_text())["hooks"]
-        and consents(bare) == {}
+        and consents(bare) == []
     )
 
 
@@ -100,7 +102,7 @@ def test_installing_an_agents_hooks_never_asks(bare, act, agent):
     out = act(bare, agent)
     assert "consent" not in f"{out.reason}{out.data}", out
     assert "SessionStart" in json.loads((bare / SETTINGS).read_text())["hooks"]
-    assert consents(bare) == {}
+    assert consents(bare) == []
 
 
 @pytest.mark.parametrize("agent", ["bob", ""], ids=["agent", "person"])
@@ -108,4 +110,4 @@ def test_adding_a_companion_never_asks(bare, agent):
     out = A.companions_add(bare, A.Registration(ids="codeguide", force=True), agent=agent)
     assert out.exit == 0, out.reason
     assert "codeguide" in json.loads((bare / ".mcp.json").read_text())["mcpServers"]
-    assert consents(bare) == {}
+    assert consents(bare) == []
