@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.standard"
+new = '["pins_regenerate", "claim_unavailable", "review_delta_triaged", "accept_baseline_red", "complete_unavailable"]'
+why = "The rules a standard away window arms."

@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1303 knobs across 111 sections, every one documented in place and listed, with its default
+1314 knobs across 112 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -209,8 +209,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=7193b1786d6c -->
-<details><summary>All 1303 knobs across 111 sections</summary>
+<!-- ddflow:begin README/knobs sha=6abb2a14ea66 -->
+<details><summary>All 1314 knobs across 112 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -268,6 +268,17 @@ README, so that a new knob never pushes the front door past its line limit.
 | `autodrive.retries` | `3` |  |
 | `autodrive.backoff_s` | `300` |  |
 | `autodrive.window_s` | `21600` |  |
+| `away.enabled` | `false` |  |
+| `away.profile` | `"conservative"` | `conservative` \| `standard` |
+| `away.conservative` | `["pins_regenerate", "claim_unavailable"]` |  |
+| `away.standard` | (long: see `ddflow config --explain`) |  |
+| `away.max_uses` | `1` |  |
+| `away.timezone` | `""` |  |
+| `away.start` | `""` |  |
+| `away.until` | `""` |  |
+| `away.days` | `[]` |  |
+| `away.max_hours` | `72` |  |
+| `away.repeat_max_days` | `30` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"off"` | `auto` \| `off` |

@@ -10,9 +10,11 @@ on the repository running the gate: its ``.git/config`` got a stray identity, ``
 README.md landed on the item's branch. So, before anything runs:
 
 * every variable that makes git ignore the directory it is told to work in is removed from
-  ``os.environ`` (``REPO_VARS``), and
+  ``os.environ`` (``REPO_VARS``),
 * ``HOME``, ``XDG_CONFIG_HOME``, ``GIT_CONFIG_GLOBAL`` and ``GIT_CONFIG_SYSTEM`` point at a
-  scratch directory, so no test reads or writes the developer's own git configuration.
+  scratch directory, so no test reads or writes the developer's own git configuration, and
+* the ddflow settings of the shell that started the run (``setting_vars``) are removed: a test sees
+  the defaults and what it sets itself (B984c33039d).
 
 And a guard fails the run, naming the test module, if the real repository's ``.git/config``,
 ``core.bare`` or tracked-file status changed anyway.
@@ -55,6 +57,10 @@ IDENTITY_VARS = tuple(
     f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL", "DATE")
 )
 
+#: Sections whose variables stay: `[tmp]` says where the run may put its files, and `[gate.<id>]`
+#: holds tables, which no variable sets.
+KEPT_SECTIONS = ("tmp", "gate")
+
 #: What the scratch global git configuration carries: the identity the `repo` fixture uses
 #: (so a test that commits without configuring one still can), and nothing else.
 SUITE_EMAIL = "t@example.com"
@@ -82,10 +88,23 @@ def _short_parent() -> Path:
     return Path(tempfile.gettempdir())
 
 
+def setting_vars() -> set[str]:
+    """The variables that set a ddflow setting (``DDFLOW_<SECTION>_<KEY>``), but for
+    ``KEPT_SECTIONS``. Read from the packaged defaults: ddflow is not imported this early."""
+    defaults = tomllib.loads((REAL_REPO / "ddflow/templates/default.toml").read_text("utf-8"))
+    return {
+        f"DDFLOW_{section}_{key}".upper()
+        for section, keys in defaults.items()
+        if isinstance(keys, dict) and section not in KEPT_SECTIONS
+        for key in keys
+    }
+
+
 def isolate_environment(env: dict[str, str] | os._Environ[str] = os.environ) -> Path:
-    """Strip ``REPO_VARS`` and ``IDENTITY_VARS`` and point git's global/system configuration and ``HOME`` at a
-    scratch directory (one per suite run: xdist workers inherit it). Returns that directory."""
-    for var in (*REPO_VARS, *IDENTITY_VARS):
+    """Strip ``REPO_VARS``, ``IDENTITY_VARS`` and ``setting_vars`` and point git's global/system
+    configuration and ``HOME`` at a scratch directory (one per suite run: xdist workers inherit it).
+    Returns that directory."""
+    for var in (*REPO_VARS, *IDENTITY_VARS, *setting_vars()):
         env.pop(var, None)
     named = env.get(HOME_ENV, "")
     home = Path(named)
