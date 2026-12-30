@@ -9,6 +9,7 @@ import ddflow.api.review as api
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services.gates.rounds import rounds_used
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +59,7 @@ def test_no_other_reviewer_stands_in_and_the_reason_is_named(
     state = fold(EventLog(repo, "probe").read_all(), strict=False)
     kept = state.items["T1"].gates["critic"].evidence["failover"]
     assert kept["requested"] == [name] and why in kept["reason"], kept
+    assert rounds_used(state.items["T1"], "critic") == 0, "no round was counted"
 
 
 def test_an_approval_is_not_even_touched(repo, tmp_path, monkeypatch):
@@ -90,3 +92,24 @@ def test_a_right_order_says_nothing_of_it(repo, tmp_path, monkeypatch):
     _order(monkeypatch, "fake")
     out, said = _review(repo)
     assert out.data["outcome"] == "failed" and "gate_order" not in said, said
+
+
+def test_a_gate_without_any_reviewer_names_the_wrong_name_too(repo, tmp_path, monkeypatch):
+    _setup(repo, tmp_path)
+    config = repo / ".ddflow" / "config.toml"
+    config.write_text(config.read_text().replace('"critic", "rubber_duck"', '"rubber_duck"'))
+    _order(monkeypatch, "elsewhere", "nobody")
+    out, _said = _review(repo)
+    assert out.data["outcome"] == "unavailable"
+    assert "elsewhere serves standards" in out.reason and "nobody is no configured" in out.reason
+    assert "Reviewers of critic: none" in out.reason, out.reason
+
+
+def test_a_chunk_again_goes_to_the_reviewer_that_ran_it(repo, tmp_path, monkeypatch):
+    """It follows no order, so a wrong one does not stop it."""
+    seen = _setup(repo, tmp_path)
+    _review(repo)
+    before = seen.read_text()
+    _order(monkeypatch, "elsewhere")
+    out, _said = _review(repo, chunks=[1])
+    assert seen.read_text() != before and out.data["outcome"] == "failed", out.reason

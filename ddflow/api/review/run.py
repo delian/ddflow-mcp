@@ -299,6 +299,8 @@ def _ready_reviewers(selected, st, gate: str, cfg, say, every=()) -> tuple[list[
     """Give the gate its live pool and the remedy if it has no reviewers. ``every`` configured
     reviewer, to judge an explicit order by (none: a ``--chunk`` re-run, which follows no order)."""
     _say_selection(selected, say)
+    if every and (why := misnamed(every, selected.reviewers, gate, cfg, say)):
+        return [], why
     if not selected.reviewers:
         return [], (
             f"No reviewer is configured for gate {gate!r}. "
@@ -306,8 +308,6 @@ def _ready_reviewers(selected, st, gate: str, cfg, say, every=()) -> tuple[list[
             + "`ddflow reviewers detect --write` finds local models.\n"
             "Recording UNAVAILABLE — which is NOT a pass."
         )
-    if every and (why := misnamed(every, selected.reviewers, gate, cfg, say)):
-        return [], why
     revs, shed = _shed_degraded(selected.reviewers, st, gate, cfg.review.degraded_cooldown_s, say)
     if not revs:
         return [], (

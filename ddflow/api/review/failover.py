@@ -62,7 +62,7 @@ def misnamed(
         return ""
     return (
         f"{said}. It names no eligible reviewer for gate {gate!r}, so none was asked and nothing was "
-        f"spent. Reviewers of {gate}: {', '.join(able)}"
+        f"spent. Reviewers of {gate}: {', '.join(able) or 'none'}"
     )
 
 
