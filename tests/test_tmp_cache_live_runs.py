@@ -3,6 +3,7 @@ of another lane has its pre-commit environments there, and failed after a whole 
 
 from __future__ import annotations
 
+from itertools import chain, repeat
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -128,7 +129,7 @@ def test_a_ci_run_cannot_begin_between_the_look_and_the_rename(full, monkeypatch
 def test_a_look_longer_than_a_ci_run_waits_for_the_lock_renames_nothing(full, monkeypatch):
     """That run went on without the lock: its marker may have come after the look at its lane."""
     repo, cfg, tool = full
-    ticks = iter([0.0, float(cfg.lease.acquire_timeout_s)])
+    ticks = chain([0.0], repeat(float(cfg.lease.acquire_timeout_s)))
     monkeypatch.setattr(TR, "CLOCK", NS(wall=CLOCK.wall, monotonic=lambda: next(ticks)))
     warnings: list[str] = []
     assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()

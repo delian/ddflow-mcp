@@ -4,7 +4,8 @@
 as "passed on a different tree" (`stale_evidence_detail` narrowed by `refine_stale_notes`: the
 files the round reviewed or the item changes differ, wording and tests answering a finding
 aside, a review kept under `[locks].review_reuse` aside). Not counted either (`exempt_globs`):
-a pin file, which no review reads, and a file under `[lease].shared_globs` that no commit of the
+a pin file, which no review reads, whether the item changed it before the round or only after it
+(B-late-pin-makes-reviews-stale: pins are re-recorded last), and a file under `[lease].shared_globs` that no commit of the
 item's own touched since the round (B4b94cc1dc6: main's change arriving by a sync)."""
 
 from __future__ import annotations
@@ -81,12 +82,14 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     return out
 
 
-def _unread(tree: Path, cfg: Config) -> list[str]:
+def _unread(tree: Path, cfg: Config, *, kept: bool = False) -> list[str]:
     """A file `ddflow review` leaves out of the diff (a pin file of the item's own ``tree``,
-    regenerated and never read) cannot make a review stale (B005413b47c): a literal glob per file, a directory as `dir/**`."""
+    regenerated and never read) cannot make a review stale (B005413b47c): a literal glob per file, a directory as `dir/**`.
+    ``kept``: only what is there still."""
     if not cfg.review.exclude_pin_files:
         return []
-    return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in pins.pin_files(tree, cfg)]
+    files = [f for f in pins.pin_files(tree, cfg) if not kept or (tree / f).exists()]
+    return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in files]
 
 
 def exempt_globs(
@@ -137,6 +140,9 @@ def refine_review_notes(
     """`refine_stale_notes` under `exempt_globs`, gate by gate: what a sync brought depends on
     the head each round saw. ``head`` and ``base`` as in `exempt_globs`."""
     passed = (g for g, r in it.gates.items() if r.outcome == "passed" and is_review(r.evidence))
+    # A pin file the round has no record of, as `exempt_globs` speaks of recorded files only. One
+    # that is gone still counts, as a recorded one does.
+    late = _unread(cwd, cfg, kept=True)
     out = []
     for gate in dict.fromkeys([*(n.gate for n in notes), *passed]):
         rec = it.gates.get(gate)
@@ -146,7 +152,7 @@ def refine_review_notes(
             cwd,
             landed,
             own,
-            cfg.review.triage_ignore_globs,
+            [*cfg.review.triage_ignore_globs, *late],
             exempt_globs(cwd, cfg, rec.evidence if rec else None, head, base, landing),
             cfg.locks.review_reuse,
         )
