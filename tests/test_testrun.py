@@ -450,3 +450,12 @@ def test_no_command_suggests_one_from_the_projects_files_and_runs_none(
     code, out, err = run_cli(repo, "tests", "--run")
     assert code == 2, out + err
     assert f"gate.unit_tests.command '{command}'" in out + err
+
+
+def test_a_detached_runs_files_share_one_name_so_pruning_takes_them_all(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    person_sets(repo, "test", "detach_after_s = 120")
+    run_cli(repo, "tests", "--run")
+    kept = (repo / ".ddflow" / "local" / "testruns").glob("*/*")
+    assert len({p.stem for p in kept if p.is_file()}) == 1
