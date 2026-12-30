@@ -7,8 +7,9 @@ So a skip on the pre-fix tree "passed" (refusing a valid guard), a skip on the f
 that never ran). Only a test that ran counts: it FAILED on the pre-fix tree, it PASSED on
 the fixed one. Anything else is a gap with its own words, never a verdict on the test.
 
-The counts are read from the runner's own summary line; a run that printed none keeps the
-outcome's verdict (the project's runner is then not one this module can read).
+The counts are read from the runner's own summary line. A run that printed none and exited 1
+counts as a failure only when it named a test that FAILED (an ERROR row is not one); otherwise
+it broke off, or only errored, and shows nothing.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from .testcmd import counts_of
 
 #: pytest exit codes that mean no test ran: usage error (4), nothing collected (5).
 NO_TEST_RAN = (4, 5)
+#: The evidence `not_a_failure` reads: a record of a run that is judged later must keep these.
+FAILURE_KEYS = ("exit", "summary", "failed_tests", "errored_tests", "failed_also")
 _NOT_RUN = ("skipped", "xfailed", "xpassed")
 
 
@@ -29,6 +32,12 @@ def _counts(ev: dict[str, Any]) -> dict[str, int]:
 
 def _said(counts: dict[str, int]) -> str:
     return ", ".join(f"{counts[k]} {k}" for k in (*_NOT_RUN, "error") if counts.get(k))
+
+
+def _named_failures(ev: dict[str, Any]) -> set[str]:
+    """The tests the run named as FAILED: `failed_tests` lists the errored ones too."""
+    errored = set(ev.get("errored_tests") or ())
+    return (set(ev.get("failed_tests") or ()) - errored) | set(ev.get("failed_also") or ())
 
 
 def not_a_pass(ev: dict[str, Any], *, where: str, strict: bool) -> str:
@@ -48,7 +57,7 @@ def not_a_pass(ev: dict[str, Any], *, where: str, strict: bool) -> str:
 
 def not_a_failure(ev: dict[str, Any], *, where: str) -> str:
     """Why a run that exited non-zero did not FAIL the test ("" when it did): no test was
-    collected, or it errored (a fixture, a collection error) rather than failed."""
+    collected, it errored (a fixture, a collection error) rather than failed, or it broke off."""
     code = ev.get("exit")
     if code in NO_TEST_RAN:
         return (
@@ -60,6 +69,12 @@ def not_a_failure(ev: dict[str, Any], *, where: str) -> str:
         return (
             f"the run on {where} ended without a test failure (pytest exited {code}: "
             f"interrupted or an internal error), so the test is not shown to fail before the fix"
+        )
+    if code == 1 and not ev.get("summary") and not _named_failures(ev):
+        # even `-qq` names a failed test; a plugin that ends the run while it is loaded names none
+        return (
+            f"the run on {where} broke off or only errored (pytest exited 1 and named neither a "
+            f"failed test nor a result), so the test is not shown to fail there"
         )
     counts = _counts(ev)
     if counts and (not counts.get("failed") or counts.get("xpassed")):

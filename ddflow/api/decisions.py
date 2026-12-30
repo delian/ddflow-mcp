@@ -163,6 +163,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             title=draft.title,
             body="\n".join(x for x in (draft.context, draft.decision) if x),
             item=draft.item,
+            replaces=tuple(csv_list(draft.supersedes)),
         ),
         draft.answer,
     )
