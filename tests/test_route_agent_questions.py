@@ -147,6 +147,16 @@ def test_recommend_and_why_are_checked(repo):
         _file(repo, options=["a", "b"], why="because")
 
 
+@pytest.mark.parametrize("key", ["retry-key", ""])
+def test_whitespace_only_why_is_the_same_as_no_why_on_a_retry(repo, key):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    first = _file(repo, options=["a", "b"], key=key, recommend="a", why=" \t\n")
+    retry = _file(repo, options=["a", "b"], key=key, recommend="a")
+    assert retry.id == first.id and not retry.new
+    (row,) = _asks(repo).values()
+    assert "why" not in Q.record_of(row)
+
+
 def test_a_question_without_a_recommendation_keeps_its_old_record(repo):
     (repo / ".ddflow").mkdir(exist_ok=True)
     f = _file(repo, options=["a", "b"])
@@ -194,14 +204,19 @@ def test_cli_refuses_a_recommendation_that_is_no_option(repo):
 def test_the_mcp_ask_has_no_new_parameter_and_still_carries_a_recommendation(repo):
     """The session-start ceiling leaves no room for MCP `recommend`/`why`: the face reuses
     `reason` as the why and "(Recommended)" on an option as the recommendation."""
-    from ddflow.api.approvals_question import approvals_question
     from ddflow.surfaces import mcp
     from ddflow.surfaces.declared import approvals as D
 
     run_cli(repo, "init")
     assert not {"recommend", "why"} & {p.name for c in D._MCP for p in c.params}
-    out = approvals_question(
-        repo, "Which?", options=["a (Recommended)", "b"], reason="it is smaller", agent="lane-a"
+    out = D._question(
+        repo,
+        {
+            "text": "Which?",
+            "options": ["a (Recommended)", "b"],
+            "reason": "it is smaller",
+        },
+        "lane-a",
     )
     assert out.exit == 0
     (row,) = [r for r in _asks(repo).values() if r["type"] == Q.QUESTION]
