@@ -598,8 +598,8 @@ def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
         )
     except TC.TooMuch:
         why = (
-            f"{said}: ddflow could not tell in the time it has whether one of {len(unmarked)} test runs "
-            f"without a marker still uses it. They are in the lanes' folders in {cache.parent}; "
+            f"{said}: ddflow could not tell in the time it has whether a test run still uses it "
+            f"({len(unmarked)} without a marker found by then, in the lanes' folders in {cache.parent}); "
             "`ddflow work tmp --clean` removes a lane's own"
         )
         return TC.remember(cache.parent, why, now)

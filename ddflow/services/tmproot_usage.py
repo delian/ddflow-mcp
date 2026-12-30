@@ -298,8 +298,10 @@ def _pytest_runs(
     unreadable: list[str] = []
     try:
         entries = sorted(counted(Path(lane_path).iterdir(), each))
-    except OSError:  # no such lane folder, or not to be listed
-        return out, unreadable
+    except FileNotFoundError:  # no such lane folder
+        return [], []
+    except OSError:  # there may be a run in it: nobody can say
+        return [], [Path(lane_path).name]
     for base in (e for e in entries if e.name.startswith("pytest-of-")):
         if base.is_symlink() or not base.is_dir():
             continue

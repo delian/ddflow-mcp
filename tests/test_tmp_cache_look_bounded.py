@@ -211,3 +211,39 @@ def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch): 
         assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
         assert "took too long" in warnings[0], warnings
     assert looks == ["a look"]
+
+
+def _unreadable(monkeypatch, *folders: Path, after: int = 0) -> None:
+    """Listing one of ``folders`` is denied, after it was allowed ``after`` times."""
+    real, left = Path.iterdir, dict.fromkeys(folders, after)
+
+    def iterdir(self: Path):
+        if self in left:
+            left[self] -= 1
+            if left[self] < 0:
+                raise PermissionError(13, "denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+
+
+@pytest.mark.parametrize("after", [0, 1], ids=["at once", "at the second look"])
+def test_a_lane_folder_nobody_can_list_keeps_the_cache(full, clock, monkeypatch, after):  # noqa: F811
+    repo, cfg, tool = full
+    run = _run(repo, cfg, "shut")
+    _unreadable(monkeypatch, run.parents[1], after=after)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
+    assert "shut" in warnings[0], warnings
+
+
+def test_a_lane_folder_that_has_gone_holds_nothing(tmp_path):
+    assert TR._pytest_runs(tmp_path / "gone", lambda: None) == ([], [])
+
+
+def test_what_it_says_fits_when_no_run_was_found_yet(full, clock, monkeypatch):  # noqa: F811
+    repo, cfg, tool = full
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 0)
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
+    assert "could not tell" in warnings[0] and "one of 0" not in warnings[0], warnings
