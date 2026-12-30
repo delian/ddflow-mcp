@@ -34,17 +34,13 @@ COMMANDS: tuple[Command, ...] = (
         wire_shape=(["away"], {}),
         tier="all",
         help_group="Doing the work",
-        description=(
-            "Operator's away window: plan, open (asks the operator; `approval`=answered question "
-            "opens), end, status. Times: from, until, for, days."
-        ),
+        description="Operator's away window. open asks them; with `approval`, opens.",
         call=_call,
         payload=("id", "open", "plan", "question", "uses", "text"),
         render=lambda out, _args: out.data.get("text") or out.reason,
         params=(
             Param(
                 "action",
-                help="Default status.",
                 cli_help="status (default); plan: what it would allow, writes nothing; open: ask the operator, "
                 "or with --approval ID open it; end: end it and its coming nights",
                 positional=True,
@@ -55,7 +51,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "from",
                 metavar="HH:MM",
-                help="Start HH:MM.",
+                help="HH:MM",
                 cli_help="when it starts, in your time zone (default: now)",
                 default="",
                 listed_in_family=False,
@@ -63,7 +59,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "until",
                 metavar="HH:MM",
-                help="End HH:MM.",
+                help="HH:MM",
                 cli_help="when it ends, in your time zone",
                 default="",
                 listed_in_family=False,
@@ -71,35 +67,32 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "for",
                 metavar="8h",
-                help="Length, 8h.",
+                help="8h",
                 cli_help="how long it lasts, instead of --until",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "days",
-                help="Repeat: daily or mon,tue.",
+                help="daily or mon,tue",
                 cli_help="repeat it: daily, or mon,tue,fri (needs --from and --until); once: no repeat",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "profile",
-                help="conservative or standard.",
                 cli_help="conservative or standard (default [away].profile)",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "approval",
-                help="open: the answered question.",
                 cli_help="open: the id of the question the operator answered",
                 default="",
                 listed_in_family=False,
             ),
             Param(
                 "why",
-                help="end: why.",
                 cli_help="end: why, for the record",
                 default="",
                 listed_in_family=False,
