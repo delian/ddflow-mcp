@@ -168,7 +168,7 @@ ddflow/core/leasesnap.py
 ddflow/core/leasewait.py
   dee299ab3091af0a
 ddflow/core/light_start.py
-  72590ae436268ede
+  58089cef474a4553
 ddflow/core/limits.py
   a54a2a412909a6b1
 ddflow/core/measuring.py
@@ -318,7 +318,7 @@ ddflow/infra/log/_catchup.py
 ddflow/infra/log/_dead_temps.py
   d95fca90e541e10d
 ddflow/infra/log/_eventlog.py
-  5c861c5586229261
+  9c91221c4bdc122e
 ddflow/infra/log/_eventlog_redact.py
   1aaf413830e260e4
 ddflow/infra/log/_guard.py

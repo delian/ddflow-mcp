@@ -25,7 +25,6 @@ from typing import Any
 from ..api import identity as ID
 from ..api import surf_context as surf
 from ..api._base import first_load, folded, forget_first_load, missing_item_hint
-from ..api.harness import HR
 from ..config import Config, csv_list, repairing
 from ..core.ids import auto_id
 from ..core.outcome import (  # noqa: F401  (the commands import these from here)
@@ -129,7 +128,7 @@ class Ctx:
             # leaving it out would split them again.
 
             harness = self.requested_agent = harness_identity.declared(
-                self.repo, scope=HR.session_fingerprint(os.environ)
+                self.repo, scope=surf.session_fingerprint(os.environ)
             )
         # Before the identity: a presented token IS the identity (P-remote.auth). `api.auth`
         # is imported only when there is a token to read or a proof to demand. A proof a server

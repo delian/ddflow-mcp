@@ -16,10 +16,13 @@ slack = 60
 "help" = 580
 "help gates" = 580
 "help no-such-topic" = 580
+# these only read (surfaces/light_act.py)
+"list" = 820
+"search" = 820
+"session list" = 820
 # everything else loads the whole api first, until fix-B31990d1aa8 does better one group at a time
 "next" = 1620
 "show" = 1620
-"list" = 1620
 "status" = 1620
 "config" = 1620
 "task add" = 1620
