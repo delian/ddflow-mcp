@@ -195,7 +195,8 @@ def test_every_listing_of_the_runs_of_a_lane_counts(tmp_path):
     assert TR._pytest_runs(tmp_path / "gone") == ([], [])
 
 
-def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("found", ["", "kept while a run uses it"], ids=["no user", "a user"])
+def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch, found):  # noqa: F811
     """Time ran out in its last step, so nothing stopped it: the caches stay, and nobody looks again."""
     repo, cfg, tool = full
     looks: list[str] = []
@@ -203,13 +204,13 @@ def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch): 
     def slow(*_a) -> str:
         looks.append("a look")
         clock.at += float(cfg.lease.acquire_timeout_s)
-        return ""
+        return found
 
     monkeypatch.setattr(TR, "_cache_kept", slow)
     for _ in range(2):
         warnings: list[str] = []
         assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
-        assert "took too long" in warnings[0], warnings
+        assert (found or "took too long") in warnings[0], warnings
     assert looks == ["a look"]
 
 

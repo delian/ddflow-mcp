@@ -623,9 +623,9 @@ def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
         with TC.door(cache.parent, wait_s):
             began = CLOCK.monotonic()
             kept = _cache_kept(cache, held, _quiet_s(cfg), wait_s)
-            if not kept and CLOCK.monotonic() - began >= wait_s:
-                why = "the temporary cache is kept: looking for runs that use it took too long"
-                return TC.remember(cache.parent, why, CLOCK.wall())
+            if CLOCK.monotonic() - began >= wait_s:
+                late = "the temporary cache is kept: looking for runs that use it took too long"
+                return TC.remember(cache.parent, kept or late, CLOCK.wall())
             if not kept:
                 TC.set_aside(cache)
             return kept
