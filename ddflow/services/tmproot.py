@@ -574,8 +574,7 @@ def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
     now, each = CLOCK.wall(), TC.limit(CLOCK.monotonic, limit_s, SCAN_MAX_FILES)
 
     def live(lane: Path) -> list[str]:
-        each()
-        runs, found = _pytest_runs(lane)
+        runs, found = _pytest_runs(lane, each)
         for run in runs:
             try:
                 marks = run_marks(run, each)
@@ -589,7 +588,7 @@ def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
 
     said = f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept"
     try:
-        user = TC.user_of(cache.parent, live) or next(
+        user = TC.user_of(cache.parent, live, each) or next(
             (
                 f"{run.parents[1].name}/{run.name}"
                 for run in TC.newest_first(unmarked, each)

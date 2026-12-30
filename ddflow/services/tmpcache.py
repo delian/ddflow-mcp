@@ -25,9 +25,10 @@ from ..adapters import proc as P
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..adapters.unreviewed import UnreviewedWrite
 from ..infra import fsio as IFS
+from .tmproot_usage import counted
 
 #: The owner file beside a scratch tree (`ci.scratch.OWNER_SUFFIX`): ``pid start-ticks``.
-_OWNERS = "*.owner"
+_OWNER = ".owner"
 #: errno of a directory another writer refilled (or replaced) while it was being removed.
 _REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
 #: What the caches are renamed to, beside them, until they are removed.
@@ -60,14 +61,22 @@ def _owned(marker: Path) -> bool:
     return len(said) == 1 or not now or now == said[1]
 
 
-def user_of(root: Path, runs: Callable[[Path], list[str]]) -> str:
+def user_of(root: Path, runs: Callable[[Path], list[str]], each: Callable[[], None]) -> str:
     """The ci run or test run alive under ``root``, in any lane's folder, "" for none. ``runs`` names the
-    test runs of one lane that are alive or cannot be judged."""
+    test runs of one lane that are alive or cannot be judged. ``each`` is called at every entry."""
     with contextlib.suppress(FileNotFoundError):
-        for lane in sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()):
+        for lane in sorted(
+            p for p in counted(root.iterdir(), each) if p.is_dir() and not p.is_symlink()
+        ):
             if lane.name == "cache" or lane.name.startswith(_GONE):
                 continue
-            for marker in lane.glob(_OWNERS):
+            try:
+                markers = [e for e in counted(lane.iterdir(), each) if e.suffix == _OWNER]
+            except FileNotFoundError:  # its lane has gone
+                continue
+            except OSError:  # nobody can say whether a run is in it
+                return f"{lane.name}, which cannot be read"
+            for marker in markers:
                 if _owned(marker):
                     return f"{lane.name}/{marker.stem}"
             if live := runs(lane):

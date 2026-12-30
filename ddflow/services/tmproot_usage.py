@@ -281,16 +281,26 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
     )
 
 
-def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
+def counted(entries: Iterator[Path], each: Callable[[], None]) -> Iterator[Path]:
+    """``entries``, with ``each`` called at every one."""
+    for entry in entries:
+        each()
+        yield entry
+
+
+def _pytest_runs(
+    lane_path: Path, each: Callable[[], None] = lambda: None
+) -> tuple[list[Path], list[str]]:
     """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
-    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
+    lane folder: an unreadable folder is named, never a reason to stop the whole clean. ``each`` is
+    called at every entry beside the runs."""
     out: list[Path] = []
     unreadable: list[str] = []
     for base in sorted(Path(lane_path).glob("pytest-of-*")):
         if base.is_symlink() or not base.is_dir():
             continue
         try:
-            children = sorted(base.iterdir())
+            children = sorted(counted(base.iterdir(), each))
         except FileNotFoundError:
             continue  # removed meanwhile (another clean): nothing left to name
         except OSError:
@@ -308,12 +318,7 @@ RUN_MARK = ".run-"
 
 def run_marks(run: Path, each: Callable[[], None]) -> list[Path]:
     """The owner markers of the pytest ``run``. ``each`` is called at every entry beside them."""
-    marks = []
-    for entry in run.iterdir():
-        each()
-        if entry.name.startswith(RUN_MARK):
-            marks.append(entry)
-    return marks
+    return [e for e in counted(run.iterdir(), each) if e.name.startswith(RUN_MARK)]
 
 
 def run_in_progress(run_dir: Path, marks: list[Path] | None = None) -> bool:

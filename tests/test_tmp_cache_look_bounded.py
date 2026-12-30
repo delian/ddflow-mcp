@@ -68,11 +68,13 @@ def test_a_look_that_would_take_too_long_keeps_the_cache(full, clock, monkeypatc
     assert "could not tell" in warnings[0] and "ddflow work tmp --clean" in warnings[0], warnings
 
 
-MANY = {  # (runs, files deep in each, files beside its marker, further empty lanes)
-    "files deep in a run": (1, 30, 0, 0),
-    "files beside a marker": (1, 0, 30, 0),
-    "runs": (30, 0, 0, 0),
-    "lanes": (0, 0, 0, 30),
+MANY = {  # (runs, files deep in each, files beside its marker, further empty lanes, where files lie)
+    "files deep in a run": (1, 30, 0, 0, ""),
+    "files beside a marker": (1, 0, 30, 0, ""),
+    "runs": (30, 0, 0, 0, ""),
+    "lanes": (0, 0, 0, 30, ""),
+    "files in a lane": (0, 0, 0, 0, "."),
+    "files beside the runs": (0, 0, 0, 0, "pytest-of-me"),
 }
 
 
@@ -81,7 +83,12 @@ def test_the_look_ends_by_the_clock_whatever_there_is_much_of(full, clock, monke
     """Each question put to the clock takes a second here."""
     repo, cfg, tool = full
     cfg.lease.acquire_timeout_s = 20
-    runs, deep, beside, lanes = much
+    runs, deep, beside, lanes, place = much
+    if place:
+        held = TR.lane_dir(repo, cfg, "old", create=True) / place
+        held.mkdir(exist_ok=True)
+        for n in range(30):
+            (held / f"f{n}").write_text("x", encoding="utf-8")
     for n in range(runs):
         run = _run(repo, cfg, "old", files=deep, name=f"pytest-{n}")
         for m in range(beside):
