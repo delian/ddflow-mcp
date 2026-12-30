@@ -13,7 +13,8 @@ compiles the file as it was reviewed, never runs it, and where it does compile (
 
 The missing piece decides, not the wording: no list of words tells every way to speak of another text.
 Code that the file generates stands in it as a string, or in another file, so a line found there, or in
-a comment, is no evidence.
+a comment, is no evidence. A finding that speaks of a version of Python always counts: ddflow compiles with
+the one it runs on, and older ones are supported (Q6a6d8b5778).
 
 Ports and adapters: no IO here. The caller hands in how a file's reviewed text is read.
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 import ast
 import io
 import re
+import sys
 import tokenize
 import warnings
 from collections.abc import Callable
@@ -39,7 +41,14 @@ MISREAD = "the reviewer misread it: it quotes a line of it with a piece missing"
 _CLAIM = re.compile(
     r"(?:rais\w+|fail\w*(?: \w+){0,4} with|produc\w+|is|caus\w+)(?: \w+){0,3} "
     r"`{0,2}(?:SyntaxError|IndentationError)|syntactically (?:invalid|malformed|incomplete)"
-    r"|(?:invalid|not valid|not legal) Python|invalid (?:Python )?syntax"
+    r"|(?:invalid|not valid|not legal) Python|invalid (?:Python )?syntax",
+    re.I,
+)
+#: It speaks of a version of Python: right or wrong, that the file compiles on this one shows nothing.
+_VERSION = re.compile(
+    r"\bPython [23]\b|\b(?:python|py) ?3\.?\d+|(?<![\w.])[23]\.\d+\b|\bPEP[ -]?\d|requires-python"
+    r"|\b(?:old|new|earli|lat)(?:er|est)\b|\bversions?\b|\binterpreters?\b",
+    re.I,
 )
 _SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z`])")
 _QUOTED = re.compile(r"```(?:\w+\n)?(.+?)```|``\s?(.+?)\s?``|`([^`]+)`", re.S)
@@ -119,9 +128,10 @@ def tested(finding: Finding, sent: str, source: Callable[[str], bytes | None]) -
     no_code = texts_in(path, text)
     if no_code is None:
         return False
-    said = f"{path} compiles as it was reviewed"
+    here = f"Python {sys.version_info.major}.{sys.version_info.minor}"
+    said = f"{path} compiles as it was reviewed, on {here}"
     code, others = _solid(text.decode("utf-8", "replace")), [_solid(one) for one in no_code]
-    for quote in _claimed(finding.detail):
+    for quote in () if _VERSION.search(finding.detail) else _claimed(finding.detail):
         piece, line = missing_piece(quote, sent)
         if line and line in code and not any(line in one for one in others):
             finding.malformed = f"{DISPROVED}: {said}; the quoted line lacks {piece!r}"

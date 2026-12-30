@@ -102,6 +102,8 @@ def test_the_file_is_compiled_and_never_run():
 
 # --- what still counts: with the note, and never set aside -------------------------------------------
 
+#: The Python that compiled it: the finding may be right for another one.
+HERE = f"Python {sys.version_info.major}.{sys.version_info.minor}"
 SENT = (
     "+    total = count(first, second)\n+    return total  # one line\n"
     "+    total_items(staged(path)).items()\n"
@@ -124,7 +126,41 @@ COUNTS = {
 def test_without_a_missing_piece_the_finding_counts_and_says_that_the_file_compiles(text):
     misread, finding = _tested("a.py", SENT, text)
     assert not misread and not finding.malformed
-    assert finding.detail == f"(ddflow: a.py compiles as it was reviewed.) {text}"
+    assert finding.detail == f"(ddflow: a.py compiles as it was reviewed, on {HERE}.) {text}"
+
+
+OTHER_PYTHON = [
+    "`total = count(second)` is invalid Python syntax on Python 3.11.",
+    "`total = count(second)` is invalid syntax for Python 2.",
+    "Under 3.11 the line `total = count(second)` raises `SyntaxError`.",
+    "`total = count(second)` raises `SyntaxError` with `python3.12`.",
+    "`total = count(second)` is invalid syntax on py311.",
+    "`total = count(second)` is not valid Python before PEP 695.",
+    "`total = count(second)` is invalid syntax on the older interpreters the project supports.",
+    "This is invalid syntax: `total = count(second)`. The oldest supported version cannot parse it.",
+    "`total = count(second)` is invalid Python. `requires-python` still allows what cannot read it.",
+]
+
+
+@pytest.mark.parametrize("text", OTHER_PYTHON)
+def test_a_finding_that_speaks_of_a_version_of_python_always_counts(text):
+    """Local runs are on the newest Python while older ones are supported (Q6a6d8b5778): "breaks on an
+    older one" is a finding nobody else brings, and that the file compiles here says nothing of it."""
+    misread, finding = _tested("a.py", SENT, text)
+    assert not misread and finding.detail.endswith(text) and HERE in finding.detail
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Invalid Python syntax: `total = count(second)`.",
+        "Raises `SyntaxError` when imported: `total = count(second)`.",
+        "Syntactically invalid: `total = count(second)`, so `python3 -m py_compile a.py` fails.",
+    ],
+)
+def test_a_claim_may_begin_its_sentence(text):
+    misread, finding = _tested("a.py", SENT, text)
+    assert misread and finding.malformed.startswith("disproved")
 
 
 LINE = "total = count(first, second)"
