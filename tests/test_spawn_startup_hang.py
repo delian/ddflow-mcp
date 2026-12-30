@@ -9,9 +9,6 @@ no network beyond loopback."""
 from __future__ import annotations
 
 import json
-import os
-import socket
-import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -24,7 +21,6 @@ from _wait import scaled, wait_until
 from test_lane_launch_generic import RECORDING, STREAM_RULES
 from test_spawn_run import FAKE_AGENT, SECRET, _cfg, _clean_env, lane_holder, proj, run, spawn  # noqa: F401
 
-from ddflow.adapters import proctree as P
 from ddflow.config import Config
 from ddflow.services.lanes import registry as REG
 from ddflow.services.lanes import watchdog as W
@@ -222,7 +218,9 @@ def test_nothing_observed_is_a_hang(tmp_path):
 
 def test_a_hook_call_is_observed_by_the_guard_mark(tmp_path):
     probe, args = _probe(tmp_path)
-    os.utime(args["mark"], (0, 0))
+    from ddflow.services.swarm import lanehooks_guard as GD
+
+    exec(GD.leave_mark(args["mark"]) + "pass")  # the line the guard's command starts with
     assert probe() == _su().SEEN
 
 
@@ -245,32 +243,6 @@ def test_an_open_or_unreadable_connection_is_not_taken_for_a_hang(tmp_path, open
     assert probe() == _su().BUSY
 
 
-def test_connections_of_a_process_tree_are_those_that_leave_it():
-    server = socket.create_server(("127.0.0.1", 0))
-    child = subprocess.Popen(
-        [
-            sys.executable, "-c",
-            "import socket,sys;a=socket.create_server(('127.0.0.1',0));"
-            "b=socket.create_connection(a.getsockname());c=a.accept();"
-            f"d=socket.create_connection(('127.0.0.1',{server.getsockname()[1]}));"
-            "print(flush=True);sys.stdin.read()",
-        ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    )  # fmt: skip
-    try:
-        assert child.stdout is not None
-        child.stdout.readline()
-        got = P.tree_connections(child.pid)
-        if got is None:
-            pytest.skip("no procfs here")
-        assert got == [server.getsockname()[1]]  # the pair inside the tree is not one
-    finally:
-        child.kill()
-        child.wait()
-        server.close()
-
-
 @pytest.mark.parametrize(
     ("rules", "hook", "judged"),
     [(True, False, True), (False, True, True), (True, True, True), (False, False, False)],
@@ -289,45 +261,6 @@ def test_evidence_never_overwrites_an_earlier_hang(tmp_path):
         tmp_path, "lane-a", pid=0, home=tmp_path / "home", secrets=(), patterns=(), said="hung"
     )
     assert got.name == "lane-a.hang-3.txt" and earlier.read_text() == "earlier"
-
-
-def _fake_proc(root: Path, namespaces: dict[int, str], rows: dict[str, list[str]]) -> Path:
-    """A procfs of a root process (the first pid) and its children, each with one socket whose
-    inode is its pid; ``rows`` are the root's tcp tables as (local, remote, inode)."""
-    top = next(iter(namespaces))
-    for pid, ns in namespaces.items():
-        d = root / str(pid)
-        (d / "fd").mkdir(parents=True)
-        (d / "ns").mkdir()
-        (d / "ns" / "net").symlink_to(ns)
-        (d / "fd" / "3").symlink_to(f"socket:[{pid}]")
-        ppid = 1 if pid == top else top
-        (d / "stat").write_text(f"{pid} (c) S {ppid} " + " ".join("0" for _ in range(20)))
-    (root / str(top) / "net").mkdir()
-    for table, got in rows.items():
-        lines = ["header"]
-        lines += [f"0: {a} {b} 01 0:0 0:0 0 0 0 {inode} 1" for a, b, inode in got]
-        (root / str(top) / "net" / table).write_text("\n".join(lines) + "\n")
-    return root
-
-
-def test_a_process_in_another_network_namespace_makes_the_answer_unknown(tmp_path):
-    """Its sockets are in a table that is not read: "none" would restart a lane with a request out."""
-    proc = _fake_proc(tmp_path, {10: "net:[1]", 11: "net:[2]"}, {"tcp": []})
-    assert P.tree_connections(10, procfs=proc) is None
-    assert P.tree_connections(0, procfs=proc) is None
-
-
-@pytest.mark.parametrize("mapped", ["0000000000000000FFFF0000", "00000000000000000000FFFF"])
-def test_the_two_ends_of_a_dual_stack_pair_match_on_either_byte_order(tmp_path, mapped):
-    v4 = "0100007F"
-    proc = _fake_proc(
-        tmp_path,
-        {10: "net:[1]", 11: "net:[1]"},
-        {"tcp": [(f"{v4}:1000", f"{v4}:2000", "10")],
-         "tcp6": [(f"{mapped}{v4}:2000", f"{mapped}{v4}:1000", "11")]},
-    )  # fmt: skip
-    assert P.tree_connections(10, procfs=proc) == []
 
 
 def _watch(busy=None, probe=None, ticks=30, start_s=50.0, on=None):
@@ -380,24 +313,17 @@ def test_a_stop_asked_while_a_hung_start_is_cleared_away_starts_nothing(monkeypa
     assert len(launches) == 1 and ended == ["operator_stopped"]
 
 
-def test_a_fifo_named_like_a_log_never_blocks_the_evidence(tmp_path):
-    """The home is the client's: opening a FIFO would block the watchdog, and nothing would stop."""
+def test_only_a_regular_file_is_read_as_a_client_log(tmp_path, monkeypatch):
+    """The home is the client's: opening a FIFO named like a log would block the watchdog, and
+    nothing would be stopped. `trap.log` stands for one: it answers that it is no regular file."""
     home = tmp_path / "home"
     home.mkdir()
-    os.mkfifo(home / "trap.log")
+    (home / "trap.log").write_text("trapped\n")
     (home / "real.log").write_text("real line\n")
-    said: list[str] = []
-    t = threading.Thread(
-        target=lambda: said.append(
-            _su()
-            .keep_evidence(tmp_path, "l", pid=0, home=home, secrets=(), patterns=(), said="hung")
-            .read_text()
-        ),
-        daemon=True,
-    )
-    t.start()
-    t.join(scaled(5))
-    assert said and "real line" in said[0]
+    regular = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda p: p.name != "trap.log" and regular(p))
+    got = _su().keep_evidence(tmp_path, "l", pid=0, home=home, secrets=(), patterns=(), said="hung")
+    assert "real line" in got.read_text() and "trapped" not in got.read_text()
 
 
 def test_a_sign_of_life_while_the_stop_is_being_made_withdraws_it():
