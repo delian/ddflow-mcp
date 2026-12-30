@@ -25,6 +25,7 @@ from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
 from . import login as LG
+from . import parse_claim as PC
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -304,6 +305,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     chunk_max_tokens: int = 0,
     split_rounds: int = 2,
     retry_min_answered: float = 0.0,
+    source: Callable[[str], bytes | None] | None = None,
 ) -> ReviewResult:
     """Run one reviewer over one diff. Never raises; encodes everything in the status.
 
@@ -326,6 +328,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     (out of tokens or time) is halved and retried (``_retry_truncated``).
     ``retry_min_answered`` (> 0) is the share of the sent chunks the first pass must have
     answered for that retry to run at all (`_answered_too_few`).
+    ``source(path)`` is a file's text as it was reviewed, None when it cannot be read: with it a claim
+    that such a file does not parse is tested (`parse_claim`).
     """
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
@@ -459,6 +463,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         _absorb_chunk(res, n, content, err, all_raw, files[n - 1], partial.get(wanted.index(n)))
     res.raw = "\n\n---\n\n".join(all_raw)
     res.elapsed_s = time.time() - started
+    if source is not None:
+        PC.set_aside(res, chunks, files, source)
     _settle(res)
     _stamp_raised_by(res, res.findings)
     return res
@@ -476,7 +482,8 @@ def _settle(res: ReviewResult) -> None:
     """Status and reason from coverage: every chunk, some, or none."""
     _name_unreviewed(res)
     res.degraded = classify_exhaustion(res.reason) if res.reason else ""
-    if res.chunks_reviewed == 0:
+    misread = any(u["reason"] == PC.MISREAD for u in res.unreviewed)
+    if res.chunks_reviewed == 0 and not misread:  # a misread chunk did bring an answer: it is kept
         res.status = UNAVAILABLE
         res.reason = res.reason or "no chunk produced a usable review"
     elif res.chunks_reviewed < res.chunks_total:

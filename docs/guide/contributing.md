@@ -469,6 +469,16 @@ previous critic finding(s) and their triage`. A delta that showed the reviewer o
 follow-up commit kept reporting the fix as absent, because the code it fixed was not in
 what it saw. A re-review counts against `review.max_rounds` like any full round.
 
+**A claim that the reviewed file does not parse is tested.** A server can lose parts of the text it is
+sent, and its model then reports syntax errors in lines that are whole. When a finding calls the
+Python file it is located in broken, ddflow compiles that file as it was reviewed (it never runs it).
+If it compiles, the finding says so, with the version of Python that did it, and counts as before. If
+it also quotes a line of the file's own code, as the diff had it, with a piece missing, the reviewer
+misread the text: the finding is kept as `disproved` and does not count, and its part of the diff is
+not reviewed. The gate's next reviewer gets that part; with no other reviewer the gate stays
+`partial`. A finding that speaks of a version of Python always counts: ddflow compiles with the one it
+runs on, and a project may support older ones.
+
 **One review for both gates of a small change** (decision D-gate-economy 2). `ddflow
 review T1 --gate rubber_duck,critic` on a change with fewer than
 `review.combined_under_lines` changed lines (default 150; `0` = never) sends ONE reviewer

@@ -20,6 +20,7 @@ from ...services.gates import reviewed_paths as RP
 from ...services.gates.outcomes import _review_evidence
 from ...services.gates.rounds import rounds_used as _rounds_used
 from ...services.gates.unanswered import why_unanswered
+from ...services.review import parse_claim as PC
 from .._base import _load
 from ..gates import item_tree
 from ..knowledge.regression import _unresolved_tests
@@ -192,7 +193,7 @@ def _numbered_listing(it, gate: str) -> str:
         mine = it.triage.get(g, {})
         for n, f in enumerate(found, 1):
             state = mine.get(f["digest"], {}).get("verdict") or (
-                "malformed" if f.get("malformed") else "untriaged"
+                PC.label(f["malformed"]) if f.get("malformed") else "untriaged"
             )
             mal = f" ({f['malformed']})" if f.get("malformed") else ""
             lines.append(
