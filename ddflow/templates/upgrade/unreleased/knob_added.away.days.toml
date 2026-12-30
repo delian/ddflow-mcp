@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.days"
+new = '[]'
+why = "The days an away window repeats on if the command does not say."

@@ -120,6 +120,26 @@
    },
    "v": 1
   },
+  "away.closed": {
+   "fields": {
+    "by": ["str"],
+    "why": ["str"]
+   },
+   "v": 1
+  },
+  "away.opened": {
+   "fields": {
+    "ask": ["str"],
+    "by": ["str"],
+    "end": ["str"],
+    "level": ["int"],
+    "profile": ["str"],
+    "rules": ["list"],
+    "start": ["str"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
   "backmerge.recorded": {
    "fields": {
     "forge": ["str"],

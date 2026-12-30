@@ -15,6 +15,7 @@ from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ..ask import engine as E
+from ..away import window as AW
 from . import harness as H
 from . import policy as PO
 from . import question as Q
@@ -106,7 +107,7 @@ def _typed_t3_uses(r: dict[str, Any]) -> list[str]:
 
 def _window_note(state, cfg: Config, now: float) -> list[str]:
     line = PO.window_line(state, cfg, now)
-    return [line] if line else []
+    return [*([line] if line else []), *AW.notes(state, cfg, now)]
 
 
 @one_read()  # each answer is re-verified against the transcripts (bug B64e4ac13f4)
@@ -194,8 +195,9 @@ def expiring_brief(state, cfg: Config, *, now: float, agent: str = "") -> str:
     """The lane/brief block for answered approvals nearing their use window."""
     lines = expiring(state, cfg, now=now, agent=agent)
     block = "\n\n## Approvals nearing expiry\n\n" + "\n".join(f"- {line}" for line in lines)
-    window = PO.window_line(state, cfg, now)
-    return (block if lines else "") + (f"\n\n## Standing window\n\n- {window}" if window else "")
+    windows = [w for w in (PO.window_line(state, cfg, now), *AW.lines(state, cfg, now)) if w]
+    said = "".join(f"\n- {w}" for w in windows)
+    return (block if lines else "") + (f"\n\n## Standing window\n{said}" if said else "")
 
 
 def standing_notes(cfg: Config, state) -> list[str]:

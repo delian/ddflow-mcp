@@ -18,6 +18,7 @@ from ...config import Config
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, asks_of
 from ..ask import engine as E
+from ..away import window as AW
 from . import policy as PO
 
 #: Rules recorded by `record_auto` (ddflow's own acceptance), not in the window table.
@@ -83,7 +84,12 @@ def _window_at(state, cfg: Config, row: dict[str, Any]) -> tuple[float, float]:
     """The standing window that was open when ``row`` was answered: opened by the operator's
     newest proven choice before it, (0, 0) when there is none. Never the live window, which a
     later choice may have moved."""
-    start = PO.window_start(state, cfg, at=clock.epoch(row["answered_at"], default=0.0))
+    at = clock.epoch(row["answered_at"], default=0.0)
+    if (away := AW.active(state, cfg, at, at=at)) is not None:
+        w, end = away
+        if row["answered_by"].removeprefix("policy:") in w.plan["rules"]:
+            return w.answered, end
+    start = PO.window_start(state, cfg, at=at)
     return (start, start + cfg.approvals.standing_window_s) if start > 0.0 else (0.0, 0.0)
 
 
