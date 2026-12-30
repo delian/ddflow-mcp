@@ -32,6 +32,7 @@ from .. import gate_accept as GA
 from .. import pins as PN
 from .. import pins_derived as PD
 from ..ask import engine as E
+from ..away import window as AW
 from ..gates import review_debt as RD
 from ..gates.defs import required_gates
 from ..gates.failed_gate import skipped_after_failure
@@ -414,7 +415,7 @@ def _another_item(state, work_item: str, text: str) -> bool:
     return bool(named) and named != work_item and named in state.items
 
 
-def used(state, rule_id: str, subject: str, work_item: str = "") -> int:
+def used(state, rule_id: str, subject: str, work_item: str = "", *, since: float = 0.0) -> int:
     """How many times ``rule_id`` already approved this subject (item and target); with
     ``work_item`` only the uses recorded for that work item (the pins rule, whose subject is the
     recipe alone). A use is SPENT once its effect landed: a policy answer recorded without its
@@ -422,7 +423,8 @@ def used(state, rule_id: str, subject: str, work_item: str = "") -> int:
     not count here, so a refused or failed recipe leaves the use available (Bebbcb8261c). Fails
     CLOSED: a use is left out of the count only when its text names ANOTHER work item that
     exists; a text that names none, or something that is no item, counts against this one, so a
-    drifted text can only make the cap tighter, never unbounded."""
+    drifted text can only make the cap tighter, never unbounded. ``since``: only the uses from that
+    instant on (an away window counts its own)."""
     return sum(
         1
         for r in asks_of(state).values()
@@ -430,6 +432,7 @@ def used(state, rule_id: str, subject: str, work_item: str = "") -> int:
         and r["answered_by"] == f"policy:{rule_id}"
         and r["subject"] == subject
         and r["used"] > 0
+        and clock.epoch(r["answered_at"], default=since) >= since
         and (not work_item or not _another_item(state, work_item, r["text"]))
     )
 
@@ -517,6 +520,24 @@ def person_only_target(it, verb: str, target: str, cfg: Config | None = None) ->
     return any(GA.person_only(it, g, cfg) for g in (target or "").split(",") if g and g in it.gates)
 
 
+def _switched_on(canon: Canon, state, cfg: Config, work: str, now: float) -> list[str]:
+    """The rules for ``canon``'s verb that a window arms now and that are not used up: those of
+    `[approvals].policy` in the standing window, and those an away window names (`services/away`), each
+    with its own limit."""
+    on = [r for r in cfg.approvals.policy if r in RULES and RULES[r].verb == canon.verb]
+    if on and not _window_open(canon, state, cfg, now):
+        on = []
+    most = cfg.approvals.policy_max_uses
+    left = [r for r in on if used(state, r, canon.subject(), work) < most]
+    away, since = AW.armed(state, cfg, canon.verb, now)
+    left += [
+        r
+        for r, cap in away.items()
+        if r not in left and used(state, r, canon.subject(), work, since=since) < cap
+    ]
+    return left
+
+
 def _rule_stamp(
     log,
     cfg: Config,
@@ -536,14 +557,8 @@ def _rule_stamp(
     if canon.site.min_level > 1 or canon.site.tier == sites.T3:
         return None
     target = canon.item if work else canon.target
-    for rule_id in cfg.approvals.policy:
-        rule = RULES.get(rule_id)
-        if rule is None or rule.verb != canon.verb:
-            continue
-        if not _window_open(canon, state, cfg, now):
-            continue
-        if used(state, rule_id, canon.subject(), work) >= cfg.approvals.policy_max_uses:
-            continue
+    for rule_id in _switched_on(canon, state, cfg, work, now):
+        rule = RULES[rule_id]
         if not rule.when(it, target, cfg):
             continue
         if rule.verify is not None and rule.verify(state, it, canon, cfg, reason):

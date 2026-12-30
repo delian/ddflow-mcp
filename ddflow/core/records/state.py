@@ -152,6 +152,9 @@ class State:
     #: person-supplied text, so any full-state export redacts it leaf-wise like every
     #: other field.
     asks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: the away-window records (`away.*` events, `core.handlers.away`; read it through `away_of`).
+    #: They prove nothing: `services.away.window` asks the operator's answer.
+    away: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: token id -> who holds a paired token (`token.*` events, `core.handlers.tokens`; read it
     #: through `tokens_of`). Name, role and dates only: no event carries a secret or a hash.
     tokens: dict[str, dict[str, Any]] = field(default_factory=dict)

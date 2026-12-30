@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.start"
+new = '""'
+why = "When an away window starts if the command does not say."
