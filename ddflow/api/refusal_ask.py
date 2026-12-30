@@ -77,10 +77,10 @@ def _words(command: str) -> str:
 def _verb(command: str) -> str:
     """The command without a word that may be an argument: one can name a host or a path, and what is
     filed goes into the log, which is pushed (operator, Q968ec1985e)."""
-    first, *rest = command.split() or ["a command"]
-    return (
-        f"{first} {rest[0]}" if first == "ddflow" and rest and _WORD.fullmatch(rest[0]) else first
-    )
+    plain = [w if _WORD.fullmatch(w) else "" for w in (*command.split()[:2], "", "")]
+    if not plain[0]:
+        return "a command"
+    return " ".join(plain[:2]).strip() if plain[0] == "ddflow" else plain[0]
 
 
 def _one(r: RO.Refused, bug: str, alike: float, st: State, me: str) -> str:

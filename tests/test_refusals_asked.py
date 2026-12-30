@@ -184,6 +184,11 @@ def test_the_likeliest_open_bug_is_named_with_the_command_that_matches_it(repo):
         ("git push origin main", "git"),
         ("ddflow similar secret-word", "ddflow similar"),
         ("ddflow_merge id=T1", "ddflow_merge"),
+        ("/home/alice/bin/deploy --host internal", "a command"),
+        ("./scripts/deploy.sh --prod", "a command"),
+        ("GITLAB_TOKEN=secret git push", "a command"),
+        ("--host internal", "a command"),
+        ("", "a command"),
     ],
 )
 def test_no_word_that_may_be_an_argument_is_in_the_command_to_copy(command, verb):
