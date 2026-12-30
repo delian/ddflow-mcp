@@ -4,7 +4,8 @@ Writing side of `.ddflow/local/lease-snapshot.json` (reading side: `enforce.hook
 per-edit hook can import cheaply). It is a HINT for the hook, never the authority: the
 commit-time check still folds the log. So it is projected event by event, without the fold:
 
-* ``lease.acquired`` sets the item's entry; ``lease.renewed`` moves its clock (and globs);
+* ``lease.acquired`` sets the item's entry; ``lease.renewed`` moves its clock (and globs), and of an
+  item without an entry (its lease had lapsed) has the file rebuilt;
 * ``lease.released``/``lease.expired`` and the end of an item (``item.completed``,
   ``item.abandoned``, a removed task) drop it.
 
@@ -87,6 +88,12 @@ def project(
             leases.pop(subject)
     elif kind in _ENDS or kind.endswith(".removed"):
         leases.pop(subject, None)  # the item is over: whoever ended it, it holds nothing
+
+
+def _unknown(leases: dict[str, dict[str, Any]], kind: str, subject: str) -> bool:
+    """Is this the renewal of a lease the picture does not hold? It lapsed, a rebuild left it out,
+    and it was revived; the event has not all of it, so only the log can tell (`from_log`)."""
+    return kind == "lease.renewed" and subject not in leases
 
 
 def from_log(log: Any, cfg: Config, now: float) -> dict[str, dict[str, Any]]:
@@ -191,6 +198,8 @@ def _follow(cur: Any, log: Any, own: str, before: int) -> Any:
         leases = {k: dict(v) for k, v in cur["leases"].items()}
         for e in tail:
             if e.kind in WATCHED:
+                if _unknown(leases, e.kind, e.subject):
+                    return cur
                 project(leases, e.kind, e.subject, e.data, e.agent)
         return {**cur, "leases": leases, "marks": {**marks, **{n: expected[n] for n in grown}}}
     except (KeyError, TypeError, ValueError, AttributeError, OSError):
@@ -255,6 +264,7 @@ def apply(
             before is not None
             and after is not None
             and _continues(cur, log, cfg, (shard, before, after), now, stamp)
+            and not _unknown(cur["leases"], kind, subject)
         ):
             leases = {k: dict(v) for k, v in cur["leases"].items()}
             project(leases, kind, subject, data, agent)
