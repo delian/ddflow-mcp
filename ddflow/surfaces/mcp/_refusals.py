@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ...api.refusal_ask import ENDINGS, ask
 from ...api.refusal_notes import FAILED as BAD
 from ...api.refusal_notes import REFUSED as REF
 from ...api.refusal_notes import note as _note
-from ...core.outcome import FAIL, REFUSED
+from ...core.outcome import FAIL, OK, REFUSED
 from ..mcp_protocol import ok
 from ._reply import Document, _text
 
@@ -37,8 +38,17 @@ def _not_accepted(result: dict[str, Any]) -> bool:
     return text.startswith('{"refusal"') or not text.startswith(("{", "["))
 
 
+def _ask_at_the_end(repo: Path, call: Any, result: Any) -> None:
+    """After the answer to a command that ends an item or the lane: what no record settles."""
+    done = isinstance(result, dict) and (result.get("_meta") or {}).get("exit") == OK
+    if done and call.name.removeprefix("ddflow_").replace("_", " ") in ENDINGS:
+        if open_ones := ask(repo, call.agent):
+            result["content"].append({"type": "text", "text": open_ones})
+
+
 def note(repo: Path, call: Any, reply: dict[str, Any]) -> None:
     result = reply.get("result")
+    _ask_at_the_end(repo, call, result)
     code = (result.get("_meta") or {}).get("exit") if isinstance(result, dict) else None
     if code != REFUSED and not (code == FAIL and _not_accepted(result)):
         return

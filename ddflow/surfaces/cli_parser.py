@@ -24,6 +24,8 @@ from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.identity import note_approval_route, token_presented
+from ..api.refusal_ask import ENDINGS
+from ..api.refusal_ask import ask as ask_about_refusals
 from ..api.refusal_notes import keep as keep_refusals
 from ..api.refusal_notes import note as note_refusal
 from ..config import Config
@@ -272,9 +274,12 @@ _REASON = re.compile(r'"reason":\s*("(?:[^"\\]|\\.)*")')
 
 
 def _why(said: str, printed: str) -> str:
-    """The reason of a refusal: on stderr, else in the body that `--json` printed."""
-    found = None if said.strip() else _REASON.search(printed)
-    return json.loads(found[1]) if found else said
+    """The reason of a refusal: on stderr, else in the body that `--json` printed, else what the
+    command printed as its answer."""
+    if said.strip():
+        return said
+    found = _REASON.search(printed)
+    return json.loads(found[1]) if found else printed
 
 
 def _after(argv: list[str], flag: str) -> str:
@@ -333,6 +338,10 @@ def _remember_command(
         cmdlog.record(
             root, getattr(args, "agent", "") or "", typed, code, said, verbs=verbs, flags=flags
         )
+    # A stop that the harness makes by itself has nobody to ask.
+    if code == OK and " ".join(parsed_path(args)) in ENDINGS and not getattr(args, "auto", False):
+        if open_ones := ask_about_refusals(root, getattr(args, "agent", "") or ""):
+            print(open_ones, file=sys.stderr)
 
 
 def _needs_everything(args: argparse.Namespace, repo: Path) -> bool:
