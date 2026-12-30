@@ -20,6 +20,7 @@ from ...core.digest import content_digest
 from ...core.globs import match
 from ...core.handlers.asks import asks_of
 from ...services import gates as GD
+from ...services import grants as GNT
 from ...services import review as RV
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
@@ -30,7 +31,7 @@ from ...services.review.lens import LENSES as _LENSES
 from .._base import _load
 from .failover import reviewer_order
 from .findings import _link_refuted
-from .scope import _budget_on_grants, _justification
+from .scope import ForcedGates, _budget_on_grants, _grant_ctx, _justification, forced_together
 
 
 def _run():
@@ -83,19 +84,49 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
     reviewers, with every gate in budget and no high-risk file in the change (`_risky_files`:
-    two reviews then, so two approvals when both gates are out of rounds; each names its gate):
+    two reviews then):
     `--chunk`, `--commit` and `--base` work on one gate's record, as does `--delta` without a
     real multi-gate force approval. An approved
     forced round (including its delta form) stays combined even over the line threshold:
     separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
     The delta form upgrades to a full review of the same tree. An agent's unapproved forced
-    call is preflighted against every capped sibling before any gate runs; a terminal person's
+    call is preflighted against every capped sibling before any gate runs, and asks ONE approval
+    for all of them, whichever way they run (`_forced_gates`); a terminal person's
     reason-forced call, or one fully covered by standing grants, runs gate by gate so each
     gate keeps its own forcing evidence. The change is measured as the changed lines of the
     diff a full review would send.
     """
+    log, cfg, st = _load(args["repo"], args["agent"])
+    with forced_together(_forced_gates(log, cfg, st, args, asked)):
+        return _route_gates(asked, args, log, cfg, st)
+
+
+def _forced_gates(log, cfg, st, args: dict[str, Any], asked: list[str]) -> ForcedGates | None:
+    """The gates one approval is asked for, or was given for: those out of rounds that no grant
+    covers, when there are several. An approval filed for one gate keeps its own meaning."""
+    item, approval, cap = args["item"], args["approval"], cfg.review.max_rounds
+    it = st.items.get(item)
+    if it is None or not (args["force"] and approval) or cfg.review.on_exceed == "warn":
+        return None
+    rounds = []
+    for gate in sorted(set(asked)):
+        used = _rounds_used(it, gate)
+        ctx = _grant_ctx(args["repo"], it, gate, {**args, "gate": gate})
+        if 0 < cap <= used and GNT.pick(st, item, gate, True, ctx=ctx) is None:
+            rounds.append((gate, used))
+    if not rounds[1:]:  # one gate: its own request, as ever
+        return None
+    together = ForcedGates(item, tuple(rounds))
+    if approval != CN.REQUEST:
+        row = asks_of(st).get(approval)
+        if row is None or row["digest"] != together.canon(log.agent_id).digest():
+            return None
+    return together
+
+
+def _route_gates(asked: list[str], args: dict[str, Any], log, cfg, st) -> O.Outcome:
+    """`_review_gates`, the choice between one review and one for each gate."""
     repo, item = args["repo"], args["item"]
-    log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
     alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked, cfg=cfg)
