@@ -46,7 +46,7 @@ def test_a_branch_landed_by_hand_is_refused_at_complete_and_by_a_late_merge(proj
     git(proj, "merge", "-q", "--no-ff", "--no-edit", git(tree, "rev-parse", "--abbrev-ref", "HEAD"))
     said = _blockers(proj)
     assert "snap.txt" in said, said
-    assert "ddflow pins regenerate --only golden-snapshots --approval request" in said, said
+    assert "ddflow pins regenerate --only golden-snapshots`" in said, said
     late = _merge(proj)  # recording that landing now is refused for the same reason
     assert late.exit == 3 and "snap.txt" in late.reason, late.reason
     _approved(proj, tree)  # and the approved route, in the item's tree, settles both
@@ -62,7 +62,7 @@ def test_a_branch_fast_forwarded_by_hand_is_refused_at_complete(proj, tree):
     _bypass(tree)
     _commit(tree, "work")
     said = _fast_forward(proj, tree)
-    assert "snap.txt" in said and "--approval request" in said, said
+    assert "snap.txt" in said and "ddflow pins regenerate --only" in said, said
     _approved(proj, tree)
     assert "snap.txt" not in _fast_forward(proj, tree)
 

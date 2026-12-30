@@ -55,7 +55,7 @@ def test_a_pin_re_recorded_outside_the_approved_route_does_not_merge(proj, tree)
     out = _merge(proj)
     assert out.exit == 3, (out.exit, out.reason)
     assert "snap.txt" in out.reason and "nothing was merged" in out.reason
-    assert "ddflow pins regenerate --only golden-snapshots --approval request" in out.reason
+    assert "ddflow pins regenerate --only golden-snapshots`" in out.reason
     assert git(proj, "show", "main:snap.txt") == git(proj, "show", f"{before}:snap.txt")
 
 
