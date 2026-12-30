@@ -87,6 +87,7 @@ A lane cleans its own folder. What an ended lane left stays until someone asks:
 * **It ends.** The list takes at most about `[lease].acquire_timeout_s`; a run there was no time to look through
   stays and is named, a size there was no time to count is "at least". A removal pass starts nothing new after
   `[ci].timeout_s`. Run it again to go on; a pass that was cut short leaves nothing in doubt.
+* The list shows the `[output].max_rows` largest lanes; its sums are of all of them.
 * Links are never followed, and the system temp directory is never swept.
 
 Plain `ddflow cleanup --apply` removes none of this.

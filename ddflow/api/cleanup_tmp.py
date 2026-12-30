@@ -23,6 +23,7 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
     log, cfg, _st = _load(repo, agent)
     root, me = TR.shared_root(repo, cfg), cfg.agent.id or log.agent_id
     data = {"root": str(root), "lanes": [], "removed": [], "bytes": 0, "whole": True}
+    data |= {"may_go": 0, "removed_count": 0, "cut": False}
     if TR.is_system(repo, cfg) or root.resolve() == fsio.system_temp_root().resolve():
         return O.nothing("cleanup.tmp", SYSTEM_NOT_OURS, **data)
     quiet = int(cfg.tmp.keep_failed_hours) * 3600.0
@@ -41,11 +42,19 @@ def sweep(repo: Path, *, apply: bool, agent: str) -> O.Outcome:
         limit_s=(float(cfg.ci.timeout_s) or quiet) if apply else float(cfg.lease.acquire_timeout_s),
         apply=apply,
     )
+    cap = int(cfg.output.max_rows)
+    lanes = [lane.row() for lane in got.lanes]
+    shown = [
+        {k: v[:cap] if isinstance(v, list) else v for k, v in lane.items()} for lane in lanes[:cap]
+    ]
     data |= {
-        "lanes": [lane.row() for lane in got.lanes],
-        "removed": got.removed,
+        "lanes": shown,
+        "removed": got.removed[:cap],
         "bytes": sum(lane.bytes for lane in got.lanes),
         "whole": got.whole,
+        "may_go": sum(len(lane.goes) for lane in got.lanes),
+        "removed_count": len(got.removed),
+        "cut": shown != lanes or len(got.removed) > cap,
     }
     if not got.lanes and not got.removed:
         return O.nothing("cleanup.tmp", f"Nothing of an ended lane is left in {root}.", **data)
@@ -61,9 +70,13 @@ def text(data: dict, applied: bool) -> str:
             what = "still there" if applied else f"may go, {size}"
             lines.append(f"  {lane['lane']}: {len(lane['goes'])} {what}")
         lines += [f"  {lane['lane']}: {k['name']} stays: {k['why']}" for k in lane["kept"]]
-    left = sum(len(lane["goes"]) for lane in data["lanes"])
+    left = data["may_go"]
+    if data["cut"]:
+        lines.append(
+            "  ... and more: [output].max_rows says how many are shown, the sums are of all."
+        )
     if applied:
-        lines.append(f"\n{len(data['removed'])} removed, {left} left for the next pass.")
+        lines.append(f"\n{data['removed_count']} removed, {left} left for the next pass.")
     else:
         size = f"{'' if data['whole'] else 'at least '}{TR.human(data['bytes'])}"
         lines.append(

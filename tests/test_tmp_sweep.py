@@ -299,6 +299,23 @@ def test_the_system_temp_folder_is_never_swept(repo, monkeypatch, how):
     assert said.exit == 2 and "system temp" in said.reason and run.exists()
 
 
+@needs_proc
+def test_a_long_list_is_cut_and_its_sums_are_not(repo, monkeypatch):
+    """476 lanes on the host this was made for: more than an MCP client takes."""
+    root = _root(repo)
+    for n in range(5):
+        _run(root, f"old-{n}")
+        _run(root, "old-0", f"pytest-{n + 1}")
+    monkeypatch.setenv("DDFLOW_OUTPUT_MAX_ROWS", "2")
+    said = A.cleanup(repo, tmp=True, agent="me").data
+    assert [lane["lane"] for lane in said["lanes"]] == ["old-0", "old-1"]
+    assert len(said["lanes"][0]["goes"]) == 2
+    assert (said["may_go"], said["bytes"], said["cut"]) == (10, 10_000, True)
+    assert "[output].max_rows" in CT.text(said, False)
+    said = A.cleanup(repo, tmp=True, apply=True, agent="me").data
+    assert len(said["removed"]) == 2 and said["removed_count"] == 10 and said["cut"]
+
+
 def test_it_does_not_mix_with_the_worktree_options(repo):
     _root(repo)
     for more in ({"force": True}, {"item": "T1"}, {"approval": "Q1"}):
