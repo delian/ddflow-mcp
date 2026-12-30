@@ -190,14 +190,15 @@ needs_procfs = pytest.mark.skipif(
 def _left_open(run):
     """The descriptors `run` opened and left open. The collector runs before and is off meanwhile,
     so it closes no file an earlier test left in a reference cycle. Should another one close, that
-    is no leak. A descriptor is its number and what it points at: a freed number taken for
-    something else is seen, one taken for the same file is not."""
+    is no leak. A descriptor is its number and its file: a freed number taken for another file
+    is seen, one taken for the same file is not."""
 
     def fds():
         found = set()
         for number in os.listdir("/proc/self/fd"):
-            with contextlib.suppress(FileNotFoundError):  # the listing's own, closed by now
-                found.add((number, os.readlink(f"/proc/self/fd/{number}")))
+            with contextlib.suppress(OSError):  # the listing's own, closed by now
+                file = os.fstat(int(number))
+                found.add((number, file.st_dev, file.st_ino))
         return found
 
     collecting = gc.isenabled()
@@ -215,10 +216,11 @@ def _left_open(run):
 @needs_procfs
 def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
     old = (tmp_path / "old").open("w")
-    kept = []
+    kept, collecting = [], gc.isenabled()
+    assert not _left_open((tmp_path / "old").unlink)
     assert not _left_open(old.close)
     assert not _left_open(lambda: kept.extend([1] * gc.isenabled()))
-    assert not kept and gc.isenabled()
+    assert not kept and gc.isenabled() == collecting
     assert _left_open(lambda: kept.append((tmp_path / "new").open("w")))
 
     def leak_into_the_freed_number():
