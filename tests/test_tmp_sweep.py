@@ -224,6 +224,25 @@ def test_what_there_is_no_time_to_look_through_is_said_to_be_unmeasured(root):
     assert known.exists() and unknown.exists() and not got.whole
 
 
+@needs_proc
+def test_an_owner_file_that_cannot_go_does_not_end_the_pass(root):
+    tree, run = root / "a" / "ddflow-ci.x", _run(root, "b")
+    tree.mkdir(parents=True)
+    marker = tree.with_name("ddflow-ci.x.owner")
+    marker.mkdir()  # not a file: it cannot be unlinked
+    got = _sweep(root, apply=True)
+    assert not tree.exists() and not run.exists() and marker.exists()
+    assert got.removed == ["a/ddflow-ci.x", "b/pytest-of-me/pytest-0"]
+
+
+@pytest.mark.parametrize("line", ["[]", "null", "torn {", b"\xff\xfe"])
+def test_a_log_nobody_can_read_means_nobody_can_tell(tmp_path, line):
+    shard = tmp_path / "someone.jsonl"
+    shard.write_bytes(line if isinstance(line, bytes) else line.encode())
+    with pytest.raises(SW.CannotTell, match="someone"):
+        SW._wrote_since([shard], 0.0)
+
+
 # -- the project ------------------------------------------------------------------
 
 

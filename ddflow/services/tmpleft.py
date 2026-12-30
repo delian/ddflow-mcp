@@ -5,6 +5,7 @@ lane over its cap) and the sweep over the folders of ended lanes (`tmpsweep`). `
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -129,7 +130,10 @@ def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
         IFS.rmtree_owned(d)
         if _there(d):
             return False
-        scratch.marker(d).unlink(missing_ok=True)
+        with contextlib.suppress(
+            OSError
+        ):  # the tree is gone: what its owner file says is about nothing
+            scratch.marker(d).unlink(missing_ok=True)
         return True
     if not d.name.startswith(GONE):
         gone = lane / f"{GONE}{ENTROPY.uuid4()}"

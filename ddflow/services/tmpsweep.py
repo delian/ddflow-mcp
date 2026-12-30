@@ -199,7 +199,10 @@ def _wrote_since(shards: list[Path], since: float) -> list[tuple[str, str]]:
 def _agent_of(shard: Path) -> str:
     """The agent whose log ``shard`` is: in its lines, as the name of the file may be a shortened one."""
     with shard.open(encoding="utf-8") as lines:
-        return str(json.loads(next(lines, "{}")).get("agent") or shard.stem)
+        first = json.loads(next(lines, "{}"))
+    if not isinstance(first, dict):
+        raise ValueError("its first line is no event")
+    return str(first.get("agent") or shard.stem)
 
 
 def _worked_in(root: Path) -> dict[str, str]:
