@@ -87,19 +87,34 @@ def leftovers(
     the folder, when they have been listed. Bc79d8ff702."""
     if lane.is_symlink() or not lane.is_dir():
         return
-    for d in sorted(lane.glob(f"{GONE}*")):  # judged before it got this name
-        if _GONE_NAME.fullmatch(d.name) and d.is_dir() and not d.is_symlink():
-            yield Left(d, d.name)
+    for d in _half_removed(lane):  # judged before it got this name
+        yield Left(d, d.name)
     runs, unreadable = _pytest_runs(lane) if listed is None else listed
     for n in unreadable:
         yield Left(lane / n, n, "could not be read (permissions)")
     for d in runs:
         yield _judged(d, str(d.relative_to(lane)), now, quiet_after_s, each)
-    for d in sorted(lane.glob(f"{scratch.prefix}*")):
-        if d.is_dir() and not d.is_symlink():
-            alive = scratch.alive(d)
-            why = "its ci run is alive" if alive else "its owner cannot be checked"
-            yield Left(d, d.name, "" if alive is False else why)
+    for d in _trees(lane, scratch):
+        alive = scratch.alive(d)
+        why = "its ci run is alive" if alive else "its owner cannot be checked"
+        yield Left(d, d.name, "" if alive is False else why)
+
+
+def _half_removed(lane: Path) -> list[Path]:
+    return [d for d in _folders(lane, GONE) if _GONE_NAME.fullmatch(d.name)]
+
+
+def _trees(lane: Path, scratch: ScratchRule) -> list[Path]:
+    return _folders(lane, scratch.prefix)
+
+
+def _folders(lane: Path, prefix: str) -> list[Path]:
+    return [d for d in sorted(lane.glob(f"{prefix}*")) if d.is_dir() and not d.is_symlink()]
+
+
+def anything(lane: Path, scratch: ScratchRule, listed: tuple[list[Path], list[str]]) -> bool:
+    """Is there anything in ``lane`` that `leftovers` would judge?"""
+    return any((*listed, _half_removed(lane), _trees(lane, scratch)))
 
 
 def _judged(d: Path, name: str, now: float, quiet_after_s: float, each: Callable[[], None]) -> Left:

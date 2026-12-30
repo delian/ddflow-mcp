@@ -136,6 +136,33 @@ def test_when_nobody_can_say_which_lanes_live_everything_stays(root):
 
 
 @needs_proc
+@pytest.mark.parametrize("what", ["run", "half removed", "tree", "unreadable"])
+def test_a_folder_nobody_can_judge_is_named_whatever_is_in_it(root, monkeypatch, what):
+    lane = root / "old"
+    if what in ("run", "unreadable"):
+        base = _run(root, "old").parent
+    elif what == "tree":
+        (lane / "ddflow-ci.x").mkdir(parents=True)
+    else:
+        (lane / f"{SW.GONE}01234567-89ab-cdef-0123-456789abcdef").mkdir(parents=True)
+    if what == "unreadable":
+        real = Path.iterdir
+
+        def iterdir(self: Path):
+            if self == base:
+                raise PermissionError(13, "no")
+            return real(self)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+
+    def live() -> dict[str, str]:
+        raise SW.CannotTell("no process table")
+
+    got = _sweep(root, live=live)
+    assert [x.lane for x in got.lanes] == ["old"] and "no process table" in _whys(got)
+
+
+@needs_proc
 @pytest.mark.parametrize("where", ["lane", "base", "run"])
 def test_no_link_is_followed_out_of_the_root(root, where):
     outside = _run(root.parent / "elsewhere", "theirs")

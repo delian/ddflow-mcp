@@ -108,7 +108,7 @@ def sweep(
     for folder, runs in found:
         lane = LaneLeft(folder.name)
         if why := unknown or at_first.get(folder.name, ""):
-            if runs is None or runs[0] or any(folder.glob(f"{scratch.prefix}*")):
+            if runs is None or TL.anything(folder, scratch, runs):
                 lane.kept.append({"name": WHOLE, "why": why})
         elif runs is None:
             lane.kept.append({"name": WHOLE, "why": "not looked through: no time left"})
