@@ -177,6 +177,7 @@ def test_the_resources_command_prints_the_fake_probes_payload_as_json(
     from ddflow.api.reporting import hostview as RR
     from ddflow.surfaces.cli import main
 
+    monkeypatch.chdir(tmp_path)  # not the real project, where a command keeps its log
     monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe(Resources(cpu_pct=33.0)))
     main(["--repo", str(tmp_path), "resources", "--json"])
     data = json.loads(capsys.readouterr().out)
@@ -318,6 +319,7 @@ def test_an_all_unknown_reading_exits_2_and_a_partial_one_exits_0(tmp_path, monk
     from ddflow.api.reporting import hostview as RR
     from ddflow.surfaces.cli import main
 
+    monkeypatch.chdir(tmp_path)  # not the real project, where a command keeps its log
     monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe())
     assert main(["--repo", str(tmp_path), "resources", "--json"]) == 2
     monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe(Resources(cpu_pct=1.0)))
