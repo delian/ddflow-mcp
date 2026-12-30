@@ -10,22 +10,21 @@ the command line. Whatever happens here, the gate's outcome is the command's.
 Ports and adapters: this module is the service (policy: whether to warm, and the evidence).
 Compiling is the `PyCompiler` port (`adapters.pycompile`, new: child process and files behind
 it); the clock is the `Clock` port; the environment is the gate's own mapping, handed in.
-`_warm_for_ci_tree` (this layer, called by `services.ci.runner_stages`) adds no port: it reads
-the ci gate's definition (`load_gates`), is handed the stage environment, and takes the folder
-the run was started in as the base of a relative interpreter.
+A ci run (`services.ci.runner_stages`) tests in a scratch tree, whose Python is known only once its
+tests run: they fill the private cache themselves (`_filled_by_the_tests`), and the run record says
+for which Python versions it held files (`_ci_cache_held`, by `PyCompiler.held`; no new port).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.pycompile import DEFAULT, PyCompiler
 from ...config import Config
-from .defs import GateDef, load_gates
+from .defs import GateDef
 
 #: How the folder a gate makes for its private prefix is named (`gates.runner`).
 GATE_PREFIX = "ddflow-pyc-"
@@ -62,6 +61,7 @@ def _warm_for_gate(
         timeout_s=g.pycache_warm_timeout_s,
     )
     ev: dict[str, Any] = {
+        "python": got.tag,
         "compiled": got.compiled,
         "failed": got.failed,
         "seconds": round(CLOCK.monotonic() - began, 1),
@@ -73,25 +73,28 @@ def _warm_for_gate(
     return {"pycache_warm": ev}
 
 
-def _warm_for_ci_tree(
-    cfg: Config,
-    tree: Path,
-    env: Mapping[str, str],
-    command: str = "",
-    compiler: PyCompiler = DEFAULT,
-) -> dict[str, Any]:
-    """`ddflow ci run`, started by the ci gate, tests `command` in a scratch `tree`: pycs are
-    keyed by source path, so the gate's own warm-up is not found there. `gate.ci.pycache_python`
-    is resolved from the folder the run was started in, the only one with its virtualenv yet.
-    `{}` for a run no warming gate started: a cache prefix of the user's own is left alone."""
-    prefix = env.get("PYTHONPYCACHEPREFIX", "")
-    if env.get("DDFLOW_RUNNING_GATE") != "ci" or not Path(prefix).name.startswith(GATE_PREFIX):
-        return {}
-    gdef = load_gates(tree, cfg).get("ci")
-    if gdef is None or not gdef.pycache_python:
-        return {}
-    python = gdef.pycache_python
-    if Path(python).name != python:
-        python = str(Path.cwd() / python)
-    gdef = replace(gdef, pycache_python=python, command=command)
-    return _warm_for_gate(cfg, gdef, tree, env, prefix, compiler)
+def _is_ci_gates_own(env: Mapping[str, str]) -> bool:
+    """Whether ``env`` is of a run the ci gate started, with the private cache that gate made. A
+    cache prefix of the user's own is left alone."""
+    name = Path(env.get("PYTHONPYCACHEPREFIX", "")).name
+    return env.get("DDFLOW_RUNNING_GATE") == "ci" and name.startswith(GATE_PREFIX)
+
+
+def _filled_by_the_tests(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` for a stage of a ci run: its processes write what they compile into the ci gate's
+    private cache. The cache is new with the run, so nobody else's stale file can be in it, and
+    whatever Python the tests use, the processes after the first find what they need
+    (B-ci-pycache-warmed-for-another-python). A warm-up could only guess that Python: the scratch
+    tree's virtualenv is often made by the run itself; measured, it would save nothing more."""
+    own = _is_ci_gates_own(env)
+    return {k: v for k, v in env.items() if not (own and k == "PYTHONDONTWRITEBYTECODE")}
+
+
+def _ci_cache_held(
+    env: Mapping[str, str], compiler: PyCompiler | None = None
+) -> dict[str, int] | None:
+    """How many files the ci gate's private cache holds after a run for each Python version; None
+    for a run that has no such cache."""
+    if not _is_ci_gates_own(env):
+        return None
+    return (compiler or DEFAULT).held(Path(env["PYTHONPYCACHEPREFIX"]))

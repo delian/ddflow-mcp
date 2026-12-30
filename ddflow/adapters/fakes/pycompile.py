@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -17,6 +19,7 @@ class FakePyCompiler:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[str, ...]]] = []
         self.envs: list[dict[str, str]] = []
+        self.files: dict[Path, set[tuple[str, str]]] = {}
 
     def warm(
         self,
@@ -37,4 +40,10 @@ class FakePyCompiler:
         missing = tuple(
             m for m, p in parts.items() if not (p.is_dir() or p.with_suffix(".py").is_file())
         )
-        return WarmResult(compiled=len(modules) - len(missing), missing=missing)
+        tag = str(sys.implementation.cache_tag)
+        done = {(tag, str(parts[m])) for m in modules if m not in missing}
+        self.files.setdefault(Path(env["PYTHONPYCACHEPREFIX"]), set()).update(done)
+        return WarmResult(compiled=len(done), missing=missing, tag=tag)
+
+    def held(self, prefix: Path) -> dict[str, int]:
+        return dict(Counter(tag for tag, _ in self.files.get(prefix, ())))

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.adapters.fakes.pycompile import FakePyCompiler
+from ddflow.adapters.pycompile import DEFAULT
 
 
 def pycompile_cases(c) -> None:
@@ -26,6 +27,14 @@ def _cases(c, tmp: Path) -> None:
     got = c.warm(sys.executable, cwd=tmp, env=env, modules=("m", "no_such_mod"), timeout_s=120)
     assert got.compiled >= 1 and got.failed == 0 and not got.error
     assert got.missing == ("no_such_mod",)
+    assert got.tag == sys.implementation.cache_tag, "for which Python it compiled"
+    assert c.held(tmp / "prefix").get(got.tag, 0) == got.compiled and not c.held(tmp / "nowhere")
+    again = c.warm(sys.executable, cwd=tmp, env=env, modules=("m",), timeout_s=120)
+    assert again.compiled and c.held(tmp / "prefix")[got.tag] == got.compiled, "the same files"
+    (tmp / "b").mkdir()
+    (tmp / "b" / "m.py").write_text("X = 2\n")
+    other = c.warm(sys.executable, cwd=tmp / "b", env=env, modules=("m",), timeout_s=120)
+    assert other.compiled and c.held(tmp / "prefix")[got.tag] == got.compiled + 1, "one more file"
     # No private prefix: nothing may be written beside the sources.
     bare = c.warm(sys.executable, cwd=tmp, env={"PATH": ""}, modules=("m",), timeout_s=120)
     assert bare.error and not bare.compiled
@@ -34,8 +43,6 @@ def _cases(c, tmp: Path) -> None:
 
 
 def _real(monkeypatch):
-    from ddflow.adapters.pycompile import DEFAULT
-
     return DEFAULT
 
 
@@ -306,3 +313,17 @@ def test_the_fake_resolves_a_relative_interpreter_from_the_given_folder(tmp_path
     fake = FakePyCompiler()
     got = fake.warm("only_here/bin/python", cwd=tmp_path, env=env, modules=(), timeout_s=1)
     assert not got.error, got
+
+
+def test_compiled_files_are_counted_by_the_python_that_reads_them(tmp_path):
+    names = ["a.cpython-311.pyc", "b.cpython-311.opt-1.pyc", "c.cpython-314-pytest-9.2.0.pyc"]
+    names += ["d.pypy39-pp73.pyc", "f.cpython-314t.pyc", "old.pyc", "e.cpython-314.py"]
+    for name in names:
+        (tmp_path / "deep").mkdir(exist_ok=True)
+        (tmp_path / "deep" / name).touch()
+    assert DEFAULT.held(tmp_path) == {
+        "cpython-311": 2,
+        "cpython-314": 1,
+        "pypy39-pp73": 1,
+        "cpython-314t": 1,
+    }

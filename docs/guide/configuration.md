@@ -198,6 +198,12 @@ imported; installed modules are imported, so their top-level code runs before th
 command that mentions `check-hash-based-pycs` is left cold, and a warm-up that fails or times
 out is recorded in the evidence and changes no outcome.
 
+Compiled files are for one Python version only. The tests of `ddflow ci run` run in a scratch tree
+whose virtualenv is often made by the run itself, so which Python they use is not known before.
+Nothing is precompiled for them: their own processes fill the ci gate's private cache, whatever
+Python they are, and the run record says for which versions it held files
+(`conditions.pycache_files`).
+
 A `-O` on the command line is not read. For an optimized gate set `env = { PYTHONOPTIMIZE = "1" }`
 on the gate: the warm-up and the command then use the same cache files.
 
