@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.repeat_max_days"
+new = '30'
+why = "How many days a repeated away window may go on."

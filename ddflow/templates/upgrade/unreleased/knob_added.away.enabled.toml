@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "away.enabled"
+new = 'false'
+why = "Whether an away window can be opened and be in force; off until the operator switches it on."
