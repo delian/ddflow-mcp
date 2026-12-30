@@ -38,7 +38,8 @@ def _queued(row: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(a, dict) or a.get("type") != "queued_command":
         return {}
     typed = a.get("commandMode") == "prompt" and a.get("humanTurn") is True
-    return a if typed and not a.get("isMeta") and not a.get("textNotTyped") else {}
+    other = any(a.get(mark) for mark in ("isMeta", "isSidechain", "textNotTyped"))
+    return a if typed and not other else {}
 
 
 def written_by_a_person(row: Any) -> str:
@@ -93,7 +94,8 @@ def read(lines: Iterable[str]) -> tuple[Typed, ...]:
         if DECISIONS.fullmatch(text):
             said = {(m[2], m[3].lower(), m[1].capitalize()) for m in DECISION.finditer(text)}
             for ask_id, prefix, word in sorted(said):
-                if sum(1 for other in said if other[0] == ask_id) == 1:  # not both ways at once
+                same = [w for other, _p, w in said if other.casefold() == ask_id.casefold()]
+                if len(set(same)) == 1:  # not both ways at once, however the id is spelled
                     out.append(Typed(ask_id, prefix, word, "", *stamp))
         elif m := LINE.fullmatch(text):
             out.append(Typed(m[1], m[2].lower(), "", m[3], *stamp))
