@@ -30,6 +30,7 @@ from typing import Any
 from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
+from ..adapters.unreviewed import UnreviewedWrite
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
@@ -484,9 +485,16 @@ def clean_lane(
 
 
 def _changed_within(d: Path, since: float) -> bool:
-    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
+    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep). A file
+    dated in the future (a test's) is judged by the system's own record of its last change."""
+    now = CLOCK.wall()
+
+    def changed(p: Path) -> bool:
+        st = p.lstat()
+        return (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since
+
     try:
-        return d.lstat().st_mtime > since or any(p.lstat().st_mtime > since for p in d.rglob("*"))
+        return changed(d) or any(changed(p) for p in d.rglob("*"))
     except OSError:
         return True
 
@@ -613,6 +621,10 @@ def _cache_kept(cache: Path, held: int, since: float) -> str:
     )
 
 
+#: A branch's own copy of ddflow may not write to the real project (`adapters.unreviewed`).
+_NOT_OURS = "the temporary cache is left as it is: the next run of the installed ddflow empties it"
+
+
 def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
     """Take the caches out of use; why they are not ("" when they are). A ci run leaves its marker under
     the same lock."""
@@ -630,6 +642,8 @@ def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
             return kept
     except fsio.LockTimeout:
         return "the temporary cache is past [tmp].cache_max_bytes; another command is at it now"
+    except UnreviewedWrite:
+        return _NOT_OURS
     except OSError as exc:
         why = exc.strerror or exc
         raise TmpError(f"the temporary cache could not be emptied: {why}") from exc
@@ -674,6 +688,9 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
             warnings.append(kept)
         freed = 0 if kept else got.bytes
     hard = TC.remove(cache, warnings)
-    if hard is not None:  # after every child was tried, so one bad child never spares the rest
+    if isinstance(hard, UnreviewedWrite):
+        if warnings is not None and _NOT_OURS not in warnings:
+            warnings.append(_NOT_OURS)
+    elif hard is not None:  # after every child was tried, so one bad child never spares the rest
         raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
     return freed
