@@ -96,7 +96,7 @@ def test_a_members_own_action_argument_is_op_in_its_family():
     owners = {t: F.placement(t) for t in TOOLS if "action" in TOOLS[t]["properties"]}
     assert (
         len(owners) == 8
-    )  # `ddflow_session_away` (AWY-window: plan, open, end, status); `ddflow_perf` (action=perf) joined the `view` family (fix-B92ab2d8f54); so did
+    )  # `ddflow_away` (AWY-window: plan, open, end, status); `ddflow_perf` (action=perf) joined the `view` family (fix-B92ab2d8f54); so did
     # `ddflow_roadmap_review` (action=roadmap, RR-lint), whose operations (lint, check, ...) are its `action`
     for tool, (family, action) in owners.items():
         props = FS.family_entry(family)["inputSchema"]["properties"]

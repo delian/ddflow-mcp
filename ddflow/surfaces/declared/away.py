@@ -28,15 +28,15 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("away",),
         summary="an away window: what agents may do without asking while you are away; plan, open, end, status",
-        tool="ddflow_session_away",
+        tool="ddflow_away",
         family="ddflow_session",
         action="away",
         wire_shape=(["away"], {}),
         tier="all",
         help_group="Doing the work",
         description=(
-            "The operator's away window: plan, open (asks the operator; with `approval` of the "
-            "answered question, opens), end, status. Times: from, until, for, days."
+            "Operator's away window: plan, open (asks the operator; `approval`=answered question "
+            "opens), end, status. Times: from, until, for, days."
         ),
         call=_call,
         payload=("id", "open", "plan", "question", "uses", "text"),
@@ -44,7 +44,7 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "action",
-                help="plan, open, end, status.",
+                help="Default status.",
                 cli_help="status (default); plan: what it would allow, writes nothing; open: ask the operator, "
                 "or with --approval ID open it; end: end it and its coming nights",
                 positional=True,
