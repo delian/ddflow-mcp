@@ -75,9 +75,10 @@ def test_mcp_reports_a_git_failure_as_a_failure_not_an_internal_error(repo, monk
     assert reply["result"]["_meta"]["exit"] == O.FAIL and reply["result"]["isError"], reply
 
 
-def test_the_cli_exits_from_the_same_table(monkeypatch, capsys):
+def test_the_cli_exits_from_the_same_table(tmp_path, monkeypatch, capsys):
     from ddflow.surfaces import cli
 
+    monkeypatch.chdir(tmp_path)  # not the real project, where a command keeps its log
     for exc, code in ((GitError("git failed"), O.FAIL), (LeaseError("held"), O.REFUSED)):
 
         def boom(*_a, _exc=exc, **_k):
