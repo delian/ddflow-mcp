@@ -257,6 +257,22 @@ def _delta_preflight(repo, cfg, st, it, a, delta: bool) -> tuple[str, str, str, 
     return diff, how, why, _flagged_unchanged_delta(a, why)
 
 
+def _nothing_to_approve(a: dict[str, Any]) -> str:
+    """Why `--approval request` ends here, "" for any other call: a round that needs an approval has
+    filed its request by now, and whoever asks for one has not asked for a review (B3951094067)."""
+    if a.get("approval") != CN.REQUEST:
+        return ""
+    a["refusal_exit"] = O.NOTHING
+    kind = "".join(f" --{name}" for name in ("delta", "full") if a.get(name))
+    chunks = a.get("chunks") or []
+    for n in [chunks] if isinstance(chunks, str) else chunks:
+        kind += f" --chunk {n}"
+    return (
+        "no request was filed and nothing was reviewed: this round needs no approval. To run it: "
+        f"`ddflow review {a['item']} --gate {a['gate']}{kind}`"
+    )
+
+
 def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     """(kind, rounds done, forced reason, diff, how, why refused): what this call reviews
     and whether the round budget lets it. `locals_` is review()'s own arguments."""
@@ -290,6 +306,7 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
         # around it, and each one was another reviewer request at the same item.
         used = _rounds_used(it, gate)
         why, forced = _budget_on_grants(log, repo, cfg, st, it, a, used, say)
+    why = why or _nothing_to_approve(a)
     if why:
         return kind, done, forced, diff, how, why, None
     if not delta:
