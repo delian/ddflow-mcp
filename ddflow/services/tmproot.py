@@ -621,6 +621,8 @@ def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
     wait_s = float(cfg.lease.acquire_timeout_s)
     try:
         with TC.door(cache.parent, wait_s):
+            if why := TC.remembered(cache.parent, CLOCK.wall(), _quiet_s(cfg)):
+                return why  # another start looked while this one measured or waited
             began = CLOCK.monotonic()
             kept = _cache_kept(cache, held, _quiet_s(cfg), wait_s)
             if CLOCK.monotonic() - began >= wait_s:

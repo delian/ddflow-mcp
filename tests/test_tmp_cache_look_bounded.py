@@ -214,6 +214,22 @@ def test_a_look_that_ends_too_late_is_remembered_too(full, clock, monkeypatch, f
     assert looks == ["a look"]
 
 
+def test_a_start_that_waited_for_the_look_of_another_takes_its_answer(full, clock, monkeypatch):  # noqa: F811
+    """Two lanes start together: the second asked for the note before the first had written it."""
+    repo, cfg, tool = full
+    real = TR.TC.door
+
+    def door(root: Path, wait_s: float):
+        TR.TC.remember(root, "could not tell, says the other", clock.wall())
+        return real(root, wait_s)
+
+    monkeypatch.setattr(TR.TC, "door", door)
+    monkeypatch.setattr(TR, "_cache_kept", lambda *_a: pytest.fail("looked again"))
+    warnings: list[str] = []
+    assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
+    assert "says the other" in warnings[0], warnings
+
+
 def _unreadable(monkeypatch, *folders: Path, after: int = 0) -> None:
     """Listing one of ``folders`` is denied, after it was allowed ``after`` times."""
     real, left = Path.iterdir, dict.fromkeys(folders, after)
