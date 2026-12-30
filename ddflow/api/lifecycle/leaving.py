@@ -46,6 +46,7 @@ from ...services.completion import changed_paths
 from ...services.lanes import exit_report as XR
 from ...services.logview import transaction_state
 from .._base import _load_fresh
+from ..report import keep_report
 from ._common import _require
 from .claim import _in_leased_tree, _tree_of
 from .heartbeat import _commit_events, _inbox, _waiters
@@ -496,6 +497,10 @@ def stop(
         return [r["item"] for r in rows if r["did"] == what]
 
     _report_exit(log, rows, auto=auto)
+    for row in rows:  # a completion keeps its own
+        if row["did"] in ("paused", "parked"):
+            if said := keep_report(repo, row["item"], agent=agent):
+                row["final_report"] = said
     body = {
         "actions": rows,
         "completed": did("completed"),

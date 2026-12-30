@@ -13,6 +13,27 @@ older log has neither and renders as before. The listing is capped by `lease.pau
 No knob and no new MCP tool: the event is data-declared (templates/events/lane.toml), the view
 is derived (services/lanes/exit_report.py, pure).
 
+## The closing report
+
+ddflow writes a lane's closing report from the records (operator, 2026-12-29); the model does not
+compose it. It is `ddflow report ITEM`, kept as a `[final-report]` session note when the lane
+completes, releases, pauses or stops, and it leads the result of a spawned lane
+(`ddflow spawn status LANE --result`); the worker's own last message stands below it, marked as
+unchecked. It lists every outcome of each gate in order, with the reviewer, commit and reason of a
+failed round; reviewers that gave no answer; refused commands and approvals; bugs filed and bugs met
+again; and what did not run. A cut list says how much it leaves out.
+
+It says what it cannot know: defects that were seen and not filed, and work outside ddflow and its
+hooks.
+
+**Refused commands** are kept in `.ddflow/local/refusals.jsonl` of the lane's machine, never in the
+event log, which is pushed (operator, 2026-12-29): a refused verb of the command line or of MCP
+(exit 3), a call that was not accepted (exit 1 with a reason and no result), a line with a usage
+error, and an edit the guard blocked. Secrets, host and home are removed
+first, and the file is bounded. The report lists them where that file is. The copy kept in the log
+gives their number only, and a report says so when they were recorded for none or a part of the run.
+Commands that the forbidden-commands hook refuses are in the log, as before.
+
 ## A lane that waits with nothing to wake it
 
 `ddflow lanes` adds `needs resume: ...` with the command to run under a lane that waits and has no

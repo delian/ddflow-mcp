@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -501,6 +505,57 @@ def _force_canon(agent: str, item: str, gate: str, done: int) -> Canon:
     )
 
 
+@dataclass
+class ForcedGates:
+    """The gates of ONE call that are out of rounds and need an approval: one request names them
+    all, with the rounds each has had, and one use of it covers a round of each
+    (B-multi-gate-force-approval-lost-on-second-gate)."""
+
+    item: str
+    #: (gate, the rounds it had when the call began), by name
+    rounds: tuple[tuple[str, int], ...]
+    #: the use the call spent, "" before the first of the gates ran
+    use: str = ""
+    stamp: dict[str, Any] | None = None
+
+    def canon(self, agent: str) -> Canon:
+        return Canon(
+            verb="review.force",
+            agent=agent,
+            item=self.item,
+            target=",".join(g for g, _n in self.rounds),
+            args={"round": ",".join(str(n + 1) for _g, n in self.rounds)},
+            state=content_digest(" ".join(f"{self.item}.{g}:rounds={n}" for g, n in self.rounds)),
+        )
+
+    def spent(self, log, ask_id: str) -> bool:
+        """Does an earlier gate of the call hold the use? One that got no reply gave it back."""
+        row = CN._looked_up(log, ask_id) if self.use else None
+        return row is not None and any(c["use"] == self.use for c in row["consumed"])
+
+
+_TOGETHER: ContextVar[ForcedGates | None] = ContextVar("ddflow_forced_gates", default=None)
+
+
+@contextmanager
+def forced_together(gates: ForcedGates | None) -> Iterator[None]:
+    """`_review_force` asks one approval for ``gates`` until this ends (None: one for each)."""
+    token = _TOGETHER.set(gates)
+    try:
+        yield
+    finally:
+        _TOGETHER.reset(token)
+
+
+def _asked_for(agent: str, item: str, gate: str, done: int) -> tuple[ForcedGates | None, Canon]:
+    """The approval a round of ``gate`` past the budget needs: the call's one for several gates
+    (`forced_together`) when it names this gate and round, else the gate's own."""
+    group = _TOGETHER.get()
+    if group is not None and group.item == item and (gate, done) in group.rounds:
+        return group, group.canon(agent)
+    return None, _force_canon(agent, item, gate, done)
+
+
 def _round_facts(repo, cfg, st, it, a: dict[str, Any], kind: str, revs) -> dict[str, Any]:
     """What the standing rule `review_delta_triaged` judges of the round about to run
     (`review_delta.round_problem`), all of it computed here. A `--base`, `--commit`, `--branch` or
@@ -544,10 +599,15 @@ def _review_force(
             say(f"--force: round {done + 1} of {item}.{gate} runs past max_rounds = {cap}.")
             return "", reason.strip(), ""
         return '--force needs --reason "...": the exception is recorded.', "", ""
-    canon = _force_canon(log.agent_id, item, gate, done)
-    d = CN.operator_gate(
-        log, cfg, canon, approval_id=approval, reason=reason, auto=False, facts=facts
-    )
+    group, canon = _asked_for(log.agent_id, item, gate, done)
+    if group and group.stamp and group.spent(log, approval):
+        d = CN.Decision(True, stamp=group.stamp, ask_id=approval)  # its use is not this gate's
+    else:
+        d = CN.operator_gate(
+            log, cfg, canon, approval_id=approval, reason=reason, auto=False, facts=facts
+        )
+        if group and d.ok:
+            group.use, group.stamp = d.use, d.stamp
     if d.ok:
         rule = d.stamp.get("policy")
         on = f"standing rule {rule}, approval" if rule else "operator approval"

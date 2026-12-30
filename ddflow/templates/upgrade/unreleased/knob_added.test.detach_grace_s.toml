@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "test.detach_grace_s"
+new = '120'
+why = "How long past its time limit a detached test run without a result is waited for."
+impact = "additive"
