@@ -2487,8 +2487,9 @@
     --allow-dirty
     --allow-empty        land a branch with no commits ahead of its target (refused by default: it
                          would record the item merged with nothing landed)
-    --force              with [merge].require_gates = refuse: land although required gates are
-                         unsettled (recorded as merge.forced). An agent also passes --approval
+    --force              land although unit_tests failed, or ci or unit_tests gave no result, or,
+                         with [merge].require_gates = refuse, required gates are unsettled (recorded
+                         as merge.forced). An agent also passes --approval
     --approval APPROVAL  an agent: 'request' files an approval request for forcing this merge (the
                          operator answers in chat), then the approval id
     --branch BRANCH      for an item claimed without a worktree: the branch to land (default: the

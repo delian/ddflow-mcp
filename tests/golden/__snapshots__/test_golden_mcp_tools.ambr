@@ -721,11 +721,11 @@
          },
          "force": {
           "type": "boolean",
-          "description": "With [merge].require_gates = refuse: land although required gates are unsettled; recorded as a merge.forced event naming them. An agent also needs `approval`."
+          "description": "Land although unit_tests failed, or ci or unit_tests gave no result, or, with [merge].require_gates = refuse, required gates are unsettled; recorded as merge.forced. An agent also needs `approval`."
          },
          "approval": {
           "type": "string",
-          "description": "An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use)."
+          "description": "An agent's way past unsettled gates with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use)."
          },
          "branch": {
           "type": "string",
