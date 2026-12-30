@@ -146,6 +146,14 @@ def _approved(repo: Path) -> str:
     return ask
 
 
+def test_every_owed_check_is_named_whatever_holds_them():
+    from ddflow.core.model import Item
+    from ddflow.services.gates import checks_without_result
+
+    said = checks_without_result(Item(id="T1", kind="task"), Config(), iter(["unit_tests", "ci"]))
+    assert said == {"ci": "not run", "unit_tests": "not run"}
+
+
 def test_an_approval_of_one_state_does_not_cover_another(repo):
     _setup(repo)
     _record(repo, ci="passed", unit_tests="unavailable")

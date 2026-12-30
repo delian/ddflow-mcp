@@ -111,8 +111,9 @@ def checks_without_result(
     still owes) and failed, could not run or never ran. ``rerun``: gates the caller just ran.
     A failed ci does not come here: `failed_ci_blockers` refuses it before."""
     out = {}
+    owed = set(unsettled) - set(rerun)
     for gate in cfg.merge.require_checks:
-        if gate not in unsettled or gate in rerun:
+        if gate not in owed:
             continue
         outcome = it.gate_outcome(gate)
         if outcome == "failed":
