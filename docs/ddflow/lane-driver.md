@@ -145,6 +145,18 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **a lane that hangs at startup is restarted, never one that did something** (fix-B-kilo-run-startup-hang,
+  `services/lanes/startup.py`): a client with no stream event, no stdout line, no hook call (the
+  guard's mark, or an entry in the lane's event log) and no open TCP connection leaving its processes
+  within `[lanes] run_start_s` seconds (default 120, 0 off) is stopped and started again, at most
+  `run_start_retries` times (default 2). The connection matters: a client can print nothing at all
+  while its model request is pending (kilo 7.8.40, tried against a local stand-in), and such a lane
+  is left to `run_idle_s`, as is every lane where connections cannot be read (no procfs) or whose
+  harness has neither stream rules nor a blocking lane hook. Each hang leaves `.ddflow/local/lanes/<lane>.hang-<n>.txt` (0600):
+  the processes with their state and `wchan`, the ports of open connections, and the end of the
+  client's own `*.log` files from the lane home, redacted and bounded. After the last try the lane
+  ends `failed`, class `startup_hang`, and its item is released. The cause of the kilo hang that
+  led to this is not determined.
 - **the route reaches the agent under the agent's own names** (fix-B7921b946e6): a route lane hands
   its key, by variable NAME only (read live at launch, never written into a file), under the
   descriptor's `[headless] key_env` (codex `CODEX_API_KEY`, qwen
