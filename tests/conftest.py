@@ -252,6 +252,14 @@ def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _a_merge_owes_no_check_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[merge].unrun_checks`` (default refuse) refuses a merge whose ci or unit_tests never ran;
+    a test about landing something else would have to record both first. A FAILED check refuses
+    here too. tests/test_merge_unrun_checks.py takes the variable away."""
+    monkeypatch.setenv("DDFLOW_MERGE_UNRUN_CHECKS", "warn")
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[merge_queue].auto_run`` (default on) starts a detached integrator when a release is
     accepted; the suite's release tests run ``queue run`` themselves and must not race a

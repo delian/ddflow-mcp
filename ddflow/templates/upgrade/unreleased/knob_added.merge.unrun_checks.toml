@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.unrun_checks"
+new = "\"refuse\""
+why = "ddflow merge landed items whose ci could not run or never ran. It now refuses them, when the item's pipeline includes the check."
+effect = "A merge of an item whose unit_tests (or ci, where the pipeline has it) is unavailable or was never run is refused. Run the check, or let the operator approve that merge; set it to \"warn\" to land with a warning as before."
+impact = "breaking"

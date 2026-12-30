@@ -32,7 +32,6 @@ from ...services.ci.scratch import merge_tree
 from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.completion import review_fresh as RF
-from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
 from ...services.gates import stale_head as SH
@@ -169,8 +168,8 @@ def _kept_reason(kept: str, landed_note: str, back_failed: list[str]) -> str:
 
 
 def _say_awaiting(say, item: str, gates) -> None:
-    """Say which required gates the landing left unsettled (`[merge].require_gates`)."""
-    if gates.unmet:
+    """Say which gates the landing left unsettled (`[merge].require_gates`)."""
+    if gates.open:
         say(MF.warning(item, gates))
 
 
@@ -196,10 +195,14 @@ def _commit_shards_before_merge(log, cfg, item: str, branch: str = "", base: str
         EC.commit_at(log, cfg, "merge", f"before merging {item}", also=shards)
 
 
-def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
-    """The first failed-gate blocker that stops ``item`` landing, or ""."""
+def _gate_blockers(repo: Path, cfg, st, item: str, *, force: bool = False, agent: str = "") -> str:
+    """The first blocker that stops ``item`` landing whatever its tree is, or "": a failed review,
+    then a FAILED check. With ``force`` the check is left to `MF.authorise`, which weighs the
+    override."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
-    return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
+    if found or force:
+        return (found or [""])[0]
+    return MF.failed_refusal(cfg, st.items[item], agent)
 
 
 def _filers(repo: Path, st, item: str) -> list[str]:

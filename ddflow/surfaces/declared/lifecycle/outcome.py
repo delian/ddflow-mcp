@@ -316,12 +316,12 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="With [merge].require_gates = refuse: land although required gates are unsettled; recorded as a merge.forced event naming them. An agent also needs `approval`.",
-                cli_help="with [merge].require_gates = refuse: land although required gates are unsettled (recorded as merge.forced). An agent also passes --approval",
+                help="Land although ci or unit_tests failed or gave no result, or, with [merge].require_gates = refuse, required gates are unsettled; recorded as merge.forced. An agent also needs `approval`.",
+                cli_help="land although ci or unit_tests failed or gave no result, or, with [merge].require_gates = refuse, required gates are unsettled (recorded as merge.forced). An agent also passes --approval",
             ),
             Param(
                 "approval",
-                help="An agent's way past [merge].require_gates = refuse with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use).",
+                help="An agent's way past unsettled gates with `force`: 'request' asks the operator, then the approval id they answered (this merge only, single-use).",
                 cli_help="an agent: 'request' files an approval request for forcing this merge (the operator answers in chat), then the approval id",
                 default="",
             ),

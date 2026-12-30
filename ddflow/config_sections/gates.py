@@ -74,8 +74,8 @@ class GatesConfig:
         doc="Gates whose failure BLOCKS completion. Everything else records its outcome and lets the pipeline continue — advisory vs blocking is an explicit field, never a convention.",
     )
     merge_blocked_by_failed: list[str] = knob(
-        factory=lambda: ["ci"],
-        doc="Gates whose latest outcome FAILED, or was skipped over a failed run, makes `ddflow merge` refuse the item: landing it can turn the base red. The way past is a run that passes, or `gate record --outcome unavailable|partial --reason`. Empty turns the check off.",
+        factory=lambda: ["ci", "unit_tests"],
+        doc="The checks `ddflow merge` needs a result of. It refuses the item when the latest outcome of one FAILED, or was skipped over a failed run: landing it can turn the base red. When the item's pipeline includes one that could not run or never ran, `[merge].unrun_checks` decides. The way past is a run that passes; an operator approval (`ddflow merge <id> --force --approval request`) lands it anyway, on the record. Empty turns both checks off.",
     )
     unavailable_is_failure: bool = knob(
         False,

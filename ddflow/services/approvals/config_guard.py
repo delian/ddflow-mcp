@@ -37,7 +37,9 @@ APPROVAL_SENSITIVE_KEYS = (
     "ci.full_suite_flaky_max",  # what counts as a green whole-suite run
     "ci.wide_change_cut",  # what `merge` holds for the whole suite
     "ci.wide_change_paths",
+    "gates.merge_blocked_by_failed",
     "merge.require_gates",
+    "merge.unrun_checks",
     "premerge.enabled",
 )
 #: `[approvals]` knobs judged by direction elsewhere (tightening stays free): every OTHER key of

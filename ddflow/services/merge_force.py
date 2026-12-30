@@ -1,4 +1,7 @@
-"""What `merge` does about required gates that are not settled (DX-merge-force-flag).
+"""What `merge` does about gates that are not settled (DX-merge-force-flag).
+
+A check of the item's pipeline (`[gates].merge_blocked_by_failed`: ci, unit_tests) that failed,
+could not run or never ran refuses the merge (D-merge-refuses-unrun-checks; `[merge].unrun_checks`).
 
 `[merge].require_gates`: `warn` lands the branch and names the unmet gates (D-scope-focus-2026-11);
 `refuse` needs `--force`: a person's alone, an agent's with an operator approval bound to the exact
@@ -15,6 +18,7 @@ from ..core.digest import content_digest
 from . import approval as AP
 from . import completion as CM
 from . import gate_accept as GA
+from . import gates as G
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
@@ -40,6 +44,11 @@ class Assessment:
     #: partial only a person accepts (`gate_accept.person_only`). `complete` refuses these on
     #: a landed item whose tree is gone, so `warn` mode may not land them either (B0eca409559).
     person_only: dict[str, str] = field(default_factory=dict)
+    #: gate -> its state, every check the pipeline still owes, `[gates].required` or not, so the
+    #: warning names ci too
+    checks: dict[str, str] = field(default_factory=dict)
+    #: gate -> why, the checks that refuse the merge (`gates.blocking_checks`)
+    blocking: dict[str, str] = field(default_factory=dict)
     #: gate -> why ddflow did not accept that person-only partial itself (`baseline.auto.why`)
     why: dict[str, str] = field(default_factory=dict)
     #: gate -> recorded outcome ("" when never run), every gate that has a record or is required
@@ -47,10 +56,17 @@ class Assessment:
 
     @property
     def refuses(self) -> bool:
-        return bool(self.person_only) or (self.mode == "refuse" and bool(self.unmet))
+        return bool(self.person_only or self.blocking) or (
+            self.mode == "refuse" and bool(self.unmet)
+        )
+
+    @property
+    def open(self) -> dict[str, str]:
+        """Every gate this merge leaves unsettled: the required ones, the checks, the blocking."""
+        return {**self.unmet, **self.checks, **self.blocking}
 
     def awaiting(self) -> list[str]:
-        return [f"{g}={o}" for g, o in self.unmet.items()]
+        return [f"{g}={o}" for g, o in self.open.items()]
 
 
 def mode_of(cfg: Any) -> str:
@@ -59,22 +75,27 @@ def mode_of(cfg: Any) -> str:
     return cfg.merge.require_gates or "warn"
 
 
-def assess(repo: Path, cfg: Any, st: Any, item: str) -> Assessment:
-    """Which required gates of ``item`` are unsettled, the complete verdict's own list."""
+def assess(repo: Path, cfg: Any, st: Any, item: str, rerun: Any = ()) -> Assessment:
+    """Which gates of ``item`` are unsettled: the complete verdict's own list, and the checks.
+    ``rerun``: the gates the caller just ran on what lands, so their record need not say so."""
     it = st.items[item]
-    v = CM.verdict(st, cfg, item, repo=repo)
+    memo: dict = {}
+    v = CM.verdict(st, cfg, item, repo=repo, cache=memo)
     unmet = {g: it.gate_outcome(g) or "not run" for g in v.unmet_gates if g != _SELF}
     person_only = {
         g: it.gate_outcome(g) or "not run"
         for g in v.unmet_gates
         if g != _SELF and GA.person_only(it, g, cfg)
     }
+    owed = CM.unsettled_checks(st, cfg, item, repo, cfg.gates.merge_blocked_by_failed, cache=memo)
     return Assessment(
         mode=mode_of(cfg),
         unmet=unmet,
+        checks={g: it.gate_outcome(g) or "not run" for g in owed if g not in rerun},
+        blocking=G.blocking_checks(it, cfg, owed, rerun),
         person_only=person_only,
         why=why_not_accepted(it, person_only, cfg),
-        states=gate_states(it, unmet),
+        states=gate_states(it, [*unmet, *owed]),
     )
 
 
@@ -105,14 +126,14 @@ def gate_states(it: Any, extra: Any = ()) -> dict[str, str]:
 
 def warning(item: str, a: Assessment) -> str:
     return (
-        f"merged {item} with required gates unsettled: {', '.join(a.awaiting())}. The item is "
+        f"merged {item} with gates unsettled: {', '.join(a.awaiting())}. The item is "
         f"merged, awaiting gates; settle them (`ddflow gate status {item}`), then "
         f"`ddflow complete {item}`."
     )
 
 
 def refusal(item: str, a: Assessment, *, by_agent: bool) -> str:
-    """The refusal of `refuse` mode with no `--force`: names the gates and the next call."""
+    """The refusal of a merge with no `--force`: names the gates and the next call."""
     if a.person_only:
         names = ", ".join(f"{g}={o}" for g, o in a.person_only.items())
         rest = ", ".join(f"{g}={o}" for g, o in a.unmet.items() if g not in a.person_only)
@@ -131,9 +152,34 @@ def refusal(item: str, a: Assessment, *, by_agent: bool) -> str:
         if by_agent
         else f"`ddflow merge {item} --force`"
     )
+    if a.blocking:
+        return _blocked(item, a, nxt)
     return (
         f"cannot merge {item}: [merge].require_gates = refuse and required gates are unsettled: "
         f"{', '.join(a.awaiting())}. Settle them (`ddflow gate status {item}`) or override with {nxt}."
+    )
+
+
+def failed_refusal(cfg: Any, it: Any, agent: str) -> str:
+    """Why a check that FAILED refuses the merge, or "": it needs no tree, so it is said first."""
+    a = Assessment(mode=mode_of(cfg), blocking=G.blocking_checks(it, cfg, ()))
+    if not a.blocking:
+        return ""
+    said = refusal(it.id, a, by_agent=bool(AP.agent_marker(agent)))
+    return said.removeprefix(f"cannot merge {it.id}: ")
+
+
+def _blocked(item: str, a: Assessment, override: str) -> str:
+    """The refusal over a check that failed or gave no result, with the command to run for each."""
+    said = ", ".join(f"{g} {o}" for g, o in a.blocking.items())
+    runs = ", ".join(f"`ddflow gate run {item} {g}`" for g in a.blocking)
+    rest = ", ".join(f"{g}={o}" for g, o in a.unmet.items() if g not in a.blocking)
+    also = f" [merge].require_gates = refuse holds it too: {rest}." if rest else ""
+    return (
+        f"cannot merge {item}: {said}. Landing it can turn the base red. Run {runs}, fix what "
+        f"fails, then merge. If a check cannot run, override with {override}; a result recorded "
+        f"by hand is not one.{also if a.mode == 'refuse' else ''} ([gates].merge_blocked_by_failed names the checks; "
+        f"[merge].unrun_checks = warn lands one that could not run or never ran.)"
     )
 
 
@@ -143,8 +189,8 @@ def canon_of(log: Any, item: str, a: Assessment) -> Canon:
         verb=VERB,
         agent=log.agent_id,
         item=item,
-        target=",".join(sorted(a.unmet)),
-        state=content_digest("\n".join(sorted(f"{g}={o}" for g, o in a.unmet.items()))),
+        target=",".join(sorted(a.open)),
+        state=content_digest("\n".join(sorted(f"{g}={o}" for g, o in a.open.items()))),
     )
 
 

@@ -230,6 +230,19 @@ def _unsettled(
     ]
 
 
+def unsettled_checks(
+    state: State, cfg: Config, item_id: str, repo: Path, checks, *, cache: dict | None = None
+) -> list[str]:
+    """Which of the gates ``checks`` the item's pipeline still owes, by the rule `verdict` has for
+    a required gate: the actual diff picks the pipeline, a chore's recorded skip, an accepted
+    baseline-red partial and a partial the scheduled whole-suite run settles are not owed."""
+    it = state.items[item_id]
+    paths = changed_paths(repo, it, cache=cache)
+    s = G.status(state, cfg, item_id, G.load_gates(repo, cfg), diff=lambda: paths, repo=repo)
+    excused, _chore, _why = CO.judge(state, cfg, it, paths)
+    return _unsettled(cfg, it, excused, s, checks, state)
+
+
 def _accepted_warnings(
     state: State, it: Item, s, required, missing: list[str], cfg=None
 ) -> list[str]:

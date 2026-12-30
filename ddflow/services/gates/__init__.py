@@ -112,7 +112,7 @@ from .evidence import (  # noqa: F401
     worktree_entries,
 )
 from .failed_gate import (  # noqa: F401
-    failed_ci_blockers,
+    blocking_checks,
     skip_over_failure_refusal,
     skipped_after_failure,
 )

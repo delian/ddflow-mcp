@@ -31,6 +31,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
 )
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
+from ...services.gates import stale_head as SH
 from .._base import _load
 from ..ci import check_after_merge
 from ..schedule_tick import lazy as _schedule_tick
@@ -76,9 +77,12 @@ from .merge_tree_guards import base_moved
 from .merge_turn import _land_in_turn
 
 
-def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
+def _override(
+    repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str, rerun=()
+):
     """(assessment, stamp, pending, refusal): a configuration problem refuses first, then what
-    `[merge].require_gates` makes of the unsettled gates.
+    `[merge].require_gates` and `[merge].unrun_checks` make of the unsettled gates. ``rerun``:
+    the checks whose record need not say they ran.
     An agent's approval is only VALIDATED here (`MF.authorise` checks it without spending);
     ``pending`` names the id to spend via `MF.spend` once the git landing has landed, so a
     landing that fails on a conflict or hook does not consume a single-use approval
@@ -91,7 +95,7 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
             "",
             O.refused("worktree.merged", "; ".join(bad), id=item, sha="", dirty=[]),
         )
-    gates = MF.assess(repo, cfg, st, item)
+    gates = MF.assess(repo, cfg, st, item, rerun)
     if not gates.refuses:
         return gates, None, "", None
     stamp, why, pending = MF.authorise(
@@ -103,7 +107,7 @@ def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, a
         gates,
         None,
         "",
-        O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.unmet)),
+        O.refused("worktree.merged", why, id=item, sha="", dirty=[], unmet_gates=list(gates.open)),
     )
 
 
@@ -256,9 +260,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
                 sha="",
                 dirty=[],
             )
-    if blocked := _gate_blockers(repo, cfg, st, item):
+    if blocked := _gate_blockers(repo, cfg, st, item, force=force, agent=agent):
         # D-failed-review-gate (B85841c0846): landing work whose review failed and was
-        # never re-reviewed ships it unreviewed; DX-skip-failed-gate: nor a failed ci.
+        # never re-reviewed ships it unreviewed; nor a failed check (unless overridden).
         # Before any git action.
         return O.refused(
             "worktree.merged", f"cannot merge {item}: {blocked}", id=item, sha="", dirty=[]
@@ -280,8 +284,10 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # must still refuse (mode `refuse`) or name the unmet gates (mode `warn`) instead of
     # opening a request past them. An agent's approval is only checked here; the non-PR path
     # spends it after the git landing below actually landed.
+    # The merge queue ran its checks itself; a branch that has landed already is only recorded.
+    ran = cfg.gates.merge_blocked_by_failed if stranded else SH.rerun_gates(rechecked)
     gates, forced_by, pending_approval, over = _override(
-        repo, cfg, log, st, item, force, approval, agent
+        repo, cfg, log, st, item, force, approval, agent, ran
     )
     if over is not None:
         return over
