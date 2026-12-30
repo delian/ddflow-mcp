@@ -63,12 +63,19 @@ REAL = {
         "`SyntaxError` before any snapshot projection, hook, or test can run.",
     ),
 }
-FINE = b"x = 1\n"
 
 
-def _tested(path: str, sent: str, text: str, source: bytes | None = FINE) -> tuple[bool, Finding]:
+def _file(sent: str) -> bytes:
+    """A file that compiles and holds the added lines of ``sent`` as code."""
+    lines = [line[1:].strip() for line in sent.splitlines() if line.startswith("+")]
+    body = "\n".join(f"    {line}" for line in lines if line and line != "):")
+    return f"def f():\n{body}\n".encode()
+
+
+def _tested(path: str, sent: str, text: str, *source: bytes | None) -> tuple[bool, Finding]:
     finding = Finding("HIGH", path, text, f"{path}:7")
-    return RV.parse_claim.tested(finding, sent, lambda _path: source), finding
+    held = source[0] if source else _file(sent)
+    return RV.parse_claim.tested(finding, sent, lambda _path: held), finding
 
 
 @pytest.mark.parametrize(("path", "sent", "text"), REAL.values(), ids=REAL)
@@ -88,7 +95,9 @@ def test_only_a_file_that_compiles_disproves_it(path, sent, text, source):
 
 def test_the_file_is_compiled_and_never_run():
     path, sent, text = REAL["resources"]
-    assert _tested(path, sent, text, b"raise SystemExit('the reviewed file was run')\n")[0]
+    assert _tested(
+        path, sent, text, b"raise SystemExit('the reviewed file was run')\n" + _file(sent)
+    )[0]
 
 
 # --- what still counts: with the note, and never set aside -------------------------------------------
@@ -108,10 +117,6 @@ COUNTS = {
     "another text is quoted": "The stub `helper.pyi` holds `def broken(first`, which is invalid syntax.",
     "the quote is too short": "`tot = cond)` is invalid Python.",
     "the ends are not of one line": "`total = count(another)` is invalid Python.",
-    "the code is generated": "The generated hook holds `total = count(second)`, which is invalid Python.",
-    "the file will write it": "The file will write `total = count(second)`, syntactically invalid Python.",
-    "it is writing it": "This function is writing invalid Python: `total = count(second)`.",
-    "the text is written": "It overwrites the module with `total = count(second)`, which is invalid Python.",
 }
 
 
@@ -120,6 +125,30 @@ def test_without_a_missing_piece_the_finding_counts_and_says_that_the_file_compi
     misread, finding = _tested("a.py", SENT, text)
     assert not misread and not finding.malformed
     assert finding.detail == f"(ddflow: a.py compiles as it was reviewed.) {text}"
+
+
+LINE = "total = count(first, second)"
+ELSEWHERE = {
+    "a string of the file": f"HOOK = '{LINE}'\n",
+    "a longer string": f'HOOK = """def hook():\n    {LINE}\n    return total\n"""\n',
+    "an f-string": f"HOOK = f'{LINE} # {{name}}'\n",
+    "another file": "x = 1\n",
+}
+WORDS = [
+    "The generated hook holds {}, which is invalid Python.",
+    "The hook produces {}, which is invalid Python.",
+    "This function wrote invalid Python: {}.",
+    "The hook on disk is then {}, syntactically invalid.",
+]
+
+
+@pytest.mark.parametrize("words", WORDS)
+@pytest.mark.parametrize("held", ELSEWHERE.values(), ids=ELSEWHERE)
+def test_a_line_that_is_no_code_of_the_file_is_no_evidence_whatever_the_words(held, words):
+    text = words.format("`total = count(second)`")
+    sent = "".join(f"+{line}\n" for line in (held + LINE).splitlines())
+    misread, finding = _tested("a.py", sent, text, (held + "name = 1\n").encode())
+    assert not misread and finding.detail.endswith(text)
 
 
 @pytest.mark.parametrize(

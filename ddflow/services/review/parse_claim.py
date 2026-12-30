@@ -5,21 +5,22 @@ A server can lose parts of the text it is sent; its model then reports the damag
 lines that are whole (R-lan-kimi-lost-text). Of 653 such findings on the log one was true. ddflow
 compiles the file as it was reviewed, never runs it, and where it does compile (operator, Q7a64bde510):
 
-* the finding quotes a line of the sent text WITH A PIECE MISSING: the reviewer misread it. The
-  finding stays on the record as disproved and does not count (`Finding.malformed`). Its chunk is not
-  reviewed, since who reads one line wrongly may miss another: the gate's next reviewer gets it, as
-  any chunk that was lost (`retry`);
+* the finding quotes a line of the sent text, and of the file's own code, WITH A PIECE MISSING: the
+  reviewer misread it. The finding stays on the record as disproved and does not count
+  (`Finding.malformed`). Its chunk is not reviewed, since who reads one line wrongly may miss another:
+  the gate's next reviewer gets it, as any chunk that was lost (`retry`);
 * any other: it counts as before and carries a note that the file compiles.
 
-The missing piece decides, not the wording: no list of words tells every way to speak of another text
-or another version of Python. The one guard on words is for code that is generated or written, whose
-template may well stand in the diff in another shape.
+The missing piece decides, not the wording: no list of words tells every way to speak of another text.
+Code that the file generates stands in it as a string, or in another file, so a line found there is no
+evidence.
 
 Ports and adapters: no IO here. The caller hands in how a file's reviewed text is read.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import warnings
 from collections.abc import Callable
@@ -39,7 +40,6 @@ _CLAIM = re.compile(
     r"|(?:invalid|not valid|not legal) Python|invalid (?:Python )?syntax"
 )
 _SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z`])")
-_WRITTEN = re.compile(r"\b(?:generat|emit|render|writ(?:es?|ing|ten)\b|overwrit)", re.I)
 _QUOTED = re.compile(r"```(?:\w+\n)?(.+?)```|``\s?(.+?)\s?``|`([^`]+)`", re.S)
 #: A quote that only names something, `count()`, is no line of code.
 _NAME = re.compile(r"[\w.]+(?:\(\))?")
@@ -52,22 +52,28 @@ def _solid(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def missing_piece(quote: str, sent: str) -> str:
-    """What ``quote`` lacks of a stretch of the diff ``sent``, when that is one piece from its middle;
-    "" when the quote is whole or is of something else. White space does not count."""
+def _bare(text: str) -> str:
+    """``text`` without white space and without the markers of a diff."""
+    return _solid(text).replace("+", "")
+
+
+def missing_piece(quote: str, sent: str) -> tuple[str, str]:
+    """(what ``quote`` lacks, the whole stretch of the diff ``sent`` it was read from), when that is one
+    piece from its middle; two empty texts when the quote is whole or is of something else. White
+    space does not count."""
     quote = _solid(re.sub(r"^[+-] ?", "", quote.strip()))
-    texts = [_solid(sent), _solid(re.sub(r"(?m)^[+ -]", "", sent))]  # with its markers, and without
+    texts = [_solid(re.sub(r"(?m)^[+ -]", "", sent)), _solid(sent)]  # without its markers, and with
     if len(quote) < _ENOUGH or _NAME.fullmatch(quote) or any(quote in text for text in texts):
-        return ""
+        return "", ""
     for text in texts:
-        for cut in range(1, len(quote)):
+        for cut in range(_END, len(quote)):
             before, after = quote[:cut], quote[cut:]
-            if len(before) < _END or (len(after) < _END and after not in "+-"):
+            if len(after) < _END and after != "+":
                 continue
             gap = f"{re.escape(before)}(.{{1,{_PIECE}}}?){re.escape(after)}"
             if found := re.search(gap, text):
-                return found[1]
-    return ""
+                return found[1], found[0]
+    return "", ""
 
 
 def _claimed(detail: str) -> list[str]:
@@ -76,32 +82,50 @@ def _claimed(detail: str) -> list[str]:
     return ["".join(groups) for part in said for groups in _QUOTED.findall(part)]
 
 
-def compiles(path: str, source: Callable[[str], bytes | None]) -> bool:
-    """Whether the Python file ``path``, as it was reviewed, is known to compile. It is not run."""
-    text = source(path) if path.endswith(".py") else None
-    if text is None:
-        return False
+def strings_of(path: str, text: bytes | None) -> list[str] | None:
+    """The string literals of the Python file ``path``; None when it is not known to compile. It is
+    not run."""
+    if text is None or not path.endswith(".py"):
+        return None
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            compile(text, path, "exec", dont_inherit=True)
+            tree = ast.parse(text, path)
+            compile(tree, path, "exec", dont_inherit=True)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False
-    return True
+        return None
+    # not `ast.get_source_segment`: it cuts the whole file into lines for each literal
+    lines = text.splitlines(keepends=True)
+    found = [n for n in ast.walk(tree) if isinstance(n, ast.Constant | ast.JoinedStr)]
+    return [_segment(lines, n).decode("utf-8", "replace") for n in found]
+
+
+def _segment(lines: list[bytes], node: ast.expr) -> bytes:
+    first, last = node.lineno - 1, node.end_lineno - 1
+    if first == last:
+        return lines[first][node.col_offset : node.end_col_offset]
+    ends = lines[first][node.col_offset :], lines[last][: node.end_col_offset]
+    return ends[0] + b"".join(lines[first + 1 : last]) + ends[1]
 
 
 def tested(finding: Finding, sent: str, source: Callable[[str], bytes | None]) -> bool:
     """Mark ``finding`` when it is disproved, or note on it that its file compiles. Whether the
     reviewer misread ``sent``, the diff it was given."""
     path = finding.location.split(":", 1)[0].strip()
-    if finding.malformed or not _CLAIM.search(finding.detail) or not compiles(path, source):
+    if finding.malformed or not _CLAIM.search(finding.detail):
+        return False
+    text = source(path)
+    strings = strings_of(path, text)
+    if strings is None:
         return False
     said = f"{path} compiles as it was reviewed"
-    if not _WRITTEN.search(_QUOTED.sub(" ", finding.detail)):
-        for quote in _claimed(finding.detail):
-            if piece := missing_piece(quote, sent):
-                finding.malformed = f"{DISPROVED}: {said}; the quoted line lacks {piece!r}"
-                return True
+    code, literals = _bare(text.decode("utf-8", "replace")), [_bare(one) for one in strings]
+    for quote in _claimed(finding.detail):
+        piece, stretch = missing_piece(quote, sent)
+        line = _bare(stretch)
+        if line and line in code and not any(line in literal for literal in literals):
+            finding.malformed = f"{DISPROVED}: {said}; the quoted line lacks {piece!r}"
+            return True
     finding.detail = f"(ddflow: {said}.) {finding.detail}"
     return False
 
