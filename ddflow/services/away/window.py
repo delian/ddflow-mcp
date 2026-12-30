@@ -19,7 +19,7 @@ from datetime import timedelta, tzinfo
 from typing import Any
 
 from ...config import Config
-from ...config_sections.away import DAYS_CEILING, HOURS_CEILING
+from ...config_sections.away import HOURS_CEILING
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, PENDING, asks_of, status
 from ...core.handlers.away import CLOSED, OPENED, away_of
@@ -105,7 +105,7 @@ def _rules_problem(rules: Any) -> str:
     return ""
 
 
-def _nights_problem(rep: Any, start: float, zone: tzinfo, most: int) -> str:
+def _nights_problem(rep: Any, start: float, zone: tzinfo, most: float) -> str:
     if rep is None:
         return ""
     if set(rep) != _NIGHTS or rep["days"] != TM.day_names(",".join(rep["days"])):
@@ -114,11 +114,11 @@ def _nights_problem(rep: Any, start: float, zone: tzinfo, most: int) -> str:
         return "its nights have no clock times"
     nights = (clock.parse_date(rep["last"]) - TM.day_of(start, zone)).days
     if not 0 <= nights <= most:
-        return f"it repeats for more than [away].repeat_max_days = {most} days"
+        return f"it repeats for more than [away].repeat_max_days = {most:g} days"
     return ""
 
 
-def _shape_problem(plan: Any, longest: float, days: int) -> str:
+def _shape_problem(plan: Any, longest: float, days: float) -> str:
     """Why ``plan`` is none ddflow builds under these two limits (seconds, days), or ""."""
     try:
         if set(plan) != _SHAPE or plan["v"] != 1:
@@ -358,7 +358,7 @@ def _over(state, ask_id: str, now: float) -> bool:
     limits it was opened under may have been lowered since: neither matters any more."""
     row = asks_of(state).get(ask_id)
     plan = plan_of(row) if row is not None else None
-    readable = not _shape_problem(plan, HOURS_CEILING * TM.HOUR_S, DAYS_CEILING)
+    readable = not _shape_problem(plan, HOURS_CEILING * TM.HOUR_S, math.inf)
     return readable and span(plan, now) is None
 
 
