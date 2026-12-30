@@ -49,10 +49,11 @@ def test_nothing_in_the_brief_asks_for_a_report_in_a_form():
 def test_what_no_record_holds_is_filed_before_the_end():
     """The duty to file is as strong as it was: every one, first, or matched to a record."""
     sec = _report_section()
-    before, _, after = sec.partition("BEFORE you end, file every")
+    before, _, after = sec.partition(
+        "BEFORE you end, file every defect (ddflow's or the project's)"
+    )
     assert "No record holds" in before
     for what in (
-        "defect",
         "refusal",
         "surprise",
         "caveat",
@@ -71,7 +72,7 @@ def test_the_lanes_own_words_are_only_what_ddflow_cannot_know_and_count_as_unche
 
 def test_a_lane_that_is_resumed_is_not_asked_for_a_report_either():
     assert "report what you did" not in resume.DEFAULT_TASK
-    assert "finish the item" in resume.DEFAULT_TASK and "file" in resume.DEFAULT_TASK
+    assert "Finish the item" in resume.DEFAULT_TASK and "File what you saw" in resume.DEFAULT_TASK
 
 
 def test_the_report_section_is_the_last_of_the_brief():
