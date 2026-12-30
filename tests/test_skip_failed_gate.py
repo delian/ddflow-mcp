@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
 from conftest import run_cli
 from helpers import git as _git
 
@@ -79,7 +80,7 @@ def test_merge_refuses_a_failed_or_skipped_after_failure_ci(repo):
 def test_merge_refusal_names_the_run_and_recording_unavailable_does_not_lift_it(repo, monkeypatch):
     """The operator, 2026-12-30 (D-merge-refuses-unrun-checks): a result recorded by hand was the
     way past a failed ci. Only a run that passes, or an approval, is."""
-    monkeypatch.delenv("DDFLOW_MERGE_REQUIRE_CHECKS", raising=False)
+    monkeypatch.setattr(_cli_helpers, "LANDS_UNCHECKED", False)
     _setup(repo, required='["implement", "merge"]')
     with (repo / ".ddflow" / "config.toml").open("a") as f:
         f.write('task_pipeline = ["implement", "ci", "merge"]\n')

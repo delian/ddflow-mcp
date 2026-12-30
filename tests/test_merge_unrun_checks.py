@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _cli_helpers
 from _templates import installed_project
 from conftest import run_cli
 from helpers import git as _git
@@ -20,13 +21,17 @@ from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
+from ddflow.services.completion import owed_checks
 
+#: the real one, taken before tests/conftest.py replaces it for each test
+UNSETTLED_CHECKS = owed_checks.unsettled_checks
 PIPELINE = '["implement", "ci", "unit_tests", "merge"]'
 
 
 @pytest.fixture(autouse=True)
 def _the_shipped_default(monkeypatch):
-    monkeypatch.delenv("DDFLOW_MERGE_REQUIRE_CHECKS", raising=False)
+    monkeypatch.setattr(owed_checks, "unsettled_checks", UNSETTLED_CHECKS)
+    monkeypatch.setattr(_cli_helpers, "LANDS_UNCHECKED", False)
 
 
 def _setup(repo: Path, *, merge: str = "", gates: str = "", file: str = "x.py") -> None:
