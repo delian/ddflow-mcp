@@ -37,6 +37,7 @@ from ..gates.defs import required_gates
 from ..gates.failed_gate import skipped_after_failure
 from . import question as Q
 from . import request as R
+from . import review_delta as RDL
 from . import sites
 from .canon import Canon
 
@@ -268,6 +269,17 @@ RULES: dict[str, Rule] = {
             "regenerate one generated pin recipe on the operator's allowlist, once per recipe "
             "and work item, inside the standing window",
             _generated_recipe,
+        ),
+        Rule(
+            RDL.RULE_ID,
+            RDL.VERB,
+            "run one more DELTA review round of a gate whose rounds are used up, when every finding "
+            "has a verdict and a later commit changed the file of each confirmed one, inside the "
+            "standing window; never a pass; notifies",
+            RDL.budget_spent,
+            verify=RDL.record_problem,
+            verify_facts=RDL.round_problem,
+            notify=True,
         ),
     )
 }

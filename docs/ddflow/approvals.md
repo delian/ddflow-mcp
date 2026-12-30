@@ -128,6 +128,8 @@ generated files). It needs three things from you, in the machine-local layer
 `[lease].shared_globs`. A recipe not on the list, a bare `pins regenerate` (every recipe), a recipe
 whose definition in the agent's tree differs from the primary checkout's, an agent that does not
 hold exactly one live work item, `--approval request` and a second use all ask you as before.
+`review_delta_triaged` is the rule for one more review: see
+[its section](#one-more-delta-review-off-by-default).
 `auto_approve_after_retries` answers the next filing after N refused ones and notifies you. Relayed
 consent (an agent's `--yes --reason "the operator said so"`) still works for a few operations until
 you list them in `require_approval`; each use is warned about.
@@ -192,6 +194,35 @@ raising the cap and the tightening directions (`accept_harness = false`, `forbid
 stay free. A project or machine layer that already sets `policy` keeps exactly its own list (lists
 replace, see above): add `skip_exhausted_rounds_triaged` to it to opt in, or set `policy = []` to
 turn every rule off.
+
+## One more delta review (off by default)
+
+When a gate's `[review].max_rounds` are used up, every further round asks you (`review.force`), also
+one that would only look at the fix of the last finding. `review_delta_triaged` lets an agent run that
+one round without you: `ddflow review <id> --gate <gate> --delta --force --reason "..."`. It grants a
+review, never a pass: the reviewer's verdict is what the gate records. The rule is consulted only when
+that command runs without `--approval`: `--approval request` always asks you, so an agent runs it plain
+first and adds `--approval request` only when that is refused. ddflow checks every condition
+itself, and the agent's reason and the text of its triage probes count for nothing:
+
+- the gate's review rounds are used up;
+- every finding of every earlier round has a verdict, and no failure recorded by hand is unanswered;
+- for every confirmed finding, a delta round already cleared it or a commit of the item, made after the
+  last round that raised it, changed the file it cites. Not a merge, not an uncommitted edit. ddflow
+  cannot tell whether that commit is right: that is what the round is for;
+- the round is a delta from the gate's last review, which covered its whole diff. Never the first
+  round, a full one, a combined one, or one with `--base`, `--commit`, `--branch` or `--chunk`;
+- every reviewer that may answer is of another model family than the author.
+
+It works only inside a window you opened, at most `policy_review_delta_rounds` times per item and gate
+(default 1, 0 for never) and never more than `policy_max_uses`. A round no reviewer replied to counts
+too. Each use is recorded as `policy:review_delta_triaged` and notifies you in `approvals log` and
+`doctor`. Otherwise you are asked as before, and the refusal says which condition did not hold.
+
+Switch it on with two settings: add `review_delta_triaged` to `policy` and `review.force` to
+`standing_verbs` (each list replaces the one above it, so name everything you want). An agent's edit
+of either, or of the cap, needs your approval. The window choice says what the rule allows once both
+are set; making the choice does not switch the rule on.
 
 ## Limits, stated plainly
 

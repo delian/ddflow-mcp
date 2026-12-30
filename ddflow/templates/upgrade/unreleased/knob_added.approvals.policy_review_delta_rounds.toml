@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "approvals.policy_review_delta_rounds"
+new = "1"
+why = "How many extra delta review rounds the standing rule review_delta_triaged (off by default) may grant the same item and gate before a person is asked again."
