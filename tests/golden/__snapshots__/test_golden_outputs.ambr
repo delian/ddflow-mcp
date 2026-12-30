@@ -476,14 +476,6 @@
           clone may make that reach. A kind with no recorded consent is declined,
           never granted (r-consent-outward); an org bundle layer can pre-approve or
           forbid a kind and lock it.
-      adapters.managed_files_consent = {}   [default]
-          Consent to write a file ddflow shares with other tools, once per kind of
-          file (D-adapters-answers-2): a map from the file's name (`settings.json`,
-          `.mcp.json`, `opencode.json`, `AGENTS.md`) to true. It is asked for at the
-          first write: a person who runs `adopt` or `hooks install` has consented and
-          is recorded here, an agent is refused until the operator approves this
-          setting, and a file that already holds ddflow's entries is accepted. False
-          refuses the first write to everybody.
       adapters.managed_files_backup = True   [default]
           Whether the `ManagedFile` adapter writes a one-time `.ddflow-bak` beside a
           shared file before its first write (D-adapters-answers-2). True by default;
