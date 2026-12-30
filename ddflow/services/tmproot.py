@@ -39,6 +39,7 @@ from . import tmpspill as TS
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
     _RUN_DIR,
     _WORKER_DIR,
+    RUN_MARK,
     SCAN_MAX_FILES,
     TOP_NAMED,
     Usage,
@@ -49,12 +50,15 @@ from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importin
     _entry_stat,
     _pytest_current_alias,
     _pytest_invocation,
+    _pytest_runs,
     _Race,
     _race_warning,
     _read_error,
     _real_root_stat,
     _require_same_root,
     _tolerant_entries,
+    run_in_progress,
+    run_marks,
     usage,
 )
 
@@ -65,8 +69,6 @@ SOCKET_NAME_ROOM = 20
 #: Longest lane folder name; a longer lane name is cut and given a short hash.
 LANE_NAME_MAX = 48
 _LANE_OK = re.compile(r"[^A-Za-z0-9._-]+")
-#: The most a look for an unmarked test run may take, in seconds and files; how long "could not tell" stands.
-LOOK_S, LOOK_ENTRIES, LOOK_AGAIN_S = 5.0, SCAN_MAX_FILES, 3600.0
 
 
 #: (lane folder, cap) of the open `active` scopes, innermost last: what `ensure_room_active` checks.
@@ -513,42 +515,6 @@ def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) ->
     return True
 
 
-def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
-    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
-    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
-    out: list[Path] = []
-    unreadable: list[str] = []
-    for base in sorted(Path(lane_path).glob("pytest-of-*")):
-        if base.is_symlink() or not base.is_dir():
-            continue
-        try:
-            children = sorted(base.iterdir())
-        except FileNotFoundError:
-            continue  # removed meanwhile (another clean): nothing left to name
-        except OSError:
-            unreadable.append(base.name)
-            continue
-        out += [
-            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
-        ]
-    return out, unreadable
-
-
-#: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
-RUN_MARK = ".run-"
-
-
-def run_in_progress(run_dir: Path) -> bool:
-    """True when a pytest that is still alive owns ``run_dir`` (a ``.run-<pid>`` marker of a live
-    process, read from /proc; where /proc is absent every marker counts as alive: nothing a
-    concurrent run uses is ever removed, the collision of B4bb3c23c45)."""
-    for mark in Path(run_dir).glob(RUN_MARK + "*"):
-        pid = mark.name[len(RUN_MARK) :]
-        if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
-            return True
-    return False
-
-
 def _under(path: Path, root: Path) -> bool:
     try:
         return Path(path).resolve().is_relative_to(Path(root).resolve())
@@ -601,24 +567,44 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-def _cache_kept(cache: Path, held: int, since: float) -> str:
-    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is). Runs that name
-    their owner are asked first; then the files of unmarked ones (another project's pytest) are."""
+def _cache_kept(cache: Path, held: int, quiet_s: float, limit_s: float) -> str:
+    """Why a cache of ``held`` bytes, past its cap, is not emptied now ("" when it is). First the runs that
+    name their owner, then the files of unmarked ones, within ``limit_s`` and `SCAN_MAX_FILES`."""
     unmarked: list[Path] = []
+    now, each = CLOCK.wall(), TC.limit(CLOCK.monotonic, limit_s, SCAN_MAX_FILES)
 
     def live(lane: Path) -> list[str]:
-        runs, unreadable = _pytest_runs(lane)
-        unmarked.extend(d for d in runs if not any(d.glob(RUN_MARK + "*")))
-        return [*(d.name for d in runs if run_in_progress(d)), *unreadable]
+        each()
+        runs, found = _pytest_runs(lane)
+        for run in runs:
+            try:
+                marks = run_marks(run, each)
+            except OSError:  # gone, or not to be read: the look at its files judges it
+                marks = []
+            if not marks:
+                unmarked.append(run)
+            elif run_in_progress(run, marks):
+                found.append(run.name)
+        return found
 
     said = f"the temporary cache holds {held} bytes, past [tmp].cache_max_bytes, and is kept"
     try:
-        user = TC.user_of(cache.parent, live) or TC.newest_user(
-            unmarked, lambda run, each: _changed_within(run, since, each), LOOK_S, LOOK_ENTRIES
+        user = TC.user_of(cache.parent, live) or next(
+            (
+                f"{run.parents[1].name}/{run.name}"
+                for run in TC.newest_first(unmarked, each)
+                if _changed_within(run, now - quiet_s, each)
+            ),
+            "",
         )
     except TC.TooMuch:
-        return TC.could_not_tell(cache.parent, said, len(unmarked), LOOK_S, CLOCK.wall())
+        return TC.could_not_tell(cache.parent, said, len(unmarked), now)
     return user and f"{said} while a run uses it ({user})"
+
+
+def _quiet_s(cfg: Config) -> float:
+    """A run that changed nothing for as long as a whole ci may take has ended."""
+    return float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
 
 
 #: A branch's own copy of ddflow may not write to the real project (`adapters.unreviewed`).
@@ -628,13 +614,11 @@ _NOT_OURS = "the temporary cache is left as it is: the next run of the installed
 def _cache_taken(cache: Path, held: int, cfg: Config) -> str:
     """Take the caches out of use; why they are not ("" when they are). A ci run leaves its marker under
     the same lock."""
-    # a run that changed nothing for as long as a whole ci may take has ended
-    quiet_s = float(cfg.ci.timeout_s) or cfg.tmp.keep_failed_hours * 3600.0
     wait_s = float(cfg.lease.acquire_timeout_s)
     try:
         with TC.door(cache.parent, wait_s):
             began = CLOCK.monotonic()
-            kept = _cache_kept(cache, held, CLOCK.wall() - quiet_s)
+            kept = _cache_kept(cache, held, _quiet_s(cfg), wait_s)
             if not kept and CLOCK.monotonic() - began >= wait_s:
                 return "the temporary cache is kept: looking for runs that use it took too long"
             if not kept:
@@ -674,20 +658,21 @@ def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> in
     that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
     error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown.
 
-    A look that could not tell in time keeps the cache and is not done again for `LOOK_AGAIN_S`."""
+    A look that could not tell in time keeps the cache and is not done again for `_quiet_s`."""
     if not cfg.tmp.cache_in_project or is_system(repo, cfg):
         return 0
     cache = shared_root(repo, cfg) / "cache"
-    if why := TC.remembered(cache.parent, CLOCK.wall(), LOOK_AGAIN_S):
+    freed, why = 0, TC.remembered(cache.parent, CLOCK.wall(), _quiet_s(cfg))
+    if why:
+        got = Usage()  # kept: nothing to measure for
         if warnings is not None:
             warnings.append(why)
-        return 0
-    got = usage(cache, tolerant=True)
+    else:
+        got = usage(cache, tolerant=True)
     if got.error:
         raise TmpError(f"the temporary cache could not be measured: {got.error}")
     if got.skipped and warnings is not None:
         warnings.append(_race_warning(got))
-    freed = 0
     if got.truncated or got.bytes > int(cfg.tmp.cache_max_bytes):
         kept = _cache_taken(cache, got.bytes, cfg)
         if kept and warnings is not None:

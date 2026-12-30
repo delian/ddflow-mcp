@@ -22,7 +22,6 @@ from pathlib import Path
 
 from ..adapters import fs, fsio
 from ..adapters import proc as P
-from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..adapters.unreviewed import UnreviewedWrite
 from ..infra import fsio as IFS
@@ -80,37 +79,38 @@ class TooMuch(Exception):
     """A look came to its limit."""
 
 
-def newest_user(
-    runs: list[Path], used: Callable[[Path, Callable[[], None]], bool], limit_s: float, entries: int
-) -> str:
-    """The first of ``runs`` that ``used`` says is in use, newest first: one in progress is found
-    without the old ones; "" for none. ``used`` calls what it is given at each file it looks at, and
-    that raises `TooMuch` after ``limit_s`` seconds or ``entries`` files."""
-    end, left = CLOCK.monotonic() + limit_s, entries
+def limit(now: Callable[[], float], seconds: float, entries: int) -> Callable[[], None]:
+    """What a look calls at each folder and file it asks for: it raises `TooMuch` past ``seconds`` by
+    ``now``, or ``entries`` calls."""
+    end, left = now() + seconds, entries
 
     def each() -> None:
         nonlocal left
         left -= 1
-        if left < 0 or CLOCK.monotonic() > end:
+        if left < 0 or now() > end:
             raise TooMuch
 
-    def made(run: Path) -> float:
+    return each
+
+
+def newest_first(runs: list[Path], each: Callable[[], None]) -> list[Path]:
+    """``runs`` by their last change: one in progress is found without the old ones."""
+
+    def changed(run: Path) -> float:
+        each()
         try:
             return run.lstat().st_mtime
-        except OSError:  # gone, or not to be read: ``used`` judges it
+        except OSError:  # gone, or not to be read: who looks into it judges that
             return 0.0
 
-    for run in sorted(runs, key=made, reverse=True):
-        if used(run, each):
-            return f"{run.parents[1].name}/{run.name}"
-    return ""
+    return sorted(runs, key=changed, reverse=True)
 
 
-def could_not_tell(root: Path, said: str, runs: int, limit_s: float, now: float) -> str:
+def could_not_tell(root: Path, said: str, runs: int, now: float) -> str:
     """Why the caches are kept after a look at ``runs`` test runs that came to its limit. The answer is
     kept: the next look would cost as much, and every lane's start begins with one."""
     why = (
-        f"{said}: ddflow could not tell in {limit_s:.0f} s whether one of {runs} test runs without a "
+        f"{said}: ddflow could not tell in the time it has whether one of {runs} test runs without a "
         f"marker still uses it. They are in the lanes' folders in {root}; `ddflow work tmp --clean` "
         "removes a lane's own"
     )

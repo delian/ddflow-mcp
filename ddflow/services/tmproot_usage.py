@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -279,3 +279,50 @@ def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
         f"{what} changed while it was measured ({got.skipped} entries vanished or "
         f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
     )
+
+
+def _pytest_runs(lane_path: Path) -> tuple[list[Path], list[str]]:
+    """``(every pytest run directory, the pytest-of-* folders that could not be listed)`` in one
+    lane folder: an unreadable folder is named, never a reason to stop the whole clean."""
+    out: list[Path] = []
+    unreadable: list[str] = []
+    for base in sorted(Path(lane_path).glob("pytest-of-*")):
+        if base.is_symlink() or not base.is_dir():
+            continue
+        try:
+            children = sorted(base.iterdir())
+        except FileNotFoundError:
+            continue  # removed meanwhile (another clean): nothing left to name
+        except OSError:
+            unreadable.append(base.name)
+            continue
+        out += [
+            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
+        ]
+    return out, unreadable
+
+
+#: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.
+RUN_MARK = ".run-"
+
+
+def run_marks(run: Path, each: Callable[[], None]) -> list[Path]:
+    """The owner markers of the pytest ``run``. ``each`` is called at every entry beside them."""
+    marks = []
+    for entry in run.iterdir():
+        each()
+        if entry.name.startswith(RUN_MARK):
+            marks.append(entry)
+    return marks
+
+
+def run_in_progress(run_dir: Path, marks: list[Path] | None = None) -> bool:
+    """True when a pytest that is still alive owns ``run_dir`` (a ``.run-<pid>`` marker of a live
+    process, read from /proc; where /proc is absent every marker counts as alive: nothing a
+    concurrent run uses is ever removed, the collision of B4bb3c23c45). ``marks``: its markers, when
+    they are known."""
+    for mark in Path(run_dir).glob(RUN_MARK + "*") if marks is None else marks:
+        pid = mark.name[len(RUN_MARK) :]
+        if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
+            return True
+    return False

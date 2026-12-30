@@ -25,7 +25,8 @@ class _Clock:
     def wall(self) -> float:
         return self.at
 
-    monotonic = wall
+    def monotonic(self) -> float:
+        return self.at
 
 
 @pytest.fixture
@@ -35,8 +36,10 @@ def clock(monkeypatch) -> _Clock:
     return made
 
 
-def _run(repo: Path, cfg, lane: str, files: int = 0, mark: str = "") -> Path:
-    run = TR.lane_dir(repo, cfg, lane, create=True) / "pytest-of-me" / "pytest-0"
+def _run(
+    repo: Path, cfg, lane: str, files: int = 0, mark: str = "", name: str = "pytest-0"
+) -> Path:
+    run = TR.lane_dir(repo, cfg, lane, create=True) / "pytest-of-me" / name
     (run / "deep").mkdir(parents=True)
     for n in range(files):
         (run / "deep" / f"f{n}").write_text("x", encoding="utf-8")
@@ -59,16 +62,40 @@ def looks(monkeypatch) -> list[Path]:
 def test_a_look_that_would_take_too_long_keeps_the_cache(full, clock, monkeypatch):  # noqa: F811
     repo, cfg, tool = full
     _run(repo, cfg, "old", files=30)
-    monkeypatch.setattr(TR, "LOOK_ENTRIES", 10)
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 10)
     warnings: list[str] = []
     assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
     assert "could not tell" in warnings[0] and "ddflow work tmp --clean" in warnings[0], warnings
 
 
-def test_the_look_ends_by_the_clock_too(full, clock, monkeypatch):  # noqa: F811
+MANY = {  # (runs, files deep in each, files beside its marker, further empty lanes)
+    "files deep in a run": (1, 30, 0, 0),
+    "files beside a marker": (1, 0, 30, 0),
+    "runs": (30, 0, 0, 0),
+    "lanes": (0, 0, 0, 30),
+}
+
+
+@pytest.mark.parametrize("much", MANY.values(), ids=MANY)
+def test_the_look_ends_by_the_clock_whatever_there_is_much_of(full, clock, monkeypatch, much):  # noqa: F811
+    """Each question put to the clock takes a second here."""
     repo, cfg, tool = full
-    _run(repo, cfg, "old", files=30)
-    monkeypatch.setattr(TR, "LOOK_S", -1.0)
+    cfg.lease.acquire_timeout_s = 20
+    runs, deep, beside, lanes = much
+    for n in range(runs):
+        run = _run(repo, cfg, "old", files=deep, name=f"pytest-{n}")
+        for m in range(beside):
+            (run / f"f{m}").write_text("x", encoding="utf-8")
+        if beside:  # it names a process that is gone
+            (run / f"{TR.RUN_MARK}999999999").write_text("", encoding="utf-8")
+    for n in range(lanes):
+        TR.lane_dir(repo, cfg, f"empty{n}", create=True)
+
+    def later() -> float:
+        clock.at += 1
+        return clock.at
+
+    monkeypatch.setattr(clock, "monotonic", later, raising=False)
     warnings: list[str] = []
     assert TR.trim_cache(repo, cfg, warnings) == 0 and tool.exists()
     assert "could not tell" in warnings[0], warnings
@@ -77,7 +104,7 @@ def test_the_look_ends_by_the_clock_too(full, clock, monkeypatch):  # noqa: F811
 def test_the_next_start_neither_looks_nor_measures_again(full, clock, looks, monkeypatch):  # noqa: F811
     repo, cfg, tool = full
     run = _run(repo, cfg, "old", files=30)
-    monkeypatch.setattr(TR, "LOOK_ENTRIES", 10)
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 10)
     TR.trim_cache(repo, cfg)
     assert looks == [run]
     measured = []
@@ -87,14 +114,14 @@ def test_the_next_start_neither_looks_nor_measures_again(full, clock, looks, mon
     assert looks == [run] and not measured and "could not tell" in warnings[0]
 
 
-@pytest.mark.parametrize("moved", [2 * HOUR, -HOUR], ids=["later", "clock set back"])
+@pytest.mark.parametrize("moved", [4 * HOUR, -HOUR], ids=["later", "clock set back"])
 def test_it_is_remembered_for_a_while_only(full, clock, monkeypatch, moved):  # noqa: F811
     """Not for good, and not when the clock was set back."""
     repo, cfg, tool = full
     _run(repo, cfg, "old", files=30)
-    monkeypatch.setattr(TR, "LOOK_ENTRIES", 10)
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 10)
     TR.trim_cache(repo, cfg)
-    monkeypatch.setattr(TR, "LOOK_ENTRIES", 1000)
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 1000)
     clock.at += moved
     assert TR.trim_cache(repo, cfg) == 100 and not tool.exists()
 
@@ -129,3 +156,21 @@ def test_a_quiet_host_with_few_files_empties_the_cache_as_before(full, clock):  
     repo, cfg, tool = full
     _run(repo, cfg, "old", files=5)
     assert TR.trim_cache(repo, cfg) == 100 and not tool.exists()
+
+
+def test_asking_the_runs_for_their_age_is_limited_too():
+    each = TR.TC.limit(lambda: 0.0, 1.0, 2)
+    with pytest.raises(TR.TC.TooMuch):
+        TR.TC.newest_first([Path("a"), Path("b"), Path("c")], each)
+
+
+def test_what_is_out_of_use_already_is_removed_all_the_same(full, clock, monkeypatch):  # noqa: F811
+    """The caches a cut short trim left are nobody's, whatever could not be told of the others."""
+    repo, cfg, tool = full
+    _run(repo, cfg, "old", files=30)
+    monkeypatch.setattr(TR, "SCAN_MAX_FILES", 10)
+    TR.trim_cache(repo, cfg)
+    left = tool.parents[2].with_name("cache.gone-1") / "old"
+    left.mkdir(parents=True)
+    TR.trim_cache(repo, cfg)
+    assert not left.exists() and tool.exists()
