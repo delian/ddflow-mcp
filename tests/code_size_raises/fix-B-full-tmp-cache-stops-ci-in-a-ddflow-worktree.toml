@@ -1,0 +1,2 @@
+bytes = 668
+reason = "A shared cache that a run may not empty does not stop the run."
