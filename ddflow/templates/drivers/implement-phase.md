@@ -328,9 +328,10 @@ ddflow tests --item <ID>                         # only list what the change rea
 
 - **While you work**, run `ddflow tests --run` after each change: it runs the tests your
   diff reaches, derived from the import graph and the changed files (the whole configured
-  command where ddflow cannot select for the stack), and answers with only the failures.
+  command where it cannot select for the stack), and answers with only the failures.
   A long run goes on detached; `ddflow tests --show <RUN>` has its result. Run the runner
-  directly only when ddflow says it cannot, or the project sets `[test].advise = false`. Do not reason about which tests matter — that is guessing, and
+  directly only when the answer tells you to, or the project sets
+  `[test].advise = false`. Do not reason about which tests matter — that is guessing, and
   the derivation is cheaper than being wrong. A regression test you are writing is in the
   set as soon as its file exists.
 - **At the gate**, commit first (`git add <paths> && git commit -m "<ID>: ..."`: ci tests the
