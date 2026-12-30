@@ -37,6 +37,8 @@ QUOTA_LIMIT = "quota_limit"
 MODEL_UNAVAILABLE = "model_unavailable"
 CRASH = "crash"
 IDLE_TIMEOUT = "idle_timeout"
+#: Nothing at all was observed within ``[lanes].run_start_s``, in every try: the lane failed.
+STARTUP_HANG = "startup_hang"
 LEASE_LOST = "lease_lost"
 BUDGET_STOPPED = "budget_stopped"
 PERMISSION_STALL = "permission_stall"
@@ -63,6 +65,7 @@ CLASSES = (
     MODEL_UNAVAILABLE,
     CRASH,
     IDLE_TIMEOUT,
+    STARTUP_HANG,
     LEASE_LOST,
     BUDGET_STOPPED,
     PERMISSION_STALL,
@@ -116,6 +119,11 @@ MOVES: dict[str, tuple[str, str]] = {
         "it went silent past the idle bound: resume it, or give the item to another lane",
         "ddflow lanes brief {lane}",
     ),
+    STARTUP_HANG: (
+        "it hung at startup in every try, so it did no work: read the evidence its end record names, "
+        "then start it again or give the item to another client",
+        "ddflow spawn status {lane}",
+    ),
     UNGUARDED: (
         "nothing showed that its client runs ddflow's guard, so it was stopped: the end's detail says "
         "whether the client (its version, its hook settings) or an unusable mark file is the "
@@ -163,6 +171,7 @@ SIGNAL_ORDER = (
     ("lease_lost", LEASE_LOST),
     ("permission_stall", PERMISSION_STALL),
     ("transient", TRANSIENT),
+    ("startup_hang", STARTUP_HANG),
     ("idle_timeout", IDLE_TIMEOUT),
 )
 #: sysexits EX_TEMPFAIL: "temporary failure, try again". The convention Hermes uses to say "requeue

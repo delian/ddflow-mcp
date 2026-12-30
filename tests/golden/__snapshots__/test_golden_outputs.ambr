@@ -3797,6 +3797,22 @@
           rate limit for ten minutes a time), so its own stream cannot be trusted to
           end; the first run of a new agent home can also be quiet for a while. 0
           turns the bound off. The stop is the interrupt first, then `stop_grace_s`.
+      lanes.run_start_s = 120   [default]
+          Seconds a spawned lane may take to show a FIRST sign of life: a stream
+          event, a line of output, a hook call (the guard's mark or an entry in the
+          lane's event log) or an open network connection leaving its processes (a
+          client prints nothing while its model request is pending). With none of
+          these it hung at startup: its evidence is kept, it is stopped, and
+          `run_start_retries` says whether it is started again. Where the connections
+          cannot be read (no procfs), or the harness has neither stream rules nor a
+          blocking lane hook (nothing would show a tool it ran), this cannot be judged
+          and only `run_idle_s` applies. 0 turns the limit off.
+      lanes.run_start_retries = 2   [default]
+          How many times a lane that hung at startup (`run_start_s`) is started again.
+          Only such a hang is restarted, never a lane that showed any sign of life, so
+          no model request or tool run is repeated. Each new start has its own
+          `run_wall_s`. After the last try the lane ends failed, class `startup_hang`,
+          and its item is released. 0 never restarts.
       lanes.run_wall_s = 0   [default]
           Seconds a spawned lane may run in total before its supervisor stops it and
           records `lane.ended` class `idle_timeout` (events do not extend it). 0, the
@@ -8178,6 +8194,19 @@
           gate's limit.
       test.rerun_max = 100   [default]
           Most failing test ids `--failed` puts on one command line.
+      test.detach_after_s = 60   [default]
+          Seconds `ddflow tests --run` and `--failed` wait for the run before they
+          answer 'still running' with a run id, the run going on detached (`ddflow
+          tests --show RUN` has the result). It keeps a long run within an agent's and
+          an MCP client's call limit. 0 never detaches: the call takes as long as the
+          run.
+      test.advise = True   [default]
+          Whether a subagent's launch brief tells it to run tests with `ddflow tests
+          --run` and `--failed` rather than the runner directly. Advice, never
+          enforced. false: the brief names only the selection.
+      test.detach_grace_s = 120   [default]
+          Seconds past its own time limit before a detached run with no result is
+          given up as 'could not run' (its process may be gone and its pid reused).
       test_runner.kind = 'auto'   [default]
           The runner kind of the project's test command: 'auto' (default) picks the
           first built-in kind that recognises the command (pytest, go test, cargo test

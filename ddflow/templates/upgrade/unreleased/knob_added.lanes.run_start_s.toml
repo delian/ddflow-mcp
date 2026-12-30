@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.run_start_s"
+new = "120"
+why = "fix-B-kilo-run-startup-hang: a spawned lane that shows no sign of life within this is stopped as hung at startup instead of after run_idle_s (0 = off)."
+impact = "additive"

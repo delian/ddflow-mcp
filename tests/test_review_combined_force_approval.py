@@ -283,12 +283,7 @@ def test_an_approved_round_over_a_high_risk_file_is_not_combined(repo, tmp_path,
         assert not any("combined_gates" in (r.evidence or {}) for r in runs), runs
         return sorted((r.gate, r.outcome) for r in runs)
 
-    # Two reviews need two approvals: this one's gate ran, the other says that it needs its own.
-    [(ran, outcome)] = new()
-    assert outcome == "passed" and out.exit == 3 and "request a new approval" in out.reason
-    [other] = {"critic", "rubber_duck"} - {ran}
-    second = _approval(repo, gate=other, **extra)
-    out = _forced_review(repo, "its own round", second, gate=other, **extra)
+    # Two reviews, one approval that names both gates.
     assert out.exit == 0, out.reason
     assert new() == [("critic", "passed"), ("rubber_duck", "passed")]
 

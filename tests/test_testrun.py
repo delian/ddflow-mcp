@@ -9,15 +9,19 @@ from pathlib import Path
 import pytest
 from _cli_helpers import person_sets, run_cli
 from _templates import installed_project
+from _wait import wait_until
 
+from ddflow.adapters.clock import DEFAULT as clock
 from ddflow.config import Config
 from ddflow.services import testrun as T
+from ddflow.surfaces.tools import TOOLS
 
 
 def project_with(repo: Path, command: str, runner: str = "") -> Path:
     """A project whose unit_tests command is ``command``; ``runner`` is its `[test_runner]`."""
     installed_project(repo)
     person_sets(repo, "gate", f"unit_tests = {{ command = {json.dumps(command)} }}")
+    person_sets(repo, "test", "detach_after_s = 0")
     if runner:
         person_sets(repo, "test_runner", runner)
     return repo
@@ -329,3 +333,181 @@ def test_show_takes_the_section_whose_path_holds_spaces() -> None:
     )
     shown = T.details(cfg, run, out, ["my tests/b.py::test_s"])
     assert "text[1:2:]" in shown and "in-a" not in shown
+
+
+SLOW = 'sleep 4; echo "--- FAIL: TestSlow (4.00s)"; exit 1'
+
+
+def test_a_long_run_detaches_and_show_has_its_result_later(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", SLOW)
+    person_sets(repo, "test", "detach_after_s = 1")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2 and "still running" in out, out + err
+    run_id = out.split("run ", 1)[1].split()[0]
+
+    def done() -> bool:
+        return "still running" not in run_cli(repo, "tests", "--show", run_id)[1]
+
+    wait_until(done, what="the detached run to finish", timeout=60, poll=1)
+    out = run_cli(repo, "tests", "--show", run_id)[1]
+    assert "FAILED 1 test(s)" in out and "TestSlow" in out
+
+
+def test_a_short_run_answers_at_once_even_when_runs_may_detach(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    person_sets(repo, "test", "detach_after_s = 120")
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 1 and "TestAdd" in out and "still running" not in out, out + err
+
+
+def test_a_detached_run_that_died_is_not_a_result(repo: Path) -> None:
+    cfg = Config.load()
+    run = T.Run("r7", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() + 600)
+    T._store(repo, cfg, run, "20260101")
+    folder = repo / ".ddflow" / "local" / "testruns" / "k"
+    (folder / "20260101-r7.pid").write_text(str(2**22 + 12345))
+    found = T.find_run(repo, "r7")
+    assert found.status == T.UNAVAILABLE and "ended without a result" in found.reason
+    assert T.last_run(repo, "k") is None
+
+
+def test_a_detached_run_past_its_deadline_is_not_running_for_ever(repo: Path) -> None:
+    run = T.Run("r6", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() - 1)
+    T._store(repo, Config.load(), run, "20260101")
+    (repo / ".ddflow" / "local" / "testruns" / "k" / "20260101-r6.pid").write_text("1")
+    assert T.find_run(repo, "r6").status == T.UNAVAILABLE
+
+
+def test_the_launcher_never_overwrites_the_childs_result(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+
+    def quick(command: str, cwd: Path, log: Path, plan=None) -> int:
+        # The child has stored its result before the launcher gets to run again.
+        done = T.find_run(repo, "r5")
+        done.status = T.PASSED
+        T._store(repo, cfg, done, "99990101")
+        return 1
+
+    monkeypatch.setattr(T.jobs, "launch", quick)
+    T.detach(repo, cfg, repo, T.Run("r5", "k", T.RUNNING, "c", "c", "whole"), ["tests"], "", 60)
+    assert T.find_run(repo, "r5").status == T.PASSED
+
+
+def test_the_run_just_stored_is_not_pruned_by_its_own_storing(repo: Path) -> None:
+    cfg = Config.load()
+    cfg.test.keep_runs = 1
+    old = T.Run("r1", "k", T.RUNNING, "c", "c", "whole", deadline=clock.wall() + 600)
+    T._store(repo, cfg, old, "20260101")
+    T._store(repo, cfg, T.Run("r2", "k", T.PASSED, "c", "c", "whole"), "20260102")
+    old.status = T.FAILED
+    T._store(repo, cfg, old, "20260103")
+    assert T.find_run(repo, "r1").status == T.FAILED
+
+
+def test_a_suggested_command_is_quoted_for_a_shell(repo: Path) -> None:
+    installed_project(repo)
+    (repo / "Makefile").write_text("test:\n\techo\n")
+    out = run_cli(repo, "tests", "--run")
+    assert "gate.unit_tests.command 'make test'" in out[1] + out[2]
+    assert len(T.new_id()) > 9
+
+
+def test_the_mcp_tool_runs_and_shows(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    ran = TOOLS["ddflow_tests"]["api"](repo, {"run": True}, "", repo)
+    assert ran.exit == 1 and "TestAdd" in ran.data["text"]
+    shown = TOOLS["ddflow_tests"]["api"](repo, {"show": ran.data["id"]}, "", repo)
+    assert "add_test.go:9" in shown.data["text"]
+
+
+@pytest.mark.parametrize("advise", [True, False])
+def test_the_launch_brief_follows_the_advise_setting(repo: Path, advise: bool) -> None:
+    installed_project(repo, ["task", "add", "T1", "--title", "one", "--globs", "a/*"])
+    person_sets(repo, "test", f"advise = {str(advise).lower()}")
+    code, out, err = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")
+    assert code == 0, err
+    assert ("ddflow tests --run --item T1" in out) is advise
+    assert ("--show" in out) is advise
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "command"),
+    [
+        ("Cargo.toml", "[package]\nname = 'x'\n", "cargo test"),
+        ("go.mod", "module x\n", "go test ./..."),
+        ("package.json", '{"scripts": {"test": "jest"}}', "npm test --silent"),
+    ],
+)
+def test_no_command_suggests_one_from_the_projects_files_and_runs_none(
+    repo: Path, file: str, text: str, command: str
+) -> None:
+    installed_project(repo)
+    (repo / file).write_text(text)
+    code, out, err = run_cli(repo, "tests", "--run")
+    assert code == 2, out + err
+    assert f"gate.unit_tests.command '{command}'" in out + err
+
+
+def test_a_detached_runs_files_share_one_name_so_pruning_takes_them_all(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", GO)
+    person_sets(repo, "test", "detach_after_s = 120")
+    run_cli(repo, "tests", "--run")
+    kept = (repo / ".ddflow" / "local" / "testruns").glob("*/*")
+    assert len({p.stem for p in kept if p.is_file()}) == 1
+
+
+def test_a_run_just_launched_is_running_and_one_with_no_time_limit_stays_so(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+    monkeypatch.setattr(T.jobs, "launch", lambda *a, **k: 1)
+    for run_id, limit in (("r4", 600), ("r3", 0)):
+        T.detach(repo, cfg, repo, T.Run(run_id, "k", T.RUNNING, "c", "c", "whole"), [], "", limit)
+    later = clock.wall() + 86400
+    assert T.find_run(repo, "r4").status == T.RUNNING
+    monkeypatch.setattr(T.CLOCK, "wall", lambda: later, raising=False)
+    assert T.find_run(repo, "r4").status == T.UNAVAILABLE
+    assert T.find_run(repo, "r3").status == T.RUNNING
+
+
+def test_the_child_writes_beside_the_record_its_launcher_made(repo: Path) -> None:
+    cfg = Config.load()
+    installed_project(repo)
+    T._store(repo, cfg, T.Run("r2", "k", T.RUNNING, "true", "true", "selected"), "20200101")
+    T.execute(repo, cfg, repo, "k", T.Plan("true", "true", "selected"), 60, run_id="r2")
+    names = {p.name for p in (repo / ".ddflow" / "local" / "testruns" / "k").iterdir()}
+    assert names == {"20200101-r2.json", "20200101-r2.log"}
+
+
+def test_the_mcp_tool_detaches_a_long_run_and_shows_its_result(repo: Path) -> None:
+    project_with(repo, "sh go test ./...")
+    script(repo, "go", SLOW)
+    person_sets(repo, "test", "detach_after_s = 1")
+    ran = TOOLS["ddflow_tests"]["api"](repo, {"run": True}, "", repo)
+    assert ran.exit == 2 and ran.data["status"] == T.RUNNING
+    want = {"show": ran.data["id"]}
+
+    def shown() -> str:
+        return TOOLS["ddflow_tests"]["api"](repo, want, "", repo).data["text"]
+
+    wait_until(lambda: "still running" not in shown(), what="the run", timeout=60, poll=1)
+    assert "TestSlow" in shown()
+
+
+def test_a_run_with_no_time_limit_and_no_pid_is_given_up_after_the_grace(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config.load()
+    monkeypatch.setattr(T.jobs, "launch", lambda *a, **k: 1)
+    T.detach(repo, cfg, repo, T.Run("r8", "k", T.RUNNING, "c", "c", "whole"), [], "", 0)
+    next((repo / ".ddflow" / "local" / "testruns" / "k").glob("*-r8.pid")).unlink()
+    assert T.find_run(repo, "r8").status == T.RUNNING
+    later = clock.wall() + cfg.test.detach_grace_s + 1
+    monkeypatch.setattr(T.CLOCK, "wall", lambda: later, raising=False)
+    assert T.find_run(repo, "r8").status == T.UNAVAILABLE
