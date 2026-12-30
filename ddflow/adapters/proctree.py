@@ -4,6 +4,7 @@ that hung at startup is judged and described with these (`services.lanes.startup
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from .proc import _process_stat_parts, descendants, process_stat
@@ -31,18 +32,16 @@ def tree_states(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[s
     return out
 
 
-#: /proc/net/tcp: the state code of an established connection, and how an IPv4 address is written
-#: in the IPv6 table on a little- and a big-endian host (the two ends of one dual-stack connection
-#: must compare equal).
+#: /proc/net/tcp: the state code of an established connection, and how an IPv4-mapped address
+#: starts in the IPv6 table, each word in the host's byte order (the two ends of one dual-stack
+#: connection must compare equal).
 _ESTABLISHED = "01"
-_V4_IN_V6 = ("0000000000000000FFFF0000", "00000000000000000000FFFF")
+_V4_IN_V6 = {"little": "0000000000000000FFFF0000", "big": "00000000000000000000FFFF"}
 
 
 def _plain(address: str) -> str:
     """``address:port`` with an IPv4-mapped IPv6 address written as the IPv4 one."""
-    for prefix in _V4_IN_V6:
-        address = address.removeprefix(prefix)
-    return address
+    return address.removeprefix(_V4_IN_V6[sys.byteorder])
 
 
 def _one_network(pids: list[int], procfs: Path) -> bool:

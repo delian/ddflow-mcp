@@ -66,9 +66,18 @@ def test_a_process_in_another_network_namespace_makes_the_answer_unknown(tmp_pat
     assert P.tree_connections(0, procfs=proc) is None
 
 
-@pytest.mark.parametrize("mapped", ["0000000000000000FFFF0000", "00000000000000000000FFFF"])
-def test_the_two_ends_of_a_dual_stack_pair_match_on_either_byte_order(tmp_path, mapped):
-    v4 = "0100007F"
+@pytest.mark.parametrize(
+    ("order", "mapped", "v4"),
+    [
+        ("little", "0000000000000000FFFF0000", "0100007F"),
+        ("big", "00000000000000000000FFFF", "7F000001"),
+    ],
+)
+def test_the_two_ends_of_a_dual_stack_pair_match_in_the_hosts_byte_order(
+    tmp_path, monkeypatch, order, mapped, v4
+):
+    """Each address word is printed in the host's order, the mapped prefix and the IPv4 one."""
+    monkeypatch.setattr(sys, "byteorder", order)
     proc = _fake_proc(
         tmp_path,
         {10: "net:[1]", 11: "net:[1]"},
@@ -76,3 +85,16 @@ def test_the_two_ends_of_a_dual_stack_pair_match_on_either_byte_order(tmp_path, 
          "tcp6": [(f"{mapped}{v4}:2000", f"{mapped}{v4}:1000", "11")]},
     )  # fmt: skip
     assert P.tree_connections(10, procfs=proc) == []
+
+
+def test_the_other_orders_prefix_is_an_address_of_its_own(tmp_path, monkeypatch):
+    """Stripped, it would pass for a socket of the tree's and the connection would be dropped."""
+    monkeypatch.setattr(sys, "byteorder", "little")
+    far = "00000000000000000000FFFF0100007F"
+    proc = _fake_proc(
+        tmp_path,
+        {10: "net:[1]", 11: "net:[1]"},
+        {"tcp": [("0100007F:2000", "0100007F:9999", "11")],
+         "tcp6": [(f"{'0' * 32}:1000", f"{far}:2000", "10")]},
+    )  # fmt: skip
+    assert P.tree_connections(10, procfs=proc) == [0x2000, 0x9999]
