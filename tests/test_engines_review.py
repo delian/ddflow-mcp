@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import time
 
@@ -180,19 +181,45 @@ def test_the_text_cap_hides_a_late_match():
     assert limit_detect.detect(s, text="429") is not None
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through procfs")
-def test_a_failed_spawn_leaks_no_descriptor():
+needs_procfs = pytest.mark.skipif(
+    not os.path.isdir("/proc/self/fd"), reason="lists descriptors through procfs"
+)
+
+
+def _left_open(run):
+    """The descriptors `run` opened and left open. One that closes meanwhile is not counted: the
+    collector may close a file an earlier test left in a reference cycle at any moment."""
 
     def fds():
-        return len(os.listdir("/proc/self/fd"))
+        return set(os.listdir("/proc/self/fd"))
 
+    gc.collect()
     before = fds()
-    spec = probe.parse([["definitely-not-installed-xyz", "--version"]])
-    probe.run(spec, probe_id="x", now="d")
-    for _ in range(20):
-        with pytest.raises(OSError):
-            probe._run_capped(["/definitely/not/here", "--version"], {}, Limits())
-    assert fds() == before
+    run()
+    return fds() - before
+
+
+@needs_procfs
+def test_only_a_descriptor_left_open_counts_as_a_leak(tmp_path):
+    old = (tmp_path / "old").open("w")
+    kept = []
+    assert not _left_open(old.close)
+    assert _left_open(lambda: kept.append((tmp_path / "new").open("w")))
+    kept.pop().close()
+
+
+@needs_procfs
+def test_a_failed_spawn_leaks_no_descriptor():
+
+    def spawns():
+        probe.run(
+            probe.parse([["definitely-not-installed-xyz", "--version"]]), probe_id="x", now="d"
+        )
+        for _ in range(20):
+            with pytest.raises(OSError):
+                probe._run_capped(["/definitely/not/here", "--version"], {}, Limits())
+
+    assert not _left_open(spawns)
     assert safety.search(safety.safe_regex("a"), "a")
     with pytest.raises(EngineError):
         safety.safe_regex("(")
