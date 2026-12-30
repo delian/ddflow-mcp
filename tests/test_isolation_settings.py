@@ -6,10 +6,13 @@ and about 30 review tests failed as if the change had broken them (B984c33039d).
 
 from __future__ import annotations
 
+from dataclasses import fields
+
 import _isolation as ISO
 import pytest
 
 from ddflow.config import Config
+from ddflow.config._env import RENAMED, variable
 
 
 def _isolated(tmp_path, **given: str) -> dict[str, str]:
@@ -39,6 +42,7 @@ def test_a_setting_of_the_callers_shell_does_not_reach_the_tests(tmp_path, name)
         "DDFLOW_LAUNCH_ROOT",
         "DDFLOW_CI_OWNER_PID",
         "DDFLOW_RUNNING_GATE",
+        "DDFLOW_GATE_CI",
         "DDFLOWISH",
     ],
 )
@@ -46,10 +50,10 @@ def test_what_is_no_setting_or_says_where_the_run_may_write_stays(tmp_path, name
     assert _isolated(tmp_path, **{name: "x"})[name] == "x"
 
 
-def test_the_names_are_the_ones_ddflow_reads(tmp_path, monkeypatch):
-    """Named from the packaged defaults, without importing ddflow this early: each name found has
-    to be one the configuration takes from the environment."""
-    names = ISO.setting_vars()
-    assert len(names) > 500 and not any(n.startswith("DDFLOW_TMP_") for n in names)
-    monkeypatch.setenv("DDFLOW_REVIEW_MAX_ROUNDS", "7")
-    assert "DDFLOW_REVIEW_MAX_ROUNDS" in names and Config.load(tmp_path).review.max_rounds == 7
+def test_the_names_are_the_ones_ddflow_reads():
+    """They are read from the packaged defaults, as ddflow is not imported this early: compared here
+    with every variable the configuration takes a setting from, old names of a setting included."""
+    cfg = Config()
+    keys = {f"{sec}.{f.name}" for sec in cfg._sections() for f in fields(getattr(cfg, sec))}
+    read = {variable(key) for key in keys | set(RENAMED) if not key.startswith("tmp.")}
+    assert ISO.setting_vars() == read

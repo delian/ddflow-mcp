@@ -57,8 +57,9 @@ IDENTITY_VARS = tuple(
     f"GIT_{who}_{what}" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL", "DATE")
 )
 
-#: Settings that stay as the caller has them: where the run may put its temporary files.
-KEPT_SECTIONS = ("tmp",)
+#: Sections whose variables stay: `[tmp]` says where the run may put its files, and `[gate.<id>]`
+#: holds tables, which no variable sets.
+KEPT_SECTIONS = ("tmp", "gate")
 
 #: What the scratch global git configuration carries: the identity the `repo` fixture uses
 #: (so a test that commits without configuring one still can), and nothing else.
