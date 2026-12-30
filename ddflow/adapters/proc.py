@@ -152,9 +152,8 @@ def marked_ancestor(
     return None
 
 
-def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
-    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
-    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+def descendants(pid: int, procfs: Path = Path("/proc")) -> list[tuple[int, str]] | None:
+    """(pid, name) of every process under ``pid``, parents first; None without a readable procfs."""
     try:
         ids = sorted(int(d.name) for d in procfs.iterdir() if d.name.isdigit())
     except OSError:
@@ -163,14 +162,24 @@ def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> l
     for child in ids:
         if st := process_stat(child, procfs):
             children.setdefault(st[1], []).append((child, st[0]))
-    names: list[str] = []
+    found: list[tuple[int, str]] = []
     todo, seen = [int(pid)], {int(pid)}
     while todo:
         for child, name in children.get(todo.pop(0), []):
             if child not in seen:
                 seen.add(child)
                 todo.append(child)
-                names.append(name)
+                found.append((child, name))
+    return found
+
+
+def descendant_names(pid: int, *, limit: int, procfs: Path = Path("/proc")) -> list[str] | None:
+    """The process names under ``pid`` at any depth, parents first, at most ``limit`` and then how
+    many more; None without a readable procfs. Names only: a command line can hold a secret."""
+    found = descendants(pid, procfs)
+    if found is None:
+        return None
+    names = [name for _, name in found]
     more = len(names) - limit
     return names[:limit] + ([f"+{more} more"] if more > 0 else [])
 
