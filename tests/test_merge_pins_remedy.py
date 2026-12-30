@@ -22,6 +22,9 @@ from pins_guard_support import (  # noqa: F401
 )
 
 from ddflow.api.lifecycle import merge_landing as ML
+from ddflow.api.lifecycle import merge_pins as MP
+from ddflow.config import Config
+from ddflow.services import pins_cover as PC
 
 
 def _named(reason: str) -> list[list[str]]:
@@ -53,11 +56,26 @@ def test_run_by_an_agent_it_files_the_request_when_no_rule_answers(proj, tree):
     assert [r["verb"] for r in json.loads(out)["approvals_pending"]] == ["pins.regenerate"]
 
 
+def test_a_pin_whose_recipe_is_gone_is_told_the_same():
+    """Its command comes after the recipe is back, and is answered in the same way."""
+    lost = MP._remedy(Config(), [PC.Unapproved(path="snap.txt", commit="c" * 40, recipe="")])
+    assert "needs its recipe back" in lost and "`ddflow pins regenerate --only NAME`" in lost
+    assert "standing rule" in lost and "--approval" not in lost
+    both = MP._remedy(
+        Config(),
+        [
+            PC.Unapproved(path="a", commit="c" * 40, recipe="one"),
+            PC.Unapproved(path="b", commit="c" * 40, recipe=""),
+        ],
+    )
+    assert "--only one`" in both and "--only NAME`" in both and both.count("standing rule") == 1
+
+
 def test_stale_pins_are_named_one_command_each():
     said = ML._pin_commands(["golden-snapshots", "a b"])
     assert said == (
         "`ddflow pins regenerate --only golden-snapshots` and `ddflow pins regenerate --only 'a b'`"
     )
     many = ML._pin_commands([f"r{n}" for n in range(10)])
-    assert many.count("`ddflow pins") == 8 and "2 more recipe(s)" in many
+    assert many.count("`ddflow pins") == 8 and "(and the same for r8, r9)" in many
     assert "--approval" not in many

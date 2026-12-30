@@ -379,7 +379,7 @@ def _unverified_pins(wt: W.Worktree, item: str, why: str) -> O.Outcome:
     )
 
 
-#: Recipes one refusal names a command for; the rest are counted.
+#: Recipes one refusal writes the command out for; the rest are named.
 _PIN_COMMANDS = 8
 #: What `pins regenerate` does for an agent. `--approval request` would ask a person past any rule.
 _PIN_ANSWER = "for an agent a standing rule answers, or the command files a request"
@@ -389,8 +389,8 @@ def _pin_commands(names: list[str]) -> str:
     """The commands that re-record the recipes ``names``: one each, as a standing rule answers for
     one recipe at a time."""
     runs = [f"`ddflow pins regenerate --only {shlex.quote(n)}`" for n in names[:_PIN_COMMANDS]]
-    left = len(names) - _PIN_COMMANDS
-    return " and ".join(runs) + (f" (and for {left} more recipe(s))" if left > 0 else "")
+    more = ", ".join(names[_PIN_COMMANDS:])
+    return " and ".join(runs) + (f" (and the same for {more})" if more else "")
 
 
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:

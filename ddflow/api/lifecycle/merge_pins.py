@@ -24,6 +24,20 @@ def _commands(found: list[PC.Unapproved]) -> str:
     return _pin_commands(list(dict.fromkeys(u.recipe for u in found if u.recipe)))
 
 
+def _remedy(cfg: Any, found: list[PC.Unapproved]) -> str:
+    """The commands that put the pins of ``found`` on record, and who answers them."""
+    run = _commands(found)
+    how = f"In the item's worktree run {run}" if run else ""
+    lost = (
+        "A file no recipe of the branch owns needs its recipe back in "
+        f"{cfg.pins.recipes_file} first, then `ddflow pins regenerate --only NAME`"
+        if any(not u.recipe for u in found)
+        else ""
+    )
+    said = f"{_PIN_ANSWER}. The answer, or a person's own run, puts exactly this content on record"
+    return f"{'. '.join(filter(None, [how, lost]))}: {said}"
+
+
 def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> str:
     """What is wrong with ``branch``'s (at ``tip``) behavioural pins and the approved command, or ""."""
     try:
@@ -38,22 +52,10 @@ def _why(repo: Path, cfg: Any, log: Any, base: str, tip: str, branch: str) -> st
     files = "; ".join(f"{PC.named(u.path)} (commit {u.commit[:12]})" for u in found[:_SHOWN]) + (
         f"; {len(found) - _SHOWN} more" if len(found) > _SHOWN else ""
     )
-    how = (
-        f"In the item's worktree run {run}: {_PIN_ANSWER}. The answer, or a person's own run, puts "
-        "exactly this content on record"
-        if (run := _commands(found))
-        else ""
-    )
-    lost = (
-        "A file no recipe of the branch owns needs its recipe back in "
-        f"{cfg.pins.recipes_file} first, then `ddflow pins regenerate --only NAME`"
-        if any(not u.recipe for u in found)
-        else ""
-    )
     return (
         f"behavioural pin file(s) changed on {branch} with no approval on record for their "
         f"content: {files}. A test run that rewrites them (DDFLOW_UPDATE_GOLDEN=1, pytest "
-        f"--snapshot-update) or an edit by hand asks nobody. {'. '.join(filter(None, [how, lost]))}"
+        f"--snapshot-update) or an edit by hand asks nobody. {_remedy(cfg, found)}"
     )
 
 
