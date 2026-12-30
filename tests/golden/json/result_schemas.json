@@ -2926,6 +2926,41 @@
   },
   "array_schema": null
  },
+ "ddflow_away": {
+  "command": "away",
+  "schema": "away@1",
+  "shape": "object",
+  "payload": [
+   "id",
+   "open",
+   "plan",
+   "question",
+   "uses",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "away@1"
+    },
+    "id": {},
+    "open": {},
+    "plan": {},
+    "question": {},
+    "uses": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_batch": {
   "command": "batch",
   "schema": "batch@1",
