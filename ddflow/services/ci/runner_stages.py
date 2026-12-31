@@ -22,6 +22,7 @@ from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from ..gates.pycache_warm import _ci_cache_held, _filled_by_the_tests
 from . import conditions as CD
+from . import precommit as PC
 from . import suite_scope as SUITE_SCOPE
 from . import tree_guards as TG
 from .owner_watchdog import watch_env
@@ -191,27 +192,33 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     (``spent`` is initialized from the first stage's ``elapsed_s`` and accumulated per later
     one, so the selected+always stages are included -- B28537b615d)."""
     on_tick, tick_s = tick or (None, 0)
+
     # The operator's own [ci].command, run as they wrote it; on timeout its whole
     # process group dies, not just the shell (Bed0f5b6d99).
-    with contained(suite) as unit:
-        p = CommandRunner().run(
-            Declared(cmd, "[ci].command"),
-            cwd=tree,
-            env={
-                **stage_env(cfg),
-                **(env_extra or {}),
-                **watch_env(budget),
-                **({"SKIP": scope.skip} if selected else {}),
-                **DU.stage_env(tree),
-            },
-            timeout_s=budget,
-            check_installed=False,  # checked before the scratch worktree was made
-            on_tick=on_tick,
-            tick_s=tick_s,
-            suite_scope=unit,
-        )
+    def one(step: PC._Step, left: int) -> CommandRun:
+        with contained(suite) as unit:
+            got = CommandRunner().run(
+                Declared(step.command, "[ci].command"),
+                cwd=tree,
+                env={
+                    **stage_env(cfg),
+                    **(env_extra or {}),
+                    **watch_env(left),
+                    **({"SKIP": scope.skip} if selected else {}),
+                    **DU.stage_env(tree),
+                },
+                timeout_s=left,
+                check_installed=False,  # checked before the scratch worktree was made
+                on_tick=on_tick,
+                tick_s=tick_s,
+                suite_scope=unit,
+            )
+        CD.note(scope, tree, step.name, got)
+        return got
+
+    p, check_seconds = PC._run_steps(cmd, budget, one, tree)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
-    CD.note(scope, tree, "hooks", p)
+    CD.note_checks(scope, check_seconds)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
     more = selected or bool(_tree_checks(scope))
     if more:

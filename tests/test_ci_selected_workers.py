@@ -12,6 +12,7 @@ from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import workers as WK
 from ddflow.services.ci import runner_stages
+from ddflow.services.cmdrunner import CommandRun
 
 SELECTED = (
     "env DDFLOW_DEMO_NO_REVIEWER=1 uv run pytest -m 'not slow or scenarios' -q --timeout=420 "
@@ -123,7 +124,7 @@ def test_run_stages_gives_the_selected_pytest_the_holders_floor(monkeypatch, tmp
     class Fake:
         def run(self, declared, **_):
             ran.append(declared.line)
-            return NS(ran=True, code=0, output="", elapsed_s=0, kind="", reason="")
+            return CommandRun("ran", code=0)
 
     monkeypatch.setattr(runner_stages, "CommandRunner", Fake)
     monkeypatch.setattr(runner_stages, "child_env", lambda *a, **k: {})
