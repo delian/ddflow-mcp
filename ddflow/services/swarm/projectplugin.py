@@ -24,9 +24,11 @@ later client versions, and the descriptors still mark the deny unverified.
 
 One file serves both plugin APIs (B50054d14aa): kilo and opencode 1.x take the default export's
 ``server`` (the function whose hooks use the descriptor's event names); opencode 2.x takes its
-``setup``, which registers ``tool.hook("execute.before")``, the session hooks ``prompt``,
-``compaction`` and ``experimental.idle`` and the event stream. Those 2.x names are the client's
-API, not ddflow settings; the descriptor still decides which canonical events are routed.
+``setup``, which registers ``tool.hook("execute.before")``, the session hooks ``prompt`` and
+``experimental.idle`` and the event stream. Those 2.x names are the client's API, not ddflow
+settings; the descriptor still decides which canonical events are routed. A compaction is taken
+from the stream too: 2.x calls its ``compaction`` hook when it prepares a summary in the
+background, and puts that in place an hour later or never (B665d00fbe3).
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ from ..approvals.canon import Canon
 from ..settings_recording import recording
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 5
+VERSION = 6
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
@@ -63,7 +65,7 @@ _SESSION_VAR = "__DDFLOW_SESSION_VAR__"
 # string of its own: tests/test_remedy_texts.py reads a JS template literal as a command in
 # backticks, and approves such a line (it is a log prefix, not advice) only one per string. The
 # joined text is what a person consents to (`digest`): moving a split point changes nothing.
-_SHARED_AND_1X = """// ddflow project hook v5 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+_SHARED_AND_1X = """// ddflow project hook v6 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
@@ -229,12 +231,6 @@ async function setup(ctx) {
     start(e.sessionID);
     if (EVENTS.prompt) prompted(e.sessionID, (e.prompt && e.prompt.text) || "", cwd);
   });
-  if (EVENTS.pre_compact) {
-    await hook("compaction", async (e) => {
-      const out = run("pre_compact", { session_id: e.sessionID, cwd });
-      if (out && Array.isArray(e.system)) e.system.push({ type: "text", text: out });
-    });
-  }
   if (EVENTS.stop) {
     await hook("experimental.idle", async (e) => {
       const next = nextPrompt(e.sessionID, cwd);
@@ -246,7 +242,7 @@ async function setup(ctx) {
   }
 """
 
-_EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
+_EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end || EVENTS.pre_compact) {
     (async () => {
       try {
         for await (const ev of ctx.event.subscribe()) {
@@ -256,10 +252,13 @@ _EVENTS_2X = """  if (EVENTS.session_start || EVENTS.session_end) {
             started.delete(id);
             sent.delete(id);
             if (EVENTS.session_end) run("session_end", { session_id: id, cwd });
+          } else if (id && ev.type === "session.compaction.ended" && EVENTS.pre_compact) {
+            // the summary is in place now; the "compaction" hook only says one is being prepared
+            run("pre_compact", { session_id: id, cwd, trigger: ev.data.reason || "auto" });
           }
         }
       } catch (e) {
-        console.error(`ddflow project hook: the event stream ended; session ends are lost: ${e}`);
+        console.error(`ddflow project hook: the event stream ended; session ends are lost, compactions too: ${e}`);
       }
     })();
   }

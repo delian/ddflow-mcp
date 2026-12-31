@@ -1,0 +1,2 @@
+bytes = 246
+reason = "note an opencode 2.x compaction when its summary is applied, from the event stream"
