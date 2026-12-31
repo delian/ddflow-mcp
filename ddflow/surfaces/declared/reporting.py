@@ -308,7 +308,7 @@ COMMANDS: tuple[Command, ...] = (
         # Every byte here is in tools/list at session start, which has no room left
         # (tests/test_session_start_budget.py): the report itself names each next call.
         description=(
-            "Report worktrees and branches; apply removes the safe, force salvages the rest."
+            "Report trees and branches; apply removes the safe, force salvages the rest."
         ),
         params=(
             Param(
@@ -325,7 +325,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "force",
                 type="boolean",
-                help="Salvage it.",
+                help="Salvage.",
                 cli_help="remove trees --apply leaves alone by moving each whole into .ddflow/local/salvage/",
                 listed_in_family=False,
             ),
@@ -338,7 +338,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "tmp",
                 type="boolean",
-                help="Lane leftovers.",
+                help="Lane temp.",
                 cli_help="what ended lanes left in their temp folders instead: list it, with --apply remove it",
                 listed_in_family=False,
             ),
