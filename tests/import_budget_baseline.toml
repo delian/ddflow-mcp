@@ -20,11 +20,12 @@ slack = 60
 "list" = 820
 "search" = 820
 "session list" = 820
-# everything else loads the whole api first, until fix-B31990d1aa8 does better one group at a time
-"next" = 1620
-"show" = 1620
-"status" = 1620
-"config" = 1620
-"task add" = 1620
-"gate status" = 1620
-"hooks run pre_tool" = 1620
+# everything else loads the whole api first, until fix-B31990d1aa8 does better one group at a time.
+# 1608: the largest of them (status, 1598) plus 10 (PF-gate-status-exporters).
+"next" = 1608
+"show" = 1608
+"status" = 1608
+"config" = 1608
+"task add" = 1608
+"gate status" = 1608
+"hooks run pre_tool" = 1608

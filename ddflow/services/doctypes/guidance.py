@@ -88,11 +88,11 @@ def records(root: Path | str | None) -> list[GuidanceRecord]:
     if root is None:
         return []
     try:
-        types, note = types_of(root), []
+        types, note = types_of(root, check_shipped=False), []
     except (ValueError, OSError) as exc:
         note = [_unreadable(next(iter(str(exc).splitlines()), type(exc).__name__)[:200])]
         try:
-            types = types_of(root, project=False)
+            types = types_of(root, project=False, check_shipped=False)
         except (ValueError, OSError):
             types = []
     return [*(r for dt in types for r in records_of(dt)), *note]
