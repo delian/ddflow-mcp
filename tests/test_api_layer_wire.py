@@ -302,7 +302,9 @@ def test_a_digest_that_begins_a_second_later_is_not_a_disagreement():
     assert not agree(body(early), body(late), 0.4), "the later call cannot begin earlier"
     assert not agree(body("2026-12-30T17:35:29Z"), body(early), 2), "further apart than the calls"
     assert not agree(body(late), body(early, n=2), 0.4), "another field"
-    assert not agree(body(late), body("soon"), 0.4) and not agree(body(late), body(None), 0.4)
+    # written in another way, it is another answer: a number, a finer text, no time at all
+    for other in (1798652126, "2026-12-30T17:35:26.100Z", "2026-12-30 17:35:26Z", "soon", None):
+        assert not agree(body(late), body(other), 0.4) and not agree(body(other), body(early), 0.4)
 
 
 def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():

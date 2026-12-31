@@ -112,11 +112,15 @@ _DERIVED_TEXT = {"ddflow_dispatch": ("text", _dispatch_text)}
 _ROW_PRINTS = {"ddflow_dispatch": frozenset({"question"})}
 
 
+#: A clock reading as text, to the second and no finer: `2026-12-30T17:35:26Z`.
+_ISO_SECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+
 def _whole_seconds(value) -> int | None:
-    """A clock reading as whole epoch seconds, a number or the log's ISO text; None for else."""
+    """A clock reading as whole epoch seconds, a number or text to the second; None for else."""
     if type(value) is int:
         return value
-    return int(epoch(value, default=0.0)) or None if isinstance(value, str) else None
+    return int(epoch(value)) if type(value) is str and _ISO_SECOND.fullmatch(value) else None
 
 
 def _clock_pair(ours, theirs, key, bound):
@@ -126,7 +130,12 @@ def _clock_pair(ours, theirs, key, bound):
     a, b = ours.get(key), theirs.get(key)
     seconds = [_whole_seconds(x) for x in (a, b)]
     fixed = any((row.get("approval") or {}).get("expires_at") for row in (ours, theirs))
-    ok = None not in seconds and not fixed and 0 < seconds[0] - seconds[1] <= bound
+    ok = (
+        None not in seconds
+        and type(a) is type(b)
+        and not fixed
+        and 0 < seconds[0] - seconds[1] <= bound
+    )
     return (a, b) if ok else None
 
 
