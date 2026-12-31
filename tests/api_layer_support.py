@@ -117,11 +117,14 @@ _ISO_SECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 def _whole_seconds(value) -> int | None:
-    """A clock reading as whole epoch seconds, a number or text to the second; None for else."""
+    """A clock reading as whole epoch seconds, a number or text to the second; None for else, a
+    date that does not exist among it."""
     if type(value) is int:
         return value
-    text = type(value) is str and _ISO_SECOND.fullmatch(value)
-    return int(epoch(value, default=0.0)) or None if text else None  # 0: no such date
+    if type(value) is not str or not _ISO_SECOND.fullmatch(value):
+        return None
+    read = epoch(value, default=math.nan)
+    return None if math.isnan(read) else int(read)
 
 
 def _clock_pair(ours, theirs, key, bound):
