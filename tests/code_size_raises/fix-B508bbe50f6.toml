@@ -1,2 +1,2 @@
-bytes = 141
-reason = "one shared fold of the recovery guards, with a line saying why"
+bytes = 900
+reason = "one snapshot of the guard evidence passed to all three readers of a recovery pass"

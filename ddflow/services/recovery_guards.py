@@ -46,9 +46,10 @@ def _guard_evidence(log):
     return evidence
 
 
-def attempt_counts(log) -> dict[str, int]:
+def attempt_counts(log, *, guard_evidence=None) -> dict[str, int]:
     """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
-    return {item: len(events) for item, events in _guard_evidence(log)[0].items()}
+    entries = (guard_evidence or _guard_evidence(log))[0]
+    return {item: len(events) for item, events in entries.items()}
 
 
 def _check_guard_evidence(evidence) -> None:
@@ -189,13 +190,15 @@ def _attempt_stop(
     }
 
 
-def operator_plan(actions, log, cfg, agent: str, *, state=None, clock: Clock | None = None):
+def operator_plan(
+    actions, log, cfg, agent: str, *, state=None, guard_evidence=None, clock: Clock | None = None
+):
     """Share cap/undated operator outcomes across plan and apply, without effects."""
     attempt_evidence = (
         getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
     )
     if attempt_evidence is None:
-        attempt_evidence = _guard_evidence(log)[0]
+        attempt_evidence = (guard_evidence or _guard_evidence(log))[0]
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence

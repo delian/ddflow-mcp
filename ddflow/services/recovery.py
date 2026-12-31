@@ -50,7 +50,7 @@ from ..services.logview import log_view, view_events
 # Keep the established facade while guard evaluation lives in its cohesive module.
 _attempt_stop = _guards._attempt_stop
 _attempts = _guards._attempts
-_guard_evidence = _guards._guard_evidence
+_guard_evidence = guard_evidence = _guards._guard_evidence
 _config = _guards._config
 _has_progress = _guards._has_progress
 _progress_index = _guards._progress_index
@@ -86,7 +86,9 @@ def _emergency_stop_reason(repo, cfg) -> str:
     return ""
 
 
-def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -> str:
+def _global_stop_reason(
+    repo: Path, cfg=None, log=None, *, clock: Clock | None = None, guard_evidence=None
+) -> str:
     """Only a global emergency/circuit stop, not a proposal or operator action mode."""
     if reason := _emergency_stop_reason(repo, cfg):
         return reason
@@ -95,7 +97,8 @@ def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None =
         if log is not None
         else EventLog(repo, cache_writes=False, log_cfg=_config(repo, cfg).log)
     )
-    if breaker_open(log, cfg, guard_evidence=_guard_evidence(log), clock=clock):
+    evidence = guard_evidence or _guard_evidence(log)
+    if breaker_open(log, cfg, guard_evidence=evidence, clock=clock):
         return "circuit-breaker open"
     return ""
 
@@ -113,9 +116,11 @@ def stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -
     return _global_stop_reason(repo, cfg, log, clock=clock) or _mode_stop_reason(repo, cfg)
 
 
-def kill_switch(repo: Path, cfg=None, log=None, *, clock: Clock | None = None) -> bool:
+def kill_switch(
+    repo: Path, cfg=None, log=None, *, clock: Clock | None = None, guard_evidence=None
+) -> bool:
     """Is any global emergency brake or recovery circuit open? Read per pass/apply."""
-    return bool(_global_stop_reason(repo, cfg, log, clock=clock))
+    return bool(_global_stop_reason(repo, cfg, log, clock=clock, guard_evidence=guard_evidence))
 
 
 def record_resume(log, item: str, lease_event: str, *, clock: Clock | None = None) -> bool:

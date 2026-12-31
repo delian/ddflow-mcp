@@ -357,3 +357,28 @@ def test_shared_guard_evidence_is_read_again_once_the_log_grows(repo):
     assert SR.attempt_counts(log) == {"T1": 1}
     EventLog(repo, "another").append("recovery.resumed", "T2", {"lease": "second", "at": _iso(110)})
     assert SR.attempt_counts(log) == {"T1": 1, "T2": 1}
+
+
+def test_a_plan_judges_one_snapshot_however_often_the_log_grows(repo, monkeypatch):
+    log = _pg(repo)
+    _resume(log, "T1", "first", 100)
+    state = fold(log.read_all())
+    other = EventLog(repo, "another")
+    folds, grown = [], []
+    real_fold, real_triage = GUARDS.fold, RP.triage
+    real_counts = SR.attempt_counts
+    monkeypatch.setattr(GUARDS, "fold", lambda *a, **k: folds.append(1) or real_fold(*a, **k))
+
+    def counts_after_another_writer(*a, **k):
+        grown.append(other.append("recovery.resumed", "T2", {"lease": "x", "at": _iso(110)}))
+        return real_counts(*a, **k)
+
+    monkeypatch.setattr(SR, "attempt_counts", counts_after_another_writer)
+    monkeypatch.setattr(RP, "triage", real_triage)
+
+    facts, _recoveries, _actions = REPORTING.plan_actions(
+        repo, log, _recover_cfg(repo), state, "reader"
+    )
+
+    assert grown and len(folds) == 1, f"{len(folds)} folds while the log grew"
+    assert facts.attempts == {"T1": 1}
