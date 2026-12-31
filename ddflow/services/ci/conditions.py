@@ -24,7 +24,7 @@ _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
 
 #: The line with which the test runner of a stage, whichever it is, says what it measured: names and
 #: numbers, as a JSON object.
-_MEASURE = re.compile(r"^ddflow-measure: (\{.*\})[^\S\n]*$", re.M)
+_MEASURE = "ddflow-measure: "
 #: The longest such line that is kept, and how many of one stage: the first ones.
 MEASURE_CHARS = 2000
 MAX_MEASURES = 20
@@ -46,14 +46,19 @@ def _int(text: str) -> int:
 def measured(output: str) -> list[dict[str, float]]:
     """What the measurement lines in a stage's ``output`` say; a malformed one is left out."""
     found: list[dict[str, float]] = []
-    for line in _MEASURE.finditer(output):
-        if len(line[0]) > MEASURE_CHARS:
+    for line in output.splitlines():
+        if not line.startswith(_MEASURE) or len(line) > MEASURE_CHARS:
             continue
         try:
-            said = json.loads(line[1], parse_float=_float, parse_int=_int, parse_constant=_float)
+            said = json.loads(
+                line.removeprefix(_MEASURE),
+                parse_float=_float,
+                parse_int=_int,
+                parse_constant=_float,
+            )
         except (ValueError, RecursionError):
             continue
-        if said and all(type(n) in (int, float) for n in said.values()):
+        if said and isinstance(said, dict) and all(type(n) in (int, float) for n in said.values()):
             found.append(said)
         if len(found) == MAX_MEASURES:
             break

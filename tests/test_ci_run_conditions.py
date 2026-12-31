@@ -167,6 +167,7 @@ def test_a_zero_and_a_line_of_the_longest_length_are_kept():
     assert _measured('ddflow-measure: {"a": 0.0, "b": 0e5}\n')["measured"] == [{"a": 0, "b": 0}]
     line = 'ddflow-measure: {"a": 1}'
     assert _measured(line.ljust(CD.MEASURE_CHARS) + "\n")["measured"] == [{"a": 1}]
+    assert _measured(line.ljust(CD.MEASURE_CHARS) + "\r\n")["measured"] == [{"a": 1}]
     assert "measured" not in _measured(line.ljust(CD.MEASURE_CHARS + 1) + "\n")
 
 
