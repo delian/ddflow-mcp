@@ -49,6 +49,7 @@ from .model import (
     classify_exhaustion,
     finding_digest,
 )
+from .retry import carried
 from .runner_race import (  # noqa: F401  (the names this module's callers and tests still read here)
     AUTO_CONCURRENCY_CEILING,
     _bounded,
@@ -598,6 +599,7 @@ def merge_rerun(prior: dict[str, Any], res: ReviewResult) -> str:
     kept = {int(n) for n in prior["reviewed"]} - again
     res.reviewed = sorted(kept | set(res.reviewed))
     res.chunks_reviewed = len(res.reviewed)
+    res.retried = [*carried(prior, again), *res.retried]
     own = res.findings
     _stamp_raised_by(res, own)
     res.findings = sorted(

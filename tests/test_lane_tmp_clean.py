@@ -155,10 +155,9 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
     )
 
     assert "pytest-of-someone/pytest-3" not in removed
-    assert {
-        "name": "pytest-of-someone/pytest-3",
-        "why": "could not be removed (permissions or I/O)",
-    } in kept
+    [stays] = kept
+    assert stays["why"] == "could not be removed (permissions or I/O)"
+    assert (lane / stays["name"]).is_dir(), "named as it is called now"
 
 
 @needs_proc
@@ -201,6 +200,29 @@ def test_an_unreadable_pytest_folder_is_named_and_the_clean_goes_on(repo):
     if os.geteuid() == 0:  # root reads it anyway
         return
     assert {"name": "pytest-of-locked", "why": "could not be read (permissions)"} in kept
+
+
+def test_a_markerless_pytest_run_that_cannot_be_read_whole_is_kept(repo):
+    """B00c5d4aeaf: what changed lately may be in the part nobody could read. It counted as unchanged, and the
+    run was deleted."""
+    _init(repo)
+    run = _lane(repo) / "pytest-of-other" / "pytest-1"
+    shut = run / "shut"
+    shut.mkdir(parents=True)
+    (run / "seen").write_text("x")
+    for p in (run / "seen", shut, run):  # all that can be seen is long quiet
+        os.utime(p, (0, 0))
+    shut.chmod(0)
+    try:
+        if os.access(shut, os.R_OK):
+            pytest.skip("this user may read every folder")
+        code, out, err = run_cli(repo, "work", "tmp", "--clean", agent="lane-a")
+        assert code == 0, out + err
+        assert (run / "seen").exists(), "deleted, although a part of it could not be read"
+    finally:
+        if shut.exists():
+            shut.chmod(0o755)
+    assert "could not be read" in out
 
 
 def test_a_markerless_pytest_run_that_changed_recently_is_kept(repo):
