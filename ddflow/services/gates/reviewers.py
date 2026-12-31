@@ -307,14 +307,10 @@ def model_tier_of(state: State, cfg: Config, item_id: str, author_model: str, ga
         rec = it.gates.get(g)
         named = (rec.evidence if rec else {}) or {}
         who = _pieces_of(named, str(named.get("reviewer") or "")) or [{**named, "family": fam}]
-        tiers = {
-            str(p.get("model") or "").strip(): review_tier(
-                cfg, author_model, str(p.get("model") or "").strip(), str(p.get("family") or "")
-            )
-            for p in who
-        }
-        if "" not in tiers and "none" not in tiers.values() and "model" in tiers.values():
-            return next(m for m, tier in tiers.items() if tier == "model")
+        said = [(str(p.get("model") or "").strip(), str(p.get("family") or "")) for p in who]
+        tiers = [review_tier(cfg, author_model, m, f) if m else "none" for m, f in said]
+        if "none" not in tiers and "model" in tiers:
+            return said[tiers.index("model")][0]
     return ""
 
 

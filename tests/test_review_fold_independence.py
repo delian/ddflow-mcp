@@ -79,10 +79,19 @@ def judged(repo, log, cfg):
         (OUTSIDE, [9], OWN, "none"),
         (SIBLING, [1, 2, 3, 4, 5, 6, 7, 8], OUTSIDE, "model"),
         (OUTSIDE, [1, 2, 3], THIRD, "family"),
+        (SIBLING, [1, 2, 3], ("router", "claude-sonnet-5", "moonshot"), "model"),
         (OUTSIDE, [1, 2, 3, 4, 5, 6, 7, 8, 9], THIRD, "family"),
         (SIBLING, [], OUTSIDE, "family"),
     ],
-    ids=["1 of 9 outside", "the author's own", "8 of 9 sibling", "both outside", "alone", "none"],
+    ids=[
+        "1 of 9 outside",
+        "the author's own",
+        "8 of 9 sibling",
+        "both outside",
+        "one name, two families",
+        "alone",
+        "none",
+    ],
 )
 def test_the_weakest_piece_decides(judged, first, own, second, tier):
     assert judged(_round(first, own, second)) == (tier, tier)
