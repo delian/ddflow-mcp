@@ -286,10 +286,12 @@ def _deferred_or_full(
     reached = [t.path for t in (*sel.tests, *sel.cut)] if sel is not None else []
     run = {*guards, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
     left = [t for t in reached if t not in run]
+    none = bool(left) or not reached  # guards that are all it reaches are related tests that ran
     return Plan(
         "selected",
         f"{why}: the whole suite is deferred to the scheduled run, {len(guards)} always-run "
-        f"guard file(s) run now, none of the {len(reached)} test file(s) it reaches was chosen",
+        "guard file(s) run now"
+        + (f", none of the {len(reached)} test file(s) it reaches was chosen" if none else ""),
         "",
         TESTS_HOOKS,
         [],
@@ -300,7 +302,7 @@ def _deferred_or_full(
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=True,
         reached=len(reached),
-        unchosen=why,
+        unchosen=why if none else "",
     )
 
 

@@ -51,6 +51,14 @@ def test_so_does_a_change_of_test_infrastructure(branch):  # noqa: F811
     assert _said(plan).startswith("NO RELATED TEST WAS CHOSEN")
 
 
+def test_guards_that_are_all_the_change_reaches_are_related_tests(branch, monkeypatch):  # noqa: F811
+    _hub(branch, monkeypatch)
+    every = ("tests/test_b.py", "tests/test_guard.py", "tests/test_mod.py")
+    plan = _plan(branch, _cfg(branch, guards=every))
+    assert plan.deferred and plan.evidence()["cut"] == 0, plan.why
+    assert "unchosen" not in plan.evidence() and _said(plan) == DO.REASON
+
+
 def test_a_run_that_chose_related_tests_says_no_such_thing(branch):  # noqa: F811
     _write(branch, {"pkg/mod.py": "A = 2\n"})
     plan = _plan(branch, _cfg(branch, guards=()))
