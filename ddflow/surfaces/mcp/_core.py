@@ -208,6 +208,7 @@ _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings
 #: Extra projected fields only the named operation can produce, keyed by registry command.
 #: Global optional fields would pollute every tool's output schema and token cost.
 _OPTIONAL_KEYS_BY_COMMAND = {
+    "merge": ("tests_not_counted",),
     "complete": ("release", "override_by", "deferred_covered"),
     "phase_complete": ("release",),
     "session_end": ("events_committed", "events_note", "dirty_files"),
