@@ -19,6 +19,9 @@ from ddflow.surfaces.mcp import TOOLS, Server, _schema
 from ddflow.surfaces.tools.rare import RARE_TOOLS
 from tests.test_mcp_tool_budget import CORE_BUDGET
 
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
+
 
 def _size(tools: list[dict]) -> int:
     return len(json.dumps({"tools": tools}, separators=(",", ":")))
