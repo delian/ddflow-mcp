@@ -11,6 +11,7 @@ import json
 
 import pytest
 from conftest import pass_pipeline, run_cli
+from helpers import checks_have_commands, run_checks
 from test_stop_protocol import AGENT, _as, _claimed, _git, _item, _with_commit
 
 PINS = (
@@ -28,6 +29,7 @@ def _reviewed(repo, *, pinned=True, read=False):
     if read:
         assert run_cli(repo, "config", "review.exclude_pin_files", "false")[0] == 0
     (repo / ".ddflow" / "pins.toml").write_text(PINS)
+    checks_have_commands(repo)
     if not pinned:
         (repo / "pin.json").write_text('{"v": 0}\n')
     _git(repo, "add", "-A")
@@ -55,6 +57,7 @@ def _change_then_rerecord(repo, tree, name, text):
         if gate not in ("rubber_duck", "critic", "merge"):
             args = ["--outcome", "passed", "--evidence", f"{gate} again"]
             assert run_cli(repo, "gate", "record", "T1", gate, *args)[0] == 0
+    run_checks(repo, AGENT)
 
 
 def _merge(repo):

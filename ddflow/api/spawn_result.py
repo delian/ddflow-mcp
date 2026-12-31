@@ -23,6 +23,8 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..infra import worktree as W
 from ..services.lanes import ended as EN
+from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.session_note_report import SOFT_ERRORS
 from ..services.spawn import result as RS
@@ -73,6 +75,16 @@ def _report(repo: Path, item: str, agent: str) -> tuple[str, str]:
     return out.data.get("text") or "", out.reason
 
 
+def _known_errors(repo: Path, cfg: Any, template: str, harness: str) -> dict[str, str]:
+    """The lane's harness's ``ran_anyway_errors`` (the harness of its end record, else of its
+    template while it runs); {} when neither names a readable descriptor."""
+    if not harness:
+        templates, _ = T.load(repo / cfg.swarm.launch_templates_file, repo)
+        harness = templates[template].harness if template in templates else ""
+    desc = PR.descriptor(harness, repo) if harness else None
+    return dict(desc.headless.ran_anyway_errors) if desc and desc.headless else {}
+
+
 def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any] | None]:
     if not lane:  # `status` with no lane LISTS lanes; a result is always one lane's
         return O.failed("spawn.status", "name the lane (`ddflow spawn status` lists them)"), None
@@ -99,6 +111,12 @@ def _result(repo: Path, lane: str, agent: str) -> tuple[O.Outcome, dict[str, Any
         report=report,
         report_why=why,
     )
+    known = _known_errors(
+        repo, cfg, data.get("template", ""), str((ended or {}).get("harness") or "")
+    )
+    res["ran_anyway"] = RS.ran_anyway(rows, known)
+    cut = bool(_dropped(data.get("detail", ""))) or not whole  # then the counts are lower bounds
+    res["ran_anyway_lines"] = [RS.ran_anyway_line(r, at_least=cut) for r in res["ran_anyway"]]
     return st_out, res
 
 

@@ -109,6 +109,32 @@ def _message(
     return text, why, ""
 
 
+def ran_anyway(
+    events: Iterable[Mapping[str, Any]], known: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """How many tool calls of the stream failed with each ``known`` error text (a descriptor's
+    ``ran_anyway_errors``: the call may still have run): counted, never judged."""
+    counts = {e: 0 for e in known if e}  # "" is in every text
+    for row in events:
+        fields = row.get("fields")
+        if row.get("event") != "tool" or not isinstance(fields, Mapping):
+            continue
+        error = str(fields.get("error") or "")
+        for text_ in counts:
+            if text_ in error:
+                counts[text_] += 1
+    return [{"error": e, "bug": known[e], "count": n} for e, n in counts.items() if n]
+
+
+def ran_anyway_line(row: Mapping[str, Any], *, at_least: bool) -> str:
+    """One `ran_anyway` row as a sentence of the result."""
+    many = f"at least {row['count']}" if at_least else str(row["count"])
+    return (
+        f"{many} call(s) failed with '{row['error']}' (known ddflow bug {row['bug']}, do not file "
+        "it again); ddflow cannot tell from the stream whether they ran"
+    )
+
+
 def build(
     lane: Mapping[str, Any],
     events: Iterable[Mapping[str, Any]],
@@ -194,6 +220,7 @@ def text(res: Mapping[str, Any]) -> str:
         if any(res["gates"].values())
         else "  gates: none recorded",
     ]
+    lines += [f"  {line}" for line in res.get("ran_anyway_lines", ())]
     if res.get("report"):
         lines += ["report, written by ddflow from the records:", res["report"].rstrip()]
     else:

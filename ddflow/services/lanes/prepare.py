@@ -291,10 +291,9 @@ def select_binary(
     return OC.Binary(harness, found, v, bool(v))
 
 
-def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
-    """The lane's own instructions (identity, worktree, lease): the text every lane gets (one
-    template); a generic lane reads it in front of its prompt."""
-    return OC.instructions(agent, item, worktree, ask_wait_s=ask_wait_s)
+#: The lane's own instructions (identity, worktree, lease): the text every lane gets (one
+#: template); a generic lane reads it in front of its prompt.
+instructions = OC.instructions
 
 
 def stream_rules(
@@ -583,7 +582,14 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         return door
     mcp_config, agent_home = door
     text = CONF.lane_text(
-        r, instructions(r.agent, r.item, r.worktree, ask_wait_s=r.cfg.agent.ask_wait_s)
+        r,
+        instructions(
+            r.agent,
+            r.item,
+            r.worktree,
+            ask_wait_s=r.cfg.agent.ask_wait_s,
+            ran_anyway=h.headless.ran_anyway_errors if h.headless else {},
+        ),
     )
     OC.write_instructions(home, text)
     t = r.template
