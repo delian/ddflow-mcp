@@ -89,3 +89,9 @@ def test_a_lease_kept_alive_beside_the_log_is_renewed_from_its_tree(proj, monkey
     later[0] = 620  # past the end the log knows, before the one that was kept
     code, out, err = run_cli_here(tree, "heartbeat", "T1", agent="somebody")
     assert code == 0 and "renewed" in out, out + err
+
+
+def test_a_log_without_events_is_read_once_too(repo, monkeypatch):
+    cost = Cost(repo, monkeypatch)
+    code, _out, _err = run_cli_here(repo, "heartbeat", "T1", agent=ME)
+    assert code != 0 and cost.reads == 1

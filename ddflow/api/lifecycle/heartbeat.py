@@ -26,7 +26,7 @@ from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from ...services.logview import log_view, transaction_state, view_events, view_state
 from .. import controllers as CA
-from .._base import _load, events_of
+from .._base import _load, events_of, events_or_read
 from ..report import keep_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
 
@@ -34,7 +34,7 @@ from .claim import _in_leased_tree, _new_report_count, _tree_of
 def _owner_fenced(log, cfg, st) -> str:
     """A stale control session may not keep the lane alive: the fence's refusal ('' to go on);
     a lane with no owner yet gets this session as its first (`services.lanes.owner`)."""
-    return OW.heartbeat_check(log, cfg, events_of(st) or log.read_all(), log.agent_id)
+    return OW.heartbeat_check(log, cfg, events_or_read(log, st), log.agent_id)
 
 
 @log_view()  # one load, also for a caller that is no command

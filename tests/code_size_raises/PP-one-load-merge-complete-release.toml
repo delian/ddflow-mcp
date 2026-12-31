@@ -1,2 +1,2 @@
-bytes = 260
+bytes = 268
 reason = "release and heartbeat follow one load of the log"
