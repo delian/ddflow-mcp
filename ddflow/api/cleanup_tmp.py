@@ -29,6 +29,7 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
         "lanes": [],
         "removed": [],
         "bytes": 0,
+        "measured": True,
         "whole": True,
     }
     data |= {"may_go": 0, "removed_count": 0, "cut": False, "unknown": ""}
@@ -82,6 +83,7 @@ def body(got: SW.Sweep, cap: int) -> dict[str, Any]:
         "lanes": lanes,
         "removed": got.removed[:cap],
         "bytes": sum(lane.bytes for lane in got.lanes),
+        "measured": all(lane.measured for lane in got.lanes),
         "whole": got.whole,
         "may_go": sum(len(lane.goes) for lane in got.lanes),
         "removed_count": len(got.removed),
@@ -109,7 +111,8 @@ def text(data: dict, applied: bool) -> str:
     elif applied:
         lines.append(f"\n{data['removed_count']} removed, {left} left for the next pass.")
     else:
-        size = f"{'' if data['whole'] else 'at least '}{TR.human(data['bytes'])}"
+        exact = data["whole"] and data["measured"]
+        size = f"{'' if exact else 'at least '}{TR.human(data['bytes'])}"
         lines.append(
             f"\n{left} test run(s) and scratch tree(s) of ended lanes may go, {size}. Nothing was "
             "removed: `ddflow cleanup --tmp --apply` does."

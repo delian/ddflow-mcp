@@ -92,6 +92,7 @@ def cleanup_payload(data: dict) -> tuple[str, ...]:
             "lanes",
             "removed",
             "bytes",
+            "measured",
             "whole",
             "may_go",
             "removed_count",
@@ -307,9 +308,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest",
         # Every byte here is in tools/list at session start, which has no room left
         # (tests/test_session_start_budget.py): the report itself names each next call.
-        description=(
-            "Report trees and branches; apply removes the safe, force salvages the rest."
-        ),
+        description=("Report trees and branches; apply removes the safe, force salvages the rest."),
         params=(
             Param(
                 "apply",

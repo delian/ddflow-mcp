@@ -9,6 +9,7 @@ folders themselves says what is left."""
 from __future__ import annotations
 
 import json
+import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,12 +74,19 @@ Live = Callable[[], Mapping[str, str]]
 def _folders(root: Path, only: str | None) -> list[Path]:
     """The folders in ``root``, or the one called ``only``."""
     try:
-        found = sorted(root.iterdir())
-    except FileNotFoundError:
+        return [d for d in sorted(root.iterdir()) if only in (None, d.name) and _is_folder(d)]
+    except FileNotFoundError:  # no such root
         return []
     except OSError as exc:
         raise CannotTell(f"{root} cannot be read") from exc
-    return [d for d in found if only in (None, d.name) and d.is_dir() and not d.is_symlink()]
+
+
+def _is_folder(d: Path) -> bool:
+    """`Path.is_dir` says no when it may not ask; this raises. A link is no folder."""
+    try:
+        return stat.S_ISDIR(d.lstat().st_mode)
+    except FileNotFoundError:  # it has gone meanwhile
+        return False
 
 
 def has_folder(root: Path, name: str) -> bool:

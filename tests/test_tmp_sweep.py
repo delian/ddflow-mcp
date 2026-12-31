@@ -207,6 +207,28 @@ def test_a_root_that_cannot_be_listed_is_not_an_empty_one(root, monkeypatch):
 
 
 @needs_proc
+def test_a_root_whose_folders_cannot_be_asked_for_is_not_an_empty_one(root, monkeypatch):
+    """Readable, but not to be entered: its names are there, and `is_dir` says no to each."""
+    run, real = _run(root, "old"), Path.lstat
+
+    def lstat(self: Path):
+        if self.parent == root:
+            raise PermissionError(13, "no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert run.exists() and "cannot be read" in got.unknown
+
+
+def test_the_sum_is_at_least_when_a_size_could_not_be_read():
+    lane = SW.LaneLeft("old", ["pytest-of-me/pytest-0"], measured=False)
+    data = CT.body(SW.Sweep([lane]), 50)
+    assert "may go, at least 0 B" in CT.text(data, False).splitlines()[-1], CT.text(data, False)
+
+
+@needs_proc
 def test_only_the_named_folder(root):
     one, other = _run(root, "one"), _run(root, "other")
     got = _sweep(root, apply=True, only="one")
