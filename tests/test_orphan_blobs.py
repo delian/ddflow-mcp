@@ -90,7 +90,7 @@ def test_only_orphans_left_is_not_reported_as_an_uncommitted_log(repo):
 
 
 def test_no_door_tells_an_agent_about_blobs_nobody_can_attribute(repo):
-    """fix-B-orphan-blobs-pile-up: every lane's `stop` and `session end` reported all 117 blobs no
+    """fix-B-commit-note-reports-others-blobs: every lane's `stop` and `session end` reported all 117 blobs no
     event named, though ddflow cannot say whose they are. `cleanup` lists them; none is removed."""
     run_cli(repo, "init")
     _git(repo, "add", "-A")
