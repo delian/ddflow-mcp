@@ -100,7 +100,7 @@ def test_no_door_tells_an_agent_about_blobs_nobody_can_attribute(repo):
     said = ""
     for verb in (("stop",), ("session", "end")):
         code, out, err = run_cli(repo, *verb, agent="lane-a")
-        assert code == 0, out + err
+        assert code in (0, 2), out + err  # 2: nothing held, the end of run still happens
         said += out + err
     assert "no event names" not in said and "blob(s)" not in said, said
     assert api.cleanup(repo).data["orphan_blobs"]
