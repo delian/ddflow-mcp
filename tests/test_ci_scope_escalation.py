@@ -42,7 +42,7 @@ def stubs(tmp_path, monkeypatch):
             f"[ -e {log}/fail-pre-commit ] && {{ echo 'ruff check....Failed'; exit 1; }}\n"
             "echo 'ruff check....Passed'\n",
         ),
-        ("pytest", f'echo "$@" >> {log}/pytest\n[ -e {log}/fail-pytest ] && exit 1\nexit 0\n'),
+        ("pytest", f'echo "$@" >> {log}/pytest\n[ -e {log}/fail-pytest ] && exit 1\necho 1 passed\n'),
     ):
         f = bin_dir / name
         f.write_text("#!/bin/sh\n" + body)

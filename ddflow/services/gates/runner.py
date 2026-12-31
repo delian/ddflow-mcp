@@ -31,7 +31,6 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
 from .branch_held import hold_ci_run
-from .counts import _count_tests
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -448,6 +447,8 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
+    from .counts import _count_tests  # deferred: `gate status` starts without it
+
     outcome, why = _count_tests(gdef, conf, cwd, out, ev, (outcome, why))
     if why:
         ev["reason"] = why

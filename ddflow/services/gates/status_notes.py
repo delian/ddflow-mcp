@@ -33,33 +33,35 @@ def _mins(seconds) -> str:
 
 def _why_notes(it, rows) -> dict[str, str]:
     """gate -> the note `gate status` shows beside it: its reason when unavailable, partial or
-    failed, else how long it queued (a reason wins: it is why the gate has no passing verdict)."""
-    notes = _queued_notes(it, rows)
-    for g, said in _tests_notes(it, rows).items():
-        notes[g] = "  -- ".join(x for x in (said, notes.get(g)) if x)
-    return {**notes, **_unavailable_reasons(it, rows)}
+    failed, else how long it queued (a reason wins: it is why the gate has no passing verdict);
+    before either, how many tests it counted."""
+    notes = {**_queued_notes(it, rows), **_unavailable_reasons(it, rows)}
+    counted = {g: said for g, _o in rows if (said := _tests_note(it.gates.get(g)))}
+    return {
+        **notes,
+        **{g: "  -- ".join(filter(None, (c, notes.get(g)))) for g, c in counted.items()},
+    }
 
 
-def _tests_notes(it, rows) -> dict[str, str]:
-    """gate -> how many tests its recorded run counted, or that they were not: nobody is to read
-    an exit code as tests that were seen to run. An older record holds no numbers: nothing."""
-    out: dict[str, str] = {}
-    for g, _o in rows:
-        rec = it.gates.get(g)
-        ev = (rec.evidence or {}) if rec is not None else {}
-        run = ev.get("ci_run")
-        held = (run.get("conditions") or {}).get("stages") if isinstance(run, dict) else None
-        parts = held if isinstance(held, dict) else {"": {"tests": ev.get("tests")}}
-        told = {k: v["tests"] for k, v in parts.items() if isinstance(v, dict) and v.get("tests")}
-        unseen = [k for k, n in told.items() if n.get("not_counted")]
-        whole = [n for n in told.values() if "collected" in n]
-        said = []
-        if whole:
-            counted, of = (sum(n[k] for n in whole) for k in ("counted", "collected"))
-            said.append(f"{counted} of {of} tests counted")
-        if unseen:
-            where = f" in: {', '.join(unseen)}" if any(unseen) else ""
-            said.append(f"TESTS NOT COUNTED{where} (only the exit code says they passed)")
-        if said:
-            out[g] = "; ".join(said)
-    return out
+def _tests_note(rec) -> str:
+    """How many tests a recorded run counted, or that they were not: nobody is to read an exit code
+    as tests that were seen to run. "" for a record without numbers (an older one)."""
+    told = _test_numbers((rec.evidence or {}) if rec is not None else {})
+    whole = [n for n in told.values() if "collected" in n]
+    unseen = [stage for stage, n in told.items() if n.get("not_counted")]
+    said = []
+    if whole:
+        counted, of = (sum(n[k] for n in whole) for k in ("counted", "collected"))
+        said.append(f"{counted} of {of} tests counted")
+    if unseen:
+        where = f" in: {', '.join(unseen)}" if any(unseen) else ""
+        said.append(f"TESTS NOT COUNTED{where} (only the exit code speaks for them)")
+    return "; ".join(said)
+
+
+def _test_numbers(ev: dict) -> dict[str, dict]:
+    """stage -> its `tally` numbers; a gate that is no ci run has one stage, ""."""
+    run = ev.get("ci_run")
+    held = (run.get("conditions") or {}).get("stages") if isinstance(run, dict) else None
+    parts = held if isinstance(held, dict) else {"": {"tests": ev.get("tests")}}
+    return {k: v["tests"] for k, v in parts.items() if isinstance(v, dict) and v.get("tests")}

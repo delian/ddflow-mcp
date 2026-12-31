@@ -6,8 +6,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from test_ci_selected_scope import _branch, project, stubs  # noqa: F401 - fixtures
 
 from ddflow.config import Config
+from ddflow.services import ci as CI
 from ddflow.services import gates as G
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
@@ -34,10 +36,14 @@ LOST = f"{CRASH}{' ' * 73}[ 83%]\n5 passed, 1 warning in 1.44s\n"
         ("..   [ 99%]\n41999 passed in 9s\n", {"counted": 41999, "counted_percent": 99}),
         (GOOD + "\n$ pytest b\n....    [100%]\n4 passed in 1s\n", {"counted": 10, "collected": 10}),
         ("3 passed in 1s\n", {"counted": 3}),
+        ("3 passed, 1 skipped\n", {"counted": 4}),
+        ("3 passed the check\n", {}),
         ("1 passed, 2 deselected in 1s\n", {"counted": 1}),
         ("no tests ran in 0.01s\n", {}),
         ("....    [ 66%]\n", {"counted_percent": 66}),  # `-qq` prints no summary
         ("....    [100%]\n", {}),
+        ("a.py::t PASSED [4/6]\n", {"counted": 4, "collected": 6}),
+        ("a.py::t PASSED [6/6]\n", {"counted": 6, "collected": 6}),
         ("[ 50%] Building CXX object x.o\nok\n", {}),
         ("", {}),
     ],
@@ -55,6 +61,8 @@ def test_what_a_run_lost_is_said():
     one_run_lost = LOST + GOOD
     assert TL.lost(TL.tally(one_run_lost)), "a good run after it does not make up for it"
     assert TL.lost(TL.tally(GOOD + LOST))
+    for short in ("....   [4/6]\n4 passed in 1s\n", "....   [ 66%]\n4 passed in 1s\n"):
+        assert TL.lost(TL.tally(short + GOOD)) and TL.lost(TL.tally(GOOD + short))
 
 
 def _gate(repo, output: str, code: int = 0):
@@ -172,6 +180,20 @@ def test_a_project_that_uses_pytest_behind_another_command_is_held_to_it(repo):
     assert outcome == "passed" and ev["tests"]["collected"] == 6
 
 
+def test_pytest_is_read_whatever_started_it(repo):
+    """Its own words say that tests are missing, behind `make` too."""
+    (repo / "said").write_text(LOST)
+    (repo / "Makefile").write_text("check:\n\t@cat said\n")
+    outcome, ev = _run(repo, "make -s check")
+    assert outcome == "unavailable" and ev["tests"]["internal_error"] is True
+
+
+def test_a_gate_that_only_asks_which_tests_there_are_claims_none_ran(repo):
+    (repo / "test_y.py").write_text("def test_a(): pass\n")
+    outcome, ev = _run(repo, "python -m pytest -q --collect-only test_y.py", gate="probe")
+    assert outcome == "passed" and "tests" not in ev
+
+
 def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
     (repo / "pytest.ini").write_text("[pytest]\n")
     outcome, ev = _run(repo, "echo ok", gate="lint")
@@ -188,7 +210,7 @@ def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
         ("-k good -v", "passed", {"counted": 2, "collected": 2}),
         ("-k good -n 2", "passed", {"counted": 2, "collected": 2}),
         ("-k nothing", "failed", None),
-        ("--collect-only", "passed", None),
+        ("--collect-only", "unavailable", None),  # no test ran
     ],
 )
 def test_a_run_that_rightly_runs_fewer_keeps_its_true_outcome(repo, args, outcome, tests):
@@ -205,7 +227,7 @@ def test_a_run_that_rightly_runs_fewer_keeps_its_true_outcome(repo, args, outcom
 
 def _status(outcome: str, evidence: dict) -> str:
     it = SimpleNamespace(gates={"g": SimpleNamespace(outcome=outcome, evidence=evidence)})
-    return SN._tests_notes(it, [("g", outcome)]).get("g", "")
+    return SN._why_notes(it, [("g", outcome)]).get("g", "")
 
 
 def test_gate_status_says_what_was_counted():
@@ -234,27 +256,66 @@ HOOKS = "ruff check....Passed\nunit and integration tests (CI: tests)....Passed\
 
 
 @pytest.mark.parametrize(
-    ("command", "output", "project", "runner"),
+    ("command", "output", "shown", "entry", "runner"),
     [
-        ("uv run pytest -q tests/a.py", GOOD, "", "pytest"),
-        ("go test ./...", "ok\n", "", "other"),
-        # ddflow's own call prints what the hook printed; another `pre-commit run` hides it
-        ("pre-commit run --hook-stage pre-push --all-files --verbose", HOOKS, "[pytest]", "pytest"),
-        ("pre-commit run --hook-stage pre-push --all-files --verbose", HOOKS, "", "other"),
-        ("pre-commit run --all-files", HOOKS, "[pytest]", "other"),
-        ("pre-commit run ruff --hook-stage pre-push", "ruff check....Passed\n", "[pytest]", ""),
+        ("uv run pytest -q tests/a.py", GOOD, False, "", "pytest"),
+        ("go test ./...", "ok\n", False, "", "other"),
+        # ddflow runs a call of its own form so that it prints what each hook printed
+        ("pre-commit run --all-files --verbose", HOOKS, True, "uv run pytest tests/", "pytest"),
+        ("pre-commit run --all-files --verbose", HOOKS, True, "npx jest", "other"),
+        ("pre-commit run --all-files --verbose", HOOKS, False, "uv run pytest tests/", "other"),
+        ("pre-commit run --all-files", HOOKS, False, "uv run pytest tests/", "other"),
+        ("pre-commit run ruff", "ruff check....Passed\n", True, "uv run pytest tests/", ""),
+        # a selected run leaves the hook out: its tests are stages of their own
+        (
+            "pre-commit run",
+            HOOKS.replace("tests)....Passed", "tests)....Skipped"),
+            True,
+            "pytest",
+            "",
+        ),
     ],
 )
-def test_what_ran_the_tests_of_a_ci_stage(repo, command, output, project, runner):
-    if project:
-        (repo / "pytest.ini").write_text(project + "\n")
+def test_what_ran_the_tests_of_a_ci_stage(repo, command, output, shown, entry, runner):
+    """A hook is held to pytest when it runs it: the project may use another runner beside it."""
+    (repo / "pytest.ini").write_text("[pytest]\n")
+    (repo / ".pre-commit-config.yaml").write_text(
+        "repos:\n  - repo: local\n    hooks:\n"
+        "      - id: ruff-check\n        name: ruff check\n        entry: ruff\n"
+        "      - id: tests\n        name: 'unit and integration tests (CI: tests)'\n"
+        f"        entry: {entry or 'true'}\n"
+    )
     ran = CommandRun("ran", code=0, out=output)
-    assert RS._tests_of(command, ran, Config.load(repo), repo) == runner
+    assert RS._tests_of(command, ran, Config.load(repo), repo, shown=shown) == runner
 
 
 def test_tests_behind_a_hook_that_hides_them_are_said_not_to_be_counted():
     scope = SimpleNamespace(conditions={"stages": {"hooks": {"wall_s": 1.0}}})
     got = RS._judged(scope, "hooks", CommandRun("ran", code=0, out=HOOKS), "other")
     assert got.ran and scope.conditions["stages"]["hooks"]["tests"] == {"not_counted": True}
-    got = RS._judged(scope, "hooks", CommandRun("ran", code=0, out=HOOKS), "pytest")
-    assert not got.ran and "no result of pytest" in got.reason
+    for silent in (HOOKS, ""):
+        got = RS._judged(scope, "hooks", CommandRun("ran", code=0, out=silent), "pytest")
+        assert not got.ran and "no result of pytest" in got.reason
+
+
+def test_a_reason_does_not_hide_that_tests_were_not_counted():
+    evidence = {"tests": {"not_counted": True}, "reason": "left to the scheduled run"}
+    it = SimpleNamespace(
+        gates={
+            "g": SimpleNamespace(outcome="partial", evidence=evidence, reason=evidence["reason"])
+        }
+    )
+    note = SN._why_notes(it, [("g", "partial")])["g"]
+    assert "scheduled run" in note and "TESTS NOT COUNTED" in note
+
+
+@pytest.mark.parametrize("said", [LOST, "all is well\n"])
+def test_a_ci_run_does_not_pass_on_a_stage_that_lost_its_tests(project, stubs, said):  # noqa: F811
+    """Neither the run nor the stage in its record."""
+    fake = stubs.parent / "bin" / "pytest"
+    (stubs / "said").write_text(said)
+    fake.write_text(f"#!/bin/sh\ncat {stubs}/said\n")
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    res = CI.run(project, Config.load(project), base="main", for_item=True)
+    assert res.status == "unavailable" and "selected" in res.reason
+    assert res.scope["ran"]["selected"] == "unavailable"

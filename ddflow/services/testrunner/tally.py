@@ -26,7 +26,8 @@ _ALL = 100  # per cent
 _SUMMARY = re.compile(
     r"^(?:=+ )?(\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?)\b.*)"
 )
-_TIMED = re.compile(r" in \d[\d.]*s\b")
+#: What ends such a line: the time, or nothing but counts before it.
+_TIMED = re.compile(r" in \d[\d.]*s\b|^\d+ [a-z]+(?:, \d+ [a-z]+)*$")
 
 
 def tally(output: str) -> dict[str, Any]:
@@ -53,7 +54,9 @@ def tally(output: str) -> dict[str, Any]:
             else:
                 collected += n
             reached = None
-    if reached and not reached[1]:  # its summary line is switched off (`-qq`)
+    if reached and reached[1]:  # its summary line is switched off (`-qq`)
+        seen, counted, collected = True, counted + reached[0], collected + reached[1]
+    elif reached:
         percent = min(percent, reached[0])
     out: dict[str, Any] = {"counted": counted} if seen else {}
     if percent < _ALL:
@@ -80,11 +83,6 @@ def lost(numbers: dict[str, Any]) -> str:
     return f"{' and '.join(said)}: tests are missing, so this run is no pass whatever its exit code"
 
 
-#: pytest was here: its counts, or what it prints when it ran nothing.
-_SIGN = re.compile(
-    r"^no tests ran\b|\btests? collected\b|^collected \d+ items?\b|^\S+\.py: \d+$|^pytest \d+\.",
-    re.M,
-)
 #: What a display plugin prints in place of pytest's own results, its name, and how to leave it out.
 _DISPLAYS = ((re.compile(r"^Results \([\d.]+s\):", re.M), "pytest-sugar", "-p no:sugar"),)
 
@@ -92,14 +90,15 @@ _DISPLAYS = ((re.compile(r"^Results \([\d.]+s\):", re.M), "pytest-sugar", "-p no
 def judge(output: str, runner: str) -> tuple[dict[str, Any], str]:
     """(the `tally` numbers of ``output``, why its run is no pass or ""). ``runner``: "pytest" when
     the command is known to run it, "other" for tests some other runner ran, "" for a command that
-    need not run any. Tests that were not counted are said so: `not_counted`."""
+    need not run any. What pytest itself says of missing tests counts whatever started it (`make`).
+    Tests that were not counted are said so: `not_counted`."""
     numbers = tally(output)
     if why := lost(numbers):
         return numbers, why
     if not runner or "counted" in numbers:
         return numbers, ""
     numbers = {"not_counted": True}
-    if runner != "pytest" or _PROGRESS.search(output) or _SIGN.search(output):
+    if runner != "pytest" or _PROGRESS.search(output):
         return numbers, ""
     for shows, plugin, off in _DISPLAYS:
         if shows.search(output):

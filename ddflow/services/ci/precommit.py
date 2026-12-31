@@ -227,6 +227,16 @@ def _blocks(output: str) -> Iterator[list[str]]:
     yield block
 
 
+def _runs_pytest(tree: Path, names: list[str]) -> bool:
+    """Whether a hook the report calls by one of ``names`` (its name, else its id) runs pytest."""
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    hooks = ["\n".join(body) for body in _hook_blocks(lines)]
+    return any("pytest" in hook and any(name in hook for name in names) for hook in hooks)
+
+
 def _loud_hook_ids(config: Path) -> frozenset[str]:
     """The hooks whose ``config`` says `verbose: true`: pre-commit always prints what they say."""
     try:

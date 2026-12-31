@@ -1,4 +1,8 @@
-"""How many tests a gate's command counted, and that a run which lost some is no pass (B748641defa)."""
+"""How many tests a gate's command counted, and that a run which lost some is no pass (B748641defa).
+
+Ports and adapters: no new port and no IO of its own. The text of a finished run comes from the
+command runner; which runner a project uses is read by `testrunner` (its config and manifests).
+"""
 
 from __future__ import annotations
 
@@ -15,8 +19,8 @@ from .defs import GateDef
 
 def _test_runner(gdef: GateDef, cfg: Any, cwd: Path) -> str:
     """What the gate's command runs its tests with, for `tally.judge`: "pytest", "other", "" for a
-    gate that need not run any (a `ci` run judges its own stages)."""
-    if gdef.id == "ci":
+    gate that need not run any: a `ci` run judges its own stages, a probe only asks for the ids."""
+    if gdef.id == "ci" or (gdef.id != "unit_tests" and "--collect-only" in gdef.command):
         return ""
     runner = resolve(gdef.command, cfg, cwd)
     if runner is PYTEST or (gdef.id == "unit_tests" and runner is None and uses_pytest(cwd)):

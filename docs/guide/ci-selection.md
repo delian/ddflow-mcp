@@ -218,7 +218,8 @@ with `counted`, `collected` (or `counted_percent` when the run fell short) and `
 A run that stops early for a reason of its own (`--maxfail`, a failed test) keeps its outcome, and
 deselected tests are not missed.
 
-A test command that is pytest, or a `unit_tests` command in a project that uses pytest, must show
+A test command that is pytest, a `unit_tests` command in a project that uses pytest, and a hook of ddflow's
+own `pre-commit` calls that runs pytest must show
 pytest's own results: without them the run is `unavailable`. The reason names a plugin that replaces
 the display and how to switch it off (for pytest-sugar, `-p no:sugar`). The tests of other runners
 (go, jest, make) are not counted yet: the exit code decides, the record says `not_counted`, and
