@@ -24,10 +24,9 @@ from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.identity import note_approval_route, token_presented
-from ..api.refusal_notes import at_the_end
+from ..api.refusal_notes import at_the_end, reason_in
 from ..api.refusal_notes import keep as keep_refusals
 from ..api.refusal_notes import note as note_refusal
-from ..api.refusal_notes import reason_in
 from ..config import Config
 from ..config_sections._layers import tolerating_conflicts
 from ..core.outcome import EXIT_NAMES, FAIL, INTERRUPTED, NOTHING, OK, REFUSED, exit_for
