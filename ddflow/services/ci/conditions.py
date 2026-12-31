@@ -46,7 +46,8 @@ def _int(text: str) -> int:
 def measured(output: str) -> list[dict[str, float]]:
     """What the measurement lines in a stage's ``output`` say; a malformed one is left out."""
     found: list[dict[str, float]] = []
-    for line in output.splitlines():
+    for ended in output.split("\n"):  # a name may hold what else `splitlines` cuts at
+        line = ended.removesuffix("\r")
         if not line.startswith(_MEASURE) or len(line) > MEASURE_CHARS:
             continue
         try:

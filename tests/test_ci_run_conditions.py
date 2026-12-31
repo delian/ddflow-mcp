@@ -171,6 +171,13 @@ def test_a_zero_and_a_line_of_the_longest_length_are_kept():
     assert "measured" not in _measured(line.ljust(CD.MEASURE_CHARS + 1) + "\n")
 
 
+def test_what_follows_the_mark_is_read_as_json():
+    """With the blanks JSON allows and no others, and any name JSON allows."""
+    assert _measured('ddflow-measure:  { "a" : 1 }\t\n')["measured"] == [{"a": 1}]
+    assert "measured" not in _measured('ddflow-measure: {"a": 1}\u00a0\n')
+    assert _measured('ddflow-measure: {"a\u2028b": 1}\n')["measured"] == [{"a\u2028b": 1}]
+
+
 def test_a_stage_keeps_a_bounded_number_of_them():
     lines = [f'ddflow-measure: {{"n": {n}}}\n' for n in range(100)]
     assert _measured("".join(lines))["measured"] == [{"n": n} for n in range(CD.MAX_MEASURES)]
