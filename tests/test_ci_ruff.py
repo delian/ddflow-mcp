@@ -57,6 +57,10 @@ sys.exit(0)
 """
 
 
+#: What a record holds in place of a path under another home; in a real gate the temp folder is one.
+REDACTED = "[REDACTED:path]"
+
+
 def _fake_tools(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -74,6 +78,8 @@ def _ruff_item(
 ) -> Path:
     """A repo with a claimed item whose branch's lone changed file carries format drift."""
     _fake_tools(tmp_path, monkeypatch)
+    # inside a ci gate this suite inherits it, and a run in a gate corrects nothing
+    monkeypatch.delenv("DDFLOW_RUNNING_GATE", raising=False)
     run_cli(repo, "init")
     (repo / ".pre-commit-config.yaml").write_text("repos: []\n")
     _git(repo, "add", "-A")
@@ -141,10 +147,11 @@ def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp
     assert (wt / "src/a.py").read_text() == "value=1\n", "the gate changed the tree it judges"
     assert _git(wt, "status", "--porcelain") == ""
     kept = json.dumps(_gate(repo))
-    # the same path is in the main checkout too: the command goes to the item's tree by itself
     names = "'src/a b.py' src/a.py"
-    fix = f"ruff check --fix --exit-zero -- {names} && ruff format -- {names}"
-    assert "ci changed no file" in kept and f"cd {shlex.quote(str(wt))} && {fix}" in kept, kept
+    fix = f" && ruff check --fix --exit-zero -- {names} && ruff format -- {names}"
+    # the same path is in the main checkout too: the command goes to the item's tree by itself
+    assert "ci changed no file" in kept, kept
+    assert any(f": cd {tree}{fix}" in kept for tree in (shlex.quote(str(wt)), REDACTED)), kept
 
 
 def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypatch, tmp_path):
@@ -154,10 +161,10 @@ def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypat
     code, out, err = run_cli(repo, "ci", "run", "--ref", "T1", agent="fix-ciruff")
 
     assert code == 1 and (wt / "src/a.py").read_text() == "value = 1\n", out + err
-    said = f"ci CHANGED 1 file(s) in {wt}: src/a.py."
-    assert said in out + err, out + err
+    assert f"ci CHANGED 1 file(s) in {wt}: src/a.py." in out + err, out + err
     logs = [p.read_text() for p in (repo / ".ddflow" / "runs" / "T1").glob("ci-*.log")]
-    assert len(logs) == 1 and said in logs[0], logs
+    named = (f"in {wt}: src/a.py. Commit", f"in {REDACTED} src/a.py. Commit")
+    assert len(logs) == 1 and any(f"ci CHANGED 1 file(s) {n}" in logs[0] for n in named), logs
     assert "auto-corrected: src/a.py" in json.dumps(_gate(repo))
 
 
