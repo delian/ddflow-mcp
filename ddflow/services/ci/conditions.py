@@ -23,27 +23,39 @@ from ...infra import signals as S
 _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
 
 #: The line with which the test runner of a stage, whichever it is, says what it measured: names and
-#: numbers, as a JSON object of at most `_MEASURE_CHARS` characters.
-_MEASURE = re.compile(r"^ddflow-measure: (\{.*\})\s*$", re.M)
-_MEASURE_CHARS = 2000
-#: How many such lines of one stage are kept, the first ones.
-MEASURES = 20
+#: numbers, as a JSON object.
+_MEASURE = re.compile(r"^ddflow-measure: (\{.*\})[^\S\n]*$", re.M)
+#: The longest such line that is kept, and how many of one stage: the first ones.
+MEASURE_CHARS = 2000
+MAX_MEASURES = 20
+
+
+def _float(text: str) -> float:
+    """``text`` as a number, unless that would make it 0 or infinite when it is not."""
+    n = float(text)
+    if not math.isfinite(n) or (n == 0 and re.search("[1-9]", text.lower().partition("e")[0])):
+        raise ValueError(text)
+    return n
+
+
+def _int(text: str) -> int:
+    _float(text)  # no reader of the record holds one of hundreds of digits
+    return int(text)
 
 
 def measured(output: str) -> list[dict[str, float]]:
     """What the measurement lines in a stage's ``output`` say; a malformed one is left out."""
     found: list[dict[str, float]] = []
     for line in _MEASURE.finditer(output):
-        if len(line[1]) > _MEASURE_CHARS:
+        if len(line[0]) > MEASURE_CHARS:
             continue
         try:
-            said = json.loads(line[1])
-            numbers = all(type(n) in (int, float) and math.isfinite(n) for n in said.values())
-        except (ValueError, OverflowError, RecursionError):
+            said = json.loads(line[1], parse_float=_float, parse_int=_int, parse_constant=_float)
+        except (ValueError, RecursionError):
             continue
-        if said and numbers:
+        if said and all(type(n) in (int, float) for n in said.values()):
             found.append(said)
-        if len(found) == MEASURES:
+        if len(found) == MAX_MEASURES:
             break
     return found
 

@@ -250,7 +250,7 @@ evidence what a later comparison of two runs needs:
   pre-push stage: each is a stage of its own, by its hook id. A `[ci].command` of your own is one
   stage, `hooks`, unless it is only `pre-commit run` calls joined by `&&`.
   A test runner can add figures of its own: each line `ddflow-measure: {"idle_s": 3.5}` it prints (a
-  JSON object of names and numbers, at most 2000 characters) is kept under the stage's `measured`,
+  JSON object of names and numbers, the line at most 2000 characters) is kept under the stage's `measured`,
   the first 20 of a stage. Other lines of that kind are ignored; none changes a verdict;
 * `check_seconds`: how long each pre-commit check took, by its hook id;
 * `pycache_files`: how many compiled files the ci gate's private bytecode cache held, for each

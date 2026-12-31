@@ -150,6 +150,8 @@ def test_what_the_runner_of_a_stage_measured_is_kept():
         '{"a": true}',
         '{"a": NaN}',
         '{"a": 1e999}',
+        '{"a": 1e-9999}',  # would be told as 0
+        '{"a": 1}' + " " * 3000,
         '{"a": 1' + "0" * 400 + "}",
         '{"a": {"b": 1}}',
         '{"' + "a" * 3000 + '": 1}',
@@ -161,6 +163,13 @@ def test_a_line_that_is_no_measurement_leaves_the_record_as_it_was(said):
     assert _measured('say ddflow-measure: {"a": 1}\n') == {"wall_s": 2.0}
 
 
+def test_a_zero_and_a_line_of_the_longest_length_are_kept():
+    assert _measured('ddflow-measure: {"a": 0.0, "b": 0e5}\n')["measured"] == [{"a": 0, "b": 0}]
+    line = 'ddflow-measure: {"a": 1}'
+    assert _measured(line.ljust(CD.MEASURE_CHARS) + "\n")["measured"] == [{"a": 1}]
+    assert "measured" not in _measured(line.ljust(CD.MEASURE_CHARS + 1) + "\n")
+
+
 def test_a_stage_keeps_a_bounded_number_of_them():
     lines = [f'ddflow-measure: {{"n": {n}}}\n' for n in range(100)]
-    assert _measured("".join(lines))["measured"] == [{"n": n} for n in range(CD.MEASURES)]
+    assert _measured("".join(lines))["measured"] == [{"n": n} for n in range(CD.MAX_MEASURES)]
