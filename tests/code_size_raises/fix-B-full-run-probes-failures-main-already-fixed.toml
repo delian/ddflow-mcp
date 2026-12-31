@@ -1,2 +1,2 @@
-bytes = 6952
+bytes = 7582
 reason = "keep the whole-suite result before the search, ask main first, and bound the search by time"
