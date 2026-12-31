@@ -331,6 +331,76 @@ def test_the_look_for_owner_markers_is_under_the_limit_too(root, monkeypatch):
     assert ticks[0] <= 25 and not got.whole and "not looked through" in _whys(got)
 
 
+def test_a_process_is_in_a_lane_by_its_folder_or_by_its_command(root, monkeypatch):
+    """The second is all there is of one whose working directory nobody may read."""
+
+    def one(pid: int, cwd: str, *argv: str) -> procscan.ProcInfo:
+        return procscan.ProcInfo(pid, 1, "python", argv, 7, cwd)
+
+    table = [
+        one(1, str(root / "a" / "x"), "python"),
+        one(2, "", "python", f"--basetemp={root}/b/pytest-of-me"),
+        one(3, "/", "ssh-agent"),
+        one(4, "", "ssh-agent"),
+        one(5, str(root), "ls", str(root)),
+    ]
+    monkeypatch.setattr(SW.procscan, "available", lambda: True)
+    monkeypatch.setattr(SW.procscan, "snapshot", lambda: table)
+    live = SW._worked_in(root)
+    assert set(live) == {"a", "b"} and "process 2" in live["b"]
+
+
+@needs_proc
+def test_no_removal_begins_after_the_limit_however_long_the_last_question_took(root, monkeypatch):
+    run, at, asked = _run(root, "old"), [0.0], []
+
+    class Clock:
+        wall = staticmethod(TR.CLOCK.wall)
+        monotonic = staticmethod(lambda: at[0])
+
+    def live() -> dict[str, str]:
+        asked.append(1)
+        at[0] += 50.0 * (len(asked) > 1)
+        return {}
+
+    monkeypatch.setattr(SW, "CLOCK", Clock)
+    got = _sweep(root, apply=True, live=live, limit_s=20.0)
+    assert run.exists() and not got.whole and got.lanes[0].goes == ["pytest-of-me/pytest-0"]
+
+
+@needs_proc
+def test_a_pass_with_no_time_for_any_folder_could_not_run(root):
+    _run(root, "old")
+    got = _sweep(root, limit_s=-1.0)
+    assert "no time to look at any folder" in got.unknown and not got.whole
+    assert not _sweep(root.parent / "none", limit_s=-1.0).unknown, (
+        "nothing to look at is no failure"
+    )
+
+
+@needs_proc
+def test_a_folder_that_cannot_be_read_the_second_time_is_named(root, monkeypatch):
+    lane, real, seen = _run(root, "old").parents[1], Path.iterdir, []
+
+    def iterdir(self: Path):
+        if self == lane:
+            seen.append(1)
+            if len(seen) > 1:
+                raise PermissionError(13, "no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    assert TL.list_lane(lane, RULE).unreadable == ["old"]
+
+
+@needs_proc
+def test_a_size_that_cannot_be_read_is_not_put_down_to_the_time(root, monkeypatch):
+    _run(root, "old")
+    monkeypatch.setattr(TL, "look", lambda *_a: None)
+    got = _sweep(root)
+    assert got.whole and got.lanes[0].goes and not got.lanes[0].measured
+
+
 @needs_proc
 def test_what_could_not_be_removed_is_left_for_the_next_pass(root, monkeypatch):
     run = _run(root, "old")

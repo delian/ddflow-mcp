@@ -111,7 +111,11 @@ def sweep(
         this.got.unknown = f"nobody can say which lanes have ended: {exc}"
     unknown = this.got.unknown
     # every folder is listed before any is looked through: that is cheap, and names them all
-    for folder, listed in [(d, this.listed(d)) for d in folders]:
+    found = [(d, this.listed(d)) for d in folders]
+    if found and not unknown and all(listed is None for _d, listed in found):
+        this.got.unknown = "there was no time to look at any folder"
+        this.got.whole = False
+    for folder, listed in found:
         lane = LaneLeft(folder.name)
         shared = "a shared folder of ddflow has this name" if _is_shared(folder.name) else ""
         if why := unknown or shared or at_first.get(folder.name, ""):
@@ -181,19 +185,30 @@ class _Pass:
             elif self.apply:
                 self.take(folder, left, lane)
             else:
-                size = TL.size_of(left, self.each)
-                lane.goes.append(left.name)
-                lane.bytes += size or 0
-                lane.measured = lane.measured and size is not None
-                self.got.whole = self.got.whole and lane.measured
+                self.count(left, lane)
+
+    def count(self, left: TL.Left, lane: LaneLeft) -> None:
+        try:
+            size = TL.size_of(left, self.each)
+        except TooMuch:
+            return self.later(left, lane)
+        lane.goes.append(left.name)
+        lane.bytes += size or 0
+        lane.measured = lane.measured and size is not None  # None: it cannot be read
+        return None
+
+    def later(self, left: TL.Left, lane: LaneLeft) -> None:
+        lane.goes.append(left.name)
+        lane.measured = self.got.whole = False
 
     def take(self, folder: Path, left: TL.Left, lane: LaneLeft) -> None:
         """Remove ``left``, unless the time is over or its lane has come to life since the look."""
         if self.over():
-            lane.goes.append(left.name)
-            lane.measured = self.got.whole = False
+            self.later(left, lane)
         elif why := self.alive(folder.name):
             lane.kept.append({"name": left.name, "why": why})
+        elif self.over():  # that question took the rest of the time
+            self.later(left, lane)
         elif remove(self.repo, folder, left, self.scratch):
             self.got.removed.append(f"{folder.name}/{left.name}")
         else:
@@ -260,11 +275,15 @@ def _agent_of(shard: Path) -> str:
 
 
 def _worked_in(root: Path) -> dict[str, str]:
-    """The folders below ``root`` that a process of this user has as its working directory."""
+    """The folders below ``root`` that a process has as its working directory or names in its command. One
+    that hides its directory (the login session's own, ssh-agent) and names none is not seen: there is
+    one on every host, so to stop for it would be to stop always."""
     if not procscan.available():
         raise CannotTell("there is no process table to read here")
-    return {
-        Path(p.cwd).relative_to(root).parts[0]: f"process {p.pid} ({p.comm}) works in it"
-        for p in procscan.snapshot()
-        if p.cwd and root in Path(p.cwd).parents
-    }
+    below, live = f"{root}/", {}
+    for p in procscan.snapshot():
+        for text in (p.cwd, *p.argv):
+            lane = text.partition(below)[2].partition("/")[0]
+            if lane:
+                live[lane] = f"process {p.pid} ({p.comm}) works in it"
+    return live

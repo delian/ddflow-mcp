@@ -67,12 +67,16 @@ def list_lane(lane: Path, scratch: ScratchRule, each: Callable[[], None] = lambd
         return Listed([], [], [], [])
     runs, unreadable = _pytest_runs(lane, each)
     trees, half = [], []
-    with contextlib.suppress(OSError):  # it is in ``unreadable`` then
+    try:
         for d in sorted(counted(lane.iterdir(), each)):
             to = trees if d.name.startswith(scratch.prefix) else half
             if to is trees or _GONE_NAME.fullmatch(d.name):
                 if d.is_dir() and not d.is_symlink():
                     to.append(d)
+    except FileNotFoundError:  # it has gone meanwhile
+        pass
+    except OSError:
+        unreadable = sorted({*unreadable, lane.name})
     return Listed([(d, _marks(d, each)) for d in runs], trees, half, unreadable)
 
 
@@ -157,11 +161,8 @@ def _judged(
 
 
 def size_of(left: Left, each: Callable[[], None]) -> int | None:
-    """The bytes ``left`` holds; None when that cannot be told, or not in the time there is."""
-    try:
-        return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
-    except TooMuch:
-        return None
+    """The bytes ``left`` holds, None when it cannot be read; `TooMuch` when ``each`` raises it."""
+    return look(left.path, math.inf, math.inf, each) if left.size is None else left.size
 
 
 def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
