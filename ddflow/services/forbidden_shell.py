@@ -251,7 +251,7 @@ def _starts_word(out: list[str]) -> bool:
     if not out:
         return True
     last = out[-1]
-    return last[-1] in _COMMENT_BOUNDARY and not (len(last) == 2 and last[0] == "\\")
+    return last[-1] in _COMMENT_BOUNDARY and not last.startswith("\\")
 
 
 def _strip_continuations(text: str, comments: bool = False) -> str:
