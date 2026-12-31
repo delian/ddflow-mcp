@@ -29,6 +29,7 @@ _GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f
 #: Why something stays that nobody could judge.
 UNREADABLE = "could not be read (permissions)"
 OWNED = "a live pytest run owns it"
+RECENT = "no owner marker and changed recently"
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class Left:
     why: str = ""
     size: int | None = None  #: bytes, when judging it has counted them
     unseen: bool = False  #: there was no time to look through it
+    quiet_since: float = 0.0  #: of a run without an owner: nothing in it changed after this
 
 
 @dataclass(frozen=True)
@@ -154,16 +156,16 @@ def _judged(
         return Left(d, name, OWNED)
     if marks:
         return Left(d, name)
-    recent = Left(d, name, "no owner marker and changed recently")
+    recent, since = Left(d, name, RECENT), now - quiet_after_s
     if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead
         return recent
     try:
-        size = look(d, now - quiet_after_s, now, each)
+        size = look(d, since, now, each)
     except TooMuch:
         return Left(d, name, "no owner marker, and not looked through: no time left", unseen=True)
     except OSError:
         return Left(d, name, f"no owner marker, and {UNREADABLE}")
-    return recent if size is None else Left(d, name, size=size)
+    return recent if size is None else Left(d, name, size=size, quiet_since=since)
 
 
 def size_of(left: Left, each: Callable[[], None]) -> int | None:
@@ -175,14 +177,22 @@ def size_of(left: Left, each: Callable[[], None]) -> int | None:
 
 
 def in_use(left: Left) -> str:
-    """Why ``left``, which might go when it was judged, stays now: the owners of a run are read once more
-    right before it is removed, as one may have come since the folder was listed. "" when it may go."""
+    """Why ``left``, which might go when it was judged, stays now: a run is asked once more right before it is
+    removed. An owner may have come since the folder was listed; and one without an owner may have begun
+    again while its files were looked through, which can take minutes. That shows in the run's folder or
+    in one directly in it, where a new test has its own. "" when it may go."""
     if not _RUN_DIR.fullmatch(left.path.name):
         return ""  # a scratch tree is judged at its turn, what is half removed has no owner
     marks = _marks(left.path, lambda: None)
     if marks is None:
         return UNREADABLE if _there(left.path) else ""
-    return OWNED if run_in_progress(left.path, marks) else ""
+    if run_in_progress(left.path, marks):
+        return OWNED
+    try:
+        top = [] if marks else [left.path, *left.path.iterdir()]
+        return RECENT if any(p.lstat().st_ctime > left.quiet_since for p in top) else ""
+    except OSError:  # something in it went or came at this moment
+        return RECENT if _there(left.path) else ""
 
 
 def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> str:

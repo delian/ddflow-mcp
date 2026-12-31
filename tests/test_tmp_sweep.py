@@ -54,7 +54,7 @@ RULE = TR.ScratchRule("ddflow-ci.", lambda d: d.with_name(d.name + ".owner"), la
 def _sweep(root: Path, *, apply: bool = False, live=lambda: {}, limit_s: float = 60.0, **kw):
     return SW.sweep(
         root.parent, root, kw.pop("rule", RULE), live=live, now=kw.pop("now", LATER),
-        quiet_after_s=DAY, limit_s=limit_s, apply=apply, **kw,
+        quiet_after_s=kw.pop("quiet_after_s", DAY), limit_s=limit_s, apply=apply, **kw,
     )  # fmt: skip
 
 
@@ -137,6 +137,27 @@ def test_a_run_that_got_a_live_owner_after_the_listing_stays(root, before):
 
     got = _sweep(root, apply=True, live=live)
     assert run.exists() and not got.removed and "a live pytest run owns it" in _whys(got)
+
+
+@needs_proc
+@pytest.mark.parametrize("where", ["test_new", "popen-gw0/test_new"])
+def test_a_run_without_an_owner_that_began_again_during_the_look_stays(root, where):
+    """The look through a million files takes minutes: what is new in the run is asked once more."""
+    run, asked = _run(root, "old", mark=None), []
+    (run / "popen-gw0").mkdir()
+    quiet_since = TR.CLOCK.wall() + 0.05
+    while TR.CLOCK.wall() <= quiet_since:  # what is made from here on is a change
+        pass
+
+    def live() -> dict[str, str]:
+        asked.append(1)
+        if len(asked) == 2:
+            (run / where).mkdir()
+        return {}
+
+    now = TR.CLOCK.wall()
+    got = _sweep(root, apply=True, live=live, now=now, quiet_after_s=now - quiet_since)
+    assert run.exists() and not got.removed and "changed recently" in _whys(got)
 
 
 @needs_proc
