@@ -144,8 +144,8 @@ def test_the_index_is_read_in_a_folder_that_cannot_be_written(store, log):
 
 
 def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo):
-    """Real processes: readers open, count and check in a loop while the index is swapped, until each
-    has seen three indexes. A fixed 6 seconds held no swap at all on a busy host (B8211b3ee10)."""
+    """Real processes: readers open, count and check in a loop while the index is swapped, for
+    6 seconds and until each has seen three indexes: a busy host made one in that time (B8211b3ee10)."""
     code = textwrap.dedent(
         f"""
         import sys, time
@@ -153,17 +153,16 @@ def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo)
         from pathlib import Path
         sys.path.insert(0, {str(ROOT)!r})
         from ddflow.infra import store as S
-        s, seen, reads, end = S.Store(Path({str(repo)!r})), set(), 0, time.time() + 300
-        while len(seen) < 3 or reads < 100:
-            if time.time() > end:
-                sys.exit(f"three indexes in 300 s: saw {{len(seen)}} in {{reads}} reads")
+        s, seen, start = S.Store(Path({str(repo)!r})), set(), time.time()
+        while len(seen) < 3 or time.time() < start + 6:
+            if time.time() > start + 300:
+                sys.exit(f"three indexes in 300 s: saw {{len(seen)}}")
             with closing(s.connect()) as con:
                 n = con.execute("select count(*) from items").fetchone()[0]
                 bad = [r[0] for r in con.execute("pragma integrity_check")] != ["ok"]
                 if bad or n % 200 or not n:
                     sys.exit(f"damaged: {{n}}")
                 seen.add(n)
-                reads += 1
         """
     )
     readers = [
