@@ -68,20 +68,31 @@ def _say_drift(keys: list[str]) -> None:
 def _read_joined(found: list[Path]) -> dict[str, Any]:
     """The tables of ``found`` parsed as ONE text: every command loads them, and a parser started once
     per file took twice as long. `{}` when that would not surely read as file by file (a file that does
-    not begin with a table, conflict markers, a table in two files, bad TOML): `read_dropin_dir` then
-    reads them one at a time and names the file at fault."""
+    not begin with a table or whose table is not in the result, conflict markers, a table in two files,
+    bad TOML): `read_dropin_dir` then reads them one at a time and names the file at fault."""
     texts = [p.read_text(encoding="utf-8").lstrip() for p in found]
+    tables = []
     for text in texts:
-        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "")
-        if not first.startswith("["):
+        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "").strip()
+        if not (first.startswith("[") and first.endswith("]")):
             return {}
+        tables.append(first.strip("[]").split("."))
     whole = "\n".join(texts)
     if has_conflict_markers(whole):
         return {}
     try:
-        return TomlLibIo().loads(whole)
+        read = TomlLibIo().loads(whole)
     except ValueError:
         return {}
+    return read if all(_holds(read, path) for path in tables) else {}
+
+
+def _holds(read: dict[str, Any], path: list[str]) -> bool:
+    """Whether the table ``path`` is there: a string left open in one file would swallow the next."""
+    at: Any = read
+    for name in path:
+        at = at.get(name) if isinstance(at, dict) else None
+    return isinstance(at, dict)
 
 
 @functools.cache

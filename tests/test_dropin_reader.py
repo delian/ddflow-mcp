@@ -415,3 +415,13 @@ def test_a_key_before_any_table_is_never_taken_into_the_file_before_it(tmp_path,
     _put(d, "b.toml", "heartbeat_s = 9\n")
     layout(tmp_path / "default.toml", d)
     assert _packaged.packaged() == {"lease": {"ttl_s": 7}, "heartbeat_s": 9}
+
+
+def test_an_open_string_never_swallows_the_file_after_it(tmp_path, layout, capsys):
+    """Each file is bad TOML, and the two joined are good: the second would vanish in a string."""
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = """open\n')
+    _put(d, "lease.toml", '[lease]\nttl_s = 7\nnote = """\n')
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert "agent.toml" in capsys.readouterr().err
