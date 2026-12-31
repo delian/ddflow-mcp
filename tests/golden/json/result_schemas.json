@@ -358,6 +358,7 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "tests_not_counted": {},
     "refusal": {}
    },
    "additionalProperties": true

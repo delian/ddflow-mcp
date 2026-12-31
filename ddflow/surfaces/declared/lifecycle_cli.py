@@ -727,12 +727,10 @@ def merge_reason(out) -> str:
 def merge_body(out, a) -> Any:
     if "queued" in out.data:
         return out.body(MERGE_PAYLOAD)
-    local = (
-        ()
-        if out.data.get("pr")
-        else tuple(k for k in ("export_refresh", "post_merge_check") if k in out.data)
+    local = () if out.data.get("pr") else ("export_refresh", "post_merge_check")
+    return out.body(
+        MERGE_PAYLOAD + tuple(k for k in (*local, "tests_not_counted") if k in out.data)
     )
-    return out.body(MERGE_PAYLOAD + local)
 
 
 def merge_notes(out, a, ctx) -> Iterator[str]:
