@@ -144,7 +144,8 @@ def test_the_index_is_read_in_a_folder_that_cannot_be_written(store, log):
 
 
 def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo):
-    """Real processes: readers open, count and check in a loop while the index is swapped."""
+    """Real processes: readers open, count and check in a loop while the index is swapped, until each
+    has seen three indexes. A fixed 6 seconds held no swap at all on a busy host (B8211b3ee10)."""
     code = textwrap.dedent(
         f"""
         import sys, time
@@ -152,15 +153,17 @@ def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo)
         from pathlib import Path
         sys.path.insert(0, {str(ROOT)!r})
         from ddflow.infra import store as S
-        s, seen, end = S.Store(Path({str(repo)!r})), set(), time.time() + 6
-        while time.time() < end:
+        s, seen, reads, end = S.Store(Path({str(repo)!r})), set(), 0, time.time() + 300
+        while len(seen) < 3 or reads < 100:
+            if time.time() > end:
+                sys.exit(f"three indexes in 300 s: saw {{len(seen)}} in {{reads}} reads")
             with closing(s.connect()) as con:
                 n = con.execute("select count(*) from items").fetchone()[0]
                 bad = [r[0] for r in con.execute("pragma integrity_check")] != ["ok"]
                 if bad or n % 200 or not n:
                     sys.exit(f"damaged: {{n}}")
                 seen.add(n)
-        print(len(seen))
+                reads += 1
         """
     )
     readers = [
@@ -176,5 +179,5 @@ def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo)
         swaps += 1
     said = [r.communicate() for r in readers]
     assert [r.returncode for r in readers] == [0] * 4, said
-    assert swaps > 1 and any(int(out) > 1 for out, _err in said), "a reader saw a swap"
+    assert swaps > 1
     assert _beside(store) == []
