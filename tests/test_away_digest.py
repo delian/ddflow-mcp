@@ -111,6 +111,11 @@ def test_digest_lists_parked_provisional_forced_and_skipped_with_defaults(proj, 
     assert "DONE" in _part(data, "shipped")["lines"][0] + "".join(_part(data, "shipped")["lines"])
     decided = "\n".join(_part(data, "decided")["lines"])
     assert "ci=partial" in decided and "critic" in decided and "docs only" in decided
+    assert "ddflow itself, baseline_red_auto" in decided and "CANNOT BE UNDONE" in decided
+    needs = _part(data, "needs")["lines"][0]
+    assert needs.startswith("NEW ") and "config.set" in needs and "default: " in needs
+    left = "\n".join(_part(data, "not_done")["lines"])
+    assert "LEFT: " in left and "not proven: ci (partial), unit_tests (unavailable)" in left
     assert "AWY-provisional" in text and "OD-sinks" in text and "OD-export" in text
 
 
@@ -258,6 +263,38 @@ def test_an_item_that_was_reopened_is_not_done(proj, at):
     assert _part(data, "shipped")["data"]["items"][0]["how"] == "completed, open again"
 
 
+def test_an_item_reopened_after_the_window_was_done_in_it(proj, at):
+    cfg = _night(proj, at)
+    at[0] = T0 + timedelta(hours=9)
+    EventLog(proj, "bot").append("item.reopened", "DONE", {"reason": "it broke"})
+    at[0] = T0 + timedelta(hours=10)
+    data = _report(proj, cfg, at)
+    assert "DONE" not in [i["id"] for i in _part(data, "not_done")["data"]["items"]]
+    assert _part(data, "shipped")["data"]["items"][0]["how"] == "completed, open again"
+
+
+def test_a_rules_cap_is_shown_against_its_uses_for_one_item(proj, at):
+    cfg = _night(proj, at)
+    log = EventLog(proj, "bot")
+    PO._approved(
+        log,
+        cfg,
+        Canon(verb="claim.force", agent="b", item="LEFT", state="x"),
+        "r",
+        "claim_unavailable",
+    )
+    rules = _part(_report(proj, cfg, at), "summary")["data"]["rules"]
+    assert rules["claim_unavailable"] == {"used": 2, "most_for_one": 1, "cap": 9}
+
+
+def test_a_report_as_of_an_earlier_time_knows_no_later_end(proj, at):
+    cfg = _night(proj, at)
+    then = at[0].timestamp()
+    at[0] = T0 + timedelta(hours=2)
+    AW.close(EventLog(proj, "bot"), why="back early")
+    assert AD.last_period(state_of(proj), cfg, then).over.startswith("still open")
+
+
 # --- the time it covers ----------------------------------------------------------------------------
 
 
@@ -305,6 +342,8 @@ def test_a_window_that_has_not_begun_is_none_yet(proj, at):
 def test_without_a_window_a_since_is_asked_for_and_enough(proj):
     code, out, err = run_cli(proj, "digest", "--away")
     assert code == 2 and "--since" in out + err
+    code, out, err = run_cli(proj, "--json", "digest", "--away")
+    assert code == 2 and "--since" in out + err and "Traceback" not in err
     code, out, err = run_cli(proj, "digest", "--away", "--since", "8h", "--all")
     assert code == 0, err
     assert "no away window" in out and "## not done, and why" in out

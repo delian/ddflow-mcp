@@ -134,7 +134,7 @@ def last_period(state: State, cfg: Config, now: float) -> Period | None:
     closed = [r for r in AW.away_of(state)["closed"] if clock.epoch(r["at"]) <= now]
     for shut in [None, *reversed(closed)]:
         upto = clock.epoch(shut["at"]) if shut else now
-        w = AW.current(state, cfg) if shut is None else AW.current(state, cfg, at=upto - 0.001)
+        w = AW.current(state, cfg, at=upto if shut is None else upto - 0.001)
         times = _begun(w, upto) if w is not None else None
         if w is None or times is None:
             continue
@@ -391,15 +391,18 @@ def not_done(
     """What was worked on and not finished, why, and what proves nothing; and the requests filed in the
     period that nobody answered."""
     ended = {e.subject: e.ts for e in events if e.kind == "item.completed"}  # the last one counts
+    again = {e.subject: e.ts for e in events if e.kind == "item.reopened"}
     waiting = [r for r in asks_of(state).values() if status(r, now) == PENDING]
     rows, lines = [], []
     for iid in _worked(events, state, period):
         it = state.items[iid]
-        finished = (
-            ended.get(iid, "") if it.terminal else ""
-        )  # one that was reopened is not finished
-        if it.terminal and (not finished or clock.epoch(finished, default=0.0) < period.end):
-            continue  # done in time, or abandoned: decided, not left
+        finished = ended.get(iid, "")
+        if finished and period.holds(again.get(iid, "")) and again[iid] > finished:
+            finished = ""  # reopened in the period: what was finished did not hold
+        if finished and clock.epoch(finished, default=0.0) < period.end:
+            continue  # done in time, also when it was reopened later
+        if it.terminal and not finished:
+            continue  # abandoned: decided, not left
         checks = checks_of(it)
         why = clip(_why(it, finished, waiting, now, cfg.lease.grace_s), cfg)
         rows.append({"id": iid, "title": clip(it.title, cfg), "why": why, **checks.as_dict()})

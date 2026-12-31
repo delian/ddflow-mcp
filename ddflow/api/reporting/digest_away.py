@@ -6,6 +6,7 @@ never reads as "nothing happened". Read-only: showing it marks nothing as seen."
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,13 +79,15 @@ def _summary(ctx: DeltaContext, period: AD.Period) -> AD.Part:
     """What the window allowed, against what it was allowed to."""
     if (w := period.window) is None:
         return AD.Part(["no window: nothing was allowed by one"])
-    used = [r["answered_by"].removeprefix("policy:") for r in AW.uses(ctx.st, w)
-            if period.holds(r["answered_at"])]  # fmt: skip
-    rules = {r: {"used": used.count(r), "cap": cap} for r, cap in sorted(w.plan["rules"].items())}
-    lines = [
-        f"{r}: used {n['used']}, at most {n['cap']} for the same item and target"
-        for r, n in rules.items()
-    ]
+    used = [r for r in AW.uses(ctx.st, w) if period.holds(r["answered_at"])]
+    rules, lines = {}, []
+    for rule, cap in sorted(w.plan["rules"].items()):
+        of = Counter(r["subject"] for r in used if r["answered_by"] == f"policy:{rule}")
+        most = max(of.values(), default=0)
+        rules[rule] = {"used": of.total(), "most_for_one": most, "cap": cap}
+        lines.append(
+            f"{rule}: used {of.total()} time(s), {most} of at most {cap} for one item and target"
+        )
     lines.append("cost and protected files were not limited by the window (AWY-budget, AWY-pool)")
     return AD.Part(lines, {"rules": rules})
 
@@ -217,4 +220,5 @@ def _away(
     said = (
         "no away window was in force yet: `--since 8h` reports on any time (`ddflow away status`)"
     )
-    return O.nothing(KIND, said, text=said)
+    none = {"start": "", "end": "", "window": "", "parts": [], "unreadable": []}
+    return O.nothing(KIND, said, **none, over=said, not_shown=list(AD.NOT_SHOWN), text=said)
