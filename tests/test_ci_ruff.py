@@ -145,8 +145,13 @@ def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp
         _gate(repo)["evidence"]["tail"].partition("ruff: ci changed no file. ")[2].splitlines()[0]
     )
     where, _, fix = said.partition(", run this and commit: ")
-    assert where == "In the worktree of T1 (branch ddflow/T1)" and str(repo) not in said, said
-    ran = P.capture(["sh", "-c", fix], timeout=60, cwd=wt)
+    assert where == "In the worktree of T1" and str(repo) not in said, said
+    # the main checkout has a file of that name too: there the line stops and writes nothing
+    (repo / "src").mkdir()
+    (repo / "src/a.py").write_text("value=1\n")
+    assert P.capture(["sh", "-c", fix], timeout=60, cwd=repo).returncode != 0
+    assert (repo / "src/a.py").read_text() == "value=1\n"
+    ran = P.capture(["sh", "-c", fix], timeout=60, cwd=wt / "src")  # from any folder of the tree
     assert ran.returncode == 0, ran.stderr
     assert [(wt / f).read_text() for f in ("src/a.py", "src/a b.py")] == ["value = 1\n"] * 2
 

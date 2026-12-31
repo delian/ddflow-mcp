@@ -141,8 +141,11 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
     data: dict = {}
     if not (write and cfg.ci.ruff_autofix):
         run, names = shlex.join(ruff_bin(root) or ["ruff"]), shlex.join(files)
+        # no path: it may be redacted in a record. On another branch the line stops before it writes
+        here = f'[ "$(git branch --show-current)" = {shlex.quote(it.branch)} ]'
         line = (
-            f"ci changed no file. In the worktree of {it.id} (branch {it.branch}), run this and commit: "
+            f"ci changed no file. In the worktree of {it.id}, run this and commit: {here} && "
+            f'cd "$(git rev-parse --show-toplevel)" && '
             f"{run} check --fix --exit-zero -- {names} && {run} format -- {names}"
         )
     elif why := (got := auto_fix(root, files)).get("unavailable"):
