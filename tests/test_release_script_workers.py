@@ -103,13 +103,47 @@ def test_an_error_of_the_whole_run_is_not_retried_away(tmp_path, capsys):
     """A leaked process fails the run, not a test: running the failed tests alone would lose it."""
     repo = _project(tmp_path, flaky=FLAKY)
     (repo / "tests" / "conftest.py").write_text(
-        "def pytest_terminal_summary(terminalreporter):\n"
-        "    terminalreporter.write_line('ERROR: a process of the suite is still alive')\n"
+        "def pytest_sessionfinish(session):\n"
+        "    session.config.pluginmanager.get_plugin('terminalreporter').write_line('ERROR: a process of the suite is still alive')\n"
     )
 
     code, said = _run(repo, capsys)
 
     assert code == 1 and "not run again" in said, said
+
+
+#: Fails on the first run; the second cannot run it, in one way or another.
+THEN = """
+import pathlib
+import pytest
+
+seen = pathlib.Path(__file__).with_name("seen")
+if seen.exists():
+    {second}
+
+def test_once():
+    seen.write_text("x")
+    raise AssertionError("first run only")
+"""
+
+
+@pytest.mark.parametrize(
+    "second",
+    ["raise ImportError('gone')", "pytest.skip('busy', allow_module_level=True)"],
+)
+def test_a_second_run_that_did_not_run_the_test_is_not_a_pass(tmp_path, capsys, second):
+    code, said = _run(_project(tmp_path, once=THEN.format(second=second)), capsys)
+
+    assert code == 1 and "settled nothing" in said, said
+    assert "passed when run alone" not in said and "failed again alone" not in said, said
+
+
+def test_an_error_line_a_failing_test_printed_does_not_stop_the_second_run(tmp_path, capsys):
+    noisy = FLAKY.replace("        raise", "        print('ERROR: from the test')\n        raise")
+
+    code, said = _run(_project(tmp_path, noisy=noisy), capsys)
+
+    assert code == 0 and "passed when run alone (1)" in said, said
 
 
 def test_too_many_failures_are_not_retried(tmp_path, capsys):

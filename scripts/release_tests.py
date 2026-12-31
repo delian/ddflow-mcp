@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -31,6 +32,12 @@ PYTEST = "uv run pytest -q --timeout=420"
 RERUN_MAX = 100
 #: pytest's exit status for "tests failed"; any other non-zero one is not a verdict on tests.
 TESTS_FAILED = 1
+#: Where pytest starts showing what failed tests printed; before it, `ERROR: ` speaks of the run.
+_REPORT = re.compile(r"^=+ (FAILURES|ERRORS|short test summary info)\b")
+#: An error of the whole run; pytest may write it straight after the last progress mark.
+_RUN_ERROR = re.compile(r"(^|%\])ERROR: ")
+#: A summary line saying a test was not run, or not held to passing.
+_NOT_RUN = re.compile(r"\b\d+ (skipped|deselected|xfailed|xpassed)\b.* in [0-9.]+s")
 
 
 def _run(command: str, repo: Path, log: Path) -> tuple[int, list[str]]:
@@ -70,7 +77,8 @@ def _no_second_run(code: int, lines: list[str], failed: list[str], most: int) ->
         return f"pytest exited {code}, which is not a list of failed tests"
     if not failed:
         return "the run failed and recorded no failed test"
-    if any(line.startswith("ERROR: ") for line in lines):
+    ran = next((n for n, line in enumerate(lines) if _REPORT.match(line)), len(lines))
+    if any(_RUN_ERROR.search(line) for line in lines[:ran]):
         return "the run reported an error of the whole run (see the ERROR: line)"
     if len(failed) > most:
         return f"{len(failed)} tests failed, more than the {most} that are run again"
@@ -93,12 +101,28 @@ def check(repo: Path, pytest_words: str, tests: str, most: int, log: Path) -> in
                 return 1
             print(f"\n== {len(failed)} failed test(s), run once more alone")
             words = " ".join(shlex.quote(i) for i in failed)
-            code, _, again = _suite(
+            code, said, again = _suite(
                 f"{pytest_words} -n 0 {words}", repo, log, Path(scratch) / "again"
             )
-    passed = [i for i in failed if i not in again] if code in (0, TESTS_FAILED) else []
+    return _second_verdict(code, said, failed, again)
+
+
+def _second_verdict(code: int, said: list[str], failed: list[str], again: list[str]) -> int:
+    """Both lists of the second run; 0 only when every test ran again and passed."""
+    unsettled = ""
+    if code not in (0, TESTS_FAILED):
+        unsettled = f"pytest exited {code}"
+    elif any(_NOT_RUN.search(line) for line in said):
+        unsettled = "a test was skipped or deselected"
+    elif code == TESTS_FAILED and not set(failed) & set(again):
+        unsettled = "it failed without naming a test"
+    if unsettled:
+        print("\n" + _named("failed, and the second run settled nothing", failed))
+        print(f"The second run is no verdict on them: {unsettled}.")
+        return 1
+    passed = [i for i in failed if i not in again]
     print("\n" + _named("failed, then passed when run alone", passed))
-    print(_named("failed again alone", [i for i in failed if i not in passed]))
+    print(_named("failed again alone", [i for i in failed if i in again]))
     return 0 if code == 0 and passed == failed else 1
 
 
