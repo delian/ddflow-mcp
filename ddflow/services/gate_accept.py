@@ -30,7 +30,7 @@ from . import approval as AP
 from . import logblobs as LB
 from .approvals import consume as CN
 from .approvals.canon import Canon
-from .ask.denial import denial
+from .ask.engine import denial
 from .gates import baseline_red as BR
 from .gates.defs import required_gates
 
