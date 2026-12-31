@@ -108,12 +108,17 @@ def test_a_running_job_answers_although_a_newer_copy_has_ended(project, tmp_path
     flag = tmp_path / "quick"
     held = tmp_path / "held"
     held.touch()
+    past = tmp_path / "past-the-check"
     command = (
-        f"test -e {shlex.quote(str(flag))} && exit 1; "
+        f"test -e {shlex.quote(str(flag))} && exit 1; : > {shlex.quote(str(past))}; "
         f"for i in $(seq 36000); do [ -e {shlex.quote(str(held))} ] || break; sleep 0.1; done"
     )
     try:
         first = _run(project, command)
+        end = time.time() + 30
+        while not past.exists():  # the first job is past its check of the flag
+            assert time.time() < end, "the first job did not start"
+            time.sleep(0.05)
         flag.touch()
         _exited(_run(project, command, again=True))
         assert _run(project, command)["id"] == first["id"]
