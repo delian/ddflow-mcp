@@ -633,7 +633,7 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="Also what a lead can do.",
                 default=False,
-                cli_help="also list what a lead can do without the operator",
+                cli_help="also list what a lead can do without the operator; with --away, the whole report",
             ),
             Param(
                 "queue",

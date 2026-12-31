@@ -89,6 +89,10 @@ def _report(repo, cfg, at, **kw):
     return DA._report(repo, EventLog(repo, "bot"), cfg, state_of(repo), at[0].timestamp(), **kw)
 
 
+def _full(repo, cfg, at):
+    return _report(repo, cfg, at, every=True)
+
+
 def _part(data, ident):
     return next(s for s in data["parts"] if s["id"] == ident)
 
@@ -99,9 +103,9 @@ def _part(data, ident):
 def test_digest_lists_parked_provisional_forced_and_skipped_with_defaults(proj, at):
     cfg = _night(proj, at)
     at[0] = T0 + timedelta(hours=9)
-    data = _report(proj, cfg, at)
+    data = _full(proj, cfg, at)
     text = data["text"]
-    order = ["# away report", "## summary", "## shipped", "## needs you", "## decided for you", "## health",
+    order = ["# away report", "## what the window allowed", "## shipped", "## needs you", "## decided for you", "## health",
              "## not done, and why", "not shown yet:"]  # fmt: skip
     assert [text.index(p) for p in order] == sorted(text.index(p) for p in order)
     assert "DONE" in _part(data, "shipped")["lines"][0] + "".join(_part(data, "shipped")["lines"])
@@ -194,6 +198,64 @@ def test_a_shipped_item_with_an_unproven_check_says_so(proj, at):
     cfg = _night(proj, at)
     part = _part(_report(proj, cfg, at), "shipped")
     assert part["data"]["items"][0]["not_proven"] == {"ci": "partial", "critic": "skipped"}
+    assert (part["data"]["waiting_for_main"], part["data"]["not_proven_otherwise"]) == (0, 1)
+
+
+def _task(repo, tid: str) -> None:
+    assert run_cli(repo, "task", "add", tid, "--title", tid, "--globs", f"{tid}.py")[0] == 0
+
+
+def _ends(log, tid: str, gate: str, outcome: str, evidence: dict) -> None:
+    said = {"gate": gate, "by": "bot", "reason": "r", "evidence": evidence}
+    log.append(f"gate.{outcome}", tid, said)
+    log.append("item.completed", tid, {"gates": {}})
+
+
+CUT = {"ci_scope": {"scope": "selected", "deferred": True, "cut": 3, "reached": 9}}
+SETTLED = {"ci_scope": {"scope": "deferred-run", "covered": True, "sha": "abc123def4567"}}
+
+
+def test_a_check_left_to_mains_whole_run_is_told_from_one_that_proves_nothing(proj, at):
+    cfg = away_cfg()
+    opened(proj, cfg, at, hours=8)
+    log = EventLog(proj, "bot")
+    for tid in ("WAITS", "PROVEN", "BAD"):
+        _task(proj, tid)
+    _ends(log, "WAITS", "ci", "partial", CUT)
+    _ends(log, "PROVEN", "ci", "passed", SETTLED)
+    _ends(log, "BAD", "ci", "unavailable", {})
+    part = _part(_full(proj, cfg, at), "shipped")
+    rows = {i["id"]: i for i in part["data"]["items"]}
+    assert rows["WAITS"]["waits_for_main"] == ["ci"] and rows["WAITS"]["not_proven"] == {}
+    assert rows["PROVEN"]["proven_by_main"] == "abc123def456" and rows["PROVEN"]["not_proven"] == {}
+    assert rows["BAD"]["not_proven"] == {"ci": "unavailable"}
+    said = "\n".join(part["lines"])
+    assert "waits for main's whole run: ci" in said and "proven by main's whole run" in said
+    assert part["data"]["items"][0]["id"] == "BAD", "what to look at comes first"
+
+
+def test_a_later_whole_run_that_holds_the_item_proves_an_older_partial_ci(proj, at):
+    cfg = away_cfg()
+    opened(proj, cfg, at, hours=8)
+    log = EventLog(proj, "bot")
+    _task(proj, "OLD")
+    red = {"gate": "ci", "by": "bot", "reason": "baseline-red", "evidence": {}}
+    log.append("gate.partial", "OLD", red)
+    at[0] += timedelta(minutes=1)
+    covering = {"covering_tree_sha": "feedbeef00001111+clean", "scope": "covered"}
+    _ends(log, "OLD", "unit_tests", "passed", covering)
+    row = _part(_report(proj, cfg, at), "shipped")["data"]["items"][0]
+    assert row["not_proven"] == {} and row["proven_by_main"] == "feedbeef0000"
+
+
+def test_an_item_that_was_reopened_is_not_done(proj, at):
+    cfg = _night(proj, at)
+    at[0] += timedelta(minutes=5)
+    EventLog(proj, "bot").append("item.reopened", "DONE", {"reason": "it broke"})
+    at[0] += timedelta(minutes=5)
+    data = _report(proj, cfg, at)
+    assert "DONE" in [i["id"] for i in _part(data, "not_done")["data"]["items"]]
+    assert _part(data, "shipped")["data"]["items"][0]["how"] == "completed, open again"
 
 
 # --- the time it covers ----------------------------------------------------------------------------
@@ -243,7 +305,7 @@ def test_a_window_that_has_not_begun_is_none_yet(proj, at):
 def test_without_a_window_a_since_is_asked_for_and_enough(proj):
     code, out, err = run_cli(proj, "digest", "--away")
     assert code == 2 and "--since" in out + err
-    code, out, err = run_cli(proj, "digest", "--away", "--since", "8h")
+    code, out, err = run_cli(proj, "digest", "--away", "--since", "8h", "--all")
     assert code == 0, err
     assert "no away window" in out and "## not done, and why" in out
 
@@ -255,7 +317,7 @@ def test_an_empty_part_says_none_and_an_unreadable_one_says_why(proj, at, monkey
     cfg = away_cfg()
     opened(proj, cfg, at, hours=8)
     monkeypatch.setattr(AD, "not_done", lambda *a, **k: (_ for _ in ()).throw(OSError("disk gone")))
-    data = _report(proj, cfg, at)
+    data = _full(proj, cfg, at)
     assert (
         _part(data, "shipped")["status"] == "empty"
         and "nothing was completed or merged" in data["text"]
@@ -263,6 +325,23 @@ def test_an_empty_part_says_none_and_an_unreadable_one_says_why(proj, at, monkey
     bad = _part(data, "not_done")
     assert bad["status"] == "unreadable" and "could not be read: OSError: disk gone" in data["text"]
     assert data["unreadable"] == ["not_done"]
+
+
+def test_the_first_text_fits_on_a_phone_and_names_the_way_to_the_rest(proj, at):
+    cfg = _night(proj, at)
+    text = _report(proj, cfg, at)["text"]
+    assert len(text.splitlines()) <= 15 and max(map(len, text.splitlines())) <= 200, text
+    wanted = ("shipped", "needs you", "cannot be undone", "cleanup.force", "main", "not done")
+    for said in (*wanted, "--away --all"):
+        assert said in text.lower(), said
+
+
+def test_an_unreadable_part_is_said_in_the_short_text_too(proj, at, monkeypatch):
+    cfg = _night(proj, at)
+    gone = lambda *a, **k: (_ for _ in ()).throw(OSError("disk gone"))  # noqa: E731
+    monkeypatch.setattr(AD, "decided", gone)
+    text = _report(proj, cfg, at)["text"]
+    assert "decided for you: could not be read: OSError: disk gone" in text
 
 
 def test_the_same_state_and_time_give_the_same_text(proj, at):

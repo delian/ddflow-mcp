@@ -54,10 +54,15 @@ run, a high-risk (T3) command, an install, a push, publishing, a stress test. Th
 ## When you are back
 
 `ddflow digest --away` (MCP: `ddflow_view` with `action=digest`, `away=true`) reports on the last window,
-also one that is still open or was ended early:
+also one that is still open or was ended early. It fits on a phone: what was shipped, what waits for you,
+what cannot be undone, main's state and what is not done, a line or two each. `--all` gives the whole
+report, in six parts:
 
-- **shipped**: what was completed or merged. An item completed over a check that failed, was cut short,
-  could not run or was skipped says which: that check proves nothing.
+- **what the window allowed**: how often each of its rules was used, and how often it may be.
+- **shipped**: what was completed or merged. A check that failed, was cut short, could not run or was
+  skipped proves nothing, and is named. Tests left to main's whole run are told apart: the item "waits for
+  main's whole run", and once one that holds it has passed, it is "proven by main's whole run" with the
+  commit. A run that fails makes them failed.
 - **needs you**: what waits for you, with the default and the command; what came up in the window is
   marked NEW and stands first.
 - **decided for you**: every act that something other than you approved, first those that no command takes

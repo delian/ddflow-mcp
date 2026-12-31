@@ -20,9 +20,11 @@ from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, asks_of, status
 from ...core.model import Item, State
 from ...core.records.gates import COVERAGE_GAP_OUTCOMES, GateOutcome
 from ...core.records.items import WORK_KINDS
+from .. import logblobs as LB
 from ..approvals import policy as PO
 from ..ask import engine as E
 from ..digest.entry import clip
+from ..gates import deferred_outcome as DO
 from . import times as TM
 from . import window as AW
 
@@ -39,6 +41,9 @@ _DAY_S = timedelta(days=1).total_seconds()
 _DAYS_BACK = len(TM.DAYS) + 1
 #: The longest quoted title or reason: they are somebody's words, and the data has them whole.
 QUOTE = 90
+#: The gates main's whole run answers.
+TEST_GATES = ("ci", "unit_tests")
+SHA_SHOWN = 12
 
 #: How each gated act is taken back. `ID` stands for the item or the thing it named.
 UNDO: dict[str, str] = {
@@ -151,15 +156,67 @@ def last_period(state: State, cfg: Config, now: float) -> Period | None:
 # --- the parts -------------------------------------------------------------------------------------
 
 
-def not_proven(it: Item | None) -> dict[str, str]:
-    """gate -> outcome, for every check of ``it`` whose record proves nothing."""
+@dataclass(frozen=True)
+class Checks:
+    """What the checks of an item prove. ``waits``: left to main's whole run, which settles them when it
+    passes (`cirun_deferred.record_deferred_outcome`), on a completed item too. ``proven``: the commit
+    of the whole run that did. ``nothing``: every other gate whose record proves nothing."""
+
+    nothing: dict[str, str]
+    waits: list[str]
+    proven: str = ""
+
+    def text(self) -> str:
+        said = []
+        if self.nothing:
+            said.append("not proven: " + ", ".join(f"{g} ({o})" for g, o in self.nothing.items()))
+        if self.waits:
+            said.append(f"waits for main's whole run: {', '.join(self.waits)}")
+        if self.proven:
+            said.append(f"proven by main's whole run {self.proven}")
+        return "".join(f"  {x}" for x in said)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "not_proven": self.nothing, "waits_for_main": self.waits, "proven_by_main": self.proven,
+        }  # fmt: skip
+
+
+def _whole_run(gates: dict[str, Any]) -> tuple[str, str]:
+    """(when, commit) of the whole run of main that proved the item, ("", "") for none on record."""
+    for gate in TEST_GATES:
+        rec = gates.get(gate)
+        if rec is None or rec.outcome != GateOutcome.PASSED.value:
+            continue
+        ev = rec.evidence or {}
+        scope = LB.value(ev, "ci_scope") or {}
+        ran = (
+            scope.get("sha")
+            if scope.get("scope") == "deferred-run"
+            else ev.get("covering_tree_sha")
+        )
+        if ran:
+            return rec.at, str(ran)[:SHA_SHOWN]
+    return "", ""
+
+
+def checks_of(it: Item | None) -> Checks:
+    """The checks of ``it`` that prove nothing, those main's whole run still has to answer, and whether
+    one has: then a partial test gate from before it is answered as well."""
     gates = it.gates if it is not None else {}
-    return {g: r.outcome for g, r in sorted(gates.items()) if r.outcome in _UNPROVEN}
-
-
-def _unproven_text(gates: dict[str, str]) -> str:
-    said = ", ".join(f"{g} ({o})" for g, o in gates.items())
-    return f"  not proven: {said}" if said else ""
+    at, commit = _whole_run(gates)
+    nothing, waits = {}, []
+    for name, rec in sorted(gates.items()):
+        if rec.outcome not in _UNPROVEN:
+            continue
+        tests = name in TEST_GATES and rec.outcome == GateOutcome.PARTIAL.value
+        if tests and at and at >= rec.at:
+            continue
+        if DO.awaits_deferred_run(it, name):
+            waits.append(name)
+        else:
+            nothing[name] = rec.outcome
+    return Checks(nothing, waits, commit)
 
 
 def shipped(events: Sequence[Event], state: State, cfg: Config, period: Period) -> Part:
@@ -171,21 +228,30 @@ def shipped(events: Sequence[Event], state: State, cfg: Config, period: Period) 
                 done.setdefault(e.subject, e.ts)
             elif e.kind in _MERGES:
                 merged.add(e.subject)
-    rows = []
+    rows, said = [], {}
     for iid in [*done, *sorted(merged - set(done))]:
         it = state.items.get(iid)
         if it is not None and it.kind not in WORK_KINDS and it.kind != "phase":
             continue
-        how = "completed" if iid in done else "merged, not completed"
+        again = it is not None and iid in done and not it.terminal
+        how = (
+            "completed, open again"
+            if again
+            else "completed"
+            if iid in done
+            else "merged, not completed"
+        )
         title = clip(it.title, cfg) if it else ""
-        rows.append({"id": iid, "title": title, "how": how, "not_proven": not_proven(it)})
-    rows.sort(key=lambda r: not r["not_proven"])  # what to look at first
-    lines = [
-        f"{r['id']} ({r['how']}): {short(r['title']) or '?'}{_unproven_text(r['not_proven'])}"
-        for r in rows
-    ]
-    unproven = sum(bool(r["not_proven"]) for r in rows)
-    return Part(lines, {"items": rows, "with_a_check_not_proven": unproven})
+        checks = checks_of(it)
+        rows.append({"id": iid, "title": title, "how": how, **checks.as_dict()})
+        said[iid] = f"{iid} ({how}): {short(title) or '?'}{checks.text()}"
+    rows.sort(key=lambda r: (not r["not_proven"], not r["waits_for_main"]))  # what to look at first
+    data = {
+        "items": rows,
+        "not_proven_otherwise": sum(bool(r["not_proven"]) for r in rows),
+        "waiting_for_main": sum(bool(r["waits_for_main"]) for r in rows),
+    }
+    return Part([said[r["id"]] for r in rows], data)
 
 
 def _given_by(row: dict[str, Any], period: Period) -> str:
@@ -324,22 +390,20 @@ def not_done(
 ) -> Part:
     """What was worked on and not finished, why, and what proves nothing; and the requests filed in the
     period that nobody answered."""
-    ended: dict[str, str] = {}
-    for e in events:
-        if e.kind == "item.completed" and e.subject not in ended:
-            ended[e.subject] = e.ts
+    ended = {e.subject: e.ts for e in events if e.kind == "item.completed"}  # the last one counts
     waiting = [r for r in asks_of(state).values() if status(r, now) == PENDING]
     rows, lines = [], []
     for iid in _worked(events, state, period):
-        it, finished = state.items[iid], ended.get(iid, "")
-        if finished and clock.epoch(finished, default=0.0) < period.end:
-            continue
-        if it.terminal and not finished:
-            continue  # abandoned: decided, not left
-        gates = not_proven(it)
+        it = state.items[iid]
+        finished = (
+            ended.get(iid, "") if it.terminal else ""
+        )  # one that was reopened is not finished
+        if it.terminal and (not finished or clock.epoch(finished, default=0.0) < period.end):
+            continue  # done in time, or abandoned: decided, not left
+        checks = checks_of(it)
         why = clip(_why(it, finished, waiting, now, cfg.lease.grace_s), cfg)
-        rows.append({"id": iid, "title": it.title, "why": why, "not_proven": gates})
-        lines.append(f"{iid}: {why}{_unproven_text(gates)}")
+        rows.append({"id": iid, "title": clip(it.title, cfg), "why": why, **checks.as_dict()})
+        lines.append(f"{iid}: {why}{checks.text()}")
     asked = [r for r in waiting if period.holds(r["requested_at"])]
     for r in sorted(asked, key=lambda r: r["requested_at"]):
         lines.append(f"{r['id']} was never answered: {short(clip(r['text'], cfg))}")

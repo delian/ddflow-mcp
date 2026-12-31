@@ -96,15 +96,17 @@ def digest_queue(
     """What waits on the operator (``every``: on a lead too), or the question for the one entry
     ``ask``. Below it, unless ``only_queue``: the phases with their estimates, what is next and what
     happened ``since``. ``only_queue`` answers exit 2 when nothing is listed. ``away``: the report on
-    the last away window instead (or on the time ``since``), exit 2 when there was none."""
-    if away and (ask or every or only_queue):
-        return O.refused(KIND, "`--away` is a report of its own: it goes with `--since` only")
+    the last away window instead (or on the time ``since``), short unless ``every``, exit 2 when there
+    was none."""
+    if away and (ask or only_queue):
+        said = "`--away` is a report of its own: it goes with `--since` and `--all` only"
+        return O.refused(KIND, said)
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     if away:
         report = importlib.import_module("ddflow.api.reporting.digest_away")
         try:
-            return report._away(repo, log, cfg, st, now, since=since, agent=agent)
+            return report._away(repo, log, cfg, st, now, since=since, every=every, agent=agent)
         except ValueError as exc:
             return O.failed(KIND, str(exc))
     queue = DQ.build(st, cfg, now, Facts(main=MW.current(repo, cfg, st, live_remote=False)))

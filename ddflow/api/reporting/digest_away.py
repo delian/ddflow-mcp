@@ -24,7 +24,7 @@ KIND = "digest"
 EMPTY, READ, UNREADABLE = "empty", "read", "unreadable"
 #: part id -> (title, what it says when there is nothing).
 TITLES = {
-    "summary": ("summary", "nothing"),
+    "summary": ("what the window allowed", "nothing"),
     "shipped": ("shipped", "nothing was completed or merged"),
     "needs": ("needs you", "nothing waits for you"),
     "decided": ("decided for you", "nothing was decided without you"),
@@ -32,6 +32,8 @@ TITLES = {
     "not_done": ("not done, and why", "everything that was worked on is finished"),
 }
 HEALTH = ("main", "lanes", "jobs")
+#: How many ids a line of the short text names; the rest it counts.
+NAMED = 3
 #: The parts that are one list, and what shows the rest of it.
 LISTS = {
     "shipped": "`ddflow digest --away --json`",
@@ -62,41 +64,66 @@ def _health_now(ctx: DeltaContext) -> AD.Part:
             continue
         head, *detail = got["lines"]
         lines += [f"{got['title']}: {head}", *(f"  {d}" for d in detail[: ctx.cfg.delta.rows])]
+    data["main"]["line"] = AD.short(ctx.main_state.line())
     return AD.Part(lines, data)
 
 
-def _summary(ctx: DeltaContext, period: AD.Period, parts: dict[str, AD.Part]) -> AD.Part:
-    def of(part: str, key: str) -> Any:
-        return parts[part].data.get(key) if part in parts else None
+def _count(parts: dict[str, AD.Part], part: str, key: str) -> str:
+    """A figure of ``part``, "?" when that part could not be read."""
+    value = parts[part].data.get(key) if part in parts else None
+    return "?" if value is None else str(len(value) if isinstance(value, (list, dict)) else value)
 
-    def count(value: Any) -> str:
-        return (
-            "?" if value is None else str(len(value) if isinstance(value, (list, dict)) else value)
-        )
 
-    w, lines, rules = period.window, [], {}
-    if w is not None:
-        used = [r["answered_by"].removeprefix("policy:") for r in AW.uses(ctx.st, w)
-                if period.holds(r["answered_at"])]  # fmt: skip
-        rules = {
-            r: {"used": used.count(r), "cap": cap} for r, cap in sorted(w.plan["rules"].items())
-        }
-        said = "; ".join(
-            f"{r} {n['used']} (at most {n['cap']} for the same item and target)"
-            for r, n in rules.items()
-        )
-        lines.append(f"automatic approvals by rule: {said}")
-        lines.append(
-            "cost and protected files were not limited by the window (AWY-budget, AWY-pool)"
-        )
-    lines.append(
-        f"{count(of('shipped', 'items'))} shipped ({count(of('shipped', 'with_a_check_not_proven'))} with a "
-        f"check not proven), {count(of('needs', 'entries'))} wait for you "
-        f"({count(of('needs', 'new'))} new), {count(of('decided', 'rows'))} decided without you, "
-        f"{count(of('not_done', 'items'))} not done with {count(of('not_done', 'checks_not_proven'))} "
-        "check(s) not proven"
-    )
+def _summary(ctx: DeltaContext, period: AD.Period) -> AD.Part:
+    """What the window allowed, against what it was allowed to."""
+    if (w := period.window) is None:
+        return AD.Part(["no window: nothing was allowed by one"])
+    used = [r["answered_by"].removeprefix("policy:") for r in AW.uses(ctx.st, w)
+            if period.holds(r["answered_at"])]  # fmt: skip
+    rules = {r: {"used": used.count(r), "cap": cap} for r, cap in sorted(w.plan["rules"].items())}
+    lines = [
+        f"{r}: used {n['used']}, at most {n['cap']} for the same item and target"
+        for r, n in rules.items()
+    ]
+    lines.append("cost and protected files were not limited by the window (AWY-budget, AWY-pool)")
     return AD.Part(lines, {"rules": rules})
+
+
+def _first(ids: list[str]) -> str:
+    more = f" +{len(ids) - NAMED}" if len(ids) > NAMED else ""
+    return f": {', '.join(ids[:NAMED])}{more}" if ids else ""
+
+
+def _brief(period: AD.Period, read: list[dict[str, Any]], parts: dict[str, AD.Part]) -> str:
+    """The report on a phone: a line or two for each part, what cannot be undone by name."""
+
+    def n(part: str, key: str) -> str:
+        return _count(parts, part, key)
+
+    def rows(part: str, key: str) -> list[dict[str, Any]]:
+        return parts[part].data.get(key, []) if part in parts else []
+
+    new = [e["id"] for e in rows("needs", "entries") if e["new"]]
+    gone = [f"{r['verb']} {r['item']}".strip() for r in rows("decided", "rows") if r["lasting"]]
+    main = parts["health"].data["main"] if "health" in parts else None
+    said = {
+        "shipped": f"shipped: {n('shipped', 'items')} ({n('shipped', 'waiting_for_main')} wait for main's "
+        f"whole run, {n('shipped', 'not_proven_otherwise')} have another check not proven)",
+        "needs": f"needs you: {n('needs', 'entries')}, {n('needs', 'new')} new{_first(new)}",
+        "decided": f"decided for you: {n('decided', 'rows')} by rule, {n('decided', 'forced')} completed over "
+        f"a condition, {n('decided', 'skipped')} gates skipped\ncannot be undone: "
+        f"{len(gone) or 'none'}{_first(gone)}",
+        "health": (main or {}).get("line") or "main: could not be read",
+        "not_done": f"not done: {n('not_done', 'items')}, {n('not_done', 'unanswered')} requests "
+        "unanswered",
+    }
+    lines = [_heading(period)]
+    for p in read:
+        if p["status"] == UNREADABLE:
+            lines.append(f"{p['title']}: {p['lines'][0]}")
+        elif p["id"] in said:
+            lines += said[p["id"]].splitlines()
+    return "\n".join([*lines, "everything: `ddflow digest --away --all`"]) + "\n"
 
 
 def _read(ident: str, build: Callable[[], AD.Part], parts: dict[str, AD.Part]) -> dict[str, Any]:
@@ -142,10 +169,10 @@ def _heading(period: AD.Period) -> str:
 
 @one_read()  # each answer is proved against the transcripts: read them once
 def _report(
-    repo: Path, log, cfg, st, now: float, *, since: str = "", agent: str = ""
+    repo: Path, log, cfg, st, now: float, *, since: str = "", every: bool = False, agent: str = ""
 ) -> dict[str, Any] | None:
     """The report as data with its `text`, on the last away window, or on the time ``since``. None when
-    no window was in force and no ``since`` is given. ``ValueError`` for a ``since`` that is none."""
+    no window was in force and no ``since`` is given. The text is short, ``every`` makes it whole. ``ValueError`` for a ``since`` that is none."""
     period = (
         AD.Period(_parse_since(since, now), now, going_on=True)
         if since
@@ -165,7 +192,7 @@ def _report(
         "not_done": lambda: AD.not_done(ctx.events, st, cfg, period, now),
     }
     read = [_read(ident, build, parts) for ident, build in builders.items()]
-    read.insert(0, _read("summary", lambda: _summary(ctx, period, parts), parts))
+    read.insert(0, _read("summary", lambda: _summary(ctx, period), parts))
     w = period.window
     return {
         "start": clock.iso_at(period.start, timespec="seconds"),
@@ -175,12 +202,16 @@ def _report(
         "parts": read,
         "unreadable": [p["id"] for p in read if p["status"] == UNREADABLE],
         "not_shown": list(AD.NOT_SHOWN),
-        "text": _laid_out(period, read, max(cfg.delta.data_rows, 1)),
+        "text": _laid_out(period, read, max(cfg.delta.data_rows, 1))
+        if every
+        else _brief(period, read, parts),
     }
 
 
-def _away(repo: Path, log, cfg, st, now: float, *, since: str, agent: str) -> O.Outcome:
-    data = _report(repo, log, cfg, st, now, since=since, agent=agent)
+def _away(
+    repo: Path, log, cfg, st, now: float, *, since: str, every: bool, agent: str
+) -> O.Outcome:
+    data = _report(repo, log, cfg, st, now, since=since, every=every, agent=agent)
     if data is not None:
         return O.ok(KIND, **data)
     said = (
