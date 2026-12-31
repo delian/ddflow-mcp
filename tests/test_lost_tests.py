@@ -335,6 +335,20 @@ def test_a_ci_run_does_not_pass_on_a_stage_that_lost_its_tests(project, stubs, s
     assert res.scope["ran"]["selected"] == "unavailable"
 
 
+def test_a_whole_suite_run_does_not_guess_what_its_test_hook_runs(project, stubs):  # noqa: F811
+    """The hook of this project runs pytest by its file, and the run shows nothing of it: the exit
+    code decides, and the record says that nobody counted."""
+    assert "pytest" in (project / ".pre-commit-config.yaml").read_text()
+    (stubs.parent / "bin" / "pre-commit").write_text(
+        "#!/bin/sh\necho 'tests....Passed'\n"
+        """case "$*" in *--verbose*) printf -- '- hook id: tests\\n\\nall is well\\n' ;; esac\n"""
+    )
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    res = CI.run(project, Config.load(project), base="main", for_item=True, full=True)
+    assert res.ok, res.reason
+    assert res.run["conditions"]["stages"]["hooks"]["tests"] == {"not_counted": True}
+
+
 def _landed(repo, evidence: dict):
     installed_project(repo)
     run_cli(repo, "phase", "add", "P1", "--title", "P1", "--globs", "**")
