@@ -145,10 +145,10 @@ def requires_no_check(repo: Path) -> None:
     variable, so it is in the project's own file."""
     path = repo / ".ddflow" / "config.toml"
     text = path.read_text(encoding="utf-8")
-    text = re.sub(r"^checks *=.*\n", "", text, flags=re.MULTILINE)
-    line = "checks = []\n"
-    if re.search(r"^\[merge\]$", text, re.MULTILINE):
-        text = re.sub(r"^\[merge\]\n", "[merge]\n" + line, text, count=1, flags=re.MULTILINE)
-    else:
-        text = text.rstrip("\n") + "\n\n[merge]\n" + line
+    head, table, rest = text.partition("[merge]\n")
+    if not table:
+        head = head.rstrip("\n") + "\n\n"
+    own, after, others = rest.partition("\n[")  # what follows is not [merge]'s
+    own = re.sub(r"^checks *=.*\n?", "", own, flags=re.MULTILINE)
+    text = f"{head}[merge]\nchecks = []\n{own}{after}{others}"
     path.write_text(text, encoding="utf-8")
