@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 from conftest import run_cli
-from helpers import upgrade_plan
+from helpers import git, upgrade_plan
 
 from ddflow.adapters import git as GIT
 from ddflow.api.reporting import mcpfresh as MF
@@ -381,35 +381,51 @@ def test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced(repo, e
     assert path.read_bytes() == before
 
 
-def _shipped(root: Path = ROOT) -> set[str]:
-    """The tracked files. What else lies in a checkout is its owner's: `ddflow doctor` names an unsafe
-    entry there (test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced)."""
-    return {str(path) for path in GIT.files(root, "tracked") or []}
+#: The pages an agent's setup is copied from.
+PAGES = ("ddflow/templates/drivers/deltas/", "docs/ddflow/drivers/deltas/")
+
+
+def _shipped(root: Path) -> tuple[dict[str, dict], dict[str, str]]:
+    """(server entry of each tracked agent file, text of each tracked page). What else lies in a
+    checkout is its owner's: `ddflow doctor` names an unsafe entry there
+    (test_an_entry_somebody_wrote_or_extended_is_named_and_never_replaced)."""
+    tracked = {str(path) for path in GIT.files(root, "tracked") or []}
+    entries = {rel: e for rel, e in LA.mcp_entries(root) if e is not None and rel in tracked}
+    pages = [p for p in sorted(tracked) if p.startswith(PAGES) and p.endswith(".md")]
+    return entries, {p: (root / p).read_text(encoding="utf-8") for p in pages}
+
+
+def _unsafe(entries: dict[str, dict], pages: dict[str, str]) -> list[str]:
+    bad = [rel for rel, entry in entries.items() if LA.runs_cwd_code(entry)]
+    text = {p: t.replace('"-P", "-m", "ddflow', "") for p, t in pages.items()}
+    return bad + [p for p, t in text.items() if '"-m", "ddflow' in t]
 
 
 def test_this_repositorys_own_agent_files_are_safe():
-    checked = 0
-    shipped = _shipped()
-    for rel, entry in LA.mcp_entries(ROOT):
-        if entry is not None and rel in shipped:
-            checked += 1
-            assert not LA.runs_cwd_code(entry), rel
-    assert checked, "opencode.json has an entry"
-
-
-def test_a_file_that_is_not_tracked_is_not_judged(repo):
-    before = _shipped(repo)
-    (repo / "local.md").write_text('args = ["-m", "ddflow"]')
-    assert before and _shipped(repo) == before
+    entries, _pages = _shipped(ROOT)
+    assert entries, "opencode.json has an entry"
+    assert _unsafe(entries, {}) == []
 
 
 def test_the_examples_people_copy_are_safe():
-    for base in ("ddflow/templates/drivers/deltas", "docs/ddflow/drivers/deltas"):
-        pages = sorted(p for p in _shipped() if p.startswith(f"{base}/") and p.endswith(".md"))
-        assert pages, base
-        for page in pages:
-            text = (ROOT / page).read_text(encoding="utf-8")
-            assert '"-m", "ddflow' not in text.replace('"-P", "-m", "ddflow', ""), page
+    _entries, pages = _shipped(ROOT)
+    assert all(any(p.startswith(base) for p in pages) for base in PAGES)
+    assert _unsafe({}, pages) == []
+
+
+def test_an_unsafe_file_counts_once_it_is_tracked(repo):
+    run_cli(repo, "init")
+    rel = A.AGENT_TARGETS["opencode"].config
+    A._register_mcp(repo, "opencode", launch="python")
+    entry = repo / rel
+    entry.write_text(re.sub(r'"-P",\s*', "", entry.read_text(encoding="utf-8")), encoding="utf-8")
+    page = repo / PAGES[1] / "x.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text('args = ["-m", "ddflow"]', encoding="utf-8")
+    git(repo, "rm", "-q", "--cached", "--ignore-unmatch", rel)
+    assert _unsafe(*_shipped(repo)) == []
+    git(repo, "add", "-f", rel, str(page.relative_to(repo)))
+    assert _unsafe(*_shipped(repo)) == [rel, str(page.relative_to(repo))]
 
 
 KEYS = [k for k, t in A.AGENT_TARGETS.items() if t.config and t.shape != SHAPE_NONE]

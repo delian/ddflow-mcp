@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
+import itertools
 import json
 import os
 import re
@@ -130,25 +131,37 @@ def _normalise(text: str, repo: Path) -> str:
     return re.sub(rf"(?<![\d.]){re.escape(ddflow.__version__)}(?!\.?\d)", "<VERSION>", text)
 
 
-_BYTES = re.compile(r'"bytes": \d+')
+def _exported(argv: list[str], out: str) -> tuple[dict, list[dict]]:
+    """(what `ddflow --json export ...` printed, the documents in it that tell their size); ({}, [])
+    for every other command."""
+    if argv[:2] != ["--json", "export"] or not out.strip():
+        return {}, []
+    said = json.loads(out)
+    found = said.get("results") if isinstance(said, dict) else None
+    return said, [r for r in found if "bytes" in r] if isinstance(found, list) else []
 
 
-def _sizes_are_true(out: str) -> None:
+def _sizes_are_true(argv: list[str], out: str) -> None:
     """An export's byte count is the one of its text. The recording cannot hold the number: the text
     names ddflow's version, so a bump to a longer or shorter one changes it
     (B-changelog-recording-follows-version-length)."""
-    if _BYTES.search(out):
-        for said in json.loads(out)["results"]:
-            assert said["truncated"] or said["bytes"] == len(said["text"].encode()), said
+    for one in _exported(argv, out)[1]:
+        assert one["truncated"] or one["bytes"] == len(one["text"].encode()), one
+
+
+def _sizeless(row: list) -> list:
+    """``row`` without the byte counts of the documents an export printed."""
+    said, documents = _exported(row[0], row[2])
+    for one in documents:
+        del one["bytes"]
+    return [*row[:2], said, *row[3:]] if documents else row
 
 
 def _as_recorded(got: list[list], want: list[list]) -> list[list]:
-    """``got``, a row that differs from the recorded one of its command by a byte count alone taken
+    """``got``; a row that differs from the recorded one of its command by such a count alone is taken
     from there."""
-    bare = lambda row: [row[0], row[1], *(_BYTES.sub("<bytes>", text) for text in row[2:])]  # noqa: E731
-    return [
-        w if bare(stable(g)) == bare(stable(w)) else g for g, w in zip(got, want, strict=False)
-    ] + got[len(want) :]
+    pairs = itertools.zip_longest(got, want[: len(got)])
+    return [w if w and _sizeless(stable(g)) == _sizeless(stable(w)) else g for g, w in pairs]
 
 
 #: The identity the pin was recorded under, standing in for whoever runs the test and
@@ -211,7 +224,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
                 code = cli.main(["--repo", str(repo), "--agent", "tx", *argv])
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
-        _sizes_are_true(out.getvalue())
+        _sizes_are_true(list(argv), out.getvalue())
         got.append(
             [list(argv), code, _normalise(out.getvalue(), repo), _normalise(err.getvalue(), repo)]
         )
@@ -237,17 +250,35 @@ def test_the_setup_and_operations_cli_transcript_is_unchanged(tmp_path, monkeypa
     assert not bad, "\n\n".join(bad[:5]) + f"\n({len(bad)} of {len(want)} differ)"
 
 
+def _row(text: str, size: object, err: str = "") -> list:
+    out = json.dumps({"results": [{"text": text, "bytes": size, "truncated": False}]})
+    return [["--json", "export", "changelog"], 0, out, err]
+
+
 def test_a_longer_version_does_not_change_the_recording():
-    row = [["export"], 0, '{"text": "v=<VERSION>", "bytes": 416}', ""]
-    longer = [["export"], 0, '{"text": "v=<VERSION>", "bytes": 415}', ""]
-    other = [["export"], 0, '{"text": "else", "bytes": 415}', ""]
-    assert _as_recorded([longer], [row]) == [row]
-    assert _as_recorded([other], [row]) == [other], "any other change is one"
-    assert _as_recorded([row, other], [row]) == [row, other], "a new command stays"
+    recorded, longer = _row("v=<VERSION>", 416), _row("v=<VERSION>", 415)
+    assert _as_recorded([longer], [recorded]) == [recorded]
+    assert _as_recorded([longer, longer], [recorded]) == [recorded, longer], "a new command stays"
 
 
-def test_a_wrong_byte_count_is_found():
-    out = '{"results": [{"text": "four", "bytes": %d, "truncated": false}]}'
-    _sizes_are_true(out % 4)
+@pytest.mark.parametrize(
+    "other",
+    [
+        _row("else", 415),
+        _row("v=<VERSION>", 416, 'warning: "bytes": 2'),
+        [["status"], 0, '{"results": [{"text": "", "bytes": 2}]}', ""],
+    ],
+    ids=["the text", "a number on stderr", "another command"],
+)
+def test_any_other_change_is_one(other):
+    recorded = [*other[:1], *_row("v=<VERSION>", 416, 'warning: "bytes": 1')[1:]]
+    assert _as_recorded([other], [recorded]) == [other]
+
+
+@pytest.mark.parametrize("wrong", [5, -4, "4", None])
+def test_a_wrong_byte_count_is_found(wrong):
+    argv, _code, out, _err = _row("four", 4)
+    _sizes_are_true(argv, out)
+    _sizes_are_true(["status"], 'usage: "bytes": 1')
     with pytest.raises(AssertionError):
-        _sizes_are_true(out % 5)
+        _sizes_are_true(argv, _row("four", wrong)[2])
