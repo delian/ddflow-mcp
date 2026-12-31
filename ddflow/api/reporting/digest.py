@@ -7,6 +7,7 @@ to put to the operator. Read-only: nothing here writes an event or answers anyth
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from typing import Any
@@ -113,11 +114,10 @@ def digest_queue(
     }
     if only_queue:
         return O.ok(KIND, **data) if shown else O.nothing(KIND, "nothing waits for you", **data)
-    # imported here: `status` reads this module and needs none of the engines behind the figures
-    from .digest_full import _below
-
+    # loaded here: `status` reads this module and needs none of the engines behind the figures
+    full = importlib.import_module("ddflow.api.reporting.digest_full")
     try:
-        rest = _below(repo, log, cfg, st, queue, since=since, agent=agent)
+        rest = full._below(repo, log, cfg, st, queue, since=since, agent=agent)
     except ValueError as exc:
         return O.failed(KIND, str(exc))
     return O.ok(KIND, **{**data, **rest, "text": data["text"] + rest["text"]})
