@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from test_tmp_sweep import GONE, LATER, RULE, _run, _sweep, _whys, needs_proc, root  # noqa: F401
 
+from ddflow.adapters import procscan
 from ddflow.services import tmpleft as TL
 from ddflow.services import tmproot as TR
 
@@ -58,6 +59,17 @@ def test_a_run_whose_owner_is_gone_is_not_looked_through_for_it(root, monkeypatc
     run = _run(root, "old", mark=GONE)
     _theirs(monkeypatch, "f")
     assert _sweep(root, apply=True).removed and not run.exists()
+
+
+@needs_proc
+def test_it_is_seen_too_where_nobody_can_say_who_we_are(root, monkeypatch):  # noqa: F811
+    """No process table to ask: that was once taken for "nobody asks", and the run went."""
+    run = _run(root, "old", mark=None)
+    _theirs(monkeypatch, "f")
+    monkeypatch.setattr(procscan, "own_uid", lambda *_a: -1)
+    got = _sweep(root, apply=True)
+    monkeypatch.undo()
+    assert (run / "deep" / "f").exists() and not got.removed and "deep/f" in _whys(got)
 
 
 @needs_proc
