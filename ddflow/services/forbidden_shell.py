@@ -221,9 +221,9 @@ def _join_body_lines(body: str) -> str:
     return "".join(out)
 
 
-def _join_dquoted(text: str, n: int, i: int, out: list[str]) -> int:
+def _join_dquoted(text: str, n: int, i: int, out: list[str], comments: bool = False) -> int:
     """Copy the `"..."` that opens at `i` to `out` without its continuations; the index after
-    it."""
+    it. With ``comments`` a `$(...)` in it is read as a command line: its comments stay whole."""
     out.append('"')
     j = i + 1
     while j < n and text[j] != '"':
@@ -232,6 +232,10 @@ def _join_dquoted(text: str, n: int, i: int, out: list[str]) -> int:
         elif text[j] == "\\":
             out.append(text[j : j + 2])
             j += 2
+        elif comments and text.startswith("$(", j):
+            end = min(_sub_body(text, n, [], set(), j), n)
+            out.append("$(" + _strip_continuations(text[j + 2 : end], comments))
+            j = end
         else:  # includes a `'`, which is literal inside a double quote
             out.append(text[j])
             j += 1
@@ -265,7 +269,7 @@ def _strip_continuations(text: str, comments: bool = False) -> str:
             out.append(text[i:] if j < 0 else text[i : j + 1])
             i = n if j < 0 else j + 1
         elif c == '"':
-            i = _join_dquoted(text, n, i, out)
+            i = _join_dquoted(text, n, i, out, comments)
         elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
             i += 2
         elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener

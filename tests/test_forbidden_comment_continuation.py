@@ -29,6 +29,9 @@ def _refused(text: str) -> bool:
         "echo $(echo hi # c\\\ngit push origin main\n)",
         "echo hi # c\\\r\ngit push origin main\r",
         "echo 'a' # c\\\ngit push origin main",
+        'echo "$(true # c\\\ngit push origin main)"',
+        'echo "x $(echo "y" # c\\\ngit push origin main) z"',
+        'echo "${X:-$(true # c\\\ngit push origin main)}"',
     ],
 )
 def test_the_line_after_a_comment_is_judged(text):

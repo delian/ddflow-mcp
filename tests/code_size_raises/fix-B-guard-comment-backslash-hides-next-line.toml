@@ -1,2 +1,2 @@
-bytes = 825
+bytes = 1158
 reason = "the command guard must not let a comment swallow the next line"
