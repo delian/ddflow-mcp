@@ -121,7 +121,8 @@ def test_an_answer_that_stays_empty_stays_partial_and_the_asking_ends(gateway):
     server = gateway(lambda user: "" if "new_one" in user else CLEAN)
     res = _review(server)
     assert res.status == RV.PARTIAL and res.chunks_reviewed == 1
-    assert [u["reason"] for u in res.unreviewed] == ["empty completion"]
+    [lost] = res.unreviewed
+    assert lost["reason"].startswith("empty completion: finish reason stop")
     assert len(server.asked) == 4, "first, and twice more for the one chunk"
 
 
