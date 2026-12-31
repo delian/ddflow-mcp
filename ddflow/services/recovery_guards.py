@@ -194,11 +194,11 @@ def operator_plan(
     actions, log, cfg, agent: str, *, state=None, guard_evidence=None, clock: Clock | None = None
 ):
     """Share cap/undated operator outcomes across plan and apply, without effects."""
-    attempt_evidence = (
-        getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
-    )
-    if attempt_evidence is None:
-        attempt_evidence = (guard_evidence or _guard_evidence(log))[0]
+    held = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
+    if guard_evidence is not None:  # the pass's own snapshot, as its counts and switch read it
+        attempt_evidence = guard_evidence[0]
+    else:
+        attempt_evidence = held if held is not None else _guard_evidence(log)[0]
     out = []
     for action in actions:
         is_cap = action.evidence.get("effect") == "block" and "cap" in action.evidence

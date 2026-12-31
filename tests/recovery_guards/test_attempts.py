@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from test_recovery_guards import _iso, _pg, _recover_cfg, _resume
 from test_recovery_safe_pass import _expired_plan
@@ -382,3 +384,19 @@ def test_a_plan_judges_one_snapshot_however_often_the_log_grows(repo, monkeypatc
 
     assert grown and len(folds) == 1, f"{len(folds)} folds while the log grew"
     assert facts.attempts == {"T1": 1}
+
+
+def test_the_evidence_a_pass_hands_over_wins_over_an_older_folded_state(repo, monkeypatch):
+    log = _pg(repo)
+    seen = []
+    state = fold(log.read_all())
+    state._recovery_attempt_evidence = {"T1": {"old": 100.0}}
+    newer = ({"T1": {"old": 100.0, "new": 110.0}}, {})
+    monkeypatch.setattr(
+        GUARDS, "_attempt_stop", lambda *a, **k: seen.append(k["attempt_evidence"]) or {}
+    )
+    action = SimpleNamespace(item="T1", evidence={"effect": "expire"})
+
+    SR.operator_plan([action], log, _recover_cfg(repo), "reader", state=state, guard_evidence=newer)
+
+    assert seen == [newer[0]]

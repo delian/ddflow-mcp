@@ -1,2 +1,2 @@
-bytes = 900
+bytes = 1000
 reason = "one snapshot of the guard evidence passed to all three readers of a recovery pass"
