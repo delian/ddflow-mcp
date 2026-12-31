@@ -310,7 +310,7 @@ def test_an_exit_1_with_a_result_is_an_answer(repo, prints, noted):
     from ddflow.surfaces import cli_parser as CP
     from ddflow.surfaces.registry import Notices
 
-    typed = ["--repo", str(repo), "--agent", LANE, "show", "T1"]
+    typed = ["--repo", str(repo), "--agent", LANE, "heartbeat", "T1"]  # it does something
     parser = CP.build_parser()
     args = CP.parse(parser, typed, typed)
 
