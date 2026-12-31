@@ -31,6 +31,7 @@ import shlex
 import sys
 from collections.abc import Callable, Collection
 from functools import partial
+from importlib import import_module
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -500,6 +501,25 @@ def _refused(answer: tuple[int, str]) -> tuple[int, str] | None:
     return answer if answer[0] else None
 
 
+def _what(payload: Any, cfg: Config, cwd: Path, worktree: str) -> str:
+    """The refused call as a line: the shell command, else the tool and the files it names."""
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+    paths = paths_of(payload, cfg.locks.write_tools)
+    command = tool_args(payload).get("command")
+    if isinstance(command, str) and not paths:
+        return command
+    root = Path(worktree) if worktree else None
+    return " ".join(
+        [tool or "a tool", *(_relative(p, cwd, root) or "a file elsewhere" for p in paths)]
+    )
+
+
+def _keep(repo: Path, cfg: Config, agent: str, command: str, why: str) -> None:
+    """For the ask at the end of the lane and its closing report. Loaded only for a refusal: this
+    check runs before every tool call."""
+    import_module("ddflow.services.refusals").keep(repo, cfg, agent, command, why)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lanehooks_check")
     ap.add_argument("--repo", required=True)
@@ -529,9 +549,12 @@ def main(argv: list[str] | None = None) -> int:
             why = FC.tool_problem(repo, tool_args(payload), paths, cwd)
             return (REFUSE, why) if why else None
 
+        in_the_log = []  # a refusal that the audit note names already
+
         def record(refusal: Any) -> None:
             log = EventLog(repo, a.agent, log_cfg=cfg.log)
             FB.record(log, cfg, refusal, "", "lane-plugin")
+            in_the_log.append(refusal)
 
         def command() -> tuple[int, str] | None:
             code, why = command_verdict(payload, cfg, cwd, record)
@@ -552,6 +575,9 @@ def main(argv: list[str] | None = None) -> int:
                     command,
                 )
             )
+        if found and not in_the_log:
+            with GR.Attempt():  # an unkept refusal is still a refusal
+                _keep(repo, cfg, a.agent, _what(payload, cfg, cwd, a.worktree), found[1])
         code, msg = found or (0, "\n".join(filter(None, (said, *missed))))
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
