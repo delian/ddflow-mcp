@@ -70,6 +70,7 @@ from .deferred_outcome import (  # noqa: F401
     gates_to_settle,
     is_deferred,
     leaves_suite_to_run,
+    narrowed_reason,
     settle_deferred,
     settle_unit_tests,
     settled_by_run,
