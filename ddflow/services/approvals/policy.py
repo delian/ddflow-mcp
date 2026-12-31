@@ -631,7 +631,7 @@ def apply(
 
 
 def record_auto(log, cfg: Config, canon: Canon, text: str, rule_id: str) -> str:
-    """Record, in the approvals log, an acceptance ddflow made itself under ``rule_id`` (the
+    """Record an acceptance ddflow made itself under ``rule_id`` (the
     automatic baseline-red acceptance): answered by `policy:<rule>`, notifying the operator
     in `approvals log` and `doctor`. Returns the ask id."""
     return E.record_policy(
