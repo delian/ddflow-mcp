@@ -15,37 +15,89 @@ import pytest
 
 from ddflow.config import Config
 from ddflow.services import durations as DU
+from ddflow.services import workers as WK
 from ddflow.services.ci import conditions as CD
 from ddflow.services.ci import precommit as HS
-from ddflow.services.ci import runner_stages
+from ddflow.services.ci import runner_stages, shell
 from ddflow.services.cmdrunner import CommandRun
 
-FULL = (
-    "pre-commit run --hook-stage pre-push --all-files && "
-    "pre-commit run compat-slow --hook-stage manual --all-files && "
-    "pre-commit run -c '/tmp/a b.yaml' scenarios-slow --hook-stage manual --all-files"
-)
+PRE_PUSH = "pre-commit run --hook-stage pre-push --all-files"
+SLOW = "pre-commit run compat-slow --hook-stage manual --all-files"
+FULL = f"{PRE_PUSH} && {SLOW} && pre-commit run e2e.x --hook-stage manual --all-files"
+CONFIG = """\
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        entry: ruff
+        verbose: true
+      - id: tests
+        entry: pytest
+        verbose: false
+        args: [-n, auto]
+      - id: slow
+        entry: pytest
+        stages: [manual]
+"""
+
+
+def _names(command: str) -> list[str]:
+    return [step.name for step in HS._steps(command)]
 
 
 def test_the_full_command_is_taken_apart_into_its_named_steps():
-    assert [s.name for s in HS._steps(FULL)] == ["hooks", "compat-slow", "scenarios-slow"]
-    assert " && ".join(s.command for s in HS._steps(FULL)) == FULL
+    assert _names(FULL) == ["hooks", "compat-slow", "e2e.x"]
+    assert " && ".join(step.command for step in HS._steps(FULL)) == FULL
+
+
+def test_every_command_ddflow_writes_itself_is_known(tmp_path, monkeypatch):
+    """As its own functions write it: a new shape there has to be known here."""
+    (tmp_path / ".pre-commit-config.yaml").write_text(CONFIG)
+    full = HS.with_slow_tier(tmp_path, Config(), HS.DEFAULT_COMMAND)
+    assert _names(full) == ["hooks", "slow"]
+    monkeypatch.setattr(shell.W, "rev", lambda *_: "a" * 40)
+    scoped = shell.scope_to_diff(HS.DEFAULT_COMMAND, tmp_path, "main")
+    assert "--from-ref" in scoped and _names(scoped) == ["hooks"]
+    monkeypatch.setattr(WK, "compute", lambda *_a, **_k: WK.Workers(7, {}))
+    with runner_stages.localize_hooks(
+        tmp_path, Config(), full, {}, holding_suite=True
+    ) as localized:
+        assert _names(localized) == ["hooks", "slow"]
 
 
 @pytest.mark.parametrize(
     "cmd",
     [
         "pytest tests && pytest tests/slow",
-        "pre-commit run --all-files && make test",
-        "pre-commit run --all-files; pre-commit run x --all-files",
-        "pre-commit run --all-files && pre-commit run x --all-files | tee log",
-        "pre-commit run --all-files && pre-commit run $(cat ids)",
-        "(pre-commit run --all-files && pre-commit run x)",
-        "X=1 pre-commit run --all-files",
+        f"{PRE_PUSH} && make test",
+        f"make lint && {PRE_PUSH}",
+        f"{PRE_PUSH}; {SLOW}",
+        f"{PRE_PUSH} && {SLOW} | tee log",
+        f"{PRE_PUSH}  &&  {SLOW}",
+        f"({PRE_PUSH} && {SLOW})",
+        f"SKIP=x {PRE_PUSH}",
+        "pre-commit run --all-files",
+        "pre-commit run lint --files 'a && b.py'",
     ],
 )
-def test_a_command_of_the_projects_own_stays_one_step_as_written(cmd):
-    assert [(s.name, s.command) for s in HS._steps(cmd)] == [("hooks", cmd)]
+def test_any_other_command_is_run_once_as_written(cmd):
+    ran = []
+
+    def one(step, left):
+        ran.append((step.name, step.command, left))
+        return CommandRun("ran", code=0, out="x....Passed\n- hook id: x\n- duration: 1s\n")
+
+    got, seconds = HS._run_steps(cmd, 60, one)
+    assert ran == [("hooks", cmd, 60)] and seconds == {}
+    assert "- duration: 1s" in got.out, "told as it is"
+
+
+def test_a_check_that_runs_in_two_steps_adds_up():
+    def one(_step, _left):
+        return CommandRun("ran", code=0, out="x....Passed\n- hook id: x\n- duration: 1.5s\n")
+
+    _, seconds = HS._run_steps(f"{SLOW} && {SLOW}", 60, one)
+    assert seconds == {"x": 3.0}
 
 
 REPORT = """\
@@ -72,31 +124,11 @@ what it said
 """
 
 
-@pytest.mark.parametrize(
-    ("call", "name"),
-    [
-        ("pre-commit run lint --files 'src/$name.py'", "lint"),
-        ("pre-commit run --from-ref main --to-ref HEAD", "hooks"),
-        ("pre-commit run --files a.py b.py", "hooks"),
-        ("pre-commit run --color never typecheck --all-files", "typecheck"),
-    ],
-)
-def test_a_step_is_named_after_the_hook_it_runs_not_a_word_of_an_option(call, name):
-    assert [s.name for s in HS._steps(f"{call} && pre-commit run last")] == [name, "last"]
-
-
-def test_a_check_that_runs_in_two_steps_adds_up():
-    def one(_step, _left):
-        return CommandRun("ran", code=0, out="x....Passed\n- hook id: x\n- duration: 1.5s\n")
-
-    _, seconds = HS._run_steps("pre-commit run x && pre-commit run x", 60, one)
-    assert seconds == {"x": 3.0}
-
-
 def test_the_seconds_of_each_check_are_read_and_passing_checks_say_no_more_than_before():
     told, seconds = HS._read_verbose(REPORT)
     assert seconds == {"ruff-check": 0.21, "tests": 1512.4, "broken": 3.0}
     assert "All checks passed!" not in told and "9 passed" not in told
+    assert "hook id: ruff" not in told and "duration" not in told
     lines = [line for line in told.splitlines() if line.endswith(("Passed", "Failed", "Skipped"))]
     assert [line.split("...")[0] for line in lines] == [
         "ruff check (CI: Lint)", "tests (CI: tests)", "a check that is off", "broken",
@@ -107,15 +139,11 @@ def test_the_seconds_of_each_check_are_read_and_passing_checks_say_no_more_than_
 
 
 def test_a_check_the_config_makes_loud_is_told_whole(tmp_path):
-    (tmp_path / ".pre-commit-config.yaml").write_text(
-        "repos:\n  - repo: local\n    hooks:\n"
-        "      - id: ruff-check\n        entry: ruff\n        verbose: true\n"
-        "      - id: tests\n        entry: pytest\n        verbose: false\n"
-    )
+    (tmp_path / ".pre-commit-config.yaml").write_text(CONFIG)
     loud = HS._loud_hook_ids(tmp_path)
     assert loud == {"ruff-check"} and not HS._loud_hook_ids(tmp_path / "none")
-    told, seconds = HS._read_verbose(REPORT, loud)
-    assert "- duration: 0.21s\n\nAll checks passed!" in told and "9 passed" not in told
+    got, seconds = HS._run_steps(PRE_PUSH, 60, lambda *_: CommandRun("ran", out=REPORT), loud)
+    assert "- duration: 0.21s\n\nAll checks passed!" in got.out and "9 passed" not in got.out
     assert seconds["ruff-check"] == 0.21
 
 
@@ -145,7 +173,8 @@ def pre_commit(tmp_path, monkeypatch):
 
 
 def _run(tree: Path, *hooks: str):
-    cmd = " && ".join(f"pre-commit run {h} --all-files".replace("  ", " ") for h in hooks)
+    slow = [f"pre-commit run {h} --hook-stage manual --all-files" for h in hooks]
+    cmd = " && ".join([PRE_PUSH, *slow])
     scope, record = SimpleNamespace(scope="full"), {}
     CD.bind(scope, record)
     with DU.capturing(tree, Config(), gate="ci") as cap:
@@ -154,7 +183,7 @@ def _run(tree: Path, *hooks: str):
 
 
 def test_every_step_keeps_its_test_times_and_its_own_time(pre_commit):
-    p, _, spent, conditions, cap = _run(pre_commit, "", "second")
+    p, _, spent, conditions, cap = _run(pre_commit, "second")
     assert p.code == 0, p.output
     assert set(DU.load(pre_commit)["tests"]) == {"test_first.test_first", "test_second.test_second"}
     assert cap.status["reports_missing"] == 0
@@ -166,7 +195,7 @@ def test_every_step_keeps_its_test_times_and_its_own_time(pre_commit):
 
 
 def test_a_step_that_fails_ends_the_run_and_every_steps_output_is_told(pre_commit):
-    p, _, _, conditions, _ = _run(pre_commit, "", "third", "second")
+    p, _, _, conditions, _ = _run(pre_commit, "third", "second")
     assert p.code == 1 and list(conditions["stages"]) == ["hooks", "third"]
     assert "first....Passed" in p.output and "third....Failed" in p.output
     assert "second" not in p.output

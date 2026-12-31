@@ -11,7 +11,6 @@ time (B-full-run-loses-its-test-times). The caller starts the process of a step.
 from __future__ import annotations
 
 import re
-import shlex
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -170,18 +169,14 @@ def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
     return f"{command} && {runs}"
 
 
-#: The step that runs the pre-push stage, and the only one of any other command.
+#: The step that runs the pre-push stage, and the only one of a command that is not taken apart.
 FIRST = "hooks"
-_RUN = "pre-commit run "
-#: What makes a shell do more than run one program with its words, outside of quotes.
-_SHELL = frozenset(";|&<>$`(){}*?[]~#!\n\\")
-_QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
-#: The options of `pre-commit run` with a value of their own: what follows one is no hook's id.
-_VALUED = frozenset(
-    "-c --config --color --hook-stage -s --from-ref --source -o --to-ref --origin --remote-branch "
-    "--local-branch --remote-name --remote-url --commit-msg-filename --commit-object-name "
-    "--prepare-commit-message-source --checkout-type --rewrite-command --pre-rebase-upstream "
-    "--pre-rebase-branch".split()
+#: The calls ddflow itself writes (`DEFAULT_COMMAND`, `with_slow_tier`, `shell.scope_to_diff`,
+#: `runner_stages.localize_hooks`), and no other: whatever else somebody wrote is run as written.
+_OWN = re.compile(
+    r"pre-commit run (?:-c (?:[\w./@%+=:,-]+|'[^']*') )?"
+    r"(?:--hook-stage pre-push (?:--all-files|--from-ref \w+ --to-ref HEAD)"
+    r"|(?P<hook>[\w.][\w.-]*) --hook-stage manual --all-files)"
 )
 _CHECK = re.compile(r"^\S.*\.{3,}.*(?:Passed|Failed|Skipped)\s*$")
 _ID = re.compile(r"^- hook id: (\S+)\s*$")
@@ -196,32 +191,13 @@ class _Step:
     command: str
 
 
-def _step_name(command: str) -> str:
-    """The one hook a `pre-commit run <hook> ...` names, or `FIRST`. "" when ``command`` is not one
-    plain call of pre-commit."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return ""
-    if not command.startswith(_RUN) or _SHELL & set(_QUOTED.sub("", command)):
-        return ""
-    rest = iter(words[2:])
-    for word in rest:
-        if word == "--files":  # everything after it, up to the next option, is a file
-            break
-        if word in _VALUED:
-            next(rest, None)
-        elif not word.startswith("-"):
-            return word
-    return FIRST
-
-
 def _steps(command: str) -> list[_Step]:
-    """The steps of ``command``: one, unless it is nothing but calls of pre-commit joined by `&&`."""
-    parts = [_Step(_step_name(part), part) for part in command.split(" && ")]
-    if len(parts) > 1 and all(step.name for step in parts):
-        return parts
-    return [_Step(FIRST, command)]
+    """The calls of a ``command`` ddflow wrote, each with its name; [] for any other command."""
+    calls = command.split(" && ")
+    own = [_OWN.fullmatch(call) for call in calls]
+    if not all(own):
+        return []
+    return [_Step(m["hook"] or FIRST, call) for m, call in zip(own, calls, strict=True) if m]
 
 
 def _blocks(output: str) -> Iterator[list[str]]:
@@ -238,7 +214,8 @@ def _blocks(output: str) -> Iterator[list[str]]:
 
 
 def _loud_hook_ids(tree: Path) -> frozenset[str]:
-    """The hooks whose config says `verbose: true`: pre-commit always prints what they say."""
+    """The hooks whose config says `verbose: true`: pre-commit always prints what they say. (The file
+    a call names with ``-c`` is ddflow's copy of the same config, but for the worker count.)"""
     try:
         lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -278,8 +255,8 @@ def _run_steps(
     with the output and the seconds of all, and what each check took."""
     todo, before, spent = _steps(command), "", 0.0
     seconds: dict[str, float] = {}
-    if not _step_name(todo[0].command):  # not pre-commit's: run and told as it is
-        return one(todo[0], budget_s), seconds
+    if not todo:  # not ddflow's own: run and told as it is
+        return one(_Step(FIRST, command), budget_s), seconds
     for step in todo:
         verbose = replace(step, command=f"{step.command} --verbose")
         got = one(verbose, max(1, int(budget_s - spent)))
