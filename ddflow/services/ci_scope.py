@@ -277,7 +277,9 @@ def _hub_part(
 ) -> tuple[list[str], str, list[str], int]:
     """What a change of which only the whole suite would say enough runs of the files ``sel`` found:
     (the tests `failed_first.choose` takes, their command, the reached files left out, how many it
-    reaches). No tests when there are none or the command cannot be narrowed."""
+    reaches). No tests when there are none or the command cannot be narrowed.
+    Ports and adapters: no new one. git is read through `adapters.git` in `FF.added_lately`; the
+    gate records come from the state that the api layer loaded (`FF.Plan.before`)."""
     if sel is None:
         return [], "", [], 0
     most = cfg.gates.unit_tests_max_files
