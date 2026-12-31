@@ -11,6 +11,7 @@ time (B-full-run-loses-its-test-times). The caller starts the process of a step.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -174,7 +175,7 @@ FIRST = "hooks"
 #: The calls ddflow itself writes (`DEFAULT_COMMAND`, `with_slow_tier`, `shell.scope_to_diff`,
 #: `runner_stages.localize_hooks`), and no other: whatever else somebody wrote is run as written.
 _OWN = re.compile(
-    r"pre-commit run (?:-c (?:[\w./@%+=:,-]+|(?:'[^']*'|\"'\")+) )?"  # a path as `shlex.quote` gives it
+    r"pre-commit run (?:-c (?P<config>[\w./@%+=:,-]+|'[^']*'(?:\"'\"'[^']*')*) )?"
     r"(?:--hook-stage pre-push (?:--all-files|--from-ref \w+ --to-ref HEAD)"
     r"|(?P<hook>[\w.][\w.-]*) --hook-stage manual --all-files)"
 )
@@ -191,10 +192,17 @@ class _Step:
     command: str
 
 
+def _own(call: str) -> re.Match[str] | None:
+    """``call`` read by `_OWN`, if its config path is also quoted as ddflow quotes it."""
+    m = _OWN.fullmatch(call)
+    path = (m and m["config"]) or ""
+    return m if not path or shlex.quote("".join(shlex.split(path))) == path else None
+
+
 def _steps(command: str) -> list[_Step]:
     """The calls of a ``command`` ddflow wrote, each with its name; [] for any other command."""
     calls = command.split(" && ")
-    own = [_OWN.fullmatch(call) for call in calls]
+    own = [_own(call) for call in calls]
     if not all(own):
         return []
     return [_Step(m["hook"] or FIRST, call) for m, call in zip(own, calls, strict=True) if m]

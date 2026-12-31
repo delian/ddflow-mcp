@@ -84,6 +84,11 @@ def test_the_copy_of_the_config_may_lie_anywhere(path):
         f"SKIP=x {PRE_PUSH}",
         "pre-commit run --all-files",
         "pre-commit run lint --files 'a && b.py'",
+        "pre-commit run -c 'a' 'b' lint --hook-stage manual --all-files",
+        "pre-commit run -c 'a''b' lint --hook-stage manual --all-files",
+        "pre-commit run -c 'ab' lint --hook-stage manual --all-files",
+        'pre-commit run -c "a lint --hook-stage manual --all-files',
+        "pre-commit run -c a\\ lint --hook-stage manual --all-files",
     ],
 )
 def test_any_other_command_is_run_once_as_written(cmd):
