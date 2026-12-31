@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ...config import Config, family_for, router_set
 from ...config_sections.agent import ROUTER_HINTS, family_name_of, router_keys
 from ...core.weights import has_model_name
@@ -80,3 +82,47 @@ def _author_no_identity_refusal(
             f"no model id recorded."
         )
     return ""
+
+
+def _declared_family(evidence: dict[str, Any]) -> str:
+    """The family `ddflow review` recorded from the operator's reviewer entry, or ``""``.
+
+    A served model name can belong to another family -- this project's Qwen critic is
+    served as `google/gemma-4-31B-it` -- which is why a reviewer entry declares one
+    (B6ed8b9edb8). Trusted only in evidence `ddflow review` wrote (it names the
+    `reviewer`); an agent's `gate record` cannot write a family, so a manual record is
+    judged by its model name as before.
+    """
+    if not evidence.get("reviewer"):
+        return ""
+    fam = str(evidence.get("family") or "").strip().lower()
+    return "" if fam == "unknown" else fam
+
+
+#: Joins the families of a review that several reviewers completed: it is outside an author's family
+#: only when every one of them is.
+_AND = "+"
+
+
+def _pieces_of(evidence: dict[str, Any], reviewer: str) -> list[dict[str, Any]]:
+    """Who reviewed which chunks of ``reviewer``'s review in ``evidence``, [] when it did all."""
+    panel = evidence.get("reviewer_panel")
+    members = [m for m in panel if isinstance(m, dict)] if isinstance(panel, list) else []
+    mine = (m.get("pieces") for m in members if str(m.get("reviewer") or "") == reviewer)
+    return [p for pieces in mine for p in pieces or () if isinstance(p, dict)]
+
+
+def _families_in(pieces: list[dict[str, Any]], cfg: Config) -> str:
+    """The families of ``pieces`` as one (`_AND`), "" when one of them is not known."""
+    fams = {
+        (_declared_family(p) or family_for(str(p.get("model") or ""), cfg.agent.families))
+        .strip()
+        .lower()
+        for p in pieces
+    }
+    return "" if fams & {"", "unknown"} else _AND.join(sorted(fams))
+
+
+def _some_outside(families: set[str]) -> bool:
+    """Whether some review is outside the author's one family, whichever of ``families`` that is."""
+    return len(families) > 1 and not set.intersection(*(set(f.split(_AND)) for f in families))

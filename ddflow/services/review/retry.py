@@ -110,3 +110,28 @@ def fold(first: ReviewResult, second: ReviewResult) -> None:
         f"  chunk {u['chunk']}/{first.chunks_total} ({', '.join(u['files'])}): {u['reason']}"
         for u in kept
     )
+
+
+def suppliers(res: ReviewResult) -> list[dict[str, Any]]:
+    """Who reviewed which counted chunks of ``res``, when more than its own reviewer did; [] else. The
+    independence of such a review is that of its weakest supplier (B-review-independence-by-piece)."""
+    if not getattr(res, "retried", None):
+        return []
+    rows, left = [], set(res.reviewed)
+    for r in reversed(res.retried):  # the last one that reviewed a chunk is the one that counts
+        if chunks := sorted(left & set(r["recovered"])):
+            rows.append({k: r[k] for k in ("reviewer", "model", "family")} | {"chunks": chunks})
+            left -= set(chunks)
+    own = {"reviewer": res.reviewer, "model": res.model, "family": res.family}
+    if rows and left:
+        rows.append({**own, "chunks": sorted(left)})
+    return rows[::-1]
+
+
+def carried(prior: dict[str, Any], again: set[int]) -> list[dict[str, Any]]:
+    """The retries on record in ``prior``, less the chunks ``again`` that are reviewed anew."""
+    rows = prior.get("chunk_retry")
+    return [
+        {**r, "recovered": [n for n in r["recovered"] if n not in again]}
+        for r in (rows if isinstance(rows, list) else ())
+    ]
