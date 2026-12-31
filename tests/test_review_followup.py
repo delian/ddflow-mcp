@@ -16,6 +16,7 @@ from review_delta_support import OK, _fix, _review, _setup
 
 import ddflow.api.review as api
 from ddflow.services import review as RV
+from ddflow.services import review_manifest as RM
 
 
 @pytest.fixture
@@ -128,3 +129,13 @@ def test_the_numbers_to_triage_are_those_of_the_record(mine, record, said):
     evidence = {"chunk_findings": [{"digest": d} for d in record]}
     api._say_triage_scope(lines.append, [best, _Reviewer("other")], best, evidence)
     assert lines == [f"triage addresses kimi's findings: {said}"]
+
+
+def test_only_the_files_that_are_listed_are_described(monkeypatch):
+    diff = "".join(f"diff --git a/f{n}.py b/f{n}.py\n--- a/f{n}.py\n+++ b/f{n}.py\n@@ -1 +1 @@\n-a\n+b\n" for n in range(9))  # fmt: skip
+    asked: list[str] = []
+    real = RM._summary
+    monkeypatch.setattr(RM, "_summary", lambda fd, sec: asked.append(fd.path) or real(fd, sec))
+    assert "and 7 more file(s)" in RM.build(diff, None, 2)
+    assert RM.reviewed_before(diff, "", 2)[-1] == "- ... and 7 more file(s)"
+    assert asked == ["f0.py", "f1.py"] * 2
