@@ -82,6 +82,11 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     path = str(finding_dict.get("location") or "").split(":", 1)[0].strip()
     if not path:
         return True
+    parts = path.split()
+    if len(parts) == 2 and _PY_PATH.fullmatch(parts[0]) and _BARE_TEST.fullmatch(parts[1]):
+        # A finding may cite ``path.py test_name`` instead of a pytest node id.
+        # Other whitespace-bearing locations stay whole.
+        path = parts[0]
 
     def named(name: str) -> bool:
         pattern = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
