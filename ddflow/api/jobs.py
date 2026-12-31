@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.clock import Clock
 from ..core import clock
@@ -24,6 +25,11 @@ from ._base import _load
 
 #: Where launched jobs write their output: under `.ddflow/local/`, which `init` ignores.
 JOB_LOG_DIR = ".ddflow/local/jobs"
+#: How long after its start a job that ALREADY EXITED 0 still answers for the same command: the
+#: retry of a caller that was told its call failed. A running job always answers.
+REPEAT_WINDOW_S = 60
+#: One launcher of an item's jobs at a time, so that two calls at once start one job.
+_RUN_LOCK_WAIT_S = 60
 
 
 def _row(job, st) -> dict[str, Any]:
@@ -101,6 +107,37 @@ def _record(
     return jid
 
 
+def _repeat(st, item: str, command: str, where: Path) -> O.Outcome | None:
+    """The answer for a `job run` that repeats a job of this item (same command and folder, this
+    host): one still running, or one that exited 0 within `REPEAT_WINDOW_S` of its start. A job
+    that failed, was killed or was ended by hand is no repeat, nor is a detached review."""
+    for job in sorted(st.jobs.values(), key=lambda j: j.started_at, reverse=True):
+        if (job.item, job.command, job.cwd, job.role) != (item, command, str(where), ""):
+            continue
+        s = J.status(job)
+        if s.state != "running" and not (s.state == "exited" and s.exit_code == 0):
+            continue
+        ago = int(clock.age_s(job.started_at))
+        if s.state == "exited" and ago >= REPEAT_WINDOW_S:
+            continue
+        now = "is running" if s.state == "running" else "exited 0"
+        said = (
+            f"job {job.id} already {now}: the same command for {item}, started {ago}s ago. "
+            f"nothing was started; its log is {job.log}. For a second copy: `job run --again` "
+            f"(MCP `again: true`)."
+        )
+        return O.ok(
+            "job.started",
+            id=job.id,
+            pid=job.pid,
+            log=job.log,
+            cwd=job.cwd,
+            unit=J.unit_of(job.log),
+            already=said,
+        )
+    return None
+
+
 def _launch(cfg, owner: str, item: str, command: str, where: Path, out: Path, resume: str):
     """Start `command` detached in the scope `[lanes].job_unit` plans (its own cgroup, so a
     restart of the unit hosting the agents leaves it running), or the plain setsid launch where
@@ -118,8 +155,12 @@ def job_run(
     cwd: str = "",
     agent: str = "",
     resume: str = "",
+    again: bool = False,
 ) -> O.Outcome:
     """Launch `command` for `item`, detached, and record it.
+
+    The same command again, while the first job runs or right after it exited 0, answers with
+    that job (`already`) and starts nothing; `again` starts a second copy.
 
     Runs in the item's worktree when it has one (that is where its code is), else the
     repository. Detached into its own session and, where systemd can run one, its own
@@ -143,16 +184,21 @@ def job_run(
         return O.failed("job.started", f"working directory {where} does not exist", id="")
     if why := FR.refused(command, cfg, agent=agent, cwd=where, log=log):
         return O.refused("job.started", why, id="")
-    # The log path is chosen BEFORE the id exists, so it is named for the item and a
-    # stamp; the id then records it.
-    # A token, not the time alone: two launches for one item in the same second shared a
-    # log, truncating the first and interleaving both exit markers (roborev 835).
-    out = Path(log_file) if log_file else repo / JOB_LOG_DIR / f"{item}-{clock.run_stamp()}.log"
-    try:
-        pid, plan = _launch(cfg, log.agent_id, item, command, where, out, resume)
-    except RuntimeError as exc:
-        return O.failed("job.started", str(exc), id="")
-    jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
+    with fsio.file_lock(repo / JOB_LOG_DIR / f"{item}.run.lock", _RUN_LOCK_WAIT_S):
+        if not again:
+            _log, _cfg, st = _load(repo, agent)  # what a call that held the lock recorded
+            if repeated := _repeat(st, item, command, where):
+                return repeated
+        # The log path is chosen BEFORE the id exists, so it is named for the item and a
+        # stamp; the id then records it.
+        # A token, not the time alone: two launches for one item in the same second shared a
+        # log, truncating the first and interleaving both exit markers (roborev 835).
+        out = Path(log_file) if log_file else repo / JOB_LOG_DIR / f"{item}-{clock.run_stamp()}.log"
+        try:
+            pid, plan = _launch(cfg, log.agent_id, item, command, where, out, resume)
+        except RuntimeError as exc:
+            return O.failed("job.started", str(exc), id="")
+        jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 
