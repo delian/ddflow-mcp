@@ -23,6 +23,7 @@ from ...core.records.items import WORK_KINDS
 from ..approvals import policy as PO
 from ..ask import engine as E
 from ..digest.entry import clip
+from . import times as TM
 from . import window as AW
 
 #: What this report cannot show yet, and the items that bring it.
@@ -35,7 +36,7 @@ _MERGES = ("worktree.merged", "pr.merged", "merge.reconciled")
 _UNPROVEN = (GateOutcome.FAILED.value, *COVERAGE_GAP_OUTCOMES)
 _DAY_S = timedelta(days=1).total_seconds()
 #: A repeated window is looked for this many days back: any weekday comes within a week.
-_DAYS_BACK = 8
+_DAYS_BACK = len(TM.DAYS) + 1
 #: The longest quoted title or reason: they are somebody's words, and the data has them whole.
 QUOTE = 90
 

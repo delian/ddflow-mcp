@@ -52,7 +52,7 @@ def _needs(ctx: DeltaContext, period: AD.Period) -> AD.Part:
     return AD.Part(lines, {"entries": rows, "new": sum(r["new"] for r in rows)})
 
 
-def _health(ctx: DeltaContext) -> AD.Part:
+def _health_now(ctx: DeltaContext) -> AD.Part:
     lines, data = [], {}
     for ident in HEALTH:
         got = _section(ident, ctx)
@@ -120,7 +120,7 @@ def _read(ident: str, build: Callable[[], AD.Part], parts: dict[str, AD.Part]) -
             "lines": part.lines or [nothing], "data": part.data}  # fmt: skip
 
 
-def _text(period: AD.Period, read: list[dict[str, Any]], most: int) -> str:
+def _laid_out(period: AD.Period, read: list[dict[str, Any]], most: int) -> str:
     """The parts one below the other, a long list cut at ``most`` lines (the data has all of it)."""
     text = [_heading(period)]
     for p in read:
@@ -161,7 +161,7 @@ def _report(
         "shipped": lambda: AD.shipped(ctx.events, st, cfg, period),
         "needs": lambda: _needs(ctx, period),
         "decided": lambda: AD.decided(ctx.events, st, cfg, period, rows=max(cfg.delta.rows, 1)),
-        "health": lambda: _health(ctx),
+        "health": lambda: _health_now(ctx),
         "not_done": lambda: AD.not_done(ctx.events, st, cfg, period, now),
     }
     read = [_read(ident, build, parts) for ident, build in builders.items()]
@@ -175,7 +175,7 @@ def _report(
         "parts": read,
         "unreadable": [p["id"] for p in read if p["status"] == UNREADABLE],
         "not_shown": list(AD.NOT_SHOWN),
-        "text": _text(period, read, max(cfg.delta.data_rows, 1)),
+        "text": _laid_out(period, read, max(cfg.delta.data_rows, 1)),
     }
 
 
