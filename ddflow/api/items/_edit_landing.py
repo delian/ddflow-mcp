@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ...core import globspec as GS
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import landed as LD
@@ -66,9 +67,9 @@ def _landed_fields(repo: Path, cfg, it, spec: str, asked: Asked) -> dict[str, An
 def _landed_paths_fields(
     repo: Path, it, paths: list[str], fields: dict[str, Any], asked: Asked
 ) -> dict[str, Any] | O.Outcome:
-    """``landed_paths`` for ``--landed-paths``, verified against the item's landed range --
-    the one ``--landed`` records in the same update, or the one already on record -- or the
-    refusal. Recordable AGAIN to correct a wrong restriction (re-verified the same way),
+    """``landed_paths`` for ``--landed-paths``, verified against its landed range --
+    the one ``--landed`` records now, or the one already on record -- or the
+    refusal. Recordable AGAIN to correct a restriction (re-verified the same way),
     and cleared with an empty value (roborev: a one-way restriction poisons the
     pipeline forever)."""
     before = fields.get("landed_before") or it.landed_before
@@ -80,7 +81,7 @@ def _landed_paths_fields(
             "`ddflow update <id> --landed <sha>`, or pass both together",
             id=it.id,
         )
-    paths = [p for p in paths if p]
+    paths = GS.parse(paths)
     if not paths:
         if not it.landed_paths:
             return O.nothing("item.updated", f"{it.id} has no path restriction to clear", id=it.id)
