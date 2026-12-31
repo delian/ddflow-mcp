@@ -9,7 +9,6 @@ folders themselves says what is left."""
 from __future__ import annotations
 
 import json
-import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +24,7 @@ from . import tmproot as TR
 from .lanes import registry as REG
 from .tmpcache import TooMuch
 from .tmpleft import GONE, remove  # noqa: F401
+from .tmproot_usage import is_folder
 
 #: Folders of the temp root that are no lane's: the package caches, those on their way out, the sockets.
 _SHARED = ("cache", "s")
@@ -65,6 +65,7 @@ class Sweep:
     lanes: list[LaneLeft] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     unknown: str = ""  #: why it could not be said which lanes have ended ("" when it could)
+    failed: int = 0  #: removals that were tried and left something
     whole: bool = True  #: every folder was looked at, and measured or removed, in the time given
 
 
@@ -74,19 +75,11 @@ Live = Callable[[], Mapping[str, str]]
 def _folders(root: Path, only: str | None) -> list[Path]:
     """The folders in ``root``, or the one called ``only``."""
     try:
-        return [d for d in sorted(root.iterdir()) if only in (None, d.name) and _is_folder(d)]
+        return [d for d in sorted(root.iterdir()) if only in (None, d.name) and is_folder(d)]
     except FileNotFoundError:  # no such root
         return []
     except OSError as exc:
         raise CannotTell(f"{root} cannot be read") from exc
-
-
-def _is_folder(d: Path) -> bool:
-    """`Path.is_dir` says no when it may not ask; this raises. A link is no folder."""
-    try:
-        return stat.S_ISDIR(d.lstat().st_mode)
-    except FileNotFoundError:  # it has gone meanwhile
-        return False
 
 
 def has_folder(root: Path, name: str) -> bool:
@@ -227,6 +220,7 @@ class _Pass:
             lane.goes.append(stays)
             lane.measured = False
             lane.kept.append({"name": stays, "why": TL.NOT_REMOVED})
+            self.got.failed += 1
         else:
             self.got.removed.append(f"{folder.name}/{left.name}")
 

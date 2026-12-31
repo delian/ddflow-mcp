@@ -303,19 +303,24 @@ def _pytest_runs(
     except OSError:  # there may be a run in it: nobody can say
         return [], [Path(lane_path).name]
     for base in (e for e in entries if e.name.startswith("pytest-of-")):
-        if base.is_symlink() or not base.is_dir():
-            continue
         try:
+            if not is_folder(base):
+                continue
             children = sorted(counted(base.iterdir(), each))
+            out += [d for d in children if _RUN_DIR.fullmatch(d.name) and is_folder(d)]
         except FileNotFoundError:
             continue  # removed meanwhile (another clean): nothing left to name
         except OSError:
             unreadable.append(base.name)
-            continue
-        out += [
-            d for d in children if _RUN_DIR.fullmatch(d.name) and d.is_dir() and not d.is_symlink()
-        ]
     return out, unreadable
+
+
+def is_folder(d: Path) -> bool:
+    """A folder, and no link to one. `Path.is_dir` says no when it may not ask; this raises."""
+    try:
+        return stat.S_ISDIR(d.lstat().st_mode)
+    except FileNotFoundError:  # it has gone meanwhile
+        return False
 
 
 #: The marker a running pytest leaves in its own base temp: ``.run-<pid>``.

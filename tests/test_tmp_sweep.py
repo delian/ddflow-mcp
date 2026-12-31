@@ -553,14 +553,43 @@ def test_a_lane_whose_process_works_in_its_folder_is_live(repo):
     assert run.exists() and "works in it" in str(said.data["lanes"])
 
 
-@pytest.mark.parametrize("how", ["knob", "same folder"])
+@needs_proc
+def test_a_removal_that_failed_is_no_success(repo, monkeypatch):
+    _run(_root(repo), "old")
+    monkeypatch.setattr(TL.IFS, "rmtree_owned", lambda *_a, **_k: None)
+    said = A.cleanup(repo, tmp=True, apply=True, agent="me")
+    assert said.exit == 1 and "1 could not be removed" in said.reason
+    assert said.data["lanes"][0]["lane"] == "old"
+
+
+@needs_proc
+@pytest.mark.parametrize("which", ["lane", "base"])
+def test_a_folder_that_may_be_listed_but_not_entered_is_named(root, which):
+    """Its names can be read and nothing can be asked about them: `is_dir` then says no."""
+    base = _run(root, "old").parent
+    shut = base if which == "base" else base.parent
+    shut.chmod(0o444)
+    try:
+        try:
+            next(shut.iterdir()).lstat()
+        except PermissionError:
+            got = _sweep(root, apply=True)
+        else:
+            pytest.skip("this user may enter every folder")
+    finally:
+        shut.chmod(0o755)
+    assert "could not be read" in _whys(got) and not got.removed
+
+
+@pytest.mark.parametrize("how", ["knob", "same folder", "inside the root"])
 def test_the_system_temp_folder_is_never_swept(repo, monkeypatch, how):
     root = _root(repo)
     run = _run(root, "old")
     if how == "knob":
         monkeypatch.setenv("DDFLOW_TMP_ALLOW_SYSTEM", "true")
-    else:
-        monkeypatch.setattr(CT.fsio, "system_temp_root", lambda: root)
+    else:  # inside it: a root such as / would make the system's folder a lane's
+        system = root if how == "same folder" else root / "old"
+        monkeypatch.setattr(CT.fsio, "system_temp_root", lambda: system)
     said = A.cleanup(repo, tmp=True, apply=True, agent="me")
     assert said.exit == 2 and "system temp" in said.reason and run.exists()
 

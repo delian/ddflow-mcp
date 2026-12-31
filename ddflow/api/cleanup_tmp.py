@@ -33,7 +33,8 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
         "whole": True,
     }
     data |= {"may_go": 0, "removed_count": 0, "cut": False, "unknown": ""}
-    if TR.is_system(repo, cfg) or root.resolve() == fsio.system_temp_root().resolve():
+    # also a root that holds the system's folder (`/`): that would be taken for a lane's
+    if TR.is_system(repo, cfg) or fsio.system_temp_root().resolve().is_relative_to(root.resolve()):
         return O.nothing("cleanup.tmp", SYSTEM_NOT_OURS, **data)
     try:
         if only is not None and not SW.has_folder(root, only):
@@ -61,6 +62,9 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
     if got.unknown:
         done = f"{len(got.removed)} removed before that" if got.removed else "nothing was removed"
         return O.nothing("cleanup.tmp", f"{got.unknown}; {done}.", **data)
+    if got.failed:
+        said = f"{len(got.removed)} removed, {got.failed} could not be removed"
+        return O.failed("cleanup.tmp", f"{said} (permissions or I/O).", **data)
     if not got.lanes and not got.removed:
         return O.nothing("cleanup.tmp", f"Nothing of an ended lane is left in {root}.", **data)
     return O.ok("cleanup.tmp", **data)

@@ -18,7 +18,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
 from .tmpcache import TooMuch
-from .tmproot_usage import _pytest_runs, counted, run_in_progress, run_marks
+from .tmproot_usage import _pytest_runs, counted, is_folder, run_in_progress, run_marks
 
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
@@ -75,9 +75,8 @@ def list_lane(lane: Path, scratch: ScratchRule, each: Callable[[], None] = lambd
     try:
         for d in sorted(counted(lane.iterdir(), each)):
             to = trees if d.name.startswith(scratch.prefix) else half
-            if to is trees or _GONE_NAME.fullmatch(d.name):
-                if d.is_dir() and not d.is_symlink():
-                    to.append(d)
+            if (to is trees or _GONE_NAME.fullmatch(d.name)) and is_folder(d):
+                to.append(d)
     except FileNotFoundError:  # it has gone meanwhile
         pass
     except OSError:
