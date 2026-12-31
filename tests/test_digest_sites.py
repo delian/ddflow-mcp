@@ -114,7 +114,8 @@ def test_service_sites(text, tmp_path):
         == sha256(fd.encode("utf-8", "replace"))[:16]
     )
     assert review.diff_digest(text) == sha256(
-        review.strip_hunk_context(text).encode("utf-8", "replace")
+        # what a chunk number refers to: the diff AND where it is cut (B345c5d7bbf)
+        b"cut 2\n" + review.strip_hunk_context(text).encode("utf-8", "replace")
     )
     assert digest_of(text, "{}") == sha256(b + b"\n--json--\n" + b"{}")
     slug_digest = hashlib.sha1(text.encode()).hexdigest()[:10]
