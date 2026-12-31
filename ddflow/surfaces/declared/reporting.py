@@ -587,30 +587,36 @@ COMMANDS: tuple[Command, ...] = (
         action="digest",
         wire_shape=(["digest"], {}),
         help_group="Reading the queue",
-        summary="the operator queue: what waits on a person, as askable entries",
+        summary="what waits for the operator, oldest and most urgent first, with how to answer each",
         description=(
-            "The operator queue in one fold: every thing waiting on a person to act — "
-            "pending approval requests, questions, DECIDE tasks, proposed plans and "
-            "decisions, gate spot-checks, red main, missing credentials, stalled leases — "
-            "ranked by severity, impact and age, each with the command that answers it and "
-            "the chat route that puts it to the person. `ask=<id>` renders the one entry "
-            "alone (kind:key) as the ask to put to the person. Read-only."
+            "What waits on the operator: approvals, questions, DECIDE tasks, proposed decisions, "
+            "red main, credentials; ranked, each with its default and answer command. `ask=<id>`: "
+            "the exact question to put to them. Read-only."
         ),
         params=(
             Param(
                 "ask",
-                help="One entry id (kind:key) to render alone, as the ask to put to the person.",
+                help="One entry id (kind:key): its question for the operator.",
                 default="",
-                cli_help="one entry id (kind:key): render that entry alone",
+                cli_help="one entry id (kind:key): print the exact question to put to the operator",
+            ),
+            Param(
+                "all",
+                type="boolean",
+                help="Also what a lead can do.",
+                default=False,
+                cli_help="also list what a lead can do without the operator",
             ),
         ),
         call=lambda repo, a, agent: _api().reporting.digest_queue(
-            repo, ask=a.get("ask", "") or "", agent=agent
+            repo, ask=a.get("ask", "") or "", every=bool(a.get("all")), agent=agent
         ),
-        payload="text",
+        payload=lambda data: (
+            ("id", "entries", "input")
+            if "input" in data
+            else ("headline", "operator", "lead", "entries", "gaps", "notes")
+        ),
         render=_text,
-        prose=True,
-        prose_reason="a rendered queue meant to be put to a person as-is",
         kind="digest",
     ),
     Command(

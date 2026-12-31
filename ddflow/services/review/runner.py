@@ -60,6 +60,7 @@ from .runner_retry import (  # noqa: F401  (the names this module's callers and 
     _answered_too_few,
     _halves,
     _not_retried,
+    _retry_empty,
     _retry_truncated,
 )
 
@@ -430,6 +431,20 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             secret_patterns=secret_patterns,
             origin=res.origin,
         )
+        asked = _retry_empty(
+            rev,
+            system,
+            users,
+            first,
+            started,
+            waiting=lambda lost: progress.tick([wanted[k] - 1 for k in lost], " on retry"),
+            tree=tree,
+            tick_s=tick_s,
+            secret_patterns=secret_patterns,
+            origin=res.origin,
+        )
+        _say_retried(first, asked, wanted, _keep, progress)
+        first = asked
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
         retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
