@@ -386,3 +386,32 @@ def test_the_conflict_names_the_file_that_defined_the_table_not_one_that_only_he
     with pytest.raises(L.DropinError) as e:
         L.read_dropin_dir(tmp_path)
     assert "02.toml" in str(e.value) and "01.toml" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "says"),
+    [
+        ("lease.toml", "[lease]\nttl_s = = 1\n", "lease.toml"),
+        ("other.toml", "[lease]\nttl_s = 2\n", "other.toml"),
+        ("lease.toml", "<<<<<<< a\n[lease]\n=======\n>>>>>>> b\n", "lease.toml"),
+    ],
+    ids=["malformed", "table-twice", "conflict"],
+)
+def test_the_quick_read_of_all_files_still_names_the_one_at_fault(
+    tmp_path, layout, capsys, name, text, says
+):
+    d = tmp_path / "default.d"
+    _put(d, "agent.toml", '[agent]\nid = ""\n')
+    _put(d, "lease.toml", "[lease]\nttl_s = 1\n")
+    _put(d, name, text)
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {}
+    assert says in capsys.readouterr().err
+
+
+def test_a_key_before_any_table_is_never_taken_into_the_file_before_it(tmp_path, layout):
+    d = tmp_path / "default.d"
+    _put(d, "a.toml", "[lease]\nttl_s = 7\n")
+    _put(d, "b.toml", "heartbeat_s = 9\n")
+    layout(tmp_path / "default.toml", d)
+    assert _packaged.packaged() == {"lease": {"ttl_s": 7}, "heartbeat_s": 9}

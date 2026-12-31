@@ -1,0 +1,28 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[review]
+max_rounds = 2
+partial_min_share = 0.5
+retry_unreviewed = true
+settle_all_refuted = true
+on_exceed = "refuse"
+converge_floor = "HIGH"
+delta_default = false
+fix_round_free = true
+require_new_work = true
+combined_under_lines = 150
+risk_globs = ["*guard*", "*enforce*", "*approv*", "**/enforce/**", "**/approvals/**", "**/gates/**", "*hook*", "**/hooks/**", "lease*", "*_lease*", "*merge*"]
+triage_ignore_globs = ["tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
+doc_globs = ["docs/**", "README*", "CHANGELOG*"]
+exclude_globs = ["tests/golden/**", "*transcript*.json", "uv.lock", "*.ambr"]
+manifest_max_files = 40
+exclude_pin_files = true
+pin_evidence = true
+chunk_max_tokens = 0
+split_rounds = 2
+retry_min_answered = 0.5
+enough_reviews = 1
+degraded_cooldown_s = 3600
+priority_default = []
+gate_order = []
+failover_cooldown_s = 300
+failover_retries = 1

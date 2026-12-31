@@ -1,4 +1,4 @@
-"""The packaged `default.toml`: generated, pinned, and the lowest config layer (CE-defaults-file).
+"""The packaged `default.d/`, one file per section and gate: generated, pinned, and the lowest config layer (CE-defaults-file).
 
 `Config()` and `DEFAULT_GATES` are still the source of the values (CE-defaults-source moves
 them): this file proves the generated copy says exactly what they say, that `Config.load`
@@ -21,7 +21,7 @@ from _wait import slow_factor
 
 from ddflow.api import setup as API
 from ddflow.config import Config, _packaged
-from ddflow.config_sections._layers import PACKAGED_DEFAULTS
+from ddflow.config_sections._layers import PACKAGED_DIR, read_dropin_dir
 from ddflow.services.gates.defs import DEFAULT_GATES, GateDef
 from ddflow.views import default_toml as DT
 
@@ -38,7 +38,7 @@ def _project(tmp_path: Path) -> Path:
 
 
 def _shipped() -> dict:
-    return tomllib.loads(PACKAGED_DEFAULTS.read_text("utf-8"))
+    return read_dropin_dir(PACKAGED_DIR)
 
 
 @pytest.fixture
@@ -59,7 +59,24 @@ def packaged(monkeypatch):
 # -- the generated file ---------------------------------------------------------------
 def test_the_shipped_file_is_what_the_declarations_render():
     """Fails when a knob or a default gate changed: `ddflow pins regenerate --only default-toml`."""
-    assert PACKAGED_DEFAULTS.read_text("utf-8") == DT.render()
+    assert DT.stale() == []
+
+
+def test_the_files_joined_say_exactly_what_one_file_would():
+    """The split hides no growth: without each file's own first line the whole is the printed catalogue,
+    which grows by a new setting's line and by nothing else."""
+    printed = tomllib.loads(DT.render())
+    assert _shipped() == printed and DT.current() == DT.render()
+    bodies = [text.partition("\n")[2] for text in DT.on_disk().values()]
+    assert sum(map(len, bodies)) + len(bodies) - 1 + len(DT.HEADER) + 1 == len(DT.render())
+
+
+def test_each_section_and_each_gate_has_its_own_file():
+    names = {f"{sec}.toml" for sec in Config()._sections()} | {
+        f"gate-{g}.toml" for g in DEFAULT_GATES
+    }
+    assert {p.name for p in PACKAGED_DIR.iterdir()} == names
+    assert not (PACKAGED_DIR.parent / "default.toml").exists()
 
 
 def test_every_knob_is_in_the_file_with_its_exact_default():
@@ -78,7 +95,7 @@ def test_the_default_gates_rebuild_from_their_tables():
     """`required` is left out: `[gates].required` decides it (B4d206ede45), and `load_gates`
     would otherwise read a table that restates it as a project override."""
     gates = _shipped()["gate"]
-    assert list(gates) == list(DEFAULT_GATES)
+    assert set(gates) == set(DEFAULT_GATES)
     for gid, gate in DEFAULT_GATES.items():
         assert "required" not in gates[gid] and "id" not in gates[gid]
         built = GateDef(id=gid, required=gate.required, **gates[gid])
@@ -100,9 +117,9 @@ def test_the_standards_prompt_names_the_branch_review_base():
 
 
 def test_the_file_stays_under_the_size_limit():
-    size = PACKAGED_DEFAULTS.stat().st_size
     limit = Config().quality.default_toml_max_bytes
-    assert size < limit
+    over = [name for name, text in DT.on_disk().items() if len(text.encode()) >= limit]
+    assert over == []
 
 
 def test_the_size_limit_assert_renders_no_config_repr():
@@ -130,27 +147,43 @@ def test_the_default_toml_size_bound_has_no_zero_off_meaning():
     assert C._KNOB_CHECKS["quality.default_toml_max_bytes"](0) == "must be an integer >= 1"
 
 
-@pytest.mark.parametrize("damage", [b"\xff\xfe not utf-8", b""], ids=["bytes", "empty"])
-def test_a_damaged_file_is_stale_to_the_check_and_repaired_by_the_write(
-    tmp_path, monkeypatch, damage
+@pytest.fixture
+def generated(tmp_path, monkeypatch):
+    """A folder of the test's own that holds what the generator wrote."""
+    folder = tmp_path / "default.d"
+    monkeypatch.setattr(DT, "PACKAGED_DIR", folder)
+    assert DT.main([]) == 0
+    return folder
+
+
+@pytest.mark.parametrize("damage", [b"\xff\xfe not utf-8", b"", b"[lease]\nttl_s = 1\n", None])
+def test_a_damaged_stale_or_missing_file_is_named_by_the_check_and_repaired(
+    generated, capsys, damage
 ):
     """The repair must survive what it repairs."""
-    path = tmp_path / "default.toml"
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", path)
-    path.write_bytes(damage)
-    assert DT.main(["--check"]) == 1
+    path = generated / "lease.toml"
+    path.unlink() if damage is None else path.write_bytes(damage)
+    assert DT.main(["--check"]) == 1 and "lease.toml" in capsys.readouterr().out
     assert DT.main([]) == 0
-    assert path.read_text("utf-8") == DT.render()
+    assert DT.stale() == [] and DT.main(["--check"]) == 0
 
 
-def test_a_stale_file_is_reported_by_the_check_and_repaired_by_the_write(tmp_path, monkeypatch):
-    path = tmp_path / "default.toml"
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", path)
-    path.write_text("[lease]\nttl_s = 1\n", "utf-8")
-    assert DT.main(["--check"]) == 1
+def test_a_file_no_section_owns_is_stale_and_goes(generated, capsys):
+    """A removed section leaves its file behind on a branch: the loader would read it."""
+    (generated / "no-such-section.toml").write_text("[no-such-section]\nx = 1\n", "utf-8")
+    assert DT.main(["--check"]) == 1 and "no-such-section.toml" in capsys.readouterr().out
     assert DT.main([]) == 0
-    assert path.read_text("utf-8") == DT.render()
-    assert DT.main(["--check"]) == 0
+    assert not (generated / "no-such-section.toml").exists()
+
+
+def test_a_write_touches_only_the_files_that_changed(generated):
+    before = {p.name: p.stat().st_ino for p in generated.iterdir()}
+    (generated / "lease.toml").write_text("stale\n", "utf-8")
+    DT.write()
+    after = {p.name: p.stat().st_ino for p in generated.iterdir()}
+    assert {n for n in after if after[n] != before[n]} <= {"lease.toml"} and set(after) == set(
+        before
+    )
 
 
 # -- the lowest layer -----------------------------------------------------------------
@@ -340,7 +373,7 @@ def test_the_load_cost_stays_inside_its_budget():
 def test_configure_prints_the_packaged_file(tmp_path):
     out = API.configure(tmp_path, API.ConfigEdit(defaults=True))
     assert out.exit == 0
-    assert out.data["text"] == PACKAGED_DEFAULTS.read_text("utf-8")
+    assert out.data["text"] == DT.render()
 
 
 def _mcp_configure(repo: Path, **arguments) -> dict:
@@ -361,7 +394,7 @@ def _mcp_configure(repo: Path, **arguments) -> dict:
 def test_configure_defaults_over_mcp_returns_the_cut_packaged_file(tmp_path):
     """The packaged file (over the 20 KB result ceiling) is cut on a line boundary and its
     end names the call that prints it whole; the CLI's read stays whole."""
-    whole = PACKAGED_DEFAULTS.read_text("utf-8")
+    whole = DT.render()
     text = _mcp_configure(_project(tmp_path), defaults=True)["content"][0]["text"]
     assert text != whole  # the file is over the ceiling: the answer must be cut
     assert len(text) <= 20_000, len(
@@ -397,19 +430,20 @@ def test_mcp_defaults_refuses_what_it_would_drop(tmp_path, given):
 def test_write_is_refused_outside_the_tree_the_code_came_from(tmp_path):
     """Run from a worktree the `ddflow` on PATH is the primary's code: a write there would
     land in another agent's tree."""
-    before = PACKAGED_DEFAULTS.read_bytes()
+    before = DT.on_disk()
     out = API.configure(tmp_path, API.ConfigEdit(defaults=True, write=True))
     assert out.exit == 3
     assert "ddflow.views.default_toml" in out.reason
-    assert PACKAGED_DEFAULTS.read_bytes() == before
+    assert DT.on_disk() == before
 
 
 def test_write_is_refused_for_an_install_inside_the_repository(tmp_path, monkeypatch):
     """A `.venv` under the repository passes a path test and is still not the source."""
-    target = tmp_path / ".venv/lib/python3/site-packages/ddflow/templates/default.toml"
-    target.parent.mkdir(parents=True)
+    folder = tmp_path / ".venv/lib/python3/site-packages/ddflow/templates/default.d"
+    folder.mkdir(parents=True)
+    target = folder / "lease.toml"
     target.write_text("installed\n", "utf-8")
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", target)
+    monkeypatch.setattr(DT, "PACKAGED_DIR", folder)
     out = API.configure(tmp_path, API.ConfigEdit(defaults=True, write=True))
     assert out.exit == 3
     assert target.read_text("utf-8") == "installed\n"
@@ -451,11 +485,11 @@ def test_write_without_defaults_changes_nothing(tmp_path, argv, says, never):
 
 def test_set_beside_write_is_named_as_the_problem(tmp_path):
     """The message blames `--set`, not a missing `defaults`, and nothing is written."""
-    before = PACKAGED_DEFAULTS.read_bytes()
+    before = DT.on_disk()
     code, out, err = run_cli(_project(tmp_path), "config", "--set", "lease.ttl_s", "9", "--write")
     assert code == 1 and out == ""
     assert "--set" in err and "goes with `defaults`" not in err
-    assert PACKAGED_DEFAULTS.read_bytes() == before
+    assert DT.on_disk() == before
 
 
 def test_setting_a_key_to_the_word_defaults_is_still_a_plain_write(tmp_path):
@@ -468,11 +502,13 @@ def test_setting_a_key_to_the_word_defaults_is_still_a_plain_write(tmp_path):
 @pytest.mark.parametrize("how", ["denied", "loop"])
 def test_an_unstatable_path_reads_as_missing(tmp_path, monkeypatch, how):
     """`Path.is_file()` raises for a permission error or a symlink loop: never out of `current`."""
-    path = tmp_path / "default.toml"
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", path)
+    folder = tmp_path / "default.d"
+    monkeypatch.setattr(DT, "PACKAGED_DIR", folder)
     if how == "loop":
-        path.symlink_to(path)
+        folder.symlink_to(folder)
     else:
+        folder.mkdir()
+        (folder / "lease.toml").write_text("[lease]\n", "utf-8")
 
         def deny(self):
             raise PermissionError(13, "denied")
@@ -500,26 +536,26 @@ def test_a_bool_for_an_int_knob_is_not_called_a_non_boolean(
 
 
 def test_write_without_defaults_leaves_the_packaged_file_alone(tmp_path):
-    before = PACKAGED_DEFAULTS.read_bytes()
+    before = DT.on_disk()
     repo = _project(tmp_path)
     for argv in (("config", "--write"), ("config", "--set", "lease.ttl_s", "9", "--write")):
         assert run_cli(repo, *argv)[0] == 1
-    assert PACKAGED_DEFAULTS.read_bytes() == before
+    assert DT.on_disk() == before
 
 
-def test_a_file_that_is_not_a_regular_file_reads_as_missing_and_never_blocks(tmp_path, monkeypatch):
+def test_a_file_that_is_not_a_regular_file_reads_as_missing_and_never_blocks(generated):
     """A FIFO at the path would block a read forever."""
-    fifo = tmp_path / "default.toml"
-    os.mkfifo(fifo)
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", fifo)
-    assert DT.current() == ""
+    (generated / "lease.toml").unlink()
+    os.mkfifo(generated / "lease.toml")
+    assert "lease.toml" not in DT.on_disk() and DT.stale() == ["lease.toml"]
 
 
-def test_printing_a_missing_or_undecodable_file_fails_cleanly(tmp_path, monkeypatch):
-    path = tmp_path / "default.toml"
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", path)
+def test_printing_a_missing_or_undecodable_folder_fails_cleanly(tmp_path, monkeypatch):
+    folder = tmp_path / "default.d"
+    monkeypatch.setattr(DT, "PACKAGED_DIR", folder)
     assert API.configure(tmp_path, API.ConfigEdit(defaults=True)).exit == 1  # missing
-    path.write_bytes(b"\xff")
+    folder.mkdir()
+    (folder / "lease.toml").write_bytes(b"\xff")
     assert API.configure(tmp_path, API.ConfigEdit(defaults=True)).exit == 0  # replaced, printed
 
 
@@ -550,16 +586,32 @@ def test_key_drift_points_at_the_repair(packaged, tmp_path, capsys):
 def test_the_cli_prints_the_file_whole(tmp_path):
     code, out, _err = run_cli(_project(tmp_path), "config", "defaults")
     assert code == 0
-    assert out.rstrip("\n") == PACKAGED_DEFAULTS.read_text("utf-8").rstrip("\n")
+    assert out.rstrip("\n") == DT.render().rstrip("\n")
 
 
 def test_write_regenerates_inside_the_tree(tmp_path, monkeypatch):
-    target = tmp_path / "ddflow" / "templates" / "default.toml"
-    target.parent.mkdir(parents=True)
-    target.write_text("stale\n", "utf-8")
-    monkeypatch.setattr(DT, "PACKAGED_DEFAULTS", target)
+    folder = tmp_path / "ddflow" / "templates" / "default.d"
+    folder.mkdir(parents=True)
+    (folder / "lease.toml").write_text("stale\n", "utf-8")
+    monkeypatch.setattr(DT, "PACKAGED_DIR", folder)
     out = API.configure(tmp_path, API.ConfigEdit(defaults=True, write=True))
     assert out.exit == 0 and out.data["changed"] is True
-    assert target.read_text("utf-8") == DT.render()
+    assert DT.stale() == []
     again = API.configure(tmp_path, API.ConfigEdit(defaults=True, write=True))
     assert again.data["changed"] is False
+
+
+def test_a_drift_warning_names_the_layout_that_was_read(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "default.d"
+    folder.mkdir()
+    (folder / "lease.toml").write_text("[lease]\nno_such_knob = 1\n", "utf-8")
+    monkeypatch.setattr(_packaged, "PACKAGED_DIR", folder)
+    _packaged.packaged.cache_clear()
+    _packaged._SAID.clear()
+    try:
+        Config.load(None, env={})
+    finally:
+        _packaged.packaged.cache_clear()
+        _packaged._SAID.clear()
+    err = capsys.readouterr().err
+    assert str(folder) in err and "default.toml" not in err

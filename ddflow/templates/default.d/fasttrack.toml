@@ -1,0 +1,3 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[fasttrack]
+tiny_cold_max_source_lines = 10

@@ -1,0 +1,8 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[delta]
+since = "24h"
+sections = ""
+rows = 5
+coordinator_since = "1h"
+coordinator_lines = 60
+data_rows = 10

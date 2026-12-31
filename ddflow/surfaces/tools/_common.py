@@ -143,8 +143,8 @@ def _rule_answer(a: dict[str, Any], relations: tuple[str, ...]) -> Any:
     return _api().RuleDedupAnswer(rel, "" if rel == "new" else a[rel])
 
 
-#: `ddflow_configure` `defaults=true` prints the packaged `ddflow/templates/default.toml`,
-#: this ddflow's ~33 KB source file, past the 20 KB result ceiling (`r-surface-budget`): the
+#: `ddflow_configure` `defaults=true` prints the packaged `ddflow/templates/default.d/`,
+#: some 46 KB in all, past the 20 KB result ceiling (`r-surface-budget`): the
 #: MCP answer is cut to this many bytes on a line boundary and its end names the CLI call
 #: that prints the whole file (`ddflow config defaults` shares the read, but only the MCP
 #: result carries the byte ceiling).
@@ -152,7 +152,7 @@ CONFIGURE_DEFAULTS_MAX_BYTES = 20_000
 
 
 def _cut_defaults(text: str) -> str:
-    """The packaged `default.toml` over MCP, cut to `CONFIGURE_DEFAULTS_MAX_BYTES` on a line
+    """The packaged defaults over MCP, cut to `CONFIGURE_DEFAULTS_MAX_BYTES` on a line
     boundary, ending in how many lines were left out and the call that prints it whole."""
 
     def footer(left_out: int) -> str:

@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.rules]
+title = "Rules, lessons and memory"
+description = "Load project rules and the lessons that bear on THIS task."
+applies_to = "both"
+prompt = "Run `ddflow brief --item <id>`. It returns the project rules digest and the handful of past lessons ranked against this task's text. Do not read the whole lessons corpus; that is what the ranking is for."

@@ -26,11 +26,12 @@ LOCAL_DIR = Path(".ddflow") / "local"
 LAYERS = ("file", "local")
 
 #: The packaged defaults, the lowest layer (D-config-layer-order): shipped with the code, so
-#: no writer targets it and it is not in `LAYERS`. `views/default_toml.py` generates it.
+#: no writer targets it and it is not in `LAYERS`. The single file is read only where there is no
+#: `PACKAGED_DIR`.
 PACKAGED_DEFAULTS = Path(__file__).resolve().parent.parent / "templates" / "default.toml"
 
-#: The same defaults as a drop-in directory, one generated file per section (CFG-defaults-d-loader).
-#: The packaged layer reads this when it exists, else `PACKAGED_DEFAULTS`.
+#: The packaged defaults as they ship: one file per section and per default gate, so that a new setting
+#: touches its own section's file only. `views/default_toml.py` generates them.
 PACKAGED_DIR = Path(__file__).resolve().parent.parent / "templates" / "default.d"
 
 

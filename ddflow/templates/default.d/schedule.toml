@@ -1,0 +1,30 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[schedule]
+parallel = "auto"
+max_parallel_tasks = 4
+max_parallel_min = 2
+max_parallel_max = 8
+adapt_up_after_s = 600
+adapt_cooldown_s = 300
+signal_interval_s = 60
+signals = {enabled = ["load_per_core", "memory_pressure", "disk_pressure", "reviewer_latency_ratio", "gate_failure_rate", "gate_failure_ratio", "merge_failure_rate", "loop_findings", "independent_ready"], load_per_core = {low = 0.15, high = 0.75}, memory_pressure = {low = 0.75, high = 0.85, critical = 0.95}, disk_pressure = {low = 0.85, high = 0.9, critical = 0.97}, reviewer_latency_ratio = {low = 1.5, high = 2.0}, gate_failure_ratio = {low = 1.5, high = 2.0}}
+ready_policy = "deps_and_lease"
+docs_ignore_phase_needs = true
+cycle_policy = "error"
+unknown_dep_policy = "block"
+empty_phase = "note"
+phase_full_suite = "require"
+auto_order = "propose"
+optimizer = "greedy-v1"
+order = ["recover_first", "bugs_first", "unphased_first", "priority", "id"]
+order_pin = []
+bugs_first = true
+reserved_slots = 0
+reserved_tags = ["ddflow-gap"]
+dx_priority = 8
+bug_priority = 10
+dx_tags = ["dx"]
+dx_id_prefix = "DX-"
+blocked_after_s = 600
+resources = []
+repos = []

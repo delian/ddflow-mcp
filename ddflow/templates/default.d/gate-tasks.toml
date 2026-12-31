@@ -1,0 +1,6 @@
+# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.
+[gate.tasks]
+title = "Member tasks"
+description = "Fan-out point: every task in the phase reaches done."
+applies_to = "phase"
+prompt = "Not performed by hand. `ddflow next --phase <id>` offers the ready set; independent tasks run in parallel worktrees."

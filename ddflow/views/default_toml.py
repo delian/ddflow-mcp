@@ -1,20 +1,22 @@
-"""The packaged `default.toml`, generated from the declarations (CE-defaults-file).
+"""The packaged defaults, `templates/default.d/`, generated from the declarations (CE-defaults-file).
 
 Every knob is a field of one of `Config`'s section dataclasses and every default gate a
-`GateDef`, so the file is rendered from exactly those, in `Config`'s order. It holds values
-only: `ddflow config --explain` has what each one means. The `default-toml` pin keeps it
-current; rewrite it with
+`GateDef`, so the files are rendered from exactly those: one per section and one per gate, for a
+single file made every lane that added a setting collide (CFG-split-default-toml). They hold values
+only: `ddflow config --explain` has what each one means. The `default-toml` pin keeps them
+current; rewrite them with
 
-    uv run python -m ddflow.views.default_toml          (--check: exit 1 when it is stale)
+    uv run python -m ddflow.views.default_toml          (--check: exit 1 when one is stale)
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable
 from dataclasses import fields
 
 from ..config import Config
-from ..config_sections._layers import PACKAGED_DEFAULTS
+from ..config_sections._layers import PACKAGED_DIR, dropin_files
 from ..infra.fsio import atomic_write
 from ..infra.tomlcfg import value
 from ..services.gates.defs import DEFAULT_GATES, GateDef
@@ -25,6 +27,12 @@ HEADER = """\
 # set it in .ddflow/config.toml. Rewrite this file with `ddflow config defaults --write`.
 # What each knob means: `ddflow config --explain`.
 """
+
+#: The first line of every file.
+FILE_HEADER = "# GENERATED: do not edit. Rewrite: `ddflow config defaults --write`.\n"
+
+#: How many stale files a check names; the rest it counts.
+SHOWN = 5
 
 #: Not written for a gate: its table name is its id, and `[gates].required` decides `required`.
 _GATE_DERIVED = frozenset({"id", "required"})
@@ -43,47 +51,85 @@ def _gate_lines(gid: str, gate: GateDef) -> list[str]:
     ]
 
 
-def render() -> str:
-    """The file: every section's knobs in `Config`'s order, then the default gates."""
+def parts() -> dict[str, str]:
+    """File name -> its tables, in the order they are printed: a file per section of `Config`, then one
+    per default gate. A new setting touches its own section's file and no other."""
     cfg = Config()
-    blocks = [HEADER.rstrip("\n")]
+    out: dict[str, str] = {}
     for sec in cfg._sections():
         section = getattr(cfg, sec)
         lines = (f"{f.name} = {value(getattr(section, f.name))}" for f in fields(section))
-        blocks.append("\n".join((f"[{sec}]", *lines)))
-    blocks.extend("\n".join(_gate_lines(gid, g)) for gid, g in DEFAULT_GATES.items())
-    return "\n\n".join(blocks) + "\n"
+        out[f"{sec}.toml"] = "\n".join((f"[{sec}]", *lines))
+    out |= {f"gate-{gid}.toml": "\n".join(_gate_lines(gid, g)) for gid, g in DEFAULT_GATES.items()}
+    return out
+
+
+def _printed(bodies: Iterable[str]) -> str:
+    return "\n\n".join((HEADER.rstrip("\n"), *bodies)) + "\n"
+
+
+def render() -> str:
+    """The whole catalogue as `ddflow config defaults` prints it."""
+    return _printed(parts().values())
+
+
+def files() -> dict[str, str]:
+    """File name -> its text."""
+    return {name: f"{FILE_HEADER}{body}\n" for name, body in parts().items()}
+
+
+def on_disk() -> dict[str, str]:
+    """File name -> its text as it is, `{}` when the folder cannot be read; what is no regular file (a
+    read could block on it) counts as missing. Undecodable bytes are replaced, so a damaged file reads
+    as stale and the write that repairs it can still run."""
+    try:
+        return {
+            p.name: p.read_bytes().decode("utf-8", "replace") for p in dropin_files(PACKAGED_DIR)
+        }
+    except (OSError, RuntimeError):  # a permission error or a symlink loop: as good as missing
+        return {}
 
 
 def current() -> str:
-    """The file as it is on disk, "" when there is none (or it is not a regular file, which
-    a read could block on). Undecodable bytes are replaced, so a damaged file reads as stale
-    and the write that repairs it can still run."""
-    try:
-        if not PACKAGED_DEFAULTS.is_file():
-            return ""
-        return PACKAGED_DEFAULTS.read_bytes().decode("utf-8", "replace")
-    except OSError:  # a permission error or a symlink loop: the file is as good as missing
-        return ""
+    """What is on disk, joined as `render` joins it, "" when there is nothing."""
+    have = on_disk()
+    order = [n for n in parts() if n in have]
+    order += [n for n in have if n not in order]
+    bodies = (have[n].removeprefix(FILE_HEADER).rstrip("\n") for n in order)
+    return _printed(bodies) if have else ""
+
+
+def stale() -> list[str]:
+    """The files that are not what `files` says: changed, missing, or of no section or gate."""
+    want, have = files(), on_disk()
+    return sorted(n for n in {*want, *have} if want.get(n) != have.get(n))
 
 
 def write() -> bool:
-    """Rewrite the file when it is stale; whether it changed."""
-    text = render()
-    if current() == text:
-        return False
-    atomic_write(PACKAGED_DEFAULTS, text)
-    return True
+    """Rewrite the stale files and drop those nothing owns; whether anything changed."""
+    want, wrong = files(), stale()
+    for name in wrong:
+        path = PACKAGED_DIR / name
+        if name in want:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(path, want[name])
+        else:
+            path.unlink()
+    return bool(wrong)
 
 
 def main(argv: list[str]) -> int:
-    """Rewrite the file, or with ``--check`` exit 1 when it is not what `render` says."""
+    """Rewrite the files, or with ``--check`` exit 1 when one is not what `files` says."""
     if "--check" in argv:
-        if current() == render():
+        if not (wrong := stale()):
             return 0
-        print(f"{PACKAGED_DEFAULTS} is stale: ddflow pins regenerate --only default-toml")
+        more = f" and {len(wrong) - SHOWN} more" if len(wrong) > SHOWN else ""
+        print(
+            f"{PACKAGED_DIR} is stale at {', '.join(wrong[:SHOWN])}{more}: "
+            "ddflow pins regenerate --only default-toml"
+        )
         return 1
-    print(f"{PACKAGED_DEFAULTS}: {'rewritten' if write() else 'current'}")
+    print(f"{PACKAGED_DIR}: {'rewritten' if write() else 'current'}")
     return 0
 
 
