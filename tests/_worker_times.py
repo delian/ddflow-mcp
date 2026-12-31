@@ -23,6 +23,8 @@ END = "end of the run: "
 UNLISTED = "long tests not in long_tests.txt: "
 #: A test with a case of this many seconds belongs to the list a whole run starts with.
 LONG_S = 40.0
+#: The controller hears of a test's end this much later than its worker saw it, at most.
+HEARD_S = 1.0
 #: So many tests are named in a line.
 NAMED = 20
 _STARTED = "worker_times_started"
@@ -65,7 +67,7 @@ def end(workers: list[dict[str, float]], tests: Tests, wall: float) -> dict[str,
     done = [w["last"] for w in workers if w["last"]]
     if not done:
         return {}
-    late = {one: seconds for one, (seconds, at) in tests.items() if at > min(done)}
+    late = {one: seconds for one, (seconds, at) in tests.items() if at > min(done) + HEARD_S}
     return {
         "first_worker_done_s": min(done),
         "last_test_ended_s": max(done),

@@ -43,7 +43,7 @@ def test_the_end_of_a_run_names_the_tests_the_others_waited_for():
     """The mean time after a worker's last test does not say whether the others waited for a long
     test or everyone for the clean-up."""
     workers = [_worker(1, 2, 50, 40), _worker(1, 2, 90, 80), _worker(1, 0, 0, 0)]
-    tests = {"a.py::early": (45.0, 48.0), "a.py::t[1]": (60.0, 90.0), "a.py::t[2]": (3.0, 55.0)}
+    tests = {"a.py::its_last": (45.0, 50.2), "a.py::t[1]": (60.0, 90.0), "a.py::t[2]": (3.0, 55.0)}
     assert WT.end(workers, tests, wall=104) == {
         "first_worker_done_s": 50,
         "last_test_ended_s": 90,
