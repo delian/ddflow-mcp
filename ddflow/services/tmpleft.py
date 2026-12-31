@@ -179,10 +179,11 @@ def remove(
     left: Left,
     scratch: ScratchRule,
     each: Callable[[], None] = lambda: None,
+    last: Callable[[], str] = lambda: "",
 ) -> Left | None:
     """Remove ``left``: None when it is really gone (a removal can fail silently), else what is there now,
     under the name it has now, with why. ``each`` as in `leftovers`; what it raises leaves the run where
-    it was."""
+    it was. ``last`` is asked after the last look at a run, which can take minutes: why it stays."""
     d = left.path
     if d.parent == lane and d.name.startswith(scratch.prefix):
         _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
@@ -194,34 +195,39 @@ def remove(
             scratch.marker(d).unlink(missing_ok=True)
         return None
     if not _GONE_NAME.fullmatch(d.name):
-        gone = lane / f"{GONE}{ENTROPY.uuid4()}"
+        held, gone = (lane / f"{name}{ENTROPY.uuid4()}" for name in (HELD, GONE))
         try:
-            if stays := _taken(lane, left, gone, each):
-                return stays
+            fs.DEFAULT.replace_path(d, held)
         except FileNotFoundError:  # another clean took it
             return None
         except OSError:
             return Left(d, left.name, NOT_REMOVED)
+        if stays := _judged_held(held, left, gone, each, last):
+            return stays
         d = gone
     IFS.rmtree_owned(d)
     return Left(d, d.name, NOT_REMOVED) if _there(d) else None
 
 
-def _taken(lane: Path, left: Left, gone: Path, each: Callable[[], None]) -> Left | None:
-    """Move the run ``left`` to ``gone``, unless it is in use after all: then what stays.
+def _judged_held(
+    held: Path, left: Left, gone: Path, each: Callable[[], None], last: Callable[[], str]
+) -> Left | None:
+    """Move the run ``left``, which is at ``held``, on to ``gone``; unless it is in use after all: then what
+    stays.
 
     A look and a removal after it always leave a moment between them, and the look through a million files
-    takes minutes. So the run is first moved out of everybody's reach, in one step, and then judged:
+    takes minutes. So the run was first moved out of everybody's reach, in one step, and is judged here:
     what is seen now cannot change any more. One that has changed since the first look goes back to its
-    place. Until that is decided it is called `HELD`: whatever ends this pass, the next one judges it
-    like any run, and nothing is lost."""
-    held = lane / f"{HELD}{ENTROPY.uuid4()}"
-    fs.DEFAULT.replace_path(left.path, held)
+    place, and so does one whose lane has come to life meanwhile (``last``). Until that is decided it is
+    called `HELD`: whatever ends this pass, the next one judges it like any run, and nothing is lost."""
     try:
-        why = _why_stays(held, left, each)
+        why = _why_stays(held, left, each) or last()
         if not why:
+            each()  # these questions may have taken the rest of the time
             fs.DEFAULT.replace_path(held, gone)
             return None
+    except OSError:
+        why = NOT_REMOVED
     except BaseException:
         _put_back(held, left.path)
         raise

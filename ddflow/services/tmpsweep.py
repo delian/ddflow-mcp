@@ -231,7 +231,9 @@ class _Pass:
             return None
         try:
             self.each()  # those questions may have taken the rest of the time
-            stays = remove(self.repo, folder, left, self.scratch, self.each)
+            stays = remove(
+                self.repo, folder, left, self.scratch, self.each, lambda: self.alive(folder.name)
+            )
         except TooMuch:
             return self.later(left, lane)
         if stays is None:

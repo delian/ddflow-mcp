@@ -109,7 +109,7 @@ def test_a_lane_that_came_to_life_after_the_look_stays(root):
 
     def live() -> dict[str, str]:
         asked.append(1)
-        return {"old": "it holds a lease"} if len(asked) > 2 else {}
+        return {"old": "it holds a lease"} if len(asked) > 3 else {}  # two per removal
 
     got = _sweep(root, apply=True, live=live)
     assert not first.exists() and second.exists(), got
@@ -212,6 +212,29 @@ def test_a_pass_that_ends_during_the_last_look_puts_the_run_back(root, monkeypat
     assert (run / "deep" / "f").exists() and [p.name for p in (root / "old").iterdir()] == [
         "pytest-of-me"
     ]
+
+
+@needs_proc
+def test_a_lane_that_resumes_during_the_last_look_keeps_its_run(root, monkeypatch):
+    """That look can take minutes, so the lane is asked about once more after it."""
+    run, live = _run(root, "old", mark=None), {}
+    _at_the_last_look(monkeypatch, lambda _held: live.update(old="it holds a lease"))
+    got = _sweep(root, apply=True, live=lambda: live)
+    assert (run / "deep" / "f").exists() and not got.removed
+    assert got.lanes[0].kept == [{"name": "pytest-of-me/pytest-0", "why": "it holds a lease"}]
+
+
+@needs_proc
+def test_a_run_that_was_put_back_is_not_said_to_be_removed(root, monkeypatch):
+    """Something in it vanished at the wrong moment: that is no sign that the run has gone."""
+    run = _run(root, "old", mark=None)
+
+    def vanish(*_a) -> str:
+        raise FileNotFoundError(2, "gone")
+
+    monkeypatch.setattr(TL, "_why_stays", vanish)
+    got = _sweep(root, apply=True)
+    assert run.exists() and not got.removed and TL.NOT_REMOVED in _whys(got)
 
 
 @needs_proc
@@ -721,7 +744,7 @@ def test_a_pass_that_could_no_longer_tell_is_no_success_either(root):
 
     def live() -> dict[str, str]:
         asked.append(1)
-        if len(asked) == 3:  # once, and the next answer would be a clear one again
+        if len(asked) == 4:  # once, and the next answer would be a clear one again
             raise SW.CannotTell("the lane records cannot be read")
         return {}
 
