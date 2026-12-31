@@ -97,3 +97,9 @@ def test_the_lanes_result_carries_the_line(proj, tmp_path):
     assert res["ran_anyway_lines"], out
     assert res["ran_anyway"] == [{"error": ERROR, "bug": BUG, "count": 1}], out
     assert BUG in RS.text(res) and "cannot tell from the stream" in RS.text(res)
+
+
+def test_an_empty_error_text_matches_nothing(tmp_path):
+    """A project override with "" would count every failed call, and tell the lane to doubt all."""
+    assert RS.ran_anyway(_rows("exit 1"), {"": BUG}) == []
+    assert BUG not in OC.instructions("lane-7", "X-1", tmp_path, ran_anyway={"": BUG})

@@ -114,7 +114,7 @@ def ran_anyway(
 ) -> list[dict[str, Any]]:
     """How many tool calls of the stream failed with each ``known`` error text (a descriptor's
     ``ran_anyway_errors``: the call may still have run): counted, never judged."""
-    counts = dict.fromkeys(known, 0)
+    counts = {e: 0 for e in known if e}  # "" is in every text
     for row in events:
         fields = row.get("fields")
         if row.get("event") != "tool" or not isinstance(fields, Mapping):

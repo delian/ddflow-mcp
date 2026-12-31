@@ -198,7 +198,7 @@ def instructions(
         item=item,
         worktree=str(worktree),
         ask_wait_s=ask_wait_s,
-        ran_anyway=dict(ran_anyway or {}),
+        ran_anyway={e: b for e, b in (ran_anyway or {}).items() if e},
     )
 
 
