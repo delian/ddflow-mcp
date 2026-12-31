@@ -13,6 +13,7 @@ from which the `ci` gate's evidence takes it (`ci_marker`).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
+from .ci.failed_first import owed_files
 from .ci.tree_guards import digest
 from .gates import deferred_outcome as DO
 from .suite_judge import no_later_run
@@ -75,6 +77,8 @@ class Plan:
     reached: int = 0
     #: the reached tests over the budget that a whole-tree check of this run takes anyway
     guarded: list[str] = field(default_factory=list)
+    #: the files of failed tests no run has judged since (`_with_owed`): {} when there are none
+    owed: dict = field(default_factory=dict)
 
     def commands(self) -> list[str]:
         """The pytest commands of a selected run, in order (the selection, then the guards)."""
@@ -99,6 +103,8 @@ class Plan:
             )
             if self.deferred:
                 ev["deferred"] = True
+        if self.owed:
+            ev["after_failure"] = self.owed
         if self.first_s:
             ev["preflight_s"] = round(self.first_s, 1)
         if self.holds:
@@ -179,6 +185,36 @@ def _with_tree_checks(scope: Plan, checks, entry: str, tree: Path) -> Plan:
     scope.tree_digest = digest(scope.tree_checks) if checks else ""
     if checks:
         scope.why += f", {len(checks)} whole-tree check(s)"
+    return scope
+
+
+def _owed_here(owed: Iterable[str], tree: Path, base: str) -> tuple[list[str], list[str]]:
+    """(the files of ``owed`` to run in ``tree``, those that are gone). One that is gone cannot
+    fail; it may have been renamed, so then the test files the change holds are to run too."""
+    there = [f for f in owed if (tree / f).is_file()]
+    gone = [f for f in owed if f not in there]
+    changed = (changed_files(tree, base) or []) if gone else []
+    new = [c for c in changed if is_test_file(c) and (tree / c).is_file()]
+    return list(dict.fromkeys([*there, *new])), gone
+
+
+def _with_owed(scope: Plan, tree: Path, base: str, entry: str) -> Plan:
+    """``scope`` with every file of `owed_files`, the failed tests no run has judged since: before
+    any budget, so a rerun answers for them (B-partial-after-failure-skips-failed-tests). A file
+    that a guard or a runnable whole-tree check of this run takes is not added again. What the run
+    still cannot take is named (`left_out`): then it clears no failure."""
+    owed = owed_files()
+    if not owed or scope.scope != "selected":
+        return scope
+    here, gone = _owed_here(owed, tree, base)
+    checked = {f for c in scope.tree_checks if c.command and not c.problem for f in c.files}
+    more = [f for f in here if f not in {*scope.tests, *scope.always, *checked}]
+    if more and (cmd := run_command(entry, [*more, *scope.tests], tree)):
+        scope.tests, scope.command = [*more, *scope.tests], cmd
+        scope.cut = [t for t in scope.cut if t not in more]
+        scope.why += f", {len(more)} file(s) that hold an earlier failed test"
+        more = []
+    scope.owed = {"files": len(owed), "gone": gone[:EVIDENCE_PATHS], "left_out": more}
     return scope
 
 
@@ -276,7 +312,9 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_
         if held and whole and not any(c.problem for c in held):
             scope.holds = digest(held)
             tree_checks = [c for c in tree_checks if not c.held]
-    return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)
+    entry = tests_entry(tree)
+    scope = _with_tree_checks(scope, tree_checks, entry, tree)
+    return _with_owed(scope, tree, base, entry)
 
 
 def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_checks) -> Plan:
