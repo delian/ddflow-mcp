@@ -87,7 +87,7 @@ _DISPLAYS = ((re.compile(r"^Results \([\d.]+s\):", re.M), "pytest-sugar", "-p no
 
 
 #: pytest that was asked which tests there are: `1 test collected in 0.01s`, under `-qq` `a.py: 1`.
-_ONLY_ASKED = re.compile(r"\btests? collected\b.* in \d|^no tests collected\b|^\S+\.py: \d+$", re.M)
+_ONLY_ASKED = re.compile(r"\btests? collected\b.* in \d|^no tests collected\b|^.+\.py: \d+$", re.M)
 
 
 def judge(output: str, runner: str, *, probe: bool = False) -> tuple[dict[str, Any], str]:

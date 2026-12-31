@@ -191,8 +191,17 @@ def test_pytest_is_read_whatever_started_it(repo):
 
 def test_a_gate_that_only_asks_which_tests_there_are_claims_none_ran(repo):
     (repo / "test_y.py").write_text("def test_a(): pass\n")
+    (repo / "a b").mkdir()
+    (repo / "a b" / "test_z.py").write_text("def test_a(): pass\n")
     asked = "python -m pytest -p no:cacheprovider test_y.py"
-    for only in ("-q --collect-only", "-q --co", "-qq --co", "'--co'", "--co; echo done"):
+    for only in (
+        "-q --collect-only",
+        "-q --co",
+        "-qq --co",
+        "-qq --co 'a b/test_z.py'",
+        "'--co'",
+        "--co; echo done",
+    ):
         outcome, ev = _run(repo, f"{asked} {only}", gate="probe")
         assert outcome == "passed" and "tests" not in ev, ev.get("reason")
 
@@ -304,6 +313,34 @@ def test_a_hook_is_known_by_its_whole_name(repo):
         "      - id: other\n        entry: make test\n        files: ^pytest/\n"
     )
     assert not PC._runs_pytest(repo, ["go"]) and not PC._runs_pytest(repo, ["other"])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "entry: >-\n          env A=1\n\n          uv run pytest -qq\n",
+        "entry: >- # the tests\n          pytest -q\n",
+        "entry: 'pytest -q'\n",
+        "entry: uv\n        args: [run, pytest, -q]\n",
+        "args:\n          - pytest\n        entry: uv run\n",
+        "entry: .venv/bin/pytest tests\n",
+    ],
+)
+def test_a_hook_runs_pytest_however_its_lines_are_folded(repo, command):
+    (repo / ".pre-commit-config.yaml").write_text(
+        f"repos:\n  - repo: local\n    hooks:\n      - id: test\n        {command}"
+    )
+    assert PC._runs_pytest(repo, ["test"])
+
+
+def test_hooks_are_told_apart_by_what_they_run(repo):
+    (repo / ".pre-commit-config.yaml").write_text(
+        "repos:\n  - repo: local\n    hooks:\n"
+        '      - id: pytest\n        name: "pytest"\n        entry: pytest tests/\n'
+        "      - entry: pytest tests/unit\n        id: unit\n        name: unit tests  # quick\n"
+        "      - id: test  # not pytest\n        entry: go test ./...  # see pytest\n"
+        "        description: like pytest\n"
+    )
     assert not PC._runs_pytest(repo, ["test"])
     assert PC._runs_pytest(repo, ["pytest"]) and PC._runs_pytest(repo, ["unit tests"])
     assert not PC._runs_pytest(repo, ["unit"]), "the report says the name, not the id"
