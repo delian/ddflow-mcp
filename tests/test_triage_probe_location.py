@@ -18,3 +18,9 @@ def test_probe_naming_another_test_file_does_not_match_the_location():
     probe = "tests/test_other.py::test_asking_writes_nothing passed"
 
     assert not _probe_mentions_location(probe, {"location": LOCATION})
+
+
+def test_other_whitespace_in_a_location_keeps_its_previous_behavior():
+    probe = "dir with space/foo.py::test_name passed"
+
+    assert not _probe_mentions_location(probe, {"location": "dir with space/foo.py test_name"})

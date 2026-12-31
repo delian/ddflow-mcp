@@ -80,7 +80,7 @@ def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
     if not path:
         return True
     # A finding may cite ``path.py test_name`` instead of a pytest node id.
-    path = re.sub(r"(?<=\.py)\s+test_\w+$", "", path)
+    path = re.sub(r"^([\w./-]+\.py)\s+test_\w+$", r"\1", path)
 
     def named(name: str) -> bool:
         pattern = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
