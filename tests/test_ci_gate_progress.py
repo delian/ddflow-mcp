@@ -58,7 +58,7 @@ def test_lock_free_selected_tests_report_their_own_progress(tmp_path: Path, monk
                 SL.progress_text(cfg, "agent-a", 5, run_id="other-run"),
             )
         )
-        return CommandRun("ran", code=0, out="1 passed", elapsed_s=1.0)
+        return CommandRun("ran", code=0, out="1 passed in 0.01s", elapsed_s=1.0)
 
     monkeypatch.setattr(runner_stages.CommandRunner, "run", run)
     with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, run_id="other-run"):

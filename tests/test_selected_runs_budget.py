@@ -50,7 +50,7 @@ def ran(monkeypatch):
                 timeout_s=kw["timeout_s"],
             )
         )
-        return CommandRun("ran", command=declared.line, code=0, out="1 passed", elapsed_s=2.0)
+        return CommandRun("ran", command=declared.line, code=0, out="1 passed in 0.01s", elapsed_s=2.0)
 
     monkeypatch.setattr(CommandRunner, "run", run)
     return seen
@@ -139,7 +139,7 @@ def test_many_runs_together_stay_within_the_budget(monkeypatch):
         time.sleep(0.3)
         with lock:
             now[0] -= n
-        return CommandRun("ran", command=declared.line, code=0, out="1 passed", elapsed_s=0.3)
+        return CommandRun("ran", command=declared.line, code=0, out="1 passed in 0.01s", elapsed_s=0.3)
 
     monkeypatch.setattr(CommandRunner, "run", run)
     runs = [threading.Thread(target=_stages, args=(cfg, _scope(selected=99))) for _ in range(9)]

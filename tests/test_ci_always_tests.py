@@ -114,7 +114,7 @@ def test_a_failing_guard_is_named_in_the_checks_and_the_selection_still_passed(p
 
     pytest_stub = stubs.parent / "bin" / "pytest"  # the fixture's own shim
     pytest_stub.write_text(
-        f'#!/bin/sh\necho "$@" >> {stubs}/pytest\ncase "$*" in *ratchet*) exit 1;; esac\necho 1 passed\n'
+        f'#!/bin/sh\necho "$@" >> {stubs}/pytest\ncase "$*" in *ratchet*) exit 1;; esac\necho 1 passed in 0.01s\n'
     )
     pytest_stub.chmod(pytest_stub.stat().st_mode | stat.S_IXUSR)
     _write(project, {"tests/test_constants_ratchet.py": PASSING})

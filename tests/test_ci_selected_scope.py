@@ -43,9 +43,9 @@ def stubs(tmp_path, monkeypatch):
             f"echo \"SKIP=$SKIP\" >> {log}/precommit\necho 'ruff check....Passed'\n"
             # a full run must report its test hook (a hook skipped for want of a test file is
             # unavailable, B717b798547): the stub reports it unless SKIP names it
-            "case \",$SKIP,\" in *,tests,*) ;; *) printf 'tests....Passed\\n- hook id: tests\\n\\n1 passed\\n' ;; esac\n",
+            "case \",$SKIP,\" in *,tests,*) ;; *) printf 'tests....Passed\\n- hook id: tests\\n\\n1 passed in 0.01s\\n' ;; esac\n",
         ),
-        ("pytest", f'echo "$@" >> {log}/pytest\necho 1 passed\n'),
+        ("pytest", f'echo "$@" >> {log}/pytest\necho 1 passed in 0.01s\n'),
     ):
         f = bin_dir / name
         f.write_text("#!/bin/sh\n" + body)

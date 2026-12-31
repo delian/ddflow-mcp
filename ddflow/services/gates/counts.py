@@ -6,6 +6,7 @@ command runner; which runner a project uses is read by `testrunner` (its config 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,14 @@ from ..testrunner.pyproject import uses_pytest
 from .deferred_outcome import settle_deferred
 from .defs import GateDef
 
+#: pytest asked for the ids only.
+_COLLECTS = re.compile(r"(?:^|\s)--(?:co|collect-only)(?:\s|$)")
+
 
 def _test_runner(gdef: GateDef, cfg: Any, cwd: Path) -> str:
     """What the gate's command runs its tests with, for `tally.judge`: "pytest", "other", "" for a
     gate that need not run any: a `ci` run judges its own stages, a probe only asks for the ids."""
-    if gdef.id == "ci" or (gdef.id != "unit_tests" and "--collect-only" in gdef.command):
+    if gdef.id == "ci" or (gdef.id != "unit_tests" and _COLLECTS.search(gdef.command)):
         return ""
     runner = resolve(gdef.command, cfg, cwd)
     if runner is PYTEST or (gdef.id == "unit_tests" and runner is None and uses_pytest(cwd)):

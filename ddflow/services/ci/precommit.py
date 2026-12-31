@@ -39,6 +39,8 @@ def resolve_command(repo: Path, cfg: Config) -> tuple[str, str]:
 _REPO_START = re.compile(r"^\s*-\s+repo:")
 _HOOKS_KEY = re.compile(r"^(?P<ind>\s*)hooks:\s*(#.*)?$")
 _HOOK_ID = re.compile(r"^\s*(?:-\s+)?id:\s*[\"']?(?P<id>[^\s\"'#]+)")
+_HOOK_NAME = re.compile(r"^\s*(?:-\s+)?name:\s*(?P<q>[\"']?)(?P<name>.+?)(?P=q)\s*(?:(?<=\s)#.*)?$")
+_HOOK_TITLE = re.compile(r"^\s*(?:-\s+)?(?:name|id|description|#)")
 _FAIL_LANGUAGE = re.compile(r"^\s*(?:-\s+)?language:\s*[\"']?fail[\"']?\s*(#.*)?$")
 _LIST_ITEM = re.compile(r"^\s*-\s*[\"']?(?P<v>[\w-]+)[\"']?\s*(#.*)?$")
 #: The names pre-commit gives the pre-push stage (the old and the new).
@@ -233,8 +235,12 @@ def _runs_pytest(tree: Path, names: list[str]) -> bool:
         lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
-    hooks = ["\n".join(body) for body in _hook_blocks(lines)]
-    return any("pytest" in hook and any(name in hook for name in names) for hook in hooks)
+    for body in _hook_blocks(lines):
+        name = next((m["name"] for ln in body if (m := _HOOK_NAME.match(ln))), "")
+        called = name or next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
+        if called in names and any("pytest" in ln and not _HOOK_TITLE.match(ln) for ln in body):
+            return True
+    return False
 
 
 def _loud_hook_ids(config: Path) -> frozenset[str]:

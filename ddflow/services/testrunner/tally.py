@@ -26,8 +26,7 @@ _ALL = 100  # per cent
 _SUMMARY = re.compile(
     r"^(?:=+ )?(\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?)\b.*)"
 )
-#: What ends such a line: the time, or nothing but counts before it.
-_TIMED = re.compile(r" in \d[\d.]*s\b|^\d+ [a-z]+(?:, \d+ [a-z]+)*$")
+_TIMED = re.compile(r" in \d[\d.]*s\b")  # pytest always ends it so
 
 
 def tally(output: str) -> dict[str, Any]:

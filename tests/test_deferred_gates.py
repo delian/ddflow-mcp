@@ -38,7 +38,7 @@ repos:
 def stubs(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in (("pre-commit", "exit 0\n"), ("pytest", "echo 1 passed\n")):
+    for name, body in (("pre-commit", "exit 0\n"), ("pytest", "echo 1 passed in 0.01s\n")):
         f = bin_dir / name
         f.write_text("#!/bin/sh\n" + body)
         f.chmod(f.stat().st_mode | stat.S_IXUSR)

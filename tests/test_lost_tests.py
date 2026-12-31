@@ -11,6 +11,7 @@ from test_ci_selected_scope import _branch, project, stubs  # noqa: F401 - fixtu
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import gates as G
+from ddflow.services.ci import precommit as PC
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
 from ddflow.services.gates import status_notes as SN
@@ -36,8 +37,8 @@ LOST = f"{CRASH}{' ' * 73}[ 83%]\n5 passed, 1 warning in 1.44s\n"
         ("..   [ 99%]\n41999 passed in 9s\n", {"counted": 41999, "counted_percent": 99}),
         (GOOD + "\n$ pytest b\n....    [100%]\n4 passed in 1s\n", {"counted": 10, "collected": 10}),
         ("3 passed in 1s\n", {"counted": 3}),
-        ("3 passed, 1 skipped\n", {"counted": 4}),
-        ("3 passed the check\n", {}),
+        ("3 passed, 1 skipped\n", {}),  # pytest ends its summary with the time: a test's own print
+        ("....   [ 66%]\n3 passed\n", {"counted_percent": 66}),
         ("1 passed, 2 deselected in 1s\n", {"counted": 1}),
         ("no tests ran in 0.01s\n", {}),
         ("....    [ 66%]\n", {"counted_percent": 66}),  # `-qq` prints no summary
@@ -190,8 +191,9 @@ def test_pytest_is_read_whatever_started_it(repo):
 
 def test_a_gate_that_only_asks_which_tests_there_are_claims_none_ran(repo):
     (repo / "test_y.py").write_text("def test_a(): pass\n")
-    outcome, ev = _run(repo, "python -m pytest -q --collect-only test_y.py", gate="probe")
-    assert outcome == "passed" and "tests" not in ev
+    for only in ("--collect-only", "--co"):
+        outcome, ev = _run(repo, f"python -m pytest -q {only} test_y.py", gate="probe")
+        assert outcome == "passed" and "tests" not in ev
 
 
 def test_a_gate_that_runs_no_tests_says_nothing_of_them(repo):
@@ -287,6 +289,19 @@ def test_what_ran_the_tests_of_a_ci_stage(repo, command, output, shown, entry, r
     )
     ran = CommandRun("ran", code=0, out=output)
     assert RS._tests_of(command, ran, Config.load(repo), repo, shown=shown) == runner
+
+
+def test_a_hook_is_known_by_its_whole_name(repo):
+    """`test` ran go; the hook `pytest` beside it was left out of this run."""
+    (repo / ".pre-commit-config.yaml").write_text(
+        "repos:\n  - repo: local\n    hooks:\n"
+        "      - id: test\n        entry: go test ./...\n"
+        '      - id: pytest\n        name: "pytest"\n        entry: pytest tests/\n'
+        "      - entry: pytest tests/unit\n        id: unit\n        name: unit tests  # quick\n"
+    )
+    assert not PC._runs_pytest(repo, ["test"])
+    assert PC._runs_pytest(repo, ["pytest"]) and PC._runs_pytest(repo, ["unit tests"])
+    assert not PC._runs_pytest(repo, ["unit"]), "the report says the name, not the id"
 
 
 def test_tests_behind_a_hook_that_hides_them_are_said_not_to_be_counted():
