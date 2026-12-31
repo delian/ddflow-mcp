@@ -175,6 +175,12 @@ def test_a_file_no_section_owns_is_stale_and_goes(generated, capsys):
     assert not (generated / "no-such-section.toml").exists()
 
 
+def test_a_leftover_of_another_kind_is_stale_and_goes(generated, capsys):
+    (generated / "lease.toml.orig").write_text("old\n", "utf-8")
+    assert DT.main(["--check"]) == 1 and "lease.toml.orig" in capsys.readouterr().out
+    assert DT.main([]) == 0 and DT.stale() == []
+
+
 def test_one_unreadable_file_hides_no_other(generated, monkeypatch):
     extra = generated / "no-such-section.toml"
     extra.write_text("[no-such-section]\n", "utf-8")
@@ -191,10 +197,11 @@ def test_one_unreadable_file_hides_no_other(generated, monkeypatch):
 
 
 def test_a_write_touches_only_the_files_that_changed(generated):
-    before = {p.name: p.stat().st_ino for p in generated.iterdir()}
-    (generated / "lease.toml").write_text("stale\n", "utf-8")
+    before = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in generated.iterdir()}
+    lease = generated / "lease.toml"
+    lease.write_text("stale\n", "utf-8")
     DT.write()
-    after = {p.name: p.stat().st_ino for p in generated.iterdir()}
+    after = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns) for p in generated.iterdir()}
     assert {n for n in after if after[n] != before[n]} == {"lease.toml"} and set(after) == set(
         before
     )

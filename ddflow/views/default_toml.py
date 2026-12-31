@@ -107,10 +107,18 @@ def current() -> str:
     return _printed(bodies) if have else ""
 
 
+def _leftovers() -> set[str]:
+    """What lies in the folder and is no `*.toml` file: nothing reads it."""
+    try:
+        return {p.name for p in PACKAGED_DIR.iterdir()} - set(on_disk())
+    except (OSError, RuntimeError):
+        return set()
+
+
 def stale() -> list[str]:
     """The files that are not what `files` says: changed, missing, or of no section or gate."""
     want, have = files(), on_disk()
-    return sorted(n for n in {*want, *have} if want.get(n) != have.get(n))
+    return sorted({n for n in {*want, *have} if want.get(n) != have.get(n)} | _leftovers())
 
 
 def write() -> bool:

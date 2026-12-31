@@ -111,6 +111,10 @@ _SEP = re.compile(r"^=======\r?$", re.MULTILINE)
 _THEIRS = re.compile(r"^>>>>>>> ", re.MULTILINE)
 
 
+#: What opens and closes a string that may run over lines.
+_MULTILINE = ('"' * 3, "'" * 3)
+
+
 def has_conflict_markers(text: str) -> bool:
     """Whether ``text`` holds a git conflict: the opening, separator and closing lines all
     present (one marker-like line alone, e.g. quoted in prose, is not a conflict)."""
@@ -262,35 +266,25 @@ def dropin_files(directory: Path) -> list[Path]:
 
 def read_joined(found: list[Path]) -> dict[str, Any]:
     """The tables of ``found`` parsed as ONE text: every command loads them, and a parser started once
-    per file took twice as long. `{}` when that would not surely read as file by file (a file that does
-    not begin with a table or whose table is not in the result, conflict markers, a table in two files,
-    a file that cannot be read, bad TOML): `read_dropin_dir` then reads them one at a time and names the file at fault."""
+    per file took twice as long. `{}` when that would not surely read as file by file: a file that
+    cannot be read or does not begin with a table, one with a multi-line string (left open, it would
+    swallow the file after it), conflict markers, a table in two files, bad TOML. `read_dropin_dir`
+    then reads them one at a time and names the file at fault."""
     try:
         texts = [_layer_text(p).lstrip() for p in found]
     except (OSError, ValueError):  # unreadable, or no UTF-8
         return {}
-    tables = []
     for text in texts:
-        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "").strip()
-        if not (first.startswith("[") and first.endswith("]")):
+        first = next((ln for ln in text.splitlines() if ln and not ln.startswith("#")), "")
+        if not first.startswith("["):
             return {}
-        tables.append(first.strip("[]").split("."))
     whole = "\n".join(texts)
-    if has_conflict_markers(whole):
+    if any(q in whole for q in _MULTILINE) or has_conflict_markers(whole):
         return {}
     try:
-        read = TomlLibIo().loads(whole)
+        return TomlLibIo().loads(whole)
     except ValueError:
         return {}
-    return read if all(_holds(read, path) for path in tables) else {}
-
-
-def _holds(read: dict[str, Any], path: list[str]) -> bool:
-    """Whether the table ``path`` is there: a string left open in one file would swallow the next."""
-    at: Any = read
-    for name in path:
-        at = at.get(name) if isinstance(at, dict) else None
-    return isinstance(at, dict)
 
 
 def read_dropin_dir(directory: Path, *, same_table: str = "error") -> dict[str, Any]:
