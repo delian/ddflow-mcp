@@ -303,7 +303,12 @@ def test_a_digest_that_begins_a_second_later_is_not_a_disagreement():
     assert not agree(body("2026-12-30T17:35:29Z"), body(early), 2), "further apart than the calls"
     assert not agree(body(late), body(early, n=2), 0.4), "another field"
     # written in another way, it is another answer: a number, a finer text, no time at all
-    for other in (1798652126, "2026-12-30T17:35:26.100Z", "2026-12-30 17:35:26Z", "soon", None):
+    finer, spaced, no_date = (
+        "2026-12-30T17:35:26.1Z",
+        "2026-12-30 17:35:26Z",
+        "2026-13-40T25:61:61Z",
+    )
+    for other in (1798652126, finer, spaced, no_date, "soon", None):
         assert not agree(body(late), body(other), 0.4) and not agree(body(other), body(early), 0.4)
 
 

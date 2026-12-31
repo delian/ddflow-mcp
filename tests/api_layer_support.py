@@ -120,7 +120,8 @@ def _whole_seconds(value) -> int | None:
     """A clock reading as whole epoch seconds, a number or text to the second; None for else."""
     if type(value) is int:
         return value
-    return int(epoch(value)) if type(value) is str and _ISO_SECOND.fullmatch(value) else None
+    text = type(value) is str and _ISO_SECOND.fullmatch(value)
+    return int(epoch(value, default=0.0)) or None if text else None  # 0: no such date
 
 
 def _clock_pair(ours, theirs, key, bound):
