@@ -253,6 +253,28 @@ def test_a_later_whole_run_that_holds_the_item_proves_an_older_partial_ci(proj, 
     assert row["not_proven"] == {} and row["proven_by_main"] == "feedbeef0000"
 
 
+def test_a_whole_run_from_before_an_unproven_check_does_not_call_the_item_proven(proj, at):
+    cfg = away_cfg()
+    opened(proj, cfg, at, hours=8)
+    log = EventLog(proj, "bot")
+    _task(proj, "NEWER")
+    log.append("gate.passed", "NEWER", {"gate": "ci", "by": "bot", "evidence": SETTLED})
+    at[0] += timedelta(minutes=1)
+    _ends(log, "NEWER", "unit_tests", "partial", {})
+    row = _part(_report(proj, cfg, at), "shipped")["data"]["items"][0]
+    assert row["not_proven"] == {"unit_tests": "partial"} and row["proven_by_main"] == ""
+
+
+def test_an_item_completed_reopened_and_given_up_does_not_read_as_completed(proj, at):
+    cfg = _night(proj, at)
+    log = EventLog(proj, "bot")
+    at[0] += timedelta(minutes=5)
+    log.append("item.reopened", "DONE", {"reason": "it broke"})
+    log.append("item.abandoned", "DONE", {"reason": "not wanted"})
+    items = _part(_report(proj, cfg, at), "shipped")["data"]["items"]
+    assert items[0]["how"] == "completed, then abandoned"
+
+
 def test_an_item_that_was_reopened_is_not_done(proj, at):
     cfg = _night(proj, at)
     at[0] += timedelta(minutes=5)
@@ -283,8 +305,11 @@ def test_a_rules_cap_is_shown_against_its_uses_for_one_item(proj, at):
         "r",
         "claim_unavailable",
     )
+    for target in ("ci", "critic"):  # another target is another use
+        canon = Canon(verb="claim.force", agent="b", item="LEFT", target=target, state="x")
+        PO._approved(log, cfg, canon, "r", "claim_unavailable")
     rules = _part(_report(proj, cfg, at), "summary")["data"]["rules"]
-    assert rules["claim_unavailable"] == {"used": 2, "most_for_one": 1, "cap": 9}
+    assert rules["claim_unavailable"] == {"used": 4, "most_for_one": 1, "cap": 9}
 
 
 def test_a_report_as_of_an_earlier_time_knows_no_later_end(proj, at):

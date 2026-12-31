@@ -17,7 +17,7 @@ from ...config import Config
 from ...core import clock
 from ...core.events import Event
 from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, asks_of, status
-from ...core.model import Item, State
+from ...core.model import DONE, Item, State
 from ...core.records.gates import COVERAGE_GAP_OUTCOMES, GateOutcome
 from ...core.records.items import WORK_KINDS
 from .. import logblobs as LB
@@ -216,7 +216,15 @@ def checks_of(it: Item | None) -> Checks:
             waits.append(name)
         else:
             nothing[name] = rec.outcome
-    return Checks(nothing, waits, commit)
+    # a run from before a test gate that still proves nothing did not prove the item
+    return Checks(nothing, waits, "" if set(TEST_GATES) & {*nothing, *waits} else commit)
+
+
+def _how(it: Item | None) -> str:
+    """How the completion of ``it`` stands today."""
+    if it is None or it.state == DONE:
+        return "completed"
+    return "completed, then abandoned" if it.terminal else "completed, open again"
 
 
 def shipped(events: Sequence[Event], state: State, cfg: Config, period: Period) -> Part:
@@ -233,14 +241,7 @@ def shipped(events: Sequence[Event], state: State, cfg: Config, period: Period) 
         it = state.items.get(iid)
         if it is not None and it.kind not in WORK_KINDS and it.kind != "phase":
             continue
-        again = it is not None and iid in done and not it.terminal
-        how = (
-            "completed, open again"
-            if again
-            else "completed"
-            if iid in done
-            else "merged, not completed"
-        )
+        how = _how(it) if iid in done else "merged, not completed"
         title = clip(it.title, cfg) if it else ""
         checks = checks_of(it)
         rows.append({"id": iid, "title": title, "how": how, **checks.as_dict()})
