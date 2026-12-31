@@ -32,8 +32,8 @@ FLOOR = 0.25
 _WORD = re.compile(r"[a-z][a-z_-]*")
 
 _HEAD = (
-    "ddflow: {n} refusal(s) of this run are settled by no record of yours. Settle each before you "
-    "end; the closing report lists what stays open."
+    "ddflow: {n} refusal(s) or draft(s) of this run are settled by no record of yours. Settle each "
+    "before you end; the closing report lists what stays open."
 )
 _NOTE = "  {me} session note --text '{rid}: <why the refusal was right>'"
 _TAIL = (
@@ -57,10 +57,14 @@ def _likeliest(
     store.ensure(log)
     with SC.matcher(store) as matcher:
         for r in rows:
-            few = len(r.reason.split()) < RO.WORDS and not r.guarded
+            few = len(r.reason.split()) < RO.WORDS and not (r.guarded or r.draft)
             floor = cfg.dedupe.show_floor if few else FLOOR
             dedupe = replace(cfg.dedupe, on_match="ask", kinds=["bug"], show_floor=floor)
-            about = r.command if r.guarded else f"{_words(r.command)} was refused: {r.reason}"
+            about = (
+                r.command
+                if r.guarded or r.draft
+                else f"{_words(r.command)} was refused: {r.reason}"
+            )
             record = {"kind": "bug", "title": about, "body": ""}
             found = SIM.assess(matcher, record, replace(cfg, dedupe=dedupe))
             bugs = ((c.id, c.score) for c in found.candidates if c.kind == "bug")
@@ -95,7 +99,9 @@ def _one(r: RO.Refused, bug: str, alike: float, st: State, me: str) -> str:
     else:
         likely, answer = "no open bug reads like it", "--new"
     why = r.reason.strip(" :")[:_CUT]
-    summary = shlex.quote(f"{r.id}: {_verb(r.command)} was refused: {why}")
+    said = r.command if r.draft else f"{_verb(r.command)} was refused: {why}"
+    summary = shlex.quote(f"{r.id}: {said}")
+    text = f"{'a bug you drafted and not filed: ' if r.draft else ''}{text}"
     return f"- {r.id} {text}\n  {likely}\n  {me} bug found {answer} --summary {summary}"
 
 

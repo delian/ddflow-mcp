@@ -17,32 +17,26 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Config
-from ..core.clock import now_iso
 from ..infra.fsio import repo_rel
 from ..services import identity as ID
 from ..services import refusals as RF
-from ..services.redact_report import redactor
-from ..services.refusals import FAILED, REFUSED
+from ..services.refusals import FAILED, REFUSED, reason_in
 from ..services.session_note_report import SOFT_ERRORS
 
-#: The most characters of a command and of a reason that are kept.
-CHARS = 400
 #: The commands with which a lane ends an item or itself.
 ENDINGS = frozenset({"stop", "session end", "complete"})
 #: A command with one of these words shows something: its exit 1 is the answer "no".
 SHOWS = frozenset({"show", "list", "status", "search", "log", "why", "similar", "recall", "report"})
 #: Options with which any command only looks.
 LOOKS = frozenset({"--check", "--dry-run", "check=true", "dry_run=true"})
-#: How a line begins that ddflow prints beside the reason of a refusal, never as one.
-_ASIDE = re.compile(r"\s*(?:(?:NOTE|RECALL|ddflow: warning):|ddflow: waiting for the events lock)")
 _FILED = re.compile(r"\bapproval Q\w+ requested for\b")
 
 __all__ = [
-    "CHARS",
     "ENDINGS",
     "FAILED",
     "REFUSED",
     "at_the_end",
+    "draft",
     "edit",
     "keep",
     "note",
@@ -64,11 +58,6 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
     with contextlib.suppress(Exception):  # an error of the search index has a class of its own
         return import_module("ddflow.api.refusal_ask").ask(root, agent)
     return ""
-
-
-def reason_in(said: str) -> str:
-    """What is said without the lines ddflow prints beside a reason, "" when that was all."""
-    return " ".join(" ".join(x for x in said.splitlines() if not _ASIDE.match(x)).split())
 
 
 def _answered(command: str, reason: str, outcome: str) -> bool:
@@ -106,19 +95,14 @@ def note(
             return
         cfg = Config.load(root)
         name = agent if isinstance(agent, str) else agent().id
-        clean = redactor("log", cfg)
-        said = clean.text(reason).text
-        RF.store(root).add(
-            RF.Refusal(
-                now_iso(),
-                name or ID.resolve(root, cfg, "").id,
-                " ".join(clean.text(command).text.split())[:CHARS],
-                (reason_in(said) or " ".join(said.split()))[:CHARS],
-                outcome,
-            )
-        )
+        RF.keep(root, cfg, name or ID.resolve(root, cfg, "").id, command, reason, outcome)
     except SOFT_ERRORS:  # best effort, as the kept final report
         return
+
+
+def draft(repo: Path, agent: str, summary: str) -> None:
+    """``agent`` checked a bug for duplicates and has not filed it (yet)."""
+    note(repo, agent, summary, "", RF.DRAFTED, ran=False)
 
 
 def edit(repo: Path, who: Callable[[], Any], call: Any, result: Any, dry_run: bool) -> Any:
