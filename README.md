@@ -535,7 +535,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=8f3b50a0fa33 -->
+<!-- ddflow:begin README/commands sha=e342251bd754 -->
 <details><summary>All 131 commands</summary>
 
 | Command | What it does |
@@ -654,7 +654,7 @@ needs a line written by hand here.
 | `ddflow perf` | perf of the host (fingerprint, measuring wrapper) and the perf report (window, filters, format) |
 | `ddflow probe` | would an item's branch merge clean with main or a peer? (exit 1 = conflict, 2 = could not tell) |
 | `ddflow procs` | processes ddflow started, their orphans; stop the orphans on request |
-| `ddflow digest` | the operator queue: what waits on a person, as askable entries |
+| `ddflow digest` | what waits for the operator, oldest and most urgent first, with how to answer each |
 | `ddflow resources` | host capacity now: cpu, memory, pressure, disk, inodes, pids (null = unknown) |
 | `ddflow roadmap` | see `ddflow roadmap --help` |
 | `ddflow scan` | personal-data and payment-card scan: staged change, a range, or files (masked findings) |
@@ -807,7 +807,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=a102ff90a6af -->
+<!-- ddflow:begin README/tools sha=293ae93d1175 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -896,7 +896,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_stop` | standard | Run before ending for ANY reason: tokens running out, compaction, end of turn, a person's stop. |
 | Doing the work | `ddflow_unblock` | standard | Release a BLOCKED item -- and every blocked item beneath it -- back into the queue, so `next` can offer them… |
 | Doing the work | `ddflow_wait` | core | Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. |
-| Doing the work | `ddflow_away` | all | Operator's away window. |
+| Doing the work | `ddflow_away` | all | Let agents act unasked while the operator is away: plan, open, end it. |
 | Doing the work | `ddflow_checkpoint` | standard | Commit .ddflow/events (and the blobs they name) and nothing else, without finishing an item. |
 | Doing the work | `ddflow_dispatch` | all | Return the bounded, actor-neutral dispatch@2 action stream: recover, complete, resume, verify… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
@@ -994,7 +994,7 @@ drift. The groups are the ones `ddflow help` prints.
 | When something is wrong | `ddflow_upgrade` | all | What upgrading to the running ddflow would change, by category; operator-set values need `confirm`. |
 | When something is wrong | `ddflow_kill` | all | Hard end of this ddflow MCP server: the process dies after the call is answered and your client respawns it… |
 | When something is wrong | `ddflow_restart` | all | Reload this ddflow MCP server's code and re-bind its tools WITHOUT an agent restart: over MCP the server… |
-| Reading the queue | `ddflow_digest` | all | The operator queue in one fold: every thing waiting on a person to act — pending approval requests… |
+| Reading the queue | `ddflow_digest` | all | What waits on the operator: approvals, questions, DECIDE tasks, proposed decisions, red main, credentials… |
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
 | Reading the queue | `ddflow_changes` | all | Records changed since you last looked, including milestones and exits for lanes you started. |
 | Reading the queue | `ddflow_coordinator_report` | all | The hourly check in under 60 lines: lanes, main, approvals, running gates, new bugs, merges. |

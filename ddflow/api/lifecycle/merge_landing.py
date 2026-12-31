@@ -169,8 +169,8 @@ def _kept_reason(kept: str, landed_note: str, back_failed: list[str]) -> str:
 
 
 def _say_awaiting(say, item: str, gates) -> None:
-    """Say which required gates the landing left unsettled (`[merge].require_gates`)."""
-    if gates.unmet:
+    """Say which gates the landing left unsettled (`[merge].require_gates`)."""
+    if gates.open:
         say(MF.warning(item, gates))
 
 

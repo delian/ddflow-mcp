@@ -24,7 +24,8 @@ CAP_BYTES = 2_000_000
 LOCK_WAIT_S = 1.0
 #: "refused" by a rule (exit 3, a usage error, a blocked edit), or "failed": the call was not
 #: accepted (exit 1 with no result, a missing argument or an unknown id).
-REFUSED, FAILED = "refused", "failed"
+#: "drafted": a bug that was only checked for duplicates, kept until one is filed.
+REFUSED, FAILED, DRAFTED = "refused", "failed", "drafted"
 
 
 @dataclass(frozen=True)

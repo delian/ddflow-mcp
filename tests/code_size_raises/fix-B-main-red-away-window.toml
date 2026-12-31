@@ -1,0 +1,2 @@
+bytes = 511
+reason = "Two imports are deferred so that gate status stays inside its import budget, each with its reason"

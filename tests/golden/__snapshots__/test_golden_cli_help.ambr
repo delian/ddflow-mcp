@@ -1280,11 +1280,12 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK]
+  usage: ddflow digest [-h] [--ask ASK] [--all]
   
   options:
     -h, --help  show this help message and exit
-    --ask ASK   one entry id (kind:key): render that entry alone
+    --ask ASK   one entry id (kind:key): print the exact question to put to the operator
+    --all       also list what a lead can do without the operator
   
   '''
 # ---
@@ -2487,8 +2488,9 @@
     --allow-dirty
     --allow-empty        land a branch with no commits ahead of its target (refused by default: it
                          would record the item merged with nothing landed)
-    --force              with [merge].require_gates = refuse: land although required gates are
-                         unsettled (recorded as merge.forced). An agent also passes --approval
+    --force              land although unit_tests failed or a check has no result, or gates are
+                         unsettled that [merge].require_gates holds (recorded as merge.forced). An
+                         agent also passes --approval
     --approval APPROVAL  an agent: 'request' files an approval request for forcing this merge (the
                          operator answers in chat), then the approval id
     --branch BRANCH      for an item claimed without a worktree: the branch to land (default: the
@@ -5363,7 +5365,8 @@
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
       procs               processes ddflow started, their orphans; stop the orphans on request
-      digest              the operator queue: what waits on a person, as askable entries
+      digest              what waits for the operator, oldest and most urgent first, with how to
+                          answer each
       resources           host capacity now: cpu, memory, pressure, disk, inodes, pids (null =
                           unknown)
       scan                personal-data and payment-card scan: staged change, a range, or files

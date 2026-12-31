@@ -498,10 +498,21 @@ def session_redact(
     return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
 
 
+def _own_globs(log: Any, st: Any) -> list[str]:
+    """The globs of the items the caller claimed since its last session started, or of its last
+    item when it opened none: the files that can be its own."""
+    mine = [e for e in log.read_all() if e.agent == log.agent_id]
+    since = max((e.ts for e in mine if e.kind == "session.started"), default="")
+    claims = [e for e in mine if e.kind == "lease.acquired"]
+    claims = [e for e in claims if e.ts >= since] if since else claims[-1:]
+    items = (st.items.get(rid) for rid in dict.fromkeys(e.subject for e in claims))
+    return [glob for it in items if it is not None for glob in it.globs]
+
+
 def session_end(repo: Path, session: str = "", *, summary: str = "", agent: str = "") -> O.Outcome:
     """End ``session``, or without an id the caller's open one, then commit the event log and name
-    any other dirty file. A caller with no open session still gets the rest (``session`` is "")."""
-    log, cfg, _st = _load(repo, agent)
+    any dirty file of its own items. A caller with no open session still gets the rest (``session`` is "")."""
+    log, cfg, st = _load(repo, agent)
     try:
         with (
             log_view(),
@@ -518,7 +529,7 @@ def session_end(repo: Path, session: str = "", *, summary: str = "", agent: str 
         "session.ended",
         session=session,
         self_assessment=assessed.data,
-        **EC.end_of_run(log, cfg, "stop", "stop"),
+        **EC.end_of_run(log, cfg, "stop", "stop", own=_own_globs(log, st)),
     )
 
 

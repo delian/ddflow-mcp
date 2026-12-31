@@ -4013,8 +4013,7 @@
  "ddflow_digest": {
   "command": "digest",
   "schema": "digest@1",
-  "shape": "text",
-  "payload": "text",
+  "shape": "dynamic",
   "output_schema": null,
   "array_schema": null
  },

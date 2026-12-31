@@ -304,6 +304,132 @@ def test_nothing_is_folded_or_searched_when_nothing_is_open(repo, monkeypatch):
     assert ASK.ask(repo, LANE) == ""
 
 
+# -- a question answered "no" is no refusal -------------------------------------
+
+
+FILED = "refusing: approval Q12ab34cd requested for 'merge.force' (T2): the operator approves it"
+
+
+@pytest.mark.parametrize(
+    "command, reason, outcome",
+    [
+        ("ddflow complete T1 --check", "3 unmet condition(s) for T1", AS.FAILED),
+        ("ddflow review show T1 --gate critic", "no review with numbered findings", AS.FAILED),
+        ("ddflow gate status T9", "no item 'T9'", AS.FAILED),
+        ("ddflow show T9", "no item 'T9'", AS.FAILED),
+        ("ddflow_review_show id=T1 gate=critic", "no review with numbered findings", AS.FAILED),
+        ("ddflow_complete id=T1 check=true", "3 unmet condition(s) for T1", AS.FAILED),
+        ("ddflow merge T1 --force --approval request", FILED, AS.REFUSED),
+        ("ddflow merge T1 --approval=request", FILED, AS.REFUSED),
+        ("ddflow_merge id=T1 approval=request", FILED, AS.REFUSED),
+    ],
+)
+def test_a_question_and_a_filed_request_are_no_refusals(repo, command, reason, outcome):
+    RN.note(repo, LANE, command, reason, outcome)
+    assert RF.store(repo).read() is None or not RF.store(repo).read().rows
+
+
+@pytest.mark.parametrize(
+    "command, reason, outcome",
+    [
+        # refused, whatever was asked
+        ("ddflow complete T1 --check", "T1 is held by another lane", AS.REFUSED),
+        ("ddflow show T1", "this checkout is not yours", AS.REFUSED),
+        ("ddflow_review_show id=T1", "this checkout is not yours", AS.REFUSED),
+        # a check that stops an act
+        ("ddflow hooks check-commit", "1 staged path(s) are not covered by a lease", AS.FAILED),
+        ("ddflow gate verify T1 --gate ci", "the evidence does not hold", AS.FAILED),
+        ("ddflow complete T1", "3 unmet condition(s) for T1", AS.FAILED),
+        ("ddflow review triage T1 --probe 'run it with --check'", "no such test", AS.FAILED),
+        ("ddflow_bug_found summary=--check", "it reads like B1", AS.FAILED),
+        # a gate that asks a person by itself, and a request that was not filed
+        ("ddflow merge T1", FILED, AS.REFUSED),
+        ("ddflow merge T1 --approval request", "T1 has a failed gate", AS.REFUSED),
+        ("ddflow merge T1 --approval Q12ab34cd", FILED, AS.REFUSED),
+    ],
+)
+def test_what_was_refused_is_still_asked_about(repo, command, reason, outcome):
+    RN.note(repo, LANE, command, reason, outcome)
+    (row,) = RF.store(repo).read().rows
+    assert row.command == command and RO.ident(row.command, row.reason) in ASK.ask(repo, LANE)
+
+
+def test_the_shell_and_mcp_follow_the_same_rule(repo):
+    from ddflow.surfaces import mcp
+
+    assert run_cli(repo, "complete", "T1", "--check", agent=LANE)[0] == 1
+    assert run_cli(repo, "show", "T9", agent=LANE)[0] == 1
+    params = {"name": "ddflow_show", "arguments": {"id": "T9", "as_agent": LANE}}
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+    assert mcp.Server(repo).handle(msg)["result"]["_meta"]["exit"] == 1
+    assert RF.store(repo).read().rows == []
+    assert run_cli(repo, "complete", "T1", agent=LANE)[0] == 3
+    assert [r.outcome for r in RF.store(repo).read().rows] == [AS.REFUSED]
+
+
+# -- what ddflow says beside a reason is not the reason ------------------------
+
+
+CACHE = (
+    "ddflow: warning: the temporary cache holds 1170740547 bytes, past [tmp].cache_max_bytes, and "
+    + ("is kept: ddflow could not tell in the time it has whether a test run still uses it; " * 5)
+)
+REFUSED = "cannot close B1: the named test did not FAIL on the pre-fix tree"
+WAITING = "ddflow: waiting for the events lock (5s so far, gives up after 30s). Held by pid 1"
+
+
+def _said(repo: Path, stderr: str, stdout: str = "", code: int = 3, *flags: str) -> str:
+    """The reason kept of a command that says these."""
+    import sys
+
+    from ddflow.surfaces import cli_parser as CP
+    from ddflow.surfaces.registry import Notices
+
+    typed = ["--repo", str(repo), "--agent", LANE, *flags, "heartbeat", "T1"]
+    parser = CP.build_parser()
+
+    def run(_args) -> int:
+        print(stderr, end="", file=sys.stderr)
+        print(stdout, end="")
+        return code
+
+    assert CP.answer(parser, CP.parse(parser, typed, typed), typed, run, Notices()) == code
+    (row,) = RF.store(repo).read().rows
+    return row.reason
+
+
+@pytest.mark.parametrize("aside", [CACHE, WAITING, "NOTE: z", "RECALL: 1 lesson"])
+def test_the_reason_is_kept_though_something_else_is_said_before_it(repo, aside):
+    assert _said(repo, f"{aside}\n{aside}\n{REFUSED}\n") == REFUSED
+
+
+def test_a_reason_on_stdout_is_found_beside_a_warning_on_stderr(repo):
+    assert _said(repo, f"{CACHE}\n", f"{REFUSED}\n") == REFUSED
+
+
+def test_the_reason_in_a_json_body_is_found_behind_a_warning(repo):
+    body = json.dumps({"refusal": {"reason": f"{CACHE}\n{REFUSED}", "outcome": "refused"}})
+    assert _said(repo, f"{CACHE}\n", body, 3, "--json") == REFUSED
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "ddflow: the call is refused: this checkout is not yours",
+        "ddflow: refused: a warning: is no reason to stop",
+        "ddflow: 1 staged path(s) are not covered by a lease you hold.",
+        "warning: cannot push: protected branch",  # another tool's only explanation
+        "note: the branch is locked",
+    ],
+)
+def test_a_refusal_that_begins_like_ddflows_own_words_is_the_reason(repo, said):
+    assert _said(repo, f"{said}\n", "checking the branch\n") == said, "not what stdout says"
+
+
+def test_when_nothing_but_a_warning_was_said_it_is_kept(repo):
+    assert _said(repo, "ddflow: warning: the log could not be read\n").startswith("ddflow: warning")
+
+
 # -- settling with a reason ---------------------------------------------------
 
 

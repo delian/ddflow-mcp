@@ -19,6 +19,9 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from helpers import git
+
+from ddflow.infra import worktree as W
 
 GOVERNS = ("tests/**", "scripts/**")
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,10 +112,18 @@ def needs_port(source: str, own: set[str]) -> list[str]:
     )
 
 
+def _test_files(root: Path) -> list[Path]:
+    """The committed (or added) Python files of the test trees: another test may write one there and
+    take it away again. A folder that is no repository of its own is read as it stands."""
+    if (root / ".git").exists() and (known := W.git_paths(root, "ls-files", *TREES)) is not None:
+        return sorted(p for one in known if (p := root / one).suffix == ".py" and p.is_file())
+    return sorted(p for tree in TREES for p in (root / tree).rglob("*.py"))
+
+
 def measure(root: Path) -> dict[str, list[str]]:
     """Each file outside the exceptions that imports such a package -> which ones."""
     own, found = _own(root), {}
-    for path in sorted(p for tree in TREES for p in (root / tree).rglob("*.py")):
+    for path in _test_files(root):
         rel = path.relative_to(root)
         source = path.read_text("utf-8")
         if rel.as_posix() in HELPERS or is_adapter_test(root, path, source):
@@ -245,3 +256,14 @@ def test_a_neighbour_is_found_in_a_folder_and_not_in_a_package(tmp_path):
         (tmp_path / "tests" / folder / "test_new.py").write_text("import httpx\n")
     (tmp_path / "tests/package/__init__.py").touch()
     assert measure(tmp_path) == {"tests/package/test_new.py": ["httpx"]}
+
+
+def test_a_file_another_test_writes_meanwhile_is_not_read(repo):
+    """In the suite's own tree another test writes a probe into `tests/` and takes it away again
+    (B97b65c7ad6: a full run failed on it). What is committed is what counts."""
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_kept.py").write_text("import socket\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "files")
+    (repo / "tests" / "_probe_1.py").write_text("import os\n")
+    assert measure(repo) == {"tests/test_kept.py": ["socket"]}

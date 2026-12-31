@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from conftest import run_cli
+from helpers import requires_no_check
 
 from ddflow.api.lifecycle.brief import _paused_block, _shortened
 from ddflow.config import Config
@@ -41,6 +42,7 @@ def _claimed(repo, item="T1", agent=AGENT, globs="a.py,b.py") -> Path:
     """``item`` claimed by ``agent``; its worktree."""
     if not (repo / ".ddflow").is_dir():
         assert run_cli(repo, "init")[0] == 0
+        requires_no_check(repo)
         _git(repo, "add", "-A")
         _git(repo, "commit", "-qm", "adopt")
     assert run_cli(repo, "task", "add", item, "--title", item, "--globs", globs)[0] == 0
@@ -273,6 +275,7 @@ def test_a_reopened_item_does_not_repeat_an_old_note(repo):
 
 def test_the_brief_bounds_what_it_lists(repo):
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "adopt")
     assert run_cli(repo, "config", "--set", "lease.pause_brief_items", "2")[0] == 0

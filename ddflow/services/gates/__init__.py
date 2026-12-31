@@ -112,9 +112,15 @@ from .evidence import (  # noqa: F401
     worktree_entries,
 )
 from .failed_gate import (  # noqa: F401
+    checks_without_result,
     failed_ci_blockers,
+    file_of_test,
+    left_out,
     skip_over_failure_refusal,
     skipped_after_failure,
+    typed_by_hand,
+    unanswered_failure,
+    unanswered_tests,
 )
 from .failed_review import (  # noqa: F401
     failed_review_blockers,
@@ -286,6 +292,7 @@ from .skip_followup import (  # noqa: F401
 from .stale_head import (  # noqa: F401
     fresh_gates,
     moved_since,
+    rerun_gates,
     stale_gate_blockers,
     tested_head,
 )

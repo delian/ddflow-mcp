@@ -842,7 +842,7 @@
   ],
   0,
   "merged T3 (<hex>) into main\n",
-  "merging ddflow/T3 into main ...\nmerged T3 into main (<hex>); the merge is done and recorded\nmerged T3 with required gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T3`), then `ddflow complete T3`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
+  "merging ddflow/T3 into main ...\nmerged T3 into main (<hex>); the merge is done and recorded\nmerged T3 with gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T3`), then `ddflow complete T3`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
  ],
  [
   [
@@ -909,7 +909,7 @@
   ],
   0,
   "merged T5 (<hex>) into main\n",
-  "merging ddflow/T5 into main ...\nmerged T5 into main (<hex>); the merge is done and recorded\nmerged T5 with required gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T5`), then `ddflow complete T5`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  refusing to remove <repo>/.ddflow/worktrees/T5: 1 uncommitted file(s), 0 unmerged commit(s). Inspect with `git -C <repo>/.ddflow/worktrees/T5 diff main`; pass --force once you are certain.\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
+  "merging ddflow/T5 into main ...\nmerged T5 into main (<hex>); the merge is done and recorded\nmerged T5 with gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T5`), then `ddflow complete T5`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  refusing to remove <repo>/.ddflow/worktrees/T5: 1 uncommitted file(s), 0 unmerged commit(s). Inspect with `git -C <repo>/.ddflow/worktrees/T5 diff main`; pass --force once you are certain.\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
  ],
  [
   [
@@ -1034,7 +1034,7 @@
   ],
   0,
   "{\n  \"schema\": \"merge@1\",\n  \"id\": \"T9\",\n  \"sha\": \"<hex>\",\n  \"branch_head\": \"<hex>\",\n  \"base\": \"main\",\n  \"pr\": \"\",\n  \"branch\": \"ddflow/T9\",\n  \"outside_globs\": [],\n  \"outside_globs_unknown\": null,\n  \"merge_gate_human\": false,\n  \"worktree\": \"<repo>/.ddflow/worktrees/T9\",\n  \"worktree_removed\": false,\n  \"awaiting_gates\": [\n    \"implement=not run\",\n    \"unit_tests=not run\"\n  ],\n  \"gate_states\": {\n    \"implement\": \"not run\",\n    \"unit_tests\": \"not run\"\n  },\n  \"forced\": false,\n  \"queued\": null,\n  \"state\": null,\n  \"position\": null,\n  \"eta_s\": null\n}\n",
-  "merging ddflow/T9 into main ...\nmerged T9 into main (<hex>); the merge is done and recorded\nmerged T9 with required gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T9`), then `ddflow complete T9`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
+  "merging ddflow/T9 into main ...\nmerged T9 into main (<hex>); the merge is done and recorded\nmerged T9 with gates unsettled: implement=not run, unit_tests=not run. The item is merged, awaiting gates; settle them (`ddflow gate status T9`), then `ddflow complete T9`.\npost-merge check: nothing to run (no [ci].command and no .pre-commit-config.yaml: there is nothing to run)\npost-merge check finished (nothing to check); committing the event log\n  merged, awaiting gates: implement=not run, unit_tests=not run\n"
  ],
  [
   [

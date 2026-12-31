@@ -63,8 +63,16 @@ def test_the_second_end_of_the_brief_commits_and_opens_nothing(proj):
     assert git(proj, "status", "--porcelain", "--", ".ddflow/events") == ""
 
 
+def _own_item(repo) -> None:
+    """The caller works on an item that writes the project's config, and lets it go."""
+    line = ("task", "add", "T7", "--title", "tune", "--globs", ".ddflow/config.toml")
+    for args in (line, ("claim", "T7", "--no-worktree"), ("release", "T7")):
+        assert run_cli(repo, "--agent", ME, *args)[0] == 0, args
+
+
 def test_the_end_names_a_dirty_file_and_the_command_for_it(proj):
     _start(proj)
+    _own_item(proj)
     cfg = proj / ".ddflow" / "config.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
     _code, out, _err = run_cli(proj, "--agent", ME, "session", "end")
@@ -77,6 +85,7 @@ def test_a_program_that_ends_its_session_is_told_the_same(proj, door):
     from ddflow.surfaces.mcp import Server
 
     mine = _start(proj)
+    _own_item(proj)
     cfg = proj / ".ddflow" / "config.toml"
     cfg.write_text(cfg.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
     if door == "json":

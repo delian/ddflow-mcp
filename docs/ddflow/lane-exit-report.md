@@ -32,7 +32,12 @@ surprise and caveat before it ends, and to add in its last message only what ddf
 **Refused commands** are kept in `.ddflow/local/refusals.jsonl` of the lane's machine, never in the
 event log, which is pushed (operator, 2026-12-29): a refused verb of the command line or of MCP
 (exit 3), a call that was not accepted (exit 1 with a reason and no result), a line with a usage
-error, and an edit the guard blocked. Secrets, host and home are removed
+error, and whatever a guard refuses before it
+runs: an edit outside the lease, a protected file, a roborev line, a denied tool. That holds for the
+plugin or hook of every lane (opencode, Kilo, Claude, Codex), which all run one check, and for the
+hook of a Claude or Codex session. Two answers are no refusals: the exit 1 of a command that only
+looks (`show`, `status`, `list` and the like, or any with `--check` or `--dry-run`), and an approval
+request that the lane asked for and that was filed. An exit 3 of a look still counts. Secrets, host and home are removed
 first, and the file is bounded. The report lists them where that file is. The copy kept in the log
 gives their number only, and a report says so when they were recorded for none or a part of the run.
 Commands that the forbidden-commands hook refuses are in the log, as before.
@@ -46,6 +51,11 @@ its id, or by a note with the id that says why the refusal was right. The report
 written reason included, and lists the rest under "Not done". The command to copy leaves the arguments
 of the refused line out, since what is filed is pushed. A stop that the harness makes by itself asks
 nobody. A timeout of the harness is no refusal, and ddflow does not see it.
+
+A bug that was only checked with `bug found --check` is kept there too, as a draft, and asked about
+until a bug with those words is filed or matched, or a note says why not. The report also names a job
+of the lane that ended with exit 2, a helper that could not do its work; a `ddflow` command says that
+itself, as the outcome of its gate.
 
 Ports and adapters: no new port. `services/refusals_open` is pure, over the event log and what the
 `RefusalStore` port kept; `api/refusal_ask` reads the log and the search index (`infra/store`) as

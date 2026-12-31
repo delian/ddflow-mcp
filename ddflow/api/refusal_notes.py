@@ -8,26 +8,40 @@ forbidden-commands hook refused is not noted again: that hook records it itself.
 from __future__ import annotations
 
 import contextlib
+import re
+import shlex
 from collections.abc import Callable
 from importlib import import_module
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import Any
 
 from ..config import Config
-from ..core.clock import now_iso
 from ..infra.fsio import repo_rel
 from ..services import identity as ID
 from ..services import refusals as RF
-from ..services.redact_report import redactor
-from ..services.refusals import FAILED, REFUSED
+from ..services.refusals import FAILED, REFUSED, reason_in
 from ..services.session_note_report import SOFT_ERRORS
 
-#: The most characters of a command and of a reason that are kept.
-CHARS = 400
 #: The commands with which a lane ends an item or itself.
 ENDINGS = frozenset({"stop", "session end", "complete"})
+#: A command with one of these words shows something: its exit 1 is the answer "no".
+SHOWS = frozenset({"show", "list", "status", "search", "log", "why", "similar", "recall", "report"})
+#: Options with which any command only looks.
+LOOKS = frozenset({"--check", "--dry-run", "check=true", "dry_run=true"})
+_FILED = re.compile(r"\bapproval Q\w+ requested for\b")
 
-__all__ = ["CHARS", "ENDINGS", "FAILED", "REFUSED", "at_the_end", "edit", "keep", "note"]
+__all__ = [
+    "ENDINGS",
+    "FAILED",
+    "REFUSED",
+    "at_the_end",
+    "draft",
+    "edit",
+    "keep",
+    "note",
+    "reason_in",
+]
 
 
 def keep(root: Path) -> None:
@@ -46,34 +60,49 @@ def at_the_end(root: Path, agent: str, command: str) -> str:
     return ""
 
 
-def _why(said: str) -> str:
-    """The reason without the notes that some commands print before it."""
-    lines = [x for x in said.splitlines() if not x.lstrip().startswith(("NOTE:", "RECALL:"))]
-    return " ".join(" ".join(lines).split()) or " ".join(said.split())
+def _answered(command: str, reason: str, outcome: str) -> bool:
+    """Whether ``command`` did what was asked though its exit was not 0 (B50dcd4c8a4): a look that
+    answers "no", or an approval request that was asked for and filed. What was refused (exit 3) of
+    a look is a refusal, and so is a request that a gate files by itself."""
+    try:
+        first, *rest = shlex.split(command) or [""]
+    except ValueError:  # over MCP the arguments are not quoted
+        first, *rest = command.split() or [""]
+    options = set(takewhile(lambda w: w != "--", rest))
+    if outcome == RF.REFUSED:
+        asked = ("--approval", "request") in pairwise(rest)
+        asked = asked or bool(options & {"--approval=request", "approval=request"})
+        return asked and _FILED.search(reason) is not None
+    verb = first.split("_")[1:] or rest[:2]
+    return bool(SHOWS.intersection(verb) or LOOKS & options)
 
 
 def note(
-    root: Path, agent: str | Callable[[], Any], command: str, reason: str, outcome: str = RF.REFUSED
+    root: Path,
+    agent: str | Callable[[], Any],
+    command: str,
+    reason: str,
+    outcome: str = RF.REFUSED,
+    *,
+    ran: bool = True,
 ) -> None:
     """``agent`` was refused ``command``: its name, "" to resolve who this process is, or the call
-    that resolves it. Never raises."""
+    that resolves it. ``ran``: False for a line or a call that was not understood. Never raises."""
     try:
+        if ran and _answered(command, reason, outcome):
+            return
         if not (Path(root) / ".ddflow").is_dir():
             return
         cfg = Config.load(root)
         name = agent if isinstance(agent, str) else agent().id
-        clean = redactor("log", cfg)
-        RF.store(root).add(
-            RF.Refusal(
-                now_iso(),
-                name or ID.resolve(root, cfg, "").id,
-                " ".join(clean.text(command).text.split())[:CHARS],
-                _why(clean.text(reason).text)[:CHARS],
-                outcome,
-            )
-        )
+        RF.keep(root, cfg, name or ID.resolve(root, cfg, "").id, command, reason, outcome)
     except SOFT_ERRORS:  # best effort, as the kept final report
         return
+
+
+def draft(repo: Path, agent: str, summary: str) -> None:
+    """``agent`` checked a bug for duplicates and has not filed it (yet)."""
+    note(repo, agent, summary, "", RF.DRAFTED, ran=False)
 
 
 def edit(repo: Path, who: Callable[[], Any], call: Any, result: Any, dry_run: bool) -> Any:

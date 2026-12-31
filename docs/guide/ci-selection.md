@@ -246,7 +246,12 @@ evidence what a later comparison of two runs needs:
 * `load_per_core_start`, `load_per_core_end`: the host's one-minute load per core before the
   checks and after the last stage;
 * `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
-  `cpu_sys_s`.
+  `cpu_sys_s`. The whole-suite command ddflow puts together runs the slow manual hooks after the
+  pre-push stage: each is a stage of its own, by its hook id. A `[ci].command` of your own is one
+  stage, `hooks`, unless it is only `pre-commit run` calls joined by `&&`;
+* `check_seconds`: how long each pre-commit check took, by its hook id;
+* `pycache_files`: how many compiled files the ci gate's private bytecode cache held, for each
+  Python version.
 
 A figure that cannot be read is left out, never guessed. The worker counts granted to each stage
 are under `ci_scope.workers`.

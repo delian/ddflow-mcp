@@ -7,6 +7,7 @@ under its old name (`from helpers import git as _git`), so its call sites stay a
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -136,3 +137,18 @@ def landing(repo: Path, ref: str = "main") -> str:
         if not subject.startswith("events:"):
             return sha
     return out[0].split()[0]
+
+
+def requires_no_check(repo: Path) -> None:
+    """The project lands an item whose ci or unit_tests never ran (`[merge].checks`), for a
+    test whose agent merges something to test another thing. An agent may not say so by a
+    variable, so it is in the project's own file."""
+    path = repo / ".ddflow" / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    head, table, rest = text.partition("[merge]\n")
+    if not table:
+        head = head.rstrip("\n") + "\n\n"
+    own, after, others = rest.partition("\n[")  # what follows is not [merge]'s
+    own = re.sub(r"^checks *=.*\n?", "", own, flags=re.MULTILINE)
+    text = f"{head}[merge]\nchecks = []\n{own}{after}{others}"
+    path.write_text(text, encoding="utf-8")

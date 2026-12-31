@@ -15,6 +15,7 @@ from ddflow.services import ci as CI
 from ddflow.services import suitelock as SL
 from ddflow.services import workers as WK
 from ddflow.services.ci import runner, runner_stages
+from ddflow.services.cmdrunner import CommandRun
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +128,7 @@ def test_execute_runs_the_localized_config_and_logs_it(tmp_path: Path, monkeypat
             seen.append(declared.command if hasattr(declared, "command") else str(declared))
             conf = seen[-1].split("-c ")[1].split()[0].strip("'")
             seen.append(Path(conf).read_text())
-            return NS(ran=True, code=0, output="", elapsed_s=0, kind="", reason="")
+            return CommandRun("ran", code=0)
 
     monkeypatch.setattr(runner_stages, "CommandRunner", Fake)
     monkeypatch.setattr(runner_stages, "child_env", lambda *a, **k: {})
@@ -156,7 +157,7 @@ def test_execute_gives_only_the_lock_holder_the_worker_floor(tmp_path: Path, mon
 
     class Fake:
         def run(self, declared, **_):
-            return NS(ran=True, code=0, output="", elapsed_s=0, kind="", reason="")
+            return CommandRun("ran", code=0)
 
     def compute(c, f=None, **k):
         flags.append(k.get("holding_suite", False))

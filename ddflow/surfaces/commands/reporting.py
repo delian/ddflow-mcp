@@ -206,6 +206,8 @@ def _recorded_line(r) -> list[str]:
         extras.append(f"{r['open_bugs']} OPEN bug(s)")
     if r.get("refuted"):
         extras.append(f"{r['refuted']} gate(s) passed on refutation (`ddflow gate list --refuted`)")
+    if r.get("waits"):
+        extras.append(f"{r['waits']}: `ddflow digest`")
     if r.get("approvals"):
         # each request's digest and answer form: what a remote operator answers with
         named = ", ".join(

@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
 from helpers import item_of as _item
+from helpers import requires_no_check
 
 from ddflow.infra.log import EventLog
 from ddflow.surfaces.mcp import Server
@@ -33,6 +34,7 @@ OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 def _wrongly_bound(repo: Path) -> tuple[Path, Path]:
     """T1 bound (adopted) to `bridge`, an empty tree; the real work is on `real`."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     bridge, real = repo.parent / "bridge", repo.parent / "real"
@@ -253,6 +255,7 @@ def test_the_empty_check_judges_the_named_branch_for_a_borrowed_item(repo):
     tree's branch, not --branch. It judges the branch that lands: `_what_to_land` builds
     the borrowed tree with the NAMED branch."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     here = repo.parent / "here"

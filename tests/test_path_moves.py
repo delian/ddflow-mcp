@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import requires_no_check
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -39,6 +40,7 @@ def _sha(repo: Path) -> str:
 
 def _claimed(repo: Path, item: str, glob: str, agent: str) -> None:
     assert run_cli(repo, "init", agent=agent)[0] == 0
+    requires_no_check(repo)
     code, out, err = run_cli(
         repo, "task", "add", item, "--title", "t", "--globs", glob, agent=agent
     )
