@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import stat
 import sys
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import commit as _commit
 from helpers import git as _git
 
+from ddflow.adapters import proc as P
 from ddflow.api import cirun as A
 
 #: A pre-commit that fails the ruff-format hook when the checked tree's ``src/a.py`` still
@@ -129,9 +130,11 @@ def _gate(repo) -> dict:
     return json.loads(out)["gates"]["ci"]
 
 
-def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp_path):
+@pytest.mark.parametrize("where", ["the worktree", "the main checkout"])
+def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp_path, where):
     """Bci-lint-autofix-edits-worktree: `gate run` rewrote a file while its lane worked there, and
-    neither its log nor its record said so. It says which command corrects which file."""
+    neither its log nor its record said so. It says which command corrects which file, and the
+    command names no absolute path: a lane with a HOME of its own has those redacted in its records."""
     wt = _ruff_item(repo, monkeypatch, tmp_path, globs="src/**")
     _commit(wt, {"src/a.py": "value=1\n", "src/a b.py": "value=1\n"}, "drifted modules")
 
@@ -140,11 +143,17 @@ def test_the_ci_gate_writes_nothing_in_the_tree_it_judges(repo, monkeypatch, tmp
     assert code == 1, out + err
     assert (wt / "src/a.py").read_text() == "value=1\n", "the gate changed the tree it judges"
     assert _git(wt, "status", "--porcelain") == ""
-    kept = json.dumps(_gate(repo))
-    # the same path is in the main checkout too: the command goes to the item's tree by itself
-    names = "'src/a b.py' src/a.py"
-    fix = f"ruff check --fix --exit-zero -- {names} && ruff format -- {names}"
-    assert "ci changed no file" in kept and f"cd {shlex.quote(str(wt))} && {fix}" in kept, kept
+    said = _gate(repo)["evidence"]["tail"]
+    assert "ruff: ci changed no file." in said, said
+    fix = said.partition("commit them: ")[2].splitlines()[0]
+    assert str(repo) not in fix and "$HOME" not in fix, fix
+    # the same files are in the main checkout: from there too the command goes to the item's tree
+    (repo / "src").mkdir()
+    (repo / "src/a.py").write_text("value=1\n")
+    ran = P.capture(["sh", "-c", fix], timeout=60, cwd=wt if where == "the worktree" else repo)
+    assert ran.returncode == 0, ran.stderr
+    assert [(wt / f).read_text() for f in ("src/a.py", "src/a b.py")] == ["value = 1\n"] * 2
+    assert (repo / "src/a.py").read_text() == "value=1\n"
 
 
 def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypatch, tmp_path):
@@ -154,7 +163,7 @@ def test_a_run_that_corrects_a_file_names_it_wherever_it_reports(repo, monkeypat
     code, out, err = run_cli(repo, "ci", "run", "--ref", "T1", agent="fix-ciruff")
 
     assert code == 1 and (wt / "src/a.py").read_text() == "value = 1\n", out + err
-    said = f"ci CHANGED 1 file(s) in {wt}: src/a.py."
+    said = "ci CHANGED 1 file(s) in .ddflow/worktrees/T1: src/a.py."
     assert said in out + err, out + err
     logs = [p.read_text() for p in (repo / ".ddflow" / "runs" / "T1").glob("ci-*.log")]
     assert len(logs) == 1 and said in logs[0], logs

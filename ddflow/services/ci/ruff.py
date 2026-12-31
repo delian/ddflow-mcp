@@ -121,6 +121,16 @@ def auto_fix(worktree: Path, files: list[str], *, timeout_s: int = 120) -> dict:
     }
 
 
+def _go_to(tree: str) -> str:
+    """The `cd` into a worktree as the log stores its path, from anywhere in the repository. It
+    spells no absolute path: one under another home is redacted in the record of a lane that has a
+    HOME of its own, and the command must still run."""
+    if Path(tree).is_absolute():
+        return f"cd {shlex.quote(tree)}"
+    main = "$(git rev-parse --path-format=absolute --git-common-dir)/.."
+    return f'cd "{main}"/{shlex.quote(tree)}'
+
+
 def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
     """What a failed run ``res`` of item ``it`` does about its failing ruff hooks: with ``write``
     and `[ci].ruff_autofix`, correct the item's own files in its worktree; else say how to. Either
@@ -142,7 +152,8 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
     if not (write and cfg.ci.ruff_autofix):
         run, names = shlex.join(ruff_bin(root) or ["ruff"]), shlex.join(files)
         line = (
-            f"ci changed no file. Correct the item's and commit them: cd {shlex.quote(str(root))} && "
+            f"ci changed no file. Correct the item's and commit them: "
+            f"{_go_to(it.worktree)} && "
             f"{run} check --fix --exit-zero -- {names} && {run} format -- {names}"
         )
     elif why := (got := auto_fix(root, files)).get("unavailable"):
@@ -152,7 +163,7 @@ def on_drift(repo: Path, cfg, it, res, *, write: bool) -> dict:
         data["corrections"] = {"ruff": ruff, **got}
         wrote = sorted({*got["fixed"], *got["reformatted"]})
         line = (
-            f"ci CHANGED {len(wrote)} file(s) in {root}: {', '.join(wrote)}. Commit them and run "
+            f"ci CHANGED {len(wrote)} file(s) in {it.worktree}: {', '.join(wrote)}. Commit them and run "
             "ci again ([ci].ruff_autofix = false: never)"
             if wrote
             else "ci changed no file: ruff cannot correct this by itself"
