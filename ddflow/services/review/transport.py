@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import threading
+from collections.abc import Mapping
 from typing import Any
 
 from ...adapters.http import HttpClient, HttpConnectionError, HttpError, default_client
+from ...adapters.reviewer_clients import empty_reason
 from ...infra import proc as P
 from ...infra.container import rewrite_localhost
 from .model import WELL_KNOWN_ENDPOINTS
@@ -91,11 +94,31 @@ def note_answer() -> None:
         answers.append(1)
 
 
+def note_cache(headers: Mapping[str, str]) -> None:
+    """Keep what the gateway of this thread's request says of a cache: the plain verdict headers
+    (`x-cache`, `cf-cache-status`, `x-...-cache-hit`), not a key or a tag."""
+    _running.cache = ", ".join(
+        f"{name.lower()} {re.sub(r'[^ -~]', '', value)[:40]}"
+        for name, value in headers.items()
+        if re.search(r"cache(?:-hit|-status)?$", name, re.I)
+    )
+
+
+def note_empty(seconds: float) -> str:
+    """The reason of the empty answer this thread just got, kept for the record also when a retry
+    makes it good."""
+    why = empty_reason(getattr(_running, "body", None), seconds, getattr(_running, "cache", ""))
+    if (kept := getattr(_running, "origin", None)) is not None:
+        kept.setdefault("empties", []).append(why)
+    return why
+
+
 def note_reply(body: Any, reviewer: str) -> None:
     """Keep which reply this thread's review got, by the server's own id for it. An id is only its
     server's: the ``reviewer``'s name says which one (its address stays out of the log), and the
     creation time tells a small server's repeated short ids apart. A reply served from a cache
     carries both of the first one (Bf9a9fe4848); under another name the equal question shows it."""
+    _running.body = body
     kept = getattr(_running, "replies", None)
     if kept is None or not isinstance(body, dict):
         return

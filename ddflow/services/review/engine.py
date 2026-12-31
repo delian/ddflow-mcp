@@ -15,6 +15,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.http import HttpProtocolError, HttpStatusError
 from ...adapters.reviewer_clients import (
     _COLD,
@@ -41,7 +42,14 @@ from ..cmdrunner import Declared
 from ..gates.reviewers import git_state, git_state_change
 from . import server
 from .model import Finding, Reviewer
-from .transport import _abort, _attach_to_running, note_answer, note_reply
+from .transport import (
+    _abort,
+    _attach_to_running,
+    note_answer,
+    note_cache,
+    note_empty,
+    note_reply,
+)
 
 #: Re-exported constants moved to the adapter module: kept importable here so the split
 #: package's lazy re-export resolves them exactly as it did when they were defined here.
@@ -383,7 +391,9 @@ def _chat_kind(client, rev: Reviewer, system: str, user: str, timeout_s: float) 
     monkeypatches ``R._post_json`` or ``R._client`` binds what the adapter calls, exactly
     as it bound ``_chat_openai`` before the wire bodies moved behind the port.
     """
-    return client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
+    began = CLOCK.monotonic()
+    got = client.complete(_reviewer_chat(client, rev, system, user, timeout_s))
+    return got if any(got) else ("", note_empty(CLOCK.monotonic() - began))
 
 
 def _reviewer_chat(client, rev: Reviewer, system: str, user: str, timeout_s: float):
@@ -510,6 +520,7 @@ def _post_json(url: str, payload: dict, headers: dict, timeout_s: float) -> tupl
             rewrite_localhost(url), data, {"Content-Type": "application/json", **headers}, timeout_s
         )
         note_answer()
+        note_cache(resp.headers)
         return json.loads(resp.body.decode("utf-8", "replace")), ""
     except HttpStatusError as exc:
         return None, f"HTTP {exc.status}: {exc.body[:300].decode('utf-8', 'replace')}"
