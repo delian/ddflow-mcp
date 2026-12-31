@@ -12,6 +12,7 @@ it can only take away. Pure over the state, the config and the clock, but for th
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 from dataclasses import dataclass
@@ -23,7 +24,6 @@ from ...config_sections.away import HOURS_CEILING
 from ...core import clock
 from ...core.handlers.asks import ANSWERED, PENDING, asks_of, status
 from ...core.handlers.away import CLOSED, OPENED, away_of
-from .. import schedule_spec as ZN
 from ..approvals import policy as PO
 from ..approvals import question as Q
 from ..approvals import window_choice as WC
@@ -49,6 +49,10 @@ _SHAPE = {"v", "asked", "zone", "profile", "start", "end", "rules", "repeat"}
 _NIGHTS = {"days", "from", "until", "last"}
 
 
+class PlanError(ValueError):
+    """The words do not make a window; the message says which."""
+
+
 class NotOpened(ValueError):
     """The window was not opened; the message says why and what to do."""
 
@@ -66,8 +70,14 @@ class Window:
     level: int
 
 
+def zones() -> Any:
+    """`services.schedule_spec`, loaded when a time is read: every command that knows an approval loads
+    this module, and few read a window's times."""
+    return importlib.import_module("ddflow.services.schedule_spec")
+
+
 def _zone(plan: dict[str, Any]) -> tzinfo:
-    zone = ZN.zone(plan["zone"])
+    zone = zones().zone(plan["zone"])
     if zone is None:
         raise ValueError(f"no such time zone here: {plan['zone']!r}")
     return zone
