@@ -45,10 +45,19 @@ def open_failures(st: Any) -> dict[str, dict[str, str]]:
 
 def tested_head(repo: Path, store: D.Store, tip: str) -> tuple[str, dict[str, Any]]:
     """The commit a run judges, and the run that tested it already: one that ended and is not on
-    record is recorded now, as long as main holds its commit; else main's ``tip`` is tested."""
-    saved = store.finished()
-    held = saved and tip and W.git(repo, "merge-base", "--is-ancestor", saved["head"], tip).ok
-    return (saved["head"], saved) if held else (tip, {})
+    record is recorded now, as long as main holds its commit and a merge in it still waits; else
+    main's ``tip`` is tested, and that run is dropped: it must not stand before the next."""
+    if not tip or not (saved := store.finished()):
+        return tip, {}
+
+    def within(sha: str, commit: str) -> bool:
+        return W.git(repo, "merge-base", "--is-ancestor", sha, commit).ok
+
+    head = saved["head"]
+    if within(head, tip) and any(within(r.sha, head) for r in store.requests()):
+        return head, saved
+    store.drop_finished()
+    return tip, {}
 
 
 @dataclass
@@ -173,7 +182,7 @@ class SuiteRun:
             seen = look(tree, failing) if tree is not None else None
         if seen is None or seen.why:
             return failing
-        self.repaired = [i for i in failing if i in seen.passed or i in seen.absent]
+        self.repaired = [i for i in failing if i in seen.passed]
         return [i for i in failing if i not in self.repaired]
 
     def history_search(
@@ -244,7 +253,7 @@ class SuiteRun:
                 self.file_bug(D.BugPlan(file, (one,), (), title), agent)
                 bugs = _load(self.repo, agent)[2].bugs.values()
                 held = next((b for b in bugs if b.open and b.title == title), None)
-            else:
+            elif held.failed_run != self.run_id:  # not told by this very run before it died
                 said = f"flaky again\n{self._evidence([one])}"
                 log.append("bug.found", held.id, {"found_evidence": said, "suite_run": self.facts})
             if held is None:
@@ -295,6 +304,10 @@ class SuiteRun:
                 was_open = bug.open
                 if BP.filed_by_run(bug) and not (was_open and bug.fix_task):
                     taskless.append(bid)  # the closure dropped it, or a run died before filing it
+                if was_open and bug.failed_run == self.run_id:
+                    self.sighted.append(bid)  # this very run told it before it died
+                    done.update(ids)
+                    continue
                 log.append("bug.found", bid, data)  # before the reopen, which forgets the passes
                 if not was_open:
                     why = f"its tests fail again at {self.head[:12]}"

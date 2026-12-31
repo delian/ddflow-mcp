@@ -178,7 +178,6 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         if verdict.flaky and file_flaky:
             with store.filing():
                 file_flaky(verdict.flaky)
-        verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
         if verdict.state == D.FAILED and runner is not None:
             suspects = verdict.culprits or verdict.suspects
             with store.filing():  # two runs at once must not both file a file's first bug
@@ -191,6 +190,8 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         elif verdict.state == D.PASSED and credit:
             with store.filing():
                 credit()
+        # last: a run that dies before this line is taken up again, and tells nothing twice
+        verdict, not_recorded = _settle(store, verdict, record, now, lambda: ended, reqs)
     said = "; ".join([verdict.why or why, *not_recorded])
     store.note_result(ended, _in_short(verdict))
     store.drop_finished()

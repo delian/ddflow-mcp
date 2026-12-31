@@ -22,6 +22,7 @@ import ddflow
 from ddflow.api import cirun
 from ddflow.api import cirun_deferred as CD
 from ddflow.core.events import SkewRefused
+from ddflow.infra.log import EventLog
 from ddflow.services import deferred as D
 from ddflow.services.ci import deferred_run as DR
 from ddflow.services.ci.alone import Runs, Spent
@@ -218,3 +219,72 @@ def test_a_newer_ddflow_records_what_the_older_one_was_refused(repo, project, su
     cirun.deferred(repo, run=True)
     assert len(suites) == 1
     assert (_outcome(repo, "Q"), _outcome(repo, "BAD")) == ("passed", "failed")
+
+
+def test_a_test_that_is_gone_from_main_was_not_repaired(repo, project, suites):  # noqa: F811
+    """Nobody saw it pass: the search goes on and finds who broke it."""
+    project("Q", {"q.py": "Q = 1\n"})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+
+    def remove():
+        _git(repo, "rm", "-q", "tests/test_n.py")
+        _git(repo, "commit", "-qm", "the test is gone")
+
+    suites.then = remove
+    out = cirun.deferred(repo, run=True)
+    assert "repaired" not in out.reason and _outcome(repo, "BAD") == "failed"
+
+
+def _events(repo, kind: str) -> list:
+    return [e for e in EventLog(repo).read_all() if e.kind == kind]
+
+
+@pytest.mark.parametrize("dies_at", ["the second merge", "the bug", "the end"])
+def test_nothing_is_recorded_twice_and_all_of_it_for_the_tested_commit(
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+    dies_at,
+):
+    project("Q", {"q.py": "Q = 1\n"})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    where, name, calls = {
+        "the second merge": (CD, "record", 1),
+        "the bug": (CD, "bug_found", 0),
+        "the end": (D.Store, "drop_finished", 0),
+    }[dies_at]
+    real, seen = getattr(where, name), []
+
+    def die(*a, **kw):
+        seen.append(1)
+        if len(seen) > calls:
+            raise Died("gone")
+        return real(*a, **kw)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(where, name, die)
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    project("LATER", {"later.py": "L = 1\n"})
+    cirun.deferred(repo, run=True)
+    tested = suites[0]
+    settled = [e for k in ("gate.passed", "gate.failed") for e in _events(repo, k)]
+    assert sorted(e.subject for e in settled if e.subject in ("Q", "BAD")) == ["BAD", "Q"]
+    assert all(b.failed_sha in suites for b in _bugs(repo))
+    if dies_at != "the end":
+        assert len(suites) == 1 and len(_bugs(repo)) == 1
+        assert {e.data["suite_run"]["sha"] for e in _events(repo, "bug.found")} == {tested}
+        assert _outcome(repo, "LATER") == "partial"
+    else:  # its merges were settled: LATER does not wait behind it
+        assert len(suites) == 2
+
+
+def test_a_run_whose_merges_wait_no_longer_stands_in_nobodys_way(repo, project, suites):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    cirun.deferred(repo, run=True)
+    store = DR.store_for(repo)
+    store.keep_finished({"head": suites[0], "outcome": "passed"})
+    project("NEXT", {"next.py": "N = 1\n"})
+    cirun.deferred(repo, run=True)
+    assert _outcome(repo, "NEXT") == "passed" and len(suites) == 2 and store.finished() == {}
