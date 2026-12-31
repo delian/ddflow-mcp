@@ -92,7 +92,8 @@ A lane cleans its own folder. What an ended lane left stays until someone asks:
 * The list shows the `[output].max_rows` largest lanes; its sums are of all of them.
 * Links are never followed, and the system temp directory is never swept.
 
-Plain `ddflow cleanup --apply` removes none of this.
+Plain `ddflow cleanup --apply` removes no test run. A dead ci scratch tree that git still has registered as a worktree
+is on its own list too (class `scratch`), and it prunes that one, wherever it is.
 
 ## Unix sockets
 

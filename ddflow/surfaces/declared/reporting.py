@@ -57,7 +57,7 @@ _CLEANUP_EPILOG = (
     "Salvage folders are listed with their age; --apply removes one older than\n"
     "[worktree].salvage_keep_days (default 30; 0 keeps them all).\n"
     "--tmp lists what ended lanes left in their temp folders (test runs, ci scratch trees) with\n"
-    "its size, and what stays and why; --tmp --apply removes it. Plain --apply never does.\n"
+    "its size, and what stays and why; --tmp --apply removes it. Plain --apply removes no test run.\n"
     "With --tmp, --item names one lane's folder.\n"
     "See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does', and\n"
     "docs/guide/tmp.md, 'What ended lanes left'."
