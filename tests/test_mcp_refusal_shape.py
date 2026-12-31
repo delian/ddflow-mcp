@@ -15,7 +15,8 @@ from helpers import tool_json as _first
 from ddflow.core import outcome as O
 from ddflow.surfaces.mcp import TOOLS, Server, _outcome_result
 
-GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
 
 
 def test_a_refused_claim_leads_with_the_refusal_and_its_payload(repo):

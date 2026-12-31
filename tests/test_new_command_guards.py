@@ -27,7 +27,8 @@ from ddflow.services import testselect as TS
 ALWAYS = True  # reached through the command table and the start itself, never by an import
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMAND = "ddflow/surfaces/declared/away.py"
+#: Where a command or a tool is declared.
+DECLARING = ("ddflow/surfaces/declared/away.py", "ddflow/surfaces/tools/families.py")
 #: The cheap tests that walk every command or tool.
 WALKERS = (
     "tests/test_cli_mcp_parity_reverse.py",
@@ -45,7 +46,9 @@ def test_one_start_of_each_kind_stays_under_its_module_ceiling(proj, name):  # n
 
 
 def test_the_three_starts_stand_for_their_kinds():
-    """A ceiling of its own for one command would need that command here."""
+    """One ceiling per kind, and of the full starts `gate status` loads most (1619 modules on 2026-12-31,
+    the next 1597; the light ones and the reading ones are alike). A ceiling of its own for one command
+    would need that command here."""
     rows = budget.CEILINGS["modules"]
     for one, kind in (
         ("--help", budget.LIGHT),
@@ -59,6 +62,8 @@ def test_every_item_runs_this_file():
     assert "tests/test_new_command_guards.py" in ci_scope.always_tests(Config.load(ROOT), ROOT)
 
 
-def test_a_changed_command_selects_every_cheap_walker():
-    assert set(TS.governed(ROOT, [COMMAND], list(WALKERS))) == set(WALKERS)
+@pytest.mark.parametrize("changed", DECLARING)
+def test_a_changed_command_selects_every_cheap_walker(changed):
+    assert (ROOT / changed).is_file()
+    assert set(TS.governed(ROOT, [changed], list(WALKERS))) == set(WALKERS)
     assert not TS.governed(ROOT, ["ddflow/services/quota.py"], list(WALKERS))

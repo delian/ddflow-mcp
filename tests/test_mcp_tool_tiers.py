@@ -19,7 +19,8 @@ from ddflow.surfaces.mcp import TOOLS, Server, _schema
 from ddflow.surfaces.tools.rare import RARE_TOOLS
 from tests.test_mcp_tool_budget import CORE_BUDGET
 
-GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
 
 
 def _size(tools: list[dict]) -> int:

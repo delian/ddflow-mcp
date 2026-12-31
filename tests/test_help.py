@@ -26,7 +26,8 @@ from ddflow.surfaces.cli import build_parser
 from ddflow.surfaces.mcp import TOOLS
 from ddflow.surfaces.tools.families import FAMILIES
 
-GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
 
 OK, FAIL, NOTHING, REFUSED = 0, 1, 2, 3
 

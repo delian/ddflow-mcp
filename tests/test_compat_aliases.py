@@ -25,7 +25,8 @@ from ddflow.surfaces import registry as R
 from ddflow.surfaces.mcp import TOOLS, Server
 from ddflow.surfaces.registry import Alias, Command, Param, SuggestingParser, add_commands
 
-GOVERNS = ("ddflow/surfaces/declared/**",)  # walks every command or tool (B302dfa4c6a)
+#: It walks every command or tool (B302dfa4c6a).
+GOVERNS = ("ddflow/surfaces/declared/**", "ddflow/surfaces/tools/**")
 
 SINCE = "0.1.17"
 
