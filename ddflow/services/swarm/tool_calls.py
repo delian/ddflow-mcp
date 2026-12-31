@@ -149,7 +149,7 @@ def paths_of(
 ) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`) and, for a patch
     tool, from the patch's headers (Copilot's may be a bare text). A patch call that names no
-    file is ``[UNREADABLE_PATCH]``."""
+    file, or carries a patch text that names none, holds ``UNREADABLE_PATCH``."""
     inp = tool_args(payload) if args is None else args
     tool_name = (
         str(payload.get("tool_name") or payload.get("toolName") or "")
@@ -170,7 +170,17 @@ def paths_of(
     by_tool = {name.lower(): found for name, found in (write_paths or {}).items()}
     keys = (*PATH_KEYS, *by_tool.get(tool_name.lower(), ()))
     named += [str(inp[k]) for k in keys if isinstance(inp.get(k), str) and inp[k]]
-    return named or ([UNREADABLE_PATCH] if patch else [])
+    return [*_unreadable_patch(inp, named), *named] if patch else named
+
+
+def _unreadable_patch(inp: Mapping[str, Any], named: list[str]) -> list[str]:
+    """``[UNREADABLE_PATCH]`` for a patch call that names no file, or carries a patch text that
+    names none: that text is what gets written, so a path beside it says nothing about it. A call
+    without one (Hermes's replace mode) is read by its path."""
+    texts = [inp[k] for k in ("patch", "command") if inp.get(k)]
+    texts += [inp["patchText"]] if "patchText" in inp else []
+    unread = not named or any(not _patch_files((text,)) for text in texts)
+    return [UNREADABLE_PATCH] if unread else []
 
 
 def unjudged_shell_call(tool: str, args: Mapping[str, Any], cfg: Config) -> str:
