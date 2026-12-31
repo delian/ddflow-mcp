@@ -136,6 +136,13 @@ def test_another_command_item_or_folder_is_not_a_repeat(project, held, tmp_path)
     assert len({first["id"], *(d["id"] for d in other)}) == 4
 
 
+def test_a_path_the_log_redacts_neither_hides_nor_fakes_a_repeat(project, held):
+    one, two = (f"{held} # /home/nobody/data/{name}.yaml" for name in ("one", "two"))
+    first = _run(project, one)
+    assert _run(project, one)["id"] == first["id"]
+    assert _run(project, two)["id"] != first["id"]
+
+
 def test_two_calls_at_the_same_moment_start_one_job(project, held):
     got: list[str] = []
     calls = [

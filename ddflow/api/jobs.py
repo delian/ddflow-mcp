@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -107,15 +108,19 @@ def _record(
     return jid
 
 
-def _repeat(st, item: str, command: str, where: Path) -> O.Outcome | None:
-    """The answer for a `job run` that repeats a job of this item (same command and folder, this
-    host): one still running, or one that exited 0 within `REPEAT_WINDOW_S` of its start. A job
-    that failed, was killed or was ended by hand is no repeat, nor is a detached review."""
-    same = [
-        (job, J.status(job))
-        for job in sorted(st.jobs.values(), key=lambda j: j.started_at, reverse=True)
-        if (job.item, job.command, job.cwd, job.role) == (item, command, str(where), "")
-    ]
+def _launched(repo: Path, item: str, command: str, where: Path) -> Path:
+    """The local list of the jobs `job run` started for exactly this command and folder. The log
+    records a command with its paths redacted, so it cannot say whether two were the same."""
+    exact = hashlib.sha256(f"{where}\0{command}".encode()).hexdigest()[:16]
+    return repo / JOB_LOG_DIR / f"{item}.{exact}.jobs"
+
+
+def _repeat(st, item: str, ran: Path) -> O.Outcome | None:
+    """The answer for a `job run` that repeats a job listed in ``ran``: one still running, or one
+    that exited 0 within `REPEAT_WINDOW_S` of its start. A job that failed, was killed or was
+    ended by hand is no repeat."""
+    ids = ran.read_text(encoding="utf-8").split() if ran.is_file() else []
+    same = [(st.jobs[i], J.status(st.jobs[i])) for i in reversed(ids) if i in st.jobs]
     # A running copy answers first; else only the newest counts, so that an older success
     # never hides a newer failure.
     running = [(job, s) for job, s in same if s.state == "running"]
@@ -191,7 +196,8 @@ def job_run(
         return O.refused("job.started", why, id="")
     with fsio.file_lock(repo / JOB_LOG_DIR / f"{item}.run.lock", _RUN_LOCK_WAIT_S):
         _log, _cfg, st = _load(repo, agent)  # what a call that held the lock recorded
-        if not again and (repeated := _repeat(st, item, command, where)):
+        ran = _launched(repo, item, command, where)
+        if not again and (repeated := _repeat(st, item, ran)):
             return repeated
         # The log path is chosen BEFORE the id exists, so it is named for the item and a
         # stamp; the id then records it.
@@ -203,6 +209,8 @@ def job_run(
         except RuntimeError as exc:
             return O.failed("job.started", str(exc), id="")
         jid = _record(log, cfg, st, item, command, pid, str(out), str(where))
+        with ran.open("a", encoding="utf-8") as listed:
+            listed.write(jid + "\n")
     return O.ok("job.started", id=jid, pid=pid, log=str(out), cwd=str(where), unit=plan.unit)
 
 

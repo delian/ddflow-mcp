@@ -24,7 +24,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="launch a command detached for an item and record it",
         tool="ddflow_job_run",
         description=(
-            "Launch a LONG-RUNNING command for an item (a training run, a data generation, a model server) detached in its own session and systemd scope (`[lanes].job_unit`), so it outlives you and this server, and a restart of the unit hosting them, and record it. Runs in the item's worktree; returns the job id, pid and log path. Then WAIT with ddflow_job_list rather than polling; `ddflow_brief` shows running jobs to the next session. Declare the item's `resources` (ddflow_update) so nobody else starts a run on the same GPUs. A repeat of a running command answers with that job (`already`); see `again`."
+            "Launch a LONG command for an item (training, data generation, model server) detached in its own session and systemd scope (`[lanes].job_unit`), so it outlives you, this server and a unit restart, and record it. Runs in the item's worktree; returns job id, pid, log path. Then WAIT (ddflow_job_list), don't poll; `ddflow_brief` lists them. Declare the item's `resources` (ddflow_update) so nobody else takes the same GPUs."
         ),
         call=lambda repo, a, agent: _api().job_run(
             repo,
@@ -59,7 +59,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "again",
                 type="boolean",
-                help="Start a second copy although this command already runs for the item, or exited 0 within a minute (otherwise that job is answered and nothing starts).",
+                help="Run a second copy.",
                 cli_help="start a second copy of a command that runs or just ran",
             ),
         ),
