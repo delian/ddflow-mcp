@@ -376,6 +376,8 @@ def cmd_research_show(a, c: Ctx) -> int:
 def _show_handoff(it, item_data: dict) -> None:
     """Why the item is not running, one derived line (the pause note of an item an agent stepped
     away from: who, when, why, next, owed). Fenced: a pause note is another agent's words."""
+    if more := item_data.get("unlanded"):
+        print(f"  NOT landed: {more}")
     if why := item_data.get("why"):
         line = why["line"]
         if why["kind"] in (
