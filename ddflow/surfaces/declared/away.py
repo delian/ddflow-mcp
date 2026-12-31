@@ -75,7 +75,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "days",
-                help="daily",
+                help="daily|mon",
                 cli_help="repeat it: daily, or mon,tue,fri (needs --from and --until); once: no repeat",
                 default="",
                 listed_in_family=False,
@@ -96,7 +96,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "why",
-                help="Reason.",
+                help="Why.",
                 cli_help="end: why, for the record",
                 default="",
                 listed_in_family=False,
