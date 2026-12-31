@@ -40,19 +40,19 @@ COMMANDS: tuple[Command, ...] = (
             Param("item", help="Item the job is for.", cli_help="", positional=True),
             Param(
                 "command",
-                help="The shell command.",
+                help="Shell command.",
                 cli_help="shell command (quote it)",
                 positional=True,
             ),
             Param(
                 "log",
-                help="Output file (default .ddflow/local/jobs/<item>-<t>.log).",
+                help="Output file (default under .ddflow/local/jobs/).",
                 cli_help="output file (default .ddflow/local/jobs/)",
                 default="",
             ),
             Param(
                 "cwd",
-                help="Working directory (default: the item's worktree).",
+                help="Directory (default: item's worktree).",
                 cli_help="default: the item's worktree, else the repo",
                 default="",
             ),
