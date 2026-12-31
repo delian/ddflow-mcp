@@ -21,6 +21,7 @@ from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
 from ddflow.services.gates import status_notes as SN
 from ddflow.services.testrunner import counts as TL
+from ddflow.surfaces.declared.lifecycle_cli import merge_body
 from ddflow.surfaces.mcp import Server
 
 GOOD = "bringing up nodes...\n...s..                         [100%]\n5 passed, 1 skipped in 1.2s\n"
@@ -413,6 +414,14 @@ def test_the_answer_of_a_merge_holds_what_nobody_counted(repo, surface, evidence
         answer = json.loads(rpc_call(Server(repo), "ddflow_merge", id="T1")["content"][0]["text"])
     assert answer["id"] == "T1" and answer["sha"], answer
     assert answer.get("tests_not_counted") == told and ("tests_not_counted" in answer) is bool(told)
+
+
+def test_a_merge_that_opened_a_request_keeps_the_field_too():
+    out = SimpleNamespace(data={"pr": "https://x/1", "tests_not_counted": {"ci": ""}, "id": "T1"})
+    out.body = lambda keys: {k: out.data.get(k) for k in keys}
+    assert merge_body(out, {})["tests_not_counted"] == {"ci": ""}
+    out.data["pr"] = ""
+    assert merge_body(out, {})["tests_not_counted"] == {"ci": ""}
 
 
 def test_a_merge_names_the_tests_nobody_counted_on_a_line_of_its_own(repo):
