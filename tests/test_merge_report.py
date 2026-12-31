@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import pass_pipeline, run_cli
 from helpers import git as _git
-from helpers import landing
+from helpers import landing, requires_no_check
 
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _claimed_with_a_commit(repo: Path) -> Path:
     """T1 claimed into its own ddflow worktree, one commit made there."""
     run_cli(repo, "init")
+    requires_no_check(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
     run_cli(repo, "task", "add", "T1", "--title", "add a", "--globs", "a.py")

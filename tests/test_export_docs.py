@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from helpers import git_raw as _git
+from helpers import requires_no_check
 
 from ddflow import config as C
 from ddflow.api._base import _load
@@ -28,6 +29,7 @@ def test_config_explain_says_redaction_is_applied(repo):
 
 def test_config_explain_cli_has_no_stale_redaction_text(repo):
     assert run_cli(repo, "init")[0] == 0
+    requires_no_check(repo)
     code, out, _err = run_cli(repo, "config", "--explain")
     assert code == 0
     block = out[out.index("export.redact") :].split("\nexport.", 1)[0]
@@ -37,6 +39,7 @@ def test_config_explain_cli_has_no_stale_redaction_text(repo):
 @pytest.fixture
 def proj(repo: Path) -> Path:
     run_cli(repo, "init")
+    requires_no_check(repo)
     run_cli(repo, "phase", "add", "P1", "--title", "Billing", "--globs", "src/**")
     run_cli(repo, "task", "add", "T1", "--phase", "P1", "--title", "first", "--globs", "src/**")
     p = repo / ".ddflow" / "config.toml"

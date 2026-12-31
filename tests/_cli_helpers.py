@@ -52,6 +52,24 @@ def _project(repo: Path) -> Path:
     return root
 
 
+#: Whether a person's landing here needs no result of its ci and unit_tests (`[merge].checks`),
+#: as in the test's own process (tests/conftest.py). tests/test_merge_unrun_checks.py sets it False.
+LANDS_UNCHECKED = True
+_LANDING = {"merge", "queue"}
+
+
+def _landing_env(argv: list[str], agent: str = "") -> contextlib.AbstractContextManager:
+    """The setting for a command that lands something, by a person only: an agent may not loosen it
+    by a variable and is told so on stderr. A test whose agent lands calls
+    `helpers.requires_no_check`."""
+    from ddflow.services.identity import HARNESS_MARKERS
+
+    marked = agent or any(os.environ.get(v) for v in ("DDFLOW_AGENT", *HARNESS_MARKERS))
+    if marked or "--agent" in argv or not LANDS_UNCHECKED or not _LANDING & set(argv):
+        return contextlib.nullcontext()
+    return mock.patch.dict(os.environ, {"DDFLOW_MERGE_CHECKS": ""})
+
+
 def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     """Invoke the CLI as a real subprocess, as an agent would: in the repository under
     test. Anchoring the cwd there keeps a launch of the tree under test the explicit
@@ -61,7 +79,8 @@ def run_cli(repo: Path, *argv: str, agent: str = "") -> tuple[int, str, str]:
     child resolve `--repo` against the cwd we just moved it into."""
     root = _project(repo)
     who = ["--agent", agent] if agent else []
-    p = _python(root, ["-m", "ddflow", "--repo", str(root), *who, *argv], " ".join(argv))
+    with _landing_env(list(argv), agent):
+        p = _python(root, ["-m", "ddflow", "--repo", str(root), *who, *argv], " ".join(argv))
     return p.returncode, p.stdout, p.stderr
 
 
@@ -93,7 +112,8 @@ def run_cli_each(repo: Path, calls: list[list[str]]) -> list[tuple[int, str, str
     root = _project(repo)
     argvs = [["--repo", str(root), *map(str, argv)] for argv in calls]
     said = "; ".join(" ".join(map(str, argv)) for argv in calls)
-    p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
+    with _landing_env([str(word) for argv in calls for word in argv]):
+        p = _python(root, ["-c", _EACH], said, json.dumps(argvs))
     assert p.returncode == 0, f"{said}: exit {p.returncode}: {p.stdout}{p.stderr}"
     return [(code, out, err) for code, out, err in json.loads(p.stdout)]
 

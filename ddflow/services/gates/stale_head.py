@@ -147,6 +147,11 @@ def fresh_gates(repo: Path, cfg: Config) -> list[str]:
     return list(dict.fromkeys(named))
 
 
+def rerun_gates(rechecked: bool | tuple[str, ...]) -> tuple[str, ...]:
+    """The gates a landing ran again itself: the ones it names, or `_RERUN` for True."""
+    return _RERUN if rechecked is True else rechecked or ()
+
+
 def stale_gate_blockers(
     repo: Path,
     cfg: Config,
@@ -172,7 +177,7 @@ def stale_gate_blockers(
         return []
     head = _rev(repo, branch)
     stale = reviews(head) if reviews is not None and head else {}
-    rerun = _RERUN if rechecked is True else rechecked or ()
+    rerun = rerun_gates(rechecked)
     out = []
     for gate in fresh_gates(repo, cfg):
         rec = it.gates.get(gate)
