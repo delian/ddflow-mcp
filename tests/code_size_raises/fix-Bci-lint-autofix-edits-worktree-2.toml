@@ -1,2 +1,2 @@
-bytes = 493
-reason = "The printed command finds the worktree of the item without an absolute path."
+bytes = 10
+reason = "The correction names the item and its branch, and no path."
