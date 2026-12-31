@@ -59,7 +59,7 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
         apply=apply,
         only=only,
     )
-    data |= bounded(got, OC._limits(cfg))
+    data |= bounded(got, OC._limits(cfg), str(root))
     if got.unknown:
         done = f"{len(got.removed)} removed before that" if got.removed else "nothing was removed"
         return O.nothing("cleanup.tmp", f"{got.unknown}; {done}.", **data)
@@ -71,11 +71,11 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
     return O.ok("cleanup.tmp", **data)
 
 
-def bounded(got: SW.Sweep, limits: tuple[int, int]) -> dict[str, Any]:
+def bounded(got: SW.Sweep, limits: tuple[int, int], root: str) -> dict[str, Any]:
     """`body` within the (rows, characters) of `[output]`; 0 characters is no limit."""
     rows, chars = limits
     data = body(got, rows)
-    while chars and rows > 1 and len(json.dumps(data, indent=2)) > chars:
+    while chars and rows > 1 and len(json.dumps({"root": root, **data}, indent=2)) > chars:
         rows //= 2
         data = body(got, rows)
     return data
