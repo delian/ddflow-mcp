@@ -44,14 +44,15 @@ def test_the_items_are_not_gone_through_again_for_every_lane():
     assert _scans(40) == _scans(4)
 
 
-def test_a_lane_with_two_leases_shows_the_one_with_the_newest_heartbeat():
+@pytest.mark.parametrize("newest", ["A", "B"])
+def test_a_lane_with_two_leases_shows_the_one_with_the_newest_heartbeat(newest):
     log = Log()
     for tid in ("A", "B"):
         log.task(tid, f"{tid}.py")
         log.claim("lane", tid, T0, f"{tid}.py")
-    log.beat("lane", "A", T0 + 30)
+    log.beat("lane", newest, T0 + 30)
     st, cfg, plan = build_inputs(log.events, T0 + 60)
-    assert [ln.item for ln in LG.build(log.events, st, cfg, T0 + 60, plan)] == ["A"]
+    assert [ln.item for ln in LG.build(log.events, st, cfg, T0 + 60, plan)] == [newest]
 
 
 def _chain() -> Log:
