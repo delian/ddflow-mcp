@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
+from ...core import clock
 from .entry import Entry
 from .sources import OPERATOR
 
@@ -44,7 +45,7 @@ def headline(entries: Sequence[Entry]) -> str:
 
 
 def entry_lines(e: Entry) -> list[str]:
-    since = f" (since {e.since[:16]}Z)" if e.since else ""
+    since = f" (since {clock.fmt_minute(e.since)} UTC)" if e.since else ""
     fields = (("why", e.why), ("default", e.default), ("answer", e.answer), ("command", e.command))
     return [
         f"- [{e.severity.upper()}] {e.id}  {e.what}"
@@ -57,7 +58,7 @@ def entry_lines(e: Entry) -> list[str]:
 def question(e: Entry) -> dict[str, Any]:
     """The structured question-tool input for ``e``. It says since when, not for how long: the same
     entry is the same question, whenever it is asked."""
-    since = f" Waiting since {e.since[:16].replace('T', ' ')} UTC." if e.since else ""
+    since = f" Waiting since {clock.fmt_minute(e.since)} UTC." if e.since else ""
     options = [
         ("I decide otherwise", "type your decision in this question's free-text field"),
         ("Not now", "nothing changes; it stays in the queue"),
