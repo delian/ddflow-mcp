@@ -261,6 +261,8 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
             nonlocal review_edits, snapshot_error, snapshot, taken
             use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
             for _ in range(_TRIES):
+                # before the files are taken: an edit in between then reads as not reviewed
+                began = _reviewed_tree(repo, cfg, st, it, called_from)
                 review_edits = _review_edits(revs, tree, taken, source, use_delta)
                 frozen, snapshot_error = review_inputs.enter_context(
                     _frozen_review_source(revs, tree, taken, source, review_edits)
@@ -277,7 +279,7 @@ def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
                 sargs["moving"] = _MOVING
             # Every round attests the frozen files its diff came from.
             snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
-            snapshot.update(_reviewed_tree(repo, cfg, st, it, called_from))
+            snapshot.update(began)
             return frozen
 
         sargs["prepare_source"] = prepare_source

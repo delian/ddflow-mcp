@@ -7,7 +7,7 @@ import re
 import shlex
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -311,7 +311,7 @@ def _with_ci_caller_argv(
     return command[:at] + f" --agent={shlex.quote(caller)}" + command[at:]
 
 
-def run_command_gate(
+def run_command_gate(  # noqa: PLR0913 -- one keyword per facet of a run
     gdef: GateDef,
     cwd: Path,
     *,
@@ -323,11 +323,12 @@ def run_command_gate(
     log_host: str = "",
     nested_caller: str = "",
     cfg: Any = None,
+    work: Sequence[str] = (),
 ) -> tuple[str, dict[str, Any]]:
     """Execute a command gate, returning its outcome and evidence. ``keep_output`` retains
     the whole output behind its digest and ``log_host`` names the machine holding that local
     log. A command that ran and failed is ``failed``; one that could not run is
-    ``unavailable``, never a pass.
+    ``unavailable``, never a pass. ``work``: the item's globs, for `hold_tree`.
     """
     activate(cfg)  # no config: the previous gate's failure_regex must not linger in this context
     if not gdef.is_command_gate:
@@ -371,8 +372,9 @@ def run_command_gate(
             )
         )
         outcome, ev = _run_command_gate_uncached(
-            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
-        )
+            gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key,
+            work,
+        )  # fmt: skip
         ticket.publish(outcome, ev)  # the waiters take it, a failure included
         return outcome, ev
 
@@ -391,8 +393,8 @@ def _keep_output_log(
         ev["output_log_error"] = str(exc)[:200]
 
 
-def _run_command_gate_uncached(
-    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key
+def _run_command_gate_uncached(  # noqa: PLR0913, PLR0917 -- `run_command_gate`, handed on
+    gdef, cwd, env, on_tick, tick_s, keep_output, log_host, nested_caller, conf, rc_key, work
 ):
     """The run itself (after the cache and the in-flight registry said nothing could be taken)."""
     # Same-second, same-size edits can leave valid-looking stale bytecode. Writing no cache
@@ -455,7 +457,7 @@ def _run_command_gate_uncached(
         # Only a FAILURE is worth the git calls: a pass or an unavailable stands under drift.
         outcome = _account_for_drift(gdef, cwd, p.code, out, ev)
     outcome = hold_ci_run(cwd, head, outcome, ev)  # Bci-tested-base: before the cache keeps it
-    outcome = hold_tree(cwd, started, outcome, ev)  # likewise: what was tested, not what is now
+    outcome = hold_tree(cwd, started, outcome, ev, work)  # likewise: the tree it tested
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about

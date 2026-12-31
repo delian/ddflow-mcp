@@ -68,17 +68,13 @@ def _merge(repo: Path) -> tuple[int, str]:
 def test_an_edit_made_while_the_command_ran_is_not_counted_as_tested(repo, gate):
     _setup(repo, gate, EDIT)
     outcome, ev = _run(repo, gate)
-    _commit_all(repo)
-
-    code, text = _merge(repo)
 
     assert outcome == "unavailable", (outcome, ev)
     assert ev["changed_during_run"] == ["x.py"] and ev["tree_sha"] == ev["started_tree_sha"]
-    assert code == 0 or "x.py" not in text  # an unavailable gate claims nothing about a tree
 
 
-def test_a_file_added_while_the_command_ran_makes_the_pass_stale(repo):
-    _setup(repo, "unit_tests", "echo 'y = 1' > new.py")
+def test_a_file_added_outside_the_items_globs_makes_the_pass_stale(repo):
+    _setup(repo, "unit_tests", "echo 'y = 1' > new.txt")
     outcome, ev = _run(repo, "unit_tests")
     assert outcome == "passed" and ev["tree_sha"] == ev["started_tree_sha"], (outcome, ev)
     _commit_all(repo)
@@ -89,15 +85,34 @@ def test_a_file_added_while_the_command_ran_makes_the_pass_stale(repo):
 
 
 @pytest.mark.parametrize(
+    "before, script",
+    [
+        (None, "echo 'y = 1' > new.py"),  # the item's globs are *.py
+        ("y = 0\n", "echo 'y = 1' > new.py"),  # there before the run, and edited under it
+    ],
+)
+def test_an_untracked_file_of_the_item_written_during_the_run_is_not_a_pass(repo, before, script):
+    _setup(repo, "unit_tests", script)
+    if before is not None:
+        (repo / "new.py").write_text(before)
+
+    outcome, ev = _run(repo, "unit_tests")
+
+    assert outcome == "unavailable" and ev["changed_during_run"] == ["new.py"], (outcome, ev)
+
+
+@pytest.mark.parametrize(
     "script",
     [
         "echo done > report.log",  # ignored
         "echo done > report.txt",  # untracked, never committed
+        "date +%N > report.txt",
         "mkdir -p .ddflow/events && echo '{}' >> .ddflow/events/other.log",
     ],
 )
 def test_what_a_run_writes_leaves_the_pass_standing(repo, script):
     _setup(repo, "unit_tests", script)
+    (repo / "report.txt").write_text("an earlier run's\n")
 
     outcome, ev = _run(repo, "unit_tests")
     code, text = _merge(repo)

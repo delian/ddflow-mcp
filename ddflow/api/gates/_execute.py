@@ -340,6 +340,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
             log_host=log.agent_id,
             nested_caller=caller,
             cfg=cfg,
+            work=it.globs,
             env=_nested_ci_caller_env(g, agent, caller),
         )
 

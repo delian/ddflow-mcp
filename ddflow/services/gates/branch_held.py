@@ -7,11 +7,19 @@ gate (before the result cache keeps it), `gate run ci` (against the item's branc
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ...adapters import git as G
-from .evidence import TreeEntries, commit_tree_entries, tree_identity, worktree_entries
+from ...core import globs
+from .evidence import (
+    TreeEntries,
+    commit_tree_entries,
+    content_id,
+    tree_identity,
+    worktree_entries,
+)
 
 
 def untested(repo: Path, head: str, tested: str, *, failed: bool = False) -> str:
@@ -60,37 +68,57 @@ def hold_ci_run(cwd: Path, head: str, outcome: str, ev: dict[str, Any]) -> str:
 class Started(NamedTuple):
     """The tree a command gate's run began on (B-ci-pass-stored-under-edits-made-during-run)."""
 
-    identity: str  #: `tree_identity`
+    identity: str  #: as `tree_identity` spells it
     head: str
-    #: The tracked files as they were, when the tree was not clean; a clean one is ``head``'s.
-    tracked: TreeEntries | None
-
-
-def _tracked_entries(cwd: Path) -> TreeEntries | None:
-    entries = worktree_entries(cwd)
-    seen = G.run(cwd, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", ":/")
-    if entries is None or not seen.ok:
-        return None
-    untracked = set(seen.out.split("\0"))
-    return {p: e for p, e in entries.items() if p not in untracked}
+    #: Every file as it was, when the tree was not clean; a clean one is ``head``'s.
+    entries: TreeEntries | None
+    untracked: frozenset[str]
 
 
 def tree_at_start(cwd: Path, head: str) -> Started:
     identity = tree_identity(cwd)
-    dirty = not identity.endswith("+clean")
-    return Started(identity, head, _tracked_entries(cwd) if dirty else None)
+    if identity.endswith("+clean"):
+        return Started(identity, head, None, frozenset())
+    entries = worktree_entries(cwd)
+    seen = G.run(cwd, "ls-files", "-z", "--others", "--exclude-standard", "--full-name", ":/")
+    if entries is None or not seen.ok:
+        return Started(identity, head, None, frozenset())
+    if identity.partition("+")[2].startswith("st:"):
+        # one read for the name and the files, so no edit falls between them
+        identity = f"{head[:12]}+{content_id(entries)}"
+    return Started(identity, head, entries, frozenset(seen.out.split("\0")) - {""})
 
 
-def hold_tree(cwd: Path, started: Started, outcome: str, ev: dict[str, Any]) -> str:
+def _moved(cwd: Path, started: Started, work: Sequence[str]) -> list[str] | None:
+    """The files that changed or went since ``started`` and that the command read as they were:
+    one git tracked, or one inside ``work`` (the item's globs: a file written there during the
+    run is the item's work, not the run's output). None when it cannot be told."""
+    before = started.entries
+    if before is None and started.identity.endswith("+clean"):
+        before = commit_tree_entries(cwd, started.head)
+    now = worktree_entries(cwd) if before is not None else None
+    if before is None or now is None:
+        return None
+    tracked = before.keys() - started.untracked
+    return sorted(
+        p
+        for p in before.keys() | now.keys()
+        if before.get(p) != now.get(p) and (p in tracked or any(globs.match(p, g) for g in work))
+    )
+
+
+def hold_tree(
+    cwd: Path, started: Started, outcome: str, ev: dict[str, Any], work: Sequence[str] = ()
+) -> str:
     """Make ``ev["tree_sha"]`` name the tree that was TESTED, not the one the run left behind,
     and return the outcome that tree supports.
 
     A run that reports a `ci run` tested an export of the commit: that commit is its tree,
     whatever the working tree holds. Any other command read the working tree: its evidence
     names the tree it started on, so what appeared meanwhile is not counted as tested. When a
-    file git tracked was changed or removed during the run, the command saw part of each
-    version and the run is ``unavailable``. Files a run adds, ignored ones and `.ddflow/` do
-    not do that."""
+    file git tracked, or one inside ``work``, changed during the run, the command saw part of
+    each version and the run is ``unavailable``. Other files a run adds, ignored ones and
+    `.ddflow/` do not do that. A file changed and put back before the run ends is not seen."""
     after = ev.get("tree_sha", "")
     exported = bool(ev.get("ci_run")) and bool(started.head)
     tested = f"{started.head[:12]}+clean" if exported else started.identity
@@ -100,22 +128,16 @@ def hold_tree(cwd: Path, started: Started, outcome: str, ev: dict[str, Any]) -> 
     if exported or after == started.identity:
         return outcome
     ev["tree_sha_end"] = after
-    before = started.tracked
-    if before is None and started.identity.endswith("+clean"):
-        before = commit_tree_entries(cwd, started.head)
-    now = worktree_entries(cwd) if before is not None else None
-    if before is None or now is None:
-        return outcome  # which files moved cannot be told: the start identity is what is kept
-    changed = sorted(p for p, entry in before.items() if now.get(p) != entry)
-    if not changed:
+    changed = _moved(cwd, started, work)
+    if not changed:  # None: which files moved cannot be told; the start identity is what is kept
         return outcome
     ev["changed_during_run"] = changed[:_NAMED]
     if outcome not in ("passed", "partial"):
         return outcome
     ev["reason"] = (
-        f"{len(changed)} tracked file(s) changed while the command ran ({', '.join(changed[:5])}), "
-        "so it tested neither version: run the gate again when they hold still (a file the "
-        "command rewrites itself belongs in .gitignore)"
+        f"{len(changed)} file(s) of the item or tracked by git changed while the command ran "
+        f"({', '.join(changed[:5])}), so it tested neither version: run the gate again when they "
+        "hold still (a file the command rewrites itself belongs in .gitignore)"
     )
     return "unavailable"
 
