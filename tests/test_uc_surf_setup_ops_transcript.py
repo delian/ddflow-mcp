@@ -131,30 +131,27 @@ def _normalise(text: str, repo: Path) -> str:
     return re.sub(rf"(?<![\d.]){re.escape(ddflow.__version__)}(?!\.?\d)", "<VERSION>", text)
 
 
-def _exported(argv: list[str], out: str) -> tuple[dict, list[dict]]:
-    """(what `ddflow --json export ...` printed, the documents in it that tell their size); ({}, [])
-    for every other command."""
-    if argv[:2] != ["--json", "export"] or not out.strip():
-        return {}, []
-    said = json.loads(out)
-    found = said.get("results") if isinstance(said, dict) else None
-    return said, [r for r in found if "bytes" in r] if isinstance(found, list) else []
+_EXPORT = ["--json", "export"]
 
 
 def _sizes_are_true(argv: list[str], out: str) -> None:
     """An export's byte count is the one of its text. The recording cannot hold the number: the text
     names ddflow's version, so a bump to a longer or shorter one changes it
     (B-changelog-recording-follows-version-length)."""
-    for one in _exported(argv, out)[1]:
-        assert one["truncated"] or one["bytes"] == len(one["text"].encode()), one
+    said = json.loads(out) if argv[:2] == _EXPORT and out.strip() else {}
+    found = said.get("results") if isinstance(said, dict) else None
+    for one in found if isinstance(found, list) else []:
+        if "bytes" in one and not one["truncated"]:
+            size = one["bytes"]
+            assert type(size) is int and size == len(one["text"].encode()), one
 
 
 def _sizeless(row: list) -> list:
-    """``row`` without the byte counts of the documents an export printed."""
-    said, documents = _exported(row[0], row[2])
-    for one in documents:
-        del one["bytes"]
-    return [*row[:2], said, *row[3:]] if documents else row
+    """``row`` with the byte counts an export printed masked, every other character as it is. A
+    document's own text cannot match: its quotes are escaped there."""
+    if row[0][:2] != _EXPORT:
+        return row
+    return [*row[:2], re.sub(r'"bytes": \d+', '"bytes": <n>', row[2]), *row[3:]]
 
 
 def _as_recorded(got: list[list], want: list[list]) -> list[list]:
@@ -261,18 +258,27 @@ def test_a_longer_version_does_not_change_the_recording():
     assert _as_recorded([longer, longer], [recorded]) == [recorded, longer], "a new command stays"
 
 
+_NOTED = 'warning: "bytes": 1'
+
+
 @pytest.mark.parametrize(
     "other",
     [
-        _row("else", 415),
+        _row("else", 415, _NOTED),
         _row("v=<VERSION>", 416, 'warning: "bytes": 2'),
-        [["status"], 0, '{"results": [{"text": "", "bytes": 2}]}', ""],
+        [*_row("v=<VERSION>", 416)[:2], _row("v=<VERSION>", 416)[2].replace("false", "0"), _NOTED],
+        [*_row("v=<VERSION>", 416)[:2], _row("v=<VERSION>", 416)[2].replace(", ", ","), _NOTED],
     ],
-    ids=["the text", "a number on stderr", "another command"],
+    ids=["the text", "a number on stderr", "a flag as a number", "the format"],
 )
 def test_any_other_change_is_one(other):
-    recorded = [*other[:1], *_row("v=<VERSION>", 416, 'warning: "bytes": 1')[1:]]
+    recorded = _row("v=<VERSION>", 416, _NOTED)
     assert _as_recorded([other], [recorded]) == [other]
+
+
+def test_a_number_of_another_command_is_compared():
+    one, two = ([["status"], 0, f'{{"bytes": {n}}}', ""] for n in (1, 2))
+    assert _as_recorded([two], [one]) == [two]
 
 
 @pytest.mark.parametrize("wrong", [5, -4, "4", None])
