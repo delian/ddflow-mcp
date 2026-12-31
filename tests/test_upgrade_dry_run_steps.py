@@ -132,8 +132,12 @@ def test_the_rehearsal_merge_needs_no_check_in_its_clone_alone(
     assert Config.load(root).merge.checks == ["ci", "unit_tests"]
 
     before = (root / ".ddflow" / "config.toml").read_text()
-    with pytest.raises(DR.CouldNotRun, match="is no clone of this rehearsal"):
-        require_no_check(root, rehearsal.opt.work)
+    linked = rehearsal.opt.work / "linked"  # git clones a link as a link
+    linked.mkdir()
+    (linked / ".ddflow").symlink_to(root / ".ddflow")
+    for tree in (root, linked):
+        with pytest.raises(DR.CouldNotRun, match="is not of this rehearsal"):
+            require_no_check(tree, rehearsal.opt.work)
     assert (root / ".ddflow" / "config.toml").read_text() == before
 
 

@@ -167,10 +167,12 @@ def state_part_digest(repo: Path) -> str:
 
 def require_no_check(clone: Path, work: Path) -> None:
     """The rehearsal skips its gates, and a skipped check lands nothing: its scratch ``clone`` asks
-    for none (`[merge].checks`). Only a tree in ``work``, the folder the rehearsal makes and deletes:
-    a project's own checks are never switched off here."""
-    if not Path(clone).resolve().is_relative_to(Path(work).resolve()):
-        raise CouldNotRun(f"{clone} is no clone of this rehearsal: its checks stay as they are")
-    cfg = Path(clone) / ".ddflow" / "config.toml"
+    for none (`[merge].checks`). Only a file in ``work``, the folder the rehearsal makes and deletes,
+    where its links lead: a project's own checks are never switched off here."""
+    cfg = (Path(clone) / ".ddflow" / "config.toml").resolve()
+    if not cfg.is_relative_to(Path(work).resolve()):
+        raise CouldNotRun(
+            f"{cfg} is not of this rehearsal: the checks it asks for stay as they are"
+        )
     text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
     fsio.replace_text(cfg, TC.upsert(text, "merge.checks", "[]"))
