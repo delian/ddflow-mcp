@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -55,7 +56,15 @@ def _record(repo: Path, **outcomes: str) -> None:
     """What `ddflow gate run` records: an agent may not type a pass."""
     log = EventLog(repo, "ddflow-gate-run")
     for gate, outcome in outcomes.items():
-        log.append(f"gate.{outcome}", "T1", {"gate": gate, "by": "ddflow", "reason": "said so"})
+        # what a run's record holds; a partial is one that awaits the scheduled whole-suite run
+        evidence = {"ran_in": {"head": ""}, "ci_scope": {"scope": "selected", "deferred": True}}
+        if gate == "unit_tests":
+            evidence = {"ran_in": {"head": ""}, "scope": "deferred"}
+        log.append(
+            f"gate.{outcome}",
+            "T1",
+            {"gate": gate, "by": "ddflow", "reason": "said so", "evidence": evidence},
+        )
 
 
 def _merge(repo: Path, *more: str) -> tuple[int, str]:
@@ -94,7 +103,7 @@ def test_a_check_that_ran_lands(repo, outcome):
     _record(repo, ci=outcome, unit_tests="passed")
     code, said = _merge(repo)
     assert code == 0 and _landed(repo), said
-    assert ("ci=partial" in said) == (outcome == "partial"), said
+    assert "ci=" not in said, "the scheduled run settles a deferred one"
 
 
 def test_a_project_can_require_no_check(repo):
@@ -109,6 +118,18 @@ def test_the_helper_for_other_tests_replaces_what_the_project_says(repo):
     requires_no_check(repo)
     requires_no_check(repo)
     assert Config.load(repo).merge.checks == []
+
+
+def test_the_helper_leaves_another_sections_setting_alone(tmp_path):
+    path = tmp_path / ".ddflow" / "config.toml"
+    path.parent.mkdir()
+    for before in ("", "[merge]\n", '[merge]\nchecks = ["ci"]\nstale_pins = "warn"\n'):
+        path.write_text(f'[ci]\nchecks = ["a"]\n\n{before}\n[other]\nchecks = ["b"]\n')
+        requires_no_check(tmp_path)
+        got = tomllib.loads(path.read_text())
+        assert got["merge"].pop("checks") == [] and got["ci"] == {"checks": ["a"]}
+        assert got["other"] == {"checks": ["b"]}
+        assert got["merge"] == ({"stale_pins": "warn"} if "stale" in before else {})
 
 
 def test_a_check_left_out_of_the_list_is_not_required(repo):

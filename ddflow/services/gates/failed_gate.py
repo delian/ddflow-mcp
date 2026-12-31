@@ -77,20 +77,43 @@ def _skip_after_failure_note(it, gate: str) -> str:
     return _approved_skip_note(approval, failed_run.evidence or {})
 
 
+#: What only a run puts into a check's evidence: `gate run`, `ci run`, the scheduled whole-suite
+#: run, or a unit_tests that a ci run covers. No flag or MCP argument sets one of them.
+_RUN_MARKS = ("ran_in", "ran_by", "scope", "covered_by")
+
+
+def typed_by_hand(run) -> bool:
+    """Is this record of a check (a `GateRecord` or `GateRun`) somebody's word, not a run's?"""
+    return not any(mark in (run.evidence or {}) for mark in _RUN_MARKS)
+
+
+def unanswered_failure(it, gate: str) -> str:
+    """How the check ``gate`` stands failed, or "" (D-typed-results-do-not-count): its latest
+    outcome is failed, or the one behind the skips and the typed `partial` and `unavailable`
+    after it is. Only a run clears a failure; a pass typed by a person, their override, does."""
+    behind = ""
+    for run in reversed(it.runs_of(gate)):
+        if run.outcome == "failed":
+            return behind or "failed"
+        if run.outcome == "skipped":
+            behind = behind or "was skipped after a failed run"
+        elif run.outcome in ("partial", "unavailable") and typed_by_hand(run):
+            behind = behind or f"failed, and was then recorded {run.outcome} by hand"
+        else:
+            return ""
+    return ""
+
+
 def failed_ci_blockers(state: State, cfg: Config, item_id: str) -> list[str]:
-    """Blockers for each `[gates].merge_blocked_by_failed` gate (default ci) that is FAILED
-    or skipped over a failure: landing that is main going red (B23bd81462d). The way past is
+    """Blockers for each `[gates].merge_blocked_by_failed` gate (default ci) that is FAILED,
+    also behind a skip or a typed record: landing that is main going red (B23bd81462d). The way past is
     a run that passes: no `--force` and no approval is one."""
     it = state.items.get(item_id)
     if it is None:
         return []
     out = []
     for gate in cfg.gates.merge_blocked_by_failed:
-        if it.gate_outcome(gate) == "failed":
-            what = "failed"
-        elif skipped_after_failure(it, gate):
-            what = "was skipped after a failed run"
-        else:
+        if not (what := unanswered_failure(it, gate)):
             continue
         out.append(
             f"{gate} {what}; landing it can turn the base red. Fix it and re-run "
@@ -108,7 +131,9 @@ def checks_without_result(
 ) -> dict[str, str]:
     """`[merge].checks` gate -> why `ddflow merge` needs an approval to land ``it``
     (D-merge-refuses-unrun-checks): it is one of ``unsettled`` (what the item's own pipeline
-    still owes) and failed, could not run or never ran. ``rerun``: gates the caller just ran.
+    still owes) and failed, could not run or never ran, or its partial settles nothing: one
+    typed by hand, or a run's that ddflow did not accept (D-typed-results-do-not-count; an
+    accepted one is not owed). ``rerun``: gates the caller just ran.
     A failed ci does not come here: `failed_ci_blockers` refuses it before."""
     out = {}
     owed = set(unsettled) - set(rerun)
@@ -116,12 +141,13 @@ def checks_without_result(
         if gate not in owed:
             continue
         outcome = it.gate_outcome(gate)
-        if outcome == "failed":
-            out[gate] = "failed"
-        elif skipped_after_failure(it, gate):
-            out[gate] = "skipped after a failed run"
+        if failure := unanswered_failure(it, gate):
+            out[gate] = failure
         elif outcome in _NO_RESULT:
             out[gate] = outcome or "not run"
+        elif outcome == "partial":
+            typed = typed_by_hand(it.gates[gate])
+            out[gate] = "partial, typed by hand" if typed else "partial, and not accepted"
     return out
 
 
