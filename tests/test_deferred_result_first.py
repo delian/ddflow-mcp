@@ -13,6 +13,7 @@ from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
     _bugs,
     _outcome,
     _pending,
+    fails_on,
     project,
 )
 from test_deferred_history_walk import BAD, GUARD
@@ -288,3 +289,50 @@ def test_a_run_whose_merges_wait_no_longer_stands_in_nobodys_way(repo, project, 
     project("NEXT", {"next.py": "N = 1\n"})
     cirun.deferred(repo, run=True)
     assert _outcome(repo, "NEXT") == "passed" and len(suites) == 2 and store.finished() == {}
+
+
+@pytest.mark.parametrize("how", ["fixed", "stopped failing"])
+def test_a_bug_closed_before_the_run_is_taken_up_again_stays_closed(
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+    how,
+):
+    """This very run filed it; its second telling is no new failure."""
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    with monkeypatch.context() as broken:
+        broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    (bug,) = _bugs(repo)
+    log = EventLog(repo)
+    if how == "fixed":
+        log.append("bug.fixed", bug.id, {"regression_tests": ["tests/test_n.py::test_n"]})
+    else:
+        gone = {"failed_sha": bug.failed_sha, "failed_run": bug.failed_run, "passed_sha": "f" * 40}
+        log.append("bug.stopped_failing", bug.id, {**gone, "runs": ["r1"]})
+    cirun.deferred(repo, run=True)
+    assert len(suites) == 1 and _outcome(repo, "BAD") == "failed"
+    assert _bugs(repo) == [] and len(_events(repo, "bug.found")) == 1
+    assert _events(repo, "bug.reopened") == []
+
+
+def test_a_flaky_tests_bug_closed_before_the_run_is_taken_up_again_stays_closed(
+    repo,
+    project,  # noqa: F811
+    suites,
+    monkeypatch,
+    tmp_path,
+):
+    project("ADDS", {"tests/test_f.py": fails_on(tmp_path, "f", 1)})
+    project("AFTER", {"a.py": "A = 1\n"})
+    with monkeypatch.context() as broken:
+        broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    (bug,) = _bugs(repo)
+    EventLog(repo).append("bug.fixed", bug.id, {"regression_tests": bug.test_ids})
+    cirun.deferred(repo, run=True)
+    assert _outcome(repo, "AFTER") == "passed"
+    assert _bugs(repo) == [] and len(_events(repo, "bug.found")) == 1

@@ -245,7 +245,10 @@ class SuiteRun:
         what marks a bug flaky (`bug.run_passed`), when the test is all the bug is about."""
         for one in ids:
             log, _cfg, st = _load(self.repo, agent)
-            naming = [b for b in st.bugs.values() if b.open and one in b.test_ids]
+            about = [b for b in st.bugs.values() if one in b.test_ids]
+            naming = [b for b in about if b.open]
+            if not naming and any(b.failed_run == self.run_id for b in about):
+                continue  # this very run told it before it died, and it was closed since
             held = next((b for b in naming if b.test_ids == [one]), naming[0] if naming else None)
             if held is None:
                 file = self.runner.file_of(one)
@@ -273,9 +276,15 @@ class SuiteRun:
         self.search_why = "" if found.state == FOUND else found.why
         return found
 
-    def _by_file(self, failing: Sequence[str]) -> tuple[list[str], dict[str, list[str]]]:
-        """The failing tests main has not repaired since, and the same by their file."""
-        left = [i for i in failing if i not in self.repaired]
+    def _by_file(
+        self, failing: Sequence[str], bugs: Iterable[Any]
+    ) -> tuple[list[str], dict[str, list[str]]]:
+        """The failing tests to tell, and the same by their file: not those main has repaired
+        since, nor those this very run told before it died, whatever became of their bug."""
+        told = [b for b in bugs if b.failed_run == self.run_id]
+        self.sighted += [b.id for b in told if b.open]
+        known = {*self.repaired, *(i for b in told for i in b.test_ids)}
+        left = [i for i in failing if i not in known]
         by_file: dict[str, list[str]] = {}
         for test_id in left:
             by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
@@ -285,8 +294,8 @@ class SuiteRun:
         """Record a sighting on the open bug of each failing file that already has one
         (B20cd96b7d1), reopening the one closed as stopped failing (Bab89950626), and return the
         ids of the files that have neither."""
-        failing, by_file = self._by_file(failing)
         log, cfg, st = _load(self.repo, agent)
+        failing, by_file = self._by_file(failing, st.bugs.values())
         found: dict[str, list[str]] = {}
         for name, ids in by_file.items():
             bugs = st.bugs.values()
@@ -309,10 +318,6 @@ class SuiteRun:
                 was_open = bug.open
                 if BP.filed_by_run(bug) and not (was_open and bug.fix_task):
                     taskless.append(bid)  # the closure dropped it, or a run died before filing it
-                if was_open and bug.failed_run == self.run_id:
-                    self.sighted.append(bid)  # this very run told it before it died
-                    done.update(ids)
-                    continue
                 log.append("bug.found", bid, data)  # before the reopen, which forgets the passes
                 if not was_open:
                     why = f"its tests fail again at {self.head[:12]}"
