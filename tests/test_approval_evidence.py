@@ -24,6 +24,7 @@ from ddflow.core.records.gates import GateRecord
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as AP
 from ddflow.services.approvals import evidence as EV
+from ddflow.services.approvals import policy as PO
 from ddflow.services.approvals import request as R
 from ddflow.services.approvals import state as PS
 from ddflow.services.approvals.canon import Canon
@@ -253,3 +254,45 @@ def test_a_blank_base_sha_with_a_reason_is_still_not_compared(proj):
     st = _gates(proj, unit_tests=("unavailable", "r", {"baseline": base}))
 
     assert "not compared" in "\n".join(EV.lines(st, _canon(), 300))
+
+
+LONG = "the beginning " + "x" * 350 + " THE-END-OF-THE-REASON"
+
+
+def _accepted_automatically(log, cfg, canon) -> str:
+    return PO.record_auto(log, cfg, canon, LONG, "baseline_red_auto")
+
+
+def _by_a_standing_rule(log, cfg, canon) -> str:
+    return PO._approved(log, cfg, canon, LONG, PO.RETRY_RULE_ID, facts={"changed_lines": 7})["ask"]
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        (_accepted_automatically, ["accepted automatically: baseline_red_auto"]),
+        (_by_a_standing_rule, ["diff: 7 changed line(s)", "approved by standing rule: "]),
+    ],
+)
+def test_a_reason_no_person_was_asked_about_is_shown_whole_with_what_answered_it(
+    proj, record, said
+):
+    log = EventLog(proj, "bot")
+    canon = Canon(verb="approve.partial", agent="bot", item="T1", target="ci", state="s")
+    ask_id = record(log, Config.load(proj), canon)
+
+    shown = API.approvals_show(proj, ask_id, agent="bot")
+    assert LONG in shown.data["text"] and shown.data["approval"]["agent_reason"] == LONG
+    assert "more characters" not in shown.data["text"]
+    for line in said:
+        assert line in shown.data["text"], "what stood below the reason is still there"
+
+
+def test_the_list_of_what_waits_leaves_the_whole_reason_to_show(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+    asked = API.approvals_request(
+        proj, "complete.force", item="T1", target="unit_tests", reason=LONG, agent="bot"
+    )
+    (row,) = API.approvals_pending(proj, agent="bot").data["approvals_pending"]
+    assert row["id"] == asked.data["id"] and "agent_reason" not in row
+    assert "ddflow approvals show" in row["text"], "the cut text says where the rest is"
