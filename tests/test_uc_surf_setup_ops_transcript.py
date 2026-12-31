@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import getpass
 import io
+import itertools
 import json
 import os
 import re
@@ -130,6 +131,36 @@ def _normalise(text: str, repo: Path) -> str:
     return re.sub(rf"(?<![\d.]){re.escape(ddflow.__version__)}(?!\.?\d)", "<VERSION>", text)
 
 
+_EXPORT = ["--json", "export"]
+
+
+def _sizes_are_true(argv: list[str], out: str) -> None:
+    """An export's byte count is the one of its text. The recording cannot hold the number: the text
+    names ddflow's version, so a bump to a longer or shorter one changes it
+    (B-changelog-recording-follows-version-length)."""
+    said = json.loads(out) if argv[:2] == _EXPORT and out.strip() else {}
+    found = said.get("results") if isinstance(said, dict) else None
+    for one in found if isinstance(found, list) else []:
+        if "bytes" in one and not one["truncated"]:
+            size = one["bytes"]
+            assert type(size) is int and size == len(one["text"].encode()), one
+
+
+def _sizeless(row: list) -> list:
+    """``row`` with the byte counts an export printed masked, every other character as it is. A
+    document's own text cannot match: its quotes are escaped there."""
+    if row[0][:2] != _EXPORT:
+        return row
+    return [*row[:2], re.sub(r'"bytes": \d+', '"bytes": <n>', row[2]), *row[3:]]
+
+
+def _as_recorded(got: list[list], want: list[list]) -> list[list]:
+    """``got``; a row that differs from the recorded one of its command by such a count alone is taken
+    from there."""
+    pairs = itertools.zip_longest(got, want[: len(got)])
+    return [w if w and _sizeless(stable(g)) == _sizeless(stable(w)) else g for g, w in pairs]
+
+
 #: The identity the pin was recorded under, standing in for whoever runs the test and
 #: wherever (B-pin-identity-leak): the OS user that `reviewers approve` stamps and the
 #: short host name that prefixes an event shard are the machine's, not ddflow's output.
@@ -190,6 +221,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list]:
                 code = cli.main(["--repo", str(repo), "--agent", "tx", *argv])
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
+        _sizes_are_true(list(argv), out.getvalue())
         got.append(
             [list(argv), code, _normalise(out.getvalue(), repo), _normalise(err.getvalue(), repo)]
         )
@@ -200,6 +232,7 @@ def test_the_setup_and_operations_cli_transcript_is_unchanged(tmp_path, monkeypa
     update = bool(os.environ.get("DDFLOW_UPDATE_GOLDEN"))  # before `record` clears DDFLOW_*
     got = record(tmp_path, monkeypatch)
     want = json.loads(EXPECTED.read_text("utf-8"))
+    got = _as_recorded(got, want)
     if update:
         merged = rerecord(got, want)
         if merged != want:
@@ -212,3 +245,46 @@ def test_the_setup_and_operations_cli_transcript_is_unchanged(tmp_path, monkeypa
         if stable(g) != stable(w)
     ]
     assert not bad, "\n\n".join(bad[:5]) + f"\n({len(bad)} of {len(want)} differ)"
+
+
+def _row(text: str, size: object, err: str = "") -> list:
+    out = json.dumps({"results": [{"text": text, "bytes": size, "truncated": False}]})
+    return [["--json", "export", "changelog"], 0, out, err]
+
+
+def test_a_longer_version_does_not_change_the_recording():
+    recorded, longer = _row("v=<VERSION>", 416), _row("v=<VERSION>", 415)
+    assert _as_recorded([longer], [recorded]) == [recorded]
+    assert _as_recorded([longer, longer], [recorded]) == [recorded, longer], "a new command stays"
+
+
+_NOTED = 'warning: "bytes": 1'
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _row("else", 415, _NOTED),
+        _row("v=<VERSION>", 416, 'warning: "bytes": 2'),
+        [*_row("v=<VERSION>", 416)[:2], _row("v=<VERSION>", 416)[2].replace("false", "0"), _NOTED],
+        [*_row("v=<VERSION>", 416)[:2], _row("v=<VERSION>", 416)[2].replace(", ", ","), _NOTED],
+    ],
+    ids=["the text", "a number on stderr", "a flag as a number", "the format"],
+)
+def test_any_other_change_is_one(other):
+    recorded = _row("v=<VERSION>", 416, _NOTED)
+    assert _as_recorded([other], [recorded]) == [other]
+
+
+def test_a_number_of_another_command_is_compared():
+    one, two = ([["status"], 0, f'{{"bytes": {n}}}', ""] for n in (1, 2))
+    assert _as_recorded([two], [one]) == [two]
+
+
+@pytest.mark.parametrize("wrong", [5, -4, "4", None])
+def test_a_wrong_byte_count_is_found(wrong):
+    argv, _code, out, _err = _row("four", 4)
+    _sizes_are_true(argv, out)
+    _sizes_are_true(["status"], 'usage: "bytes": 1')
+    with pytest.raises(AssertionError):
+        _sizes_are_true(argv, _row("four", wrong)[2])

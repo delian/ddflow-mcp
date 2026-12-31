@@ -42,7 +42,7 @@ KNOWN_SUFFIXES = frozenset(
 )  # fmt: skip
 #: A test file that asks to run on every item's ci run, whatever the closure reaches.
 ALWAYS_DECLARATION = re.compile(r"^ALWAYS\s*=\s*True\b", re.M)
-#: Most paths the evidence lists, per list; the counts are always complete.
+#: Most paths the evidence lists, per list but the guards; the counts are always complete.
 EVIDENCE_PATHS = 120
 
 
@@ -99,7 +99,7 @@ class Plan:
                 guarded_tests=self.guarded[:EVIDENCE_PATHS],
                 cut_at_hubs=self.cut_at[:EVIDENCE_PATHS],
                 always=len(self.always),
-                always_tests=self.always[:EVIDENCE_PATHS],
+                always_tests=list(self.always),  # whole: unit_tests takes a missing one as not run
                 always_s=round(self.always_s, 1),
                 guard_tier=self.guard_tier,
             )
