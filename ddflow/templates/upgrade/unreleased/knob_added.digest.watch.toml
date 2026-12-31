@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.watch"
+new = '""'
+why = "Phases `ddflow digest` always shows with an estimate, even when nothing moved in them."
+impact = "additive"
