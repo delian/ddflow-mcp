@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import _worker_times as WT
@@ -38,6 +39,37 @@ def test_nothing_is_said_without_a_worker():
     assert WT.split([], wall=5) == {}
 
 
+def test_the_end_of_a_run_names_the_tests_the_others_waited_for():
+    """The mean time after a worker's last test does not say whether the others waited for a long
+    test or everyone for the clean-up."""
+    workers = [_worker(1, 2, 50, 40), _worker(1, 2, 90, 80), _worker(1, 0, 0, 0)]
+    tests = {"a.py::early": (45.0, 48.0), "a.py::t[1]": (60.0, 90.0), "a.py::t[2]": (3.0, 55.0)}
+    assert WT.end(workers, tests, wall=104) == {
+        "first_worker_done_s": 50,
+        "last_test_ended_s": 90,
+        "after_it_s": 14,
+        "ended_since": 2,
+        "longest_of_them": {"a.py::t[1]": 60.0, "a.py::t[2]": 3.0},
+    }
+    assert WT.end([_worker(1, 0, 0, 0)], {}, wall=5) == {}, "no worker ran a test"
+
+
+def test_a_long_case_the_list_does_not_name_is_told_with_its_time():
+    """By the case: the sum of 174 short ones is no long test."""
+    tests = {
+        "a.py::long": (41.0, 0),
+        "a.py::listed[x]": (90.0, 0),
+        "a.py::many[x]": (39.0, 0),
+        "a.py::many[y]": (39.0, 0),
+        "a.py::one[x]": (40.0, 0),
+        "a.py::one[y]": (70.0, 0),
+    }
+    assert WT.unlisted(tests, ["a.py::listed", "a.py::gone"]) == {
+        "a.py::one": 70.0,
+        "a.py::long": 41.0,
+    }
+
+
 @pytest.fixture
 def run(pytester):
     """Runs four tests of 0.3 s in a project whose conftest registers the plugin."""
@@ -66,6 +98,33 @@ def test_a_run_on_workers_reports_the_split(run):
     parts = [seconds for part, seconds in got.items() if part not in ("workers", "wall_s")]
     assert len(parts) == 5 and abs(sum(parts) - got["wall_s"]) < 0.5
     assert got["in_tests_s"] >= 0.6, "four tests of 0.3 s on two workers"
+
+
+def test_a_run_names_the_tests_of_its_end(pytester, run):
+    pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(2)\n")
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    (line,) = [one for one in got.outlines if one.startswith(WT.END)]
+    told = json.loads(line.removeprefix(WT.END))
+    assert told["longest_of_them"]["test_long.py::test_one"] >= 2
+    assert told["first_worker_done_s"] < told["last_test_ended_s"]
+    assert not [one for one in got.outlines if one.startswith(WT.UNLISTED)], "no list was given"
+
+
+@pytest.mark.parametrize(("whole", "told"), [(5, True), (6, False)], ids=["whole", "some tests"])
+def test_only_a_whole_run_names_what_its_list_misses(pytester, run, whole, told):
+    pytester.makeconftest(
+        f"import sys\nsys.path.insert(0, {str(TESTS)!r})\nimport _worker_times as WT\n"
+        "WT.LONG_S = 1.0\n"
+        "def pytest_configure(config):\n"
+        f"    config.pluginmanager.register(WT.WorkerTimes(config, ['a.py::test_b'], {whole}))\n"
+    )
+    pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(1.2)\n")
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    lines = [one for one in got.outlines if one.startswith(WT.UNLISTED)]
+    assert bool(lines) is told
+    if told:
+        missing = json.loads(lines[0].removeprefix(WT.UNLISTED))
+        assert missing["tests"] == 1 and missing["longest"]["test_long.py::test_one"] >= 1.2
 
 
 def test_a_run_without_workers_says_nothing(run):
