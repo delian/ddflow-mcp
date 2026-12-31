@@ -93,9 +93,9 @@ def test_every_family_that_served_a_piece_is_listed():
     ev = _evidence(res)
     assert ev["reviewer_families"] == ["anthropic", "moonshot"]
     [member] = ev["reviewer_panel"]
-    assert [(p["reviewer"], p["family"], p["chunks"]) for p in member["pieces"]] == [
-        ("kimi", "moonshot", [9]),
-        ("sonnet", "anthropic", [1, 2, 3, 4, 5, 6, 7, 8]),
+    assert [(p["reviewer"], p["model"], p["family"], p["chunks"]) for p in member["pieces"]] == [
+        ("kimi", "kimi-k3", "moonshot", [9]),
+        ("sonnet", "claude-sonnet-5", "anthropic", [1, 2, 3, 4, 5, 6, 7, 8]),
     ]
 
 
