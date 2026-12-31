@@ -57,6 +57,7 @@ from .merge_notes import (  # noqa: F401  (re-exported: callers and tests read t
     _landed_anyway,
     _record_red_proof_deferral,
     _red_proof_deferred,
+    _say_uncounted,
 )
 from .merge_pins import before_landing, landable
 from .merge_records import (
@@ -541,6 +542,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
+    _say_uncounted(say, it)  # last, beside the result
     return O.ok(
         "worktree.merged",
         id=item,

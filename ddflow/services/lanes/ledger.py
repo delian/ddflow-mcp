@@ -300,10 +300,12 @@ def _with_exit(lane: Lane, written, st: State, cfg: Config, now: float) -> Lane:
     return replace(lane, exit_report=XR.derived(lane, owed, listed=listed))
 
 
-def _held(st: State, name: str) -> Item | None:
-    """The unfinished item ``name`` holds a lease on (the freshest heartbeat wins)."""
-    mine = [i for i in st.items.values() if i.lease and i.lease.holder == name and not i.terminal]
-    return max(mine, key=lambda i: (i.lease.renewed_at, i.id)) if mine else None  # type: ignore[union-attr]
+def _held(st: State) -> dict[str, Item]:
+    """Holder -> the unfinished item it holds a lease on (the freshest heartbeat wins), one pass for
+    all lanes (Bcad31cca5f)."""
+    mine = [i for i in st.items.values() if i.lease and not i.terminal]
+    mine.sort(key=lambda i: (i.lease.renewed_at, i.id))  # type: ignore[union-attr]
+    return {i.lease.holder: i for i in mine if i.lease}
 
 
 def _stalls(st: State, plan: Plan) -> tuple[Stall, ...]:
@@ -512,6 +514,7 @@ def _held_lane(
 def _lane(
     name: str,
     f: _Facts,
+    held: Item | None,
     st: State,
     cfg: Config,
     now: float,
@@ -522,7 +525,6 @@ def _lane(
     sess = st.sessions.get(f.session)
     session_ended = bool(sess and sess.ended_at)
     last = epoch(f.last_ts)
-    held = _held(st, name)
     held_live = held if (held is not None and held.lease is not None) else None
     displayed_item = held.id if held is not None and held.lease is not None else f.item
     proven_end = _proven_run_end(f, run_end, displayed_item, kept_beat=_kept_beat(held_live))
@@ -652,6 +654,7 @@ def build(
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     facts = _scan(events)
+    holding = _held(st)
     assignments = ChainLedger.from_events(events).by_lane if cfg.lanes.chain_ledger else {}
     for name, assignment in assignments.items():
         fact = facts.setdefault(name, _Facts())
@@ -667,7 +670,7 @@ def build(
     for name, f in facts.items():
         if not f.lane:
             continue
-        held = _held(st, name)
+        held = holding.get(name)
         live = bool(held and held.lease and held.lease.live(now, cfg.lease.grace_s))
         if live or epoch(f.last_ts) >= horizon:
             if wait_rows is None:  # one scan for the whole ledger, and none for an empty one
@@ -677,7 +680,7 @@ def build(
             end = ends.get(name, {}).get(displayed_item)
             if probe is not None and (leased or _left_alone(st, displayed_item)):
                 f.work.running_since = float(probe(displayed_item))
-            lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
+            lane = _lane(name, f, held, st, cfg, now, plan, mid_gates, end)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
             lane = replace(
                 lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())

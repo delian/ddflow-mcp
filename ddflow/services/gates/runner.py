@@ -22,7 +22,6 @@ from .. import cmdrunner
 from .. import durations as DU
 from .. import hostline as HL
 from .. import inflight as INF
-from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -32,7 +31,6 @@ from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
 from ..testrunner import activate
 from .branch_held import hold_ci_run
-from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
@@ -41,7 +39,7 @@ from .regression_env import isolate_regression_code_roots
 from .scoped import ScopeRefused, run_contained
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
-from .testcmd import suggested_test_command, summary_lines
+from .testcmd import _count_tests, suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
 #: Machine-local: the directory ignores itself, so no project's .gitignore has to know.
@@ -449,9 +447,7 @@ def _run_command_gate_uncached(
     ev.update(env_evidence(conf))  # secret-shaped variable NAMES seen or lost, never values
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
-    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
-        why = deferred_why or why
+    outcome, why = _count_tests(gdef, conf, cwd, out, ev, (outcome, why))
     if why:
         ev["reason"] = why
     if outcome == "failed":

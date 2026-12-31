@@ -56,7 +56,11 @@ _CLEANUP_EPILOG = (
     "one and one with another worktree nested inside stay, whatever is passed.\n"
     "Salvage folders are listed with their age; --apply removes one older than\n"
     "[worktree].salvage_keep_days (default 30; 0 keeps them all).\n"
-    "See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'."
+    "--tmp lists what ended lanes left in their temp folders (test runs, ci scratch trees) with\n"
+    "its size, and what stays and why; --tmp --apply removes it. Plain --apply removes no test run.\n"
+    "With --tmp, --item names one lane's folder.\n"
+    "See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does', and\n"
+    "docs/guide/tmp.md, 'What ended lanes left'."
 )
 
 
@@ -82,6 +86,19 @@ def _show(repo, a, agent):
 
 def cleanup_payload(data: dict) -> tuple[str, ...]:
     """Select the scoped receipt or the existing sweep report on both surfaces."""
+    if "lanes" in data:
+        return (
+            "root",
+            "lanes",
+            "removed",
+            "bytes",
+            "measured",
+            "whole",
+            "may_go",
+            "removed_count",
+            "cut",
+            "unknown",
+        )
     if "item" in data:
         return ("item", "performed", "trees") if "trees" in data else ("item", "performed")
     if data.get("forced"):  # a forced sweep: what went and, for each kept tree, its next call
@@ -291,26 +308,23 @@ COMMANDS: tuple[Command, ...] = (
         summary="classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest",
         # Every byte here is in tools/list at session start, which has no room left
         # (tests/test_session_start_budget.py): the report itself names each next call.
-        description=(
-            "Report worktrees and branches; apply removes the safe ones, force moves "
-            "the rest to salvage."
-        ),
+        description=("Report trees and branches; apply removes the safe, force salvages the rest."),
         params=(
             Param(
                 "apply",
                 type="boolean",
-                help="Perform the safe actions.",
+                help="Do it.",
                 cli_help="perform the safe actions listed below (default: report only)",
             ),
             Param(
                 "item",
-                help="Only this item's tree.",
+                help="One item's tree.",
                 cli_help="only this item's worktree (or the directory name of a tree no item claims): alone, what it holds; with --apply, dispose a finished item's clean tree",
             ),
             Param(
                 "force",
                 type="boolean",
-                help="Move it into salvage.",
+                help="Salvage.",
                 cli_help="remove trees --apply leaves alone by moving each whole into .ddflow/local/salvage/",
                 listed_in_family=False,
             ),
@@ -320,6 +334,13 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="with --item --force on an OPEN item's tree: 'request' asks the operator in chat; then the approval id they answered",
                 listed_in_family=False,
             ),
+            Param(
+                "tmp",
+                type="boolean",
+                help="Lane temp.",
+                cli_help="what ended lanes left in their temp folders instead: list it, with --apply remove it",
+                listed_in_family=False,
+            ),
         ),
         call=lambda repo, a, agent, called_from=None: _api().cleanup(
             repo,
@@ -327,6 +348,7 @@ COMMANDS: tuple[Command, ...] = (
             item=a.get("item"),
             force=bool(a.get("force")),
             approval=a.get("approval") or "",
+            tmp=bool(a.get("tmp")),
             called_from=called_from,
             agent=agent,
         ),

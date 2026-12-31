@@ -14,7 +14,7 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...services.guidance.kinds import overlapping_live
-from ...services.metrics.facts import collect
+from ...services.metrics.facts import collect_spans
 from ...services.metrics.forecast import forecast
 from . import roadmap_calc as RC
 from .kind_changelog import _tags
@@ -120,7 +120,7 @@ def etas(q: Query, cfg: Any, phases: list[str]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     if not phases:
         return out
-    facts = collect(q.events, q.state, cfg=cfg)
+    facts = collect_spans(q.events, q.state, cfg=cfg)
     now = _now(q)
     for pid in phases:
         f = forecast(facts, q.state, cfg, now, pid)
