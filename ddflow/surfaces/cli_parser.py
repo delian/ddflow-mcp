@@ -24,7 +24,7 @@ from ..api import deleted_cwd
 from ..api.cmdlog import GitError, cmdlog, repo_root
 from ..api.guard_launch import guard_foreign_launch
 from ..api.identity import note_approval_route, token_presented
-from ..api.refusal_notes import at_the_end
+from ..api.refusal_notes import at_the_end, reason_in
 from ..api.refusal_notes import keep as keep_refusals
 from ..api.refusal_notes import note as note_refusal
 from ..config import Config
@@ -274,11 +274,11 @@ _REASON = re.compile(r'"reason":\s*("(?:[^"\\]|\\.)*")')
 
 def _why(said: str, printed: str) -> str:
     """The reason of a refusal: on stderr, else in the body that `--json` printed, else what the
-    command printed as its answer."""
-    if said.strip():
+    command printed as its answer. A warning on stderr is no reason."""
+    if reason_in(said):
         return said
     found = _REASON.search(printed)
-    return json.loads(found[1]) if found else printed
+    return json.loads(found[1]) if found else printed.strip() or said
 
 
 def _after(argv: list[str], flag: str) -> str:
