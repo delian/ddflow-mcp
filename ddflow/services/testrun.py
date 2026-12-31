@@ -98,14 +98,17 @@ def configured(repo: Path, cfg: Config) -> tuple[str, int]:
 
 
 def one_test(repo: Path, cfg: Config, tree: Path) -> str:
-    """The command that runs one test in ``tree`` as the project runs its suite, TEST_FILE.py and
-    TEST_NAME standing for it; "" when no runner says how. Never an error: it only informs."""
+    """The command that runs a test by its name in ``tree`` as the project runs its suite, TEST_FILE.py
+    and TEST_NAME standing for it; "" when no runner says how. Never an error: it only informs.
+
+    Ports and adapters: no new port and no IO of its own; the project's files are read by
+    `gates.testcmd`, the gate definitions by `gates.defs`, as for `ddflow tests`."""
     try:
         command = configured(repo, cfg)[0] or suggested_test_command(tree)
-        if not command:
+        runner = TRN.resolve(command, cfg, tree) if command else None
+        if runner is None:
             return ""
-        runner = TRN.resolve(command, cfg, tree)
-        named = "TEST_FILE.py::TEST_NAME" if runner in (None, TRN.PYTEST) else "TEST_NAME"
+        named = "TEST_FILE.py::TEST_NAME" if runner is TRN.PYTEST else "TEST_NAME"
         found = TS.run_command(command, [named], tree, cfg)
     except (ValueError, OSError):
         return ""

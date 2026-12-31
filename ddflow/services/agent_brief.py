@@ -55,7 +55,7 @@ class Facts:
     ask_wait_s: int = 90  # `agent.ask_wait_s`: the `--timeout` of a lane's wait for an answer
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
     test_advise: bool = True  # `test.advise`: name `ddflow tests --run` as the way to test
-    one_test: str = ""  # the command for one named test (services.testrun.one_test)
+    one_test: str = ""  # the command for a test by its name (services.testrun.one_test)
 
 
 def split(text: str) -> list[tuple[str, str]]:

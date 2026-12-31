@@ -384,10 +384,10 @@ def _claimed_line(item: str, d: dict) -> str:
 
 
 def _one_test(d: dict) -> str:
-    """How to run one test there, or "" (B0fcfc61197: a uv worktree's own .venv starts empty)."""
+    """How to run a test by its name there, or "" (B0fcfc61197: a uv worktree's own .venv starts empty)."""
     how = d.get("one_test", "")
     empty = "  (.venv is empty until the first `uv run`)" if how.startswith("uv run ") else ""
-    return f"\n  one test: {how}{empty}" if how else ""
+    return f"\n  test by name: {how}{empty}" if how else ""
 
 
 def _sync_warn(d: dict) -> str:

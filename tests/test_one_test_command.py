@@ -37,6 +37,7 @@ def _project(repo, command: str, files: dict[str, str] | None = None) -> Config:
         ("go test ./...", {"go.mod": "module x\n"}, "go test ./... -run '^(TEST_NAME)$'"),
         ("npx jest", {"package.json": "{}"}, "npx jest -t '^(TEST_NAME)$'"),
         ("make check", {}, ""),  # no way known to run one test: nothing is made up
+        ("make check", {"pytest.ini": "[pytest]\n"}, ""),  # nor pytest's own way round it
         ("pytest a && pytest b", {}, ""),
         ("", {}, ""),
         ("", {"pytest.ini": "[pytest]\n"}, "pytest -q -m '' TEST_FILE.py::TEST_NAME"),
@@ -68,6 +69,7 @@ def test_a_claim_names_it_beside_the_worktree(repo):
     (at,) = [n for n, line in enumerate(lines) if UV_ONE in line]
     (tree,) = [n for n, line in enumerate(lines) if line.startswith("  worktree:")]
     assert 0 < at - tree <= 5 and ".venv is empty until" in lines[at]
+    assert lines[at].startswith("  test by name: "), "a name may stand for more than one test"
     code, again, err = run_cli(repo, "claim", "T1")
     assert code == 0 and UV_ONE in again, "also for a claim that finds the item's own tree: " + err
 
@@ -82,7 +84,7 @@ def test_a_project_without_uv_is_told_nothing_of_a_venv(repo):
 def test_a_claim_that_knows_no_such_command_says_nothing(repo):
     run_cli(repo, "init")
     _project(repo, "make check")
-    assert "one test:" not in _claim(repo)
+    assert "test by name:" not in _claim(repo)
 
 
 def test_a_script_reads_it_from_the_claims_data(repo):
