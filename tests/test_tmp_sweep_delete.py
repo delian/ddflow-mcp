@@ -56,6 +56,7 @@ def test_a_lane_that_cleans_itself_keeps_it_too(root, monkeypatch):  # noqa: F81
 
 @needs_proc
 def test_a_run_whose_owner_is_gone_is_not_looked_through_for_it(root, monkeypatch):  # noqa: F811
+    """On purpose: no walk is made for this alone (`tmpleft.leftovers`)."""
     run = _run(root, "old", mark=GONE)
     _theirs(monkeypatch, "f")
     assert _sweep(root, apply=True).removed and not run.exists()

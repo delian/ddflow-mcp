@@ -116,7 +116,12 @@ def leftovers(
     A run with NO owner marker (a pytest this project's conftest did not start) may go once nothing
     in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run. ``each`` may
     end that look by raising `TooMuch`: then nobody can say, and the run stays. ``listed``: what is in
-    the folder, when that is known already. Bc79d8ff702."""
+    the folder, when that is known already. Bc79d8ff702.
+
+    A run whose owner is known to be gone, and a scratch tree, are not looked through at all: that would be a
+    walk through millions of files for a case that only a process of another user in our own folders could
+    make. So something of another user is noticed in a run without an owner marker, where the look is made
+    anyway, and not in these (decided 2026-12-31, TMP-sweep-foreign-file)."""
     listed = list_lane(lane, scratch) if listed is None else listed
     for d in listed.half_removed:  # judged before it got this name
         yield Left(d, d.name)
@@ -144,7 +149,7 @@ def _judged(
     if run_in_progress(d, marks):
         return Left(d, name, OWNED)
     if marks:
-        return Left(d, name)
+        return Left(d, name)  # not looked through, on purpose: see `leftovers`
     recent, since = Left(d, name, RECENT), now - quiet_after_s
     if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead
         return recent
