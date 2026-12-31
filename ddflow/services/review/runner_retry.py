@@ -5,6 +5,7 @@ empty is asked again by a request that no cache has seen (B58dbd5cedf)."""
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -81,6 +82,14 @@ def _halves(piece: str) -> list[str]:
     if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
         return []
     return pieces
+
+
+def _halving(rev: Reviewer, too_few: bool, rounds: int) -> tuple[Reviewer, dict[str, int]]:
+    """(who is asked, the bounds) of a halving retry. When ``too_few`` chunks were answered, the few
+    lost ones (`Reviewer.halve_up_to`) get one round, without copies and of `_MOST_EXTRA` requests."""
+    if not too_few:
+        return rev, {"rounds": rounds}
+    return dataclasses.replace(rev, hedge=1), {"rounds": 1, "most": _MOST_EXTRA}
 
 
 def _retry_truncated(
