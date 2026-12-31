@@ -408,10 +408,7 @@ def consume_policy(
     """Spend a standing-rule answer that was recorded WITHOUT one ([`record_policy`]
     ``consume=False``): the effect the rule pre-approved has now landed, so the spend is recorded
     here instead of at answer time (Bebbcb8261c)."""
-    with transaction_state(log):
-        row = get(_state(log), ask_id)
-        if row and (said := denial(_state(log), row["subject"])):
-            raise AskRefused(f"the person denied this act since ({said['id']}): not spent")
+    with log.transaction():
         log.append(
             "ask.consumed",
             ask_id,

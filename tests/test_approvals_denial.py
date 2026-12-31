@@ -173,12 +173,34 @@ def test_an_older_unspent_approval_does_not_survive_a_later_denial(proj):
     assert not got.ok and "denied" in got.message
 
 
-def test_a_rule_answer_waiting_for_its_effect_is_not_spent_after_a_denial(proj):
-    """The pins rule records its use only once the recipe has re-recorded (`consume=False`)."""
+def test_a_spend_recorded_after_its_effect_is_never_refused(proj):
+    """The pins rule records its use once the recipe has re-recorded (`consume=False`): by then it
+    happened, and the log must say so, whatever the person says afterwards."""
     cfg = _cfg()
     log = EventLog(proj, "bot")
     canon = _canon()
     stamp = PO._approved(log, cfg, canon, "r", "complete_unavailable", consume=False)
     _says(proj, cfg, canon, "denied")
-    with pytest.raises(E.AskRefused, match="denied"):
-        PO.consume_policy(log, stamp["ask"], agent="bot", verb=canon.verb, digest=stamp["digest"])
+    PO.consume_policy(log, stamp["ask"], agent="bot", verb=canon.verb, digest=stamp["digest"])
+    assert asks_of(_state(proj))[stamp["ask"]]["used"] == 1
+
+
+def test_a_persons_older_grant_of_a_partial_does_not_outlive_their_later_no(proj):
+    cfg = _cfg()
+    it = _person_only_record()({"accepted": False})
+    log = EventLog(proj, "bot")
+
+    def grant():
+        log.append(
+            "approval.granted",
+            GA.subject("T1", "unit_tests"),
+            {"digest": GA.digest(it, "unit_tests"), "human": True, "user": "op"},
+        )
+
+    grant()
+    assert GA.accepted(_state(proj), it, "unit_tests", cfg).ok
+    _deny_partial(proj, cfg)
+    got = GA.accepted(_state(proj), it, "unit_tests", cfg)
+    assert not got.ok and "denied" in got.reason
+    grant()  # the person says otherwise, by their own command
+    assert GA.accepted(_state(proj), it, "unit_tests", cfg).ok
