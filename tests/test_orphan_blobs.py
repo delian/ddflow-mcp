@@ -86,8 +86,25 @@ def test_only_orphans_left_is_not_reported_as_an_uncommitted_log(repo):
     EC.commit_shards(repo, "adopt")
     _blob(repo, "orphan")
     sha, note = EC.commit_shards(repo, "again")
-    assert not sha
-    assert "no event names" in note and "event log not committed" not in note
+    assert not sha and not note  # nothing to commit, and nothing to say about another's blob
+
+
+def test_no_door_tells_an_agent_about_blobs_nobody_can_attribute(repo):
+    """fix-B-orphan-blobs-pile-up: every lane's `stop` and `session end` reported all 117 blobs no
+    event named, though ddflow cannot say whose they are. `cleanup` lists them; none is removed."""
+    run_cli(repo, "init")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    orphan = _blob(repo, "orphan")
+    run_cli(repo, "session", "start", "--model", "claude-x", agent="lane-a")
+    said = ""
+    for verb in (("stop",), ("session", "end")):
+        code, out, err = run_cli(repo, *verb, agent="lane-a")
+        assert code == 0, out + err
+        said += out + err
+    assert "no event names" not in said and "blob(s)" not in said, said
+    assert api.cleanup(repo).data["orphan_blobs"]
+    assert BlobStore(repo).get_bytes(orphan) is not None
 
 
 def test_an_unreadable_shard_is_not_taken_as_naming_nothing(repo, monkeypatch):
