@@ -6,6 +6,7 @@ from __future__ import annotations
 import subprocess
 
 from conftest import pass_pipeline, run_cli
+from helpers import checks_have_commands, run_checks
 
 from ddflow.core.model import fold
 from ddflow.infra import worktree as W
@@ -48,7 +49,9 @@ def test_a_diff_excused_required_gate_is_recorded_on_the_completion(repo):
 
 def test_a_completion_with_nothing_excused_has_no_key(repo):
     _setup(repo, "src/a.py")
+    checks_have_commands(repo)
     pass_pipeline(repo, "T1", omit=("merge",))
+    run_checks(repo, "a1")
     assert run_cli(repo, "merge", "T1", agent="a1")[0] == 0
     code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-5", agent="a1")
     assert code == 0, out + err

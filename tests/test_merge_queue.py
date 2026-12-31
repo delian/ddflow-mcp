@@ -246,7 +246,8 @@ def proj(repo: Path, monkeypatch) -> Path:
         '[ci]\ncommand = "python check.py"\n\n[gates]\n'
         'task_pipeline = ["research", "rules", "implement", "rubber_duck", "critic", "standards",'
         ' "ci", "unit_tests", "bug_hunt", "dedupe", "merge"]\n'
-        '\n[pins]\nderived = ["demo"]\n',  # what a generator writes from `knobs/`: no approval
+        '\n[pins]\nderived = ["demo"]\n'  # what a generator writes from `knobs/`: no approval
+        '\n[merge]\nchecks = ["ci"]\n',  # it has no unit_tests command; the integrator runs ci
     )
     assert not err
     _git(repo, "add", "-A")

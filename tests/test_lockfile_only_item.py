@@ -70,6 +70,7 @@ def _setup_lock_only_change(repo: Path, tmp_path: Path, mixed: bool = False) -> 
         'model = "gemini-2.5-pro"\ngates = ["critic", "rubber_duck"]\n'
         '[gates]\ntask_pipeline = ["research", "rules", "implement", "rubber_duck",'
         ' "critic", "standards", "unit_tests", "bug_hunt", "dedupe", "merge"]\n'
+        '[gate.unit_tests]\ncommand = "true"\n'
     )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "ddflow")
@@ -134,10 +135,10 @@ def test_complete_accepts_a_lockfile_only_change(repo, tmp_path):
     sent = seen.read_text() if seen.exists() else ""
     assert "SECRET_ISH" not in sent
     for gate in (g for g in _pipeline_gates() if g != "merge"):
-        code, out, err = run_cli(
-            repo, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", "e",
-            agent="a1",
-        )  # fmt: skip
+        # a new lockfile can break every test: unit_tests really runs, as for any change
+        how = ["run", "T1", gate] if gate == "unit_tests" else ["record", "T1", gate]
+        said = [] if gate == "unit_tests" else ["--outcome", "passed", "--evidence", "e"]
+        code, out, err = run_cli(repo, "gate", *how, *said, agent="a1")
         assert code == 0, (gate, out, err)
     code, out, err = run_cli(repo, "merge", "T1", agent="a1")
     assert code == 0, out + err
