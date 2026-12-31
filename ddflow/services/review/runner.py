@@ -36,6 +36,7 @@ from .engine import (
     ensure_running,
     parse,
     strip_hunk_context,
+    unread,
 )
 from .model import (
     ERROR,
@@ -127,7 +128,7 @@ def _absorb_chunk(
     The three not-a-review cases are kept distinct because their remedies differ:
     a transport error (endpoint, key, binary), an EMPTY completion, and an
     OFF-CONTRACT reply — thousands of tokens of deliberation with no STATUS block in
-    them. Only the last is easy to mistake for a review, which is why length is never
+    them, or one that declares more findings than can be read. Only the last is easy to mistake for a review, which is why length is never
     treated as a verdict.
     """
 
@@ -154,16 +155,19 @@ def _absorb_chunk(
         return None
     all_raw.append(content)
     findings, on_contract = parse(content)
-    if not on_contract:
-        res.chunks_off_contract += 1
-        lost(f"{OFF_CONTRACT} {len(content)} chars with no STATUS: block. Not counted as reviewed.")
-        return None
-    res.chunks_reviewed += 1
-    res.reviewed.append(index)
+    # Also of a reply that is no complete review: what it does say is not dropped.
     for f in findings:
         f.chunk = index
         f.digest = finding_digest(f.severity, f.location, f.title, f.detail)
     res.findings.extend(findings)
+    if not on_contract:
+        res.chunks_off_contract += 1
+        lost(
+            f"{OFF_CONTRACT} {len(content)} chars with {unread(content)}. Not counted as reviewed."
+        )
+        return None
+    res.chunks_reviewed += 1
+    res.reviewed.append(index)
     return findings
 
 
@@ -500,7 +504,8 @@ def _settle(res: ReviewResult) -> None:
     _name_unreviewed(res)
     res.degraded = classify_exhaustion(res.reason) if res.reason else ""
     misread = any(u["reason"] == PC.MISREAD for u in res.unreviewed)
-    if res.chunks_reviewed == 0 and not misread:  # a misread chunk did bring an answer: it is kept
+    # a misread chunk did bring an answer, and so did one with findings: they are kept
+    if res.chunks_reviewed == 0 and not misread and not res.findings:
         res.status = UNAVAILABLE
         res.reason = res.reason or "no chunk produced a usable review"
     elif res.chunks_reviewed < res.chunks_total:
