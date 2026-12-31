@@ -167,10 +167,7 @@ def unlanded_branch(cfg: Config, it: Item, repo: Path) -> tuple[str, str]:
     """(branch, base) when the item's branch holds commits its base lacks and no landing carried,
     else two "". The branch is its own, or for an item claimed without a worktree the one `merge`
     landed it from (on the merge gate's record). Git unable to answer is treated as unmerged: a
-    conservative answer, so an unreadable tree cannot silently drop work. A branch still at the tip
-    `merge` landed is merged whatever ancestry says, as a squash leaves none, while the base still
-    holds what landed; so is one moved back inside that tip. A commit added since, or a base
-    rewound past the landing, speaks again."""
+    conservative answer, so an unreadable tree cannot silently drop work."""
     landed = it.gates.get("merge")
     branch = it.branch or (landed.evidence.get("branch", "") if landed and it.merged_sha else "")
     if it.kind == "phase" or not branch or it.promote_to:
@@ -182,14 +179,21 @@ def unlanded_branch(cfg: Config, it: Item, repo: Path) -> tuple[str, str]:
     )
     if not W.branch_exists(repo, branch) or W.is_merged(repo, branch, base):
         return "", ""
+    return ("", "") if _carried(it, repo, branch, base) else (branch, base)
+
+
+def _carried(it: Item, repo: Path, branch: str, base: str) -> bool:
+    """Whether a landing carried what ``branch`` holds although ancestry does not say so: a branch
+    still at the tip `merge` (or the forge) landed is merged, as a squash leaves no ancestry, while
+    the base still holds what landed; so is a borrowed one moved back inside that tip. A commit
+    added since, or a base rewound past the landing, speaks again."""
     tip = W.rev(repo, branch)
     if it.pr and it.pr.state == "merged" and tip == it.pr.head_sha:
-        return "", ""  # the forge's word: its base may be a stack, and not fetched here
+        return True  # the forge's word: its base may be a stack, and not fetched here
     head = it.merged_head
-    if it.merged_sha and head and W.is_merged(repo, it.merged_sha, base):
-        if tip == head or (not it.branch and W.is_merged(repo, branch, head)):
-            return "", ""
-    return branch, base
+    if not (it.merged_sha and head and W.is_merged(repo, it.merged_sha, base)):
+        return False
+    return tip == head or (not it.branch and W.is_merged(repo, branch, head))
 
 
 def _own_branch_unmerged(state: State, cfg: Config, it: Item, repo: Path) -> list[str]:
