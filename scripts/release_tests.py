@@ -113,7 +113,10 @@ def _second_verdict(code: int, said: list[str], failed: list[str], again: list[s
     elif code == TESTS_FAILED and not set(failed) & set(again):
         unsettled = "it failed without naming a test"
     if unsettled:
-        print("\n" + _named("failed, and the second run settled nothing", failed))
+        reproduced = [i for i in failed if i in again]
+        print("\n" + _named("failed again alone", reproduced))
+        rest = [i for i in failed if i not in reproduced]
+        print(_named("failed, and the second run settled nothing", rest))
         print(f"The second run is no verdict on them: {unsettled}.")
         return 1
     passed = [i for i in failed if i not in again]
@@ -138,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     except SL.SuiteBusy as busy:
         print(f"the tests did not run: {busy}", file=sys.stderr)
         code = 2
-    print(f"full test output: {log}")
+    if log.exists():  # a run that never started wrote none
+        print(f"full test output: {log}")
     return code
 
 

@@ -96,7 +96,8 @@ def test_a_test_that_fails_again_alone_stops_the_release_with_both_lists(tmp_pat
 def test_a_run_that_could_not_test_stops_the_release(tmp_path, capsys, files):
     code, said = _run(_project(tmp_path, **files), capsys)
 
-    assert code != 0, said
+    assert code == 1, said
+    assert "not run again" in said or "failed again alone (1)" in said, said
 
 
 def test_an_error_of_the_whole_run_is_not_retried_away(tmp_path, capsys):
@@ -134,8 +135,8 @@ def test_once():
 def test_a_second_run_that_did_not_run_the_test_is_not_a_pass(tmp_path, capsys, second):
     code, said = _run(_project(tmp_path, once=THEN.format(second=second)), capsys)
 
-    assert code == 1 and "settled nothing" in said, said
-    assert "passed when run alone" not in said and "failed again alone" not in said, said
+    assert code == 1 and "settled nothing (1)" in said, said
+    assert "passed when run alone" not in said, said
 
 
 def test_an_error_line_a_failing_test_printed_does_not_stop_the_second_run(tmp_path, capsys):
@@ -151,7 +152,18 @@ def test_too_many_failures_are_not_retried(tmp_path, capsys):
 
     code, said = _run(repo, capsys, "--rerun-max", "1")
 
-    assert code == 1 and "not run again" in said, said
+    assert code == 1 and "not run again" in said and "full test output:" in said, said
+
+
+def test_a_busy_slot_is_not_a_run_and_names_no_output(tmp_path, capsys, monkeypatch):
+    def busy(*_args, **_kwargs):
+        raise SL.SuiteBusy({}, 1.0)
+
+    monkeypatch.setattr(SL, "hold", busy)
+
+    code, said = _run(_project(tmp_path, good=GOOD), capsys)
+
+    assert code == 2 and "the tests did not run" in said and "full test output" not in said, said
 
 
 def test_the_worker_count_is_ddflows_and_the_slot_is_held(tmp_path, capsys, monkeypatch):
