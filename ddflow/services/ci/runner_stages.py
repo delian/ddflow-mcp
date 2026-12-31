@@ -16,11 +16,14 @@ from ...infra import fsio
 from .. import ci_scope as CS
 from .. import durations as DU
 from .. import suitelock as SL
+from .. import testrunner as TRN
 from .. import workers as WK
 from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
+from ..gates.baseline import test_check
 from ..gates.pycache_warm import _ci_cache_held, _filled_by_the_tests
+from ..testrunner import counts as TL
 from . import conditions as CD
 from . import precommit as PC
 from . import suite_scope as SUITE_SCOPE
@@ -214,7 +217,7 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
                 suite_scope=unit,
             )
         CD.note(scope, tree, step.name, got)
-        return got
+        return _judged(scope, step.name, got, _tests_of(step.command, got, cfg, tree))
 
     p, check_seconds = PC._run_steps(cmd, budget, one, tree)
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
@@ -323,7 +326,13 @@ def _run_in_turn(  # noqa: PLR0913, PLR0917
             p = _run_stage(cfg, tree, stage, cmd_, left, tick, holding_suite, env_extra, suite)
             spent += p.elapsed_s
             CD.note(scope, tree, stage.id, p)
-            p = _counted(stage, p, scope, cfg, tree)
+            p = _counted(
+                stage,
+                _judged(scope, stage.id, p, _tests_of(stage.command, p, cfg, tree)),
+                scope,
+                cfg,
+                tree,
+            )
         scope.ok[stage.id] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
             unran.add(stage.id)
@@ -360,6 +369,32 @@ def _settled(scope, unran: set[str], mute: list[str], failed: int, reds, last):
 
 def _no_verdict(stage: str, p) -> str:
     return f"{stage} ended without a verdict (exit {p.code}): which guards would fail is unknown"
+
+
+def _tests_of(command: str, p: CommandRun, cfg: Config, tree: Path) -> str:
+    """What ran tests in a stage, for `counts.judge`: "pytest", "other" or "". Which runner a
+    pre-commit hook starts is not guessed from its file: what its output shows is counted, and
+    where it shows nothing (pre-commit hides what a hook that passed printed) the record says so."""
+    if (runner := TRN.resolve(command, cfg, tree)) is not None:
+        return "pytest" if runner is TRN.PYTEST else "other"
+    checks = [ln for ln in p.output.splitlines() if PC._CHECK.match(ln)]
+    ran = [ln.partition("...")[0] for ln in checks if not ln.rstrip().endswith("Skipped")]
+    return "other" if any(test_check(Check(name, ok=True)) for name in ran) else ""
+
+
+def _judged(scope, stage: str, p: CommandRun, runner: str = "") -> CommandRun:
+    """``p``, its test numbers noted beside the cost of its ``stage``; a clean exit of a run that
+    lost tests is no verdict (B748641defa)."""
+    tests, missing = TL.judge(p.output, runner)
+    if not tests or not p.ran:
+        return p
+    if (stages := (getattr(scope, "conditions", None) or {}).get("stages", {})).get(stage):
+        stages[stage]["tests"] = tests
+    return (
+        replace(p, status="unavailable", reason=f"{stage}: {missing}")
+        if missing and not p.code
+        else p
+    )
 
 
 def _run_stage(

@@ -37,9 +37,9 @@ case "$*" in
     [ -e "$LOG/guard-crash" ] && {{ echo 'INTERNALERROR> boom'; exit 3; }}
     [ -e "$LOG/guard-interrupted" ] && {{ echo 'ERROR {GUARD_FILE} - boom'; exit 2; }}
     [ -e "$LOG/guard-fail" ] && {{ echo 'FAILED {GUARD} - new'; echo '1 failed'; exit 1; }}
-    echo '1 passed'; exit 0;;
+    echo '1 passed in 0.01s'; exit 0;;
 esac
-[ -e "$LOG/pass-selected" ] && {{ echo '1 passed'; exit 0; }}
+[ -e "$LOG/pass-selected" ] && {{ echo '1 passed in 0.01s'; exit 0; }}
 echo 'FAILED {SELECTED} - red on main'; echo '1 failed'; exit 1
 """
 

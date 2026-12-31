@@ -1,4 +1,9 @@
-"""A whole run on workers says how much of their time was no test (fix-B-long-tests-first-splits-a-shared-setup)."""
+"""A whole run on workers says how much of their time was no test (fix-B-long-tests-first-splits-a-shared-setup).
+
+Ports and adapters: test tooling; the runs under test are started through pytest's `pytester`. Each
+test that asks for the fixture `run` has a project already: the fixture writes its conftest and a
+file of four tests before the test begins, so a test that writes no file of its own runs those four.
+"""
 
 from __future__ import annotations
 
@@ -129,7 +134,9 @@ def test_only_a_whole_run_names_what_its_list_misses(pytester, run, whole, told)
         f"    config.pluginmanager.register(WT.WorkerTimes(config, ['a.py::test_b'], {whole}))\n"
     )
     pytester.makepyfile(test_long="import time\ndef test_one(): time.sleep(1.2)\n")
-    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2")
+    # ddflow's ci keeps its temp folder inside the project: pytest would take that for the root
+    root = f"--rootdir={pytester.path}"
+    got = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2", root)
     got.assert_outcomes(passed=5)
     assert got.ret == 0
     lines = [one for one in got.outlines if one.startswith(WT.UNLISTED)]

@@ -11,6 +11,7 @@ from ...services import ci as CI
 from ...services import gates as G
 from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
+from ...services.gates.status_notes import _uncounted_tests
 
 
 def _red_proof_deferred(it, proof) -> bool:
@@ -120,3 +121,12 @@ def _landed_anyway(repo: Path, wt: W.Worktree, landed_before: str, branch_head: 
         f"git {how} after the merge commit landed on {wt.base} ({now[:12]}): recorded as "
         f"merged, from what the base holds ({(r.err or r.out or '')[:200]!r})"
     )
+
+
+def _say_uncounted(say, it) -> None:
+    """The gates of the landed item whose tests nobody counted, as a line of its own."""
+    told = ((gate, _uncounted_tests(rec)) for gate, rec in it.gates.items())
+    if gates := [
+        f"{gate}{f' ({where})' if where else ''}" for gate, where in told if where is not None
+    ]:
+        say(f"TESTS NOT COUNTED: {', '.join(gates)} -- only an exit code says that they passed")
