@@ -8,6 +8,7 @@ import json
 import time
 
 import pytest
+from _templates import installed_project
 from conftest import run_cli
 
 from ddflow.adapters.fakes.clock import FakeClock
@@ -26,6 +27,7 @@ def clock(repo, monkeypatch) -> FakeClock:
     """A project with a running job, whose log takes LOAD_S to read and never stands still."""
     monkeypatch.delenv("DDFLOW_AGENT", raising=False)
     fake, real, log = FakeClock(), WA._load, EventLog(repo, "busy")
+    fake.reads = 0
     log.append(
         "job.started",
         "J1",
@@ -35,6 +37,7 @@ def clock(repo, monkeypatch) -> FakeClock:
     def slow(*args):
         got = real(*args)
         fake.advance(LOAD_S)
+        fake.reads += 1
         log.append("session.note", "s", {"text": "another lane works"})
         return got
 
@@ -44,27 +47,30 @@ def clock(repo, monkeypatch) -> FakeClock:
     return fake
 
 
+def _spent(clock) -> float:
+    """What the wait did with the time: its reads of the log and the sleeps it asked for."""
+    return clock.reads * LOAD_S + sum(clock.slept)
+
+
 @pytest.mark.parametrize("what", [{"job": "J1"}, {"asks": "all"}])
 def test_the_answer_comes_within_the_time_given(repo, clock, what):
     began = clock.monotonic()
     clock.advance(3)  # the start of python and the imports
     out = A.wait(repo, timeout_s=90, poll_s=2, began=began, agent="lane", **what)
     assert out.exit == O.NOTHING, out
-    assert 90 - LOAD_S <= clock.monotonic() - began <= 90.001
-    assert out.data["waited_s"] == round(clock.monotonic() - began)
+    assert 90 - LOAD_S <= 3 + _spent(clock) <= 90.001
+    assert out.data["waited_s"] == round(3 + _spent(clock))
 
 
 def test_a_caller_that_names_no_start_is_answered_in_time_too(repo, clock):
-    began = clock.monotonic()
     assert A.wait(repo, job="J1", timeout_s=40, poll_s=2, agent="lane").exit == O.NOTHING
-    assert clock.monotonic() - began <= 40.001
+    assert _spent(clock) <= 40.001
 
 
 def test_a_first_read_longer_than_the_whole_time_still_answers(repo, clock):
-    began = clock.monotonic()
     out = A.wait(repo, job="J1", timeout_s=5, poll_s=2, agent="lane")
     assert out.exit == O.NOTHING and "still running" in out.reason
-    assert clock.monotonic() - began == LOAD_S  # one read, no second
+    assert clock.reads == 1 and not clock.slept
 
 
 def test_a_job_that_ends_in_the_last_seconds_is_seen_without_reading_the_log(
@@ -79,11 +85,11 @@ def test_a_job_that_ends_in_the_last_seconds_is_seen_without_reading_the_log(
     monkeypatch.setattr(WA.J, "status", status)
     out = A.wait(repo, job="J1", timeout_s=90, poll_s=2, began=began, agent="lane")
     assert out.ok and out.data["ready"] == ["J1"], out
-    assert clock.monotonic() - began <= 90
+    assert _spent(clock) <= 90
 
 
 def test_an_item_wait_counts_what_went_before_it(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     for item in ("T1", "T2"):
         run_cli(repo, "task", "add", item, "--title", f"{item} fixture", "--globs", "src/a.py")
     assert A.claim(repo, "T1", no_worktree=True, agent="holder").ok
@@ -94,7 +100,7 @@ def test_an_item_wait_counts_what_went_before_it(repo):
 
 
 def test_the_command_counts_its_own_start(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     for item in ("T1", "T2"):
         run_cli(repo, "task", "add", item, "--title", f"{item} fixture", "--globs", "src/a.py")
     assert A.claim(repo, "T1", no_worktree=True, agent="holder").ok
