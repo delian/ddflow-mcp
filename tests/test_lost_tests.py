@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from _templates import installed_project
 from conftest import run_cli
-from helpers import git
+from helpers import git, rpc_call
 from test_ci_selected_scope import _branch, project, stubs  # noqa: F401 - fixtures
 
 from ddflow.config import Config
@@ -21,6 +21,7 @@ from ddflow.services.ci import runner_stages as RS
 from ddflow.services.cmdrunner import CommandRun
 from ddflow.services.gates import status_notes as SN
 from ddflow.services.testrunner import counts as TL
+from ddflow.surfaces.mcp import Server
 
 GOOD = "bringing up nodes...\n...s..                         [100%]\n5 passed, 1 skipped in 1.2s\n"
 #: What pytest printed, with exit 0, when a worker broke on its last test.
@@ -368,7 +369,7 @@ def test_a_whole_suite_run_does_not_guess_what_its_test_hook_runs(project, stubs
     assert res.run["conditions"]["stages"]["hooks"]["tests"] == {"not_counted": True}
 
 
-def _landed(repo, evidence: dict):
+def _ready(repo, evidence: dict) -> None:
     installed_project(repo)
     run_cli(repo, "phase", "add", "P1", "--title", "P1", "--globs", "**")
     run_cli(repo, "task", "add", "T1", "--title", "one", "--phase", "P1", "--globs", "a.py")
@@ -381,7 +382,37 @@ def _landed(repo, evidence: dict):
     EventLog(repo, "me").append(
         "gate.passed", "T1", {"gate": "unit_tests", "by": "me", "evidence": evidence}
     )
+
+
+def _landed(repo, evidence: dict):
+    _ready(repo, evidence)
     return run_cli(repo, "merge", "T1")
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+@pytest.mark.parametrize(
+    ("evidence", "told"),
+    [
+        ({"exit": 0, "tests": {"not_counted": True}}, {"unit_tests": ""}),
+        (
+            {"ci_run": {"conditions": {"stages": {"tests": {"tests": {"not_counted": True}}}}}},
+            {"unit_tests": "tests"},
+        ),
+        ({"exit": 0, "tests": {"counted": 6, "collected": 6}}, None),
+    ],
+    ids=["a gate", "a stage of it", "counted"],
+)
+def test_the_answer_of_a_merge_holds_what_nobody_counted(repo, surface, evidence, told):
+    """An agent that reads only the final answer sees it too, over MCP as in `--json`."""
+    _ready(repo, evidence)
+    if surface == "cli":
+        code, out, err = run_cli(repo, "--json", "merge", "T1")
+        assert code == 0, out + err
+        answer = json.loads(out)
+    else:
+        answer = json.loads(rpc_call(Server(repo), "ddflow_merge", id="T1")["content"][0]["text"])
+    assert answer["id"] == "T1" and answer["sha"], answer
+    assert answer.get("tests_not_counted") == told and ("tests_not_counted" in answer) is bool(told)
 
 
 def test_a_merge_names_the_tests_nobody_counted_on_a_line_of_its_own(repo):
