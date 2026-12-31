@@ -52,14 +52,17 @@ def render(
         lines.append("  args    : " + ", ".join(f"{k}={v}" for k, v in canon.args))
     lines.extend(_CONTROL.sub(" ", ln) for ln in evidence)  # a line cannot add lines
     lines.append(
-        f"  agent's reason (untrusted, not part of the approval): "
+        f"  {EV.AGENT_REASON}"
         f"{untrusted(reason, limit) if reason.strip() else '(none given)'}"
     )
     return "\n".join(lines)
 
 
-def command_of(canon: Canon, cfg: Config) -> E.Command:
-    """What makes the ask a gated command's: verb, tier, level, one use, the use window, the record."""
+def command_of(canon: Canon, cfg: Config, *, agent_reason: str = "") -> E.Command:
+    """What makes the ask a gated command's: verb, tier, level, one use, the use window, the record.
+
+    The reason is request metadata, never part of the canonical record or its digest.
+    """
     s = canon.site
     return E.Command(
         verb=canon.verb,
@@ -68,6 +71,7 @@ def command_of(canon: Canon, cfg: Config) -> E.Command:
         uses=1,
         use_ttl_s=cfg.approvals.use_ttl_s,
         canon=canon.json(),
+        agent_reason=agent_reason if agent_reason.strip() else "",
     )
 
 
@@ -129,7 +133,7 @@ def file(
         ),
         digest=digest,
         now=now,
-        command=command_of(canon, cfg),
+        command=command_of(canon, cfg, agent_reason=reason),
     )
     AT.announce(log, cfg, asked.id)
     return Filed(asked.id, True, digest)

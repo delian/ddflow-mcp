@@ -109,6 +109,30 @@ def test_the_filed_ask_shows_the_evidence_whatever_the_agent_wrote(proj):
     assert "all green" in text  # still shown, quoted and untrusted, beside the facts
 
 
+def test_a_long_agent_reason_survives_in_the_ask_and_both_show_surfaces(proj, monkeypatch):
+    monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
+    reason = "the beginning " + "x" * 350 + " THE-END-OF-THE-REASON"
+
+    out = API.approvals_request(
+        proj, "complete.force", item="T1", target="unit_tests", reason=reason, agent="bot"
+    )
+
+    assert out.exit == 0
+    ask_id = out.data["id"]
+    requested = next(
+        ev
+        for ev in EventLog(proj, "probe").read_all()
+        if ev.kind == "ask.requested" and ev.subject == ask_id
+    )
+    assert requested.data["agent_reason"] == reason
+    assert asks_of(_state(proj))[ask_id]["agent_reason"] == reason
+
+    shown = API.approvals_show(proj, ask_id, agent="bot")
+    assert reason in shown.data["text"]
+    assert "more characters; ddflow approvals show" not in shown.data["text"]
+    assert shown.body("approval")["agent_reason"] == reason
+
+
 def test_a_request_filed_by_hand_without_a_reason_is_refused(proj, monkeypatch):
     monkeypatch.setitem(PS.PROVIDERS.table, "complete.force", lambda st, i, t, a: "s1")
 

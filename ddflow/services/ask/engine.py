@@ -80,6 +80,8 @@ class Command:
     uses: int = 1
     use_ttl_s: int = 0
     canon: str = ""
+    #: The requester's whole untrusted reason, kept beside (never inside) the canonical digest.
+    agent_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,7 @@ def _check_request(kind, subject, text, digest, content, bot_answerable, actor) 
 def _command_fields(command: Command, kind: str) -> dict[str, Any]:
     if kind != APPROVAL or command.uses < 1 or command.min_level < 1 or command.use_ttl_s < 0:
         raise AskRefused("a command ask is an approval spent 1+ times at level 1+, usable 0+ s")
-    return {
+    fields = {
         "verb": command.verb,
         "tier": command.tier,
         "min_level": command.min_level,
@@ -136,6 +138,9 @@ def _command_fields(command: Command, kind: str) -> dict[str, Any]:
         "use_ttl_s": command.use_ttl_s,
         "canon": command.canon,
     }
+    if command.agent_reason:
+        fields["agent_reason"] = command.agent_reason
+    return fields
 
 
 def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-only
