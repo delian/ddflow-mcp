@@ -221,15 +221,22 @@ def _join_body_lines(body: str) -> str:
     return "".join(out)
 
 
-def _strip_continuations(text: str) -> str:
+def _strip_continuations(text: str, comments: bool = False) -> str:
     """`text` with a backslash-newline removed (a line continuation joins a `$` / backtick over
     the break, so it is still a command substitution). A single quote keeps its backslash; `'`
-    inside a `"..."` is literal."""
+    inside a `"..."` is literal. With ``comments`` a comment is kept as it stands: bash continues
+    none, so the line after it is a command of its own."""
     out: list[str] = []
     i, n = 0, len(text)
+    escaped: set[int] = set()
     while i < n:
         c = text[i]
-        if _ansi_at(text, n, i):
+        if comments and c == "#" and _comment_here(text, i, escaped):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(text[i:j])
+            i = j
+        elif _ansi_at(text, n, i):
             j = _ansi_c_end(text, n, i)
             out.append(text[i:j])
             i = j
@@ -256,6 +263,7 @@ def _strip_continuations(text: str) -> str:
         elif c == "\\" and i + 1 < n and text[i + 1] == "\n":
             i += 2
         elif c == "\\" and i + 1 < n:  # an escape: the quoted char is not a quote opener
+            escaped.add(i + 1)
             out.append(text[i : i + 2])
             i += 2
         else:
