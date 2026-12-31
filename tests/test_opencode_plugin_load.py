@@ -80,9 +80,7 @@ if (out.setup === "function") {
     await hooks["session.prompt"]({ sessionID: "s1", prompt: { text: "hi" } });
     await hooks["session.experimental.idle"]({ sessionID: "s1", background: [] });
     await hooks["session.prompt"]({ sessionID: "s1", prompt: { text: "go on" } });
-    const comp = { system: [] };
-    await hooks["session.compaction"](comp);
-    out.system = comp.system;
+    out.hooks = Object.keys(hooks).sort();
   }
   drop();
   await new Promise((r) => setTimeout(r, 0));
@@ -152,12 +150,65 @@ def test_project_plugin_loads_in_opencode_2_and_routes_every_event(tmp_path):
     )
     assert out["errors"] == {"bad": "refused by ddflow", "good": ""}
     assert out["prompts"] == [{"sessionID": "s1", "text": "go on"}]
-    assert out["system"] == [{"type": "text", "text": "NOTE"}]
+    assert out["hooks"] == ["session.experimental.idle", "session.prompt", "tool.execute.before"]
     rows = _log(tmp_path)
     seen = [event for event, _ in rows]
     assert seen.count("session_start") == 1 and "session_end" in seen
     # the plugin's own continuation is not the operator speaking: it would reset the cap
     assert [p["prompt"] for e, p in rows if e == "prompt"] == ["hi"]
+
+
+#: opencode 2.x prepares a summary in the background (the ``compaction`` hook) and puts it in place
+#: later (``session.compaction.ended``) or never. ``steps`` lists what happens.
+_COMPACTS = """
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const steps = __STEPS__;
+const hooks = {}, queue = [];
+let wake = () => {};
+const events = async function* () {
+  for (;;) {
+    while (queue.length) yield queue.shift();
+    await new Promise((r) => (wake = r));
+  }
+};
+await mod.default.setup({
+  location: { directory: "/proj" },
+  tool: { hook: async () => {} },
+  session: { hook: async (n, f) => { hooks[n] = f; }, prompt: async () => {} },
+  event: { subscribe: events },
+});
+for (const step of steps) {
+  if (step !== "prepare") {
+    const data = { sessionID: "s1", reason: "auto", text: "sum" };
+    queue.push({ type: "session.compaction." + step, data });
+    wake();
+  } else if (hooks.compaction) await hooks.compaction({ sessionID: "s1", system: [] });
+  await new Promise((r) => setTimeout(r, 0));
+}
+process.exit(0);
+"""
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("steps", "noted"),
+    [
+        (["prepare"], 0),
+        (["prepare", "prepare", "ended"], 1),
+        (["started", "prepare", "ended"], 1),
+        (["started", "prepare", "failed"], 0),
+        (["prepare", "ended", "prepare", "ended"], 2),
+    ],
+    ids=["never applied", "prepared twice", "at once", "failed", "two"],
+)
+def test_a_compaction_is_noted_when_it_is_applied(tmp_path, steps, noted):
+    """B665d00fbe3: the note stood at 17:41, when the summary was prepared; it was used at 19:08."""
+    (tmp_path / "log").write_text("")
+    text = PP.render([{"argv": _fake(tmp_path)}], "opencode", {"pre_compact": "x"})
+    _drive(tmp_path, text, _COMPACTS.replace("__STEPS__", json.dumps(steps)))
+    want = {"session_id": "s1", "cwd": "/proj", "trigger": "auto"}
+    assert _log(tmp_path) == [("pre_compact", want)] * noted
 
 
 @needs_node
