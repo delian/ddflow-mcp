@@ -90,7 +90,7 @@ def _applicable_text(out, a) -> str:
     if left_out := out.data.get("left_out"):
         lines.append(f"  {left_out} more not shown.")
     if lines:
-        lines.append("`ddflow decision show <id>` prints a decision in full.")
+        lines.append("Text: `ddflow decision show <id>`.")
     if out.data.get("path_matching"):
         if lines:
             lines.append("")
@@ -680,8 +680,7 @@ COMMANDS: tuple[Command, ...] = (
         summary="decisions governing an item's declared files",
         tool="ddflow_decision_applicable",
         description="The architectural decisions that govern a specific item's declared files. "
-        "CALL THIS BEFORE IMPLEMENTING. Project-wide ones too; read a listed one "
-        "with `ddflow_decision_show`.",
+        "CALL THIS BEFORE IMPLEMENTING. Text: `ddflow_decision_show`.",
         call=lambda repo, a, agent: _api().decision_applicable(repo, a["id"]),
         payload=("applicable", "project_wide", "path_matching", "left_out"),
         params=(Param("id", help="Item id.", cli_help="", positional=True),),

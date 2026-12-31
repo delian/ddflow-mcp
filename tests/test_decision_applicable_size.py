@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_setup
+from _templates import installed_project
 from conftest import run_cli
 
 from ddflow.surfaces.mcp import Server
@@ -34,9 +35,9 @@ def _decide(repo: Path, did: str, globs: str, title: str = "") -> None:
 
 @pytest.fixture
 def project(repo: Path) -> Path:
-    _ok(repo, "init")
-    _ok(repo, "task", "add", "T1", "--title", "work", "--globs", "src/api/a.py")
-    return repo
+    return installed_project(
+        repo, ["task", "add", "T1", "--title", "work", "--globs", "src/api/a.py"]
+    )
 
 
 def test_the_default_answer_is_one_line_a_decision_without_the_text(project):
