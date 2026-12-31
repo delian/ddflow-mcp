@@ -42,6 +42,7 @@ LOST = f"{CRASH}{' ' * 73}[ 83%]\n5 passed, 1 warning in 1.44s\n"
         ("..   [ 99%]\n41999 passed in 9s\n", {"counted": 41999, "counted_percent": 99}),
         (GOOD + "\n$ pytest b\n....    [100%]\n4 passed in 1s\n", {"counted": 10, "collected": 10}),
         ("3 passed in 1s\n", {"counted": 3}),
+        ("a.py .   [100%]\n==== 1 passed, 2 warnings in 0.01s ====\n", {"counted": 1, "collected": 1}),
         ("3 passed, 1 skipped\n", {}),  # pytest ends its summary with the time: a test's own print
         ("....   [ 66%]\n3 passed\n", {"counted_percent": 66}),
         ("1 passed, 2 deselected in 1s\n", {"counted": 1}),
@@ -69,6 +70,22 @@ def test_what_a_run_lost_is_said():
     assert TL.lost(TL.tally(GOOD + LOST))
     for short in ("....   [4/6]\n4 passed in 1s\n", "....   [ 66%]\n4 passed in 1s\n"):
         assert TL.lost(TL.tally(short + GOOD)) and TL.lost(TL.tally(GOOD + short))
+
+
+@pytest.mark.parametrize(
+    ("cut", "said"),
+    [
+        ("......   [ 60%]\n", "60%"),
+        ("a.py::t PASSED [3/5]\n", "9 of 11"),
+        (".....   [ 40%]\n......   [ 80%]\n", "80%"),
+    ],
+)
+def test_a_run_cut_off_before_another_is_not_forgotten(cut, said):
+    """It left no summary; progress that goes back shows that a new run began."""
+    then = "...   [ 50%]\n...   [100%]\n6 passed in 1s\n"
+    assert said in TL.lost(TL.tally(cut + then)), TL.tally(cut + then)
+    assert not TL.lost(TL.tally("......   [100%]\n" + then)), "a whole one under `-qq`"
+    assert not TL.lost(TL.tally(then)), "one run goes on"
 
 
 def _gate(repo, output: str, code: int = 0):

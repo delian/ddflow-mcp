@@ -56,38 +56,59 @@ def tally(output: str) -> dict[str, Any]:
     """``counted`` (tests with a result) and ``collected`` of the pytest runs in ``output``, added
     up; ``counted_percent`` in place of ``collected`` when one stopped below 100% and its progress
     gives no number; ``internal_error``. {} when no pytest run is seen."""
-    counted, collected, percent = 0, 0, _ALL
-    seen, known = False, True
-    reached: tuple[int, int] | None = None  # of the run being read: (reached, of how many or 0)
+    runs = _Runs()
     for line in output.splitlines():
         if m := _PROGRESS.search(line):
-            reached = (int(m[1]), int(m[2] or 0))
+            runs.progress(int(m[1]), int(m[2] or 0))
         elif (m := _SUMMARY.match(line)) and _TIMED.search(line):
             counts = counts_of(m[1])
             counts.pop("deselected", None)
-            n = sum(counts.values())
-            seen, counted = True, counted + n
-            if reached is None:
-                known = False
-            elif reached[1]:
-                collected += reached[1]
-            elif reached[0] < _ALL:
-                percent = min(percent, reached[0])
-            else:
-                collected += n
-            reached = None
-    if reached and reached[1]:  # its summary line is switched off (`-qq`)
-        seen, counted, collected = True, counted + reached[0], collected + reached[1]
-    elif reached:
-        percent = min(percent, reached[0])
-    out: dict[str, Any] = {"counted": counted} if seen else {}
-    if percent < _ALL:
-        out["counted_percent"] = percent
-    elif seen and known:
-        out["collected"] = collected
+            runs.summary(sum(counts.values()))
+    runs.cut_off()
+    out: dict[str, Any] = {"counted": runs.counted} if runs.seen else {}
+    if runs.percent < _ALL:
+        out["counted_percent"] = runs.percent
+    elif runs.seen and runs.known:
+        out["collected"] = runs.collected
     if _CRASH.search(output):
         out["internal_error"] = True
     return out
+
+
+class _Runs:
+    """The pytest runs of one output, added up as their lines go by."""
+
+    def __init__(self) -> None:
+        self.counted, self.collected, self.percent = 0, 0, _ALL
+        self.seen, self.known = False, True
+        self._at: tuple[int, int] | None = None  # of the run being read: (reached, of or 0)
+
+    def progress(self, reached: int, of: int) -> None:
+        """Within one run it never goes back: when it does, that run is over without a summary."""
+        if self._at and (of != self._at[1] or reached < self._at[0]):
+            self.cut_off()
+        self._at = (reached, of)
+
+    def summary(self, n: int) -> None:
+        self.seen, self.counted = True, self.counted + n
+        if self._at is None:
+            self.known = False
+        elif self._at[1]:
+            self.collected += self._at[1]
+        elif self._at[0] < _ALL:
+            self.percent = min(self.percent, self._at[0])
+        else:
+            self.collected += n
+        self._at = None
+
+    def cut_off(self) -> None:
+        """The run being read ends without a summary (cut off, or `-qq` switches it off)."""
+        if self._at and self._at[1]:
+            self.seen = True
+            self.counted, self.collected = self.counted + self._at[0], self.collected + self._at[1]
+        elif self._at:
+            self.percent = min(self.percent, self._at[0])
+        self._at = None
 
 
 def lost(numbers: dict[str, Any]) -> str:
