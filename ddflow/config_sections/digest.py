@@ -56,3 +56,35 @@ class DigestConfig:
         doc="How many gates passed on refutation, not yet completed, make one spot-check entry in the operator queue. 0 turns that entry off.",
         check=int_at_least(0),
     )
+    eta_window: str = knob(
+        "7d",
+        doc="The window the pace of a phase estimate is measured over: items finished in it, against what is left. A duration such as 7d or 72h; a project younger than this is measured since its first item. Too few finished items (fewer than [metrics].min_samples) give no pace.",
+        check=_age_problem,
+    )
+    eta_disagree: float = knob(
+        3.0,
+        doc="A phase estimate is called 'low confidence' when its two methods (the longest chain and the pace) differ by more than this many times. A number of 1 or more.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int | float) and not isinstance(v, bool) and v >= 1
+            else "must be a number >= 1"
+        ),
+    )
+    watch: str = knob(
+        "",
+        doc="Phases `ddflow digest` always shows with an estimate, comma separated and in this order, even when nothing moved in them. A finished one is named as done instead. Phases with work in flight or finished in the window are shown without being named.",
+    )
+    phases: int = knob(
+        8,
+        doc="The most phases `ddflow digest` shows with an estimate; the rest are counted. Each costs one forecast. 0 shows none.",
+        check=int_at_least(0),
+    )
+    next: int = knob(
+        3,
+        doc="How many of the items the scheduler would offer next `ddflow digest` names; the rest are counted. At least 1.",
+        check=int_at_least(1),
+    )
+    sections: str = knob(
+        "main, lanes, jobs, progress, bugs",
+        doc="Which `ddflow delta` sections `ddflow digest` adds below the queue and the phases, comma separated and in this order. Empty adds none. 'recovery' (what `ddflow recover` would do) is left out because it is a lead's work and slow on a long log; the lanes that stopped unfinished are in 'lanes'.",
+    )

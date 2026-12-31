@@ -146,8 +146,8 @@ def uncommitted_blobs(repo: Path) -> list[str]:
     return (split_loose_blobs(repo) or ([], []))[0]
 
 
-#: How many orphan blobs a commit note names before it says "...".
-_NAMED_ORPHANS = 3
+#: How many refused paths a commit note names before it says "...".
+_NAMED_LEFT = 3
 
 
 def named_blobs(repo: Path) -> set[str] | None:
@@ -466,14 +466,6 @@ def _update_shared_index(repo: Path, taken: dict[str, bytes]) -> str:
     )
 
 
-def _uncommitted_blob_note(paths: list[str], why: str) -> str:
-    """Why these blobs remain on disk, naming the first few without an unbounded note."""
-    if not paths:
-        return ""
-    named = ", ".join(paths[:_NAMED_ORPHANS]) + (", ..." if len(paths) > _NAMED_ORPHANS else "")
-    return f"{len(paths)} blob(s) {why} left uncommitted: {named}"
-
-
 def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None, hold) -> tuple:
     """(early answer, message, {path: bytes}, the note): the shards and blobs read once, each
     shard checked to hold whole lines. The early answer is the finished ``("", why)`` when
@@ -507,8 +499,7 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
         return stop(
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
-    named_loose, orphans = split  # only the NAMED half is ever taken
-    orphans = _still_unnamed(repo, orphans, hold)
+    named_loose = split[0]  # only the blobs a shard names are ever taken
     if only is not None:
         named_loose = _of_taken(named_loose, taken)
     for rel in named_loose:
@@ -516,19 +507,17 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
-    refused_note = refused(repo, taken, _NAMED_ORPHANS)  # no hooks run: its own door
+    refused_note = refused(repo, taken, _NAMED_LEFT)  # no hooks run: its own door
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    orphan_note = "; ".join(
-        filter(None, [refused_note, _uncommitted_blob_note(orphans, "no event names")])
-    )
     if not taken:
-        # Only orphans left: the log itself is committed, so it is not "not committed".
+        # Nothing of the log to commit. A blob no shard names is said nowhere here: whose it is
+        # cannot be told, so no lane is told; `ddflow cleanup` lists them.
         if skipped:
             return stop(
-                "; ".join(filter(None, [f"event log not committed: {skipped}", orphan_note]))
+                "; ".join(filter(None, [f"event log not committed: {skipped}", refused_note]))
             )
-        return stop(orphan_note)
-    skipped = "; ".join(filter(None, [skipped, orphan_note]))
+        return stop(refused_note)
+    skipped = "; ".join(filter(None, [skipped, refused_note]))
     busy = _busy(repo)
     if busy:
         return stop(f"event log not committed: {busy}")
@@ -540,20 +529,6 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     except (KeyError, IndexError, ValueError):
         message = f"events: {reason}"
     return None, message, taken, skipped
-
-
-def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
-    """``orphans`` that no shard names even after every writer that was inside its
-    transaction has left it: a blob is written just before the event naming it, so one
-    listed between the two only looks like nobody's."""
-    if not orphans:
-        return []
-    with hold():
-        pass  # a barrier, nothing more: the names are read outside the lock
-    named = named_blobs(repo)
-    if named is None:  # a shard could not be read: call none of them nobody's
-        return []
-    return [rel for rel in orphans if Path(rel).stem not in named]
 
 
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
