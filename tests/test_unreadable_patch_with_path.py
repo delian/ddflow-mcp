@@ -24,6 +24,8 @@ def _paths(tool: str, args: dict) -> list[str]:
     [
         ("patch", {"patchText": "nonsense", **BESIDE}),
         ("apply_patch", {"patchText": "", "filePath": "src/ok.py"}),
+        # `patchText` is all such a tool writes from, so an empty one is read by nothing else
+        ("patch", {"patchText": None, **BESIDE}),
         ("apply_patch", {"command": "nonsense", **BESIDE}),
         ("patch", {"mode": "patch", "patch": "nonsense", **BESIDE}),
         ("apply_patch", {"command": ["apply_patch", READABLE], **BESIDE}),
