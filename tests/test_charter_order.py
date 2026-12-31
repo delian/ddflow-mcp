@@ -25,7 +25,7 @@ def _rule(
 
 
 def _many(n: int = 50) -> list[GuidanceRecord]:
-    return [_rule(f"r-a{i:02}", f"Matter number {i} of the project", "src/**") for i in range(n)]
+    return [_rule(f"r-a{i:03}", f"Matter number {i} of the project", "src/**") for i in range(n)]
 
 
 WORK = CH.Work("Split the big parser module over the size limit", ("src/parse/big.py",))
@@ -57,6 +57,29 @@ def test_the_order_is_pinned_then_files_then_topic_then_strength():
     assert _order(rules, WORK) == want
 
 
+def test_the_narrower_glob_of_the_same_folder_leads():
+    rules = [
+        _rule("r-a-all", "Same", "src/**"),
+        _rule("r-b-none", "Same"),
+        _rule("r-c-kind", "Same", "src/*.py"),
+        _rule("r-d-file", "Same", "src/big.py"),
+    ]
+    assert _order(rules, CH.Work("Other", ("src/big.py",))) == [
+        "r-d-file",
+        "r-c-kind",
+        "r-a-all",
+        "r-b-none",
+    ]
+
+
+def test_what_the_titles_leave_goes_to_the_names():
+    """Half is set aside for the names; a title too long for the rest does not leave it empty."""
+    rules = [_rule("r-long", "word " * 200, "src/**"), *_many(80)]
+    got = CH.lines(rules, tokens=300, title_chars=900)
+    text = "\n".join([CH.HEADING, "", CH.LEAD, *got])
+    assert 280 <= approx_tokens(text) <= 300
+
+
 def test_without_an_item_strength_and_narrowness_say_nothing_of_files():
     rules = [
         _rule("r-b", "B", "docs/**"),
@@ -72,13 +95,12 @@ def test_an_item_without_files_is_judged_by_its_words():
 
 
 def test_the_same_budget_names_more_rules_than_titles_alone_did():
-    text = "\n".join(CH.lines(_many(), tokens=300, title_chars=100))
-    seen = {r.id for r in _many() if r.id in text}
+    rules = _many(200)
+    text = "\n".join(CH.lines(rules, tokens=300, title_chars=100))
+    seen = [r.id for r in rules if r.id in text]
     assert len(seen) >= 30, "9 titles and 6 names before"
-    left = 50 - len(seen)
-    assert f"and {left} more" in text and "ddflow rule list" in text
-    heads = approx_tokens(CH.HEADING) + approx_tokens(CH.LEAD)
-    assert heads + approx_tokens(text) <= 300
+    assert f" and {200 - len(seen)} more" in text and "ddflow rule list" in text
+    assert approx_tokens("\n".join([CH.HEADING, "", CH.LEAD, text])) <= 300
 
 
 def test_every_rule_is_named_when_there_is_room():

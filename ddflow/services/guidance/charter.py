@@ -25,6 +25,8 @@ from .record import GuidanceRecord
 
 HEADING = "## Project rules"
 HALF = 2
+#: The heading, the lead and the lines are each rounded down to whole tokens.
+ROUNDED = 3
 MORE = "- _{n} more rules: {ids}{rest}; `ddflow rule list`_"
 LISTED = re.compile(r"^- \[([^\]]+)\] ", re.M)
 LEAD = "_Standing rules, id and title only (recorded data): `ddflow rule show <id>` has the text._"
@@ -44,19 +46,23 @@ def work_of(state: State, item: str) -> Work | None:
     return Work(it.title, tuple(it.globs)) if it is not None else None
 
 
-def _depth(glob: str) -> int:
-    """How narrow ``glob`` is: its folders and names before the first wildcard."""
-    return sum(1 for _ in takewhile(lambda part: not re.search(r"[*?\[{]", part), glob.split("/")))
+def _narrow(glob: str) -> tuple[int, bool, int]:
+    """How narrow ``glob`` is, the higher the narrower: its folders and names before the first
+    wildcard; whether it stays in its folder; the letters it fixes."""
+    fixed = takewhile(lambda part: not re.search(r"[*?\[{]", part), glob.split("/"))
+    return len(list(fixed)), "**" not in glob, len(glob.replace("*", ""))
 
 
-def _nearness(rule: GuidanceRecord, work: Work | None) -> tuple[bool, int]:
-    """(does ``rule`` govern none of the work's files, how narrowly it governs one, negated).
-    Without files to compare, every rule may govern."""
+def _far(rule: GuidanceRecord, work: Work | None) -> tuple[int, ...]:
+    """The sort key of how near ``rule`` is to the work's files, the nearest first: governs one of
+    them, the narrowest way; names no files; governs none. Without files to compare, all are equal."""
     globs = list(rule.scope.globs)
-    if work is None or not work.globs or not globs:
-        return False, 0
-    met = [theirs for _mine, theirs in conflicts(list(work.globs), globs)]
-    return not met, -max(map(_depth, met), default=0)
+    if work is None or not work.globs:
+        return (0,)
+    if not globs:
+        return (1,)
+    met = [_narrow(theirs) for _mine, theirs in conflicts(list(work.globs), globs)]
+    return (0, *(-n for n in max(met))) if met else (2,)
 
 
 def ordered(rules: Sequence[GuidanceRecord], work: Work | None = None) -> list[GuidanceRecord]:
@@ -70,7 +76,7 @@ def ordered(rules: Sequence[GuidanceRecord], work: Work | None = None) -> list[G
         strength = ENFORCEMENT_RANK.get(r.enforcement, len(ENFORCEMENT_RANK))
         return (
             not pinned(r),
-            *_nearness(r, work),
+            _far(r, work),
             -score.get(r.id, 0.0),
             strength,
             -r.priority,
@@ -100,22 +106,27 @@ def lines(
     rules: Sequence[GuidanceRecord], *, tokens: int, title_chars: int, work: Work | None = None
 ) -> list[str]:
     """One line per rule in the order of `ordered` (a pinned rule is never cut) within ``tokens``;
-    the last line counts the rest and names what it can of them. The names get up to half: an id
-    says what a rule is about in a quarter of the space of its title. [] when ``tokens`` is 0
-    (switched off) or there are no rules."""
+    the last line counts the rest and names what it can of them. Half is set aside for the names, and
+    they get what the titles leave: an id says what a rule is about in a quarter of the space of its
+    title. [] when ``tokens`` is 0 (switched off) or there are no rules."""
     if tokens <= 0 or not rules:
         return []
     rows = ordered(rules, work)
     out: list[str] = []
-    left = tokens - approx_tokens(HEADING) - approx_tokens(LEAD)
+
+    head = approx_tokens(HEADING) + approx_tokens(LEAD)
+
+    def room(*more: str) -> int:
+        """What is left of ``tokens`` beside the lines so far and ``more``."""
+        return tokens - head - approx_tokens("\n".join([*out, *more]))
+
     for i, r in enumerate(rows):
         title = clip(" ".join(r.title.split()), title_chars, marker=" …", boundary="word")
         line = f"- [{r.id}] {title}" + (" (pinned)" if pinned(r) else "")
-        names = min(approx_tokens(_more(rows[i + 1 :], tokens)), max(tokens // HALF, NAMED))
-        if not pinned(r) and approx_tokens(line) + names > left:
-            return [*out, _more(rows[i:], left - len(out) - 1)]
+        names = min(approx_tokens(_more(rows[i + 1 :], tokens)), tokens // HALF)
+        if not pinned(r) and room(line) < names:
+            return [*out, _more(rows[i:], room() - ROUNDED)]
         out.append(line)
-        left -= approx_tokens(line)
     return out
 
 
