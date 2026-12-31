@@ -66,6 +66,7 @@ _SUBMODULE_OF = {
     "auto_fix": "ruff",
     "changed_python": "ruff",
     "failing_ruff": "ruff",
+    "on_drift": "ruff",
     "ruff_bin": "ruff",
     # scratch
     "CC": "scratch",

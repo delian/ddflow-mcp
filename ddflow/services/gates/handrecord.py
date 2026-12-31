@@ -31,7 +31,7 @@ def _refusal(it, gdef, gate: str, outcome: str, agent_why: str) -> str:
         f"{gate} runs a command, and a pass of it is `ddflow gate run {it.id} {gate}`'s to "
         f"give: typing a command and an exit code records what the caller says, not what "
         f"ran ({agent_why}). Run it; or, if it could not run, record `--outcome unavailable "
-        f"--reason ...` (or `partial`). Setting a gate aside is the operator's "
+        f"--reason ...`; `ddflow merge` counts no typed result. Setting a gate aside is the operator's "
         f"(`ddflow gate skip {it.id} {gate} --reason ...` from their terminal)."
     )
 

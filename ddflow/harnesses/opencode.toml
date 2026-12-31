@@ -92,6 +92,9 @@ lane_end_since = "2"
 lane_end_when = ".local/state/opencode/service.json"
 lane_end_pid_key = "pid"
 lane_end_timeout_s = 30
+# opencode 2.x gives its process daemon 5 s per request; past it the shell tool fails although the
+# command still runs (B-opencode-pty-5s-request-limit, reproduced with a stand-in model)
+ran_anyway_errors = { "opencode-pty request timed out" = "B-opencode-pty-5s-request-limit" }
 
 [autonomy]
 profiles = { auto = "--auto" }

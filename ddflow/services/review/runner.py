@@ -31,6 +31,7 @@ from .engine import (
     TRUNCATED,
     _chunk_budget,
     chunk_files,
+    cut_note,
     diff_fence,
     ensure_running,
     parse,
@@ -387,6 +388,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 manifest=manifest,
                 manifest_fence=diff_fence(manifest),
                 chunk_files=", ".join(chunk_files(chunk)),
+                cut=cut_note(chunks, i, chunk),
             )
 
         try:
@@ -511,9 +513,10 @@ def _settle(res: ReviewResult) -> None:
 
 
 def diff_digest(diff: str) -> str:
-    """What a chunk number refers to: the diff as reviewers are sent it."""
+    """What a chunk number refers to: the diff as reviewers are sent it, and the rule by which it
+    is cut. Change the number with `_split_hunk`: a recorded chunk is then not taken for another."""
 
-    return content_digest(strip_hunk_context(diff), errors="replace")
+    return content_digest(f"cut 2\n{strip_hunk_context(diff)}", errors="replace")
 
 
 def _in_rerun_cut(prior: dict[str, Any], f: dict[str, Any]) -> bool:
