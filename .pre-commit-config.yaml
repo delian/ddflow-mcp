@@ -97,7 +97,7 @@ repos:
       # whole-suite and post-merge commands run it once after the ordinary pre-push hooks.
       - id: compat-slow
         name: "compatibility matrix (CI: compat)"
-        entry: uv run --locked pytest tests/compat -m slow -q --timeout=1800
+        entry: uv run --locked pytest tests/compat -m slow -q --timeout=1800 -n 8
         language: system
         pass_filenames: false
         stages: [manual]
@@ -105,7 +105,7 @@ repos:
         name: "end-to-end scenarios (CI: scenarios)"
         entry: >-
           env DDFLOW_DEMO_NO_REVIEWER=1
-          uv run --locked pytest tests/test_scenarios.py -m slow -q --timeout=1800
+          uv run --locked pytest tests/test_scenarios.py -m slow -q --timeout=1800 -n 8
         language: system
         pass_filenames: false
         stages: [manual]

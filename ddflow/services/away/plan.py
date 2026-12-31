@@ -11,16 +11,12 @@ from typing import Any
 
 from ...config import Config
 from ...core import clock
-from .. import schedule_spec as ZN
 from . import times as TM
 from . import window as AW
+from .window import PlanError
 
 PROFILES = ("conservative", "standard")
 ONCE = "once"  #: no repeat, whatever `[away].days` says
-
-
-class PlanError(ValueError):
-    """The words do not make a window; the message says which."""
 
 
 def rules_of(cfg: Config, profile: str) -> dict[str, int]:
@@ -48,8 +44,9 @@ def _seconds(hours: float | None) -> float:
 
 
 def _zone(cfg: Config) -> tuple[str, tzinfo]:
-    name = cfg.away.timezone or ZN.machine_zone_name()
-    zone = ZN.zone(name) if name else None
+    zones = AW.zones()
+    name = cfg.away.timezone or zones.machine_zone_name()
+    zone = zones.zone(name) if name else None
     if zone is None:
         raise PlanError(
             f"your time zone is not known ({name or 'this machine names none'}): set [away].timezone, "
