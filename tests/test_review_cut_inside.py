@@ -93,7 +93,7 @@ def test_a_piece_says_that_its_file_goes_on_in_another(monkeypatch):
     goes_on, began = "b.py goes on in part", "b.py goes on from part"
     assert f"{goes_on} 3" in second and began not in second
     assert began in last and goes_on not in last
-    assert "Anything else that is incomplete is a defect" in last
+    assert "Anything else that is incomplete is a defect" in " ".join(last.split())
     assert goes_on not in first and began not in first, "a.py is whole"
 
 
