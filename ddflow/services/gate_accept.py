@@ -25,6 +25,7 @@ becoming a way to turn partial into passed:
 from __future__ import annotations
 
 from ..core.digest import content_digest
+from ..core.handlers.asks import denial
 from ..core.model import Item, State, fold
 from . import approval as AP
 from . import logblobs as LB
@@ -88,6 +89,14 @@ def auto_superseded(auto: dict, cfg=None) -> bool:
     )
 
 
+def denied(state: State, item: str, gate: str) -> str:
+    """The request by which a person said no to accepting ``gate``'s partial, "" when they did
+    not: then no automatic acceptance stands, only theirs."""
+    canon = Canon(verb="approve.partial", agent="ddflow", item=item, target=gate)
+    said = denial(state, canon.subject())
+    return said["id"] if said else ""
+
+
 def person_only(it: Item, gate: str, cfg=None) -> bool:
     """Is ``gate`` a measured baseline-red partial that only a person may accept now?
 
@@ -112,9 +121,13 @@ def accepted(state: State, it: Item, gate: str, cfg=None) -> AP.Verdict:
     and the measurement allows it) or by a person?"""
     if refusal(it, gate):
         return AP.Verdict(False, refusal(it, gate))
-    if ids := auto_ids(it, gate, cfg):
+    said_no = denied(state, it.id, gate)
+    if not said_no and (ids := auto_ids(it, gate, cfg)):
         return AP.Verdict(True, f"accepted-baseline-red automatically: {', '.join(ids[:5])}")
-    return AP.check(state, subject(it.id, gate), digest(it, gate))
+    theirs = AP.check(state, subject(it.id, gate), digest(it, gate))
+    if said_no and not theirs.ok:
+        return AP.Verdict(False, f"a person denied accepting it ({said_no}): {theirs.reason}")
+    return theirs
 
 
 def grant(

@@ -47,6 +47,7 @@ from ...core.handlers.asks import (
     PENDING,
     QUESTION,
     asks_of,
+    denial,
     same_command_request,
     status,
 )
@@ -366,6 +367,8 @@ def record_policy(
     spend: a rule whose effect lands later records the spend with [`consume_policy`] once it has
     (the pins rule, Bebbcb8261c)."""
     with transaction_state(log):
+        if said := denial(_state(log), subject):  # the one writer of a rule's answer
+            raise AskRefused(f"the person denied this act ({said['id']}): no rule answers it")
         asked = request(log, cfg, subject=subject, digest=digest, text=text, command=command)
         answered = {
             "id": asked.id,
@@ -405,7 +408,10 @@ def consume_policy(
     """Spend a standing-rule answer that was recorded WITHOUT one ([`record_policy`]
     ``consume=False``): the effect the rule pre-approved has now landed, so the spend is recorded
     here instead of at answer time (Bebbcb8261c)."""
-    with log.transaction():
+    with transaction_state(log):
+        row = get(_state(log), ask_id)
+        if row and (said := denial(_state(log), row["subject"])):
+            raise AskRefused(f"the person denied this act since ({said['id']}): not spent")
         log.append(
             "ask.consumed",
             ask_id,
