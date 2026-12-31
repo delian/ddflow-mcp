@@ -62,5 +62,5 @@ def early(server: Any, msg: dict[str, Any], modern: bool, said: str) -> dict[str
     ``said`` is why. Noted as a refusal is."""
     params = msg.get("params") or {}
     agent, _, args, _ = server._caller(params, dict(params.get("arguments") or {}), modern)
-    _note(server.repo, agent, _typed(params.get("name", ""), args), said, BAD)
+    _note(server.repo, agent, _typed(params.get("name", ""), args), said, BAD, ran=False)
     return ok(msg.get("id"), _text(said, error=True))

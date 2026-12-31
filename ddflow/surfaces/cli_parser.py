@@ -300,7 +300,7 @@ def _note_usage_error(typed: list[str], said: str) -> None:
     except (GitError, OSError):
         return
     why = next((x for x in reversed(said.splitlines()) if "error:" in x), said)
-    note_refusal(root, _after(typed, "--agent"), _typed(typed), why)
+    note_refusal(root, _after(typed, "--agent"), _typed(typed), why, ran=False)
 
 
 def _remember_command(
