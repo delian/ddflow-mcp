@@ -43,7 +43,7 @@ def test_a_watched_phase_is_shown_first_even_when_nothing_moves_in_it():
     log = queue()
     phase(log, "QUIET")
     st, _cfg, _plan = _seen(log)
-    assert DP.moving(st, ["A"], ["QUIET", "NO-SUCH"]) == ["QUIET", "P"]
+    assert DP.moving(st, ["A"], ["QUIET", "NO-SUCH", "A"]) == ["QUIET", "P"]
 
 
 def test_a_finished_phase_is_not_shown():

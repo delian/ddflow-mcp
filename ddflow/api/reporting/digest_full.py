@@ -29,7 +29,7 @@ def _phases(ctx: DeltaContext, queue: Queue) -> tuple[list[dict[str, Any]], list
     facts = collect(ctx.events, st, ctx.now, cfg)
     window = clock.parse_duration(cfg.digest.eta_window)
     watch = _names(cfg.digest.watch)
-    notes = [f"[digest].watch names no phase {p!r}" for p in watch if p not in st.items]
+    notes = [f"[digest].watch names no phase {p!r}" for p in watch if not DP.is_phase(st, p)]
     touched = ETA.finished_since(facts, st, ctx.now - window)
     found = DP.moving(st, touched, watch)
     shown = found[: cfg.digest.phases]

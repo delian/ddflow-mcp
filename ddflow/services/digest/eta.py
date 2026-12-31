@@ -165,6 +165,8 @@ def estimate(
 def line(e: Estimate) -> str:
     """`estimate 2d 4h to 5d + your answers (decide:X)  [chain of 3, ...; low confidence: ...]`."""
     plus = f" + your answers ({', '.join(e.answers)})" if e.answers else ""
+    if not e.remaining:
+        return "nothing left to do"
     if not e.available:
         alone = f"; at the present pace alone about {age(e.pace_s)}" if e.pace_s else ""
         return f"estimate unavailable: {e.reason}{alone}{plus}"

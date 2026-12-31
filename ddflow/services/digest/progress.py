@@ -29,18 +29,23 @@ class PhaseRow:
         return dict(vars(self))
 
 
+def is_phase(st: State, pid: str) -> bool:
+    it = st.items.get(pid)
+    return it is not None and it.kind == "phase" and not it.removed
+
+
 def moving(st: State, touched: Collection[str], watch: Collection[str] = ()) -> list[str]:
     """The unfinished phases to show: the watched ones as named, then those with the most in flight, then
     those with the most ``touched`` (finished lately). Phases nobody works on are left out."""
     lately = Counter(PR.phase_of(st, i) for i in touched)
     flying = Counter(PR.phase_of(st, t.id) for t in st.live_items() if t.state == RUNNING)
-    named = [p for p in dict.fromkeys(watch) if p in st.items]
+    named = [p for p in dict.fromkeys(watch) if is_phase(st, p)]
     rest = [
         p
         for p in sorted(
             {*lately, *flying} - {"", *named}, key=lambda p: (-flying[p], -lately[p], p)
         )
-        if not st.items[p].removed and st.items[p].state not in (DONE, ABANDONED)
+        if is_phase(st, p) and st.items[p].state not in (DONE, ABANDONED)
     ]
     return [*named, *rest]
 

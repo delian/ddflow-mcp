@@ -154,6 +154,13 @@ def test_a_dependency_cycle_is_unavailable_with_the_pace_said_as_one_method():
     assert "at the present pace alone about" in said
 
 
+def test_a_phase_with_nothing_left_says_so_and_is_not_unavailable():
+    log = twelve()
+    phase(log, "P")
+    done(log, "A", "P", T0)
+    assert ETA.line(guess(log)) == "nothing left to do"
+
+
 @pytest.mark.parametrize(("times", "confidence"), [(1.0, "low"), (1000.0, "normal")])
 def test_methods_that_disagree_by_more_than_the_setting_give_low_confidence(times, confidence):
     got = guess(queue(), knobs={"digest.eta_disagree": times})
