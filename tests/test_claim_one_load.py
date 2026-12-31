@@ -14,6 +14,7 @@ from _templates import installed_project
 from conftest import run_cli
 from test_write_single_load import ME, Cost
 
+from ddflow.api import controllers, waves
 from ddflow.core import model
 from ddflow.infra.log import EventLog, contention
 from ddflow.services import leases as L
@@ -58,6 +59,26 @@ def test_a_claim_reads_and_folds_the_log_once(proj, monkeypatch, worktree):
     assert code == 0, out + err
     assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
     assert _holders(proj) == {"T1": ME}
+
+
+def test_what_follows_a_command_that_wrote_goes_on_with_the_same_load(proj, monkeypatch):
+    """The wave tags and the controller's sign of life each loaded the log again after a claim."""
+    monkeypatch.setenv("DDFLOW_WAVES_AUTO_STAMP", "true")
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "on")
+    # the lease snapshot of the project under this config
+    assert run_cli(proj, "claim", "T0", "--no-worktree", agent=ME)[0] == 0
+    ran = []
+
+    def spied(name, real):
+        return lambda *a, **k: ran.append(name) or real(*a, **k)
+
+    monkeypatch.setattr(waves, "restamp", spied("restamp", waves.restamp))
+    monkeypatch.setattr(controllers, "touch", spied("touch", controllers.touch))
+    cost = Cost(proj, monkeypatch)
+    code, out, err = _claim(proj, "T3", "--no-worktree")
+    assert code == 0, out + err
+    assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
+    assert {"restamp", "touch"} <= set(ran), "both were at work"
 
 
 def test_a_refused_claim_reads_and_folds_it_once_too(proj, monkeypatch):

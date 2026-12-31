@@ -45,8 +45,9 @@ class CliPolicy:
       prints nothing;
     * ``call_kwargs(ctx)``: more keyword arguments for ``call``, which only the CLI knows (the
       directory the caller's shell stands in);
-    * ``one_load``: everything of the command, from working out where its caller stands, reads the
-      event log once and then follows it (`services.logview.log_view`).
+    * ``one_load``: everything of the command, from working out where its caller stands to what is
+      done after a command that wrote, reads the event log once and then follows it
+      (`services.logview.log_view`).
     """
 
     shown: tuple[int, ...] | Callable[[Any], bool] | None = None

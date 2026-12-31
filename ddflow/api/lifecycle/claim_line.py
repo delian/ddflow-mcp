@@ -111,7 +111,7 @@ def _slow_line(took: dict[str, Any]) -> str:
     steps = sorted(took["steps"].items(), key=lambda kv: -kv[1])
     parts = ", ".join(f"{name} {s:g} s" for name, s in steps if s)
     return (
-        f"slow: this claim took {took['total_s']:g} s ({parts}); of that {took['lock_wait_s']:g} s "
+        f"slow: the claim's own work took {took['total_s']:g} s ({parts}); of that {took['lock_wait_s']:g} s "
         f"waiting for the events lock, and the log was read again {took['read_again']} time(s) "
         "because others wrote meanwhile"
     )
