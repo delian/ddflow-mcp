@@ -15,6 +15,20 @@ from ddflow.services import drift as D
 # -- the rule as it was, a git process for each question (services/drift.py at 8e5722129b)
 
 
+def _negative_refs(rng: tuple[str, ...]) -> tuple[str, ...]:
+    """The excluded base/tree refs from a git revision range (e.g. ``HEAD`` in ``HEAD..main``)."""
+    refs: list[str] = []
+    for arg in rng:
+        ref = ""
+        if arg.startswith("^"):
+            ref = arg[1:]
+        elif ".." in arg and "..." not in arg:
+            ref = arg.split("..", 1)[0] or "HEAD"
+        if ref and ref not in refs:
+            refs.append(ref)
+    return tuple(refs)
+
+
 def _merge_base(tree: Path, a: str, b: str) -> str | None:
     mb = D.git(tree, "merge-base", a, b)
     if mb.ok:
@@ -117,7 +131,7 @@ def _commits(tree: Path, *rng: str) -> tuple[D.Commit, ...] | None:
         parents_of.setdefault(sha, tuple(parents_raw.split()))
         paths = seen.setdefault(sha, (subject, []))[1]
         paths.extend(p for p in rest.splitlines() if p and p not in paths)
-    neg_refs = (rng[0].split("..")[0],)
+    neg_refs = _negative_refs(rng)
     out: list[D.Commit] = []
     for sha, (subj, ps) in seen.items():
         paths = tuple(ps)
@@ -178,6 +192,15 @@ def test_the_answer_is_the_one_of_the_rule(repo, seed):
     for neg, tip in pairs:
         got = D._commits(repo, f"{neg}..{tip}")
         assert got is not None and got == _commits(repo, f"{neg}..{tip}"), (neg, tip)
+    # as the drift check asks: what the base gained since a commit, without what the tree has
+    for tip, since, head in [
+        ("main", "a", "b"),
+        ("a", "b", "main"),
+        *(rnd.sample(every, 3) for _ in range(4)),
+    ]:
+        rng = (tip, f"^{since}", f"^{head}")
+        got = D._commits(repo, *rng)
+        assert got is not None and got == _commits(repo, *rng), rng
 
 
 def test_a_conflict_solved_as_the_other_side_solved_it_brings_nothing(repo):
@@ -234,6 +257,21 @@ def test_many_merges_cost_no_more_git_calls_than_a_few(repo, monkeypatch):
         assert touching
         counts.append(len(calls))
     assert counts[0] == counts[1] <= 5, counts
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_only_a_branch_older_than_the_range_costs_a_call_of_its_own(repo, monkeypatch, seed):
+    """Conflicts, echoes, edits in a merge and merges of three heads: the rest is a fixed number."""
+    branches = _history(repo, seed, steps=50)
+    calls = []
+    real = D.git
+    monkeypatch.setattr(D, "git", lambda *a, **k: calls.append(a[1:]) or real(*a, **k))
+    for neg in branches:
+        for tip in branches:
+            calls.clear()
+            D._commits(repo, f"{neg}..{tip}")
+            own = [c for c in calls if c[0] == "merge-base"]
+            assert len(calls) - len(own) <= 4 and len(own) == len(set(own)), calls
 
 
 def _more(repo, n: int) -> None:

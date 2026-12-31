@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle`; split from `claim` to keep that module under its
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -52,8 +53,8 @@ def _with_notes(out: O.Outcome, notes: list) -> O.Outcome:
 
 
 def _prior_lease(it, cfg, me: str):
-    """(the lease of ``it``, the item as folded, whether it is a LIVE one of ``me``'s). A holder
-    re-claiming its own live lease only renews it."""
+    """(lease, live): the lease of the item ``it`` as folded, and whether that is a LIVE one of
+    ``me``'s. A holder re-claiming its own live lease only renews it."""
     prior = it.lease if it is not None else None
     live = bool(prior and prior.holder == me and prior.live(time.time(), cfg.lease.grace_s))
     return prior, live
@@ -79,6 +80,8 @@ class _Took:
         self._from = self._last = CLOCK.monotonic()
         self._waits = waits
         self.steps: dict[str, float] = {}
+        #: A claim that takes this many seconds is a slow one (`[log].lock_wait_notice_s`).
+        self.over_s = math.inf
 
     def step(self, name: str) -> None:
         """``name`` ends here."""
@@ -86,10 +89,19 @@ class _Took:
         self.steps[name] = self.steps.get(name, 0.0) + now - self._last
         self._last = now
 
-    def slow(self, over_s: float) -> dict[str, Any]:
-        """The record of a claim that took ``over_s`` seconds or more, else {}."""
-        total = CLOCK.monotonic() - self._from
-        if total < over_s:
+    def told(self, out: O.Outcome) -> O.Outcome:
+        """``out``, with where the time went when the claim was a slow one."""
+        self.step("answer")
+        if slow := self._slow():
+            out.data["took"] = slow
+            if out.exit != O.OK:
+                out.reason = f"{out.reason or ''}\n\n{slow['said']}".lstrip()
+        return out
+
+    def _slow(self) -> dict[str, Any]:
+        """The record of a claim that took `over_s` or more, else {}."""
+        total = self._last - self._from
+        if total < self.over_s:
             return {}
         took = {
             "total_s": round(total, 1),

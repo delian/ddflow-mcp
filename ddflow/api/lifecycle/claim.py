@@ -195,12 +195,7 @@ def claim(  # noqa: PLR0913 -- the door's own flags
         out = _claim_once(repo, item, note=note, force=force, **kw)
         if not (force or out.exit != O.REFUSED or not _names_claim_override(out.reason or "")):
             out = _claim_by_approval(repo, item, out, approval, note, kw)
-        took.step("answer")
-    if slow := took.slow(_load(repo, agent)[1].log.lock_wait_notice_s):
-        out.data["took"] = slow
-        if out.exit != O.OK:
-            out.reason = f"{out.reason or ''}\n\n{slow['said']}".lstrip()
-    return out
+        return took.told(out)
 
 
 def _names_claim_override(reason: str) -> bool:
@@ -311,8 +306,17 @@ def _no_globs_warning(globs: list[str], item: str, agent: str) -> list[str]:
     ]
 
 
-@log_view()  # also for a caller that comes past `claim` (the recovery of a lane)
-def _claim_once(  # noqa: PLR0913 -- the door's own flags
+@log_view()  # also for a caller that comes past `claim`
+def _claim_once(repo: Path, item: str, *, took: _Took | None = None, **kw: Any) -> O.Outcome:
+    """`_claim_in_steps`, timed: a caller past `claim` (the recovery of a lane) hears of a slow one
+    too."""
+    if took is not None:
+        return _claim_in_steps(repo, item, took=took, **kw)
+    with _timed() as own:
+        return own.told(_claim_in_steps(repo, item, took=own, **kw))
+
+
+def _claim_in_steps(  # noqa: PLR0913 -- the door's own flags
     repo: Path,
     item: str,
     *,
@@ -325,7 +329,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     agent: str = "",
     queue: bool = False,
     break_lease: bool = False,
-    took: _Took | None = None,
+    took: _Took,
 ) -> O.Outcome:
     """Acquire a lease and (optionally) bind a worktree. Exit 3 if refused.
 
@@ -334,8 +338,8 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     is read by a human later, while a refused claim is read by the agent now.
     """
 
-    took = took or _Took({"wait_s": 0.0, "again": 0.0})
     log, cfg, _ = _load(repo, agent)
+    took.over_s = cfg.log.lock_wait_notice_s
     events = view_events(log)
     # One load for the whole claim (B71603d3742). The view brings its State forward in place and puts
     # the leases back as folded each time it is asked: ask again after a step that may have appended,

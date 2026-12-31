@@ -139,10 +139,21 @@ def test_without_the_look_for_newer_events_both_would_hold_the_file(proj, monkey
     assert _holders(proj) == {"T1": ME, "T2": "lane-b"}
 
 
-def test_an_item_finished_or_taken_since_the_load_is_not_claimed_again(proj, monkeypatch):
+def test_an_item_taken_since_the_load_is_not_claimed_again(proj, monkeypatch):
     done = _meanwhile(monkeypatch, lambda: run_cli(proj, "claim", "T1", agent="lane-b")[0])
     code, _out, err = _claim(proj, "T1")
     assert done == [0] and code == 3 and "lane-b" in err
+
+
+def test_an_item_finished_since_the_load_is_not_claimed_again(proj, monkeypatch):
+    def finish():
+        EventLog(proj, "lane-b").append("item.completed", "T1", {"forced": True, "sha": "abc1234"})
+        return True
+
+    done = _meanwhile(monkeypatch, finish)
+    code, _out, err = _claim(proj, "T1")
+    assert done and code == 3 and "already done" in err, err
+    assert "T1" not in _holders(proj)
 
 
 def test_what_the_item_was_before_the_claim_is_still_told(proj):
@@ -156,12 +167,16 @@ def test_what_the_item_was_before_the_claim_is_still_told(proj):
     assert code == 0 and "not now" in json.loads(out)["restarted_abandoned"], out + err
 
 
-def test_a_claim_that_comes_past_the_door_works_and_loads_once(proj, monkeypatch):
-    """The recovery of a crashed lane calls the inner claim."""
+def test_the_inner_claim_loads_once_and_tells_a_slow_one_too(proj, monkeypatch):
+    """`recover adopt` calls it past `claim`, after loads of its own to judge the tree."""
+    (proj / ".ddflow" / "config.toml").open("a").write("\n[log]\nlock_wait_notice_s = 1\n")
+    assert run_cli(proj, "claim", "T0", "--no-worktree", agent=ME)[0] == 0  # its lease snapshot
+    _meanwhile(monkeypatch, lambda: time.sleep(1.2))
     cost = Cost(proj, monkeypatch)
     out = CL._claim_once(proj, "T1", no_worktree=True, agent=ME)
     assert out.ok, out.reason
     assert (cost.reads, cost.folds, cost.locked) == (1, 1, 0)
+    assert out.data["took"]["steps"]["lease"] >= 1.2
 
 
 def test_a_slow_claim_says_where_its_time_went(proj, monkeypatch):
@@ -172,6 +187,7 @@ def test_a_slow_claim_says_where_its_time_went(proj, monkeypatch):
     assert code == 0, out + err
     took = json.loads(out)["took"]
     assert took["total_s"] >= 1.2 and took["steps"]["lease"] >= 1.2
+    assert abs(sum(took["steps"].values()) - took["total_s"]) < 0.3, "no time is left unexplained"
     assert took["lock_wait_s"] < 1 and "lease" in took["said"].split(",")[0]
     code, out, _err = run_cli_here(proj, "claim", "T3", "--no-worktree", agent=ME)
     assert code == 0 and "slow:" not in out, "a quick claim says nothing"

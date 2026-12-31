@@ -142,14 +142,24 @@ def base_of(repo: Path, tree: Path, cfg: Config | None = None) -> str:
 
 
 def _ranges(rng: tuple[str, ...]) -> list[tuple[str, str]]:
-    """(the excluded side, the listed side) of a range ``X..Y`` (``HEAD`` for a side left out)."""
-    ends = [arg.split("..", 1) for arg in rng if ".." in arg and "..." not in arg]
-    return [(old or "HEAD", new or "HEAD") for old, new in ends]
+    """(an excluded side, the listed side) for each side a range leaves out: ``X..Y`` (``HEAD`` for
+    one left out), or ``Y ^X ^Z``."""
+    tips, out = [], []
+    for arg in rng:
+        if arg.startswith("^"):
+            out.append(arg[1:])
+        elif ".." in arg and "..." not in arg:
+            old, new = arg.split("..", 1)
+            out.append(old or "HEAD")
+            tips.append(new or "HEAD")
+        else:
+            tips.append(arg)
+    return [(old, tips[-1]) for old in dict.fromkeys(out)] if tips else []
 
 
 class _Range:
     """The commits of ``neg..tip`` as one listing gave them, and what that answers without a git call
-    for each merge (Bc1a9604023). ``neg`` is a full commit id. None from a method: git could not say."""
+    for each merge (Bc1a9604023): only a parent that forked before ``neg`` costs one of its own. ``neg`` is a full commit id. None from a method: git could not say."""
 
     def __init__(self, tree: Path, neg: str, tip: str, listed: Collection[str]) -> None:
         self.tree, self.neg, self.tip, self.listed = tree, neg, tip, listed
@@ -260,16 +270,29 @@ def _listed(
 
 
 def _without_echoes(
-    tree: Path, neg: str, tip: str, commits: list[Commit], merges: dict[str, tuple[str, ...]]
+    tree: Path,
+    neg: str,
+    tip: str,
+    commits: list[Commit],
+    merges: dict[str, tuple[str, ...]],
+    *,
+    alone: bool,
 ) -> list[Commit] | None:
-    """``commits`` (all of ``neg..tip``), each of ``merges`` with the paths it brought alone."""
+    """``commits``, each of ``merges`` with the paths it brought to ``neg``; ``alone``: they are all
+    of ``neg..tip``, no other side is left out."""
     at = git(tree, "rev-parse", "--verify", f"{neg}^{{commit}}")
     if not at.ok:
         return None
-    listed = _Range(tree, at.out.strip(), tip, {c.sha for c in commits})
+    listed = {c.sha for c in commits}
+    if not alone:  # the listing leaves out more than ``neg`` holds
+        own = git(tree, "rev-list", f"{at.out.strip()}..{tip}")
+        if not own.ok:
+            return None
+        listed = set(own.out.split())
+    held = _Range(tree, at.out.strip(), tip, listed)
     asked: dict[str, _Merge] = {}
     for sha, parents in merges.items():
-        if (question := _question(listed, sha, parents)) is None:
+        if (question := _question(held, sha, parents)) is None:
             return None
         asked[sha] = question
     diffs = _diffs(tree, list(dict.fromkeys(p for m in asked.values() for p in _pairs(m))))
@@ -294,8 +317,10 @@ def _commits(tree: Path, *rng: str, only: Iterable[str] = ()) -> tuple[Commit, .
         for c in commits
         if len(parents_of[c.sha]) > 1 and c.paths and (not globs or _touches(c, globs))
     }
-    for neg, tip in _ranges(rng) if merges else ():
-        if (cleared := _without_echoes(tree, neg, tip, commits, merges)) is None:
+    sides = _ranges(rng) if merges else []
+    for neg, tip in sides:
+        cleared = _without_echoes(tree, neg, tip, commits, merges, alone=len(sides) == 1)
+        if cleared is None:
             return None
         commits = cleared
     return tuple(commits)
