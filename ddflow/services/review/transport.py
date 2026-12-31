@@ -94,9 +94,11 @@ def note_answer() -> None:
         answers.append(1)
 
 
-def note_cache(headers: Mapping[str, str]) -> None:
+def note_cache(response: Any) -> None:
     """Keep what the gateway of this thread's request says of a cache: the plain verdict headers
-    (`x-cache`, `cf-cache-status`, `x-...-cache-hit`), not a key or a tag."""
+    (`x-cache`, `cf-cache-status`, `x-...-cache-hit`), not a key or a tag. A response without headers
+    says nothing."""
+    headers: Mapping[str, str] = getattr(response, "headers", None) or {}
     _running.cache = ", ".join(
         f"{name.lower()} {re.sub(r'[^ -~]', '', value)[:40]}"
         for name, value in headers.items()

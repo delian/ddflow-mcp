@@ -520,7 +520,7 @@ def _post_json(url: str, payload: dict, headers: dict, timeout_s: float) -> tupl
             rewrite_localhost(url), data, {"Content-Type": "application/json", **headers}, timeout_s
         )
         note_answer()
-        note_cache(resp.headers)
+        note_cache(resp)
         return json.loads(resp.body.decode("utf-8", "replace")), ""
     except HttpStatusError as exc:
         return None, f"HTTP {exc.status}: {exc.body[:300].decode('utf-8', 'replace')}"
