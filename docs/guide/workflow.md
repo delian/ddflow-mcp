@@ -413,6 +413,10 @@ An umbrella is never offered as ready (its children are), and cannot complete wh
 descendant at any depth is unfinished. An *abandoned* child counts as settled, so a
 sub-task you decide against does not hold its parent open forever.
 
+An item tagged `operator-gated` is the exception: its own run is its work, so finished
+sub-tasks neither complete it nor offer to. It stays blocked until the operator gives the
+go-ahead (`ddflow claim <id> --approval request`), and then completes on its own gates.
+
 **Restarting an abandoned item.** `abandon` records that work will not resume, and there is no
 separate reopen verb: the item is taken up again by claiming it. `ddflow claim <id>` on an
 abandoned item restarts it (a DONE item is refused without `--force`; an abandoned one is not).
