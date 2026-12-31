@@ -155,10 +155,9 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
     )
 
     assert "pytest-of-someone/pytest-3" not in removed
-    assert {
-        "name": "pytest-of-someone/pytest-3",
-        "why": "could not be removed (permissions or I/O)",
-    } in kept
+    [stays] = kept
+    assert stays["why"] == "could not be removed (permissions or I/O)"
+    assert (lane / stays["name"]).is_dir(), "named as it is called now"
 
 
 @needs_proc

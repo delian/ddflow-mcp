@@ -30,10 +30,10 @@ from typing import Any
 from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
+from ..adapters.registry import Lazy
 from ..adapters.unreviewed import UnreviewedWrite
 from ..config import Config
 from ..infra import fsio as IFS
-from ..infra import worktree as _W
 from . import tmpcache as TC
 from . import tmpspill as TS
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
@@ -57,6 +57,7 @@ from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importin
     _real_root_stat,
     _require_same_root,
     _tolerant_entries,
+    look,
     run_in_progress,
     run_marks,
     usage,
@@ -411,6 +412,28 @@ def human(n: int) -> str:
 
 
 @dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+#: What removes things is loaded when something is to be removed: every start loads this module.
+_CLEAN_LANE = Lazy("ddflow.services.tmpleft:clean_lane")
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: `tmpleft.clean_lane`."""
+    return _CLEAN_LANE.resolve()(repo, lane, scratch, now=now, quiet_after_s=quiet_after_s)
+
+
+@dataclass(frozen=True)
 class RunEnd:
     """What `finish_pytest_run` did: the run's size, what stayed and what went."""
 
@@ -434,85 +457,12 @@ class RunEnd:
         return f"tmp: {self.name} holds {human(self.bytes)} in {n}{tail}"
 
 
-@dataclass(frozen=True)
-class ScratchRule:
-    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
-    imports this module, so it cannot be imported back): its name prefix, its owner-marker
-    path, and the liveness rule (True alive, False gone, None unknown)."""
-
-    prefix: str
-    marker: Callable[[Path], Path]
-    alive: Callable[[Path], bool | None]
-
-
-def clean_lane(
-    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
-) -> tuple[list[str], list[dict[str, str]]]:
-    """``(removed, kept)`` in ONE lane folder: the pytest run directories no live process owns,
-    and the ci scratch trees (``scratch.prefix``) whose owner process ``scratch.alive`` reports
-    GONE (False). A scratch tree is a throwaway merge a ci run made, never anyone's work. What stays
-    is named with why: a live or unjudgeable owner, or a removal that failed. A run directory
-    with NO owner marker (a pytest this project's conftest did not start) is only removed once
-    nothing in it changed for ``quiet_after_s``: a marker's absence is not proof of a dead run.
-    Bc79d8ff702."""
-    removed: list[str] = []
-    kept: list[dict[str, str]] = []
-    if not lane.is_dir():
-        return removed, kept
-    runs, unreadable = _pytest_runs(lane)
-    kept += [{"name": n, "why": "could not be read (permissions)"} for n in unreadable]
-    for d in runs:
-        name = str(d.relative_to(lane))
-        if run_in_progress(d):
-            kept.append({"name": name, "why": "a live pytest run owns it"})
-            continue
-        if not any(d.glob(RUN_MARK + "*")) and (
-            quiet_after_s <= 0 or _changed_within(d, now - quiet_after_s)
-        ):  # no quiet period configured: a markerless run is never judged dead
-            kept.append({"name": name, "why": "no owner marker and changed recently"})
-            continue
-        IFS.rmtree_owned(d)
-        _gone(d, name, removed, kept)
-    for d in sorted(lane.glob(f"{scratch.prefix}*")):
-        if not d.is_dir() or d.is_symlink():
-            continue
-        alive = scratch.alive(d)
-        if alive is not False:
-            why = "its ci run is alive" if alive else "its owner cannot be checked"
-            kept.append({"name": d.name, "why": why})
-            continue
-        _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
-        IFS.rmtree_owned(d)
-        if _gone(d, d.name, removed, kept):
-            scratch.marker(d).unlink(missing_ok=True)
-    _W.git(repo, "worktree", "prune")
-    return removed, kept
-
-
 def _changed_within(d: Path, since: float, each: Callable[[], None] = lambda: None) -> bool:
-    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep). A file
-    dated in the future (a test's) is judged by the system's own record of its last change. ``each`` is
-    called at each entry; what it raises ends the look."""
-    now = CLOCK.wall()
-
-    def changed(p: Path) -> bool:
-        each()
-        st = p.lstat()
-        return (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since
-
+    """Did anything under ``d`` change after ``since``? Unreadable counts as changed (keep)."""
     try:
-        return changed(d) or any(changed(p) for p in d.rglob("*"))
+        return look(d, since, CLOCK.wall(), each) is None
     except OSError:
         return True
-
-
-def _gone(d: Path, name: str, removed: list[str], kept: list[dict[str, str]]) -> bool:
-    """Record ``d`` as removed only when it is really gone (a removal can fail silently)."""
-    if d.exists() or d.is_symlink():
-        kept.append({"name": name, "why": "could not be removed (permissions or I/O)"})
-        return False
-    removed.append(name)
-    return True
 
 
 def _under(path: Path, root: Path) -> bool:

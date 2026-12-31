@@ -288,3 +288,16 @@ def liveness(repo: Path | str, agent: str) -> tuple[bool | None, list[int]]:
     if not gone:
         return None, []
     return (not all(gone)), pids
+
+
+def running(repo: Path | str) -> set[str] | None:
+    """Every name declared by a harness that has not DEFINITELY exited; None when that cannot be read."""
+    d = _dir(repo)
+    if d is None:
+        return None
+    try:
+        return {_read(f)[0] for f in d.iterdir() if f.name[:1].isdigit() and not _gone(f.name)}
+    except FileNotFoundError:  # nobody has declared anything, or one ended while it was read
+        return None if d.is_dir() else set()
+    except OSError:
+        return None
