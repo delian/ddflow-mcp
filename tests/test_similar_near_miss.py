@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _templates import installed_project
 from conftest import run_cli
 
 
@@ -29,7 +30,7 @@ def test_delta_review_near_miss_is_listed_without_changing_the_add_policy(repo, 
     """The original report scored 0.49 against a 0.50 floor. Recreate that relationship
     from the matcher's own score so this stays exact if the tokenizer changes."""
     monkeypatch.delenv("DDFLOW_DEDUPE_ON_MATCH", raising=False)
-    run_cli(repo, "init")
+    installed_project(repo)
     run_cli(repo, "config", "dedupe.on_match", "ask")
     run_cli(repo, "config", "dedupe.ask_threshold", "1.0")
     _bug(repo, "Be9f860d946", DELTA_REVIEW_BUG)
@@ -74,7 +75,7 @@ def test_delta_review_near_miss_is_listed_without_changing_the_add_policy(repo, 
 
 
 def test_fallback_is_open_only_best_first_and_bounded_to_three(repo):
-    run_cli(repo, "init")
+    installed_project(repo)
     run_cli(repo, "config", "dedupe.show_floor", "1.0")
     for i in range(4):
         _bug(repo, f"B-open-{i}", f"delta review earlier commits open record {i}")
