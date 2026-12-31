@@ -28,6 +28,7 @@ from ..away import window as AW
 from . import request as R
 from . import sites
 from ._policy_rules import (  # noqa: F401 -- the names of this module, wherever they live
+    CHAT,
     PINS_RULE_ID,
     PINS_SNAPSHOT_RULE_ID,
     PINS_VERB,
@@ -38,9 +39,6 @@ from ._policy_rules import (  # noqa: F401 -- the names of this module, wherever
     Rule,
     _acting_item,
     _generated_recipe,
-)
-from ._policy_window import (  # noqa: F401
-    CHAT,
     _window_open,
     window_line,
     window_start,

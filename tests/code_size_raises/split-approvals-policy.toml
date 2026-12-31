@@ -1,2 +1,2 @@
-bytes = 1153
-reason = "policy.py split into three files: their imports and headers, no new code"
+bytes = 594
+reason = "policy.py split in two and a small harness file folded in: imports and headers, no new code"
