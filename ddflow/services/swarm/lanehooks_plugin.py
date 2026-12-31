@@ -15,31 +15,30 @@ import re
 
 from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
+from .pluginask import ASK
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 3
+VERSION = 4
 FILE_NAME = "ddflow-lane-hook.js"
 _ARGV, _AGENT = "__DDFLOW_ARGV__", "__DDFLOW_AGENT__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
 
-TEMPLATE = """// ddflow lane pre-tool hook v3 -- lane-private; written and removed by ddflow swarm lanehooks.
+_HEAD = """// ddflow lane pre-tool hook v4 -- lane-private; written and removed by ddflow swarm lanehooks.
 // Before a tool runs, ask the lane's lease check; a refusal (exit 2) throws, which blocks the call.
 // A check that cannot run allows the call (fails open), as ddflow's other hooks do.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const ARGV = __DDFLOW_ARGV__;
 const AGENT = __DDFLOW_AGENT__;
 const TIMEOUT_MS = __DDFLOW_TIMEOUT__;
 
+"""
+
+_CHECK = """
 // Throws when the check refuses the call; returns when it allows it.
-function check(tool, args, cwd) {
-  const r = spawnSync(ARGV[0], ARGV.slice(1), {
-    input: JSON.stringify({ tool_name: tool, tool_input: args || {}, cwd }),
-    encoding: "utf8",
-    env: { ...process.env, DDFLOW_AGENT: AGENT },
-    timeout: TIMEOUT_MS,
-    killSignal: "SIGKILL", // a check that ignores SIGTERM would hold the call all the same
-  });
+async function check(tool, args, cwd) {
+  const input = JSON.stringify({ tool_name: tool, tool_input: args || {}, cwd });
+  const r = await ask(ARGV, input, { ...process.env, DDFLOW_AGENT: AGENT });
   if (r.error && r.error.code === "ETIMEDOUT") {
     const waited = TIMEOUT_MS / 1000 + " s";
     console.error("ddflow lane hook: no answer from the check within " + waited + "; the call is allowed (not checked).");
@@ -55,7 +54,7 @@ function check(tool, args, cwd) {
 // kilo and opencode 1.x: a plugin is a function returning its hooks.
 export const DdflowLaneHook = async (ctx) => ({
   "tool.execute.before": async (input, output) => {
-    check(input.tool, output.args, (ctx && (ctx.worktree || ctx.directory)) || process.cwd());
+    await check(input.tool, output.args, (ctx && (ctx.worktree || ctx.directory)) || process.cwd());
   },
 });
 
@@ -70,6 +69,8 @@ export default {
   },
 };
 """
+
+TEMPLATE = _HEAD + ASK + _CHECK
 
 
 def digest() -> str:
