@@ -1,4 +1,9 @@
-"""A whole run on workers says how much of their time was no test (fix-B-long-tests-first-splits-a-shared-setup)."""
+"""A whole run on workers says how much of their time was no test (fix-B-long-tests-first-splits-a-shared-setup).
+
+Ports and adapters: test tooling; the runs under test are started through pytest's `pytester`. Each
+test that asks for the fixture `run` has a project already: the fixture writes its conftest and a
+file of four tests before the test begins, so a test that writes no file of its own runs those four.
+"""
 
 from __future__ import annotations
 
