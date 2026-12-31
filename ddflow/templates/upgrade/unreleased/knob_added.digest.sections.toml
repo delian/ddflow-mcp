@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.sections"
+new = '"main, lanes, jobs, progress, bugs"'
+why = "Which `ddflow delta` sections `ddflow digest` adds below the phases."
+impact = "additive"

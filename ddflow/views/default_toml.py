@@ -20,10 +20,8 @@ from ..infra.tomlcfg import value
 from ..services.gates.defs import DEFAULT_GATES, GateDef
 
 HEADER = """\
-# ddflow's packaged defaults: every knob and the default workflow, the lowest config layer.
-# GENERATED from the section declarations: do not edit. To change a default for a project,
-# set it in .ddflow/config.toml. Rewrite this file with `ddflow config defaults --write`.
-# What each knob means: `ddflow config --explain`.
+# ddflow's packaged defaults, the lowest config layer. GENERATED: do not edit, set yours in
+# .ddflow/config.toml. Rewrite: `ddflow config defaults --write`. Meanings: `ddflow config --explain`.
 """
 
 #: Not written for a gate: its table name is its id, and `[gates].required` decides `required`.
