@@ -155,8 +155,8 @@ def test_several_readers_beside_one_publisher_never_see_damage(store, log, repo)
         from ddflow.infra import store as S
         s, seen, start = S.Store(Path({str(repo)!r})), set(), time.time()
         while len(seen) < 3 or time.time() < start + 6:
-            if time.time() > start + 300:
-                sys.exit(f"three indexes in 300 s: saw {{len(seen)}}")
+            if time.time() > start + 150:  # and one more rebuild: before the limit of a test, 420 s
+                sys.exit(f"three indexes in 150 s: saw {{len(seen)}}")
             with closing(s.connect()) as con:
                 n = con.execute("select count(*) from items").fetchone()[0]
                 bad = [r[0] for r in con.execute("pragma integrity_check")] != ["ok"]
