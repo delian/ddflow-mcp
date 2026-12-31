@@ -114,6 +114,7 @@ def _text(out, a) -> str:
 
 #: What `digest` sends: the queue, and unless `--queue` what stands below it.
 _DIGEST_QUEUE = ("headline", "operator", "lead", "entries", "gaps", "notes")
+_DIGEST_AWAY = ("start", "end", "over", "window", "parts", "unreadable", "not_shown")
 _DIGEST_BELOW = ("since", "phases", "phase_notes", "next", "held", "sections")
 
 
@@ -647,6 +648,13 @@ COMMANDS: tuple[Command, ...] = (
                 default="",
                 cli_help="what happened since: 90m, 24h or a date (default: [delta].since)",
             ),
+            Param(
+                "away",
+                type="boolean",
+                help="The last away window instead: shipped, decided for you, not done.",
+                default=False,
+                cli_help="report on the last away window instead (or on --since): what was shipped, what waits for you, what was decided without you, what is not done",
+            ),
         ),
         call=lambda repo, a, agent: _api().reporting.digest_queue(
             repo,
@@ -654,10 +662,13 @@ COMMANDS: tuple[Command, ...] = (
             every=bool(a.get("all")),
             only_queue=bool(a.get("queue")),
             since=a.get("since", "") or "",
+            away=bool(a.get("away")),
             agent=agent,
         ),
         payload=lambda data: (
-            ("id", "entries", "input")
+            _DIGEST_AWAY
+            if "parts" in data
+            else ("id", "entries", "input")
             if "input" in data
             else (*_DIGEST_QUEUE, *(_DIGEST_BELOW if "phases" in data else ()))
         ),

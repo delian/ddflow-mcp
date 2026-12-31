@@ -1,6 +1,6 @@
 """Away mode (P-away): what may happen without a person while the operator is away.
 
-`plan` builds a window from the operator's words, `times` reads clock times in their zone, `window`
+`digest` tells afterwards what happened in it; `plan` builds a window from the operator's words, `times` reads clock times in their zone, `window`
 asks for it, records it and says whether it is in force.
 
 Ports and adapters: no new port. The event log is the existing store port (`EventLog`, folded by the

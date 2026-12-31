@@ -29,6 +29,7 @@ answer (`ddflow approvals attest ID`) and opens the window (`ddflow away open --
 | every working night | `ddflow away open --from 22:00 --until 07:30 --days mon,tue,wed,thu,fri` |
 | see what is open, and what it allowed | `ddflow away status` |
 | end it, and all its coming nights | `ddflow away end` |
+| read what happened | `ddflow digest --away`, or tell your agent: "what happened while I was away?" |
 
 Over MCP the same is `ddflow_session` with `action=away` and `op=plan|open|end|status`.
 
@@ -49,6 +50,28 @@ run, a high-risk (T3) command, an install, a push, publishing, a stress test. Th
 
 `ddflow approvals log`, `ddflow doctor` and the brief name the window and count what it allowed.
 `--approval request` always asks you, window or not.
+
+## When you are back
+
+`ddflow digest --away` (MCP: `ddflow_view` with `action=digest`, `away=true`) reports on the last window,
+also one that is still open or was ended early:
+
+- **shipped**: what was completed or merged. An item completed over a check that failed, was cut short,
+  could not run or was skipped says which: that check proves nothing.
+- **needs you**: what waits for you, with the default and the command; what came up in the window is
+  marked NEW and stands first.
+- **decided for you**: every act that something other than you approved, first those that no command takes
+  back, then by what approved them (each rule of the window, a standing rule, the retry rule, ddflow
+  itself), each with how to undo it. Items completed over an unmet condition and skipped gates follow.
+- **health** now: main, the lanes, failed jobs.
+- **not done, and why**: what was worked on and is not finished, and the requests nobody answered.
+
+A part says when it is empty, and says so differently when it could not be read. The report writes nothing
+and marks nothing as seen. `--since 8h` reports on any other time, window or not. It cannot yet show alerts
+sent to you while you are away (OD-sinks), decisions taken by their default (AWY-provisional), or be written
+to a file (OD-export); its last line says so.
+
+If a standing window was open as well, a rule both of them allow is counted under the away window.
 
 ## Times
 
@@ -79,6 +102,6 @@ only the away window.
   stop a lane, run `ddflow stop` in it. Draining all lanes at the end needs a drain mode, which ddflow
   does not have yet (DX-drain-mode, then AWY-end-drain).
 - **Not yet part of a window:** files it must not touch (AWY-pool), a cost limit (AWY-budget), decisions
-  by default (AWY-provisional) and the morning report (AWY-digest).
+  by default (AWY-provisional).
 
 Settings: `[away]` in `ddflow config --explain`. An agent's change to any of them needs your approval.
