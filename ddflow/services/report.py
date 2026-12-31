@@ -213,17 +213,17 @@ def collect(
     for r in rows:
         r["history"] = past.get(r["gate"], [])
     refused, unknown = RC.refused(repo, events, _window(events, item_id, who)[0], inside)
-    count = sum(r.times for r in refused)
+    count = RC.commands(refused)
     if not local:  # what goes into the log names their number, never the command lines
         unknown = "; ".join(filter(None, [RC.number(refused), unknown]))
         refused = [r for r in refused if not r.kept_here]
-        count = sum(r.times for r in refused)
+        count = RC.commands(refused)
     filed["matched"] = RC.matched(events, st, inside, sc.report_title_chars)
     filed["refused"], filed["refusals_unknown"] = count, unknown
     overrides = RG.overrides(it, led, tests, rows)
     overrides += RC.approvals(st, item_id, inside) + RC.tell(refused)
     not_done = RG.not_done(it, led, rows, pipeline, tests) + RC.silent(rows)
-    not_done += RC.not_settled(refused)
+    not_done += RC.helpers_out(events, item_id, inside) + RC.not_settled(refused)
     follow = [f"{b['id']} (bug, open)" for b in filed["bugs"] if b["open"]]
     follow += [f"{t['id']} (task, open)" for t in filed["tasks"] if t["open"]]
     return {
