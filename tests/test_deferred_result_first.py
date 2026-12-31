@@ -1,0 +1,194 @@
+"""The result of the whole suite is kept before anybody looks for the merge that broke it
+(B-full-run-probes-failures-main-already-fixed, B-version-bump-loses-running-whole-suite-result).
+
+On 2026-12-31 a run ended at 18:14 with 5 failures that main had repaired at 16:50. It searched until
+20:11, ddflow's version had changed by then, the log refused the old process, and the result of
+3.5 hours was gone."""
+
+from __future__ import annotations
+
+import pytest
+from helpers import git as _git
+from test_deferred_flaky import (  # noqa: F401 -- project: a fixture
+    _bugs,
+    _outcome,
+    _pending,
+    project,
+)
+from test_deferred_history_walk import BAD, GUARD
+
+from ddflow.api import cirun
+from ddflow.api import cirun_deferred as CD
+from ddflow.services import deferred as D
+from ddflow.services.ci import deferred_run as DR
+from ddflow.services.ci.alone import Runs, Spent
+
+
+class Died(Exception):
+    """The process is gone, or the log refuses it."""
+
+
+@pytest.fixture
+def suites(monkeypatch):
+    """How often the whole suite ran; ``then`` is called when it has ended."""
+    seen: list[str] = []
+    real = CD.SuiteRun.execute
+
+    class Suites(list):
+        then = staticmethod(lambda: None)
+
+    seen = Suites()
+
+    def execute(self, gate, tree):
+        got = real(self, gate, tree)
+        seen.append(self.head)
+        seen.then()
+        return got
+
+    monkeypatch.setattr(CD.SuiteRun, "execute", execute)
+    return seen
+
+
+def _commit(repo, name: str, text: str) -> None:
+    (repo / name).write_text(text)
+    _git(repo, "add", name)
+    _git(repo, "commit", "-qm", f"by hand: {name}")
+
+
+@pytest.mark.parametrize("dies", ["in the search", "at the log"])
+def test_a_run_that_dies_after_the_suite_is_recorded_by_the_next(
+    repo, project, suites, monkeypatch, dies  # noqa: F811
+):  # fmt: skip
+    project("Q", {"q.py": "Q = 1\n"})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+
+    def die(*_a, **_kw):
+        raise Died
+
+    with monkeypatch.context() as broken:
+        where = (D, "walk") if dies == "in the search" else (CD, "record")
+        broken.setattr(*where, die)
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    store = DR.store_for(repo)
+    assert store.last_result()[1].startswith("failed, 1 failing; ")
+    assert "1 failing" in cirun.deferred(repo).data["line"]
+    project("LATER", {"later.py": "L = 1\n"})
+    out = cirun.deferred(repo, run=True)
+    assert len(suites) == 1, "the suite is not run again"
+    assert out.data["state"] == "failed"
+    assert (_outcome(repo, "Q"), _outcome(repo, "BAD")) == ("passed", "failed")
+    assert _pending(repo) == ["LATER"], "it was not in the tested commit"
+    assert store.finished() == {} and store.last_result()[1] == "failed, 1 failing"
+
+
+def test_a_passed_run_that_dies_at_the_log_is_not_lost(repo, project, suites, monkeypatch):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    with monkeypatch.context() as broken:
+        broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
+        with pytest.raises(Died):
+            cirun.deferred(repo, run=True)
+    assert cirun.deferred(repo, run=True).data["state"] == "passed"
+    assert len(suites) == 1 and _outcome(repo, "Q") == "passed"
+
+
+def test_an_ended_run_is_due_at_once_and_is_taken_up_only_so_often(
+    repo, project, suites, monkeypatch
+):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    store = DR.store_for(repo)
+    ask = {"now": 1.0, "interval_s": 9e9, "max_wait_s": 0, "idle": False}
+    assert not DR.due_now(store, **ask)[0]
+    with monkeypatch.context() as broken:
+        broken.setattr(CD, "record", lambda *_a, **_kw: (_ for _ in ()).throw(Died()))
+        for _ in range(1 + D.FINISHED_TRIES):
+            assert not suites or DR.due_now(store, **ask)[0]
+            with pytest.raises(Died):
+                cirun.deferred(repo, run=True)
+    assert len(suites) == 1 and not DR.due_now(store, **ask)[0]
+    cirun.deferred(repo, run=True)
+    assert len(suites) == 2, "a result nobody can record is tested anew"
+
+
+def test_a_run_of_a_commit_main_no_longer_holds_is_dropped(repo, project, suites):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    DR.store_for(repo).keep_finished({"head": "0" * 40, "outcome": "passed"})
+    cirun.deferred(repo, run=True)
+    assert len(suites) == 1 and _outcome(repo, "Q") == "passed"
+
+
+def test_what_main_has_repaired_since_is_not_searched_and_files_no_bug(
+    repo, project, suites, monkeypatch
+):  # noqa: F811
+    project("P", {"tests/test_v.py": GUARD})
+    project("BAD", {"bad_x": "x\n"})
+    monkeypatch.setattr(D, "walk", lambda *_a: pytest.fail("there is nothing left to search"))
+
+    def repair():
+        _git(repo, "rm", "-q", "bad_x")
+        _git(repo, "commit", "-qm", "repair")
+
+    suites.then = repair
+    out = cirun.deferred(repo, run=True)
+    assert "repaired on main since" in out.reason and "test_v" in out.reason
+    assert (_outcome(repo, "P"), _outcome(repo, "BAD")) == ("partial", "partial")
+    assert _bugs(repo) == [] and sorted(_pending(repo)) == ["BAD", "P"]
+
+
+def test_only_what_still_fails_is_searched(repo, project, suites):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    project("ONE", {"tests/test_one.py": BAD.format("one")})
+    project("TWO", {"tests/test_two.py": BAD.format("two")})
+    suites.then = lambda: _commit(repo, "tests/test_one.py", "def test_one():\n    pass\n")
+    out = cirun.deferred(repo, run=True)
+    assert _outcome(repo, "TWO") == "failed" and _outcome(repo, "ONE") != "failed"
+    assert "repaired on main since" in out.reason
+    (bug,) = _bugs(repo)
+    assert "test_two" in bug.title
+
+
+def test_main_says_which_run_of_the_search_is_going(repo, project, suites, monkeypatch):  # noqa: F811
+    project("Q", {"q.py": "Q = 1\n"})
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    said: list[str] = []
+    real = D.walk
+
+    def walk(head, shas, failing, look, tree_of):
+        def seen(tree, ids):
+            got = look(tree, ids)
+            said.append(DR.store_for(repo).last_result()[1])
+            return got
+
+        return real(head, shas, failing, seen, tree_of)
+
+    monkeypatch.setattr(D, "walk", walk)
+    cirun.deferred(repo, run=True)
+    runs = [x.partition("test run ")[2] for x in said if "looking for the merge" in x]
+    assert runs[:2] == ["1 of at most 40", "2 of at most 40"], said
+
+
+def test_a_search_ends_with_its_time_and_begins_no_run_that_would_pass_it():
+    clock = [0.0]
+    heard: list[int] = []
+    runs = Runs(40, 100, now=lambda: clock[0], taken=heard.append)
+    for _ in range(3):
+        runs.take()
+        clock[0] += 30
+    with pytest.raises(Spent, match="its time is up after 3 test runs: 90 s of 100"):
+        runs.take()
+    assert heard == [1, 2, 3]
+
+
+def test_the_search_may_take_as_long_as_the_suite_did(repo, project, suites, monkeypatch):  # noqa: F811
+    project("BAD", {"tests/test_n.py": BAD.format("n")})
+    limits: list[float] = []
+    real = CD.Runs
+
+    def runs(cap, seconds=0, **kw):
+        limits.append(seconds)
+        return real(cap, seconds, **kw)
+
+    monkeypatch.setattr(CD, "Runs", runs)
+    monkeypatch.setattr(CD, "SEARCH_S", 0)
+    cirun.deferred(repo, run=True)
+    assert 0 < limits[-1] < 600

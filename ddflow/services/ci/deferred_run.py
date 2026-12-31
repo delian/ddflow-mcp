@@ -59,10 +59,14 @@ def due_now(
     backoff_s: float = 0.0,
 ) -> tuple[bool, str]:
     """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
-    unavailable) read from the store once, for every caller."""
+    unavailable) read from the store once, for every caller. A run that ended and is not on record is
+    taken up at once: it tests nothing again."""
+    pending = store.requests() if requests is None else requests
+    if pending and interval_s > 0 and store.finished():
+        return True, "a whole-suite run has ended and its result is not recorded yet"
     return D.due(
         now=now,
-        requests=store.requests() if requests is None else requests,
+        requests=pending,
         last_start=store.last_start(),
         interval_s=interval_s,
         max_wait_s=max_wait_s,
@@ -188,6 +192,7 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
             credit()
     said = "; ".join([verdict.why or why, *not_recorded])
     store.note_result(ended, _in_short(verdict))
+    store.drop_finished()
     covered = tuple(dict.fromkeys(r.item for r in reqs))
     return Tick(True, said, verdict, covered, tuple(plans), not_recorded)
 

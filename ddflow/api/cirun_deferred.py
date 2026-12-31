@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..core.records.content import STOPPED_FAILING
 from ..services import deferred as D
@@ -17,7 +18,7 @@ from ..services.ci import bug_passes as BP
 from ..services.ci import deferred_report as DRP
 from ..services.ci import flaky_rerun as FR
 from ..services.ci import member_probe as MP
-from ..services.ci.alone import Runs, looker
+from ..services.ci.alone import Look, Runs, Spent, looker
 from ..services.ci.landing_order import landings
 from ..services.ci.member_probe import FOUND, Culprit
 from ..services.ci.scratch import merge_tree
@@ -31,6 +32,9 @@ from ._base import _load
 from ._dedupe import Answer
 from .gates import Evidence, record
 from .knowledge import bug_file_tasks, bug_found, close_stopped
+
+#: The least time, in seconds, a search may take, however short the suite is.
+SEARCH_S = 600
 
 
 def open_failures(st: Any) -> dict[str, dict[str, str]]:
@@ -64,6 +68,12 @@ class SuiteRun:
     reopened: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     held: dict[str, str] = field(default_factory=dict)
+    #: The run that ended before and is recorded now (`D.Store.finished`), {} for a new one.
+    saved: dict[str, Any] = field(default_factory=dict)
+    #: Seconds the whole suite took: the search may take as long, no longer.
+    took_s: float = 0.0
+    #: Failing tests that pass on today's main: repaired since, so nobody is asked about them.
+    repaired: list[str] = field(default_factory=list)
     uncredited: dict[str, str] = field(default_factory=dict)
 
     def keep(self, outcome: str, ev: dict, output: str) -> None:
@@ -73,6 +83,37 @@ class SuiteRun:
             outcome = "unavailable"  # `run_full` will not take a run of no test for a pass
         self.log = DRP.keep(self.repo, self.cfg, outcome, output)
         ev["output_log"] = self.log
+
+    def take_up(self, store: D.Store) -> tuple[str, dict, str]:
+        """The outcome of the ``saved`` run, as `execute` gave it then."""
+        row = self.saved
+        store.keep_finished({**row, "tries": int(row.get("tries", 0)) + 1})
+        self.output, self.report, self.log = row["output"], row["report"], row["log"]
+        self.run_id, self.before = row["run_id"], row["before"]  # as they were when it began
+        self.took_s = float(row["took_s"])
+        return row["outcome"], dict(row["evidence"]), self.output
+
+    def ended(self, store: D.Store, got: tuple[str, dict, str], took_s: float) -> None:
+        """Keep how the whole suite ended at once (`D.Store.keep_finished`), and say so in main's
+        status, before the search for the merges begins."""
+        outcome, evidence, output = got
+        self.took_s = took_s
+        if outcome not in (D.PASSED, D.FAILED):
+            return  # nothing to record later: the suite is to run again
+        plain = {k: v for k, v in evidence.items() if isinstance(v, str | int | float | bool)}
+        store.keep_finished(
+            {
+                "head": self.head, "at": CLOCK.wall(), "took_s": took_s, "outcome": outcome,
+                "run_id": self.run_id, "before": self.before, "evidence": plain, "output": output, "report": self.report, "log": self.log,
+            }
+        )  # fmt: skip
+        self.say(store, "its result is being recorded")
+
+    def say(self, store: D.Store, doing: str) -> None:
+        """Main's status line while this run is at work after its suite ended."""
+        failures = self.runner.failures(self.output) if self.runner else []
+        n = len({row["id"] for row in failures})
+        store.note_result(CLOCK.wall(), f"{f'failed, {n} failing' if n else 'ended'}; {doing}")
 
     def execute(self, gate: GateDef, tree: Path) -> tuple[str, dict, str]:
         """Run the suite once in ``tree``, keeping its output and the runner's per-test report."""
@@ -101,18 +142,48 @@ class SuiteRun:
     def _tree(self, commit: str) -> Any:
         return merge_tree(self.repo, commit, "")
 
-    def history_search(self, suite: Any, covered: Sequence[D.Request]) -> D.Search:
+    def _still_failing(self, failing: list[str], look: Look, tip: str) -> list[str]:
+        """The tests of ``failing`` that today's main (``tip``) does not pass; the others go to
+        ``repaired``. When main cannot be asked, all of them."""
+        if not tip or tip == self.head:
+            return failing
+        with self._tree(tip) as (tree, _why):
+            seen = look(tree, failing) if tree is not None else None
+        if seen is None or seen.why:
+            return failing
+        self.repaired = [i for i in failing if i in seen.passed or i in seen.absent]
+        return [i for i in failing if i not in self.repaired]
+
+    def history_search(
+        self, suite: Any, covered: Sequence[D.Request], tip: Callable[[], str], store: D.Store
+    ) -> D.Search:
         """The search for the merges of ``covered`` that broke a failing test: the project's own test
-        command on commits of main, at most `[ci].full_suite_probe_max` runs."""
+        command on commits of main, at most `[ci].full_suite_probe_max` runs and as long as the
+        suite took. ``tip()`` is asked first: a test that passes on main by now needs no search."""
 
         def search(failing: list[str]) -> Culprit:
             cap = self.cfg.ci.full_suite_probe_max
             if cap <= 0:
                 why = "no search: [ci].full_suite_probe_max is 0"
                 return self.searched(Culprit(MP.UNAVAILABLE, why, suspects=()))
-            look = looker(suite.command, suite.env, self.cfg, Runs(cap))
+            doing = f"looking for the merge that broke them, test run {{}} of at most {cap}"
+            runs = Runs(
+                cap, max(self.took_s, SEARCH_S), taken=lambda n: self.say(store, doing.format(n))
+            )
+            look = looker(suite.command, suite.env, self.cfg, runs)
+            now = tip()
+            try:
+                left = self._still_failing(failing, look, now)
+            except Spent:
+                left = failing  # the search says so itself
+            said = f"repaired on main since, they pass at {now[:12]}: {', '.join(self.repaired)}"
+            if not left:
+                return self.searched(Culprit(MP.UNDECIDED, said, suspects=()))
             find = D.history_search(self.repo, self.head, covered, look, self._tree)
-            return self.searched(find(failing))
+            found = find(left)
+            return self.searched(
+                replace(found, why=f"{found.why}; {said}") if self.repaired else found
+            )
 
         return search
 
