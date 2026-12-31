@@ -215,12 +215,12 @@ class _Pass:
             lane.kept.append({"name": left.name, "why": why})
         elif self.over():  # that question took the rest of the time
             self.later(left, lane)
-        elif remove(self.repo, folder, left, self.scratch):
-            self.got.removed.append(f"{folder.name}/{left.name}")
-        else:
-            lane.goes.append(left.name)
+        elif stays := remove(self.repo, folder, left, self.scratch):
+            lane.goes.append(stays)
             lane.measured = False
-            lane.kept.append({"name": left.name, "why": TL.NOT_REMOVED})
+            lane.kept.append({"name": stays, "why": TL.NOT_REMOVED})
+        else:
+            self.got.removed.append(f"{folder.name}/{left.name}")
 
 
 def live_lanes(

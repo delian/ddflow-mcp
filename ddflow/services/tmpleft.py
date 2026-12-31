@@ -174,30 +174,31 @@ def size_of(left: Left, each: Callable[[], None]) -> int | None:
         return None
 
 
-def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> bool:
-    """Remove ``left``; whether it is really gone (a removal can fail silently). A run gets another name
-    first, in one step: half removed under its own it would count as changed a moment ago."""
+def remove(repo: Path, lane: Path, left: Left, scratch: ScratchRule) -> str:
+    """Remove ``left``; "" when it is really gone (a removal can fail silently), else the name of what is
+    left of it. A run gets another name first, in one step: half removed under its own it would count as
+    changed a moment ago."""
     d = left.path
     if d.parent == lane and d.name.startswith(scratch.prefix):
         _W.git(repo, "worktree", "remove", "--force", str(d))  # registered or not
         IFS.rmtree_owned(d)
         if _there(d):
-            return False
+            return left.name
         # the tree is gone: an owner file that stays is about nothing
         with contextlib.suppress(OSError):
             scratch.marker(d).unlink(missing_ok=True)
-        return True
+        return ""
     if not _GONE_NAME.fullmatch(d.name):
         gone = lane / f"{GONE}{ENTROPY.uuid4()}"
         try:
             fs.DEFAULT.replace_path(d, gone)
         except FileNotFoundError:  # another clean took it
-            return True
+            return ""
         except OSError:
-            return False
+            return left.name
         d = gone
     IFS.rmtree_owned(d)
-    return not _there(d)
+    return d.name if _there(d) else ""
 
 
 def _there(d: Path) -> bool:
@@ -218,9 +219,10 @@ def clean_lane(
     if not lane.is_dir():
         return removed, kept
     for left in leftovers(lane, scratch, now=now, quiet_after_s=quiet_after_s):
-        why = left.why or ("" if remove(repo, lane, left, scratch) else NOT_REMOVED)
-        if why:
-            kept.append({"name": left.name, "why": why})
+        if left.why:
+            kept.append({"name": left.name, "why": left.why})
+        elif stays := remove(repo, lane, left, scratch):
+            kept.append({"name": stays, "why": NOT_REMOVED})
         else:
             removed.append(left.name)
     _W.git(repo, "worktree", "prune")

@@ -425,11 +425,15 @@ def test_a_size_that_cannot_be_read_is_not_put_down_to_the_time(root, monkeypatc
 
 @needs_proc
 def test_what_could_not_be_removed_is_left_for_the_next_pass(root, monkeypatch):
+    """Under the name it has by then: the one it had is no longer there."""
     run = _run(root, "old")
-    monkeypatch.setattr(SW, "remove", lambda *_a: False)
+    monkeypatch.setattr(TL.IFS, "rmtree_owned", lambda *_a, **_k: None)
     got = _sweep(root, apply=True)
-    assert run.exists() and got.lanes[0].goes == ["pytest-of-me/pytest-0"]
-    assert TL.NOT_REMOVED in _whys(got)
+    [name] = got.lanes[0].goes
+    assert not run.exists() and (root / "old" / name / "deep" / "f").exists()
+    assert name.startswith(SW.GONE) and TL.NOT_REMOVED in _whys(got) and not got.removed
+    monkeypatch.undo()
+    assert _sweep(root, apply=True).removed == [f"old/{name}"]
 
 
 @needs_proc
