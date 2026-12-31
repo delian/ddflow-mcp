@@ -152,18 +152,18 @@ def run_chain(
             res = call(rev)
             results.append(res)
             last = res
+            row = {"reviewer": rev.name, "status": res.label, "findings": len(res.findings)}
             if res.status != UNAVAILABLE:
                 store.clear(rev.name)
-                attempts.append({"reviewer": rev.name, "status": res.label, "family": res.family})
+                attempts.append({**row, "family": res.family})
                 return Outcome(res, results, _evidence(attempts, res))
             if res.reason.startswith(NOT_THE_REVIEWERS):
                 # The caller's reason, not the reviewer's: no other reviewer can help, so
                 # stop here WITHOUT recording an answerer (an empty diff reviewed nobody).
-                attempts.append({"reviewer": rev.name, "status": res.label})
+                attempts.append(row)
                 return Outcome(res, results, _evidence(attempts, None))
             store.mark(rev.name, now() + knobs.cooldown_s)
-            row = {"reviewer": rev.name, "status": res.label, "reason": res.reason[:300]}
-            attempts.append({**row, "findings": len(res.findings)} if res.findings else row)
+            attempts.append({**row, "reason": res.reason[:300]})
             say(f"→ {rev.name} unavailable ({res.reason[:120]}); trying the next reviewer")
     if last is None:
         first = chain[0]

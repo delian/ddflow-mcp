@@ -40,7 +40,7 @@ def test_a_finding_of_the_reviewer_that_failed_comes_with_the_answer_of_the_next
     res, chain = _answers(tmp_path, (RV.UNAVAILABLE, ("lost",)), (RV.REVIEWED, ()))
     assert res.status == RV.REVIEWED and res.reviewer == "b"
     assert [(f.detail, f.reviewer) for f in res.findings] == [("lost", "a")]
-    assert [a.get("findings") for a in chain["attempts"]] == [1, None]
+    assert [a["findings"] for a in chain["attempts"]] == [1, 0]
 
 
 def test_every_failed_attempt_counts_and_a_claim_made_twice_is_one(tmp_path):
@@ -63,7 +63,7 @@ def test_when_nobody_answers_the_findings_stay_with_the_failure(tmp_path):
 def test_a_chain_without_a_loss_is_recorded_as_before(tmp_path):
     res, chain = _answers(tmp_path, (RV.UNAVAILABLE, ()), (RV.REVIEWED, ("own",)))
     assert [f.detail for f in res.findings] == ["own"]
-    assert all("findings" not in a for a in chain["attempts"])
+    assert [a["findings"] for a in chain["attempts"]] == [0, 1]
 
 
 @pytest.fixture
