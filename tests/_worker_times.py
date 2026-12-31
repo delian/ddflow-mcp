@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import time
-from statistics import fmean
 from typing import Any
 
 import pytest
@@ -23,20 +22,25 @@ _TOLD = "worker_times"
 
 
 def split(workers: list[dict[str, float]], wall: float) -> dict[str, float]:
-    """The mean seconds of ``workers`` before their first test, in tests, between and after them;
-    they add up to ``wall``. {} without workers."""
+    """What the ``wall`` seconds of a run went to, as means over its ``workers``; the parts add up
+    to it. A worker that ran no test waited for one to the end. {} without workers."""
     if not workers:
         return {}
     ran = [w for w in workers if w["last"]]
-    idle = len(workers) - len(ran)
-    mean = {
-        "until_collected_s": fmean(w["collected"] for w in workers),
-        "until_first_test_s": (sum(w["first"] for w in ran) + idle * wall) / len(workers),
-        "in_tests_s": sum(w["busy"] for w in ran) / len(workers),
-        "between_tests_s": sum(w["last"] - w["first"] - w["busy"] for w in ran) / len(workers),
-        "after_last_test_s": sum(wall - w["last"] for w in ran) / len(workers),
+    idle = [w for w in workers if not w["last"]]
+    waited = [w["first"] - w["collected"] for w in ran] + [wall - w["collected"] for w in idle]
+    sums = {
+        "collecting_s": sum(w["collected"] for w in workers),
+        "until_first_test_s": sum(waited),
+        "in_tests_s": sum(w["busy"] for w in ran),
+        "between_tests_s": sum(w["last"] - w["first"] - w["busy"] for w in ran),
+        "after_last_test_s": sum(wall - w["last"] for w in ran),
     }
-    return {"workers": len(workers), "wall_s": wall, **mean}
+    return {
+        "workers": len(workers),
+        "wall_s": wall,
+        **{part: seconds / len(workers) for part, seconds in sums.items()},
+    }
 
 
 def read(line: str) -> dict[str, float]:

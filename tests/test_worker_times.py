@@ -20,17 +20,18 @@ def test_the_time_of_the_workers_is_split_into_what_it_went_to():
     assert WT.split(workers, wall=104) == {
         "workers": 2,
         "wall_s": 104,
-        "until_collected_s": 15,
-        "until_first_test_s": 17,
+        "collecting_s": 15,
+        "until_first_test_s": 2,
         "in_tests_s": 74,
         "between_tests_s": 4,
         "after_last_test_s": 9,
-    }  # means over the workers: 17 + 74 + 4 + 9 = 104
+    }  # means over the workers: 15 + 2 + 74 + 4 + 9 = 104
 
 
 def test_a_worker_that_ran_no_test_waited_all_the_time():
     got = WT.split([_worker(10, 0, 0, 0)], wall=50)
-    assert got["until_first_test_s"] == 50 and got["in_tests_s"] == got["after_last_test_s"] == 0
+    assert got["collecting_s"] == 10 and got["until_first_test_s"] == 40
+    assert got["in_tests_s"] == got["after_last_test_s"] == 0
 
 
 def test_nothing_is_said_without_a_worker():
@@ -61,9 +62,9 @@ def run(pytester):
 def test_a_run_on_workers_reports_the_split(run):
     (line,) = run("-n", "2")
     got = WT.read(line)
-    assert got["workers"] == 2 and got["wall_s"] > got["until_collected_s"] > 0
-    parts = ("until_first_test_s", "in_tests_s", "between_tests_s", "after_last_test_s")
-    assert abs(sum(got[p] for p in parts) - got["wall_s"]) < 0.5
+    assert got["workers"] == 2 and got["wall_s"] > got["collecting_s"] > 0
+    parts = [seconds for part, seconds in got.items() if part not in ("workers", "wall_s")]
+    assert len(parts) == 5 and abs(sum(parts) - got["wall_s"]) < 0.5
     assert got["in_tests_s"] >= 0.6, "four tests of 0.3 s on two workers"
 
 

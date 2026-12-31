@@ -16,6 +16,7 @@ Ports and adapters: the environment through `ddflow.adapters.env`; the list is r
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -79,17 +80,25 @@ def _units(ids: list[str], long: list[str], shared: Shared) -> list[list[int]]:
 def _order(
     ids: list[str], long: list[str], workers: int, shared: Shared | None = None
 ) -> list[int]:
-    """The indexes of ``ids`` in run order."""
+    """The indexes of ``ids`` in run order. A group that does not fit into what is left of its
+    worker's block stays where it was: cut in two, it would build its setup twice."""
     units = _units(ids, long, shared or {})
-    moved = {i for unit in units for i in unit}
+    sizes: list[int] = []
+    for n in range(workers):
+        sizes.append((len(ids) - sum(sizes)) // (workers - n))  # as xdist cuts the blocks
+    fronts: list[list[int]] = []
+    for n, size in enumerate(sizes):
+        front: list[int] = []
+        for unit in units[n::workers]:
+            if len(front) + len(unit) <= size:
+                front += unit
+        fronts.append(front)
+    moved = {i for front in fronts for i in front}
     rest = iter([i for i in range(len(ids)) if i not in moved])
     out: list[int] = []
-    for n in range(workers):
-        size = (len(ids) - len(out)) // (workers - n)
-        front = [i for unit in units[n::workers] for i in unit][:size]
-        moved.difference_update(front)
-        out += [*front, *(i for _, i in zip(range(size - len(front)), rest, strict=False))]
-    return [*out, *(i for unit in units for i in unit if i in moved), *rest]
+    for front, size in zip(fronts, sizes, strict=True):
+        out += [*front, *islice(rest, size - len(front))]
+    return out
 
 
 def dealt(ids: list[str], long: list[str], workers: int, shared: Shared | None = None) -> list[str]:

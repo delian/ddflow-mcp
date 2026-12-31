@@ -70,6 +70,14 @@ def test_tests_that_share_a_setup_stay_together_behind_the_long_one():
     assert not {ids[20], ids[7], ids[31]} & {*blocks[2], *blocks[3]}
 
 
+def test_a_group_is_moved_whole_or_not_at_all():
+    ids = _ids(12)
+    shared = {one: frozenset({"tests/test_a.py::clean"}) for one in ids[4:9]}
+    assert SO.dealt(ids, [ids[8]], 3, shared) == ids, "five do not fit into a block of four"
+    got = SO.dealt(ids, [ids[8], ids[0]], 2, shared)
+    assert _blocks(got, 2)[0] == [ids[8], *ids[4:8], ids[1]] and _blocks(got, 2)[1][0] == ids[0]
+
+
 @pytest.fixture(scope="module")
 def dear():
     return 1
@@ -144,6 +152,19 @@ def _tests_of(source: str) -> set[str]:
 def test_a_listed_test_is_looked_up_with_its_class():
     source = "class TestB:\n    def test_a(self): pass\nif 1:\n    def test_c(): pass\n"
     assert _tests_of(source) == {"TestB::test_a", "test_c"}
+
+
+def test_the_hook_keeps_the_tests_of_a_shared_setup_together(monkeypatch):
+    monkeypatch.setenv(SO.FAILED_FIRST, "")
+    items = [_Item(i) for i in _ids(SO.WHOLE_RUN)]
+    using = [items[10], items[5000], items[-1]]
+    for item in using:
+        found = {"clean": [SimpleNamespace(scope="module", argnames=())]}
+        item._fixtureinfo = SimpleNamespace(name2fixturedefs=found, argnames=("clean",))
+    monkeypatch.setattr(SO, "long_tests", lambda: [items[-1].nodeid])
+    last = items[-1]
+    SO.pytest_collection_modifyitems(_Config(4), items)
+    assert items[:3] == [last, using[0], using[1]] and len(items) == SO.WHOLE_RUN
 
 
 def test_every_listed_test_exists():
