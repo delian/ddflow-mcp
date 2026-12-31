@@ -83,6 +83,18 @@ def test_the_note_stands_without_a_manifest_and_long_lists_are_cut(repo, prompts
     _review(repo)
     said = _said(seen[-1])
     assert "This is a follow-up review" in said and "2 file(s)" in said and "big.py" not in said
+    assert "1 commit(s)" in said and " more" not in said.partition("Commits reviewed")[2]
+
+
+def test_the_lists_follow_the_setting_of_the_manifest(repo, prompts):
+    seen = prompts("[review]\nmanifest_max_files = 1\n")
+    _fix(repo, "second.py")
+    _review(repo)
+    _fix(repo)
+    _review(repo)
+    said = _said(seen[-1])
+    assert "2 commit(s)" in said and "and 1 more commit(s)" in said
+    assert "3 file(s)" in said and "and 2 more file(s)" in said
 
 
 def test_an_excluded_file_is_not_described(repo, prompts):

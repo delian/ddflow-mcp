@@ -58,15 +58,20 @@ def _names(paths: list[str], cap: int) -> str:
     return ", ".join(paths[:cap]) + more
 
 
+def first(lines: list[str], cap: int, what: str) -> list[str]:
+    """The first ``cap`` lines, then how many more; none at all when ``cap`` is 0."""
+    left = len(lines) - cap
+    more = [f"- ... and {left} more {what}(s)"] if cap and left > 0 else []
+    return [*lines[:cap], *more]
+
+
 def _rows(rows: list[tuple[unidiff.FileDiff, str]], cap: int) -> list[str]:
     """One line for each of the first ``cap`` files, then how many more."""
-    out = []
-    for fd, sec in rows[:cap]:
+    lines = []
+    for fd, sec in rows:
         add, rem = _counts(sec)
-        out.append(f"- {fd.path} (+{add} -{rem}): {_summary(fd, sec)}")
-    if len(rows) > cap:
-        out.append(f"- ... and {len(rows) - cap} more file(s)")
-    return out
+        lines.append(f"- {fd.path} (+{add} -{rem}): {_summary(fd, sec)}")
+    return first(lines, cap, "file")
 
 
 def build(
