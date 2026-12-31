@@ -542,7 +542,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
-    _say_uncounted(say, it)  # last, beside the result
+    uncounted = _say_uncounted(say, it)  # last, beside the result
     return O.ok(
         "worktree.merged",
         id=item,
@@ -566,5 +566,6 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         lease_released=freed,
         **_when(refreshed, export_refresh=refreshed),
         **({"red_proof": proof.evidence()} if proof else {}),
+        **uncounted,
         **committed,
     )
