@@ -165,6 +165,12 @@ def test_a_check_the_config_makes_loud_is_told_whole(tmp_path):
         assert got.out.count(whole) == loud and "9 passed" not in got.out
         assert seconds["ruff-check"] == pytest.approx(0.21 * len(command.split(" && ")))
 
+    def rewrites(*_):
+        (tmp_path / ".pre-commit-config.yaml").write_text(quiet.read_text())
+        return CommandRun("ran", code=0, out=REPORT)
+
+    assert whole in HS._run_steps(PRE_PUSH, 60, rewrites, tmp_path)[0].out, "as when it began"
+
 
 @pytest.fixture
 def pre_commit(tmp_path, monkeypatch):

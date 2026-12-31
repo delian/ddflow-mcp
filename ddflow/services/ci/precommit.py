@@ -272,8 +272,9 @@ def _run_steps(
         return one(_Step(FIRST, command), budget_s), seconds
     for step in todo:
         verbose = replace(step, command=f"{step.command} --verbose")
+        loud = _loud_hook_ids(tree / step.config)  # before a check can rewrite it
         got = one(verbose, max(1, int(budget_s - spent)))
-        told, took = _read_verbose(got.out, _loud_hook_ids(tree / step.config))
+        told, took = _read_verbose(got.out, loud)
         for check, s in took.items():
             seconds[check] = seconds.get(check, 0.0) + s
         spent += got.elapsed_s
