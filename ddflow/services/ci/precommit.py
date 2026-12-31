@@ -174,7 +174,7 @@ FIRST = "hooks"
 #: The calls ddflow itself writes (`DEFAULT_COMMAND`, `with_slow_tier`, `shell.scope_to_diff`,
 #: `runner_stages.localize_hooks`), and no other: whatever else somebody wrote is run as written.
 _OWN = re.compile(
-    r"pre-commit run (?:-c (?:[\w./@%+=:,-]+|'[^']*') )?"
+    r"pre-commit run (?:-c (?:[\w./@%+=:,-]+|(?:'[^']*'|\"'\")+) )?"  # a path as `shlex.quote` gives it
     r"(?:--hook-stage pre-push (?:--all-files|--from-ref \w+ --to-ref HEAD)"
     r"|(?P<hook>[\w.][\w.-]*) --hook-stage manual --all-files)"
 )

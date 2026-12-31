@@ -7,6 +7,7 @@ the times of its last pytest only; and its 70 minutes were one figure.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,6 +64,11 @@ def test_every_command_ddflow_writes_itself_is_known(tmp_path, monkeypatch):
         tmp_path, Config(), full, {}, holding_suite=True
     ) as localized:
         assert _names(localized) == ["hooks", "slow"]
+
+
+@pytest.mark.parametrize("path", ["/tmp/a.yaml", "/tmp/a b/c.yaml", "/tmp/it's/'q'.yaml"])
+def test_the_copy_of_the_config_may_lie_anywhere(path):
+    assert _names(FULL.replace("run ", f"run -c {shlex.quote(path)} ")) == _names(FULL)
 
 
 @pytest.mark.parametrize(
