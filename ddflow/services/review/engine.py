@@ -54,7 +54,8 @@ _RUNNER = CR.CommandRunner()
 #: `ddflow/templates/prompts/review_system.md` and is what operators edit.
 _SYSTEM_FALLBACK = (
     "Review this diff and REFUTE it. Report only defects, never style. If uncertain, "
-    "report nothing. End with 'STATUS: FINDINGS <n>' or 'STATUS: NO FINDINGS'."
+    "report nothing. Write a finding as 'FINDING HIGH path/to/file.py:42' (or MEDIUM, or LOW) with a "
+    "paragraph below it. End with 'STATUS: FINDINGS 1' (their number) or 'STATUS: NO FINDINGS'."
 )
 
 
@@ -66,6 +67,26 @@ _FINDING_RE = re.compile(
     r"^FINDING[ \t]+(HIGH|MEDIUM|LOW)[ \t]*([^\n]*)\n(.*?)(?=^FINDING[ \t]|^STATUS:|\Z)",
     re.M | re.I | re.S,
 )
+
+
+def _near(start: str) -> re.Pattern[str]:
+    """A finding's line as models also write it, after ``start``: numbered, in bold, as a heading or
+    a list item, with dashes, and with the severity in brackets, as the prompt itself once showed it
+    (B-review-declared-findings-unparsed). In capitals only: prose says "finding" too."""
+    head = rf"^{start}(?:#{{1,6}}[ \t]+|[-*][ \t]+)?(?:\*\*)?FINDING\b"
+    severity = (
+        r"[<\[(*]*(?:severity:[ \t]*)?(HIGH|MEDIUM|LOW)\b(?:\|(?:HIGH|MEDIUM|LOW)\b)*[>\])*]*"
+    )
+    return re.compile(
+        rf"{head}[ \t]*(?:#?\d+)?[ \t]*[:.)\u2013\u2014-]?[ \t]*{severity}[ \t:\u2013\u2014-]*"
+        rf"([^\n]*)(?:\n|\Z)(.*?)(?={head}|^STATUS:|\Z)",
+        re.M | re.S,
+    )
+
+
+#: How findings are looked for, one after the other, until as many are read as the reply declares:
+#: a reply in the exact form is never read more freely, so a line it quotes makes no finding.
+_FORMS = (_FINDING_RE, _near(""), _near(r"[ \t]+"))
 
 #: A citation is ONE token -- a ``path``, ``path:line``, ``path:line:col``,
 #: ``path:line-line`` or ``path::symbol`` (nested ``::`` included) -- so it has no
@@ -528,12 +549,18 @@ def _chat_openai(rev: Reviewer, system: str, user: str, timeout_s: float) -> tup
     return _chat_kind(CLIENTS["openai"], rev, system, user, timeout_s)
 
 
-def parse(text: str) -> tuple[list[Finding], bool]:
-    """(findings, on_contract). Off contract means no STATUS: block at all."""
-    status = _STATUS_RE.search(text or "")
+def _place(said: str) -> str:
+    """The location without the marks around it (`<a.py:1>`, `[a.py:1]`, the end of a bold line), and
+    a rule's id that stands before it put behind."""
+    said = re.sub(r"^\*\*|\*\*$", "", said.strip()).strip()
+    said = re.sub(r"^(\[[\w-]+\])[ \t]+(\S.*)$", r"\2 \1", said)
+    return re.sub(r"^(?:<([^<>\n]+)>|\[([^\[\]\n]*[./][^\[\]\n]*)\])", r"\1\2", said).strip()
+
+
+def _findings(form: re.Pattern[str], text: str) -> list[Finding]:
     findings = []
-    for m in _FINDING_RE.finditer(text or ""):
-        location = (m.group(2) or "").strip()
+    for m in form.finditer(text):
+        location = _place(m.group(2) or "") if form is not _FINDING_RE else m.group(2).strip()
         #: The finding's text is the reviewer's paragraph. A reviewer may write only a
         #: location -- `FINDING MEDIUM y.py:1` with no paragraph -- and that still names
         #: the spot the author must answer, so its text is derived from the location and
@@ -555,7 +582,59 @@ def parse(text: str) -> tuple[list[Finding], bool]:
                 malformed=_malformed_reason(location),
             )
         )
-    return findings, status is not None
+    return findings
+
+
+def _read(text: str, declared: int) -> list[Finding]:
+    """The findings of ``text``, in the first form that yields as many as were ``declared``, else in
+    the one that yields the most."""
+    best: list[Finding] = []
+    for form in _FORMS:
+        if len(best) < declared or form is _FINDING_RE:
+            best = max(best, _findings(form, text), key=len)
+    return best
+
+
+def _counted(text: str) -> tuple[int, list[Finding]] | None:
+    """(findings declared, findings read) in ``text``, None without a STATUS block. A chunk that was
+    halved joins several replies, so the blocks add up; only the last one, written again with nothing
+    around it, is the same one said twice. Some models put the block first: what follows counts."""
+    blocks = [(m.start(), m.end(), int(m.group(2) or 0)) for m in _STATUS_RE.finditer(text)]
+    while len(blocks) > 1 and not text[blocks[-1][1] :].strip():
+        (_s, end, n), (start, last, again) = blocks[-2:]
+        if n != again or text[end:start].strip():
+            break
+        blocks.pop()
+        text = text[:end] + text[last:]
+    if not blocks:
+        return None
+    declared, found, at = sum(n for _s, _e, n in blocks), [], 0
+    for start, end, n in blocks:
+        found += _read(text[at:start], n)
+        at = end
+    return declared, found + _read(text[at:], declared - len(found))
+
+
+def unread(text: str) -> str:
+    """Why ``text`` is no complete review, "" when it is one: it has no STATUS block, or declares more
+    findings than can be read in it, which is never a clean review."""
+    if (got := _counted(text or "")) is None:
+        return "no STATUS: block"
+    declared, found = got
+    return (
+        f"{declared} finding(s) declared, {len(found)} could be read"
+        if len(found) < declared
+        else ""
+    )
+
+
+def parse(text: str) -> tuple[list[Finding], bool]:
+    """(findings, on_contract). Off contract (`unread`) means no STATUS: block at all, or one that
+    declares more findings than can be read; what can be read is returned all the same."""
+    got = _counted(text or "")
+    if got is None:
+        return _read(text or "", 1), False
+    return got[1], len(got[1]) >= got[0]
 
 
 def ensure_running(

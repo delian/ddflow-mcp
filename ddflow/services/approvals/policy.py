@@ -489,7 +489,7 @@ def _approved(
         + (_work_item_line(work_item) if work_item else "")
         + (_facts_line(facts) if facts else "")
         + f"\n  approved by standing rule: {rule_id}",
-        command=R.command_of(canon, cfg),
+        command=R.command_of(canon, cfg, agent_reason=reason),
         rule_id=rule_id,
         agent=canon.agent,
         notify=notify,
@@ -631,7 +631,7 @@ def apply(
 
 
 def record_auto(log, cfg: Config, canon: Canon, text: str, rule_id: str) -> str:
-    """Record, in the approvals log, an acceptance ddflow made itself under ``rule_id`` (the
+    """Record an acceptance ddflow made itself under ``rule_id`` (the
     automatic baseline-red acceptance): answered by `policy:<rule>`, notifying the operator
     in `approvals log` and `doctor`. Returns the ask id."""
     return E.record_policy(
@@ -641,7 +641,7 @@ def record_auto(log, cfg: Config, canon: Canon, text: str, rule_id: str) -> str:
         digest=canon.digest(),
         text=R.render(canon, text, cfg.approvals.reason_chars)
         + f"\n  accepted automatically: {rule_id}",
-        command=R.command_of(canon, cfg),
+        command=R.command_of(canon, cfg, agent_reason=text),
         rule_id=rule_id,
         agent=canon.agent,
         notify=1,
