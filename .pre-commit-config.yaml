@@ -22,7 +22,8 @@
 # is exactly the red run this file exists to prevent (run 36694543037: quota.py was not
 # ruff-formatted; two scenarios closed a phase without the then-new `docs` gate).
 #
-# NOT covered locally, by choice: the 3.11/3.13 matrix (this runs your interpreter only),
+# NOT covered locally, by choice: the matrix of Pythons (this runs the one of `.python-version`;
+# `oldest-python` below is the cheap part of the rest),
 # CodeQL, pip-audit (advisory in CI anyway), and the concurrency/load suite
 # (tests/test_mcp_load.py, minutes of timing-sensitive runs).
 minimum_pre_commit_version: "3.2.0"
@@ -68,6 +69,13 @@ repos:
         entry: uv run --no-project python scripts/ci/deps-allowlist.py
         language: system
         files: ^(pyproject\.toml|scripts/ci/deps-allowlist\.py)$
+        pass_filenames: false
+      - id: oldest-python
+        # The suite below runs on the newest Python. Exit 2 = no such Python here: not a pass.
+        name: "ddflow compiles and starts on the oldest supported Python (CI: tests matrix)"
+        entry: uv run --no-project python scripts/ci/oldest-python
+        language: system
+        files: ^(ddflow/.*\.py|pyproject\.toml|uv\.lock|scripts/ci/oldest-python)$
         pass_filenames: false
       - id: gitleaks
         # The commits being pushed, not the index; how the range is chosen, and why no

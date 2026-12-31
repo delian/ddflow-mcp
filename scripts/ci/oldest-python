@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""ddflow still reads and starts on the oldest Python it supports (PY-support-3.14).
+
+Local runs use the one Python `.python-version` names; GitHub tests the others after the push. This
+is the cheap part of that, before it: with the oldest version of `requires-python`, compile every
+file of ddflow (in memory: no bytecode of another Python is left in the tree) and import its CLI.
+
+Exit 0 = both work, 1 = one does not, 2 = that Python or its environment is not to be had here:
+UNAVAILABLE, never a pass. No Python is downloaded: `uv python install <version>` is yours to run.
+Run by the pre-push hook (.pre-commit-config.yaml).
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TIMEOUT_S = 300
+#: What the oldest Python runs, in the project's root.
+CHECK = '''
+import sys
+from pathlib import Path
+
+def unreadable(package):
+    bad = []
+    for file in sorted(package.rglob("*.py")):
+        try:
+            compile(file.read_bytes(), str(file), "exec")
+        except (SyntaxError, ValueError) as exc:
+            bad.append(f"{file}: {exc}")
+    return bad
+
+if __name__ == "__main__":
+    if bad := unreadable(Path("ddflow")):
+        sys.exit("\\n".join(bad))
+    import ddflow.surfaces.cli
+'''
+
+Run = Callable[[list[str], Path], tuple[int, str]]
+
+
+def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
+    """(exit code, output) of ``argv``; 127 when it did not start, 124 when it took too long."""
+    try:
+        got = subprocess.run(
+            argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, check=False
+        )
+    except OSError as exc:
+        return 127, str(exc)
+    except subprocess.TimeoutExpired:
+        return 124, f"no answer in {TIMEOUT_S} s"
+    return got.returncode, (got.stdout + got.stderr).strip()
+
+
+def _unavailable(why: str) -> int:
+    print(f"UNAVAILABLE: the oldest supported Python was not checked: {why}", file=sys.stderr)
+    return 2
+
+
+def main(root: Path = ROOT, run: Run = _run) -> int:
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    requires = project.get("requires-python", "")
+    named = re.search(r">=\s*(\d+\.\d+)", requires)
+    if named is None:
+        return _unavailable(f"requires-python = {requires!r} names none")
+    oldest = named[1]
+    code, said = run(["uv", "python", "find", "--no-python-downloads", oldest], root)
+    if code:
+        return _unavailable(f"no Python {oldest} here ({said}); `uv python install {oldest}`")
+    python = [
+        "uv", "run", "--quiet", "--isolated", "--locked", "--no-dev", "--no-python-downloads",
+        "--python", oldest, "python", "-B", "-c",
+    ]  # fmt: skip
+    code, said = run([*python, "pass"], root)
+    if code:
+        return _unavailable(f"no environment with Python {oldest} ({said})")
+    code, said = run([*python, CHECK], root)
+    if code == 124:
+        return _unavailable(said)
+    if code:
+        print(f"FAILED on Python {oldest}:\n{said}", file=sys.stderr)
+        return 1
+    print(f"Python {oldest} reads every file of ddflow and imports its CLI")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

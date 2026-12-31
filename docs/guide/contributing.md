@@ -147,7 +147,7 @@ different reasons so you can tell at a glance which:
 | Job | Checks |
 |---|---|
 | **quality** | `ruff check` + `format --check`; the wheel **installs into a clean venv, runs, and carries its templates**; `gitleaks` over full history; `bandit` over the package; a dependency audit that also asserts every runtime dependency is on an explicit allowlist (today: Jinja2, tomlkit, PyYAML) |
-| **tests** | The suite on Python 3.11, 3.12 and 3.13 — the floor, middle and current release, because a version-specific break is a break for somebody |
+| **tests** | The suite on Python 3.11, 3.12, 3.13 and 3.14 — every supported version, because a version-specific break is a break for somebody |
 | **codeql** | GitHub's `security-and-quality` queries, landing in the Security tab rather than a log |
 | **compat** | The released-version compatibility matrix (`tests/compat -m slow`) |
 | **mcp-protocol** | Raw protocol revisions plus the MCP inspector conformance runner |
@@ -188,15 +188,25 @@ separate slow-scenario hook takes CI's no-model-server path (`DDFLOW_DEMO_NO_REV
 since a real review there costs minutes and is not what CI checks. Keeping the slow tier in
 its own stage leaves selected per-item CI cheap and runs each slow job only once.
 
-CI's `tests` job runs each matrix Python (3.11, 3.12, 3.13) as a uv-managed standalone
+CI's `tests` job runs each matrix Python (3.11, 3.12, 3.13, 3.14) as a uv-managed standalone
 build (`uv python install` plus `UV_PYTHON_PREFERENCE=only-managed`), never the runner's
 system Python. To reproduce locally: `uv python install 3.12` and run
 `UV_PYTHON_PREFERENCE=only-managed uv run --python 3.12 pytest tests/`.
 
 It is a push hook, not a commit hook, because ddflow's own hooks own the commit (`ddflow
 hooks install`), and because minutes per commit teaches `--no-verify`. `SKIP=tests git
-push` skips one check by id. It does not run the 3.11/3.13 matrix, CodeQL, pip-audit or
+push` skips one check by id. It does not run the matrix of Pythons, CodeQL, pip-audit or
 the load suite.
+
+**Which Python a local run uses** is `.python-version`: the newest supported one, for the
+hook, `ddflow ci` and your own `uv run`. A `.venv` made with another version is deleted and
+made again by the next `uv run` in that tree, so stop what runs from it first (`uv run
+--no-sync` leaves it alone). A new ddflow worktree gets its `.venv` with the Python ddflow
+itself runs on. `--python 3.12` or `UV_PYTHON` choose another version for one command.
+
+So a local run never sees the oldest supported version. `scripts/ci/oldest-python` (a
+pre-push hook) compiles every file of ddflow with it and imports the CLI, in seconds. It
+downloads no Python: without one it says `UNAVAILABLE` and exits 2, which is not a pass.
 
 ### Any LLM as a reviewer — local, remote, SaaS, or a CLI
 
