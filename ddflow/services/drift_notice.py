@@ -134,10 +134,11 @@ def line(
         if once and tip and tip == told:
             return ""
         changed = CH.changed_paths(tree, base, tip="HEAD", include=("committed",)) or []
+        shared = set(pin_files(repo, cfg))  # re-recorded by every item: nobody's own
         report = _measure(repo, tree, base, cfg, item_globs, changed, since=told or None)
         text = text_of(
             report,
-            [*item_globs, *changed],
+            [*item_globs, *(p for p in changed if p not in shared)],
             notify=cfg.sync.notify,
             relevant_commits=cfg.sync.relevant_commits,
         )

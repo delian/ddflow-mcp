@@ -45,7 +45,7 @@ def test_a_claimed_item_with_an_uncommitted_test_is_never_abandoned(repo, lane):
 
 def test_a_branch_nobody_committed_on_is_not_finished_work(repo, lane):
     said = _check(repo)
-    assert "nothing is committed on it yet" in said and "abandon" not in said, said
+    assert "no commit made on it yet" in said and "abandon" not in said, said
 
 
 @pytest.mark.parametrize("how", ["--no-ff", "--ff-only"])
@@ -63,6 +63,48 @@ def test_work_that_was_merged_is_superseded_unless_something_is_left(repo, lane,
     assert got == ("uncommitted" if dirty else "superseded")
     note = BS.merge_back_note(got)
     assert ("never abandon it" in note) if dirty else ("if nobody works on it" in note)
+
+
+def test_a_branch_started_from_another_lanes_merged_commit_is_not_finished(repo, lane):
+    """That commit came in by a merge, so it is off main's own line, and nobody made it here."""
+    _git(repo, "switch", "-q", "-c", "other")
+    commit(repo, {"o.py": "o = 1\n"}, "the other lane's work")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "other")
+    _git(lane, "merge", "-q", "--ff-only", "other")
+    assert BS.merge_back(repo, lane, "main").verdict == "nothing_yet"
+
+
+@pytest.mark.parametrize("how", ["rebase", "cherry-pick"])
+def test_work_that_was_rebased_or_picked_and_merged_is_finished(repo, lane, how):
+    commit(lane, {"a.py": "a = 1\n"}, "the work")
+    if how == "rebase":
+        _git(lane, "rebase", "-q", "main")
+    else:
+        work = _git(lane, "rev-parse", "HEAD").strip()
+        _git(lane, "reset", "-q", "--hard", "main")
+        _git(lane, "cherry-pick", work)
+    _git(repo, "merge", "-q", "--ff-only", "ddflow/T1")
+    commit(repo, {"later.py": "z = 1\n"}, "main goes on")
+    assert BS.merge_back(repo, lane, "main").verdict == "superseded"
+
+
+def test_a_branch_moved_back_behind_its_commit_is_not_finished(repo, lane):
+    """The commit is in no branch but git's log: "abandon" would lose the last way to it."""
+    commit(lane, {"a.py": "a = 1\n"}, "the work")
+    _git(lane, "reset", "-q", "--hard", "HEAD~1")
+    assert BS.merge_back(repo, lane, "main").verdict == "nothing_yet"
+
+
+def test_a_branch_git_keeps_no_log_of_gets_no_verdict(repo, lane):
+    _git(lane, "reflog", "expire", "--expire=now", "--all")
+    got = BS.merge_back(repo, lane, "main").verdict
+    assert got == "unavailable" and "abandon" not in BS.merge_back_note(got)
+
+
+def test_a_commit_main_does_not_hold_is_neither_unmade_nor_finished(repo, lane):
+    commit(lane, {"a.py": "a = 1\n"}, "the work")
+    assert BS.merge_back(repo, lane, "main").verdict == "clean"
 
 
 def test_a_tree_that_cannot_be_read_is_not_called_clean(repo, lane, monkeypatch):
@@ -97,3 +139,11 @@ def test_a_generated_file_every_item_shares_is_not_yours():
 def test_your_files_are_counted_by_the_commits_that_touch_them():
     said = _said(_report(("a.py", "README.md"), ("README.md",), ("b/c.py",)), "a.py", "b/**")
     assert "2 touch your files (a.py, b/c.py)" in said, said
+
+
+def test_a_generated_file_the_lane_re_recorded_is_still_not_its_own(repo, lane, monkeypatch):
+    monkeypatch.setattr(DN, "pin_files", lambda *_a: ["shared.txt"])
+    commit(lane, {"a.py": "a = 1\n", "shared.txt": "mine\n"}, "the work and its re-record")
+    commit(repo, {"shared.txt": "theirs\n"}, "main re-records")
+    said = DN.line(repo, lane, "test", item_globs=["a.py"], once=False)
+    assert "none of your files; 1 re-records generated files" in said, said

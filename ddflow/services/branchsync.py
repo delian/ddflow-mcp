@@ -422,35 +422,43 @@ def merge_back_note(verdict: str) -> str:
         "superseded": "merge-back superseded: its commits are already in the base and nothing else "
         "is in its tree, so there is nothing left to merge: complete it, or abandon it if nobody "
         "works on it",
-        "nothing_yet": "merge-back nothing_yet: nothing is committed on it yet",
+        "nothing_yet": "merge-back nothing_yet: git's log of the branch shows no commit made on it yet",
         "uncommitted": "merge-back uncommitted: its tree holds work that is in no commit; commit it "
         "first, and never abandon it as it is",
         "clean": "merge-back clean: resuming it is low-risk",
     }.get(verdict, "")
 
 
+#: How git's log of a branch begins the line of a move that put work of the branch's own on it. A
+#: merge, a reset and the branch's creation bring in what others committed.
+_MADE = ("commit", "cherry-pick", "revert", "am")
+
+
+def _own_commit(tree: Path, head: str) -> bool | None:
+    """Whether ``head`` still holds a commit made on its branch, as git's log of the branch has it;
+    None when there is no such log. A rebase rewrites what was made before it."""
+    name = W.git(tree, "rev-parse", "--abbrev-ref", head)
+    log = W.git(tree, "reflog", "show", "--format=%H %gs", name.out.strip()) if name.ok else None
+    if log is None or not log.ok or not log.out.strip():
+        return None
+    made, held = False, []
+    for row in reversed(log.out.splitlines()):  # oldest first
+        sha, _, move = row.partition(" ")
+        made = made or move.startswith(_MADE)
+        if move.startswith(_MADE) or (made and move.startswith("rebase")):
+            held.append(sha)
+    return any(G.is_ancestor(tree, sha, head) for sha in reversed(held))
+
+
 def _in_the_base(tree: Path, base: str, head: str) -> str:
     """What a ``head`` that ``base`` holds already is (B-sync-says-abandon-live-work): a claimed
     branch nobody committed on is one too, and `superseded` told its lane to abandon the test it had
-    just written. ``uncommitted`` whenever the tree holds work, or cannot be read. ``superseded``
-    only for commits of the branch's own: a merge brought them in, so they are off the first-parent
-    line of the base, or, when a fast-forward did, git's log of the branch has them."""
+    just written. ``uncommitted`` whenever the tree holds work, or cannot be read; ``superseded``
+    only for commits made on the branch itself."""
     if W.dirty(W.Worktree(item="", path=tree, branch="", base=base)):
         return "uncommitted"
-    sha = W.git(tree, "rev-parse", "--verify", "--quiet", f"{head}^{{commit}}")
-    line = W.git(tree, "rev-list", "--first-parent", base)
-    if not sha.ok or not line.ok:
-        return "unavailable"
-    if sha.out.strip() not in line.out.split():
-        return "superseded"
-    name = W.git(tree, "rev-parse", "--abbrev-ref", head)
-    moves = W.git(tree, "reflog", "show", "--format=%gs", name.out.strip()) if name.ok else None
-    made = (
-        moves is not None
-        and moves.ok
-        and any(m.startswith("commit") for m in moves.out.splitlines())
-    )
-    return "superseded" if made else "nothing_yet"
+    own = _own_commit(tree, head)
+    return "unavailable" if own is None else "superseded" if own else "nothing_yet"
 
 
 def merge_back(
