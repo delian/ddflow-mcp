@@ -23,14 +23,14 @@ Note from the coordinator: {{ note }}
 <!-- section: start -->
 ## Start
 
-1. `ddflow claim {{ item }}` (this brief replaces `ddflow brief`). Work ONLY in the worktree it prints. If the project is ddflow itself, manual checks there use the `ddflow` shim the claim prints (the one on PATH may run the primary's code).
+1. `ddflow claim {{ item }}` (this brief replaces `ddflow brief`). Work ONLY in the worktree it prints.{% if one_test %} A test by name, there: `{{ one_test }}`{% if one_test.startswith('uv run ') %} (`.venv` is empty until the first `uv run`){% endif %}.{% endif %} If the project is ddflow itself, manual checks there use the `ddflow` shim the claim prints (the one on PATH may run the primary's code).
 2. To write outside the globs, first `ddflow update {{ item }} --globs "<every glob, old and new>"` (it REPLACES the list). Heartbeat during long runs: `ddflow heartbeat {{ item }}` (lease {{ lease_s }}s, renew every {{ heartbeat_s }}s).
 3. `git merge {{ base }}` before you start and again before you merge. Pin files are regenerated with `ddflow pins regenerate`, never by hand and never hand-merged.
 4. Scratch files (review output, logs, drafts): the scratchpad directory your harness names is shared by every subagent of one lead. Inside it make a subdirectory named exactly `{{ agent }}` and write only there, never a bare name like `review.out` that another agent also picks.
 <!-- section: tests -->
 ## Tests
 
-{% if test_advise %}Run tests with `ddflow tests --run --item {{ item }}` while iterating: it runs the ones your change can affect and prints only the failures; rerun those with `--failed` (`ddflow tests --item {{ item }}` only lists them). A long run answers with a run id: its result comes with `ddflow tests --show <id>`, and until then it is no pass. Run the runner directly only when ddflow says it cannot. {% else %}`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. {% endif %}Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
+{% if test_advise %}Run tests with `ddflow tests --run --item {{ item }}` while iterating: it runs the ones your change can affect and prints only the failures; rerun those with `--failed` (`ddflow tests --item {{ item }}` only lists them). A long run answers with a run id: its result comes with `ddflow tests --show <id>`, and until then it is no pass. Run the runner directly only for one named test, or when ddflow says it cannot. {% else %}`ddflow tests --item {{ item }}` selects the tests your change can affect: run those while iterating. {% endif %}Who runs the full suite is the project's rule first: where the section "This project" or the decisions in this brief give it to someone else (a merge queue, a cadence, phase end), do not run it. Only when nothing says who does, run it at most once, right before merge (`ddflow cadence` shows who else runs it); never start a second full run while one of yours is running.
 <!-- section: reviews -->
 ## Reviews
 
