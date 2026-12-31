@@ -12,6 +12,7 @@ Every function here returns one. The human renderings live in
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -292,7 +293,7 @@ def _within(rows: list[dict[str, Any]], limit: int) -> int:
     """How many of ``rows``, from the first, fit ``limit`` characters."""
     used = 0
     for n, row in enumerate(rows):
-        used += sum(len(str(v)) for v in row.values())
+        used += len(json.dumps(row))
         if used > limit:
             return n
     return len(rows)

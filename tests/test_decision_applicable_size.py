@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli_helpers import run_setup
 from conftest import run_cli
 
+from ddflow.surfaces.mcp import Server
+
 LONG = "All of this text belongs to the decision itself. " * 40
 
 
@@ -45,6 +47,10 @@ def test_the_default_answer_is_one_line_a_decision_without_the_text(project):
     assert "All of this text" not in text
     lines = [ln for ln in text.splitlines() if ln.strip().startswith("[")]
     assert [ln.split("]")[0].strip(" [") for ln in lines] == ["D-file", "D-src", "D-wide"], text
+    assert all(
+        f"title of {did}" in ln
+        for did, ln in zip(("D-file", "D-src", "D-wide"), lines, strict=True)
+    )
     assert "src/api/a.py" in lines[0] and "project-wide" in lines[2], text
     assert "decision show" in text, text
 
@@ -71,9 +77,23 @@ def test_a_long_list_stops_at_the_limit_and_counts_what_it_left_out(project):
     text = _ok(project, "decision", "applicable", "T1")
     body = json.loads(_ok(project, "--json", "decision", "applicable", "T1"))
     shown = len(body["applicable"]) + len(body["project_wide"])
-    assert len(text) < 8000 and len(json.dumps(body)) < 12000
+    assert len(text) < 7000 and len(json.dumps(body)) < 6500, (len(text), len(json.dumps(body)))
     assert body["left_out"] == 80 - shown > 0
     assert f"{body['left_out']} more not shown" in text, text[-300:]
+
+
+def test_the_mcp_action_answers_with_the_same_rows(project):
+    _decide(project, "D-src", "src/**")
+    reply = Server(project, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_decision_applicable", "arguments": {"id": "T1"}},
+        }
+    )
+    said = reply["result"]["content"][0]["text"]
+    assert "D-src" in said and "All of this text" not in said, said
 
 
 def test_show_still_prints_the_text(project):
