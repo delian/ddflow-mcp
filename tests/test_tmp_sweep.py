@@ -644,17 +644,17 @@ def test_a_log_nobody_can_read_means_nobody_can_tell(tmp_path, line):
 
 @needs_proc
 def test_a_pass_that_could_no_longer_tell_is_no_success_either(root):
-    runs = [_run(root, f"old-{n}") for n in range(2)]
+    runs = [_run(root, f"old-{n}") for n in range(3)]
     asked: list[int] = []
 
     def live() -> dict[str, str]:
         asked.append(1)
-        if len(asked) > 2:
+        if len(asked) == 3:  # once, and the next answer would be a clear one again
             raise SW.CannotTell("the lane records cannot be read")
         return {}
 
     got = _sweep(root, apply=True, live=live)
-    assert [r.exists() for r in runs] == [False, True]
+    assert [r.exists() for r in runs] == [False, True, True], "nothing more goes after that"
     assert "the lane records cannot be read" in got.unknown
 
 

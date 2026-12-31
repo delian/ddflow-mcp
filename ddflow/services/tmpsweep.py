@@ -226,7 +226,8 @@ class _Pass:
         slow question first: the answers to the others are to be fresh."""
         try:
             self.each()
-            why = TL.changed_since(left, self.each)
+            # once nobody could tell who lives, nothing more goes in this pass
+            why = self.got.unknown or TL.changed_since(left, self.each)
         except TooMuch:
             return self.later(left, lane)
         if why := why or self.alive(folder.name) or TL.in_use(left):
