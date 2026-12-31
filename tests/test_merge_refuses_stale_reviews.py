@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from conftest import pass_pipeline, run_cli
+from helpers import checks_have_commands, run_checks
 from test_merge_queue import _finish, _landed, proj  # noqa: F401
 from test_release_at_enqueue import rp  # noqa: F401
 from test_stop_lands_nothing import _ask, _ask_left_over, _stale_review
@@ -306,6 +307,7 @@ def test_a_sync_that_only_brings_mains_change_to_a_shared_file_does_not_stale_th
     _git(repo, "add", "pins.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
     _config(repo, "lease.shared_globs", '["pins.txt"]')
+    checks_have_commands(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
     tree = _ready_to_land(repo, name="a.py")
@@ -315,6 +317,7 @@ def test_a_sync_that_only_brings_mains_change_to_a_shared_file_does_not_stale_th
     (repo / "pins.txt").write_text("zero\none\n\n\n\n\n\nlast\n")
     _git(repo, "commit", "-qam", "main changes the pin file")
     _git(tree, "merge", "-q", "--no-edit", _git(repo, "rev-parse", "HEAD").strip())
+    run_checks(repo, AGENT)
     code, text = _merge(repo)
     assert "evidence is stale" not in text, text
     assert code == 0, text
@@ -375,6 +378,7 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     _git(repo, "add", "pins é.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
     _config(repo, "lease.shared_globs", '["pins é.txt"]')
+    checks_have_commands(repo)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
     tree = _ready_to_land(repo, name="a.py")
@@ -389,6 +393,7 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     (tree / "pins é.txt").write_text(resolved)
     _git(tree, "add", "pins é.txt")
     _git(tree, "commit", "-qm", "merge main, conflict resolved")
+    run_checks(repo, AGENT)  # whatever the merge says now is about the reviews
     got, text = _merge(repo)
     assert got == code, text
     assert ("pins é.txt" in text and "evidence is stale" in text) == bool(code), text
