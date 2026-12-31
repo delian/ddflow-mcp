@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from conftest import run_cli
 from test_ci_selected_scope import _branch, _write, project, stubs  # noqa: F401 - fixtures
 
@@ -18,6 +19,7 @@ from ddflow.api import cirun as A
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services.ci import conditions as CD
+from ddflow.services.cmdrunner import CommandRun
 
 VENV = {".venv/pyvenv.cfg": "home = /opt/py/bin\nuv = 0.11\nversion_info = 3.14.5\n"}
 
@@ -31,6 +33,19 @@ def test_a_full_run_records_interpreter_load_and_cost_per_stage(project, stubs):
     assert got["load_per_core_start"] >= 0 and got["load_per_core_end"] >= 0
     stage = got["stages"]["hooks"]
     assert stage["wall_s"] >= 0 and stage["cpu_user_s"] >= 0 and stage["cpu_sys_s"] >= 0
+
+
+def test_a_full_run_that_passes_keeps_what_its_tests_measured(project, stubs):  # noqa: F811
+    """Though pre-commit prints a passing check's output only when asked, and the run's shows none."""
+    (stubs.parent / "bin" / "pre-commit").write_text(
+        "#!/bin/sh\necho 'tests....Passed'\n"
+        """case "$*" in *--verbose*) echo '- hook id: tests'; echo;"""
+        """ echo 'ddflow-measure: {"idle_s": 3.5}' ;; esac\n"""
+    )
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    res = CI.run(project, Config.load(project), base="main", for_item=True, full=True)
+    assert res.ok, res.reason
+    assert res.run["conditions"]["stages"]["hooks"]["measured"] == [{"idle_s": 3.5}]
 
 
 def test_a_selected_run_records_each_stage_and_keeps_its_scope_small(project, stubs):  # noqa: F811
@@ -110,3 +125,42 @@ def test_a_cost_that_was_not_measured_is_left_out(tmp_path):
     scope = SimpleNamespace()
     CD.note(scope, tmp_path, "hooks", SimpleNamespace(elapsed_s=2.0, resources=used))
     assert scope.conditions["stages"]["hooks"] == {"wall_s": 2.0, "cpu_user_s": 1.5}
+
+
+def _measured(output: str) -> dict:
+    scope = SimpleNamespace()
+    CD.note(scope, None, "hooks", CommandRun("ran", code=0, elapsed_s=2.0, out=output))
+    return scope.conditions["stages"]["hooks"]
+
+
+def test_what_the_runner_of_a_stage_measured_is_kept():
+    """Any runner may print it; pre-commit hides the output of a check that passed."""
+    out = 'x....Passed\n- hook id: x\n\nddflow-measure: {"idle_s": 3.5, "workers": 4}\nok\n'
+    assert _measured(out) == {"wall_s": 2.0, "measured": [{"idle_s": 3.5, "workers": 4}]}
+    assert _measured(out + out)["measured"] == [{"idle_s": 3.5, "workers": 4}] * 2
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "{",
+        "[1]",
+        "{}",
+        '{"a": "text"}',
+        '{"a": true}',
+        '{"a": NaN}',
+        '{"a": 1e999}',
+        '{"a": 1' + "0" * 400 + "}",
+        '{"a": {"b": 1}}',
+        '{"' + "a" * 3000 + '": 1}',
+        "[" * 1500,
+    ],
+)
+def test_a_line_that_is_no_measurement_leaves_the_record_as_it_was(said):
+    assert _measured(f"ddflow-measure: {said}\n") == {"wall_s": 2.0}
+    assert _measured('say ddflow-measure: {"a": 1}\n') == {"wall_s": 2.0}
+
+
+def test_a_stage_keeps_a_bounded_number_of_them():
+    lines = [f'ddflow-measure: {{"n": {n}}}\n' for n in range(100)]
+    assert _measured("".join(lines))["measured"] == [{"n": n} for n in range(CD.MEASURES)]

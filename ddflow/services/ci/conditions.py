@@ -5,11 +5,13 @@ Kept in the run record (`ci_run`), passing runs included: two runs whose cost di
 compared. A figure that cannot be read is left out, never guessed.
 
 Ports and adapters: the load through `infra.signals.HostSignals` (as the worker count reads it),
-the venv's file through `adapters.fsio`; the stage cost is what the command runner measured.
+the venv's file through `adapters.fsio`; the stage cost is what the command runner measured, and the output what it kept.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,31 @@ from ...adapters.env import DEFAULT as ENV
 from ...infra import signals as S
 
 _VERSION = re.compile(r"^version(?:_info)?\s*=\s*(\S+)", re.M)
+
+#: The line with which the test runner of a stage, whichever it is, says what it measured: names and
+#: numbers, as a JSON object of at most `_MEASURE_CHARS` characters.
+_MEASURE = re.compile(r"^ddflow-measure: (\{.*\})\s*$", re.M)
+_MEASURE_CHARS = 2000
+#: How many such lines of one stage are kept, the first ones.
+MEASURES = 20
+
+
+def measured(output: str) -> list[dict[str, float]]:
+    """What the measurement lines in a stage's ``output`` say; a malformed one is left out."""
+    found: list[dict[str, float]] = []
+    for line in _MEASURE.finditer(output):
+        if len(line[1]) > _MEASURE_CHARS:
+            continue
+        try:
+            said = json.loads(line[1])
+            numbers = all(type(n) in (int, float) and math.isfinite(n) for n in said.values())
+        except (ValueError, OverflowError, RecursionError):
+            continue
+        if said and numbers:
+            found.append(said)
+        if len(found) == MEASURES:
+            break
+    return found
 
 
 def python_of(tree: Path | None) -> str:
@@ -66,6 +93,8 @@ def note(scope: Any, tree: Path | None, stage: str = "", run: Any = None) -> Non
     for figure in ("cpu_user_s", "cpu_sys_s"):
         if (seconds := getattr(used, figure, None)) is not None:
             cost[figure] = seconds
+    if said := measured(getattr(run, "output", "")):
+        cost["measured"] = said
     got.setdefault("stages", {})[stage] = cost
 
 

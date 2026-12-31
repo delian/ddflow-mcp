@@ -16,7 +16,8 @@ from typing import Any
 
 import pytest
 
-MARK = "worker time: "
+#: The line `ddflow ci run` keeps in its record (`ci_run.conditions.stages.*.measured`).
+MARK = "ddflow-measure: "
 _STARTED = "worker_times_started"
 _TOLD = "worker_times"
 

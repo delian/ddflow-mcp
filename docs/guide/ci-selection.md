@@ -248,7 +248,10 @@ evidence what a later comparison of two runs needs:
 * `stages`: for each stage (`hooks`, `selected`, the guards), its `wall_s`, `cpu_user_s` and
   `cpu_sys_s`. The whole-suite command ddflow puts together runs the slow manual hooks after the
   pre-push stage: each is a stage of its own, by its hook id. A `[ci].command` of your own is one
-  stage, `hooks`, unless it is only `pre-commit run` calls joined by `&&`;
+  stage, `hooks`, unless it is only `pre-commit run` calls joined by `&&`.
+  A test runner can add figures of its own: each line `ddflow-measure: {"idle_s": 3.5}` it prints (a
+  JSON object of names and numbers, at most 2000 characters) is kept under the stage's `measured`,
+  the first 20 of a stage. Other lines of that kind are ignored; none changes a verdict;
 * `check_seconds`: how long each pre-commit check took, by its hook id;
 * `pycache_files`: how many compiled files the ci gate's private bytecode cache held, for each
   Python version.
