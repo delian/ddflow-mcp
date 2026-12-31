@@ -72,12 +72,17 @@ class DigestConfig:
     )
     watch: str = knob(
         "",
-        doc="Phases `ddflow digest` always shows with an estimate, comma separated and in this order, even when nothing moved in them. Phases with work in flight or finished in the window are shown without being named.",
+        doc="Phases `ddflow digest` always shows with an estimate, comma separated and in this order, even when nothing moved in them. A finished one is named as done instead. Phases with work in flight or finished in the window are shown without being named.",
     )
     phases: int = knob(
         8,
         doc="The most phases `ddflow digest` shows with an estimate; the rest are counted. Each costs one forecast. 0 shows none.",
         check=int_at_least(0),
+    )
+    next: int = knob(
+        3,
+        doc="How many of the items the scheduler would offer next `ddflow digest` names; the rest are counted. At least 1.",
+        check=int_at_least(1),
     )
     sections: str = knob(
         "main, lanes, jobs, progress, bugs",

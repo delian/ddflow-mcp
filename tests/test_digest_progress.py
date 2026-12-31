@@ -16,6 +16,7 @@ from lanes_fixture import T0, build_inputs
 from metrics_fixture import NOW, H
 from test_digest_eta import done, phase, queue, task
 
+from ddflow.infra.log import EventLog
 from ddflow.services.digest import progress as DP
 
 
@@ -52,7 +53,7 @@ def test_a_finished_phase_is_not_shown():
     done(log, "x", "OVER", T0)
     log.complete("a1", "OVER", T0 + 2 * H)
     st, _cfg, _plan = _seen(log)
-    assert DP.moving(st, ["x"]) == []
+    assert DP.moving(st, ["x"], ["OVER"]) == []
 
 
 # --- the lines -------------------------------------------------------------------------------------
@@ -162,21 +163,32 @@ def test_the_settings_choose_the_sections_the_phases_and_the_watched(proj):
     for args in (
         ("phase", "add", "QUIET", "--title", "q"),
         ("config", "--set", "digest.sections", "bugs"),
-        ("config", "--set", "digest.watch", "QUIET, NONE"),
+        ("config", "--set", "digest.watch", "QUIET, NONE, OVER"),
         ("config", "--set", "digest.phases", "1"),
+        ("phase", "add", "OVER", "--title", "o"),
+        ("task", "add", "T-free", "--title", "f", "--globs", "f.py"),
+        ("task", "add", "T-more", "--title", "m", "--globs", "m.py"),
+        ("config", "--set", "digest.next", "1"),
     ):
         code, out, err = run_cli(proj, *args)
         assert code == 0, out + err
+    EventLog(proj, "bot").append("item.completed", "OVER", {"gates": {}})
     data = json.loads(run_cli(proj, "--json", "digest")[1])
-    assert [p["id"] for p in data["phases"]] == ["QUIET"]
+    assert [p["id"] for p in data["phases"]] == ["QUIET"] and len(data["next"]) == 1
     assert [s["id"] for s in data["sections"]] == ["bugs"]
     notes = " ".join(data["phase_notes"])
+    assert "watched phase OVER is done" in notes
     assert "'NONE'" in notes and "1 more moving phase" in notes
 
 
 @pytest.mark.parametrize(
     ("key", "bad", "good"),
-    [("eta_window", "soon", "3d"), ("eta_disagree", "0.5", "2"), ("phases", "-1", "0")],
+    [
+        ("eta_window", "soon", "3d"),
+        ("eta_disagree", "0.5", "2"),
+        ("phases", "-1", "0"),
+        ("next", "0", "5"),
+    ],
 )
 def test_a_setting_that_makes_no_sense_is_refused(proj, key, bad, good):
     code, out, err = run_cli(proj, "config", "--set", f"digest.{key}", bad)

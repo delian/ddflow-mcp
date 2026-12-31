@@ -30,6 +30,8 @@ def _phases(ctx: DeltaContext, queue: Queue) -> tuple[list[dict[str, Any]], list
     window = clock.parse_duration(cfg.digest.eta_window)
     watch = _names(cfg.digest.watch)
     notes = [f"[digest].watch names no phase {p!r}" for p in watch if not DP.is_phase(st, p)]
+    over = [p for p in watch if DP.is_phase(st, p) and not DP.is_open(st, p)]
+    notes += [f"watched phase {p} is {st.items[p].state}" for p in over]
     touched = ETA.finished_since(facts, st, ctx.now - window)
     found = DP.moving(st, touched, watch)
     shown = found[: cfg.digest.phases]
@@ -67,7 +69,7 @@ def _below(
         agent=agent,
     )
     phases, lines, notes = _phases(ctx, queue)
-    after = DP.next_lines(ctx.plan, PL.NEXT_SHOWN)
+    after = DP.next_lines(ctx.plan, cfg.digest.next)
     built = [_section(ident, ctx) for ident in dict.fromkeys(_names(cfg.digest.sections))]
     stamp = clock.iso_at(start, timespec="seconds")
     text = ["", "## progress", PL.headline(st, cfg), *lines, *notes, *after, ""]
@@ -76,7 +78,7 @@ def _below(
     return {
         "since": stamp,
         "phases": phases,
-        "next": [i.id for i in ctx.plan.ready[: PL.NEXT_SHOWN]],
+        "next": [i.id for i in ctx.plan.ready[: cfg.digest.next]],
         "held": DP.held(ctx.plan),
         "sections": _trim(built, cfg.delta.rows, cfg.delta.data_rows),
         "phase_notes": notes,
