@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "digest.eta_disagree"
+new = "3.0"
+why = "How many times the chain and the pace may differ before a phase estimate is called low confidence."
+impact = "additive"

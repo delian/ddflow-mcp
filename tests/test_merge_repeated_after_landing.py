@@ -145,3 +145,61 @@ def test_a_landing_the_target_no_longer_holds_is_not_called_merged(landed):
     it = fold(EventLog(landed).read_all(), strict=False).items["T7"]
     assert MT._landed_before(landed, it, "feature", "main")
     assert not MT._landed_before(landed, it, "feature", "older")
+
+
+def _landed_from_borrowed_branch_then_more(repo: Path, strategy: str) -> None:
+    """T8, claimed without a worktree, lands `feature`; a commit follows on that branch."""
+    assert run_cli(repo, "config", "--set", "worktree.merge_strategy", strategy)[0] == 0
+    git(repo, "commit", "-qam", "config", "--allow-empty")
+    assert run_cli(repo, "task", "add", "T8", "--title", "T8 fixture")[0] == 0
+    assert run_cli(repo, "claim", "T8", "--no-worktree")[0] == 0
+    git(repo, "checkout", "-q", "-b", "feature")
+    (repo / "feature.py").write_text("one\n")
+    git(repo, "add", "feature.py")
+    git(repo, "commit", "-qm", "one")
+    git(repo, "checkout", "-q", "main")
+    assert run_cli(repo, "merge", "T8", "--branch", "feature")[0] == 0
+    git(repo, "checkout", "-q", "feature")
+    (repo / "second.py").write_text("two\n")
+    git(repo, "add", "second.py")
+    git(repo, "commit", "-qm", "two")
+    git(repo, "checkout", "-q", "main")
+
+
+def _shown(repo: Path) -> dict:
+    code, out, err = run_cli(repo, "--json", "show", "T8")
+    assert code == 0, out + err
+    return json.loads(out)
+
+
+def _compact(repo: Path) -> dict:
+    code, out, err = run_cli(repo, "--json", "show", "T8", "--compact")
+    assert code == 0, out + err
+    return json.loads(out)["items"][0]
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
+def test_a_commit_made_after_the_landing_is_never_called_landed(landed, strategy):
+    """B-merge-says-landed-while-branch-has-new-commits."""
+    _landed_from_borrowed_branch_then_more(landed, strategy)
+    head = git(landed, "rev-parse", "main")
+    code, out, err = run_cli(landed, "merge", "T8")
+    assert code == 3 and "--branch feature" in out + err, out + err
+    assert "already merged" not in out + err
+    assert git(landed, "rev-parse", "main") == head
+    code, out, err = run_cli(landed, "complete", "T8", "--check")
+    assert "branch feature has commits not merged into main" in out + err, out + err
+    assert "feature" in _shown(landed)["unlanded"]
+    assert "not merged into main" in run_cli(landed, "show", "T8")[1]
+    assert _compact(landed)["landed"] == ""
+
+
+@pytest.mark.parametrize("strategy", ["no-ff", "squash"])
+def test_a_borrowed_branch_with_nothing_new_is_landed(landed, strategy):
+    _landed_from_borrowed_branch_then_more(landed, strategy)
+    assert run_cli(landed, "merge", "T8", "--branch", "feature")[0] == 0
+    code, out, err = run_cli(landed, "merge", "T8")
+    assert code == 2 and "already merged" in out + err, out + err
+    code, out, err = run_cli(landed, "complete", "T8", "--check")
+    assert "commits not merged into" not in out + err, out + err
+    assert not _shown(landed).get("unlanded") and _compact(landed)["landed"]

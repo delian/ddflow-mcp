@@ -55,6 +55,7 @@ def notify(repo: Path, agent: str, item: str, gate: str) -> bool:
         or not auto.get("accepted")
         or GA.refusal(it, gate)
         or cfg.gates.baseline_red_auto != "on"
+        or GA.denied(_st, item, gate)
     ):
         return False
     ids = list(auto.get("ids") or [])

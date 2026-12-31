@@ -40,6 +40,7 @@ def test_lock_free_selected_tests_report_their_own_progress(tmp_path: Path, monk
     from types import SimpleNamespace
 
     from ddflow.services.ci import runner_stages
+    from ddflow.services.cmdrunner import CommandRun
 
     cfg = _cfg()
     cfg.ci.suite_scope = "off"
@@ -57,7 +58,7 @@ def test_lock_free_selected_tests_report_their_own_progress(tmp_path: Path, monk
                 SL.progress_text(cfg, "agent-a", 5, run_id="other-run"),
             )
         )
-        return SimpleNamespace(elapsed_s=1.0, ran=True, code=0, output="")
+        return CommandRun("ran", code=0, out="1 passed in 0.01s", elapsed_s=1.0)
 
     monkeypatch.setattr(runner_stages.CommandRunner, "run", run)
     with SL.hold(cfg, "agent-a", tmp_path, say=lambda _t: None, run_id="other-run"):

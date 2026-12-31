@@ -1255,7 +1255,7 @@
          },
          "apply": {
           "type": "boolean",
-          "description": "Perform the safe actions."
+          "description": "Do it."
          },
          "append_body": {
           "type": "string",

@@ -102,13 +102,16 @@ def _scoped(log, cfg, st, agent, actions, owners=""):
 def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None, owners=""):
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     clock = _recover_clock(clock)
+    evidence = SR.guard_evidence(log)  # one snapshot for the whole pass (B508bbe50f6)
     facts = RP.Facts(
         recoveries=tuple(plain(r) for r in swept),
         dead=(),
         jobs=(),
         queue=(),
-        attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
+        attempts=SR.attempt_counts(log, guard_evidence=evidence),
+        kill_switch=SR.kill_switch(
+            repo, cfg, log, clock=_recover_clock(clock), guard_evidence=evidence
+        ),
     )
     limits = RP.Limits(
         max_attempts=cfg.recover.max_attempts,
@@ -121,6 +124,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
             cfg,
             agent,
             state=st,
+            guard_evidence=evidence,
             clock=_recover_clock(clock),
         ),
         cfg,
@@ -272,7 +276,7 @@ def _plan_recovery(
     return O.ok("recover", **data)
 
 
-def _recovery_facts(repo, item, log, cfg, st, *, clock=None, view: bool = False):
+def _recovery_facts(repo, item, log, cfg, st, *, clock=None, view: bool = False, evidence=None):
     """Collect plan inputs once from the already-loaded repository context."""
     recoveries = [
         r for r in L.scan(log, cfg, repo, state=st, view=view) if not item or r.item == item
@@ -287,8 +291,10 @@ def _recovery_facts(repo, item, log, cfg, st, *, clock=None, view: bool = False)
         dead=tuple(dead),
         jobs=tuple(jobs),
         queue=tuple(queue),
-        attempts=SR.attempt_counts(log),
-        kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
+        attempts=SR.attempt_counts(log, guard_evidence=evidence),
+        kill_switch=SR.kill_switch(
+            repo, cfg, log, clock=_recover_clock(clock), guard_evidence=evidence
+        ),
     )
     return facts, recoveries
 
@@ -297,7 +303,10 @@ def plan_actions(repo, log, cfg, st, agent, *, item: str = "", clock=None, view:
     """``(facts, recoveries, actions)``: the recovery triage over an already folded log, the
     one `recover --plan` and `delta` both read. Changes nothing. ``view`` bounds the git work
     per tree (`[lease].scan_view_trees_max`), for a read that will never act on the rows."""
-    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock, view=view)
+    evidence = SR.guard_evidence(log)  # one snapshot for the whole pass (B508bbe50f6)
+    facts, recoveries = _recovery_facts(
+        repo, item, log, cfg, st, clock=clock, view=view, evidence=evidence
+    )
     limits = RP.Limits(
         max_attempts=cfg.recover.max_attempts,
         abandon_stale_behind=cfg.recover.abandon_stale_behind,
@@ -309,6 +318,7 @@ def plan_actions(repo, log, cfg, st, agent, *, item: str = "", clock=None, view:
             cfg,
             agent,
             state=st,
+            guard_evidence=evidence,
             clock=_recover_clock(clock),
         ),
         cfg,

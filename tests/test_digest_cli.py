@@ -57,7 +57,7 @@ def test_all_lists_what_a_lead_can_do_as_well(proj):
 
 
 def test_the_machine_view_is_the_same_rows(proj):
-    code, out, _e = run_cli(proj, "--json", "digest")
+    code, out, _e = run_cli(proj, "--json", "digest", "--queue")
     data = json.loads(out)
     assert code == 0 and [e["id"] for e in data["entries"]] == [DECISION]
     assert (data["operator"], data["lead"]) == (1, 1) and data["headline"].startswith("1 waiting")
@@ -68,13 +68,13 @@ def test_the_machine_view_is_the_same_rows(proj):
 
 def test_nothing_waiting_is_said_and_is_no_success(repo):
     installed_project(repo)
-    code, out, err = _digest(repo)
+    code, out, err = _digest(repo, "--queue")
     assert code == 2 and "nothing waits for you" in out + err
 
 
 def test_an_empty_queue_still_names_what_it_cannot_see(repo):
     installed_project(repo)
-    code, out, err = _digest(repo)
+    code, out, err = _digest(repo, "--queue")
     assert code == 2 and "health was not checked" in out + err
 
 

@@ -1216,18 +1216,19 @@
           interaction with what the base has become is tested (a parallel merge's
           effect). Empty (default): the repository's default branch.
       ci.ruff_autofix = True   [default]
-          Whether the `ci` gate auto-corrects ruff lint/format drift it finds on an
-          item's branch before it can merge. When a `ddflow ci run` for an item fails
-          on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format --check`) and this
-          is on, the run also runs `ruff check --fix` then `ruff format` over the
-          changed Python files in the item's own worktree and records the corrections
-          (``reformatted``/``fixed`` files) in the gate evidence; the gate stays
-          failed until the agent commits them and re-runs, so a file with drift cannot
-          reach the merge (the recurring `git push` pre-commit failure, Bci-ruff-
-          format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project has a
-          `uv.lock` (the pinned venv the `repo: local` hooks use), else as `ruff` when
-          it is on PATH; with neither the correction is recorded unavailable. false:
-          only report the failure.
+          Whether a `ddflow ci run` auto-corrects ruff lint/format drift it finds on
+          an item's branch before it can merge. When a `ddflow ci run` you start for
+          an item fails on the PRE-COMMIT ruff hooks (`ruff check`, `ruff format
+          --check`) and this is on, the run also runs `ruff check --fix` then `ruff
+          format` over the changed Python files in the item's own worktree and names
+          each file it changed in its output, its log and the gate evidence; the gate
+          stays failed until the agent commits them and re-runs, so a file with drift
+          cannot reach the merge (the recurring `git push` pre-commit failure, Bci-
+          ruff-format-check-ci-lint-*). Ruff is run as `uv run ruff` when the project
+          has a `uv.lock` (the pinned venv the `repo: local` hooks use), else as
+          `ruff` when it is on PATH; with neither the correction is recorded
+          unavailable. `ddflow gate run <id> ci` never writes in the tree it judges:
+          it names the commands to run. false: a `ci run` only names them too.
       ci.pins_precheck = True   [default]
           Before the default CI command runs, check the project's pinned outputs
           (`ddflow pins regenerate --check`, the recipes in `[pins].recipes_file`) in
@@ -1846,6 +1847,31 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      digest.eta_window = '7d'   [default]
+          The window the pace of a phase estimate is measured over: items finished in
+          it, against what is left. A duration such as 7d or 72h; a project younger
+          than this is measured since its first item. Too few finished items (fewer
+          than [metrics].min_samples) give no pace.
+      digest.eta_disagree = 3.0   [default]
+          A phase estimate is called 'low confidence' when its two methods (the
+          longest chain and the pace) differ by more than this many times. A number of
+          1 or more.
+      digest.watch = ''   [default]
+          Phases `ddflow digest` always shows with an estimate, comma separated and in
+          this order, even when nothing moved in them. A finished one is named as done
+          instead. Phases with work in flight or finished in the window are shown
+          without being named.
+      digest.phases = 8   [default]
+          The most phases `ddflow digest` shows with an estimate; the rest are
+          counted. Each costs one forecast. 0 shows none.
+      digest.next = 3   [default]
+          How many of the items the scheduler would offer next `ddflow digest` names;
+          the rest are counted. At least 1.
+      digest.sections = 'main, lanes, jobs, progress, bugs'   [default]
+          Which `ddflow delta` sections `ddflow digest` adds below the queue and the
+          phases, comma separated and in this order. Empty adds none. 'recovery' (what
+          `ddflow recover` would do) is left out because it is a lead's work and slow
+          on a long log; the lanes that stopped unfinished are in 'lanes'.
       dispatch.enabled = True   [default]
           Whether dispatch advice and launching are enabled (default true, which
           launches nothing by itself: `dispatch.mode` still says propose). False

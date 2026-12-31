@@ -12,6 +12,7 @@ from typing import Any
 from ..config import Config
 from ..services import gates as G
 from ..services import harnessreg as HR
+from ..services.logview import log_view, view_events  # noqa: F401 -- asked of here by the surfaces
 from ..services.tree_owner import foreign_tree_owner as _foreign_tree_owner
 
 

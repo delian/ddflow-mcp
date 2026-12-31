@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import errno
 import json
 import os
 import stat
+import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
@@ -40,6 +42,28 @@ from ._tail import _line_clock
 _STAMP_EXEMPT = frozenset({SEEN_KIND, SKEW_OVERRIDDEN_KIND, CAPABILITIES_KIND})
 
 T = TypeVar("T")
+
+#: What this scope's writes had to wait for (`contention`); None: nobody asked.
+_WAITS: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar(
+    "ddflow_log_waits", default=None
+)
+
+
+def _count(what: str, by: float) -> None:
+    if (waits := _WAITS.get()) is not None:
+        waits[what] += by
+
+
+@contextlib.contextmanager
+def contention() -> Iterator[dict[str, float]]:
+    """Counts, inside the block, the seconds its writes waited for the append lock (``wait_s``) and
+    how often a decision was made again because the log had moved (``again``)."""
+    waits = {"wait_s": 0.0, "again": 0.0}
+    token = _WAITS.set(waits)
+    try:
+        yield waits
+    finally:
+        _WAITS.reset(token)
 
 
 #: Called after each event is on disk, under the append lock: `(log, event, size_before,
@@ -211,6 +235,7 @@ class EventLog(_GuardMixin, _ReadMixin):
                     decided = decide()
                     yield decided
                     return
+            _count("again", 1)
             # The log moved while `decide` ran (a fold takes seconds on a big log). Let go of
             # the lock and fold again OUTSIDE it: holding it across the second fold is what
             # stalled every other writer.
@@ -247,12 +272,14 @@ class EventLog(_GuardMixin, _ReadMixin):
             finally:
                 _HELD[key] -= 1
             return
+        asked = time.monotonic()
         with _flock(
             self.lock_path,
             self.lock_timeout_s,
             self.log_cfg.lock_wait_notice_s,
             bound=current(),
         ):
+            _count("wait_s", time.monotonic() - asked)
             _HELD[key] = 1
             try:
                 yield self
@@ -292,7 +319,9 @@ class EventLog(_GuardMixin, _ReadMixin):
                 bound=current(),
             )
         )
+        asked = time.monotonic()
         with ctx:
+            _count("wait_s", time.monotonic() - asked)
             payload = dict(data or {})
             if kind not in _STAMP_EXEMPT and self.stamp:
                 # The version stamp and the skew guard, in the same lock as the write: a
