@@ -13,16 +13,19 @@ Run by the pre-push hook (.pre-commit-config.yaml).
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from ddflow.adapters import proc  # noqa: E402
+
 TIMEOUT_S = 300
 #: What the oldest Python runs, in the project's root.
-CHECK = '''
+CHECK = """
 import sys
 from pathlib import Path
 
@@ -39,21 +42,16 @@ if __name__ == "__main__":
     if bad := unreadable(Path("ddflow")):
         sys.exit("\\n".join(bad))
     import ddflow.surfaces.cli
-'''
+"""
 
-Run = Callable[[list[str], Path], tuple[int, str]]
+Run = Callable[[list[str], Path], tuple[int | None, str]]
 
 
-def _run(argv: list[str], cwd: Path) -> tuple[int, str]:
-    """(exit code, output) of ``argv``; 127 when it did not start, 124 when it took too long."""
-    try:
-        got = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT_S, check=False
-        )
-    except OSError as exc:
-        return 127, str(exc)
-    except subprocess.TimeoutExpired:
-        return 124, f"no answer in {TIMEOUT_S} s"
+def _run(argv: list[str], cwd: Path) -> tuple[int | None, str]:
+    """(exit code, output) of ``argv``; None when it did not start or took too long."""
+    got = proc.capture(argv, cwd=cwd, timeout=TIMEOUT_S)
+    if got.error is not None:
+        return None, str(got.error)
     return got.returncode, (got.stdout + got.stderr).strip()
 
 
@@ -70,18 +68,18 @@ def main(root: Path = ROOT, run: Run = _run) -> int:
         return _unavailable(f"requires-python = {requires!r} names none")
     oldest = named[1]
     code, said = run(["uv", "python", "find", "--no-python-downloads", oldest], root)
-    if code:
+    if code != 0:
         return _unavailable(f"no Python {oldest} here ({said}); `uv python install {oldest}`")
     python = [
         "uv", "run", "--quiet", "--isolated", "--locked", "--no-dev", "--no-python-downloads",
         "--python", oldest, "python", "-B", "-c",
     ]  # fmt: skip
     code, said = run([*python, "pass"], root)
-    if code:
+    if code != 0:
         return _unavailable(f"no environment with Python {oldest} ({said})")
     code, said = run([*python, CHECK], root)
-    if code == 124:
-        return _unavailable(said)
+    if code is None:
+        return _unavailable(f"Python {oldest}: {said}")
     if code:
         print(f"FAILED on Python {oldest}:\n{said}", file=sys.stderr)
         return 1

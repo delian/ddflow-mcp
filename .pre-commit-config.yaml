@@ -73,7 +73,7 @@ repos:
       - id: oldest-python
         # The suite below runs on the newest Python. Exit 2 = no such Python here: not a pass.
         name: "ddflow compiles and starts on the oldest supported Python (CI: tests matrix)"
-        entry: uv run --no-project python scripts/ci/oldest-python
+        entry: uv run --no-project --no-python-downloads python scripts/ci/oldest-python
         language: system
         files: ^(ddflow/.*\.py|pyproject\.toml|uv\.lock|scripts/ci/oldest-python)$
         pass_filenames: false

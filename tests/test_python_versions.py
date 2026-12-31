@@ -66,11 +66,11 @@ def _project(tmp_path: Path, requires: str = ">=3.11") -> Path:
     return tmp_path
 
 
-def _answers(*codes: int):
+def _answers(*codes: int | None):
     """A run of commands that end with ``codes``, and the commands."""
     asked: list[list[str]] = []
 
-    def run(argv: list[str], _cwd: Path) -> tuple[int, str]:
+    def run(argv: list[str], _cwd: Path) -> tuple[int | None, str]:
         asked.append(argv)
         return codes[len(asked) - 1], f"said {len(asked)}"
 
@@ -85,7 +85,9 @@ def test_the_version_is_the_one_the_project_requires(check, tmp_path, capsys):
     assert "3.12" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("codes", [(2,), (0, 1)], ids=["no such Python", "no environment"])
+@pytest.mark.parametrize(
+    "codes", [(2,), (0, 1), (0, 0, None)], ids=["no such Python", "no environment", "cut off"]
+)
 def test_what_could_not_run_is_unavailable_never_a_pass(check, tmp_path, capsys, codes):
     run, _asked = _answers(*codes)
     assert check.main(_project(tmp_path), run) == 2
@@ -129,4 +131,5 @@ def test_every_file_is_read_and_no_bytecode_is_left(check, tmp_path):
 def test_the_push_runs_it():
     hooks = (ROOT / ".pre-commit-config.yaml").read_text("utf-8")
     (block,) = [b for b in hooks.split("      - id: ") if b.startswith("oldest-python\n")]
-    assert "scripts/ci/oldest-python" in block and "stages:" not in block, "the default stage"
+    assert "--no-python-downloads python scripts/ci/oldest-python" in block, "nor fetches its own"
+    assert "\ndefault_stages: [pre-push]\n" in hooks and "stages:" not in block
