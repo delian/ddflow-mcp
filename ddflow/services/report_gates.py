@@ -14,6 +14,7 @@ from .completion import review_fresh as RF
 from .completion._changed import changed_paths
 from .gates.handrecord import RAN_BY
 from .gates.reviewers import family_of
+from .gates.status_notes import _tests_note
 
 #: Evidence keys that show a tool or a reviewer produced the outcome. A gate with none of them
 #: was recorded by hand (`gate record ... --evidence`) and its note is all there is. A bare
@@ -57,6 +58,8 @@ def _row(gate: str, rec, cfg) -> dict[str, Any]:
     }
     if ev.get("covered_by"):
         row["covered_by"] = str(ev["covered_by"])
+    if tests := _tests_note(rec):
+        row["tests"] = tests
     return row
 
 
