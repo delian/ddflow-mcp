@@ -1280,12 +1280,14 @@
 # ---
 # name: test_help[ddflow digest]
   '''
-  usage: ddflow digest [-h] [--ask ASK] [--all]
+  usage: ddflow digest [-h] [--ask ASK] [--all] [--queue] [--since SINCE]
   
   options:
-    -h, --help  show this help message and exit
-    --ask ASK   one entry id (kind:key): print the exact question to put to the operator
-    --all       also list what a lead can do without the operator
+    -h, --help     show this help message and exit
+    --ask ASK      one entry id (kind:key): print the exact question to put to the operator
+    --all          also list what a lead can do without the operator
+    --queue        print only what waits: fast, and exit 2 when nothing does
+    --since SINCE  what happened since: 90m, 24h or a date (default: [delta].since)
   
   '''
 # ---
