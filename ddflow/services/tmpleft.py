@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import math
 import re
-import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +17,16 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
 from .tmpcache import TooMuch
-from .tmproot_usage import _RUN_DIR, _pytest_runs, counted, is_folder, run_in_progress, run_marks
+from .tmproot import ScratchRule
+from .tmproot_usage import (
+    _RUN_DIR,
+    _pytest_runs,
+    counted,
+    is_folder,
+    look,
+    run_in_progress,
+    run_marks,
+)
 
 #: What a run is renamed to, in its lane's folder, before it is removed: a removal that was cut short is
 #: known by it, and the next clean finishes it.
@@ -30,17 +38,6 @@ _GONE_NAME = re.compile(re.escape(GONE) + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f
 UNREADABLE = "could not be read (permissions)"
 OWNED = "a live pytest run owns it"
 RECENT = "no owner marker and changed recently"
-
-
-@dataclass(frozen=True)
-class ScratchRule:
-    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
-    imports this module, so it cannot be imported back): its name prefix, its owner-marker
-    path, and the liveness rule (True alive, False gone, None unknown)."""
-
-    prefix: str
-    marker: Callable[[Path], Path]
-    alive: Callable[[Path], bool | None]
 
 
 @dataclass(frozen=True)
@@ -92,25 +89,6 @@ def _marks(run: Path, each: Callable[[], None]) -> list[Path] | None:
         return run_marks(run, each)
     except OSError:
         return None
-
-
-def look(d: Path, since: float, now: float, each: Callable[[], None]) -> int | None:
-    """The bytes under ``d``, or None when anything there changed after ``since``. A file dated after
-    ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is called at each
-    entry; what it raises ends the look. `OSError` when anything there cannot be read: never passed over,
-    as a glob does."""
-    held, todo = 0, [d]
-    while todo:
-        p = todo.pop()
-        each()
-        st = p.lstat()
-        if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
-            return None
-        if stat.S_ISDIR(st.st_mode):
-            todo += counted(p.iterdir(), each)
-        else:
-            held += st.st_size
-    return held
 
 
 def leftovers(

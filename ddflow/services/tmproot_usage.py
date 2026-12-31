@@ -342,3 +342,22 @@ def run_in_progress(run_dir: Path, marks: list[Path] | None = None) -> bool:
         if pid.isdigit() and (Path(f"/proc/{pid}").exists() or not Path("/proc/self").exists()):
             return True
     return False
+
+
+def look(d: Path, since: float, now: float, each: Callable[[], None]) -> int | None:
+    """The bytes under ``d``, or None when anything there changed after ``since``. A file dated after
+    ``now`` (a test's) is judged by the system's own record of its last change. ``each`` is called at each
+    entry; what it raises ends the look. `OSError` when anything there cannot be read: never passed over,
+    as a glob does."""
+    held, todo = 0, [d]
+    while todo:
+        p = todo.pop()
+        each()
+        st = p.lstat()
+        if (st.st_mtime if st.st_mtime <= now else st.st_ctime) > since:
+            return None
+        if stat.S_ISDIR(st.st_mode):
+            todo += counted(p.iterdir(), each)
+        else:
+            held += st.st_size
+    return held

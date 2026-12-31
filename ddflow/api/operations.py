@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from ..adapters.registry import Lazy
 from ..core import outcome as O
 from ..core.model import fold
 from ..core.plain import plain
@@ -52,11 +53,18 @@ from .cleanup_force import annotate as _force_annotate
 from .cleanup_force import item as _force_item
 from .cleanup_force import sweep as _force_sweep
 from .cleanup_procs import reap_pass
-from .cleanup_tmp import sweep as _tmp_sweep
-from .cleanup_tmp import text as tmp_text  # noqa: F401 -- the words of `cleanup --tmp`
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_document, pins_no_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
+
+#: `cleanup --tmp` is loaded when it is asked for: no other start needs it (tests/import_budget_baseline.toml).
+_TMP_SWEEP = Lazy("ddflow.api.cleanup_tmp:sweep")
+_TMP_TEXT = Lazy("ddflow.api.cleanup_tmp:text")
+
+
+def tmp_text(data: dict[str, Any], applied: bool) -> str:
+    """The answer of `cleanup` with `tmp` in words."""
+    return _TMP_TEXT.resolve()(data, applied)
 
 
 def _cleanup_finished(
@@ -114,7 +122,7 @@ def cleanup(
                 "and --item <lane folder>: --force and --approval are about worktrees.",
                 performed=[],
             )
-        return _tmp_sweep(repo, apply=apply, agent=agent, only=item)
+        return _TMP_SWEEP.resolve()(repo, apply=apply, agent=agent, only=item)
     if force and apply:
         return O.refused(
             "cleanup",

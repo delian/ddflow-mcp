@@ -30,12 +30,12 @@ from typing import Any
 from ..adapters import fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
+from ..adapters.registry import Lazy
 from ..adapters.unreviewed import UnreviewedWrite
 from ..config import Config
 from ..infra import fsio as IFS
 from . import tmpcache as TC
 from . import tmpspill as TS
-from .tmpleft import ScratchRule, clean_lane, look
 from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
     _RUN_DIR,
     _WORKER_DIR,
@@ -57,6 +57,7 @@ from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importin
     _real_root_stat,
     _require_same_root,
     _tolerant_entries,
+    look,
     run_in_progress,
     run_marks,
     usage,
@@ -408,6 +409,28 @@ def human(n: int) -> str:
             return f"{int(size)} B" if unit == "B" else f"{size:.1f} {unit}"
         size /= _KIB
     return f"{n} B"
+
+
+@dataclass(frozen=True)
+class ScratchRule:
+    """How a ci scratch tree is recognised and judged, handed in by the caller (the ci package
+    imports this module, so it cannot be imported back): its name prefix, its owner-marker
+    path, and the liveness rule (True alive, False gone, None unknown)."""
+
+    prefix: str
+    marker: Callable[[Path], Path]
+    alive: Callable[[Path], bool | None]
+
+
+#: What removes things is loaded when something is to be removed: every start loads this module.
+_CLEAN_LANE = Lazy("ddflow.services.tmpleft:clean_lane")
+
+
+def clean_lane(
+    repo: Path, lane: Path, scratch: ScratchRule, *, now: float, quiet_after_s: float
+) -> tuple[list[str], list[dict[str, str]]]:
+    """``(removed, kept)`` in ONE lane folder: `tmpleft.clean_lane`."""
+    return _CLEAN_LANE.resolve()(repo, lane, scratch, now=now, quiet_after_s=quiet_after_s)
 
 
 @dataclass(frozen=True)
