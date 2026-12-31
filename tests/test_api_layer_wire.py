@@ -292,6 +292,19 @@ def _plans_agree(later, earlier, apart_s=2):
     return _surfaces_agree("ddflow_dispatch", later, earlier, apart_s)
 
 
+def test_a_digest_that_begins_a_second_later_is_not_a_disagreement():
+    """B-digest-wire-test-crosses-a-second: `since` is the clock of the call less one day. It is read
+    on one clock, by no more than the calls were apart; every other difference stays one."""
+    body = lambda since, n=1: {"schema": "digest@1", "since": since, "next": [f"T{n}"]}  # noqa: E731
+    late, early = "2026-12-30T17:35:27Z", "2026-12-30T17:35:26Z"
+    agree = lambda a, b, apart: _surfaces_agree("ddflow_digest", a, b, apart)  # noqa: E731
+    assert agree(body(late), body(early), 0.4)
+    assert not agree(body(early), body(late), 0.4), "the later call cannot begin earlier"
+    assert not agree(body("2026-12-30T17:35:29Z"), body(early), 2), "further apart than the calls"
+    assert not agree(body(late), body(early, n=2), 0.4), "another field"
+    assert not agree(body(late), body("soon"), 0.4) and not agree(body(late), body(None), 0.4)
+
+
 def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
     """B4a595b2f2d: an action's `deadline_at` is the clock of each call plus the lease TTL,
     and the same number is printed in the body's `text` (and in an unavailable action's
