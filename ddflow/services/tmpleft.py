@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..adapters import fs
+from ..adapters import fs, procscan
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import fsio as IFS
@@ -21,6 +21,7 @@ from .tmpcache import TooMuch
 from .tmproot import ScratchRule
 from .tmproot_usage import (
     _RUN_DIR,
+    NotOurs,
     _pytest_runs,
     counted,
     is_folder,
@@ -41,6 +42,7 @@ _GONE_NAME, _HELD_NAME = (re.compile(re.escape(name) + _ID) for name in (GONE, H
 #: Why something stays that nobody could judge.
 UNREADABLE = "could not be read (permissions)"
 OWNED = "a live pytest run owns it"
+FOREIGN = "it holds something of another user"
 RECENT = "no owner marker and changed recently"
 
 
@@ -146,9 +148,11 @@ def _judged(
     if quiet_after_s <= 0:  # no quiet period configured: a markerless run is never judged dead
         return recent
     try:
-        size = look(d, since, now, each)
+        size = look(d, since, now, each, procscan.own_uid())
     except TooMuch:
         return Left(d, name, "no owner marker, and not looked through: no time left", unseen=True)
+    except NotOurs as exc:
+        return Left(d, name, f"{FOREIGN}: {exc}")
     except OSError:
         return Left(d, name, f"no owner marker, and {UNREADABLE}")
     return recent if size is None else Left(d, name, size=size, quiet_since=since)
@@ -244,7 +248,10 @@ def _why_stays(held: Path, left: Left, each: Callable[[], None]) -> str:
     if left.size is None:  # its owner is gone: what it holds need not be asked
         return ""
     try:
-        return RECENT if look(held, left.quiet_since, CLOCK.wall(), each) is None else ""
+        size = look(held, left.quiet_since, CLOCK.wall(), each, procscan.own_uid())
+        return RECENT if size is None else ""
+    except NotOurs as exc:
+        return f"{FOREIGN}: {exc}"
     except OSError:
         return UNREADABLE
 
