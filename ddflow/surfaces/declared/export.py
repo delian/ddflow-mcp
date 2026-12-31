@@ -334,8 +334,11 @@ COMMANDS: tuple[Command, ...] = (
             "--local": "a per-machine selection is the operator's; an agent runs the CLI with --local --approval ID (export.machine, a person's approval)",
             "--yes": "answers the terminal confirmation, which MCP has none of",
         },
-        call=lambda repo, a, agent: _api().export_tool(repo, a, agent),
+        call=lambda repo, a, agent, called_from=None: _api().export_tool(
+            repo, a, agent, called_from
+        ),
         payload="",
+        wants_called_from=True,
     ),
     Command(
         path=("bisect",),
