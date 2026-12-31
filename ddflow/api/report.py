@@ -9,6 +9,7 @@ from ..core import outcome as O
 from ..services import prompts as P
 from ..services import report as R
 from ..services import session_note_report as FNR
+from ..services.logview import view_events
 from ._base import _load
 
 
@@ -25,7 +26,7 @@ def item_report(
     filed, what is open and what was not done. ``by_agent`` narrows what was filed to that
     agent; ``brief`` is the 8-line form; ``local`` as in `report.collect`. Exit 1 for an unknown item; read-only."""
     log, cfg, st = _load(repo, agent)
-    data = R.collect(repo, log.read_all(), st, cfg, item, by_agent, local=local)
+    data = R.collect(repo, view_events(log), st, cfg, item, by_agent, local=local)
     if data is None:
         return O.failed("report", f"no item {item!r}: `ddflow list` shows the ids", text="")
     # Loaded here, not at the top: every start loads this file, few write a report.
