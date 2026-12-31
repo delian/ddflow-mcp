@@ -11,7 +11,7 @@ Ports and adapters: test tooling; it takes pytest's hooks and the clock.
 from __future__ import annotations
 
 import json
-import time
+from time import time as _clock  # the function itself: a test may patch `time.time`
 from typing import Any
 
 import pytest
@@ -54,12 +54,12 @@ class WorkerTimes:
     def __init__(self, config: Any) -> None:
         self.output = getattr(config, "workeroutput", None)  # None in the controller
         began = getattr(config, "workerinput", {}).get(_STARTED)
-        self.began = time.time() if began is None else began
+        self.began = _clock() if began is None else began
         self.at = {"collected": 0.0, "first": 0.0, "last": 0.0, "busy": 0.0}
         self.workers: list[dict[str, float]] = []
 
     def _now(self) -> float:
-        return time.time() - self.began
+        return _clock() - self.began
 
     # -- a worker
 
