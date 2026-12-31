@@ -24,7 +24,7 @@ from . import tmproot as TR
 from .lanes import registry as REG
 from .tmpcache import TooMuch
 from .tmpleft import GONE, remove  # noqa: F401
-from .tmproot_usage import is_folder
+from .tmproot_usage import counted, is_folder
 
 #: Folders of the temp root that are no lane's: the package caches, those on their way out, the sockets.
 _SHARED = ("cache", "s")
@@ -33,6 +33,7 @@ _CACHE_GONE = "cache.gone-"
 
 #: What is named when it is about all of a lane's folder.
 WHOLE = "(the whole folder)"
+NO_TIME = "there was no time to look at any folder"
 
 
 class CannotTell(Exception):
@@ -72,10 +73,12 @@ class Sweep:
 Live = Callable[[], Mapping[str, str]]
 
 
-def _folders(root: Path, only: str | None) -> list[Path]:
-    """The folders in ``root``, or the one called ``only``."""
+def _folders(root: Path, only: str | None, each: Callable[[], None]) -> list[Path]:
+    """The folders in ``root``, or the one called ``only``. ``each`` is called at every entry."""
+    if only is not None:
+        return [root / only] if has_folder(root, only) else []
     try:
-        return [d for d in sorted(root.iterdir()) if only in (None, d.name) and is_folder(d)]
+        return [d for d in sorted(counted(root.iterdir(), each)) if is_folder(d)]
     except FileNotFoundError:  # no such root
         return []
     except OSError as exc:
@@ -83,9 +86,13 @@ def _folders(root: Path, only: str | None) -> list[Path]:
 
 
 def has_folder(root: Path, name: str) -> bool:
-    """Is ``name`` the plain name of a folder directly in ``root``? Asked of the listing: no name, however
-    written, leads out of it."""
-    return bool(_folders(root, name))
+    """Is ``name`` the plain name of a folder directly in ``root``? No name, however written, leads out."""
+    if name in ("", ".", "..") or Path(name).name != name:
+        return False
+    try:
+        return is_folder(root / name)
+    except OSError as exc:
+        raise CannotTell(f"{root} cannot be read") from exc
 
 
 def _is_shared(name: str) -> bool:
@@ -112,29 +119,20 @@ def sweep(
     at_first: Mapping[str, str] = {}
     folders: list[Path] = []
     try:
-        folders = _folders(root, only)
+        folders = _folders(root, only, this.each)
         at_first = live()
     except CannotTell as exc:
         this.got.unknown = f"nobody can say which lanes have ended: {exc}"
+    except TooMuch:
+        this.got.unknown, this.got.whole = NO_TIME, False
     unknown = this.got.unknown
     # every folder is listed before any is looked through: that is cheap, and names them all
     found = [(d, this.listed(d)) for d in folders]
     if found and not unknown and all(listed is None for _d, listed in found):
-        this.got.unknown = "there was no time to look at any folder"
-        this.got.whole = False
+        this.got.unknown = NO_TIME
+    this.got.whole = this.got.whole and all(listed is not None for _d, listed in found)
     for folder, listed in found:
-        lane = LaneLeft(folder.name)
-        shared = "a shared folder of ddflow has this name" if _is_shared(folder.name) else ""
-        if why := unknown or shared or at_first.get(folder.name, ""):
-            if listed or (listed is None and not shared):
-                lane.kept.append({"name": WHOLE, "why": why})
-        elif listed is None:
-            lane.kept.append({"name": WHOLE, "why": "not looked through: no time left"})
-            this.got.whole = False
-        else:
-            this.ended(folder, listed, lane)
-        if lane.goes or lane.kept:
-            this.got.lanes.append(lane)
+        this.folder(folder, listed, unknown or at_first.get(folder.name, ""))
     if this.got.removed:
         _W.git(repo, "worktree", "prune")
     this.got.lanes.sort(key=lambda x: (-x.bytes, x.lane))
@@ -175,6 +173,20 @@ class _Pass:
             return TL.list_lane(folder, self.scratch, self.each)
         except TooMuch:
             return None
+
+    def folder(self, folder: Path, listed: TL.Listed | None, why: str) -> None:
+        """One folder: ``why`` it is not to be touched, "" when its lane has ended."""
+        lane = LaneLeft(folder.name)
+        if _is_shared(folder.name):
+            why = why or "a shared folder of ddflow has this name"
+        if listed is None:
+            lane.kept.append({"name": WHOLE, "why": why or "not looked through: no time left"})
+        elif not why:
+            self.ended(folder, listed, lane)
+        elif listed:
+            lane.kept.append({"name": WHOLE, "why": why})
+        if lane.goes or lane.kept:
+            self.got.lanes.append(lane)
 
     def ended(self, folder: Path, listed: TL.Listed, lane: LaneLeft) -> None:
         """Count, or remove, what may go from ``folder``."""

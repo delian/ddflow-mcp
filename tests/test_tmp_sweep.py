@@ -445,6 +445,40 @@ def test_a_size_that_cannot_be_read_is_not_put_down_to_the_time(root, monkeypatc
     assert got.whole and got.lanes[0].goes and not got.lanes[0].measured
 
 
+class _Ticks:
+    """A clock that a second passes on each time it is looked at."""
+
+    wall = staticmethod(TR.CLOCK.wall)
+
+    def __init__(self) -> None:
+        self.at = 0.0
+
+    def monotonic(self) -> float:
+        self.at += 1.0
+        return self.at
+
+
+@needs_proc
+def test_the_list_of_the_lanes_is_under_the_limit_too(root, monkeypatch):
+    for n in range(40):
+        (root / f"lane-{n}").mkdir()
+    clock = _Ticks()
+    monkeypatch.setattr(SW, "CLOCK", clock)
+    got = _sweep(root, limit_s=20.0)
+    assert "no time to look at any folder" in got.unknown and not got.whole
+    assert clock.at <= 25
+
+
+@needs_proc
+def test_a_shared_folder_there_was_no_time_to_list_is_said(root, monkeypatch):
+    _run(root, "a")
+    for n in range(40):
+        (root / "cache" / f"x{n}").mkdir(parents=True)
+    monkeypatch.setattr(SW, "CLOCK", _Ticks())
+    got = _sweep(root, limit_s=30.0)
+    assert [x.lane for x in got.lanes if x.kept] == ["cache"] and not got.whole
+
+
 @needs_proc
 def test_what_could_not_be_removed_is_left_for_the_next_pass(root, monkeypatch):
     """Under the name it has by then: the one it had is no longer there."""
