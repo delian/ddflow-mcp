@@ -1,7 +1,4 @@
-"""What a triage probe must say to be believed (split out of `triaging.py`, which passed the 30k file-size
-ratchet when Be259c1167a added the refutation floor): the shapes that name a test, a file, a script run or
-a commit, and the two bars built on them -- `_checkable` (a flip of a refuted finding to confirmed,
-B9ce0128a19) and `_refutable` (every refutation, Be259c1167a)."""
+"""Structured evidence accepted in triage probes, and its confirmation/refutation checks."""
 
 from __future__ import annotations
 
