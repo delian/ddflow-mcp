@@ -48,7 +48,10 @@ def _guard_evidence(log):
 
 def attempt_counts(log, *, guard_evidence=None) -> dict[str, int]:
     """item -> unique recovery effects. Unrelated jobs and duplicate applies count zero."""
-    entries = (guard_evidence or _guard_evidence(log))[0]
+    if guard_evidence is None:
+        guard_evidence = _guard_evidence(log)
+    _check_guard_evidence(guard_evidence)
+    entries = guard_evidence[0]
     return {item: len(events) for item, events in entries.items()}
 
 
@@ -196,6 +199,7 @@ def operator_plan(
     """Share cap/undated operator outcomes across plan and apply, without effects."""
     held = getattr(state, "_recovery_attempt_evidence", None) if state is not None else None
     if guard_evidence is not None:  # the pass's own snapshot, as its counts and switch read it
+        _check_guard_evidence(guard_evidence)
         attempt_evidence = guard_evidence[0]
     else:
         attempt_evidence = held if held is not None else _guard_evidence(log)[0]

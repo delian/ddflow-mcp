@@ -320,6 +320,11 @@ def test_evidence_shapes_are_distinct_and_mixups_fail_clearly(repo):
     with pytest.raises(TypeError, match="guard evidence"):
         SR.guard_facts(log, cfg, guard_evidence={})
     assert SR.guard_facts(log, cfg, guard_evidence=({}, {}), now=1)["undated_items"] == []
+    for bad in ((), {}):  # every reader of a handed snapshot refuses it the same way
+        with pytest.raises(TypeError, match="guard evidence"):
+            SR.operator_plan([], log, cfg, "reader", guard_evidence=bad)
+        with pytest.raises(TypeError, match="guard evidence"):
+            SR.attempt_counts(log, guard_evidence=bad)
 
 
 def test_guarded_expiry_has_a_docstring():
