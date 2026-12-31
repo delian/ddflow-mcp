@@ -70,6 +70,9 @@ def test_delta_review_near_miss_is_listed_without_changing_the_add_policy(repo, 
     )
     assert code == 0, err
 
+    # The below-floor fallback is read-only too: its original query still adds cleanly.
+    _bug(repo, "B-below-floor", QUERY)
+
 
 def test_fallback_is_open_only_best_first_and_bounded_to_three(repo):
     installed_project(repo)
