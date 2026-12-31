@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -11,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..adapters import fsio
+from ..adapters import digest, fsio
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.clock import Clock
 from ..core import clock
@@ -112,7 +111,7 @@ def _record(
 def _launched(repo: Path, item: str, command: str, where: Path) -> Path:
     """The local list of the jobs `job run` started for exactly this command and folder. The log
     records a command with its paths redacted, so it cannot say whether two were the same."""
-    exact = hashlib.sha256(f"{where}\0{command}".encode()).hexdigest()[:16]
+    exact = digest.hasher(f"{where}\0{command}".encode()).hexdigest()[:16]
     return repo / JOB_LOG_DIR / f"{item}.{exact}.jobs"
 
 
