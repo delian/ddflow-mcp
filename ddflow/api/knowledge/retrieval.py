@@ -24,7 +24,6 @@ from .._base import _load
 from .lessons import _store
 from .pairs import _is_open
 
-
 _BELOW_FLOOR = "below the limit, check by eye; use --floor"
 
 

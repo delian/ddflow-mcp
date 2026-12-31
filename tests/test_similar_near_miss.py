@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _templates import installed_project
 from conftest import run_cli
 
-
 QUERY = "a delta review round reports code from earlier commits as missing"
 DELTA_REVIEW_BUG = (
     "A delta review round presents only the delta's files as the whole change, "
@@ -62,9 +61,7 @@ def test_delta_review_near_miss_is_listed_without_changing_the_add_policy(repo, 
     # This is a read-only fallback, not a lower duplicate threshold: an addition above
     # the show floor but below the ask threshold still proceeds without a --new answer.
     addition = DELTA_REVIEW_BUG + " postmortem"
-    code, out, err = run_cli(
-        repo, "--json", "similar", addition, "--kind", "bug", "--floor", "0"
-    )
+    code, out, err = run_cli(repo, "--json", "similar", addition, "--kind", "bug", "--floor", "0")
     assert code == 0, err
     add_score = json.loads(out)[0]["score"]
     assert floor <= add_score < 1.0, (floor, add_score)
@@ -100,9 +97,7 @@ def test_fallback_is_open_only_best_first_and_bounded_to_three(repo):
     assert len(rows) == 3
     assert {r["id"] for r in rows} <= {f"B-open-{i}" for i in range(4)}
     assert all(r["state"] == "open" for r in rows)
-    assert [r["score"] for r in rows] == sorted(
-        (r["score"] for r in rows), reverse=True
-    )
+    assert [r["score"] for r in rows] == sorted((r["score"] for r in rows), reverse=True)
     assert all(BELOW_FLOOR in r["flags"] for r in rows)
 
     # The fallback is capped at three, and still honors the existing display-count knob.
