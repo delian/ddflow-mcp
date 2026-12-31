@@ -12,8 +12,11 @@ from ..core.graph import closure
 from ..core.schedule import needs_tree
 from ..services import leases as L
 from ..services import orchestrator as ORCH
+from ..services import recovery_trigger as RTR
 from ..services.dispatch import actions as ACT
 from ..services.dispatch.actions_common import _resume_ask
+from ..services.lanes import owner as OW
+from ..services.lanes import owner_scope as OS
 from .lifecycle.reservations import _resource_blocker
 
 
@@ -159,6 +162,7 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
     if not foreign:
         return {}
     blocks = {}
+    owners, mine = OW.latest(log.read_all()), OS.me(log, RTR.current_harness(cfg))
     for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
         if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
             continue
@@ -177,6 +181,12 @@ def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> 
             blocks[rec.item] = (
                 f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
                 "salvage them before requesting approval. No automatic retry is running."
+            )
+        # A lapsed lease proves no death: the same owner check as the automatic pass.
+        elif why := OS.refusal(owners.get(rec.holder), st.items[rec.item].lease, cfg, mine):
+            blocks[rec.item] = (
+                f"Recovery will not take {rec.holder}'s claim over by itself: {why}. "
+                "No automatic retry is running."
             )
     return blocks
 
