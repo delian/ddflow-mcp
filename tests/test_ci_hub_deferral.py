@@ -65,6 +65,14 @@ def test_every_fifth_place_is_for_a_test_added_lately():
     assert sorted(got) == sorted([*failed, "new1", "new2"]), "each once, none lost"
 
 
+def test_what_may_not_be_chosen_uses_up_no_place():
+    """git names every file added beside the tests; only four in five places are for old failures."""
+    failed, added = [f"f{n}" for n in range(9)], ["data.json", "notes.toml", "f0", "guard", "new"]
+    sel = _reach(known=[*failed, "guard", "new"])
+    got = FF.choose(sel, ["gone", "guard", *failed], added, 6, {"guard"})
+    assert got == ["f0", "f1", "f2", "f3", "new", "f4"]
+
+
 def test_what_the_guards_run_and_what_is_gone_takes_no_place():
     sel = _reach(changed=["guard"], known=["f1", "f2"])
     assert FF.choose(sel, ["guard", "deleted", "f1", "f2"], ["gone"], 1, {"guard"}) == ["f1"]

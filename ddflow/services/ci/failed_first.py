@@ -32,7 +32,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from itertools import chain
+from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
@@ -243,15 +243,13 @@ def choose(
     what it reaches: see the module, "What to run". ``failed`` and ``added`` may name files that are no test of
     this tree; ``runs_anyway`` is what the guards take. A changed or declared one is never cut."""
     top = [t.path for t in sel.tests if t.reason == "changed" or t.reason.startswith("governs ")]
-    known = set(sel.known)
-    near = sorted((*sel.tests, *sel.cut), key=lambda t: t.rank)
-    rest = chain(_shared_out(failed, added), (t.path for t in near))
     out = [t for t in dict.fromkeys(top) if t not in runs_anyway]
-    taken = {*out, *runs_anyway}
-    for t in rest:
-        if most and len(out) >= most:
-            break
-        if t in known and t not in taken:
-            taken.add(t)
-            out.append(t)
-    return out
+    free = set(sel.known).difference(out, runs_anyway)
+    # what may not be chosen goes before the places are given out: it would use them up
+    failed = [t for t in failed if t in free]
+    added = [t for t in added if t in free and t not in failed]
+    near = sorted((*sel.tests, *sel.cut), key=lambda t: t.rank)
+    rest = dict.fromkeys(
+        chain(_shared_out(failed, added), (t.path for t in near if t.path in free))
+    )
+    return [*out, *islice(rest, max(0, most - len(out)) if most else None)]

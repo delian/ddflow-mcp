@@ -315,7 +315,7 @@ def _deferred_or_full(
         chosen,
         left,
         [],
-        [g for g in guards if g not in chosen],
+        list(guards),
         cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=True,
