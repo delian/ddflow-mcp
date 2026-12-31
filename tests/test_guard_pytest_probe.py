@@ -117,6 +117,12 @@ def test_a_line_that_could_run_the_whole_suite_is_still_refused(line):
         "uv run pytest -q > out.log 2>&1",
         "python -m pytest -n 4 > /tmp/x/y.log",
         "pytest -k slow > out.log",
+        "pytest <<-EOF",
+        "pytest <> /dev/tty",
+        "(pytest) > out.log",
+        "{ pytest; } > out.log 2>&1",
+        "timeout 60 pytest > out.log",
+        "pytest . > out.log",
     ],
 )
 def test_a_redirect_does_not_hide_a_whole_suite_run(line):

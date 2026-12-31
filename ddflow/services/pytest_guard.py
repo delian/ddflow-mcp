@@ -134,7 +134,7 @@ def has_target(args: list[str]) -> bool:
 
 
 #: A redirection operator as a word of its own (`>`, `>>`, `>&`, `&>`, `>|`, `<`, `<<<`).
-_REDIRECT = re.compile(r"&?(?:>{1,2}|<{1,3})[&|]?")
+_REDIRECT = re.compile(r"&?(?:>{1,2}|<<-|<>|<{1,3})[&|]?")
 
 
 def without_redirects(words: list[str]) -> list[str]:
