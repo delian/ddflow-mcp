@@ -41,7 +41,8 @@ def sweep(repo: Path, *, apply: bool, agent: str, only: str | None = None) -> O.
         if only is not None and not SW.has_folder(root, only):
             return O.nothing("cleanup.tmp", f"There is no folder {only!r} in {root}.", **data)
     except SW.CannotTell as exc:
-        return O.nothing("cleanup.tmp", f"{exc}; nothing was removed.", **data)
+        said = data | {"unknown": str(exc)}
+        return O.nothing("cleanup.tmp", f"{exc}; nothing was removed.", **said)
     quiet = int(cfg.tmp.keep_failed_hours) * 3600.0
 
     def live() -> dict[str, str]:
@@ -75,7 +76,7 @@ def bounded(got: SW.Sweep, limits: tuple[int, int], root: str) -> dict[str, Any]
     """`body` within the (rows, characters) of `[output]`; 0 characters is no limit."""
     rows, chars = limits
     data = body(got, rows)
-    while chars and rows > 1 and len(json.dumps({"root": root, **data}, indent=2)) > chars:
+    while chars and rows and len(json.dumps({"root": root, **data}, indent=2)) > chars:
         rows //= 2
         data = body(got, rows)
     return data

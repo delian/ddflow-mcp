@@ -124,6 +124,23 @@ def test_long_names_do_not_pass_the_limit_in_characters():
     assert len(json.dumps({"root": "r" * 900, **data}, indent=2)) <= 5000 and data["cut"]
     assert data["lanes"] and data["may_go"] == 90
     assert len(CT.bounded(SW.Sweep(lanes), (50, 0), "")["lanes"]) == 50, "0 lifts it"
+    least = CT.bounded(SW.Sweep(lanes[:1]), (50, 400), "")
+    assert not least["lanes"] and least["cut"] and least["may_go"] == 1, (
+        "one row is too long: the sums"
+    )
+
+
+@pytest.mark.parametrize("item", ["one", None])
+def test_a_root_that_cannot_be_read_says_so_in_the_answer_too(repo, monkeypatch, item):
+    """The reason is not in the JSON: without this it reads like a folder that is not there."""
+    _run(_root(repo), "one")
+
+    def shut(_d: Path) -> bool:
+        raise PermissionError(13, "no")
+
+    monkeypatch.setattr(SW, "is_folder", shut)
+    said = A.cleanup(repo, tmp=True, item=item, agent="me")
+    assert said.exit == 2 and "cannot be read" in said.data["unknown"]
 
 
 def test_the_longest_answer_fits_a_client(monkeypatch):
